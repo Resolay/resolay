@@ -79,6 +79,7 @@ function keepCookies(cookies: Cookies, response: Response): void {
 
 type RoundTrip = {
   startCookies: string[];
+  callbackCookies: string[];
   authorizeUrl: URL;
   callbackUrl: URL;
   status: number;
@@ -150,6 +151,7 @@ async function ssoRoundTrip(
   const text = await callback.text();
   return {
     startCookies: start.headers.getSetCookie(),
+    callbackCookies: callback.headers.getSetCookie(),
     authorizeUrl,
     callbackUrl,
     status: callback.status,
@@ -306,8 +308,17 @@ describe.each(presetsUnderTest)("single sign-on with $name", (subject) => {
     expect(flowCookie).toMatch(/Secure/);
     expect(flowCookie).toMatch(/SameSite=Lax/);
     expect(flowCookie).toMatch(/Max-Age=600/);
-    expect(flowCookie).toMatch(/Path=\/api\/v1\/auth\/sso\//);
+    expect(flowCookie).toMatch(
+      /Path=\/api\/v1\/auth\/sso\/corp\/callback(;|$)/,
+    );
     expect(flowCookie).not.toContain(query.get("state"));
+    const clearedFlow = attempt.callbackCookies.find((header) =>
+      header.startsWith(`${ssoFlowCookieName}=`),
+    );
+    expect(clearedFlow).toMatch(/Max-Age=0/);
+    expect(clearedFlow).toMatch(
+      /Path=\/api\/v1\/auth\/sso\/corp\/callback(;|$)/,
+    );
 
     expect(attempt.location).toBe(`${publicUrl.origin}/`);
     const user = await signedInUser(workspace.app, attempt);

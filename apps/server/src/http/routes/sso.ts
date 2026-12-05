@@ -48,7 +48,6 @@ import { decodeCursor, pageOf } from "../pagination.ts";
 import { problem } from "../problem.ts";
 
 const flowLifetimeSeconds = 10 * 60;
-const flowCookiePath = "/api/v1/auth/sso/";
 
 const FlowCookie = OidcFlow.extend({
   slug: z.string(),
@@ -137,7 +136,9 @@ export function registerSsoRoutes(
 
   const readFlow = (c: Context<AppEnv>, slug: ProviderSlug) => {
     const flow = openFlowCookie(secretKey, getCookie(c, ssoFlowCookieName));
-    deleteCookie(c, ssoFlowCookieName, { path: flowCookiePath });
+    deleteCookie(c, ssoFlowCookieName, {
+      path: callbackUrl(publicUrl, slug).pathname,
+    });
     return flow && flow.slug === slug && flow.expiresAt > Date.now()
       ? flow
       : null;
@@ -156,10 +157,11 @@ export function registerSsoRoutes(
       await recordFailure(c, provider, intent, discovered.error);
       return null;
     }
+    const redirectUri = callbackUrl(publicUrl, provider.slug);
     const { url, flow } = await authorizationRequest(
       discovered.configuration,
       provider,
-      callbackUrl(publicUrl, provider.slug),
+      redirectUri,
     );
     const cookie: FlowCookie = {
       ...flow,
@@ -171,7 +173,7 @@ export function registerSsoRoutes(
       httpOnly: true,
       secure: publicUrl.protocol === "https:",
       sameSite: "Lax",
-      path: flowCookiePath,
+      path: redirectUri.pathname,
       maxAge: flowLifetimeSeconds,
     });
     return url;

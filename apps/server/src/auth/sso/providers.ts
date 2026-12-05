@@ -8,6 +8,7 @@ import {
   OidcScopes,
   PresetId,
   ProviderSlug,
+  ssoCallbackRoute,
 } from "@resolay/schema";
 import { and, eq } from "drizzle-orm";
 import { z } from "zod";
@@ -54,7 +55,7 @@ export function parseProviderRow(row: unknown): OidcProvider {
 }
 
 export function callbackUrl(publicUrl: URL, slug: ProviderSlug): URL {
-  return new URL(`/api/v1/auth/sso/${slug}/callback`, publicUrl);
+  return new URL(ssoCallbackRoute.path.replace("{slug}", slug), publicUrl);
 }
 
 export function toIdentityProvider(
