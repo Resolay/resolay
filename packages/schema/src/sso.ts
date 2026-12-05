@@ -38,27 +38,48 @@ const providerUnavailableResponse = problemResponse(
   "The identity provider's discovery document or keys could not be fetched.",
 );
 
+const flowCookieNote =
+  "sets a 10-minute cookie that ties the callback to this browser";
+
 export const ssoStartRoute = createRoute({
   method: "get",
   path: "/api/v1/auth/sso/{slug}/start",
   operationId: "startSingleSignOn",
-  request: {
-    params: providerParams,
-    query: z.object({
-      link: z.literal("1").optional().openapi({
-        description:
-          "Link the identity to the signed-in caller instead of signing in.",
-      }),
-    }),
-  },
+  request: { params: providerParams },
   responses: {
     302: redirectResponse(
-      "Redirects to the identity provider and sets a 10-minute cookie that ties the callback to this browser.",
+      `Redirects to the identity provider and ${flowCookieNote}.`,
     ),
     400: validationResponse,
-    401: problemResponse("`link=1` needs a signed-in caller."),
+    404: unknownProviderResponse,
+    502: providerUnavailableResponse,
+  },
+});
+
+export const IdentityLinkStart = z
+  .object({
+    authorizationUrl: z.url().openapi({
+      description: "Send the browser here to sign in at the provider.",
+    }),
+  })
+  .openapi("IdentityLinkStart");
+export type IdentityLinkStart = z.infer<typeof IdentityLinkStart>;
+
+export const linkIdentityRoute = createRoute({
+  method: "post",
+  path: "/api/v1/me/identities/{slug}/link",
+  operationId: "startIdentityLink",
+  security: authenticated,
+  request: { params: providerParams },
+  responses: {
+    200: {
+      description: `Starts linking an identity at this provider to the caller, and ${flowCookieNote}. The callback links the identity only when it arrives with the same session.`,
+      content: { "application/json": { schema: IdentityLinkStart } },
+    },
+    400: validationResponse,
+    401: unauthenticatedResponse,
     403: problemResponse(
-      "`link=1` needs a browser session, not a personal access token.",
+      "The caller used a personal access token instead of a browser session, the origin does not match, or the caller is the break-glass admin (`sso-denied` with reason `password-only`).",
     ),
     404: unknownProviderResponse,
     502: providerUnavailableResponse,

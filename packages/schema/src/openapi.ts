@@ -19,6 +19,7 @@ import { healthzRoute, readyzRoute } from "./health.ts";
 import {
   createIdentityProviderRoute,
   deleteIdentityProviderRoute,
+  linkIdentityRoute,
   listIdentitiesRoute,
   listIdentityProviderPresetsRoute,
   listIdentityProvidersRoute,
@@ -81,6 +82,7 @@ export const contractRoutes = [
   createTokenRoute,
   revokeTokenRoute,
   listIdentitiesRoute,
+  linkIdentityRoute,
   unlinkIdentityRoute,
   listInvitesRoute,
   createInviteRoute,

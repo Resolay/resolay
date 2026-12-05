@@ -87,32 +87,58 @@ type RoundTrip = {
   credentials: Credentials | null;
 };
 
+function sessionCookie(cookies: Cookies, as: Credentials | undefined): void {
+  cookies.delete(sessionCookieName);
+  if (as?.kind === "session") cookies.set(sessionCookieName, as.sessionId);
+}
+
+async function startFlow(
+  app: TestApp,
+  cookies: Cookies,
+  options: { link?: boolean; slug?: string; startQuery?: string },
+): Promise<{ start: Response; authorizeUrl: URL }> {
+  const slug = options.slug ?? "corp";
+  if (options.link) {
+    const start = await app.request(`/api/v1/me/identities/${slug}/link`, {
+      method: "POST",
+      headers: { cookie: cookieHeader(cookies), origin: publicUrl.origin },
+    });
+    expect(start.status).toBe(200);
+    const { authorizationUrl } = (await start.clone().json()) as {
+      authorizationUrl: string;
+    };
+    return { start, authorizeUrl: new URL(authorizationUrl) };
+  }
+  const start = await app.request(
+    `/api/v1/auth/sso/${slug}/start${options.startQuery ?? ""}`,
+    { headers: { cookie: cookieHeader(cookies) } },
+  );
+  expect(start.status).toBe(302);
+  return { start, authorizeUrl: new URL(start.headers.get("location") ?? "") };
+}
+
 async function ssoRoundTrip(
   app: TestApp,
   options: {
     as?: Credentials;
     link?: boolean;
     slug?: string;
+    startQuery?: string;
+    callbackAs?: Credentials;
     alterCallback?: (callback: URL) => void;
     dropFlowCookie?: boolean;
   } = {},
 ): Promise<RoundTrip> {
   const cookies: Cookies = new Map();
-  if (options.as?.kind === "session") {
-    cookies.set(sessionCookieName, options.as.sessionId);
-  }
-  const start = await app.request(
-    `/api/v1/auth/sso/${options.slug ?? "corp"}/start${options.link ? "?link=1" : ""}`,
-    { headers: { cookie: cookieHeader(cookies) } },
-  );
-  expect(start.status).toBe(302);
+  sessionCookie(cookies, options.as);
+  const { start, authorizeUrl } = await startFlow(app, cookies, options);
   keepCookies(cookies, start);
-  const authorizeUrl = new URL(start.headers.get("location") ?? "");
   const authorized = await fetch(authorizeUrl, { redirect: "manual" });
   expect(authorized.status).toBe(302);
   const callbackUrl = new URL(authorized.headers.get("location") ?? "");
   options.alterCallback?.(callbackUrl);
   if (options.dropFlowCookie) cookies.delete(ssoFlowCookieName);
+  if ("callbackAs" in options) sessionCookie(cookies, options.callbackAs);
   const callback = await app.request(
     `${callbackUrl.pathname}${callbackUrl.search}`,
     { headers: { cookie: cookieHeader(cookies) } },
@@ -468,21 +494,25 @@ describe.each(presetsUnderTest)("single sign-on with $name", (subject) => {
     expect(rows).toEqual([{ outcome: "denied", reason: "password-only" }]);
   });
 
-  test("the break-glass admin cannot link a provider from settings", async () => {
+  test("the break-glass admin is refused when it starts a link, before any redirect", async () => {
     const workspace = await workspaceWithSso({
       jit: { enabled: true, allowedDomains: ["example.com"] },
     });
-    idp.signInAs({
-      sub: "idp-root",
-      email: "root@example.com",
-      email_verified: true,
+    const start = await send(
+      workspace.app,
+      "POST",
+      "/api/v1/me/identities/corp/link",
+      { as: workspace.admin },
+    );
+    expect(start.status).toBe(403);
+    expect(start.body).toMatchObject({
+      type: "urn:resolay:problem:sso-denied",
+      reason: "password-only",
     });
-    const attempt = await ssoRoundTrip(workspace.app, {
-      as: workspace.admin,
-      link: true,
-    });
-    expect(attempt.status).toBe(403);
-    expect(attempt.body).toMatchObject({ reason: "password-only" });
+    expect(start.body).not.toHaveProperty("authorizationUrl");
+    expect(start.headers.get("set-cookie") ?? "").not.toContain(
+      ssoFlowCookieName,
+    );
     expect(await rowCount(workspace, "user_identity")).toBe(0);
     expect(
       await rowCount(
@@ -522,29 +552,87 @@ describe.each(presetsUnderTest)("single sign-on with $name", (subject) => {
     expect(user.role).toBe("admin");
   });
 
-  test("linking from settings needs a browser session, not a token", async () => {
+  test("linking starts with a POST from a browser session on this origin", async () => {
     const workspace = await workspaceWithSso();
-    const created = await send(workspace.app, "POST", "/api/v1/me/tokens", {
-      as: workspace.admin,
-      body: { name: "cli", scopes: ["read"] },
-    });
-    const secret = (created.body as { secret: string }).secret;
-    const start = await send(
-      workspace.app,
-      "GET",
-      "/api/v1/auth/sso/corp/start?link=1",
-      { as: { kind: "token", secret } },
-    );
-    expect(start.status).toBe(403);
-    expect(start.body).toMatchObject({
+    const ada = await addUser(workspace, "ada", "admin");
+    const path = "/api/v1/me/identities/corp/link";
+    const token = await personalToken(workspace, ada.credentials, ["read"]);
+    const withToken = await send(workspace.app, "POST", path, { as: token });
+    expect(withToken.status).toBe(403);
+    expect(withToken.body).toMatchObject({
       type: "urn:resolay:problem:session-required",
     });
-    const anonymous = await send(
-      workspace.app,
-      "GET",
-      "/api/v1/auth/sso/corp/start?link=1",
-    );
+    const anonymous = await send(workspace.app, "POST", path);
     expect(anonymous.status).toBe(401);
+    const crossSite = await send(workspace.app, "POST", path, {
+      as: ada.credentials,
+      origin: "https://evil.example",
+    });
+    expect(crossSite.status).toBe(403);
+    expect(crossSite.body).toMatchObject({
+      type: "urn:resolay:problem:origin-mismatch",
+    });
+    const unknown = await send(
+      workspace.app,
+      "POST",
+      "/api/v1/me/identities/nope/link",
+      { as: ada.credentials },
+    );
+    expect(unknown.status).toBe(404);
+
+    const started = await send(workspace.app, "POST", path, {
+      as: ada.credentials,
+    });
+    expect(started.status).toBe(200);
+    const { authorizationUrl } = started.body as { authorizationUrl: string };
+    expect(authorizationUrl.startsWith(idp.origin)).toBe(true);
+    const flowCookie = started.headers
+      .getSetCookie()
+      .find((header) => header.startsWith(`${ssoFlowCookieName}=`));
+    expect(flowCookie).toMatch(/HttpOnly/);
+    expect(flowCookie).toMatch(/SameSite=Lax/);
+  });
+
+  test("a GET start with link=1 signs in, and never links to the browser's session", async () => {
+    const workspace = await workspaceWithSso();
+    const ada = await addUser(workspace, "ada", "admin");
+    idp.signInAs({
+      sub: "idp-attacker",
+      email: "attacker@elsewhere.example",
+      email_verified: false,
+    });
+    const attempt = await ssoRoundTrip(workspace.app, {
+      as: ada.credentials,
+      startQuery: "?link=1",
+    });
+    expectDenied(attempt, "invite-required");
+    expect(await identitiesOf(workspace, ada.credentials)).toEqual([]);
+  });
+
+  test("a link callback must arrive with the session that started it", async () => {
+    const workspace = await workspaceWithSso();
+    const ada = await addUser(workspace, "ada", "admin");
+    const mia = await addUser(workspace, "mia");
+    idp.signInAs({
+      sub: "idp-ada",
+      email: "ada@example.com",
+      email_verified: true,
+    });
+    for (const callbackAs of [
+      { kind: "anonymous" } as const,
+      mia.credentials,
+    ]) {
+      const attempt = await ssoRoundTrip(workspace.app, {
+        as: ada.credentials,
+        link: true,
+        callbackAs,
+      });
+      expect(attempt.status).toBe(401);
+      expect(attempt.body).toMatchObject({
+        type: "urn:resolay:problem:unauthenticated",
+      });
+    }
+    expect(await rowCount(workspace, "user_identity")).toBe(0);
   });
 
   test("a pending invite is accepted through SSO with JIT off, with the invite's role", async () => {

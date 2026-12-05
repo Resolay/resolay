@@ -117,7 +117,9 @@ The sign-in page starts at `GET /api/v1/auth/sso/<slug>/start`, and `GET /api/v1
 4. With JIT on, a new member account is created. When `jit.allowedDomains` is not empty, only a trusted email in one of those domains qualifies. JIT never creates a second account for an email that already has one.
 5. Anything else is refused with `403` and a `reason`, such as `invite-required`.
 
-`emailTrust` decides which emails are trusted: `claim` trusts the provider's `email_verified`, `always` trusts every email, and `never` trusts none. Sign-in never changes a role. A signed-in person links another provider with `GET /api/v1/auth/sso/<slug>/start?link=1`, lists links at `GET /api/v1/me/identities`, and removes one from a browser session with `DELETE /api/v1/me/identities/{id}`. Resolay refuses to remove the last way into an account: another identity, or a password that the password policy accepts.
+`emailTrust` decides which emails are trusted: `claim` trusts the provider's `email_verified`, `always` trusts every email, and `never` trusts none. Sign-in never changes a role.
+
+A signed-in person links another provider from a browser session with `POST /api/v1/me/identities/<slug>/link`. The answer is `{ "authorizationUrl": "…" }`. Send the browser there, and the callback links the identity only when it arrives with the same session. The break-glass admin is refused before any redirect. `GET /api/v1/me/identities` lists links, and `DELETE /api/v1/me/identities/{id}` removes one from a browser session. Resolay refuses to remove the last way into an account: another identity, or a password that the password policy accepts.
 
 Identity subjects belong to the provider's issuer, so a provider's `config.issuer` cannot change while identities are linked to it. Add a new provider instead. Deleting a provider removes its linked identities, and it is refused with `409 identity-provider-in-use` while it is the only way in for an active person.
 

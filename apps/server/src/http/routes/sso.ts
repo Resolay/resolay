@@ -2,6 +2,7 @@ import type { OpenAPIHono } from "@hono/zod-openapi";
 import {
   ActorId,
   LinkedIdentity,
+  linkIdentityRoute,
   listIdentitiesRoute,
   type ProviderSlug,
   type SsoDenyReason,
@@ -141,33 +142,27 @@ export function registerSsoRoutes(
       : null;
   };
 
-  app.openapi(ssoStartRoute, async (c) => {
-    const { slug } = c.req.valid("param");
-    const { link } = c.req.valid("query");
-    let intent: FlowIntent = { kind: "sign-in" };
-    if (link) {
-      const auth = authorizeSession(c, "read");
-      if ("denied" in auth) return auth.denied;
-      intent = { kind: "link", userId: auth.caller.user.id };
-    }
-    const provider = await findEnabledProvider(db, slug);
-    if (!provider) return problem(c, "not-found");
+  const startFlow = async (
+    c: Context<AppEnv>,
+    provider: OidcProvider,
+    intent: FlowIntent,
+  ): Promise<URL | null> => {
     const discovered = await discover(
       provider,
       clientSecretOf(provider, secretKey),
     );
     if (!discovered.ok) {
       await recordFailure(c, provider, intent, discovered.error);
-      return problem(c, "sso-provider-unavailable");
+      return null;
     }
     const { url, flow } = await authorizationRequest(
       discovered.configuration,
       provider,
-      callbackUrl(publicUrl, slug),
+      callbackUrl(publicUrl, provider.slug),
     );
     const cookie: FlowCookie = {
       ...flow,
-      slug,
+      slug: provider.slug,
       linkUserId: intent.kind === "link" ? intent.userId : null,
       expiresAt: Date.now() + flowLifetimeSeconds * 1000,
     };
@@ -178,7 +173,42 @@ export function registerSsoRoutes(
       path: flowCookiePath,
       maxAge: flowLifetimeSeconds,
     });
+    return url;
+  };
+
+  app.openapi(ssoStartRoute, async (c) => {
+    const { slug } = c.req.valid("param");
+    const provider = await findEnabledProvider(db, slug);
+    if (!provider) return problem(c, "not-found");
+    const url = await startFlow(c, provider, { kind: "sign-in" });
+    if (!url) return problem(c, "sso-provider-unavailable");
     return c.redirect(url.href, 302);
+  });
+
+  app.openapi(linkIdentityRoute, async (c) => {
+    const auth = authorizeSession(c, "read");
+    if ("denied" in auth) return auth.denied;
+    const { slug } = c.req.valid("param");
+    const provider = await findEnabledProvider(db, slug);
+    if (!provider) return problem(c, "not-found");
+    const { user } = auth.caller;
+    if (user.breakGlass) {
+      await audit(db, {
+        action: "sso-link",
+        outcome: "denied",
+        userId: user.id,
+        providerId: provider.id,
+        ip: clientInfo(c).ip,
+        detail: { reason: "password-only" },
+      });
+      return problem(c, "sso-denied", {
+        reason: "password-only" as const,
+        detail: denyDetail["password-only"],
+      });
+    }
+    const url = await startFlow(c, provider, { kind: "link", userId: user.id });
+    if (!url) return problem(c, "sso-provider-unavailable");
+    return c.json({ authorizationUrl: url.href }, 200);
   });
 
   app.openapi(ssoCallbackRoute, async (c) => {

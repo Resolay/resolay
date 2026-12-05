@@ -648,6 +648,19 @@
         "type": "string",
         "format": "uuid"
       },
+      "IdentityLinkStart": {
+        "type": "object",
+        "properties": {
+          "authorizationUrl": {
+            "type": "string",
+            "format": "uri",
+            "description": "Send the browser here to sign in at the provider."
+          }
+        },
+        "required": [
+          "authorizationUrl"
+        ]
+      },
       "Invite": {
         "type": "object",
         "properties": {
@@ -2272,19 +2285,6 @@
             "required": true,
             "name": "slug",
             "in": "path"
-          },
-          {
-            "schema": {
-              "type": "string",
-              "enum": [
-                "1"
-              ],
-              "description": "Link the identity to the signed-in caller instead of signing in."
-            },
-            "required": false,
-            "description": "Link the identity to the signed-in caller instead of signing in.",
-            "name": "link",
-            "in": "query"
           }
         ],
         "responses": {
@@ -2306,26 +2306,6 @@
               "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/ValidationProblem"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "`link=1` needs a signed-in caller.",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "`link=1` needs a browser session, not a personal access token.",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
                 }
               }
             }
@@ -2821,6 +2801,91 @@
           },
           "403": {
             "description": "The credentials lack the scope this needs.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/me/identities/{slug}/link": {
+      "post": {
+        "operationId": "startIdentityLink",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "$ref": "#/components/schemas/ProviderSlug"
+            },
+            "required": true,
+            "name": "slug",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Starts linking an identity at this provider to the caller, and sets a 10-minute cookie that ties the callback to this browser. The callback links the identity only when it arrives with the same session.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IdentityLinkStart"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller used a personal access token instead of a browser session, the origin does not match, or the caller is the break-glass admin (`sso-denied` with reason `password-only`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No enabled identity provider has this slug.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The identity provider's discovery document or keys could not be fetched.",
             "content": {
               "application/problem+json": {
                 "schema": {
