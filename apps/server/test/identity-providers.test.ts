@@ -71,7 +71,7 @@ describe("identity provider administration", () => {
         fields: ["baseUrl", "applicationSlug", "clientId", "clientSecret"],
         secrets: ["clientSecret"],
         emailTrust: "claim",
-        groups: "groups",
+        groups: null,
       },
       {
         id: "generic-oidc",
@@ -121,7 +121,7 @@ describe("identity provider administration", () => {
           email: "email",
           emailVerified: "email_verified",
           username: "preferred_username",
-          groups: "groups",
+          groups: null,
         },
       },
     });

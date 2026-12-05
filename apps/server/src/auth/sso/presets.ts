@@ -109,7 +109,7 @@ export const presets: Record<PresetId, Preset> = {
     defaults: {
       emailTrust: "claim",
       scopes: standardScopes,
-      claims: { ...standardClaims, groups: "groups" },
+      claims: standardClaims,
     },
   }),
   "generic-oidc": definePreset({

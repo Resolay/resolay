@@ -828,6 +828,23 @@ describe.each(presetsUnderTest)("single sign-on with $name", (subject) => {
     expect(idp.userinfoRequests).toBe(before + 1);
   });
 
+  test("a person the provider sends without groups signs in from the ID token alone", async () => {
+    const workspace = await workspaceWithSso(jitForAll);
+    const { groups: _groups, ...withoutGroups } = nora;
+    idp.signInAs(withoutGroups);
+    const before = idp.userinfoRequests;
+    const user = await signedInUser(
+      workspace.app,
+      await ssoRoundTrip(workspace.app),
+    );
+    expect(user).toMatchObject({
+      email: "nora@example.com",
+      handle: "nora",
+      displayName: "Nora North",
+    });
+    expect(idp.userinfoRequests).toBe(before);
+  });
+
   test("discovery is fetched once per provider, again after 10 minutes, and again when the provider changes", async () => {
     const workspace = await workspaceWithSso(jitForAll);
     idp.signInAs(nora);
