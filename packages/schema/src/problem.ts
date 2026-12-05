@@ -23,7 +23,9 @@ function problemFields<Slug extends ProblemSlug>(slug: Slug) {
   return z.object({
     type: z.literal(problemType(slug)),
     title: z.string(),
-    status: z.literal(problemCatalog[slug].status),
+    status: z.literal(
+      problemCatalog[slug].status as (typeof problemCatalog)[Slug]["status"],
+    ),
     detail: z.string().optional(),
   });
 }

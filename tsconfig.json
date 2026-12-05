@@ -1,4 +1,9 @@
 {
   "files": [],
-  "references": [{ "path": "scripts" }, { "path": "packages/schema" }]
+  "references": [
+    { "path": "scripts" },
+    { "path": "packages/schema" },
+    { "path": "apps/server" },
+    { "path": "apps/server/test" }
+  ]
 }
