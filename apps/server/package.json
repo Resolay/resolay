@@ -1,0 +1,31 @@
+{
+  "name": "@resolay/server",
+  "version": "0.0.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "bin": {
+    "resolay-server": "dist/cli/main.js"
+  },
+  "files": [
+    "dist",
+    "drizzle"
+  ],
+  "scripts": {
+    "db:generate": "drizzle-kit generate"
+  },
+  "dependencies": {
+    "@hono/node-server": "2.1.11",
+    "@hono/zod-openapi": "1.6.4",
+    "@resolay/schema": "workspace:*",
+    "drizzle-orm": "0.45.4",
+    "hono": "4.13.23",
+    "pg": "8.23.1",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/pg": "8.23.1",
+    "drizzle-kit": "0.31.11",
+    "embedded-postgres": "18.7.0-beta.19"
+  }
+}

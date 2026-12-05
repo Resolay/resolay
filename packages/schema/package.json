@@ -1,0 +1,26 @@
+{
+  "name": "@resolay/schema",
+  "version": "0.0.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": {
+      "@resolay/source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "openapi": "node src/write-openapi.ts"
+  },
+  "dependencies": {
+    "@asteasolutions/zod-to-openapi": "9.1.0",
+    "@hono/zod-openapi": "1.6.4",
+    "hono": "4.13.23",
+    "zod": "4.6.7"
+  }
+}
