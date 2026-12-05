@@ -12,7 +12,7 @@ export const PersonalAccessToken = z
   .object({
     id: TokenId,
     name: z.string(),
-    prefix: z.string().openapi({ example: "ent_pat_3xK9vQ2m" }),
+    prefix: z.string().openapi({ example: "rsl_pat_3xK9vQ2m" }),
     scopes: z.array(Scope),
     createdAt: z.iso.datetime(),
     expiresAt: z.iso.datetime().nullable(),
@@ -33,7 +33,7 @@ export type CreatePersonalAccessToken = z.infer<
 >;
 
 export const CreatedPersonalAccessToken = PersonalAccessToken.extend({
-  secret: z.string().openapi({ example: "ent_pat_3xK9vQ2m..." }),
+  secret: z.string().openapi({ example: "rsl_pat_3xK9vQ2m..." }),
 }).openapi("CreatedPersonalAccessToken");
 export type CreatedPersonalAccessToken = z.infer<
   typeof CreatedPersonalAccessToken

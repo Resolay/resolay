@@ -64,14 +64,14 @@ describe("personal access token secrets", () => {
     for (let i = 0; i < 200; i++) {
       const secret = newPersonalTokenSecret();
       expect(parsePersonalTokenSecret(secret)).toBe(secret);
-      expect(displayPrefix(secret)).toHaveLength("ent_pat_".length + 8);
+      expect(displayPrefix(secret)).toHaveLength("rsl_pat_".length + 8);
     }
   });
 
   test("strings that are not secrets do not parse", () => {
     fc.assert(
       fc.property(fc.string(), (value) => {
-        fc.pre(!/^ent_pat_[0-9A-Za-z]{43}$/.test(value));
+        fc.pre(!/^rsl_pat_[0-9A-Za-z]{43}$/.test(value));
         expect(parsePersonalTokenSecret(value)).toBeNull();
       }),
     );

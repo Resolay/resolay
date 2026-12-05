@@ -9,7 +9,7 @@
       "bearerAuth": {
         "type": "http",
         "scheme": "bearer",
-        "description": "A personal access token, `ent_pat_…`."
+        "description": "A personal access token, `rsl_pat_…`."
       },
       "sessionCookie": {
         "type": "apiKey",
@@ -405,7 +405,7 @@
           },
           "prefix": {
             "type": "string",
-            "example": "ent_pat_3xK9vQ2m"
+            "example": "rsl_pat_3xK9vQ2m"
           },
           "scopes": {
             "type": "array",
@@ -466,7 +466,7 @@
             "properties": {
               "secret": {
                 "type": "string",
-                "example": "ent_pat_3xK9vQ2m..."
+                "example": "rsl_pat_3xK9vQ2m..."
               }
             },
             "required": [

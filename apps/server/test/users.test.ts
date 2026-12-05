@@ -208,7 +208,7 @@ describe("personal access tokens", () => {
       body: { name: "laptop", scopes: ["read"] },
     });
     const created = CreatedPersonalAccessToken.parse(sent.body);
-    expect(created.secret).toMatch(/^ent_pat_[0-9A-Za-z]{43}$/);
+    expect(created.secret).toMatch(/^rsl_pat_[0-9A-Za-z]{43}$/);
     expect(created.prefix).toBe(created.secret.slice(0, 16));
     const list = await send(workspace.app, "GET", "/api/v1/me/tokens", {
       as: workspace.admin,
@@ -350,7 +350,7 @@ describe("personal access tokens", () => {
   test("a malformed bearer token is refused even on public routes", async () => {
     const { app } = await setUpWorkspace();
     const sent = await send(app, "GET", "/api/v1/instance", {
-      as: { kind: "token", secret: "ent_pat_short" },
+      as: { kind: "token", secret: "rsl_pat_short" },
     });
     expect(sent.status).toBe(401);
   });
