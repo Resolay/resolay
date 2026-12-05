@@ -1,6 +1,6 @@
 import { and, eq, gt, isNull, lt, sql } from "drizzle-orm";
 import type { Queryable } from "../db/client.ts";
-import { actor, appUser, webSession } from "../db/schema.ts";
+import { actor, apiToken, appUser, webSession } from "../db/schema.ts";
 import { randomUrlToken, sha256 } from "./secrets.ts";
 
 export const sessionLifetimeDays = 30;
@@ -39,10 +39,21 @@ export async function endSessionsOf(
   await db.delete(webSession).where(eq(webSession.userId, userId));
 }
 
+export async function endAccessOf(
+  db: Queryable,
+  userId: string,
+): Promise<void> {
+  await endSessionsOf(db, userId);
+  await db
+    .update(apiToken)
+    .set({ revokedAt: sql`now()` })
+    .where(and(eq(apiToken.actorId, userId), isNull(apiToken.revokedAt)));
+}
+
 export async function userOfSession(
   db: Queryable,
   sessionId: string,
-): Promise<string | null> {
+): Promise<{ userId: string; renewed: boolean } | null> {
   const idHash = sha256(sessionId);
   const [row] = await db
     .select({ userId: webSession.userId })
@@ -57,7 +68,7 @@ export async function userOfSession(
       ),
     );
   if (!row) return null;
-  await db
+  const renewed = await db
     .update(webSession)
     .set({ expiresAt: sql`now() + ${sessionLifetime}` })
     .where(
@@ -65,6 +76,7 @@ export async function userOfSession(
         eq(webSession.idHash, idHash),
         lt(webSession.expiresAt, sql`now() + ${renewOncePerDayBelow}`),
       ),
-    );
-  return row.userId;
+    )
+    .returning({ idHash: webSession.idHash });
+  return { userId: row.userId, renewed: renewed.length > 0 };
 }

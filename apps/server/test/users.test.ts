@@ -249,6 +249,52 @@ describe("personal access tokens", () => {
     expect(escalate.status).toBe(403);
   });
 
+  test("tokens cannot create or revoke tokens; only a session can", async () => {
+    const workspace = await setUpWorkspace();
+    const token = await personalToken(workspace, workspace.admin, [
+      "read",
+      "admin",
+    ]);
+    const mint = await send(workspace.app, "POST", "/api/v1/me/tokens", {
+      as: token,
+      body: { name: "forever", scopes: ["read"], expiresInDays: null },
+    });
+    expect(mint.status).toBe(403);
+    expect(mint.body).toMatchObject({
+      type: "urn:resolay:problem:session-required",
+    });
+    const list = page(PersonalAccessToken).parse(
+      (await send(workspace.app, "GET", "/api/v1/me/tokens", { as: token }))
+        .body,
+    );
+    const revoke = await send(
+      workspace.app,
+      "DELETE",
+      `/api/v1/me/tokens/${list.data[0]?.id}`,
+      { as: token },
+    );
+    expect(revoke.status).toBe(403);
+  });
+
+  test("under the admins-only policy a member invite cannot be accepted with a password", async () => {
+    const workspace = await setUpWorkspace();
+    const token = await invite(workspace, "mia@example.com");
+    await send(workspace.app, "PATCH", "/api/v1/admin/auth-policy", {
+      as: workspace.admin,
+      body: { localLogin: "admins" },
+    });
+    const sent = await send(
+      workspace.app,
+      "POST",
+      `/api/v1/invite-tokens/${token}/accept`,
+      account("mia"),
+    );
+    expect(sent.status).toBe(403);
+    expect(sent.body).toMatchObject({
+      type: "urn:resolay:problem:local-login-disabled",
+    });
+  });
+
   test("an admin's token without the admin scope cannot use admin routes", async () => {
     const workspace = await setUpWorkspace();
     const token = await personalToken(workspace, workspace.admin, ["read"]);

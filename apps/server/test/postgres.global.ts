@@ -1,4 +1,5 @@
 import { mkdtempSync } from "node:fs";
+import { type AddressInfo, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import EmbeddedPostgres from "embedded-postgres";
@@ -14,8 +15,19 @@ declare module "vitest" {
   }
 }
 
+function freePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const probe = createServer();
+    probe.once("error", reject);
+    probe.listen(0, "127.0.0.1", () => {
+      const { port } = probe.address() as AddressInfo;
+      probe.close(() => resolve(port));
+    });
+  });
+}
+
 export default async function startPostgres(project: TestProject) {
-  const port = 20000 + Math.floor(Math.random() * 20000);
+  const port = await freePort();
   const cluster = new EmbeddedPostgres({
     databaseDir: mkdtempSync(join(tmpdir(), "resolay-test-")),
     user: "resolay",

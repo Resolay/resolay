@@ -5,6 +5,7 @@ import {
   logoutRoute,
   meRoute,
   setupRoute,
+  type User,
 } from "@resolay/schema";
 import { and, eq, isNull } from "drizzle-orm";
 import { audit } from "../../auth/audit.ts";
@@ -12,6 +13,7 @@ import { hashPassword, verifyPassword } from "../../auth/secrets.ts";
 import { endSession, startSession } from "../../auth/sessions.ts";
 import { bootstrapWorkspace } from "../../auth/setup.ts";
 import {
+  lockLoginAttempts,
   loginAttemptDetail,
   loginBlockedForSeconds,
 } from "../../auth/throttle.ts";
@@ -33,6 +35,11 @@ function passwordHashForUnknownUser(): Promise<string> {
   unknownUserHash ??= hashPassword("resolay-unknown-user-password");
   return unknownUserHash;
 }
+
+type LoginAttempt =
+  | { outcome: "blocked"; blockedFor: number }
+  | { outcome: "invalid" | "local-login-disabled" }
+  | { outcome: "signed-in"; user: User; sessionId: string };
 
 export function registerAuthRoutes(
   app: OpenAPIHono<AppEnv>,
@@ -72,63 +79,63 @@ export function registerAuthRoutes(
   app.openapi(loginRoute, async (c) => {
     const { email, password } = c.req.valid("json");
     const client = clientInfo(c);
-    const blockedFor = await loginBlockedForSeconds(db, email, client.ip);
-    if (blockedFor !== null) {
-      c.header("retry-after", String(blockedFor));
-      return problem(c, "too-many-attempts");
-    }
-    const [account] = await db
-      .select({ ...userColumns, passwordHash: appUser.passwordHash })
-      .from(appUser)
-      .innerJoin(actor, eq(actor.id, appUser.actorId))
-      .where(and(eq(appUser.email, email), isNull(actor.deactivatedAt)));
-    const storedHash = account?.passwordHash ?? null;
-    const hashMatches = await verifyPassword(
-      storedHash ?? (await passwordHashForUnknownUser()),
-      password,
-    );
-    if (!account || storedHash === null || !hashMatches) {
-      await audit(db, {
-        action: "login",
-        outcome: "failure",
-        userId: account?.id ?? null,
-        ip: client.ip,
-        detail: loginAttemptDetail(email),
-      });
-      return problem(c, "invalid-credentials");
-    }
-    const workspace = await readWorkspace(db);
-    if (
-      workspace?.settings.localLogin === "admins" &&
-      account.role !== "admin"
-    ) {
-      await audit(db, {
-        action: "login",
-        outcome: "denied",
-        userId: account.id,
-        ip: client.ip,
-        detail: {
-          ...loginAttemptDetail(email),
-          reason: "local-login-disabled",
-        },
-      });
-      return problem(c, "local-login-disabled");
-    }
-    const sessionId = await startSession(db, account.id, client);
-    await audit(db, {
-      action: "login",
-      outcome: "success",
-      userId: account.id,
-      ip: client.ip,
-      detail: loginAttemptDetail(email),
+    const attempt = await db.transaction(async (tx): Promise<LoginAttempt> => {
+      await lockLoginAttempts(tx, email, client.ip);
+      const blockedFor = await loginBlockedForSeconds(tx, email, client.ip);
+      if (blockedFor !== null) return { outcome: "blocked", blockedFor };
+      const [account] = await tx
+        .select({ ...userColumns, passwordHash: appUser.passwordHash })
+        .from(appUser)
+        .innerJoin(actor, eq(actor.id, appUser.actorId))
+        .where(and(eq(appUser.email, email), isNull(actor.deactivatedAt)));
+      const storedHash = account?.passwordHash ?? null;
+      const hashMatches = await verifyPassword(
+        storedHash ?? (await passwordHashForUnknownUser()),
+        password,
+      );
+      const record = (outcome: "failure" | "denied" | "success", extra = {}) =>
+        audit(tx, {
+          action: "login",
+          outcome,
+          userId: account?.id ?? null,
+          ip: client.ip,
+          detail: { ...loginAttemptDetail(email), ...extra },
+        });
+      if (!account || storedHash === null || !hashMatches) {
+        await record("failure");
+        return { outcome: "invalid" };
+      }
+      const workspace = await readWorkspace(tx);
+      if (
+        workspace?.settings.localLogin === "admins" &&
+        account.role !== "admin"
+      ) {
+        await record("denied", { reason: "local-login-disabled" });
+        return { outcome: "local-login-disabled" };
+      }
+      await record("success");
+      const sessionId = await startSession(tx, account.id, client);
+      return { outcome: "signed-in", user: toUser(account), sessionId };
     });
-    setSessionCookie(c, sessionId, publicUrl);
-    return c.json(toUser(account), 200);
+    switch (attempt.outcome) {
+      case "blocked":
+        c.header("retry-after", String(attempt.blockedFor));
+        return problem(c, "too-many-attempts");
+      case "invalid":
+        return problem(c, "invalid-credentials");
+      case "local-login-disabled":
+        return problem(c, "local-login-disabled");
+      case "signed-in":
+        setSessionCookie(c, attempt.sessionId, publicUrl);
+        return c.json(attempt.user, 200);
+    }
   });
 
   app.openapi(logoutRoute, async (c) => {
-    const sessionId = c.get("caller")?.sessionId;
-    if (sessionId) await endSession(db, sessionId);
+    const credential = c.get("caller")?.credential;
+    if (credential?.kind === "session") {
+      await endSession(db, credential.sessionId);
+    }
     clearSessionCookie(c);
     return c.body(null, 204);
   });

@@ -42,30 +42,33 @@ The first admin is the break-glass account. It signs in with its password only, 
 
 Run these with `docker compose exec resolay` in front. Each one writes an audit record.
 
-| Command                                             | Effect                                                                           |
-| --------------------------------------------------- | -------------------------------------------------------------------------------- |
-| `resolay-server admin create --email E --handle H`  | Creates an admin. Before setup, creates the workspace and its break-glass admin. |
-| `resolay-server admin reset-password --email E`     | Sets a new password and ends the user's sessions.                                |
-| `resolay-server admin set-policy --local-login all` | Lets every user sign in with a password again.                                   |
+| Command                                             | Effect                                                                                   |
+| --------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| `resolay-server admin create --email E --handle H`  | Creates an admin. Before setup, creates the workspace and its break-glass admin.         |
+| `resolay-server admin reset-password --email E`     | Sets a new password, ends the user's sessions, and revokes their personal access tokens. |
+| `resolay-server admin set-policy --local-login all` | Lets every user sign in with a password again.                                           |
+| `resolay-server admin transfer-break-glass --to E`  | Makes another user with a password the break-glass admin, in place of the current one.   |
+| `resolay-server admin deactivate --email E`         | Deactivates any user, the break-glass admin included, and ends their access.             |
 
 `create` and `reset-password` print a generated password, or read one from stdin with `--password-stdin`.
 
 ### Configuration
 
-| Variable              | Required | Meaning                                                                                                                           |
-| --------------------- | -------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| `DATABASE_URL`        | yes      | Postgres 18 connection string.                                                                                                    |
-| `RESOLAY_PUBLIC_URL`  | yes      | External base URL. Used for links and for the `Origin` check on cookie requests. Session cookies are `Secure` when it is `https`. |
-| `RESOLAY_SETUP_TOKEN` | no       | Fixed setup token, at least 16 characters.                                                                                        |
-| `RESOLAY_MIGRATE`     | no       | `on` (default) or `off`.                                                                                                          |
-| `PORT`                | no       | HTTP port, `3000` by default.                                                                                                     |
+| Variable                  | Required | Meaning                                                                                                                                                                                                                                                        |
+| ------------------------- | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `DATABASE_URL`            | yes      | Postgres 18 connection string.                                                                                                                                                                                                                                 |
+| `RESOLAY_PUBLIC_URL`      | yes      | External base URL. Used for links and for the `Origin` check on cookie requests. Session cookies are `Secure` when it is `https`.                                                                                                                              |
+| `RESOLAY_SETUP_TOKEN`     | no       | Fixed setup token, at least 16 characters.                                                                                                                                                                                                                     |
+| `RESOLAY_TRUSTED_PROXIES` | no       | Comma-separated IPs or CIDRs of your reverse proxies. From these peers only, the server takes the client address from `X-Forwarded-For`, which the sign-in throttle and the audit log use. Without it, every client behind a proxy shares the proxy's address. |
+| `RESOLAY_MIGRATE`         | no       | `on` (default) or `off`.                                                                                                                                                                                                                                       |
+| `PORT`                    | no       | HTTP port, `3000` by default.                                                                                                                                                                                                                                  |
 
 ## API authentication
 
-| Caller  | Credential                                                                                                                                                                |
-| ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Browser | `resolay_session` cookie from `POST /api/v1/auth/login`. It lasts 30 days from last use. State-changing requests must send an `Origin` that matches `RESOLAY_PUBLIC_URL`. |
-| Scripts | `Authorization: Bearer ent_pat_…`, a personal access token from `POST /api/v1/me/tokens`. It expires after 90 days unless set otherwise.                                  |
+| Caller  | Credential                                                                                                                                                                                                                    |
+| ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Browser | `resolay_session` cookie from `POST /api/v1/auth/login`. It expires 30 days after it was last renewed, and use renews it at most once a day. State-changing requests must send an `Origin` that matches `RESOLAY_PUBLIC_URL`. |
+| Scripts | `Authorization: Bearer ent_pat_…`, a personal access token. Create and revoke tokens from a signed-in session with `POST` and `DELETE /api/v1/me/tokens`. A token expires after 90 days unless set otherwise.                 |
 
 Token scopes are `read`, `tasks:write`, `comments:write`, `webhooks:manage`, and `admin`. A token never holds a scope its user lacks. Ten failed sign-ins for one email from one address within 15 minutes block that pair for 15 minutes.
 

@@ -1,5 +1,5 @@
-import type { Scope } from "@resolay/schema";
-import { sql } from "drizzle-orm";
+import { type Email, Scope, WorkspaceRole } from "@resolay/schema";
+import { type SQL, sql } from "drizzle-orm";
 import {
   boolean,
   check,
@@ -25,6 +25,13 @@ const bytea = customType<{ data: Buffer; driverData: Buffer }>({
 const instant = () => timestamp({ withTimezone: true, mode: "date" });
 
 const uuidv7 = () => uuid().default(sql`uuidv7()`);
+
+function literalList(values: readonly string[]): SQL {
+  if (values.some((value) => !/^[a-z_:]+$/.test(value))) {
+    throw new Error(`Not a plain enum value list: ${values.join(", ")}`);
+  }
+  return sql.raw(values.map((value) => `'${value}'`).join(", "));
+}
 
 export const workspace = pgTable(
   "workspace",
@@ -76,15 +83,15 @@ export const actor = pgTable(
   ],
 );
 
-export const workspaceRole = ["admin", "member"] as const;
+export const workspaceRole = WorkspaceRole.options;
 
 export const appUser = pgTable(
   "app_user",
   {
     actorId: uuid().primaryKey(),
     kind: actorKind().notNull().default("human"),
-    email: text().notNull().unique(uniqueConstraint.userEmail),
-    role: text({ enum: workspaceRole }).notNull(),
+    email: text().notNull().unique(uniqueConstraint.userEmail).$type<Email>(),
+    role: text().notNull().$type<WorkspaceRole>(),
     passwordHash: text(),
     breakGlass: boolean().notNull().default(false),
   },
@@ -94,7 +101,10 @@ export const appUser = pgTable(
       "app_user_email_lowercase",
       sql`${table.email} = lower(${table.email})`,
     ),
-    check("app_user_role", sql`${table.role} IN ('admin', 'member')`),
+    check(
+      "app_user_role",
+      sql`${table.role} IN (${literalList(workspaceRole)})`,
+    ),
     check(
       "app_user_break_glass_is_password_admin",
       sql`NOT ${table.breakGlass} OR (${table.role} = 'admin' AND ${table.passwordHash} IS NOT NULL)`,
@@ -126,14 +136,6 @@ export const webSession = pgTable(
   (table) => [index("web_session_user").on(table.userId)],
 );
 
-export const scopes = [
-  "read",
-  "tasks:write",
-  "comments:write",
-  "webhooks:manage",
-  "admin",
-] as const satisfies readonly Scope[];
-
 export const apiToken = pgTable(
   "api_token",
   {
@@ -153,7 +155,7 @@ export const apiToken = pgTable(
   (table) => [
     check(
       "api_token_known_scopes",
-      sql`${table.scopes} <@ ARRAY[${sql.raw(scopes.map((scope) => `'${scope}'`).join(", "))}]::text[]`,
+      sql`${table.scopes} <@ ARRAY[${literalList(Scope.options)}]::text[]`,
     ),
     index("api_token_actor").on(table.actorId),
   ],
@@ -163,8 +165,8 @@ export const invite = pgTable(
   "invite",
   {
     id: uuidv7().primaryKey(),
-    email: text().notNull(),
-    role: text({ enum: workspaceRole }).notNull(),
+    email: text().notNull().$type<Email>(),
+    role: text().notNull().$type<WorkspaceRole>(),
     tokenHash: bytea().notNull().unique("invite_token_hash_unique"),
     createdBy: uuid()
       .notNull()
@@ -178,7 +180,7 @@ export const invite = pgTable(
       "invite_email_lowercase",
       sql`${table.email} = lower(${table.email})`,
     ),
-    check("invite_role", sql`${table.role} IN ('admin', 'member')`),
+    check("invite_role", sql`${table.role} IN (${literalList(workspaceRole)})`),
   ],
 );
 
@@ -190,6 +192,8 @@ export type AuthAction =
   | "admin-create"
   | "reset-password"
   | "set-policy"
+  | "transfer-break-glass"
+  | "deactivate"
   | "user-update";
 
 export type AuthOutcome = "success" | "failure" | "denied";

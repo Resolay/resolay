@@ -1,18 +1,15 @@
-import type { Scope, WorkspaceRole } from "@resolay/schema";
+import { Scope, type WorkspaceRole } from "@resolay/schema";
 
-const scopesByRole: Record<WorkspaceRole, ReadonlySet<Scope>> = {
-  member: new Set(["read", "tasks:write", "comments:write"]),
-  admin: new Set([
-    "read",
-    "tasks:write",
-    "comments:write",
-    "webhooks:manage",
-    "admin",
-  ]),
+const heldBy: Record<Scope, Record<WorkspaceRole, boolean>> = {
+  read: { admin: true, member: true },
+  "tasks:write": { admin: true, member: true },
+  "comments:write": { admin: true, member: true },
+  "webhooks:manage": { admin: true, member: false },
+  admin: { admin: true, member: false },
 };
 
 export function scopesOfRole(role: WorkspaceRole): ReadonlySet<Scope> {
-  return scopesByRole[role];
+  return new Set(Scope.options.filter((scope) => heldBy[scope][role]));
 }
 
 export type ScopeGrant =

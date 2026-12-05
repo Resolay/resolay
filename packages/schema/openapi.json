@@ -1008,9 +1008,6 @@
         "operationId": "createPersonalAccessToken",
         "security": [
           {
-            "bearerAuth": []
-          },
-          {
             "sessionCookie": []
           }
         ],
@@ -1056,7 +1053,7 @@
             }
           },
           "403": {
-            "description": "A requested scope exceeds the caller's own, or the origin does not match.",
+            "description": "The caller used a token instead of a session, a requested scope exceeds the caller's own, or the origin does not match.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1072,9 +1069,6 @@
       "delete": {
         "operationId": "revokePersonalAccessToken",
         "security": [
-          {
-            "bearerAuth": []
-          },
           {
             "sessionCookie": []
           }
@@ -1114,7 +1108,7 @@
             }
           },
           "403": {
-            "description": "The credentials lack the scope this needs, or the origin does not match.",
+            "description": "The caller used a token instead of a session, or the origin does not match.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1456,7 +1450,7 @@
             }
           },
           "403": {
-            "description": "The origin does not match.",
+            "description": "Password sign-in is limited to admins and the invite is for a member, or the origin does not match.",
             "content": {
               "application/problem+json": {
                 "schema": {

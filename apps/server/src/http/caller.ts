@@ -11,17 +11,18 @@ import {
 import { actorOfToken, parsePersonalTokenSecret } from "../auth/tokens.ts";
 import type { Database } from "../db/client.ts";
 import { findUser } from "../db/users.ts";
+import { clientAddress, type TrustedProxies } from "./client-address.ts";
 import { problem } from "./problem.ts";
 
 export type Caller = {
   user: User;
   scopes: ReadonlySet<Scope>;
-  sessionId: string | null;
+  credential: { kind: "session"; sessionId: string } | { kind: "token" };
 };
 
 export type AppEnv = {
   Bindings: Partial<HttpBindings>;
-  Variables: { caller: Caller | null };
+  Variables: { caller: Caller | null; client: ClientInfo };
 };
 
 const unsafeMethods = new Set(["POST", "PUT", "PATCH", "DELETE"]);
@@ -40,7 +41,26 @@ export function originCheck(publicUrl: URL): MiddlewareHandler<AppEnv> {
   };
 }
 
-export function resolveCaller(db: Database): MiddlewareHandler<AppEnv> {
+export function resolveClient(
+  trustedProxies: TrustedProxies,
+): MiddlewareHandler<AppEnv> {
+  return async (c, next) => {
+    c.set("client", {
+      ip: clientAddress(
+        trustedProxies,
+        c.env?.incoming?.socket.remoteAddress ?? null,
+        c.req.header("x-forwarded-for"),
+      ),
+      userAgent: c.req.header("user-agent") ?? null,
+    });
+    return next();
+  };
+}
+
+export function resolveCaller(
+  db: Database,
+  publicUrl: URL,
+): MiddlewareHandler<AppEnv> {
   return async (c, next) => {
     const authorization = c.req.header("authorization");
     if (authorization !== undefined) {
@@ -50,7 +70,11 @@ export function resolveCaller(db: Database): MiddlewareHandler<AppEnv> {
       return next();
     }
     const sessionId = getCookie(c, sessionCookieName);
-    c.set("caller", sessionId ? await callerOfSession(db, sessionId) : null);
+    const session = sessionId ? await callerOfSession(db, sessionId) : null;
+    if (session?.renewed && sessionId) {
+      setSessionCookie(c, sessionId, publicUrl);
+    }
+    c.set("caller", session?.caller ?? null);
     return next();
   };
 }
@@ -66,16 +90,24 @@ async function callerOfBearer(
   if (!token || !user) return null;
   const roleScopes = scopesOfRole(user.role);
   const scopes = token.scopes.filter((scope) => roleScopes.has(scope));
-  return { user, scopes: new Set(scopes), sessionId: null };
+  return { user, scopes: new Set(scopes), credential: { kind: "token" } };
 }
 
 async function callerOfSession(
   db: Database,
   sessionId: string,
-): Promise<Caller | null> {
-  const userId = await userOfSession(db, sessionId);
-  const user = userId ? await findUser(db, userId) : null;
-  return user ? { user, scopes: scopesOfRole(user.role), sessionId } : null;
+): Promise<{ caller: Caller; renewed: boolean } | null> {
+  const session = await userOfSession(db, sessionId);
+  const user = session ? await findUser(db, session.userId) : null;
+  if (!session || !user) return null;
+  return {
+    caller: {
+      user,
+      scopes: scopesOfRole(user.role),
+      credential: { kind: "session", sessionId },
+    },
+    renewed: session.renewed,
+  };
 }
 
 export function authorize(c: Context<AppEnv>, scope: Scope) {
@@ -87,10 +119,16 @@ export function authorize(c: Context<AppEnv>, scope: Scope) {
 }
 
 export function clientInfo(c: Context<AppEnv>): ClientInfo {
-  return {
-    ip: c.env?.incoming?.socket.remoteAddress ?? null,
-    userAgent: c.req.header("user-agent") ?? null,
-  };
+  return c.get("client");
+}
+
+export function authorizeSession(c: Context<AppEnv>, scope: Scope) {
+  const auth = authorize(c, scope);
+  if ("denied" in auth) return auth;
+  if (auth.caller.credential.kind !== "session") {
+    return { denied: problem(c, "session-required") } as const;
+  }
+  return auth;
 }
 
 export function setSessionCookie(

@@ -10,18 +10,31 @@ export function setupUrl(publicUrl: URL, token: string): string {
   return new URL(`/setup#token=${token}`, publicUrl).toString();
 }
 
+const databaseConnectTimeoutMs = 5_000;
+
 export async function serve(config: Config): Promise<void> {
-  const pool = new pg.Pool({ connectionString: config.databaseUrl });
+  const pool = new pg.Pool({
+    connectionString: config.databaseUrl,
+    connectionTimeoutMillis: databaseConnectTimeoutMs,
+  });
   const db = database(pool);
   if (config.migrateOnStart) await migrateUnderLock(pool);
 
   const token = await prepareSetup(db, config.setupToken);
   if (token) {
-    process.stdout.write(`Setup: ${setupUrl(config.publicUrl, token)}\n`);
+    const shown = config.setupToken
+      ? `${new URL("/setup", config.publicUrl)} with the token from RESOLAY_SETUP_TOKEN`
+      : setupUrl(config.publicUrl, token);
+    process.stdout.write(`Setup: ${shown}\n`);
   }
 
   const server = serveHttp({
-    fetch: createApp({ pool, db, publicUrl: config.publicUrl }).fetch,
+    fetch: createApp({
+      pool,
+      db,
+      publicUrl: config.publicUrl,
+      trustedProxies: config.trustedProxies,
+    }).fetch,
     port: config.port,
   });
   process.stdout.write(`Listening on port ${config.port}\n`);

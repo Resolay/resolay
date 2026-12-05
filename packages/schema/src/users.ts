@@ -148,7 +148,9 @@ export const acceptInviteRoute = createRoute({
       content: { "application/json": { schema: User } },
     },
     400: validationResponse,
-    403: problemResponse("The origin does not match."),
+    403: problemResponse(
+      "Password sign-in is limited to admins and the invite is for a member, or the origin does not match.",
+    ),
     404: problemResponse("The link is unknown, used, or expired."),
     409: problemResponse("The handle or email is already in use."),
   },

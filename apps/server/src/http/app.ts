@@ -5,21 +5,38 @@ import {
   openApiDocumentRoute,
   readyzRoute,
 } from "@resolay/schema";
+import { HTTPException } from "hono/http-exception";
 import type pg from "pg";
 import type { Database } from "../db/client.ts";
 import { pendingMigrations } from "../db/migrations.ts";
-import { type AppEnv, originCheck, resolveCaller } from "./caller.ts";
+import {
+  type AppEnv,
+  originCheck,
+  resolveCaller,
+  resolveClient,
+} from "./caller.ts";
+import type { TrustedProxies } from "./client-address.ts";
 import { problem, validationHook } from "./problem.ts";
 import { registerAuthRoutes } from "./routes/auth.ts";
 import { registerTokenRoutes } from "./routes/tokens.ts";
 import { registerUserRoutes } from "./routes/users.ts";
 
-export type AppDependencies = { pool: pg.Pool; db: Database; publicUrl: URL };
+export type AppDependencies = {
+  pool: pg.Pool;
+  db: Database;
+  publicUrl: URL;
+  trustedProxies: TrustedProxies;
+};
 
 export function createApp(dependencies: AppDependencies) {
-  const { pool, db, publicUrl } = dependencies;
+  const { pool, db, publicUrl, trustedProxies } = dependencies;
   const app = new OpenAPIHono<AppEnv>({ defaultHook: validationHook });
   app.onError((error, c) => {
+    if (error instanceof HTTPException && error.status < 500) {
+      return problem(c, "validation", {
+        errors: [{ in: "body", pointer: "", detail: error.message }],
+      });
+    }
     process.stderr.write(`${error.stack ?? error}\n`);
     return problem(c, "internal");
   });
@@ -42,7 +59,12 @@ export function createApp(dependencies: AppDependencies) {
   const document = openApiDocument();
   app.openapi(openApiDocumentRoute, (c) => c.json(document, 200));
 
-  app.use("/api/v1/*", originCheck(publicUrl), resolveCaller(db));
+  app.use(
+    "/api/v1/*",
+    originCheck(publicUrl),
+    resolveClient(trustedProxies),
+    resolveCaller(db, publicUrl),
+  );
   registerAuthRoutes(app, dependencies);
   registerTokenRoutes(app, dependencies);
   registerUserRoutes(app, dependencies);

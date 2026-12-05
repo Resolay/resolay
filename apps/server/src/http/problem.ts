@@ -1,9 +1,11 @@
 import type { Hook } from "@hono/zod-openapi";
 import {
   type ProblemSlug,
+  type ProblemStatus,
   type ProblemType,
   problemCatalog,
   problemMediaType,
+  problemStatus,
   problemType,
   type RequestPart,
   type ValidationProblem,
@@ -15,33 +17,47 @@ import type { AppEnv } from "./caller.ts";
 
 const problemHeaders = { "content-type": problemMediaType };
 
-type StatusOf<Slug extends ProblemSlug> =
-  (typeof problemCatalog)[Slug]["status"];
-
 type ProblemBody<Slug extends ProblemSlug> = {
   type: ProblemType<Slug>;
   title: string;
-  status: StatusOf<Slug>;
+  status: ProblemStatus<Slug>;
 };
+
+type ProblemResponse<Slug extends ProblemSlug, Extra> = Response &
+  TypedResponse<
+    JSONParsed<ProblemBody<Slug> & Extra>,
+    ProblemStatus<Slug>,
+    "json"
+  >;
 
 export function problemBody<Slug extends ProblemSlug>(
   slug: Slug,
 ): ProblemBody<Slug> {
-  const { status, title } = problemCatalog[slug];
-  return { type: problemType(slug), title, status: status as StatusOf<Slug> };
+  return {
+    type: problemType(slug),
+    title: problemCatalog[slug].title,
+    status: problemStatus(slug),
+  };
 }
 
-export function problem<
-  Slug extends ProblemSlug,
-  Extra extends Record<string, unknown> = Record<never, never>,
->(
+export function problem<Slug extends ProblemSlug>(
   c: Context,
   slug: Slug,
-  extra: Extra = {} as Extra,
-): Response &
-  TypedResponse<JSONParsed<ProblemBody<Slug> & Extra>, StatusOf<Slug>, "json"> {
-  const body: ProblemBody<Slug> & Extra = { ...problemBody(slug), ...extra };
-  return c.json(body, body.status, problemHeaders);
+): ProblemResponse<Slug, Record<never, never>>;
+export function problem<
+  Slug extends ProblemSlug,
+  Extra extends Record<string, unknown>,
+>(c: Context, slug: Slug, extra: Extra): ProblemResponse<Slug, Extra>;
+export function problem(
+  c: Context,
+  slug: ProblemSlug,
+  extra: Record<string, unknown> = {},
+): Response {
+  return c.json(
+    { ...problemBody(slug), ...extra },
+    problemStatus(slug),
+    problemHeaders,
+  );
 }
 
 const requestPartOfTarget: Record<string, RequestPart> = {

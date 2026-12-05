@@ -16,7 +16,7 @@ import {
 import { one } from "../../db/client.ts";
 import { apiToken } from "../../db/schema.ts";
 import type { AppDependencies } from "../app.ts";
-import { type AppEnv, authorize } from "../caller.ts";
+import { type AppEnv, authorize, authorizeSession } from "../caller.ts";
 import { decodeCursor, pageOf } from "../pagination.ts";
 import { problem } from "../problem.ts";
 
@@ -47,7 +47,7 @@ export function registerTokenRoutes(
   });
 
   app.openapi(createTokenRoute, async (c) => {
-    const auth = authorize(c, "read");
+    const auth = authorizeSession(c, "read");
     if ("denied" in auth) return auth.denied;
     const request = c.req.valid("json");
     const grant = grantScopes(auth.caller.scopes, request.scopes);
@@ -75,7 +75,7 @@ export function registerTokenRoutes(
   });
 
   app.openapi(revokeTokenRoute, async (c) => {
-    const auth = authorize(c, "read");
+    const auth = authorizeSession(c, "read");
     if ("denied" in auth) return auth.denied;
     const { id } = c.req.valid("param");
     const revoked = await db

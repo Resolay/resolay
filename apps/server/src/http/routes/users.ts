@@ -3,7 +3,6 @@ import {
   acceptInviteRoute,
   createInviteRoute,
   deleteInviteRoute,
-  Email,
   getInviteRoute,
   Invite,
   listInvitesRoute,
@@ -14,11 +13,11 @@ import {
 import { and, asc, eq, gt, isNull, sql } from "drizzle-orm";
 import { audit } from "../../auth/audit.ts";
 import { hashPassword, randomUrlToken, sha256 } from "../../auth/secrets.ts";
-import { endSessionsOf, startSession } from "../../auth/sessions.ts";
+import { endAccessOf, startSession } from "../../auth/sessions.ts";
 import { one, type Queryable } from "../../db/client.ts";
-import { actor, apiToken, appUser, invite } from "../../db/schema.ts";
+import { actor, appUser, invite } from "../../db/schema.ts";
 import { createUser, findUser, toUser, usersQuery } from "../../db/users.ts";
-import { updateWorkspaceSettings } from "../../db/workspace.ts";
+import { readWorkspace, updateWorkspaceSettings } from "../../db/workspace.ts";
 import type { AppDependencies } from "../app.ts";
 import {
   type AppEnv,
@@ -133,9 +132,13 @@ export function registerUserRoutes(
     const result = await db.transaction(async (tx) => {
       const [row] = await pendingInviteByToken(tx, token).for("update");
       if (!row) return { outcome: "not-found" } as const;
+      const workspace = await readWorkspace(tx);
+      if (workspace?.settings.localLogin === "admins" && row.role !== "admin") {
+        return { outcome: "local-login-disabled" } as const;
+      }
       const created = await createUser(tx, {
         ...account,
-        email: Email.parse(row.email),
+        email: row.email,
         role: row.role,
         passwordHash,
         breakGlass: false,
@@ -193,11 +196,7 @@ export function registerUserRoutes(
           .update(actor)
           .set({ deactivatedAt: sql`coalesce(${actor.deactivatedAt}, now())` })
           .where(eq(actor.id, id));
-        await endSessionsOf(tx, id);
-        await tx
-          .update(apiToken)
-          .set({ revokedAt: sql`now()` })
-          .where(and(eq(apiToken.actorId, id), isNull(apiToken.revokedAt)));
+        await endAccessOf(tx, id);
       }
       if (change.deactivated === false) {
         await tx

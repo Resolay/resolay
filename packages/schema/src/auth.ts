@@ -164,7 +164,7 @@ export const createTokenRoute = createRoute({
   method: "post",
   path: "/api/v1/me/tokens",
   operationId: "createPersonalAccessToken",
-  security: authenticated,
+  security: [{ sessionCookie: [] }],
   request: {
     body: {
       required: true,
@@ -179,7 +179,7 @@ export const createTokenRoute = createRoute({
     400: validationResponse,
     401: unauthenticatedResponse,
     403: problemResponse(
-      "A requested scope exceeds the caller's own, or the origin does not match.",
+      "The caller used a token instead of a session, a requested scope exceeds the caller's own, or the origin does not match.",
     ),
   },
 });
@@ -188,14 +188,14 @@ export const revokeTokenRoute = createRoute({
   method: "delete",
   path: "/api/v1/me/tokens/{id}",
   operationId: "revokePersonalAccessToken",
-  security: authenticated,
+  security: [{ sessionCookie: [] }],
   request: { params: z.object({ id: TokenId }) },
   responses: {
     204: { description: "The token is revoked." },
     400: validationResponse,
     401: unauthenticatedResponse,
     403: problemResponse(
-      "The credentials lack the scope this needs, or the origin does not match.",
+      "The caller used a token instead of a session, or the origin does not match.",
     ),
     404: problemResponse("No such active token belongs to the caller."),
   },

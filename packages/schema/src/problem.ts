@@ -22,6 +22,10 @@ export const problemCatalog = {
     status: 403,
     title: "A token cannot have scopes its creator lacks",
   },
+  "session-required": {
+    status: 403,
+    title: "This needs a signed-in browser session, not a token",
+  },
   "not-found": { status: 404, title: "Not found" },
   "handle-taken": { status: 409, title: "Handle already in use" },
   "email-taken": { status: 409, title: "Email already in use" },
@@ -32,6 +36,15 @@ export const problemCatalog = {
 } as const;
 
 export type ProblemSlug = keyof typeof problemCatalog;
+
+export type ProblemStatus<Slug extends ProblemSlug> =
+  (typeof problemCatalog)[Slug]["status"];
+
+export function problemStatus<Slug extends ProblemSlug>(
+  slug: Slug,
+): ProblemStatus<Slug> {
+  return problemCatalog[slug].status as ProblemStatus<Slug>;
+}
 
 export type ProblemType<Slug extends ProblemSlug = ProblemSlug> =
   `urn:resolay:problem:${Slug}`;
@@ -48,9 +61,7 @@ function problemFields<Slug extends ProblemSlug>(slug: Slug) {
   return z.object({
     type: z.literal(problemType(slug)),
     title: z.string(),
-    status: z.literal(
-      problemCatalog[slug].status as (typeof problemCatalog)[Slug]["status"],
-    ),
+    status: z.literal(problemStatus(slug)),
     detail: z.string().optional(),
   });
 }

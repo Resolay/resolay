@@ -1,15 +1,22 @@
 import { describe, expect, test, vi } from "vitest";
 import { runAdmin, UsageError } from "../src/cli/admin.ts";
 import type { Config } from "../src/config.ts";
+import { parseTrustedProxies } from "../src/http/client-address.ts";
 import { appFor, publicUrl, send } from "./client.ts";
 import { createDatabase } from "./database.ts";
-import { adminPassword, setUpWorkspace } from "./fixtures.ts";
+import {
+  addUser,
+  adminPassword,
+  personalToken,
+  setUpWorkspace,
+} from "./fixtures.ts";
 
 function configFor(url: string): Config {
   return {
     databaseUrl: url,
     publicUrl,
     setupToken: null,
+    trustedProxies: parseTrustedProxies(undefined),
     migrateOnStart: false,
     port: 0,
   };
@@ -110,6 +117,57 @@ describe("resolay-server admin", () => {
       "SELECT count(*)::int AS n FROM auth_audit WHERE action = 'set-policy'",
     );
     expect(rows[0].n).toBe(2);
+  });
+
+  test("reset-password also revokes the user's personal access tokens", async () => {
+    const workspace = await setUpWorkspace();
+    const token = await personalToken(workspace, workspace.admin, ["read"]);
+    await run(workspace.url, ["reset-password", "--email", "root@example.com"]);
+    const me = await send(workspace.app, "GET", "/api/v1/me", { as: token });
+    expect(me.status).toBe(401);
+  });
+
+  test("transfer-break-glass moves the role to another user with a password, in one step", async () => {
+    const workspace = await setUpWorkspace();
+    const mia = await addUser(workspace, "mia");
+    await run(workspace.url, [
+      "transfer-break-glass",
+      "--to",
+      "mia@example.com",
+    ]);
+    const { rows } = await workspace.pool.query(
+      "SELECT email, role, break_glass FROM app_user ORDER BY email",
+    );
+    expect(rows).toEqual([
+      { email: "mia@example.com", role: "admin", break_glass: true },
+      { email: "root@example.com", role: "admin", break_glass: false },
+    ]);
+    const demote = await send(
+      workspace.app,
+      "PATCH",
+      `/api/v1/users/${mia.id}`,
+      {
+        as: workspace.admin,
+        body: { role: "member" },
+      },
+    );
+    expect(demote.status).toBe(403);
+  });
+
+  test("deactivate works on the break-glass admin and ends its access", async () => {
+    const workspace = await setUpWorkspace();
+    await run(workspace.url, ["deactivate", "--email", "root@example.com"]);
+    const me = await send(workspace.app, "GET", "/api/v1/me", {
+      as: workspace.admin,
+    });
+    expect(me.status).toBe(401);
+  });
+
+  test("set-policy before setup is refused instead of silently doing nothing", async () => {
+    const { url } = await createDatabase();
+    await expect(
+      run(url, ["set-policy", "--local-login", "admins"]),
+    ).rejects.toThrow(UsageError);
   });
 
   test("invalid input is a usage error", async () => {

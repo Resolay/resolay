@@ -1,6 +1,7 @@
 import { sessionCookieName } from "@resolay/schema";
 import { database } from "../src/db/client.ts";
 import { createApp } from "../src/http/app.ts";
+import { parseTrustedProxies } from "../src/http/client-address.ts";
 import type { TestDatabase } from "./database.ts";
 
 export const publicUrl = new URL("https://resolay.test");
@@ -8,7 +9,12 @@ export const publicUrl = new URL("https://resolay.test");
 export type TestApp = ReturnType<typeof createApp>;
 
 export function appFor({ pool }: Pick<TestDatabase, "pool">): TestApp {
-  return createApp({ pool, db: database(pool), publicUrl });
+  return createApp({
+    pool,
+    db: database(pool),
+    publicUrl,
+    trustedProxies: parseTrustedProxies(undefined),
+  });
 }
 
 export type Credentials =

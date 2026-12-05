@@ -7,6 +7,7 @@ import {
   addUser,
   adminPassword,
   memberPassword,
+  personalToken,
   setUpWorkspace,
 } from "./fixtures.ts";
 
@@ -66,6 +67,29 @@ describe("password sign-in", () => {
     expect(wrong.status).toBe(401);
     expect(unknown.status).toBe(401);
     expect(wrong.body).toEqual(unknown.body);
+  });
+
+  test(`a parallel burst of wrong passwords records at most ${loginFailureLimit} failures and blocks the rest`, async () => {
+    const { app, pool } = await setUpWorkspace();
+    const burst = await Promise.all(
+      Array.from({ length: loginFailureLimit + 6 }, () =>
+        send(
+          app,
+          "POST",
+          "/api/v1/auth/login",
+          login("root@example.com", "wrong password"),
+        ),
+      ),
+    );
+    const statuses = burst.map((sent) => sent.status);
+    expect(statuses.filter((status) => status === 401)).toHaveLength(
+      loginFailureLimit,
+    );
+    expect(statuses.filter((status) => status === 429)).toHaveLength(6);
+    const { rows } = await pool.query(
+      "SELECT count(*)::int AS n FROM auth_audit WHERE action = 'login' AND outcome = 'failure'",
+    );
+    expect(rows[0].n).toBe(loginFailureLimit);
   });
 
   test(`after ${loginFailureLimit} failures in 15 minutes even the right password is refused with Retry-After`, async () => {
@@ -211,21 +235,42 @@ describe("cookie requests and the Origin header", () => {
 
   test("bearer requests need no Origin header", async () => {
     const workspace = await setUpWorkspace();
-    const created = await send(workspace.app, "POST", "/api/v1/me/tokens", {
-      as: workspace.admin,
-      body: { name: "cli", scopes: ["read"] },
-    });
-    const secret = (created.body as { secret: string }).secret;
+    const token = await personalToken(workspace, workspace.admin, ["admin"]);
     const sent = await send(
       workspace.app,
-      "DELETE",
-      `/api/v1/me/tokens/${(created.body as { id: string }).id}`,
+      "PATCH",
+      "/api/v1/admin/auth-policy",
       {
-        as: { kind: "token", secret },
+        as: token,
         origin: null,
+        body: { localLogin: "all" },
       },
     );
-    expect(sent.status).toBe(204);
+    expect(sent.status).toBe(200);
+  });
+
+  test("using a session that is due for renewal re-issues its cookie", async () => {
+    const { app, admin, pool } = await setUpWorkspace();
+    const fresh = await send(app, "GET", "/api/v1/me", { as: admin });
+    expect(fresh.headers.get("set-cookie")).toBeNull();
+    await pool.query(
+      "UPDATE web_session SET expires_at = now() + interval '2 days'",
+    );
+    const renewed = await send(app, "GET", "/api/v1/me", { as: admin });
+    expect(renewed.headers.get("set-cookie")).toMatch(/Max-Age=2592000/);
+  });
+
+  test("malformed JSON is a validation problem, not a server error", async () => {
+    const { app } = await setUpWorkspace();
+    const response = await app.request("/api/v1/auth/login", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: "{not json",
+    });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({
+      type: "urn:resolay:problem:validation",
+    });
   });
 
   test("reads with a cookie need no Origin header", async () => {
