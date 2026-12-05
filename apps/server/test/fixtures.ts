@@ -1,0 +1,88 @@
+import { CreatedInvite, type WorkspaceRole } from "@resolay/schema";
+import { expect } from "vitest";
+import { prepareSetup } from "../src/auth/setup.ts";
+import { database } from "../src/db/client.ts";
+import {
+  appFor,
+  type Credentials,
+  send,
+  session,
+  type TestApp,
+} from "./client.ts";
+import { createDatabase, type TestDatabase } from "./database.ts";
+
+export const adminPassword = "correct horse battery staple";
+export const memberPassword = "member password 12345";
+
+export type Workspace = TestDatabase & {
+  app: TestApp;
+  admin: Credentials;
+};
+
+export async function setUpWorkspace(): Promise<Workspace> {
+  const testDatabase = await createDatabase();
+  const app = appFor(testDatabase);
+  const token = await prepareSetup(database(testDatabase.pool), null);
+  const sent = await send(app, "POST", "/api/v1/setup", {
+    body: {
+      token,
+      workspaceName: "Acme",
+      admin: {
+        email: "root@example.com",
+        handle: "root",
+        displayName: "Root",
+        password: adminPassword,
+      },
+    },
+  });
+  expect(sent.status).toBe(201);
+  return { ...testDatabase, app, admin: session(sent) };
+}
+
+export async function invite(
+  { app, admin }: Workspace,
+  email: string,
+  role: WorkspaceRole = "member",
+): Promise<string> {
+  const sent = await send(app, "POST", "/api/v1/invites", {
+    as: admin,
+    body: { email, role },
+  });
+  expect(sent.status).toBe(201);
+  const url = new URL(CreatedInvite.parse(sent.body).url);
+  return new URLSearchParams(url.hash.slice(1)).get("token") as string;
+}
+
+export async function addUser(
+  workspace: Workspace,
+  handle: string,
+  role: WorkspaceRole = "member",
+): Promise<{ credentials: Credentials; id: string }> {
+  const token = await invite(workspace, `${handle}@example.com`, role);
+  const sent = await send(
+    workspace.app,
+    "POST",
+    `/api/v1/invite-tokens/${token}/accept`,
+    {
+      body: { handle, displayName: handle, password: memberPassword },
+    },
+  );
+  expect(sent.status).toBe(201);
+  return {
+    credentials: session(sent),
+    id: (sent.body as { id: string }).id,
+  };
+}
+
+export async function personalToken(
+  { app }: Workspace,
+  as: Credentials,
+  scopes: string[],
+): Promise<Credentials> {
+  const sent = await send(app, "POST", "/api/v1/me/tokens", {
+    as,
+    body: { name: "test", scopes },
+  });
+  expect(sent.status).toBe(201);
+  return { kind: "token", secret: (sent.body as { secret: string }).secret };
+}

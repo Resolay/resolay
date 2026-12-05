@@ -1,0 +1,150 @@
+import { lookup as dnsLookup } from "node:dns";
+import { BlockList, isIP, type LookupFunction } from "node:net";
+
+export type EgressAllowList = {
+  addresses: BlockList;
+  hostnames: ReadonlySet<string>;
+  suffixes: readonly string[];
+};
+
+export class EgressConfigError extends Error {}
+
+const privateRanges: readonly [string, number, "ipv4" | "ipv6"][] = [
+  ["0.0.0.0", 8, "ipv4"],
+  ["10.0.0.0", 8, "ipv4"],
+  ["100.64.0.0", 10, "ipv4"],
+  ["127.0.0.0", 8, "ipv4"],
+  ["169.254.0.0", 16, "ipv4"],
+  ["172.16.0.0", 12, "ipv4"],
+  ["192.168.0.0", 16, "ipv4"],
+  ["::", 128, "ipv6"],
+  ["::1", 128, "ipv6"],
+  ["fc00::", 7, "ipv6"],
+  ["fe80::", 10, "ipv6"],
+];
+
+const blockedAddresses = new BlockList();
+for (const [network, prefix, family] of privateRanges) {
+  blockedAddresses.addSubnet(network, prefix, family);
+}
+
+const hostnamePattern =
+  /^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/;
+
+function family(address: string): "ipv4" | "ipv6" {
+  return isIP(address) === 4 ? "ipv4" : "ipv6";
+}
+
+export function hostOf(url: URL): string {
+  return url.hostname.replace(/^\[|\]$/g, "");
+}
+
+export function parseEgressAllow(value: string | undefined): EgressAllowList {
+  const addresses = new BlockList();
+  const hostnames = new Set<string>();
+  const suffixes: string[] = [];
+  const entries = (value ?? "")
+    .split(",")
+    .map((entry) => entry.trim())
+    .filter((entry) => entry !== "");
+  for (const entry of entries) {
+    const [network = "", prefix, ...extra] = entry.split("/");
+    const ipVersion = isIP(network);
+    const maxBits = ipVersion === 4 ? 32 : 128;
+    if (ipVersion !== 0 && prefix === undefined) {
+      addresses.addAddress(network, family(network));
+    } else if (
+      ipVersion !== 0 &&
+      extra.length === 0 &&
+      /^\d+$/.test(prefix ?? "") &&
+      Number(prefix) <= maxBits
+    ) {
+      addresses.addSubnet(network, Number(prefix), family(network));
+    } else if (
+      entry.startsWith("*.") &&
+      hostnamePattern.test(entry.slice(2).toLowerCase())
+    ) {
+      suffixes.push(entry.slice(1).toLowerCase());
+    } else if (hostnamePattern.test(entry.toLowerCase())) {
+      hostnames.add(entry.toLowerCase());
+    } else {
+      throw new EgressConfigError(
+        `RESOLAY_EGRESS_ALLOW: invalid entry "${entry}"`,
+      );
+    }
+  }
+  return { addresses, hostnames, suffixes };
+}
+
+export function isPrivateAddress(address: string): boolean {
+  return blockedAddresses.check(address, family(address));
+}
+
+export function hostnameAllowed(
+  allow: EgressAllowList,
+  hostname: string,
+): boolean {
+  const name = hostname.toLowerCase();
+  return (
+    allow.hostnames.has(name) ||
+    allow.suffixes.some((suffix) => name.endsWith(suffix))
+  );
+}
+
+export function explicitlyAllowed(
+  allow: EgressAllowList,
+  host: string,
+): boolean {
+  return isIP(host) === 0
+    ? hostnameAllowed(allow, host)
+    : allow.addresses.check(host, family(host));
+}
+
+export function destinationAllowed(
+  allow: EgressAllowList,
+  hostname: string,
+  address: string,
+): boolean {
+  return (
+    !isPrivateAddress(address) ||
+    allow.addresses.check(address, family(address)) ||
+    hostnameAllowed(allow, hostname)
+  );
+}
+
+export class EgressBlockedError extends Error {
+  readonly code = "egress-blocked";
+}
+
+export function checkedLookup(allow: EgressAllowList): LookupFunction {
+  return (hostname, options, callback) => {
+    dnsLookup(hostname, { all: true }, (error, addresses) => {
+      if (error) return callback(error, []);
+      const [first] = addresses;
+      const blocked = addresses.find(
+        (entry) => !destinationAllowed(allow, hostname, entry.address),
+      );
+      if (blocked || !first) {
+        return callback(
+          new EgressBlockedError(
+            `${hostname} resolves to ${blocked?.address ?? "nothing"}`,
+          ),
+          [],
+        );
+      }
+      if (options.all) return callback(null, addresses);
+      callback(null, first.address, first.family);
+    });
+  };
+}
+
+export function resolveAllowed(
+  allow: EgressAllowList,
+  host: string,
+): Promise<boolean> {
+  return new Promise((resolve) => {
+    checkedLookup(allow)(host, { all: true }, (error) =>
+      resolve(error === null),
+    );
+  });
+}

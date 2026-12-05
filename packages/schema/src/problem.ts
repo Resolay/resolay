@@ -2,11 +2,83 @@ import { z } from "@hono/zod-openapi";
 
 export const problemCatalog = {
   validation: { status: 400, title: "Request validation failed" },
+  "sso-flow-missing": {
+    status: 400,
+    title: "No single sign-on is in progress in this browser, or it expired",
+  },
+  "sso-state-mismatch": {
+    status: 400,
+    title: "The identity provider answered a different sign-in",
+  },
+  unauthenticated: { status: 401, title: "Authentication required" },
+  "invalid-credentials": { status: 401, title: "Invalid email or password" },
+  "sso-failed": {
+    status: 401,
+    title: "The identity provider's answer was rejected",
+  },
+  forbidden: { status: 403, title: "Not allowed" },
+  "origin-mismatch": {
+    status: 403,
+    title: "Origin does not match the public URL",
+  },
+  "invalid-setup-token": { status: 403, title: "Invalid setup token" },
+  "local-login-disabled": {
+    status: 403,
+    title: "Password sign-in is limited to admins",
+  },
+  "break-glass-protected": {
+    status: 403,
+    title: "The break-glass admin can only be changed from the server CLI",
+  },
+  "scope-exceeds-caller": {
+    status: 403,
+    title: "A token cannot have scopes its creator lacks",
+  },
+  "session-required": {
+    status: 403,
+    title: "This needs a signed-in browser session, not a token",
+  },
+  "sso-denied": { status: 403, title: "Single sign-on refused" },
+  "not-found": { status: 404, title: "Not found" },
+  "handle-taken": { status: 409, title: "Handle already in use" },
+  "email-taken": { status: 409, title: "Email already in use" },
+  "slug-taken": { status: 409, title: "Slug already in use" },
+  "last-sign-in-method": {
+    status: 409,
+    title: "The account has no other way to sign in",
+  },
+  "identity-provider-in-use": {
+    status: 409,
+    title: "Linked identities depend on this identity provider",
+  },
+  "events-pruned": {
+    status: 410,
+    title: "Retention already pruned the requested events",
+  },
+  "egress-blocked": {
+    status: 422,
+    title: "The URL is not an allowed destination",
+  },
+  "too-many-attempts": { status: 429, title: "Too many failed sign-ins" },
+  internal: { status: 500, title: "Internal server error" },
+  "sso-provider-unavailable": {
+    status: 502,
+    title: "The identity provider could not be reached",
+  },
   "database-unavailable": { status: 503, title: "Database unavailable" },
   "migrations-pending": { status: 503, title: "Database migrations pending" },
 } as const;
 
 export type ProblemSlug = keyof typeof problemCatalog;
+
+export type ProblemStatus<Slug extends ProblemSlug> =
+  (typeof problemCatalog)[Slug]["status"];
+
+export function problemStatus<Slug extends ProblemSlug>(
+  slug: Slug,
+): ProblemStatus<Slug> {
+  return problemCatalog[slug].status as ProblemStatus<Slug>;
+}
 
 export type ProblemType<Slug extends ProblemSlug = ProblemSlug> =
   `urn:resolay:problem:${Slug}`;
@@ -19,15 +91,30 @@ export function problemType<Slug extends ProblemSlug>(
   return `urn:resolay:problem:${slug}`;
 }
 
-function problemFields<Slug extends ProblemSlug>(slug: Slug) {
+export function problemFields<Slug extends ProblemSlug>(slug: Slug) {
   return z.object({
     type: z.literal(problemType(slug)),
     title: z.string(),
-    status: z.literal(
-      problemCatalog[slug].status as (typeof problemCatalog)[Slug]["status"],
-    ),
+    status: z.literal(problemStatus(slug)),
     detail: z.string().optional(),
   });
+}
+
+export const Problem = z
+  .looseObject({
+    type: z.string().openapi({ example: "urn:resolay:problem:not-found" }),
+    title: z.string(),
+    status: z.number().int(),
+    detail: z.string().optional(),
+  })
+  .openapi("Problem");
+export type Problem = z.infer<typeof Problem>;
+
+export function problemResponse(description: string) {
+  return {
+    description,
+    content: { [problemMediaType]: { schema: Problem } },
+  };
 }
 
 export const RequestPart = z
@@ -48,6 +135,11 @@ export const ValidationProblem = problemFields("validation")
   .extend({ errors: z.array(ValidationIssue) })
   .openapi("ValidationProblem");
 export type ValidationProblem = z.infer<typeof ValidationProblem>;
+
+export const validationResponse = {
+  description: "The request failed validation.",
+  content: { [problemMediaType]: { schema: ValidationProblem } },
+};
 
 export const DatabaseUnavailableProblem = problemFields(
   "database-unavailable",

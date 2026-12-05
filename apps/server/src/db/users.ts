@@ -1,0 +1,105 @@
+import {
+  type Email,
+  type Handle,
+  User,
+  type WorkspaceRole,
+} from "@resolay/schema";
+import { eq } from "drizzle-orm";
+import { isUniqueViolation, one, type Queryable } from "./client.ts";
+import { actor, appUser, uniqueConstraint } from "./schema.ts";
+
+export const userColumns = {
+  id: actor.id,
+  handle: actor.handle,
+  displayName: actor.displayName,
+  createdAt: actor.createdAt,
+  deactivatedAt: actor.deactivatedAt,
+  email: appUser.email,
+  role: appUser.role,
+  breakGlass: appUser.breakGlass,
+};
+
+export type UserRow = {
+  id: string;
+  handle: string;
+  displayName: string;
+  createdAt: Date;
+  deactivatedAt: Date | null;
+  email: string;
+  role: WorkspaceRole;
+  breakGlass: boolean;
+};
+
+export function toUser(row: UserRow): User {
+  return User.parse({
+    ...row,
+    kind: "human",
+    createdAt: row.createdAt.toISOString(),
+    deactivatedAt: row.deactivatedAt?.toISOString() ?? null,
+  });
+}
+
+export function usersQuery(db: Queryable) {
+  return db
+    .select(userColumns)
+    .from(appUser)
+    .innerJoin(actor, eq(actor.id, appUser.actorId));
+}
+
+export async function findUser(
+  db: Queryable,
+  id: string,
+): Promise<User | null> {
+  const [row] = await usersQuery(db).where(eq(appUser.actorId, id));
+  return row ? toUser(row) : null;
+}
+
+export type NewUser = {
+  email: Email;
+  handle: Handle;
+  displayName: string;
+  role: WorkspaceRole;
+  passwordHash: string | null;
+  breakGlass: boolean;
+};
+
+export type CreateUserResult =
+  | { created: true; user: User }
+  | { created: false; conflict: "handle-taken" | "email-taken" };
+
+export async function createUser(
+  db: Queryable,
+  newUser: NewUser,
+): Promise<CreateUserResult> {
+  try {
+    return await db.transaction(async (tx) => {
+      const { id } = one(
+        await tx
+          .insert(actor)
+          .values({
+            kind: "human",
+            handle: newUser.handle,
+            displayName: newUser.displayName,
+          })
+          .returning({ id: actor.id }),
+      );
+      await tx.insert(appUser).values({
+        actorId: id,
+        email: newUser.email,
+        role: newUser.role,
+        passwordHash: newUser.passwordHash,
+        breakGlass: newUser.breakGlass,
+      });
+      const user = toUser(one(await usersQuery(tx).where(eq(actor.id, id))));
+      return { created: true as const, user };
+    });
+  } catch (error) {
+    if (isUniqueViolation(error, uniqueConstraint.actorHandle)) {
+      return { created: false, conflict: "handle-taken" };
+    }
+    if (isUniqueViolation(error, uniqueConstraint.userEmail)) {
+      return { created: false, conflict: "email-taken" };
+    }
+    throw error;
+  }
+}

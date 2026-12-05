@@ -6,7 +6,12 @@
     "useIgnoreFile": true
   },
   "files": {
-    "includes": ["**", "!packages/schema/openapi.json", "!apps/server/drizzle"]
+    "includes": [
+      "**",
+      "!packages/schema/openapi.json",
+      "!apps/server/drizzle",
+      "!.claude"
+    ]
   },
   "formatter": {
     "indentStyle": "space"

@@ -7,7 +7,7 @@ export type Comment = { line: number; column: number; text: string };
 const scannedFile = /\.(?:ts|tsx|mts|cts|js|jsx|mjs|cjs)$/;
 
 const allowedDirectives = [
-  /^\/\/\s*@ts-expect-error\b/,
+  /^\/\/\s*@ts-expect-error\s+\S/,
   /^\/[/*]\s*biome-ignore(?:-all|-start|-end)?\b/,
 ];
 

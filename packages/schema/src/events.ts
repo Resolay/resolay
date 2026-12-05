@@ -1,0 +1,148 @@
+import { createRoute, z } from "@hono/zod-openapi";
+import { ActorId, User } from "./actors.ts";
+import {
+  authenticated,
+  missingScopeResponse,
+  unauthenticatedResponse,
+} from "./auth.ts";
+import { problemResponse, validationResponse } from "./problem.ts";
+
+export const EventSeq = z.number().int().min(1).openapi("EventSeq");
+export type EventSeq = z.infer<typeof EventSeq>;
+
+export const EventId = z.uuid().brand<"EventId">().openapi("EventId");
+export type EventId = z.infer<typeof EventId>;
+
+export const ActorKind = z
+  .enum(["human", "agent", "system"])
+  .openapi("ActorKind");
+export type ActorKind = z.infer<typeof ActorKind>;
+
+export const SubjectType = z.enum(["actor", "webhook"]).openapi("SubjectType");
+export type SubjectType = z.infer<typeof SubjectType>;
+
+const envelopeFields = {
+  id: EventId,
+  seq: EventSeq,
+  occurredAt: z.iso.datetime(),
+  actor: z.object({ id: ActorId, kind: ActorKind }),
+  subject: z.object({ type: SubjectType, id: z.uuid() }),
+  taskId: z.uuid().nullable(),
+  projectId: z.uuid().nullable(),
+  schemaVersion: z.literal(1),
+};
+
+export const WebhookId = z.uuid().brand<"WebhookId">().openapi("WebhookId");
+export type WebhookId = z.infer<typeof WebhookId>;
+
+export const DisabledReason = z
+  .enum(["paused", "gone", "failing"])
+  .openapi("DisabledReason");
+export type DisabledReason = z.infer<typeof DisabledReason>;
+
+export const ActorCreatedEvent = z
+  .object({
+    ...envelopeFields,
+    type: z.literal("actor.created"),
+    data: z.object({ object: User }),
+  })
+  .openapi("ActorCreatedEvent");
+
+export const ActorUpdatedEvent = z
+  .object({
+    ...envelopeFields,
+    type: z.literal("actor.updated"),
+    data: z.object({ object: User, previous: User.partial() }),
+  })
+  .openapi("ActorUpdatedEvent");
+
+export const ActorDeactivatedEvent = z
+  .object({
+    ...envelopeFields,
+    type: z.literal("actor.deactivated"),
+    data: z.object({ object: User }),
+  })
+  .openapi("ActorDeactivatedEvent");
+
+export const WebhookPingEvent = z
+  .object({
+    ...envelopeFields,
+    type: z.literal("webhook.ping"),
+    data: z.object({ object: z.object({ id: WebhookId }) }),
+  })
+  .openapi("WebhookPingEvent");
+
+export const WebhookDisabledEvent = z
+  .object({
+    ...envelopeFields,
+    type: z.literal("webhook.disabled"),
+    data: z.object({
+      object: z.object({
+        id: WebhookId,
+        ownerId: ActorId,
+        disabledReason: DisabledReason,
+      }),
+    }),
+  })
+  .openapi("WebhookDisabledEvent");
+
+export const Event = z
+  .discriminatedUnion("type", [
+    ActorCreatedEvent,
+    ActorUpdatedEvent,
+    ActorDeactivatedEvent,
+    WebhookPingEvent,
+    WebhookDisabledEvent,
+  ])
+  .openapi("Event");
+export type Event = z.infer<typeof Event>;
+export type EventType = Event["type"];
+
+export const EventTypePattern = z
+  .string()
+  .regex(/^(\*|[a-z_]+\.(\*|[a-z_]+))$/, {
+    error:
+      'Use an event type such as "actor.created", or a glob such as "actor.*" or "*".',
+  })
+  .openapi("EventTypePattern", { example: "actor.*" });
+
+export const EventsQuery = z.object({
+  after: z.coerce.number().int().min(0).default(0),
+  types: z
+    .string()
+    .optional()
+    .transform((value) => (value ? value.split(",") : []))
+    .pipe(z.array(EventTypePattern))
+    .openapi({
+      type: "string",
+      description: "Comma-separated event types or globs. Empty means all.",
+      example: "actor.*,webhook.disabled",
+    }),
+  limit: z.coerce.number().int().min(1).max(500).default(100),
+});
+
+export const EventsPage = z
+  .object({ data: z.array(Event), lastSeq: z.number().int().min(0) })
+  .openapi("EventsPage");
+export type EventsPage = z.infer<typeof EventsPage>;
+
+export const listEventsRoute = createRoute({
+  method: "get",
+  path: "/api/v1/events",
+  operationId: "listEvents",
+  security: authenticated,
+  request: { query: EventsQuery },
+  responses: {
+    200: {
+      description:
+        "Events after `after` that the caller may read, in `seq` order. `lastSeq` is the cursor for the next call.",
+      content: { "application/json": { schema: EventsPage } },
+    },
+    400: validationResponse,
+    401: unauthenticatedResponse,
+    403: missingScopeResponse,
+    410: problemResponse(
+      "Retention already pruned events after `after`. The problem's `oldestSeq` is the oldest event kept.",
+    ),
+  },
+});

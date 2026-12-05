@@ -6,6 +6,11 @@ services:
       dockerfile: docker/Dockerfile
     environment:
       DATABASE_URL: postgres://resolay:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@db:5432/resolay
+      RESOLAY_PUBLIC_URL: ${RESOLAY_PUBLIC_URL:-http://localhost:3000}
+      RESOLAY_SECRET_KEY: ${RESOLAY_SECRET_KEY:?set RESOLAY_SECRET_KEY to the output of openssl rand -base64 32}
+      RESOLAY_SETUP_TOKEN:
+      RESOLAY_EGRESS_ALLOW:
+      RESOLAY_ROLE:
     ports:
       - "3000:3000"
     depends_on:

@@ -1,0 +1,55 @@
+import { z } from "@hono/zod-openapi";
+
+export const ActorId = z.uuid().brand<"ActorId">().openapi("ActorId");
+export type ActorId = z.infer<typeof ActorId>;
+
+export const Email = z
+  .email()
+  .max(254)
+  .transform((email) => email.toLowerCase())
+  .brand<"Email">()
+  .openapi("Email", { type: "string", format: "email" });
+export type Email = z.infer<typeof Email>;
+
+export const systemHandle = "system";
+
+export const Handle = z
+  .string()
+  .regex(/^[a-z0-9][a-z0-9_-]{0,38}$/, {
+    error:
+      "Use 1 to 39 lowercase letters, digits, hyphens, or underscores, starting with a letter or digit.",
+  })
+  .refine((handle) => handle !== systemHandle, {
+    error: `The handle "${systemHandle}" is reserved.`,
+  })
+  .brand<"Handle">()
+  .openapi("Handle", { example: "alice" });
+export type Handle = z.infer<typeof Handle>;
+
+export const DisplayName = z.string().trim().min(1).max(100);
+
+export const Password = z
+  .string()
+  .min(12)
+  .max(1024)
+  .openapi("Password", { format: "password" });
+
+export const WorkspaceRole = z
+  .enum(["admin", "member"])
+  .openapi("WorkspaceRole");
+export type WorkspaceRole = z.infer<typeof WorkspaceRole>;
+
+export const User = z
+  .object({
+    id: ActorId,
+    kind: z.literal("human"),
+    handle: Handle,
+    displayName: z.string(),
+    email: Email,
+    role: WorkspaceRole,
+    breakGlass: z.boolean(),
+    createdAt: z.iso.datetime(),
+    deactivatedAt: z.iso.datetime().nullable(),
+  })
+  .openapi("User");
+export type User = z.infer<typeof User>;

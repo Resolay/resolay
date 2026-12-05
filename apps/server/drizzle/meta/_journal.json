@@ -8,6 +8,27 @@
       "when": 1796497236272,
       "tag": "0000_initial",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1796498558822,
+      "tag": "0001_local_auth",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796499279254,
+      "tag": "0002_events_webhooks",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1796500600122,
+      "tag": "0003_single_sign_on",
+      "breakpoints": true
     }
   ]
 }

@@ -5,14 +5,49 @@ import {
   openApiDocumentRoute,
   readyzRoute,
 } from "@resolay/schema";
+import { HTTPException } from "hono/http-exception";
 import type pg from "pg";
+import type { Database } from "../db/client.ts";
 import { pendingMigrations } from "../db/migrations.ts";
+import type { EgressAllowList } from "../events/egress.ts";
+import type { SecretKey } from "../secret-box.ts";
+import {
+  type AppEnv,
+  originCheck,
+  resolveCaller,
+  resolveClient,
+} from "./caller.ts";
+import type { TrustedProxies } from "./client-address.ts";
 import { problem, validationHook } from "./problem.ts";
+import { registerAuthRoutes } from "./routes/auth.ts";
+import { registerEventRoutes } from "./routes/events.ts";
+import { registerIdentityProviderRoutes } from "./routes/identity-providers.ts";
+import { registerSsoRoutes } from "./routes/sso.ts";
+import { registerTokenRoutes } from "./routes/tokens.ts";
+import { registerUserRoutes } from "./routes/users.ts";
+import { registerWebhookRoutes } from "./routes/webhooks.ts";
 
-export type AppDependencies = { pool: pg.Pool };
+export type AppDependencies = {
+  pool: pg.Pool;
+  db: Database;
+  publicUrl: URL;
+  trustedProxies: TrustedProxies;
+  secretKey: SecretKey;
+  egressAllow: EgressAllowList;
+};
 
-export function createApp({ pool }: AppDependencies) {
-  const app = new OpenAPIHono({ defaultHook: validationHook });
+export function createApp(dependencies: AppDependencies) {
+  const { pool, db, publicUrl, trustedProxies } = dependencies;
+  const app = new OpenAPIHono<AppEnv>({ defaultHook: validationHook });
+  app.onError((error, c) => {
+    if (error instanceof HTTPException && error.status < 500) {
+      return problem(c, "validation", {
+        errors: [{ in: "body", pointer: "", detail: error.message }],
+      });
+    }
+    process.stderr.write(`${error.stack ?? error}\n`);
+    return problem(c, "internal");
+  });
 
   app.openapi(healthzRoute, (c) => c.json({ status: "ok" as const }, 200));
 
@@ -31,6 +66,20 @@ export function createApp({ pool }: AppDependencies) {
 
   const document = openApiDocument();
   app.openapi(openApiDocumentRoute, (c) => c.json(document, 200));
+
+  app.use(
+    "/api/v1/*",
+    originCheck(publicUrl),
+    resolveClient(trustedProxies),
+    resolveCaller(db, publicUrl),
+  );
+  registerAuthRoutes(app, dependencies);
+  registerTokenRoutes(app, dependencies);
+  registerUserRoutes(app, dependencies);
+  registerEventRoutes(app, dependencies);
+  registerWebhookRoutes(app, dependencies);
+  registerSsoRoutes(app, dependencies);
+  registerIdentityProviderRoutes(app, dependencies);
 
   return app;
 }

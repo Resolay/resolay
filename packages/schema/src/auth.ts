@@ -1,0 +1,207 @@
+import { createRoute, z } from "@hono/zod-openapi";
+import { DisplayName, Email, Handle, Password, User } from "./actors.ts";
+import { SsoProviderSummary } from "./identity-providers.ts";
+import { PageQuery, page } from "./pagination.ts";
+import { problemResponse, validationResponse } from "./problem.ts";
+import {
+  CreatedPersonalAccessToken,
+  CreatePersonalAccessToken,
+  PersonalAccessToken,
+  TokenId,
+} from "./tokens.ts";
+
+export const sessionCookieName = "resolay_session";
+
+export const authenticated = [{ bearerAuth: [] }, { sessionCookie: [] }];
+
+export const LocalLogin = z.enum(["all", "admins"]).openapi("LocalLogin");
+export type LocalLogin = z.infer<typeof LocalLogin>;
+
+export const Instance = z
+  .object({
+    setupComplete: z.boolean(),
+    workspaceName: z.string().nullable(),
+    localLogin: LocalLogin,
+    ssoProviders: z.array(SsoProviderSummary).openapi({
+      description:
+        "Enabled single sign-on providers. Sign in at `/api/v1/auth/sso/{slug}/start`.",
+    }),
+  })
+  .openapi("Instance");
+export type Instance = z.infer<typeof Instance>;
+
+export const WorkspaceName = z.string().trim().min(1).max(100);
+
+export const NewAccount = z.object({
+  handle: Handle,
+  displayName: DisplayName,
+  password: Password,
+});
+
+export const SetupRequest = z
+  .object({
+    token: z.string().min(1),
+    workspaceName: WorkspaceName,
+    admin: NewAccount.extend({ email: Email }),
+  })
+  .openapi("SetupRequest");
+export type SetupRequest = z.infer<typeof SetupRequest>;
+
+export const LoginRequest = z
+  .object({ email: Email, password: z.string().min(1).max(1024) })
+  .openapi("LoginRequest");
+export type LoginRequest = z.infer<typeof LoginRequest>;
+
+export const unauthenticatedResponse = problemResponse(
+  "Missing or invalid credentials.",
+);
+
+export const missingScopeResponse = problemResponse(
+  "The credentials lack the scope this needs.",
+);
+
+const userBody = {
+  content: { "application/json": { schema: User } },
+};
+
+export const instanceRoute = createRoute({
+  method: "get",
+  path: "/api/v1/instance",
+  operationId: "getInstance",
+  responses: {
+    200: {
+      description: "Public information about this instance.",
+      content: { "application/json": { schema: Instance } },
+    },
+  },
+});
+
+export const setupRoute = createRoute({
+  method: "post",
+  path: "/api/v1/setup",
+  operationId: "completeSetup",
+  request: {
+    body: {
+      required: true,
+      content: { "application/json": { schema: SetupRequest } },
+    },
+  },
+  responses: {
+    201: {
+      description:
+        "The workspace and its break-glass admin exist, and the response sets a session cookie for the admin.",
+      ...userBody,
+    },
+    400: validationResponse,
+    403: problemResponse("The setup token is wrong."),
+    404: problemResponse("Setup is already complete."),
+  },
+});
+
+export const loginRoute = createRoute({
+  method: "post",
+  path: "/api/v1/auth/login",
+  operationId: "logIn",
+  request: {
+    body: {
+      required: true,
+      content: { "application/json": { schema: LoginRequest } },
+    },
+  },
+  responses: {
+    200: {
+      description: "Signed in. The response sets a session cookie.",
+      ...userBody,
+    },
+    400: validationResponse,
+    401: problemResponse("The email or password is wrong."),
+    403: problemResponse(
+      "Password sign-in is limited to admins, or the origin does not match.",
+    ),
+    429: problemResponse(
+      "Too many failed sign-ins from this address. Retry after the `Retry-After` header.",
+    ),
+  },
+});
+
+export const logoutRoute = createRoute({
+  method: "post",
+  path: "/api/v1/auth/logout",
+  operationId: "logOut",
+  responses: {
+    204: { description: "The session is ended and its cookie cleared." },
+    403: problemResponse("The origin does not match."),
+  },
+});
+
+export const meRoute = createRoute({
+  method: "get",
+  path: "/api/v1/me",
+  operationId: "getMe",
+  security: authenticated,
+  responses: {
+    200: { description: "The calling user.", ...userBody },
+    401: unauthenticatedResponse,
+    403: missingScopeResponse,
+  },
+});
+
+export const listTokensRoute = createRoute({
+  method: "get",
+  path: "/api/v1/me/tokens",
+  operationId: "listPersonalAccessTokens",
+  security: authenticated,
+  request: { query: PageQuery },
+  responses: {
+    200: {
+      description: "The caller's active personal access tokens.",
+      content: {
+        "application/json": { schema: page(PersonalAccessToken) },
+      },
+    },
+    400: validationResponse,
+    401: unauthenticatedResponse,
+    403: missingScopeResponse,
+  },
+});
+
+export const createTokenRoute = createRoute({
+  method: "post",
+  path: "/api/v1/me/tokens",
+  operationId: "createPersonalAccessToken",
+  security: [{ sessionCookie: [] }],
+  request: {
+    body: {
+      required: true,
+      content: { "application/json": { schema: CreatePersonalAccessToken } },
+    },
+  },
+  responses: {
+    201: {
+      description: "The token. Its secret appears only in this response.",
+      content: { "application/json": { schema: CreatedPersonalAccessToken } },
+    },
+    400: validationResponse,
+    401: unauthenticatedResponse,
+    403: problemResponse(
+      "The caller used a token instead of a session, a requested scope exceeds the caller's own, or the origin does not match.",
+    ),
+  },
+});
+
+export const revokeTokenRoute = createRoute({
+  method: "delete",
+  path: "/api/v1/me/tokens/{id}",
+  operationId: "revokePersonalAccessToken",
+  security: [{ sessionCookie: [] }],
+  request: { params: z.object({ id: TokenId }) },
+  responses: {
+    204: { description: "The token is revoked." },
+    400: validationResponse,
+    401: unauthenticatedResponse,
+    403: problemResponse(
+      "The caller used a token instead of a session, or the origin does not match.",
+    ),
+    404: problemResponse("No such active token belongs to the caller."),
+  },
+});

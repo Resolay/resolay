@@ -1,0 +1,327 @@
+import { randomBytes } from "node:crypto";
+import type { OpenAPIHono } from "@hono/zod-openapi";
+import {
+  createWebhookRoute,
+  deleteWebhookRoute,
+  getWebhookRoute,
+  listDeliveriesRoute,
+  listWebhooksRoute,
+  pingWebhookRoute,
+  replayWebhookRoute,
+  rotateWebhookSecretRoute,
+  updateWebhookRoute,
+  WebhookDelivery,
+  WebhookSubscription,
+} from "@resolay/schema";
+import { and, asc, desc, eq, gt, lt, lte, min, sql } from "drizzle-orm";
+import type { Queryable } from "../../db/client.ts";
+import { one } from "../../db/client.ts";
+import {
+  event,
+  eventLogHead,
+  webhookDelivery,
+  webhookSubscription,
+} from "../../db/schema.ts";
+import { ownerViewer } from "../../events/dispatcher.ts";
+import {
+  type EgressAllowList,
+  explicitlyAllowed,
+  hostOf,
+  resolveAllowed,
+} from "../../events/egress.ts";
+import {
+  newEvent,
+  notifyEvents,
+  transactWithEvents,
+} from "../../events/log.ts";
+import { subscriptionMatches } from "../../events/matching.ts";
+import { seal } from "../../secret-box.ts";
+import type { AppDependencies } from "../app.ts";
+import { type AppEnv, authorize, type Caller } from "../caller.ts";
+import { decodeCursor, pageOf } from "../pagination.ts";
+import { problem } from "../problem.ts";
+
+type SubscriptionRow = typeof webhookSubscription.$inferSelect;
+
+function toSubscription(row: SubscriptionRow): WebhookSubscription {
+  return WebhookSubscription.parse({
+    ...row,
+    createdAt: row.createdAt.toISOString(),
+  });
+}
+
+const replayBatch = 1000;
+
+function newSecret(): string {
+  return `whsec_${randomBytes(32).toString("base64")}`;
+}
+
+export async function urlAllowed(
+  allow: EgressAllowList,
+  url: string,
+): Promise<boolean> {
+  const parsed = new URL(url);
+  const host = hostOf(parsed);
+  if (parsed.protocol !== "https:" && !explicitlyAllowed(allow, host)) {
+    return false;
+  }
+  return resolveAllowed(allow, host);
+}
+
+function ownedBy(caller: Caller) {
+  return caller.user.role === "admin"
+    ? undefined
+    : eq(webhookSubscription.ownerId, caller.user.id);
+}
+
+async function findOwned(db: Queryable, caller: Caller, id: string) {
+  const [row] = await db
+    .select()
+    .from(webhookSubscription)
+    .where(and(eq(webhookSubscription.id, id), ownedBy(caller)));
+  return row ?? null;
+}
+
+async function headSeq(db: Queryable): Promise<number> {
+  const [head] = await db
+    .select({ lastSeq: eventLogHead.lastSeq })
+    .from(eventLogHead);
+  return head?.lastSeq ?? 0;
+}
+
+export function registerWebhookRoutes(
+  app: OpenAPIHono<AppEnv>,
+  { db, secretKey, egressAllow }: AppDependencies,
+): void {
+  app.openapi(listWebhooksRoute, async (c) => {
+    const auth = authorize(c, "webhooks:manage");
+    if ("denied" in auth) return auth.denied;
+    const { limit, cursor } = c.req.valid("query");
+    const start = decodeCursor(cursor);
+    if (!start.valid) return problem(c, "validation", { errors: start.errors });
+    const rows = await db
+      .select()
+      .from(webhookSubscription)
+      .where(
+        and(
+          ownedBy(auth.caller),
+          start.after ? gt(webhookSubscription.id, start.after) : undefined,
+        ),
+      )
+      .orderBy(asc(webhookSubscription.id))
+      .limit(limit + 1);
+    return c.json(pageOf(rows, limit, toSubscription), 200);
+  });
+
+  app.openapi(createWebhookRoute, async (c) => {
+    const auth = authorize(c, "webhooks:manage");
+    if ("denied" in auth) return auth.denied;
+    const request = c.req.valid("json");
+    if (!(await urlAllowed(egressAllow, request.url))) {
+      return problem(c, "egress-blocked");
+    }
+    const secret = newSecret();
+    const row = await db.transaction(async (tx) =>
+      one(
+        await tx
+          .insert(webhookSubscription)
+          .values({
+            ownerId: auth.caller.user.id,
+            url: request.url,
+            description: request.description,
+            filter: request.filter,
+            signingSecret: seal(secretKey, secret),
+            fanoutSeq: await headSeq(tx),
+            lastMatchedSeq: 0,
+          })
+          .returning(),
+      ),
+    );
+    return c.json({ ...toSubscription(row), secret }, 201);
+  });
+
+  app.openapi(getWebhookRoute, async (c) => {
+    const auth = authorize(c, "webhooks:manage");
+    if ("denied" in auth) return auth.denied;
+    const row = await findOwned(db, auth.caller, c.req.valid("param").id);
+    if (!row) return problem(c, "not-found");
+    return c.json(toSubscription(row), 200);
+  });
+
+  app.openapi(updateWebhookRoute, async (c) => {
+    const auth = authorize(c, "webhooks:manage");
+    if ("denied" in auth) return auth.denied;
+    const { id } = c.req.valid("param");
+    const change = c.req.valid("json");
+    if (change.url && !(await urlAllowed(egressAllow, change.url))) {
+      return problem(c, "egress-blocked");
+    }
+    const [row] =
+      Object.keys(change).length === 0
+        ? [await findOwned(db, auth.caller, id)].filter(
+            (found) => found !== null,
+          )
+        : await db
+            .update(webhookSubscription)
+            .set(change)
+            .where(and(eq(webhookSubscription.id, id), ownedBy(auth.caller)))
+            .returning();
+    if (!row) return problem(c, "not-found");
+    return c.json(toSubscription(row), 200);
+  });
+
+  app.openapi(deleteWebhookRoute, async (c) => {
+    const auth = authorize(c, "webhooks:manage");
+    if ("denied" in auth) return auth.denied;
+    const deleted = await db
+      .delete(webhookSubscription)
+      .where(
+        and(
+          eq(webhookSubscription.id, c.req.valid("param").id),
+          ownedBy(auth.caller),
+        ),
+      )
+      .returning({ id: webhookSubscription.id });
+    if (deleted.length === 0) return problem(c, "not-found");
+    return c.body(null, 204);
+  });
+
+  app.openapi(rotateWebhookSecretRoute, async (c) => {
+    const auth = authorize(c, "webhooks:manage");
+    if ("denied" in auth) return auth.denied;
+    const secret = newSecret();
+    const [row] = await db
+      .update(webhookSubscription)
+      .set({
+        signingSecret: seal(secretKey, secret),
+        previousSecret: sql`${webhookSubscription.signingSecret}`,
+        secretRotatedAt: sql`now()`,
+      })
+      .where(
+        and(
+          eq(webhookSubscription.id, c.req.valid("param").id),
+          ownedBy(auth.caller),
+        ),
+      )
+      .returning();
+    if (!row) return problem(c, "not-found");
+    return c.json({ ...toSubscription(row), secret }, 200);
+  });
+
+  app.openapi(listDeliveriesRoute, async (c) => {
+    const auth = authorize(c, "webhooks:manage");
+    if ("denied" in auth) return auth.denied;
+    const { id } = c.req.valid("param");
+    const { limit, beforeSeq } = c.req.valid("query");
+    if (!(await findOwned(db, auth.caller, id))) return problem(c, "not-found");
+    const rows = await db
+      .select()
+      .from(webhookDelivery)
+      .where(
+        and(
+          eq(webhookDelivery.subscriptionId, id),
+          beforeSeq === undefined
+            ? undefined
+            : lt(webhookDelivery.eventSeq, beforeSeq),
+        ),
+      )
+      .orderBy(desc(webhookDelivery.eventSeq))
+      .limit(limit);
+    const data = rows.map((row) =>
+      WebhookDelivery.parse({
+        ...row,
+        nextAttemptAt: row.nextAttemptAt.toISOString(),
+      }),
+    );
+    return c.json({ data }, 200);
+  });
+
+  app.openapi(replayWebhookRoute, async (c) => {
+    const auth = authorize(c, "webhooks:manage");
+    if ("denied" in auth) return auth.denied;
+    const { id } = c.req.valid("param");
+    const { fromSeq, toSeq } = c.req.valid("json");
+    const subscription = await findOwned(db, auth.caller, id);
+    if (!subscription) return problem(c, "not-found");
+    const [oldest] = await db.select({ seq: min(event.seq) }).from(event);
+    if (oldest?.seq == null || fromSeq < oldest.seq) {
+      return problem(c, "events-pruned", { oldestSeq: oldest?.seq ?? null });
+    }
+    const owner = await ownerViewer(db, subscription.ownerId);
+    let queued = 0;
+    let after = fromSeq - 1;
+    for (;;) {
+      const events = await db
+        .select()
+        .from(event)
+        .where(
+          and(
+            gt(event.seq, after),
+            toSeq === undefined ? undefined : lte(event.seq, toSeq),
+          ),
+        )
+        .orderBy(asc(event.seq))
+        .limit(replayBatch);
+      const last = events.at(-1);
+      if (!last) break;
+      after = last.seq;
+      const matching = events.filter((row) =>
+        subscriptionMatches(
+          { id, filter: subscription.filter, owner },
+          {
+            type: row.type,
+            subject: { type: row.subjectType, id: row.subjectId },
+            projectId: row.projectId,
+          },
+        ),
+      );
+      if (matching.length === 0) continue;
+      await db
+        .insert(webhookDelivery)
+        .values(
+          matching.map((row) => ({
+            subscriptionId: id,
+            eventSeq: row.seq,
+            prevSeq: null,
+          })),
+        )
+        .onConflictDoUpdate({
+          target: [webhookDelivery.subscriptionId, webhookDelivery.eventSeq],
+          set: {
+            state: "pending",
+            attempt: 0,
+            nextAttemptAt: sql`now()`,
+            lastStatus: null,
+            lastError: null,
+          },
+        });
+      queued += matching.length;
+    }
+    if (queued > 0) await notifyEvents(db);
+    return c.json({ queued }, 202);
+  });
+
+  app.openapi(pingWebhookRoute, async (c) => {
+    const auth = authorize(c, "webhooks:manage");
+    if ("denied" in auth) return auth.denied;
+    const { id } = c.req.valid("param");
+    const { result, seqs } = await transactWithEvents(db, async (tx) => {
+      const subscription = await findOwned(tx, auth.caller, id);
+      if (!subscription) return { result: false, events: [] };
+      return {
+        result: true,
+        events: [
+          newEvent(
+            "webhook.ping",
+            auth.caller.user,
+            { type: "webhook", id },
+            { object: { id } },
+          ),
+        ],
+      };
+    });
+    const [seq] = seqs;
+    if (!result || seq === undefined) return problem(c, "not-found");
+    return c.json({ seq }, 202);
+  });
+}

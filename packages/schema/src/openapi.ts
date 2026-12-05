@@ -3,7 +3,52 @@ import {
   OpenApiGeneratorV31,
 } from "@asteasolutions/zod-to-openapi";
 import { createRoute, z } from "@hono/zod-openapi";
+import {
+  createTokenRoute,
+  instanceRoute,
+  listTokensRoute,
+  loginRoute,
+  logoutRoute,
+  meRoute,
+  revokeTokenRoute,
+  sessionCookieName,
+  setupRoute,
+} from "./auth.ts";
+import { listEventsRoute } from "./events.ts";
 import { healthzRoute, readyzRoute } from "./health.ts";
+import {
+  createIdentityProviderRoute,
+  deleteIdentityProviderRoute,
+  linkIdentityRoute,
+  listIdentitiesRoute,
+  listIdentityProviderPresetsRoute,
+  listIdentityProvidersRoute,
+  ssoCallbackRoute,
+  ssoStartRoute,
+  unlinkIdentityRoute,
+  updateIdentityProviderRoute,
+} from "./sso.ts";
+import {
+  acceptInviteRoute,
+  createInviteRoute,
+  deleteInviteRoute,
+  getInviteRoute,
+  listInvitesRoute,
+  listUsersRoute,
+  updateAuthPolicyRoute,
+  updateUserRoute,
+} from "./users.ts";
+import {
+  createWebhookRoute,
+  deleteWebhookRoute,
+  getWebhookRoute,
+  listDeliveriesRoute,
+  listWebhooksRoute,
+  pingWebhookRoute,
+  replayWebhookRoute,
+  rotateWebhookSecretRoute,
+  updateWebhookRoute,
+} from "./webhooks.ts";
 
 export const OpenApiDocument = z
   .looseObject({ openapi: z.string() })
@@ -26,6 +71,42 @@ export const contractRoutes = [
   healthzRoute,
   readyzRoute,
   openApiDocumentRoute,
+  instanceRoute,
+  setupRoute,
+  loginRoute,
+  logoutRoute,
+  ssoStartRoute,
+  ssoCallbackRoute,
+  meRoute,
+  listTokensRoute,
+  createTokenRoute,
+  revokeTokenRoute,
+  listIdentitiesRoute,
+  linkIdentityRoute,
+  unlinkIdentityRoute,
+  listInvitesRoute,
+  createInviteRoute,
+  deleteInviteRoute,
+  getInviteRoute,
+  acceptInviteRoute,
+  listUsersRoute,
+  updateUserRoute,
+  updateAuthPolicyRoute,
+  listEventsRoute,
+  listWebhooksRoute,
+  createWebhookRoute,
+  getWebhookRoute,
+  updateWebhookRoute,
+  deleteWebhookRoute,
+  rotateWebhookSecretRoute,
+  listDeliveriesRoute,
+  replayWebhookRoute,
+  pingWebhookRoute,
+  listIdentityProviderPresetsRoute,
+  listIdentityProvidersRoute,
+  createIdentityProviderRoute,
+  updateIdentityProviderRoute,
+  deleteIdentityProviderRoute,
 ] as const;
 
 export const openApiDocumentConfig = {
@@ -37,6 +118,16 @@ export function openApiDocument(): ReturnType<
   OpenApiGeneratorV31["generateDocument"]
 > {
   const registry = new OpenAPIRegistry();
+  registry.registerComponent("securitySchemes", "bearerAuth", {
+    type: "http",
+    scheme: "bearer",
+    description: "A personal access token, `rsl_pat_…`.",
+  });
+  registry.registerComponent("securitySchemes", "sessionCookie", {
+    type: "apiKey",
+    in: "cookie",
+    name: sessionCookieName,
+  });
   for (const route of contractRoutes) registry.registerPath(route);
   return new OpenApiGeneratorV31(registry.definitions).generateDocument(
     openApiDocumentConfig,
