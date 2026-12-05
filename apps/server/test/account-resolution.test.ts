@@ -9,7 +9,6 @@ import fc from "fast-check";
 import { describe, expect, test } from "vitest";
 import {
   type Account,
-  emailDomain,
   type Resolution,
   type ResolutionInput,
   resolveAccount,
@@ -22,14 +21,26 @@ const account: fc.Arbitrary<Account> = fc.record({
   active: fc.boolean(),
 });
 
+const domainOfEmail: Record<string, string> = {
+  "root@example.com": "example.com",
+  "mia@example.com": "example.com",
+  "ivy@corp.example": "corp.example",
+  "out@elsewhere.example": "elsewhere.example",
+  "eve@evil-example.com": "evil-example.com",
+  "eve@sub.example.com": "sub.example.com",
+  "eve@example.com.evil": "example.com.evil",
+};
+
 const email = fc
-  .constantFrom(
-    "root@example.com",
-    "mia@example.com",
-    "ivy@corp.example",
-    "out@elsewhere.example",
-  )
+  .constantFrom(...Object.keys(domainOfEmail))
   .map((value) => value as Email);
+
+function emailIsTrusted(given: ResolutionInput): boolean {
+  return (
+    given.provider.emailTrust === "always" ||
+    (given.provider.emailTrust === "claim" && given.claims.emailVerified)
+  );
+}
 
 const input: fc.Arbitrary<ResolutionInput> = fc.record({
   intent: fc.oneof(
@@ -86,11 +97,20 @@ function admittedAccount(
   );
 }
 
+const newcomerSignIn: fc.Arbitrary<ResolutionInput> = input.map((given) => ({
+  ...given,
+  intent: { kind: "sign-in" },
+  identityOwner: null,
+  emailOwner: null,
+}));
+
 const property = (
   check: (given: ResolutionInput, decision: Resolution) => void,
 ) =>
   fc.assert(
-    fc.property(input, (given) => check(given, resolveAccount(given))),
+    fc.property(fc.oneof(input, newcomerSignIn), (given) =>
+      check(given, resolveAccount(given)),
+    ),
     { numRuns: 2000 },
   );
 
@@ -183,10 +203,7 @@ describe("account resolution", () => {
       ) {
         return;
       }
-      const trusted =
-        given.provider.emailTrust === "always" ||
-        (given.provider.emailTrust === "claim" && given.claims.emailVerified);
-      expect(trusted).toBe(true);
+      expect(emailIsTrusted(given)).toBe(true);
     });
   });
 
@@ -205,16 +222,65 @@ describe("account resolution", () => {
     });
   });
 
-  test("JIT creates an account only when enabled, for an allowed domain, and with no account at the email", () => {
+  test("JIT creates an account only when enabled and with no account at the email, and a domain list admits only a trusted email in a listed domain", () => {
     property((given, decision) => {
       if (decision.kind !== "provision") return;
       const { jit } = given.provider;
       expect(jit.enabled).toBe(true);
       expect(decision.email).toBe(given.claims.email);
-      if (jit.allowedDomains.length > 0) {
-        expect(jit.allowedDomains).toContain(emailDomain(decision.email));
-      }
       expect(given.emailOwner).toBeNull();
+      if (jit.allowedDomains.length === 0) return;
+      expect(emailIsTrusted(given)).toBe(true);
+      expect(jit.allowedDomains).toContain(domainOfEmail[decision.email]);
+    });
+  });
+
+  function newcomer(
+    address: string,
+    emailTrust: ResolutionInput["provider"]["emailTrust"],
+    allowedDomains: string[],
+  ): ResolutionInput {
+    return {
+      intent: { kind: "sign-in" },
+      provider: { emailTrust, jit: { enabled: true, allowedDomains } },
+      claims: {
+        subject: "idp-newcomer",
+        email: address as Email,
+        emailVerified: false,
+        name: null,
+        username: null,
+        groups: [],
+      },
+      identityOwner: null,
+      emailOwner: null,
+      pendingInvite: null,
+    };
+  }
+
+  test.each([
+    "eve@evil-example.com",
+    "eve@sub.example.com",
+    "eve@example.com.evil",
+  ])("JIT limited to example.com refuses the lookalike %s", (address) => {
+    expect(
+      resolveAccount(newcomer(address, "always", ["example.com"])),
+    ).toEqual({ kind: "deny", reason: "invite-required", userId: null });
+  });
+
+  test("a domain list needs a trusted email, and an empty list admits an unverified one", () => {
+    const address = "eve@example.com";
+    expect(
+      resolveAccount(newcomer(address, "always", ["example.com"])),
+    ).toEqual({ kind: "provision", email: address });
+    expect(resolveAccount(newcomer(address, "claim", ["example.com"]))).toEqual(
+      { kind: "deny", reason: "invite-required", userId: null },
+    );
+    expect(resolveAccount(newcomer(address, "never", ["example.com"]))).toEqual(
+      { kind: "deny", reason: "invite-required", userId: null },
+    );
+    expect(resolveAccount(newcomer(address, "never", []))).toEqual({
+      kind: "provision",
+      email: address,
     });
   });
 

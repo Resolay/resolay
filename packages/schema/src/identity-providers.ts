@@ -97,7 +97,7 @@ export const JitProvisioning = z
     enabled: z.boolean(),
     allowedDomains: z.array(EmailDomain).max(100).openapi({
       description:
-        "Email domains that may create accounts. Empty allows every domain.",
+        "Email domains that may create accounts. A listed domain admits only a trusted email. Empty admits every email, trusted or not.",
     }),
   })
   .openapi("JitProvisioning", {

@@ -1871,7 +1871,7 @@
               "pattern": "^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}$"
             },
             "maxItems": 100,
-            "description": "Email domains that may create accounts. Empty allows every domain."
+            "description": "Email domains that may create accounts. A listed domain admits only a trusted email. Empty admits every email, trusted or not."
           }
         },
         "required": [

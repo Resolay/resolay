@@ -58,16 +58,18 @@ function deny(reason: SsoDenyReason, account: Account | null): Resolution {
   return { kind: "deny", reason, userId: account?.id ?? null };
 }
 
-export function emailDomain(email: Email): string {
+function emailDomain(email: Email): string {
   return email.slice(email.lastIndexOf("@") + 1);
 }
 
-function jitAdmits(jit: JitProvisioning, email: Email): boolean {
-  return (
-    jit.enabled &&
-    (jit.allowedDomains.length === 0 ||
-      jit.allowedDomains.includes(emailDomain(email)))
-  );
+function jitAdmits(
+  jit: JitProvisioning,
+  email: Email,
+  trusted: boolean,
+): boolean {
+  if (!jit.enabled) return false;
+  if (jit.allowedDomains.length === 0) return true;
+  return trusted && jit.allowedDomains.includes(emailDomain(email));
 }
 
 function resolveLink(
@@ -109,7 +111,7 @@ export function resolveAccount(input: ResolutionInput): Resolution {
     return { kind: "accept-invite", inviteId: id, role, email };
   }
 
-  if (jitAdmits(provider.jit, email)) {
+  if (jitAdmits(provider.jit, email, trusted)) {
     if (emailOwner) return deny("email-in-use", emailOwner);
     return { kind: "provision", email };
   }

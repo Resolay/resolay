@@ -101,7 +101,7 @@ curl https://resolay.example.com/api/v1/admin/identity-providers \
                       "clientId": "…", "clientSecret": "…"}}'
 ```
 
-Resolay derives the issuer `https://auth.example.com/application/o/resolay/`. Authentik 2025.10 and later send `email_verified: false` unless a scope mapping says otherwise. With the default `emailTrust: "claim"`, people still sign in through linked identities and JIT, but Resolay neither links existing accounts by email nor accepts invites through Authentik. Add a mapping that asserts verified addresses, or set `emailTrust` to `always` if Authentik vouches for every address.
+Resolay derives the issuer `https://auth.example.com/application/o/resolay/`. Authentik 2025.10 and later send `email_verified: false` unless a scope mapping says otherwise. With the default `emailTrust: "claim"`, people still sign in through linked identities and through JIT without a domain list, but Resolay neither links existing accounts by email, accepts invites, nor applies `jit.allowedDomains` through Authentik. Add a mapping that asserts verified addresses, or set `emailTrust` to `always` if Authentik vouches for every address.
 
 ### Generic OIDC
 
@@ -114,7 +114,7 @@ The sign-in page starts at `GET /api/v1/auth/sso/<slug>/start`, and `GET /api/v1
 1. An identity already linked to this provider signs in its user, unless the user is deactivated.
 2. A trusted email that belongs to a member links the identity and signs the member in. Admins are refused and link the provider from their settings instead. The break-glass admin never signs in through single sign-on.
 3. A trusted email with a pending invite creates the account with the invite's role. This works with JIT off, and it is how invited members join when password sign-in is limited to admins.
-4. With JIT on, a new member account is created, limited to `jit.allowedDomains` when the list is not empty. JIT never creates a second account for an email that already has one.
+4. With JIT on, a new member account is created. When `jit.allowedDomains` is not empty, only a trusted email in one of those domains qualifies. JIT never creates a second account for an email that already has one.
 5. Anything else is refused with `403` and a `reason`, such as `invite-required`.
 
 `emailTrust` decides which emails are trusted: `claim` trusts the provider's `email_verified`, `always` trusts every email, and `never` trusts none. Sign-in never changes a role. A signed-in person links another provider with `GET /api/v1/auth/sso/<slug>/start?link=1`, lists links at `GET /api/v1/me/identities`, and removes one with `DELETE /api/v1/me/identities/{id}`, unless it is the only way into an account without a password.

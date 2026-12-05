@@ -83,7 +83,7 @@ export const presets: Record<PresetId, Preset> = {
     id: "authentik-oidc",
     label: "Authentik",
     notes:
-      "In Authentik, create an OAuth2/OpenID provider with client type Confidential and add the redirect URI shown for this provider, then create an application that uses it. Since Authentik 2025.10 the default email scope mapping sends email_verified as false. With email trust set to claim, people still sign in through linked identities and JIT provisioning, but Resolay neither links existing accounts by email nor accepts invites through Authentik. To allow both, add a scope mapping that sends email_verified as true for addresses you have verified, or set email trust to always if you trust every address in Authentik.",
+      "In Authentik, create an OAuth2/OpenID provider with client type Confidential and add the redirect URI shown for this provider, then create an application that uses it. Since Authentik 2025.10 the default email scope mapping sends email_verified as false. With email trust set to claim, people still sign in through linked identities and through JIT provisioning without a domain list, but Resolay neither links existing accounts by email, accepts invites, nor applies a JIT domain list through Authentik. To allow both, add a scope mapping that sends email_verified as true for addresses you have verified, or set email trust to always if you trust every address in Authentik.",
     fields: [
       {
         name: "baseUrl",
