@@ -51,7 +51,7 @@ async function subscribe(
   return WebhookWithSecret.parse(sent.body);
 }
 
-async function appendPing(workspace: Workspace) {
+async function appendNonActorEvent(workspace: Workspace) {
   const db = database(workspace.pool);
   const system = await systemActor(db);
   const id = randomUUID();
@@ -129,10 +129,10 @@ describe("webhook delivery", () => {
   test("a subscription starts at the head, and resolay-prev-seq chains the events it matched", async () => {
     const workspace = await setUpWorkspace();
     const receiver = await startReceiver();
-    await appendPing(workspace);
+    await appendNonActorEvent(workspace);
     const hook = await subscribe(workspace, receiver.url, ["actor.*"]);
     await addUser(workspace, "mia");
-    await appendPing(workspace);
+    await appendNonActorEvent(workspace);
     await addUser(workspace, "noah");
     await dispatchOnce(dispatcher(workspace));
     const received = await receiver.waitFor(2);

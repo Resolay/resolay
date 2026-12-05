@@ -79,11 +79,11 @@ describe("event log ordering", () => {
     const db = database(workspace.pool);
     const system = await systemActor(db);
     const { seqs: first } = await appendPings(workspace, 1);
+    let appendedInsideRolledBack: number[] = [];
     await expect(
-      transactWithEvents(db, async (tx) => {
-        await tx.execute("SELECT 1");
+      db.transaction(async (outer) => {
         const id = randomUUID();
-        return {
+        const { seqs } = await transactWithEvents(outer, async () => ({
           result: undefined,
           events: [
             newEvent(
@@ -94,20 +94,15 @@ describe("event log ordering", () => {
                 object: { id },
               },
             ),
-            newEvent(
-              "webhook.ping",
-              system,
-              { type: "webhook", id },
-              {
-                object: { id: "not-a-uuid" },
-              },
-            ),
           ],
-        };
+        }));
+        appendedInsideRolledBack = seqs;
+        throw new Error("roll the whole write back");
       }),
-    ).rejects.toThrow();
+    ).rejects.toThrow("roll the whole write back");
+    expect(appendedInsideRolledBack).toEqual([(first[0] ?? 0) + 1]);
     const { seqs: next } = await appendPings(workspace, 1);
-    expect(next[0]).toBe((first[0] as number) + 1);
+    expect(next).toEqual([(first[0] ?? 0) + 1]);
   });
 });
 

@@ -4,6 +4,7 @@ import type pg from "pg";
 import { Webhook } from "standardwebhooks";
 import type { Database, Queryable } from "../db/client.ts";
 import {
+  actor,
   appUser,
   event,
   webhookDelivery,
@@ -28,6 +29,7 @@ export const retryDelaysSeconds = [
 export const maxAttempts = retryDelaysSeconds.length + 1;
 export const retryJitter = 0.2;
 const retryAfterStatuses = new Set([429, 502, 504]);
+const maxRetryAfterSeconds = Math.max(...retryDelaysSeconds);
 export const maxInFlightPerSubscription = 4;
 export const deliveryTimeoutMs = 15_000;
 const claimLeaseSeconds = 60;
@@ -58,11 +60,13 @@ export async function ownerViewer(
   ownerId: string,
 ): Promise<Viewer> {
   const [owner] = await db
-    .select({ role: appUser.role })
-    .from(appUser)
-    .where(eq(appUser.actorId, ownerId));
+    .select({ role: appUser.role, deactivatedAt: actor.deactivatedAt })
+    .from(actor)
+    .leftJoin(appUser, eq(appUser.actorId, actor.id))
+    .where(eq(actor.id, ownerId));
   return {
     id: ownerId,
+    active: owner !== undefined && owner.deactivatedAt === null,
     isAdmin: owner?.role === "admin",
     projectIds: new Set(),
   };
@@ -156,24 +160,28 @@ async function claimDue(
   limit: number,
 ): Promise<ClaimedDelivery[]> {
   const result = await db.execute<ClaimedDelivery>(sql`
-    WITH locked AS (
-      SELECT d.subscription_id, d.event_seq
+    WITH ranked AS (
+      SELECT d.subscription_id, d.event_seq, d.next_attempt_at,
+        row_number() OVER (PARTITION BY d.subscription_id ORDER BY d.event_seq) AS rank
       FROM ${webhookDelivery} d
       JOIN ${webhookSubscription} s ON s.id = d.subscription_id
-      WHERE d.state = 'pending' AND d.next_attempt_at <= now() AND s.disabled_reason IS NULL
-      ORDER BY d.next_attempt_at, d.event_seq
+      JOIN ${actor} owner ON owner.id = s.owner_id
+      WHERE d.state = 'pending' AND d.next_attempt_at <= now()
+        AND s.disabled_reason IS NULL AND owner.deactivated_at IS NULL
+    ), chosen AS (
+      SELECT d.subscription_id, d.event_seq
+      FROM ${webhookDelivery} d
+      JOIN ranked r ON r.subscription_id = d.subscription_id AND r.event_seq = d.event_seq
+      WHERE r.rank <= ${maxInFlightPerSubscription}
+      ORDER BY r.next_attempt_at, r.event_seq
       LIMIT ${limit}
       FOR UPDATE OF d SKIP LOCKED
-    ), ranked AS (
-      SELECT subscription_id, event_seq,
-        row_number() OVER (PARTITION BY subscription_id ORDER BY event_seq) AS rank
-      FROM locked
     )
     UPDATE ${webhookDelivery} d
     SET next_attempt_at = now() + make_interval(secs => ${claimLeaseSeconds})
-    FROM ranked
-    WHERE d.subscription_id = ranked.subscription_id AND d.event_seq = ranked.event_seq
-      AND ranked.rank <= ${maxInFlightPerSubscription}
+    FROM chosen
+    WHERE d.subscription_id = chosen.subscription_id AND d.event_seq = chosen.event_seq
+      AND d.state = 'pending' AND d.next_attempt_at <= now()
     RETURNING d.subscription_id, d.event_seq, d.prev_seq, d.attempt`);
   return result.rows;
 }
@@ -191,7 +199,18 @@ type Outcome =
 
 export async function sendDue(deps: DispatcherDependencies): Promise<number> {
   const claimed = await claimDue(deps.db, sendBatch);
-  await Promise.all(claimed.map((delivery) => sendOne(deps, delivery)));
+  await Promise.all(
+    claimed.map((delivery) =>
+      sendOne(deps, delivery).catch((error: unknown) =>
+        record(deps, delivery, delivery.attempt + 1, {
+          kind: "failed",
+          status: null,
+          error: `dispatcher: ${String(error)}`,
+          retryAfterSeconds: null,
+        }),
+      ),
+    ),
+  );
   return claimed.length;
 }
 
@@ -214,7 +233,14 @@ async function sendOne(
   }
   const body = JSON.stringify(toEvent(row));
   const sentAt = new Date();
-  const signatures = [subscription.signingSecret, subscription.previousSecret]
+  const previousStillSigns =
+    subscription.secretRotatedAt !== null &&
+    sentAt.getTime() - subscription.secretRotatedAt.getTime() <
+      secretOverlapHours * 60 * 60 * 1000;
+  const signatures = [
+    subscription.signingSecret,
+    previousStillSigns ? subscription.previousSecret : null,
+  ]
     .filter((sealed) => sealed !== null)
     .map((sealed) => new Webhook(open(deps.secretKey, sealed)))
     .map((signer) => signer.sign(row.id, sentAt, body));
@@ -288,7 +314,10 @@ async function record(
       ? nextAttemptDelaySeconds(attempt, deps.random)
       : null;
   if (delay !== null && outcome.kind === "failed") {
-    const wait = Math.max(delay, outcome.retryAfterSeconds ?? 0);
+    const wait = Math.max(
+      delay,
+      Math.min(outcome.retryAfterSeconds ?? 0, maxRetryAfterSeconds),
+    );
     await deps.db
       .update(webhookDelivery)
       .set({
@@ -359,10 +388,14 @@ async function record(
 export async function pruneExpired(db: Database): Promise<void> {
   const workspace = await readWorkspace(db);
   if (!workspace) return;
+  await db.delete(event).where(
+    sql`${event.seq} <= (SELECT max(${event.seq}) FROM ${event}
+          WHERE ${event.occurredAt} < now() - make_interval(days => ${workspace.settings.eventRetentionDays}))`,
+  );
   await db
-    .delete(event)
+    .delete(webhookDelivery)
     .where(
-      sql`${event.occurredAt} < now() - make_interval(days => ${workspace.settings.eventRetentionDays})`,
+      sql`${webhookDelivery.state} <> 'pending' AND NOT EXISTS (SELECT 1 FROM ${event} WHERE ${event.seq} = ${webhookDelivery.eventSeq})`,
     );
   await db
     .update(webhookSubscription)
@@ -385,15 +418,34 @@ export async function startDispatcher(
   pool: pg.Pool,
   deps: DispatcherDependencies,
 ): Promise<() => Promise<void>> {
-  const listener = await pool.connect();
-  let wake: () => void = () => {};
-  listener.on("notification", () => wake());
-  await listener.query(`LISTEN ${eventsChannel}`);
+  let notified = false;
+  let wake = () => {
+    notified = true;
+  };
+  let listener: pg.PoolClient | null = null;
+  const listen = async () => {
+    try {
+      const client = await pool.connect();
+      client.on("notification", () => wake());
+      client.on("error", (error) => {
+        process.stderr.write(`dispatcher listener: ${String(error)}\n`);
+        if (listener === client) listener = null;
+        client.release(error);
+      });
+      await client.query(`LISTEN ${eventsChannel}`);
+      listener = client;
+    } catch (error) {
+      process.stderr.write(`dispatcher listener: ${String(error)}\n`);
+    }
+  };
+  await listen();
   let running = true;
   let lastPrune = 0;
   const loop = (async () => {
     while (running) {
+      notified = false;
       try {
+        if (!listener) await listen();
         if (Date.now() - lastPrune > pruneIntervalMs) {
           await pruneExpired(deps.db);
           lastPrune = Date.now();
@@ -402,6 +454,7 @@ export async function startDispatcher(
       } catch (error) {
         process.stderr.write(`dispatcher: ${String(error)}\n`);
       }
+      if (notified || !running) continue;
       await new Promise<void>((resolve) => {
         const timer = setTimeout(resolve, pollIntervalMs);
         wake = () => {
@@ -409,12 +462,15 @@ export async function startDispatcher(
           resolve();
         };
       });
+      wake = () => {
+        notified = true;
+      };
     }
   })();
   return async () => {
     running = false;
     wake();
     await loop;
-    listener.release();
+    listener?.release();
   };
 }

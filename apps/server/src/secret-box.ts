@@ -28,6 +28,7 @@ export function open(key: SecretKey, sealed: Buffer): string {
     "aes-256-gcm",
     key,
     sealed.subarray(0, ivLength),
+    { authTagLength: tagLength },
   );
   decipher.setAuthTag(sealed.subarray(ivLength, ivLength + tagLength));
   return Buffer.concat([

@@ -17,7 +17,7 @@ import { hashPassword, randomUrlToken, sha256 } from "../../auth/secrets.ts";
 import { endAccessOf, startSession } from "../../auth/sessions.ts";
 import { one, type Queryable } from "../../db/client.ts";
 import { actor, appUser, invite } from "../../db/schema.ts";
-import { createUser, findUser, toUser, usersQuery } from "../../db/users.ts";
+import { createUser, toUser, usersQuery } from "../../db/users.ts";
 import { readWorkspace, updateWorkspaceSettings } from "../../db/workspace.ts";
 import { actorChanged, actorCreated } from "../../events/actor-events.ts";
 import { transactWithEvents } from "../../events/log.ts";
@@ -205,10 +205,18 @@ export function registerUserRoutes(
     if ("denied" in auth) return auth.denied;
     const { id } = c.req.valid("param");
     const change = c.req.valid("json");
-    const target = await findUser(db, id);
-    if (!target) return problem(c, "not-found");
-    if (target.breakGlass) return problem(c, "break-glass-protected");
-    const { result: updated } = await transactWithEvents(db, async (tx) => {
+    const { result } = await transactWithEvents<
+      | { outcome: "not-found" | "break-glass-protected" }
+      | { outcome: "updated"; user: User }
+    >(db, async (tx) => {
+      const [row] = await usersQuery(tx)
+        .where(eq(actor.id, id))
+        .for("update", { of: actor });
+      if (!row) return { result: { outcome: "not-found" }, events: [] };
+      const target = toUser(row);
+      if (target.breakGlass) {
+        return { result: { outcome: "break-glass-protected" }, events: [] };
+      }
       if (change.role !== undefined) {
         await tx
           .update(appUser)
@@ -237,11 +245,12 @@ export function registerUserRoutes(
       });
       const after = toUser(one(await usersQuery(tx).where(eq(actor.id, id))));
       return {
-        result: after,
+        result: { outcome: "updated", user: after },
         events: actorChanged(auth.caller.user, target, after),
       };
     });
-    return c.json(updated, 200);
+    if (result.outcome !== "updated") return problem(c, result.outcome);
+    return c.json(result.user, 200);
   });
 
   app.openapi(updateAuthPolicyRoute, async (c) => {

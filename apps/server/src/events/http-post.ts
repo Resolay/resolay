@@ -44,9 +44,9 @@ export function postJson(
         method: "POST",
         headers: { ...headers, "content-length": Buffer.byteLength(body) },
         lookup: checkedLookup(allow),
-        timeout: timeoutMs,
       },
       (response) => {
+        clearTimeout(deadline);
         response.resume();
         const header = response.headers["retry-after"];
         resolve({
@@ -59,16 +59,20 @@ export function postJson(
         });
       },
     );
-    request.on("timeout", () => request.destroy(new Error("timeout")));
-    request.on("error", (error) =>
+    const deadline = setTimeout(
+      () => request.destroy(new Error("timeout")),
+      timeoutMs,
+    );
+    request.on("error", (error) => {
+      clearTimeout(deadline);
       resolve({
         kind: "failed",
         error:
           error instanceof EgressBlockedError
             ? "egress-blocked"
             : error.message || String(error),
-      }),
-    );
+      });
+    });
     request.end(body);
   });
 }

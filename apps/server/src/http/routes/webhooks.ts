@@ -13,18 +13,7 @@ import {
   WebhookDelivery,
   WebhookSubscription,
 } from "@resolay/schema";
-import {
-  and,
-  asc,
-  between,
-  desc,
-  eq,
-  gt,
-  gte,
-  lt,
-  min,
-  sql,
-} from "drizzle-orm";
+import { and, asc, desc, eq, gt, lt, lte, min, sql } from "drizzle-orm";
 import type { Queryable } from "../../db/client.ts";
 import { one } from "../../db/client.ts";
 import {
@@ -60,6 +49,8 @@ function toSubscription(row: SubscriptionRow): WebhookSubscription {
     createdAt: row.createdAt.toISOString(),
   });
 }
+
+const replayBatch = 1000;
 
 function newSecret(): string {
   return `whsec_${randomBytes(32).toString("base64")}`;
@@ -165,11 +156,16 @@ export function registerWebhookRoutes(
     if (change.url && !(await urlAllowed(egressAllow, change.url))) {
       return problem(c, "egress-blocked");
     }
-    const [row] = await db
-      .update(webhookSubscription)
-      .set(change)
-      .where(and(eq(webhookSubscription.id, id), ownedBy(auth.caller)))
-      .returning();
+    const [row] =
+      Object.keys(change).length === 0
+        ? [await findOwned(db, auth.caller, id)].filter(
+            (found) => found !== null,
+          )
+        : await db
+            .update(webhookSubscription)
+            .set(change)
+            .where(and(eq(webhookSubscription.id, id), ownedBy(auth.caller)))
+            .returning();
     if (!row) return problem(c, "not-found");
     return c.json(toSubscription(row), 200);
   });
@@ -251,27 +247,35 @@ export function registerWebhookRoutes(
     if (oldest?.seq == null || fromSeq < oldest.seq) {
       return problem(c, "events-pruned", { oldestSeq: oldest?.seq ?? null });
     }
-    const events = await db
-      .select()
-      .from(event)
-      .where(
-        toSeq === undefined
-          ? gte(event.seq, fromSeq)
-          : between(event.seq, fromSeq, toSeq),
-      )
-      .orderBy(asc(event.seq));
     const owner = await ownerViewer(db, subscription.ownerId);
-    const matching = events.filter((row) =>
-      subscriptionMatches(
-        { id, filter: subscription.filter, owner },
-        {
-          type: row.type,
-          subject: { type: row.subjectType, id: row.subjectId },
-          projectId: row.projectId,
-        },
-      ),
-    );
-    if (matching.length > 0) {
+    let queued = 0;
+    let after = fromSeq - 1;
+    for (;;) {
+      const events = await db
+        .select()
+        .from(event)
+        .where(
+          and(
+            gt(event.seq, after),
+            toSeq === undefined ? undefined : lte(event.seq, toSeq),
+          ),
+        )
+        .orderBy(asc(event.seq))
+        .limit(replayBatch);
+      const last = events.at(-1);
+      if (!last) break;
+      after = last.seq;
+      const matching = events.filter((row) =>
+        subscriptionMatches(
+          { id, filter: subscription.filter, owner },
+          {
+            type: row.type,
+            subject: { type: row.subjectType, id: row.subjectId },
+            projectId: row.projectId,
+          },
+        ),
+      );
+      if (matching.length === 0) continue;
       await db
         .insert(webhookDelivery)
         .values(
@@ -287,11 +291,14 @@ export function registerWebhookRoutes(
             state: "pending",
             attempt: 0,
             nextAttemptAt: sql`now()`,
+            lastStatus: null,
+            lastError: null,
           },
         });
-      await notifyEvents(db);
+      queued += matching.length;
     }
-    return c.json({ queued: matching.length }, 202);
+    if (queued > 0) await notifyEvents(db);
+    return c.json({ queued }, 202);
   });
 
   app.openapi(pingWebhookRoute, async (c) => {

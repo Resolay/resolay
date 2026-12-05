@@ -3,6 +3,7 @@ import type { PgColumn } from "drizzle-orm/pg-core";
 
 export type Viewer = {
   id: string;
+  active: boolean;
   isAdmin: boolean;
   projectIds: ReadonlySet<string>;
 };
@@ -44,9 +45,10 @@ export function typePatternCondition(
 
 export function visibleTo(viewer: Viewer, event: MatchableEvent): boolean {
   return (
-    viewer.isAdmin ||
-    (event.subject.type === "actor" && event.subject.id === viewer.id) ||
-    (event.projectId !== null && viewer.projectIds.has(event.projectId))
+    viewer.active &&
+    (viewer.isAdmin ||
+      (event.subject.type === "actor" && event.subject.id === viewer.id) ||
+      (event.projectId !== null && viewer.projectIds.has(event.projectId)))
   );
 }
 
@@ -61,7 +63,7 @@ export function subscriptionMatches(
   event: MatchableEvent,
 ): boolean {
   if (event.type === "webhook.ping") {
-    return event.subject.id === subscription.id;
+    return subscription.owner.active && event.subject.id === subscription.id;
   }
   return (
     typeMatches(subscription.filter.types, event.type) &&
