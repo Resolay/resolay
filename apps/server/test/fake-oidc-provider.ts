@@ -32,7 +32,7 @@ export type FakeOidcProvider = {
   clientSecret: string;
   signInAs(user: FakeUser): void;
   idTokenCarriesProfile: boolean;
-  nonceOverride: string | null;
+  idTokenOverrides: Record<string, unknown>;
   userinfoRequests: number;
   discoveryRequests: number;
   close(): Promise<void>;
@@ -115,7 +115,7 @@ export async function startFakeOidcProvider(
       currentUser = user;
     },
     idTokenCarriesProfile: true,
-    nonceOverride: null,
+    idTokenOverrides: {},
     userinfoRequests: 0,
     discoveryRequests: 0,
     close: () =>
@@ -142,17 +142,18 @@ export async function startFakeOidcProvider(
     }
     const accessToken = randomBytes(24).toString("base64url");
     accessTokens.set(accessToken, pending.user);
-    const nonce = provider.nonceOverride ?? pending.nonce;
+    const now = Math.floor(Date.now() / 1000);
     const idToken = await new SignJWT({
+      iss: issuer,
+      aud: clientId,
+      sub: pending.user.sub,
+      iat: now,
+      exp: now + 300,
       ...(provider.idTokenCarriesProfile ? profileOf(pending.user) : {}),
-      ...(nonce === null ? {} : { nonce }),
+      ...(pending.nonce === null ? {} : { nonce: pending.nonce }),
+      ...provider.idTokenOverrides,
     })
       .setProtectedHeader({ alg: "RS256", kid: keyId })
-      .setIssuer(issuer)
-      .setAudience(clientId)
-      .setSubject(pending.user.sub)
-      .setIssuedAt()
-      .setExpirationTime("5m")
       .sign(privateKey);
     respond(response, 200, {
       access_token: accessToken,

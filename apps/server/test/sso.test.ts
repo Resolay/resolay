@@ -398,10 +398,29 @@ describe.each(presetsUnderTest)("single sign-on with $name", (subject) => {
     expect(await rowCount(workspace, "app_user")).toBe(1);
   });
 
-  test("an ID token whose nonce differs from the sign-in is refused", async () => {
+  const hourAgo = () => Math.floor(Date.now() / 1000) - 3600;
+
+  test.each([
+    {
+      flaw: "a nonce from another sign-in",
+      overrides: () => ({ nonce: "replayed-nonce" }),
+    },
+    {
+      flaw: "another client's audience",
+      overrides: () => ({ aud: "someone-else" }),
+    },
+    {
+      flaw: "another issuer",
+      overrides: () => ({ iss: "https://impostor.example/" }),
+    },
+    {
+      flaw: "an expiry in the past",
+      overrides: () => ({ iat: hourAgo(), exp: hourAgo() + 300 }),
+    },
+  ])("an ID token with $flaw is refused", async ({ overrides }) => {
     const workspace = await workspaceWithSso(jitForAll);
     idp.signInAs(nora);
-    idp.nonceOverride = "replayed-nonce";
+    idp.idTokenOverrides = overrides();
     try {
       const attempt = await ssoRoundTrip(workspace.app);
       expect(attempt.status).toBe(401);
@@ -410,7 +429,7 @@ describe.each(presetsUnderTest)("single sign-on with $name", (subject) => {
       });
       expect(attempt.credentials).toBeNull();
     } finally {
-      idp.nonceOverride = null;
+      idp.idTokenOverrides = {};
     }
     expect(await rowCount(workspace, "app_user")).toBe(1);
     expect(
