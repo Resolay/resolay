@@ -2,7 +2,7 @@
 
 Resolay (resonate + relay) is a self-hosted, open-source task tracker for teams of people and AI agents. Work lives in projects with Jira-style keys such as `ENG-123`. Each task has an assignee who owns it and an optional delegate who holds it right now, and either one can be a person or an agent. Handing work over is setting the delegate, with a note that appears in the task's timeline. Agents have their own accounts and tokens, use the same API as people, and post progress as comments. Integrations receive signed, retried webhooks fed from an ordered event log. Resolay ships as a Docker image with Postgres and has no seat or item limits.
 
-**Status:** early development. The server runs, migrates its database, and handles setup, local accounts, invites, sessions, personal access tokens, the event log, and signed webhooks. Tasks are not built yet.
+**Status:** early development. The server runs, migrates its database, and handles setup, local accounts, invites, sessions, personal access tokens, single sign-on through OpenID Connect, the event log, and signed webhooks. Tasks are not built yet.
 
 **License:** [Apache-2.0](LICENSE) for the server, web app, SDK, CLI, and MCP server.
 
@@ -60,7 +60,7 @@ Run these with `docker compose exec resolay` in front. Each one writes an audit 
 | ------------------------- | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `DATABASE_URL`            | yes      | Postgres 18 connection string.                                                                                                                                                                                                                                 |
 | `RESOLAY_PUBLIC_URL`      | yes      | External base URL. Used for links and for the `Origin` check on cookie requests. Session cookies are `Secure` when it is `https`.                                                                                                                              |
-| `RESOLAY_SECRET_KEY`      | yes      | 32 bytes in base64. It encrypts webhook signing secrets. Losing it means rotating every webhook secret. Keep it outside the database backup.                                                                                                                   |
+| `RESOLAY_SECRET_KEY`      | yes      | 32 bytes in base64. It encrypts webhook signing secrets and identity provider client secrets. Losing it means rotating all of them. Keep it outside the database backup.                                                                                       |
 | `RESOLAY_SETUP_TOKEN`     | no       | Fixed setup token, at least 16 characters.                                                                                                                                                                                                                     |
 | `RESOLAY_TRUSTED_PROXIES` | no       | Comma-separated IPs or CIDRs of your reverse proxies. From these peers only, the server takes the client address from `X-Forwarded-For`, which the sign-in throttle and the audit log use. Without it, every client behind a proxy shares the proxy's address. |
 | `RESOLAY_ROLE`            | no       | `all` (default) runs the API and the webhook dispatcher. `api` or `worker` runs one of them, to split processes.                                                                                                                                               |
@@ -76,6 +76,48 @@ Run these with `docker compose exec resolay` in front. Each one writes an audit 
 | Scripts | `Authorization: Bearer rsl_pat_…`, a personal access token. Create and revoke tokens from a signed-in session with `POST` and `DELETE /api/v1/me/tokens`. A token expires after 90 days unless set otherwise.                 |
 
 Token scopes are `read`, `tasks:write`, `comments:write`, `webhooks:manage`, and `admin`. A token never holds a scope its user lacks. Ten failed sign-ins for one email from one address within 15 minutes block that pair for 15 minutes.
+
+## Single sign-on
+
+People can sign in through an OpenID Connect provider. Admins add providers with `POST /api/v1/admin/identity-providers`, choosing a preset: `authentik-oidc` for Authentik, or `generic-oidc` for any provider that supports the authorization code flow with PKCE and a client secret. `GET /api/v1/admin/identity-provider-presets` lists the fields each preset asks for. The client secret is stored encrypted under `RESOLAY_SECRET_KEY` and never returned.
+
+Register this redirect URI at the provider. Each provider in the API also shows it as `redirectUri`:
+
+```
+<RESOLAY_PUBLIC_URL>/api/v1/auth/sso/<slug>/callback
+```
+
+### Authentik
+
+1. In Authentik, create an OAuth2/OpenID provider with client type Confidential, add the redirect URI above, and pick a signing key.
+2. Create an application that uses the provider. Its slug, such as `resolay`, goes into Resolay.
+3. Add the provider to Resolay with a personal access token that has the `admin` scope:
+
+```sh
+curl https://resolay.example.com/api/v1/admin/identity-providers \
+  --header "Authorization: Bearer $RESOLAY_ADMIN_TOKEN" \
+  --json '{"preset": "authentik-oidc", "slug": "authentik", "displayName": "Authentik",
+           "fields": {"baseUrl": "https://auth.example.com", "applicationSlug": "resolay",
+                      "clientId": "…", "clientSecret": "…"}}'
+```
+
+Resolay derives the issuer `https://auth.example.com/application/o/resolay/`. Authentik 2025.10 and later send `email_verified: false` unless a scope mapping says otherwise. With the default `emailTrust: "claim"`, people still sign in through linked identities and JIT, but Resolay neither links existing accounts by email nor accepts invites through Authentik. Add a mapping that asserts verified addresses, or set `emailTrust` to `always` if Authentik vouches for every address.
+
+### Generic OIDC
+
+Use the `generic-oidc` preset with `fields` `issuer`, `clientId`, and `clientSecret`. Resolay reads `<issuer>/.well-known/openid-configuration`. Issuers must use `https`, except `localhost` and `127.0.0.1`. If the provider names its claims differently from `email`, `email_verified`, `name`, and `preferred_username`, change `config.claims` with `PATCH /api/v1/admin/identity-providers/{id}`.
+
+### How a sign-in finds its account
+
+The sign-in page starts at `GET /api/v1/auth/sso/<slug>/start`, and `GET /api/v1/instance` lists the enabled providers. When the provider sends the browser back, the first matching rule decides:
+
+1. An identity already linked to this provider signs in its user, unless the user is deactivated.
+2. A trusted email that belongs to a member links the identity and signs the member in. Admins are refused and link the provider from their settings instead. The break-glass admin never signs in through single sign-on.
+3. A trusted email with a pending invite creates the account with the invite's role. This works with JIT off, and it is how invited members join when password sign-in is limited to admins.
+4. With JIT on, a new member account is created, limited to `jit.allowedDomains` when the list is not empty. JIT never creates a second account for an email that already has one.
+5. Anything else is refused with `403` and a `reason`, such as `invite-required`.
+
+`emailTrust` decides which emails are trusted: `claim` trusts the provider's `email_verified`, `always` trusts every email, and `never` trusts none. Sign-in never changes a role. A signed-in person links another provider with `GET /api/v1/auth/sso/<slug>/start?link=1`, lists links at `GET /api/v1/me/identities`, and removes one with `DELETE /api/v1/me/identities/{id}`, unless it is the only way into an account without a password.
 
 ## Events and webhooks
 

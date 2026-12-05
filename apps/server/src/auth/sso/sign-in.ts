@@ -1,0 +1,282 @@
+import { randomBytes } from "node:crypto";
+import {
+  ActorId,
+  type Email,
+  Handle,
+  InviteId,
+  type SsoDenyReason,
+  type User,
+  type WorkspaceRole,
+} from "@resolay/schema";
+import { and, desc, eq, gt, isNull, sql } from "drizzle-orm";
+import type { Database, Transaction } from "../../db/client.ts";
+import { actor, appUser, invite, userIdentity } from "../../db/schema.ts";
+import { createUser } from "../../db/users.ts";
+import { actorCreated } from "../../events/actor-events.ts";
+import { transactWithEvents, type WriteWithEvents } from "../../events/log.ts";
+import { audit } from "../audit.ts";
+import { type ClientInfo, startSession } from "../sessions.ts";
+import type { OidcProvider } from "./providers.ts";
+import {
+  type Account,
+  type Resolution,
+  resolveAccount,
+  type SsoClaims,
+  type SsoIntent,
+} from "./resolve.ts";
+
+export type FlowIntent =
+  | { kind: "sign-in" }
+  | { kind: "link"; userId: ActorId };
+
+export type SsoRequest = {
+  provider: OidcProvider;
+  claims: SsoClaims;
+  intent: FlowIntent;
+  client: ClientInfo;
+};
+
+export type SsoOutcome =
+  | { outcome: "signed-in"; userId: ActorId; sessionId: string }
+  | { outcome: "linked"; userId: ActorId }
+  | { outcome: "denied"; reason: SsoDenyReason };
+
+const accountColumns = {
+  id: actor.id,
+  role: appUser.role,
+  breakGlass: appUser.breakGlass,
+  deactivatedAt: actor.deactivatedAt,
+};
+
+function toAccount(row: {
+  id: string;
+  role: WorkspaceRole;
+  breakGlass: boolean;
+  deactivatedAt: Date | null;
+}): Account {
+  return {
+    id: ActorId.parse(row.id),
+    role: row.role,
+    breakGlass: row.breakGlass,
+    active: row.deactivatedAt === null,
+  };
+}
+
+function accounts(tx: Transaction) {
+  return tx
+    .select(accountColumns)
+    .from(appUser)
+    .innerJoin(actor, eq(actor.id, appUser.actorId));
+}
+
+async function accountOfIdentity(
+  tx: Transaction,
+  { provider, claims }: SsoRequest,
+): Promise<Account | null> {
+  const [row] = await accounts(tx)
+    .innerJoin(userIdentity, eq(userIdentity.userId, appUser.actorId))
+    .where(
+      and(
+        eq(userIdentity.providerId, provider.id),
+        eq(userIdentity.subject, claims.subject),
+      ),
+    );
+  return row ? toAccount(row) : null;
+}
+
+async function accountWithEmail(
+  tx: Transaction,
+  email: Email | null,
+): Promise<Account | null> {
+  if (email === null) return null;
+  const [row] = await accounts(tx).where(eq(appUser.email, email));
+  return row ? toAccount(row) : null;
+}
+
+async function accountById(tx: Transaction, id: ActorId): Promise<Account> {
+  const [row] = await accounts(tx).where(eq(actor.id, id));
+  if (!row) throw new Error(`No user ${id}`);
+  return toAccount(row);
+}
+
+async function pendingInviteFor(tx: Transaction, email: Email | null) {
+  if (email === null) return null;
+  const [row] = await tx
+    .select({ id: invite.id, role: invite.role })
+    .from(invite)
+    .where(
+      and(
+        eq(invite.email, email),
+        isNull(invite.acceptedAt),
+        gt(invite.expiresAt, sql`now()`),
+      ),
+    )
+    .orderBy(desc(invite.createdAt))
+    .limit(1)
+    .for("update");
+  return row ? { id: InviteId.parse(row.id), role: row.role } : null;
+}
+
+function handleFrom(raw: string | null): Handle | null {
+  if (raw === null) return null;
+  const candidate = raw
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, "-")
+    .replace(/^[-_]+/, "")
+    .slice(0, 39);
+  const parsed = Handle.safeParse(candidate);
+  return parsed.success ? parsed.data : null;
+}
+
+function localPart(email: Email): string {
+  return email.slice(0, email.lastIndexOf("@"));
+}
+
+export function handleCandidates(claims: SsoClaims, email: Email): Handle[] {
+  const base =
+    handleFrom(claims.username) ?? handleFrom(localPart(email)) ?? "user";
+  const withSuffix = (suffix: string) =>
+    Handle.parse(`${base.slice(0, 38 - suffix.length)}-${suffix}`);
+  return [
+    Handle.parse(base),
+    ...Array.from({ length: 49 }, (_, index) => withSuffix(String(index + 2))),
+    withSuffix(randomBytes(4).toString("hex")),
+  ];
+}
+
+async function createSsoUser(
+  tx: Transaction,
+  claims: SsoClaims,
+  email: Email,
+  role: WorkspaceRole,
+): Promise<User | null> {
+  const displayName = (claims.name ?? claims.username ?? localPart(email))
+    .trim()
+    .slice(0, 100);
+  for (const handle of handleCandidates(claims, email)) {
+    const created = await createUser(tx, {
+      email,
+      handle,
+      displayName,
+      role,
+      passwordHash: null,
+      breakGlass: false,
+    });
+    if (created.created) return created.user;
+    if (created.conflict === "email-taken") return null;
+  }
+  throw new Error(`No free handle for ${email}`);
+}
+
+async function apply(
+  tx: Transaction,
+  decision: Resolution,
+  request: SsoRequest,
+): Promise<WriteWithEvents<SsoOutcome>> {
+  const { provider, claims, client } = request;
+  const record = (
+    outcome: "success" | "denied",
+    userId: ActorId | null,
+    detail: Record<string, unknown>,
+  ) =>
+    audit(tx, {
+      action: request.intent.kind === "link" ? "sso-link" : "sso-login",
+      outcome,
+      userId,
+      providerId: provider.id,
+      ip: client.ip,
+      detail: { subject: claims.subject, email: claims.email, ...detail },
+    });
+  const link = (userId: ActorId, signingIn: boolean) =>
+    tx
+      .insert(userIdentity)
+      .values({
+        userId,
+        providerId: provider.id,
+        subject: claims.subject,
+        emailAtLink: claims.email,
+        lastLoginAt: signingIn ? sql`now()` : null,
+      })
+      .onConflictDoNothing({
+        target: [userIdentity.providerId, userIdentity.subject],
+      });
+  const signIn = async (userId: ActorId): Promise<SsoOutcome> => {
+    const sessionId = await startSession(tx, userId, client);
+    await record("success", userId, { decision: decision.kind });
+    return { outcome: "signed-in", userId, sessionId };
+  };
+  const denied = async (
+    reason: SsoDenyReason,
+    userId: ActorId | null,
+  ): Promise<SsoOutcome> => {
+    await record("denied", userId, { reason });
+    return { outcome: "denied", reason };
+  };
+
+  const noEvents = (result: SsoOutcome): WriteWithEvents<SsoOutcome> => ({
+    result,
+    events: [],
+  });
+
+  switch (decision.kind) {
+    case "deny":
+      return noEvents(await denied(decision.reason, decision.userId));
+    case "known-identity":
+      await tx
+        .update(userIdentity)
+        .set({ lastLoginAt: sql`now()` })
+        .where(
+          and(
+            eq(userIdentity.providerId, provider.id),
+            eq(userIdentity.subject, claims.subject),
+          ),
+        );
+      return noEvents(await signIn(decision.userId));
+    case "link-by-email":
+      await link(decision.userId, true);
+      return noEvents(await signIn(decision.userId));
+    case "accept-invite":
+    case "provision": {
+      const role = decision.kind === "accept-invite" ? decision.role : "member";
+      const user = await createSsoUser(tx, claims, decision.email, role);
+      if (!user) return noEvents(await denied("email-in-use", null));
+      if (decision.kind === "accept-invite") {
+        await tx
+          .update(invite)
+          .set({ acceptedAt: sql`now()` })
+          .where(eq(invite.id, decision.inviteId));
+      }
+      await link(user.id, true);
+      return {
+        result: await signIn(user.id),
+        events: [actorCreated(user, user)],
+      };
+    }
+    case "link-to-caller":
+      await link(decision.userId, false);
+      await record("success", decision.userId, { decision: decision.kind });
+      return noEvents({ outcome: "linked", userId: decision.userId });
+  }
+}
+
+export async function completeSso(
+  db: Database,
+  request: SsoRequest,
+): Promise<SsoOutcome> {
+  const { result } = await transactWithEvents(db, async (tx) => {
+    const intent: SsoIntent =
+      request.intent.kind === "link"
+        ? { kind: "link", caller: await accountById(tx, request.intent.userId) }
+        : { kind: "sign-in" };
+    const decision = resolveAccount({
+      intent,
+      provider: request.provider,
+      claims: request.claims,
+      identityOwner: await accountOfIdentity(tx, request),
+      emailOwner: await accountWithEmail(tx, request.claims.email),
+      pendingInvite: await pendingInviteFor(tx, request.claims.email),
+    });
+    return apply(tx, decision, request);
+  });
+  return result;
+}

@@ -1,0 +1,300 @@
+import type { OpenAPIHono } from "@hono/zod-openapi";
+import {
+  ActorId,
+  LinkedIdentity,
+  listIdentitiesRoute,
+  type ProviderSlug,
+  type SsoDenyReason,
+  ssoCallbackRoute,
+  ssoFlowCookieName,
+  ssoStartRoute,
+  unlinkIdentityRoute,
+} from "@resolay/schema";
+import { and, asc, eq, gt } from "drizzle-orm";
+import type { Context } from "hono";
+import { deleteCookie, getCookie, setCookie } from "hono/cookie";
+import { z } from "zod";
+import { audit } from "../../auth/audit.ts";
+import {
+  authorizationRequest,
+  claimsOfCallback,
+  discover,
+  OidcFlow,
+} from "../../auth/sso/oidc.ts";
+import {
+  callbackUrl,
+  clientSecretOf,
+  findEnabledProvider,
+  type OidcProvider,
+} from "../../auth/sso/providers.ts";
+import { completeSso, type FlowIntent } from "../../auth/sso/sign-in.ts";
+import { appUser, identityProvider, userIdentity } from "../../db/schema.ts";
+import { open, type SecretKey, seal } from "../../secret-box.ts";
+import type { AppDependencies } from "../app.ts";
+import {
+  type AppEnv,
+  authorize,
+  authorizeSession,
+  clientInfo,
+  setSessionCookie,
+} from "../caller.ts";
+import { decodeCursor, pageOf } from "../pagination.ts";
+import { problem } from "../problem.ts";
+
+const flowLifetimeSeconds = 10 * 60;
+const flowCookiePath = "/api/v1/auth/sso/";
+
+const FlowCookie = OidcFlow.extend({
+  slug: z.string(),
+  linkUserId: ActorId.nullable(),
+  expiresAt: z.number(),
+});
+type FlowCookie = z.infer<typeof FlowCookie>;
+
+const denyDetail: Record<SsoDenyReason, string> = {
+  "password-only": "This account signs in with its password only.",
+  "link-from-settings":
+    "Sign in with your password, then link this provider from your settings.",
+  deactivated: "This account is deactivated.",
+  "invite-required": "Ask an admin for an invite.",
+  "email-in-use":
+    "An account with this email already exists. Sign in to it, then link this provider from your settings.",
+  "email-missing": "The identity provider did not send an email address.",
+  "identity-in-use": "This identity is already linked to another account.",
+};
+
+function sealFlowCookie(key: SecretKey, cookie: FlowCookie): string {
+  return seal(key, JSON.stringify(cookie)).toString("base64url");
+}
+
+function openFlowCookie(
+  key: SecretKey,
+  sealed: string | undefined,
+): FlowCookie | null {
+  if (sealed === undefined) return null;
+  try {
+    const plaintext = open(key, Buffer.from(sealed, "base64url"));
+    const parsed = FlowCookie.safeParse(JSON.parse(plaintext));
+    return parsed.success ? parsed.data : null;
+  } catch {
+    return null;
+  }
+}
+
+type LinkedIdentityRow = {
+  id: string;
+  subject: string;
+  emailAtLink: string | null;
+  linkedAt: Date;
+  lastLoginAt: Date | null;
+  providerId: string;
+  providerSlug: string;
+  providerDisplayName: string;
+};
+
+function toLinkedIdentity(row: LinkedIdentityRow): LinkedIdentity {
+  return LinkedIdentity.parse({
+    id: row.id,
+    provider: {
+      id: row.providerId,
+      slug: row.providerSlug,
+      displayName: row.providerDisplayName,
+    },
+    subject: row.subject,
+    emailAtLink: row.emailAtLink,
+    linkedAt: row.linkedAt.toISOString(),
+    lastLoginAt: row.lastLoginAt?.toISOString() ?? null,
+  });
+}
+
+export function registerSsoRoutes(
+  app: OpenAPIHono<AppEnv>,
+  { db, publicUrl, secretKey }: AppDependencies,
+): void {
+  const appHome = new URL("/", publicUrl).href;
+
+  const recordFailure = (
+    c: Context<AppEnv>,
+    provider: OidcProvider,
+    intent: FlowIntent,
+    error: string,
+  ) =>
+    audit(db, {
+      action: intent.kind === "link" ? "sso-link" : "sso-login",
+      outcome: "failure",
+      userId: intent.kind === "link" ? intent.userId : null,
+      providerId: provider.id,
+      ip: clientInfo(c).ip,
+      detail: { error },
+    });
+
+  const readFlow = (c: Context<AppEnv>, slug: ProviderSlug) => {
+    const flow = openFlowCookie(secretKey, getCookie(c, ssoFlowCookieName));
+    deleteCookie(c, ssoFlowCookieName, { path: flowCookiePath });
+    return flow && flow.slug === slug && flow.expiresAt > Date.now()
+      ? flow
+      : null;
+  };
+
+  app.openapi(ssoStartRoute, async (c) => {
+    const { slug } = c.req.valid("param");
+    const { link } = c.req.valid("query");
+    let intent: FlowIntent = { kind: "sign-in" };
+    if (link) {
+      const auth = authorizeSession(c, "read");
+      if ("denied" in auth) return auth.denied;
+      intent = { kind: "link", userId: auth.caller.user.id };
+    }
+    const provider = await findEnabledProvider(db, slug);
+    if (!provider) return problem(c, "not-found");
+    const discovered = await discover(
+      provider,
+      clientSecretOf(provider, secretKey),
+    );
+    if (!discovered.ok) {
+      await recordFailure(c, provider, intent, discovered.error);
+      return problem(c, "sso-provider-unavailable");
+    }
+    const { url, flow } = await authorizationRequest(
+      discovered.configuration,
+      provider,
+      callbackUrl(publicUrl, slug),
+    );
+    const cookie: FlowCookie = {
+      ...flow,
+      slug,
+      linkUserId: intent.kind === "link" ? intent.userId : null,
+      expiresAt: Date.now() + flowLifetimeSeconds * 1000,
+    };
+    setCookie(c, ssoFlowCookieName, sealFlowCookie(secretKey, cookie), {
+      httpOnly: true,
+      secure: publicUrl.protocol === "https:",
+      sameSite: "Lax",
+      path: flowCookiePath,
+      maxAge: flowLifetimeSeconds,
+    });
+    return c.redirect(url.href, 302);
+  });
+
+  app.openapi(ssoCallbackRoute, async (c) => {
+    const { slug } = c.req.valid("param");
+    const { state } = c.req.valid("query");
+    const flow = readFlow(c, slug);
+    if (!flow) return problem(c, "sso-flow-missing");
+    if (state !== flow.state) return problem(c, "sso-state-mismatch");
+    const intent: FlowIntent = flow.linkUserId
+      ? { kind: "link", userId: flow.linkUserId }
+      : { kind: "sign-in" };
+    if (intent.kind === "link" && c.get("caller")?.user.id !== intent.userId) {
+      return problem(c, "unauthenticated");
+    }
+    const provider = await findEnabledProvider(db, slug);
+    if (!provider) return problem(c, "not-found");
+    const discovered = await discover(
+      provider,
+      clientSecretOf(provider, secretKey),
+    );
+    if (!discovered.ok) {
+      await recordFailure(c, provider, intent, discovered.error);
+      return problem(c, "sso-provider-unavailable");
+    }
+    const currentUrl = callbackUrl(publicUrl, slug);
+    currentUrl.search = new URL(c.req.url).search;
+    const answer = await claimsOfCallback(
+      discovered.configuration,
+      provider,
+      currentUrl,
+      flow,
+    );
+    if (!answer.ok) {
+      await recordFailure(c, provider, intent, answer.error);
+      return problem(c, "sso-failed");
+    }
+    const result = await completeSso(db, {
+      provider,
+      claims: answer.claims,
+      intent,
+      client: clientInfo(c),
+    });
+    switch (result.outcome) {
+      case "denied":
+        return problem(c, "sso-denied", {
+          reason: result.reason,
+          detail: denyDetail[result.reason],
+        });
+      case "linked":
+        return c.redirect(appHome, 302);
+      case "signed-in":
+        setSessionCookie(c, result.sessionId, publicUrl);
+        return c.redirect(appHome, 302);
+    }
+  });
+
+  app.openapi(listIdentitiesRoute, async (c) => {
+    const auth = authorize(c, "read");
+    if ("denied" in auth) return auth.denied;
+    const { limit, cursor } = c.req.valid("query");
+    const start = decodeCursor(cursor);
+    if (!start.valid) return problem(c, "validation", { errors: start.errors });
+    const rows = await db
+      .select({
+        id: userIdentity.id,
+        subject: userIdentity.subject,
+        emailAtLink: userIdentity.emailAtLink,
+        linkedAt: userIdentity.linkedAt,
+        lastLoginAt: userIdentity.lastLoginAt,
+        providerId: identityProvider.id,
+        providerSlug: identityProvider.slug,
+        providerDisplayName: identityProvider.displayName,
+      })
+      .from(userIdentity)
+      .innerJoin(
+        identityProvider,
+        eq(identityProvider.id, userIdentity.providerId),
+      )
+      .where(
+        and(
+          eq(userIdentity.userId, auth.caller.user.id),
+          start.after ? gt(userIdentity.id, start.after) : undefined,
+        ),
+      )
+      .orderBy(asc(userIdentity.id))
+      .limit(limit + 1);
+    return c.json(pageOf(rows, limit, toLinkedIdentity), 200);
+  });
+
+  app.openapi(unlinkIdentityRoute, async (c) => {
+    const auth = authorize(c, "read");
+    if ("denied" in auth) return auth.denied;
+    const { id } = c.req.valid("param");
+    const userId = auth.caller.user.id;
+    const outcome = await db.transaction(async (tx) => {
+      const [account] = await tx
+        .select({ passwordHash: appUser.passwordHash })
+        .from(appUser)
+        .where(eq(appUser.actorId, userId))
+        .for("update");
+      const identities = await tx
+        .select({ id: userIdentity.id, providerId: userIdentity.providerId })
+        .from(userIdentity)
+        .where(eq(userIdentity.userId, userId));
+      const target = identities.find((identity) => identity.id === id);
+      if (!target) return "not-found" as const;
+      if (!account?.passwordHash && identities.length === 1) {
+        return "last-sign-in-method" as const;
+      }
+      await tx.delete(userIdentity).where(eq(userIdentity.id, id));
+      await audit(tx, {
+        action: "sso-unlink",
+        outcome: "success",
+        userId,
+        providerId: target.providerId,
+        ip: clientInfo(c).ip,
+        detail: { identityId: id },
+      });
+      return "unlinked" as const;
+    });
+    if (outcome !== "unlinked") return problem(c, outcome);
+    return c.body(null, 204);
+  });
+}

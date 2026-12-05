@@ -1,0 +1,233 @@
+import {
+  type ActorId,
+  type Email,
+  EmailTrust,
+  type InviteId,
+  WorkspaceRole,
+} from "@resolay/schema";
+import fc from "fast-check";
+import { describe, expect, test } from "vitest";
+import {
+  type Account,
+  emailDomain,
+  type Resolution,
+  type ResolutionInput,
+  resolveAccount,
+} from "../src/auth/sso/resolve.ts";
+
+const account: fc.Arbitrary<Account> = fc.record({
+  id: fc.uuid().map((id) => id as ActorId),
+  role: fc.constantFrom(...WorkspaceRole.options),
+  breakGlass: fc.boolean(),
+  active: fc.boolean(),
+});
+
+const email = fc
+  .constantFrom(
+    "root@example.com",
+    "mia@example.com",
+    "ivy@corp.example",
+    "out@elsewhere.example",
+  )
+  .map((value) => value as Email);
+
+const input: fc.Arbitrary<ResolutionInput> = fc.record({
+  intent: fc.oneof(
+    fc.constant({ kind: "sign-in" as const }),
+    account.map((caller) => ({ kind: "link" as const, caller })),
+  ),
+  provider: fc.record({
+    emailTrust: fc.constantFrom(...EmailTrust.options),
+    jit: fc.record({
+      enabled: fc.boolean(),
+      allowedDomains: fc.subarray(["example.com", "corp.example"]),
+    }),
+  }),
+  claims: fc.record({
+    subject: fc.string({ minLength: 1 }),
+    email: fc.option(email, { nil: null }),
+    emailVerified: fc.boolean(),
+    name: fc.option(fc.string(), { nil: null }),
+    username: fc.option(fc.string(), { nil: null }),
+    groups: fc.array(fc.constantFrom("admins", "staff", "root")),
+  }),
+  identityOwner: fc.option(account, { nil: null }),
+  emailOwner: fc.option(account, { nil: null }),
+  pendingInvite: fc.option(
+    fc.record({
+      id: fc.uuid().map((id) => id as InviteId),
+      role: fc.constantFrom(...WorkspaceRole.options),
+    }),
+    { nil: null },
+  ),
+});
+
+function accountsIn(given: ResolutionInput): Account[] {
+  return [
+    given.identityOwner,
+    given.emailOwner,
+    given.intent.kind === "link" ? given.intent.caller : null,
+  ].filter((candidate): candidate is Account => candidate !== null);
+}
+
+function admittedAccount(
+  given: ResolutionInput,
+  decision: Resolution,
+): Account | undefined {
+  if (
+    decision.kind !== "known-identity" &&
+    decision.kind !== "link-by-email" &&
+    decision.kind !== "link-to-caller"
+  ) {
+    return undefined;
+  }
+  return accountsIn(given).find(
+    (candidate) => candidate.id === decision.userId,
+  );
+}
+
+const property = (
+  check: (given: ResolutionInput, decision: Resolution) => void,
+) =>
+  fc.assert(
+    fc.property(input, (given) => check(given, resolveAccount(given))),
+    { numRuns: 2000 },
+  );
+
+describe("account resolution", () => {
+  test("the break-glass admin is never signed in or linked by SSO, whatever the claims", () => {
+    property((given, decision) => {
+      const admitted = admittedAccount(given, decision);
+      if (admitted) expect(admitted.breakGlass).toBe(false);
+      if (decision.kind === "accept-invite" || decision.kind === "provision") {
+        expect(given.emailOwner).toBeNull();
+      }
+    });
+  });
+
+  test("the break-glass admin is refused as password-only where linking would otherwise apply", () => {
+    const breakGlass: Account = {
+      id: "0190f0f0-0000-7000-8000-000000000001" as ActorId,
+      role: "admin",
+      breakGlass: true,
+      active: true,
+    };
+    const base: ResolutionInput = {
+      intent: { kind: "sign-in" },
+      provider: {
+        emailTrust: "always",
+        jit: { enabled: true, allowedDomains: [] },
+      },
+      claims: {
+        subject: "idp-root",
+        email: "root@example.com" as Email,
+        emailVerified: true,
+        name: null,
+        username: null,
+        groups: [],
+      },
+      identityOwner: null,
+      emailOwner: breakGlass,
+      pendingInvite: null,
+    };
+    expect(resolveAccount(base)).toEqual({
+      kind: "deny",
+      reason: "password-only",
+      userId: breakGlass.id,
+    });
+    expect(
+      resolveAccount({
+        ...base,
+        intent: { kind: "link", caller: breakGlass },
+        emailOwner: null,
+      }),
+    ).toEqual({ kind: "deny", reason: "password-only", userId: breakGlass.id });
+  });
+
+  test("a decision never assigns a role, except an invite's own role to the account it creates", () => {
+    property((given, decision) => {
+      if (decision.kind === "accept-invite") {
+        expect(decision.role).toBe(given.pendingInvite?.role);
+      } else {
+        expect(decision).not.toHaveProperty("role");
+      }
+    });
+  });
+
+  test("an email never links an admin or a deactivated account", () => {
+    property((given, decision) => {
+      if (decision.kind !== "link-by-email") return;
+      expect(given.emailOwner).toMatchObject({
+        id: decision.userId,
+        role: "member",
+        breakGlass: false,
+        active: true,
+      });
+    });
+  });
+
+  test("a deactivated account is never signed in", () => {
+    property((given, decision) => {
+      const admitted = admittedAccount(given, decision);
+      if (admitted && decision.kind !== "link-to-caller") {
+        expect(admitted.active).toBe(true);
+      }
+    });
+  });
+
+  test("only a trusted email links an account or accepts an invite", () => {
+    property((given, decision) => {
+      if (
+        decision.kind !== "link-by-email" &&
+        decision.kind !== "accept-invite"
+      ) {
+        return;
+      }
+      const trusted =
+        given.provider.emailTrust === "always" ||
+        (given.provider.emailTrust === "claim" && given.claims.emailVerified);
+      expect(trusted).toBe(true);
+    });
+  });
+
+  test("a known identity decides a sign-in before any email, invite, or JIT rule", () => {
+    property((given, decision) => {
+      if (given.intent.kind !== "sign-in" || !given.identityOwner) return;
+      expect(["known-identity", "deny"]).toContain(decision.kind);
+      if (decision.kind === "deny") {
+        expect(decision.userId).toBe(given.identityOwner.id);
+      } else {
+        expect(decision).toEqual({
+          kind: "known-identity",
+          userId: given.identityOwner.id,
+        });
+      }
+    });
+  });
+
+  test("JIT creates an account only when enabled, for an allowed domain, and with no account at the email", () => {
+    property((given, decision) => {
+      if (decision.kind !== "provision") return;
+      const { jit } = given.provider;
+      expect(jit.enabled).toBe(true);
+      expect(decision.email).toBe(given.claims.email);
+      if (jit.allowedDomains.length > 0) {
+        expect(jit.allowedDomains).toContain(emailDomain(decision.email));
+      }
+      expect(given.emailOwner).toBeNull();
+    });
+  });
+
+  test("a link from settings links only the caller, and never creates an account", () => {
+    property((given, decision) => {
+      if (given.intent.kind !== "link") return;
+      expect(["link-to-caller", "deny"]).toContain(decision.kind);
+      if (decision.kind === "link-to-caller") {
+        expect(decision.userId).toBe(given.intent.caller.id);
+        expect(given.identityOwner?.id ?? decision.userId).toBe(
+          given.intent.caller.id,
+        );
+      }
+    });
+  });
+});

@@ -17,6 +17,17 @@ import {
 import { listEventsRoute } from "./events.ts";
 import { healthzRoute, readyzRoute } from "./health.ts";
 import {
+  createIdentityProviderRoute,
+  deleteIdentityProviderRoute,
+  listIdentitiesRoute,
+  listIdentityProviderPresetsRoute,
+  listIdentityProvidersRoute,
+  ssoCallbackRoute,
+  ssoStartRoute,
+  unlinkIdentityRoute,
+  updateIdentityProviderRoute,
+} from "./sso.ts";
+import {
   acceptInviteRoute,
   createInviteRoute,
   deleteInviteRoute,
@@ -63,10 +74,14 @@ export const contractRoutes = [
   setupRoute,
   loginRoute,
   logoutRoute,
+  ssoStartRoute,
+  ssoCallbackRoute,
   meRoute,
   listTokensRoute,
   createTokenRoute,
   revokeTokenRoute,
+  listIdentitiesRoute,
+  unlinkIdentityRoute,
   listInvitesRoute,
   createInviteRoute,
   deleteInviteRoute,
@@ -85,6 +100,11 @@ export const contractRoutes = [
   listDeliveriesRoute,
   replayWebhookRoute,
   pingWebhookRoute,
+  listIdentityProviderPresetsRoute,
+  listIdentityProvidersRoute,
+  createIdentityProviderRoute,
+  updateIdentityProviderRoute,
+  deleteIdentityProviderRoute,
 ] as const;
 
 export const openApiDocumentConfig = {

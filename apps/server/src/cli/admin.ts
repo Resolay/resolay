@@ -17,7 +17,7 @@ import { endAccessOf } from "../auth/sessions.ts";
 import { bootstrapWorkspace } from "../auth/setup.ts";
 import type { Config } from "../config.ts";
 import { type Database, database } from "../db/client.ts";
-import { actor, appUser } from "../db/schema.ts";
+import { actor, appUser, userIdentity } from "../db/schema.ts";
 import {
   type CreateUserResult,
   createUser,
@@ -250,6 +250,16 @@ async function transferBreakGlass(db: Database, values: Values): Promise<void> {
       if (!withPassword) {
         return refuse(
           `${email} has no password. Run reset-password for it first.`,
+        );
+      }
+      const [linked] = await tx
+        .select({ id: userIdentity.id })
+        .from(userIdentity)
+        .where(eq(userIdentity.userId, target.id))
+        .limit(1);
+      if (linked) {
+        return refuse(
+          `${email} has linked single sign-on identities, and the break-glass admin signs in with its password only. Unlink them first.`,
         );
       }
       const [previousRow] = await usersQuery(tx).where(

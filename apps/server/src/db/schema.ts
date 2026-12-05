@@ -66,6 +66,8 @@ export const setupToken = pgTable(
 export const uniqueConstraint = {
   actorHandle: "actor_handle_unique",
   userEmail: "app_user_email_unique",
+  identityProviderSlug: "identity_provider_slug_unique",
+  identitySubject: "user_identity_provider_subject",
 } as const;
 
 export const actorKind = pgEnum("actor_kind", ["human", "agent", "system"]);
@@ -194,6 +196,68 @@ export const invite = pgTable(
   ],
 );
 
+export const identityProvider = pgTable(
+  "identity_provider",
+  {
+    id: uuidv7().primaryKey(),
+    slug: text().notNull().unique(uniqueConstraint.identityProviderSlug),
+    displayName: text().notNull(),
+    enabled: boolean().notNull().default(true),
+    preset: text().notNull(),
+    protocol: text().notNull(),
+    config: jsonb().notNull().$type<unknown>(),
+    emailTrust: text().notNull(),
+    jit: jsonb().notNull().$type<unknown>(),
+  },
+  (table) => [
+    check(
+      "identity_provider_slug_format",
+      sql`${table.slug} ~ '^[a-z0-9][a-z0-9-]{0,62}$'`,
+    ),
+    check(
+      "identity_provider_protocol",
+      sql`${table.protocol} IN ('oidc', 'saml')`,
+    ),
+    check(
+      "identity_provider_email_trust",
+      sql`${table.emailTrust} IN ('claim', 'always', 'never')`,
+    ),
+  ],
+);
+
+export const userIdentity = pgTable(
+  "user_identity",
+  {
+    id: uuidv7().primaryKey(),
+    userId: uuid().notNull(),
+    breakGlass: boolean().notNull().default(false),
+    providerId: uuid()
+      .notNull()
+      .references(() => identityProvider.id, { onDelete: "cascade" }),
+    subject: text().notNull(),
+    emailAtLink: text().$type<Email>(),
+    linkedAt: instant().notNull().defaultNow(),
+    lastLoginAt: instant(),
+  },
+  (table) => [
+    unique(uniqueConstraint.identitySubject).on(
+      table.providerId,
+      table.subject,
+    ),
+    check("user_identity_never_break_glass", sql`NOT ${table.breakGlass}`),
+    foreignKey({
+      name: "user_identity_user_not_break_glass",
+      columns: [table.userId, table.breakGlass],
+      foreignColumns: [appUser.actorId, appUser.breakGlass],
+    }),
+    check(
+      "user_identity_email_lowercase",
+      sql`${table.emailAtLink} = lower(${table.emailAtLink})`,
+    ),
+    index("user_identity_user").on(table.userId),
+  ],
+);
+
 export type AuthAction =
   | "setup"
   | "login"
@@ -204,7 +268,11 @@ export type AuthAction =
   | "set-policy"
   | "transfer-break-glass"
   | "deactivate"
-  | "user-update";
+  | "user-update"
+  | "sso-login"
+  | "sso-link"
+  | "sso-unlink"
+  | "identity-provider-change";
 
 export type AuthOutcome = "success" | "failure" | "denied";
 

@@ -1,0 +1,135 @@
+import { type ClaimMapping, Email } from "@resolay/schema";
+import * as client from "openid-client";
+import { z } from "zod";
+import type { OidcProvider } from "./providers.ts";
+import type { SsoClaims } from "./resolve.ts";
+
+export const OidcFlow = z.object({
+  state: z.string(),
+  nonce: z.string(),
+  codeVerifier: z.string(),
+});
+export type OidcFlow = z.infer<typeof OidcFlow>;
+
+export type Failure = { ok: false; error: string };
+
+function failure(error: unknown): Failure {
+  return {
+    ok: false,
+    error: error instanceof Error ? error.message : String(error),
+  };
+}
+
+export async function discover(
+  provider: OidcProvider,
+  clientSecret: string,
+): Promise<{ ok: true; configuration: client.Configuration } | Failure> {
+  const issuer = new URL(provider.config.issuer);
+  try {
+    const configuration = await client.discovery(
+      issuer,
+      provider.config.clientId,
+      clientSecret,
+      undefined,
+      issuer.protocol === "http:"
+        ? { execute: [client.allowInsecureRequests] }
+        : {},
+    );
+    return { ok: true, configuration };
+  } catch (error) {
+    return failure(error);
+  }
+}
+
+export async function authorizationRequest(
+  configuration: client.Configuration,
+  provider: OidcProvider,
+  redirectUri: URL,
+): Promise<{ url: URL; flow: OidcFlow }> {
+  const flow: OidcFlow = {
+    state: client.randomState(),
+    nonce: client.randomNonce(),
+    codeVerifier: client.randomPKCECodeVerifier(),
+  };
+  const url = client.buildAuthorizationUrl(configuration, {
+    redirect_uri: redirectUri.href,
+    scope: provider.config.scopes.join(" "),
+    response_type: "code",
+    code_challenge: await client.calculatePKCECodeChallenge(flow.codeVerifier),
+    code_challenge_method: "S256",
+    state: flow.state,
+    nonce: flow.nonce,
+  });
+  return { url, flow };
+}
+
+export async function claimsOfCallback(
+  configuration: client.Configuration,
+  provider: OidcProvider,
+  currentUrl: URL,
+  flow: OidcFlow,
+): Promise<{ ok: true; claims: SsoClaims } | Failure> {
+  try {
+    const tokens = await client.authorizationCodeGrant(
+      configuration,
+      currentUrl,
+      {
+        pkceCodeVerifier: flow.codeVerifier,
+        expectedState: flow.state,
+        expectedNonce: flow.nonce,
+        idTokenExpected: true,
+      },
+    );
+    const idToken = tokens.claims();
+    if (!idToken) return failure("The token response has no ID token.");
+    const mapping = provider.config.claims;
+    const missing = mappedClaimNames(mapping).some(
+      (name) => !(name in idToken),
+    );
+    const userinfo = missing
+      ? await client.fetchUserInfo(
+          configuration,
+          tokens.access_token,
+          idToken.sub,
+        )
+      : {};
+    return {
+      ok: true,
+      claims: mapClaims(mapping, idToken.sub, { ...userinfo, ...idToken }),
+    };
+  } catch (error) {
+    return failure(error);
+  }
+}
+
+function mappedClaimNames(mapping: ClaimMapping): string[] {
+  const { groups, ...required } = mapping;
+  return [...Object.values(required), ...(groups === null ? [] : [groups])];
+}
+
+function text(value: unknown): string | null {
+  return typeof value === "string" && value.trim() !== "" ? value.trim() : null;
+}
+
+function groupsOf(value: unknown): string[] {
+  if (typeof value === "string") return [value];
+  if (!Array.isArray(value)) return [];
+  return value.filter((group): group is string => typeof group === "string");
+}
+
+export function mapClaims(
+  mapping: ClaimMapping,
+  subject: string,
+  claims: Record<string, unknown>,
+): SsoClaims {
+  const email = Email.safeParse(claims[mapping.email]);
+  const verified = claims[mapping.emailVerified];
+  return {
+    subject,
+    email: email.success ? email.data : null,
+    emailVerified: verified === true || verified === "true",
+    name: text(claims[mapping.name]),
+    username: text(claims[mapping.username]),
+    groups: mapping.groups === null ? [] : groupsOf(claims[mapping.groups]),
+  };
+}

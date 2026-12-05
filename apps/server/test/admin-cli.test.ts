@@ -136,6 +136,25 @@ describe("resolay-server admin", () => {
     expect(me.status).toBe(401);
   });
 
+  test("transfer-break-glass refuses a user with a linked SSO identity and changes nothing", async () => {
+    const workspace = await setUpWorkspace();
+    const mia = await addUser(workspace, "mia", "admin");
+    const { rows } = await workspace.pool.query(
+      "INSERT INTO identity_provider (slug, display_name, preset, protocol, config, email_trust, jit) VALUES ('corp', 'Corp', 'generic-oidc', 'oidc', '{}', 'claim', '{}') RETURNING id",
+    );
+    await workspace.pool.query(
+      "INSERT INTO user_identity (user_id, provider_id, subject) VALUES ($1, $2, 'idp-mia')",
+      [mia.id, rows[0].id],
+    );
+    await expect(
+      run(workspace.url, ["transfer-break-glass", "--to", "mia@example.com"]),
+    ).rejects.toThrow(/Unlink them first/);
+    const { rows: users } = await workspace.pool.query(
+      "SELECT email FROM app_user WHERE break_glass",
+    );
+    expect(users).toEqual([{ email: "root@example.com" }]);
+  });
+
   test("transfer-break-glass moves the role to another user with a password, in one step", async () => {
     const workspace = await setUpWorkspace();
     const mia = await addUser(workspace, "mia");

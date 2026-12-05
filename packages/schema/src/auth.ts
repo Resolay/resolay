@@ -1,5 +1,6 @@
 import { createRoute, z } from "@hono/zod-openapi";
 import { DisplayName, Email, Handle, Password, User } from "./actors.ts";
+import { SsoProviderSummary } from "./identity-providers.ts";
 import { PageQuery, page } from "./pagination.ts";
 import { problemResponse, validationResponse } from "./problem.ts";
 import {
@@ -21,6 +22,10 @@ export const Instance = z
     setupComplete: z.boolean(),
     workspaceName: z.string().nullable(),
     localLogin: LocalLogin,
+    ssoProviders: z.array(SsoProviderSummary).openapi({
+      description:
+        "Enabled single sign-on providers. Sign in at `/api/v1/auth/sso/{slug}/start`.",
+    }),
   })
   .openapi("Instance");
 export type Instance = z.infer<typeof Instance>;

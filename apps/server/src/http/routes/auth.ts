@@ -1,5 +1,6 @@
 import type { OpenAPIHono } from "@hono/zod-openapi";
 import {
+  Instance,
   instanceRoute,
   loginRoute,
   logoutRoute,
@@ -7,7 +8,7 @@ import {
   setupRoute,
   type User,
 } from "@resolay/schema";
-import { and, eq, isNull } from "drizzle-orm";
+import { and, asc, eq, isNull } from "drizzle-orm";
 import { audit } from "../../auth/audit.ts";
 import { hashPassword, verifyPassword } from "../../auth/secrets.ts";
 import { endSession, startSession } from "../../auth/sessions.ts";
@@ -17,7 +18,7 @@ import {
   loginAttemptDetail,
   loginBlockedForSeconds,
 } from "../../auth/throttle.ts";
-import { actor, appUser } from "../../db/schema.ts";
+import { actor, appUser, identityProvider } from "../../db/schema.ts";
 import { toUser, userColumns } from "../../db/users.ts";
 import { defaultWorkspaceSettings, readWorkspace } from "../../db/workspace.ts";
 import type { AppDependencies } from "../app.ts";
@@ -47,12 +48,21 @@ export function registerAuthRoutes(
 ): void {
   app.openapi(instanceRoute, async (c) => {
     const current = await readWorkspace(db);
+    const ssoProviders = await db
+      .select({
+        slug: identityProvider.slug,
+        displayName: identityProvider.displayName,
+      })
+      .from(identityProvider)
+      .where(eq(identityProvider.enabled, true))
+      .orderBy(asc(identityProvider.displayName));
     return c.json(
-      {
+      Instance.parse({
         setupComplete: current !== null,
         workspaceName: current?.name ?? null,
         localLogin: (current?.settings ?? defaultWorkspaceSettings).localLogin,
-      },
+        ssoProviders,
+      }),
       200,
     );
   });

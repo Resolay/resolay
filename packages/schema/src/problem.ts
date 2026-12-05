@@ -2,8 +2,20 @@ import { z } from "@hono/zod-openapi";
 
 export const problemCatalog = {
   validation: { status: 400, title: "Request validation failed" },
+  "sso-flow-missing": {
+    status: 400,
+    title: "No single sign-on is in progress in this browser, or it expired",
+  },
+  "sso-state-mismatch": {
+    status: 400,
+    title: "The identity provider answered a different sign-in",
+  },
   unauthenticated: { status: 401, title: "Authentication required" },
   "invalid-credentials": { status: 401, title: "Invalid email or password" },
+  "sso-failed": {
+    status: 401,
+    title: "The identity provider's answer was rejected",
+  },
   forbidden: { status: 403, title: "Not allowed" },
   "origin-mismatch": {
     status: 403,
@@ -26,9 +38,15 @@ export const problemCatalog = {
     status: 403,
     title: "This needs a signed-in browser session, not a token",
   },
+  "sso-denied": { status: 403, title: "Single sign-on refused" },
   "not-found": { status: 404, title: "Not found" },
   "handle-taken": { status: 409, title: "Handle already in use" },
   "email-taken": { status: 409, title: "Email already in use" },
+  "slug-taken": { status: 409, title: "Slug already in use" },
+  "last-sign-in-method": {
+    status: 409,
+    title: "The account has no other way to sign in",
+  },
   "events-pruned": {
     status: 410,
     title: "Retention already pruned the requested events",
@@ -39,6 +57,10 @@ export const problemCatalog = {
   },
   "too-many-attempts": { status: 429, title: "Too many failed sign-ins" },
   internal: { status: 500, title: "Internal server error" },
+  "sso-provider-unavailable": {
+    status: 502,
+    title: "The identity provider could not be reached",
+  },
   "database-unavailable": { status: 503, title: "Database unavailable" },
   "migrations-pending": { status: 503, title: "Database migrations pending" },
 } as const;
@@ -65,7 +87,7 @@ export function problemType<Slug extends ProblemSlug>(
   return `urn:resolay:problem:${slug}`;
 }
 
-function problemFields<Slug extends ProblemSlug>(slug: Slug) {
+export function problemFields<Slug extends ProblemSlug>(slug: Slug) {
   return z.object({
     type: z.literal(problemType(slug)),
     title: z.string(),

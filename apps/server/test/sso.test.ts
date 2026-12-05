@@ -1,0 +1,795 @@
+import {
+  EventsPage,
+  LinkedIdentity,
+  page,
+  sessionCookieName,
+  ssoFlowCookieName,
+  User,
+} from "@resolay/schema";
+import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import {
+  type Credentials,
+  publicUrl,
+  send,
+  session,
+  type TestApp,
+} from "./client.ts";
+import {
+  type FakeOidcProvider,
+  type FakeUser,
+  startFakeOidcProvider,
+} from "./fake-oidc-provider.ts";
+import {
+  addUser,
+  adminPassword,
+  invite,
+  memberPassword,
+  setUpWorkspace,
+  type Workspace,
+} from "./fixtures.ts";
+
+let idp: FakeOidcProvider;
+beforeAll(async () => {
+  idp = await startFakeOidcProvider("resolay");
+});
+afterAll(() => idp.close());
+
+const presetsUnderTest = [
+  {
+    name: "the Authentik preset",
+    preset: "authentik-oidc",
+    fields: () => ({
+      baseUrl: idp.origin,
+      applicationSlug: "resolay",
+      clientId: idp.clientId,
+      clientSecret: idp.clientSecret,
+    }),
+  },
+  {
+    name: "Generic OIDC pointed at the same issuer",
+    preset: "generic-oidc",
+    fields: () => ({
+      issuer: idp.issuer,
+      clientId: idp.clientId,
+      clientSecret: idp.clientSecret,
+    }),
+  },
+] as const;
+
+const jitForAll = { jit: { enabled: true, allowedDomains: [] } };
+
+const IdentityPage = page(LinkedIdentity);
+
+type Cookies = Map<string, string>;
+
+function cookieHeader(cookies: Cookies): string {
+  return [...cookies].map(([name, value]) => `${name}=${value}`).join("; ");
+}
+
+function keepCookies(cookies: Cookies, response: Response): void {
+  for (const header of response.headers.getSetCookie()) {
+    const [pair = ""] = header.split(";");
+    const name = pair.slice(0, pair.indexOf("="));
+    const value = pair.slice(pair.indexOf("=") + 1);
+    if (value === "" || /Max-Age=0/i.test(header)) cookies.delete(name);
+    else cookies.set(name, value);
+  }
+}
+
+type RoundTrip = {
+  startCookies: string[];
+  authorizeUrl: URL;
+  callbackUrl: URL;
+  status: number;
+  location: string | null;
+  body: unknown;
+  credentials: Credentials | null;
+};
+
+async function ssoRoundTrip(
+  app: TestApp,
+  options: {
+    as?: Credentials;
+    link?: boolean;
+    alterCallback?: (callback: URL) => void;
+    dropFlowCookie?: boolean;
+  } = {},
+): Promise<RoundTrip> {
+  const cookies: Cookies = new Map();
+  if (options.as?.kind === "session") {
+    cookies.set(sessionCookieName, options.as.sessionId);
+  }
+  const start = await app.request(
+    `/api/v1/auth/sso/corp/start${options.link ? "?link=1" : ""}`,
+    { headers: { cookie: cookieHeader(cookies) } },
+  );
+  expect(start.status).toBe(302);
+  keepCookies(cookies, start);
+  const authorizeUrl = new URL(start.headers.get("location") ?? "");
+  const authorized = await fetch(authorizeUrl, { redirect: "manual" });
+  expect(authorized.status).toBe(302);
+  const callbackUrl = new URL(authorized.headers.get("location") ?? "");
+  options.alterCallback?.(callbackUrl);
+  if (options.dropFlowCookie) cookies.delete(ssoFlowCookieName);
+  const callback = await app.request(
+    `${callbackUrl.pathname}${callbackUrl.search}`,
+    { headers: { cookie: cookieHeader(cookies) } },
+  );
+  const sessionId = callback.headers
+    .getSetCookie()
+    .map((header) => new RegExp(`^${sessionCookieName}=([^;]+)`).exec(header))
+    .find((match) => match !== null)?.[1];
+  const text = await callback.text();
+  return {
+    startCookies: start.headers.getSetCookie(),
+    authorizeUrl,
+    callbackUrl,
+    status: callback.status,
+    location: callback.headers.get("location"),
+    body: text ? JSON.parse(text) : null,
+    credentials: sessionId ? { kind: "session", sessionId } : null,
+  };
+}
+
+async function signedInUser(app: TestApp, attempt: RoundTrip): Promise<User> {
+  expect(attempt.status).toBe(302);
+  expect(attempt.credentials).not.toBeNull();
+  const me = await send(app, "GET", "/api/v1/me", {
+    as: attempt.credentials ?? { kind: "anonymous" },
+  });
+  expect(me.status).toBe(200);
+  return User.parse(me.body);
+}
+
+function expectDenied(attempt: RoundTrip, reason: string): void {
+  expect(attempt.status).toBe(403);
+  expect(attempt.body).toMatchObject({
+    type: "urn:resolay:problem:sso-denied",
+    reason,
+  });
+  expect(attempt.credentials).toBeNull();
+}
+
+async function rowCount(workspace: Workspace, query: string): Promise<number> {
+  const { rows } = await workspace.pool.query(
+    `SELECT count(*)::int AS n FROM ${query}`,
+  );
+  return rows[0].n;
+}
+
+async function identitiesOf(
+  workspace: Workspace,
+  as: Credentials,
+): Promise<LinkedIdentity[]> {
+  const sent = await send(workspace.app, "GET", "/api/v1/me/identities", {
+    as,
+  });
+  expect(sent.status).toBe(200);
+  return IdentityPage.parse(sent.body).data;
+}
+
+async function passwordSession(
+  workspace: Workspace,
+  email: string,
+  password: string,
+): Promise<Credentials> {
+  return session(
+    await send(workspace.app, "POST", "/api/v1/auth/login", {
+      body: { email, password },
+    }),
+  );
+}
+
+const nora: FakeUser = {
+  sub: "idp-nora",
+  email: "nora@example.com",
+  email_verified: true,
+  name: "Nora North",
+  preferred_username: "nora",
+  groups: ["engineering"],
+};
+
+describe.each(presetsUnderTest)("single sign-on with $name", (subject) => {
+  async function workspaceWithSso(
+    settings: Record<string, unknown> = {},
+  ): Promise<Workspace> {
+    const workspace = await setUpWorkspace();
+    const created = await send(
+      workspace.app,
+      "POST",
+      "/api/v1/admin/identity-providers",
+      {
+        as: workspace.admin,
+        body: {
+          preset: subject.preset,
+          slug: "corp",
+          displayName: "Corp",
+          fields: subject.fields(),
+          ...settings,
+        },
+      },
+    );
+    expect(created.status).toBe(201);
+    return workspace;
+  }
+
+  test("a newcomer completes the redirect round trip with PKCE and gets a session", async () => {
+    const workspace = await workspaceWithSso(jitForAll);
+    idp.signInAs(nora);
+    const before = idp.userinfoRequests;
+    const attempt = await ssoRoundTrip(workspace.app);
+
+    expect(attempt.authorizeUrl.href.startsWith(idp.origin)).toBe(true);
+    const query = attempt.authorizeUrl.searchParams;
+    expect(query.get("code_challenge_method")).toBe("S256");
+    expect(query.get("code_challenge")).toMatch(/^[\w-]{43}$/);
+    expect(query.get("state")).toBeTruthy();
+    expect(query.get("nonce")).toBeTruthy();
+    expect(query.get("redirect_uri")).toBe(
+      `${publicUrl.origin}/api/v1/auth/sso/corp/callback`,
+    );
+    const flowCookie = attempt.startCookies.find((header) =>
+      header.startsWith(`${ssoFlowCookieName}=`),
+    );
+    expect(flowCookie).toMatch(/HttpOnly/);
+    expect(flowCookie).toMatch(/Secure/);
+    expect(flowCookie).toMatch(/SameSite=Lax/);
+    expect(flowCookie).toMatch(/Max-Age=600/);
+    expect(flowCookie).toMatch(/Path=\/api\/v1\/auth\/sso\//);
+    expect(flowCookie).not.toContain(query.get("state"));
+
+    expect(attempt.location).toBe(`${publicUrl.origin}/`);
+    const user = await signedInUser(workspace.app, attempt);
+    expect(user).toMatchObject({
+      handle: "nora",
+      displayName: "Nora North",
+      email: "nora@example.com",
+      role: "member",
+      breakGlass: false,
+    });
+    expect(idp.userinfoRequests).toBe(before);
+    const identities = await identitiesOf(
+      workspace,
+      attempt.credentials as Credentials,
+    );
+    expect(identities).toMatchObject([
+      {
+        subject: "idp-nora",
+        emailAtLink: "nora@example.com",
+        provider: { slug: "corp", displayName: "Corp" },
+      },
+    ]);
+    expect(identities[0]?.lastLoginAt).not.toBeNull();
+  });
+
+  test("accounts created by JIT and by an invite accepted through SSO appear as actor.created in GET /events", async () => {
+    const workspace = await workspaceWithSso(jitForAll);
+    await invite(workspace, "ivy@example.com", "member");
+    idp.signInAs(nora);
+    const noraUser = await signedInUser(
+      workspace.app,
+      await ssoRoundTrip(workspace.app),
+    );
+    idp.signInAs({
+      sub: "idp-ivy",
+      email: "ivy@example.com",
+      email_verified: true,
+    });
+    const ivyUser = await signedInUser(
+      workspace.app,
+      await ssoRoundTrip(workspace.app),
+    );
+    const sent = await send(
+      workspace.app,
+      "GET",
+      "/api/v1/events?types=actor.created",
+      { as: workspace.admin },
+    );
+    expect(sent.status).toBe(200);
+    const created = EventsPage.parse(sent.body).data.filter(
+      (event) => event.actor.kind === "human",
+    );
+    expect(
+      created.map((event) => ({
+        subject: event.subject.id,
+        actor: event.actor.id,
+        email: event.type === "actor.created" ? event.data.object.email : null,
+      })),
+    ).toEqual([
+      { subject: noraUser.id, actor: noraUser.id, email: "nora@example.com" },
+      { subject: ivyUser.id, actor: ivyUser.id, email: "ivy@example.com" },
+    ]);
+  });
+
+  test("a callback whose state differs from the browser's sign-in is refused", async () => {
+    const workspace = await workspaceWithSso(jitForAll);
+    idp.signInAs(nora);
+    const attempt = await ssoRoundTrip(workspace.app, {
+      alterCallback: (callback) =>
+        callback.searchParams.set("state", "forged-state"),
+    });
+    expect(attempt.status).toBe(400);
+    expect(attempt.body).toMatchObject({
+      type: "urn:resolay:problem:sso-state-mismatch",
+    });
+    expect(attempt.credentials).toBeNull();
+    expect(await rowCount(workspace, "app_user")).toBe(1);
+  });
+
+  test("a callback in a browser that never started a sign-in is refused", async () => {
+    const workspace = await workspaceWithSso(jitForAll);
+    idp.signInAs(nora);
+    const attempt = await ssoRoundTrip(workspace.app, { dropFlowCookie: true });
+    expect(attempt.status).toBe(400);
+    expect(attempt.body).toMatchObject({
+      type: "urn:resolay:problem:sso-flow-missing",
+    });
+    expect(await rowCount(workspace, "app_user")).toBe(1);
+  });
+
+  test("an ID token whose nonce differs from the sign-in is refused", async () => {
+    const workspace = await workspaceWithSso(jitForAll);
+    idp.signInAs(nora);
+    idp.nonceOverride = "replayed-nonce";
+    try {
+      const attempt = await ssoRoundTrip(workspace.app);
+      expect(attempt.status).toBe(401);
+      expect(attempt.body).toMatchObject({
+        type: "urn:resolay:problem:sso-failed",
+      });
+      expect(attempt.credentials).toBeNull();
+    } finally {
+      idp.nonceOverride = null;
+    }
+    expect(await rowCount(workspace, "app_user")).toBe(1);
+    expect(
+      await rowCount(
+        workspace,
+        "auth_audit WHERE action = 'sso-login' AND outcome = 'failure'",
+      ),
+    ).toBe(1);
+  });
+
+  test("a known identity signs in as the same user even after the provider changes its email", async () => {
+    const workspace = await workspaceWithSso(jitForAll);
+    idp.signInAs(nora);
+    const first = await signedInUser(
+      workspace.app,
+      await ssoRoundTrip(workspace.app),
+    );
+    idp.signInAs({ ...nora, email: "nora.renamed@example.com" });
+    const second = await signedInUser(
+      workspace.app,
+      await ssoRoundTrip(workspace.app),
+    );
+    expect(second.id).toBe(first.id);
+    expect(second.email).toBe("nora@example.com");
+    expect(await rowCount(workspace, "app_user")).toBe(2);
+  });
+
+  test("a member is linked by verified email, signed in, and keeps the member role", async () => {
+    const workspace = await workspaceWithSso();
+    const mia = await addUser(workspace, "mia");
+    idp.signInAs({
+      sub: "idp-mia",
+      email: "mia@example.com",
+      email_verified: true,
+    });
+    const user = await signedInUser(
+      workspace.app,
+      await ssoRoundTrip(workspace.app),
+    );
+    expect(user.id).toBe(mia.id);
+    expect(user.role).toBe("member");
+    const { rows } = await workspace.pool.query(
+      "SELECT outcome, user_id, detail->>'decision' AS decision FROM auth_audit WHERE action = 'sso-login'",
+    );
+    expect(rows).toEqual([
+      { outcome: "success", user_id: mia.id, decision: "link-by-email" },
+    ]);
+  });
+
+  test("an admin is not linked by email and is told to link from settings", async () => {
+    const workspace = await workspaceWithSso(jitForAll);
+    await addUser(workspace, "ada", "admin");
+    idp.signInAs({
+      sub: "idp-ada",
+      email: "ada@example.com",
+      email_verified: true,
+    });
+    expectDenied(await ssoRoundTrip(workspace.app), "link-from-settings");
+    expect(await rowCount(workspace, "user_identity")).toBe(0);
+  });
+
+  test("the break-glass admin is refused even with a verified email in an allowed JIT domain", async () => {
+    const workspace = await workspaceWithSso({
+      jit: { enabled: true, allowedDomains: ["example.com"] },
+      emailTrust: "always",
+    });
+    idp.signInAs({
+      sub: "idp-root",
+      email: "root@example.com",
+      email_verified: true,
+    });
+    const attempt = await ssoRoundTrip(workspace.app);
+    expectDenied(attempt, "password-only");
+    expect(attempt.body).toMatchObject({
+      detail: "This account signs in with its password only.",
+    });
+    expect(await rowCount(workspace, "user_identity")).toBe(0);
+    const { rows } = await workspace.pool.query(
+      "SELECT a.outcome, a.detail->>'reason' AS reason FROM auth_audit a JOIN app_user u ON u.actor_id = a.user_id WHERE u.break_glass AND a.action = 'sso-login'",
+    );
+    expect(rows).toEqual([{ outcome: "denied", reason: "password-only" }]);
+  });
+
+  test("the break-glass admin cannot link a provider from settings", async () => {
+    const workspace = await workspaceWithSso({
+      jit: { enabled: true, allowedDomains: ["example.com"] },
+    });
+    idp.signInAs({
+      sub: "idp-root",
+      email: "root@example.com",
+      email_verified: true,
+    });
+    const attempt = await ssoRoundTrip(workspace.app, {
+      as: workspace.admin,
+      link: true,
+    });
+    expect(attempt.status).toBe(403);
+    expect(attempt.body).toMatchObject({ reason: "password-only" });
+    expect(await rowCount(workspace, "user_identity")).toBe(0);
+    expect(
+      await rowCount(
+        workspace,
+        "auth_audit WHERE action = 'sso-link' AND outcome = 'denied'",
+      ),
+    ).toBe(1);
+  });
+
+  test("an admin links a provider from settings and then signs in with it", async () => {
+    const workspace = await workspaceWithSso();
+    const ada = await addUser(workspace, "ada", "admin");
+    const adaSession = await passwordSession(
+      workspace,
+      "ada@example.com",
+      memberPassword,
+    );
+    idp.signInAs({
+      sub: "idp-ada",
+      email: "ada.personal@elsewhere.example",
+      email_verified: false,
+    });
+    const linked = await ssoRoundTrip(workspace.app, {
+      as: adaSession,
+      link: true,
+    });
+    expect(linked.status).toBe(302);
+    expect(linked.credentials).toBeNull();
+    expect(await identitiesOf(workspace, adaSession)).toMatchObject([
+      { subject: "idp-ada" },
+    ]);
+    const user = await signedInUser(
+      workspace.app,
+      await ssoRoundTrip(workspace.app),
+    );
+    expect(user.id).toBe(ada.id);
+    expect(user.role).toBe("admin");
+  });
+
+  test("linking from settings needs a browser session, not a token", async () => {
+    const workspace = await workspaceWithSso();
+    const created = await send(workspace.app, "POST", "/api/v1/me/tokens", {
+      as: workspace.admin,
+      body: { name: "cli", scopes: ["read"] },
+    });
+    const secret = (created.body as { secret: string }).secret;
+    const start = await send(
+      workspace.app,
+      "GET",
+      "/api/v1/auth/sso/corp/start?link=1",
+      { as: { kind: "token", secret } },
+    );
+    expect(start.status).toBe(403);
+    expect(start.body).toMatchObject({
+      type: "urn:resolay:problem:session-required",
+    });
+    const anonymous = await send(
+      workspace.app,
+      "GET",
+      "/api/v1/auth/sso/corp/start?link=1",
+    );
+    expect(anonymous.status).toBe(401);
+  });
+
+  test("a pending invite is accepted through SSO with JIT off, with the invite's role", async () => {
+    const workspace = await workspaceWithSso();
+    const token = await invite(workspace, "ivy@example.com", "admin");
+    idp.signInAs({
+      sub: "idp-ivy",
+      email: "ivy@example.com",
+      email_verified: true,
+      preferred_username: "ivy",
+    });
+    const user = await signedInUser(
+      workspace.app,
+      await ssoRoundTrip(workspace.app),
+    );
+    expect(user).toMatchObject({ email: "ivy@example.com", role: "admin" });
+    const preview = await send(
+      workspace.app,
+      "GET",
+      `/api/v1/invite-tokens/${token}`,
+    );
+    expect(preview.status).toBe(404);
+  });
+
+  test("members invited under the admins-only password policy get in through SSO", async () => {
+    const workspace = await workspaceWithSso();
+    const policy = await send(
+      workspace.app,
+      "PATCH",
+      "/api/v1/admin/auth-policy",
+      { as: workspace.admin, body: { localLogin: "admins" } },
+    );
+    expect(policy.status).toBe(200);
+    const token = await invite(workspace, "max@example.com", "member");
+    const withPassword = await send(
+      workspace.app,
+      "POST",
+      `/api/v1/invite-tokens/${token}/accept`,
+      {
+        body: { handle: "max", displayName: "Max", password: memberPassword },
+      },
+    );
+    expect(withPassword.status).toBe(403);
+    idp.signInAs({
+      sub: "idp-max",
+      email: "max@example.com",
+      email_verified: true,
+    });
+    const user = await signedInUser(
+      workspace.app,
+      await ssoRoundTrip(workspace.app),
+    );
+    expect(user).toMatchObject({ email: "max@example.com", role: "member" });
+  });
+
+  test("with JIT off and no invite, the person is told to ask for an invite", async () => {
+    const workspace = await workspaceWithSso();
+    idp.signInAs(nora);
+    expectDenied(await ssoRoundTrip(workspace.app), "invite-required");
+    expect(await rowCount(workspace, "app_user")).toBe(1);
+  });
+
+  test("JIT creates accounts only for allowed email domains", async () => {
+    const workspace = await workspaceWithSso({
+      jit: { enabled: true, allowedDomains: ["corp.example"] },
+    });
+    idp.signInAs({
+      sub: "idp-out",
+      email: "out@example.com",
+      email_verified: true,
+    });
+    expectDenied(await ssoRoundTrip(workspace.app), "invite-required");
+    idp.signInAs({
+      sub: "idp-in",
+      email: "in@corp.example",
+      email_verified: true,
+    });
+    const user = await signedInUser(
+      workspace.app,
+      await ssoRoundTrip(workspace.app),
+    );
+    expect(user).toMatchObject({ email: "in@corp.example", handle: "in" });
+  });
+
+  test("JIT never creates a second account for an email that already has one", async () => {
+    const workspace = await workspaceWithSso({
+      ...jitForAll,
+      emailTrust: "never",
+    });
+    await addUser(workspace, "mia");
+    idp.signInAs({
+      sub: "idp-mia",
+      email: "mia@example.com",
+      email_verified: true,
+    });
+    expectDenied(await ssoRoundTrip(workspace.app), "email-in-use");
+    expect(await rowCount(workspace, "app_user")).toBe(2);
+  });
+
+  test("JIT picks a free handle when the preferred one is taken", async () => {
+    const workspace = await workspaceWithSso(jitForAll);
+    await addUser(workspace, "nora");
+    idp.signInAs({ ...nora, email: "nora@corp.example" });
+    const user = await signedInUser(
+      workspace.app,
+      await ssoRoundTrip(workspace.app),
+    );
+    expect(user.handle).toBe("nora-2");
+  });
+
+  test.each([
+    { emailTrust: "claim", emailVerified: true, linked: true },
+    { emailTrust: "claim", emailVerified: false, linked: false },
+    { emailTrust: "always", emailVerified: false, linked: true },
+    { emailTrust: "never", emailVerified: true, linked: false },
+  ] as const)(
+    "emailTrust $emailTrust with email_verified $emailVerified links an existing member: $linked",
+    async ({ emailTrust, emailVerified, linked }) => {
+      const workspace = await workspaceWithSso({ emailTrust });
+      const mia = await addUser(workspace, "mia");
+      idp.signInAs({
+        sub: "idp-mia",
+        email: "mia@example.com",
+        email_verified: emailVerified,
+      });
+      const attempt = await ssoRoundTrip(workspace.app);
+      if (linked) {
+        expect((await signedInUser(workspace.app, attempt)).id).toBe(mia.id);
+      } else {
+        expectDenied(attempt, "invite-required");
+        expect(await rowCount(workspace, "user_identity")).toBe(0);
+      }
+    },
+  );
+
+  test("emailTrust never ignores a pending invite but still lets JIT create new people", async () => {
+    const workspace = await workspaceWithSso({ emailTrust: "never" });
+    await invite(workspace, "ivy@example.com", "member");
+    idp.signInAs({
+      sub: "idp-ivy",
+      email: "ivy@example.com",
+      email_verified: true,
+    });
+    expectDenied(await ssoRoundTrip(workspace.app), "invite-required");
+
+    const jitWorkspace = await workspaceWithSso({
+      ...jitForAll,
+      emailTrust: "never",
+    });
+    idp.signInAs(nora);
+    const user = await signedInUser(
+      jitWorkspace.app,
+      await ssoRoundTrip(jitWorkspace.app),
+    );
+    expect(user.email).toBe("nora@example.com");
+  });
+
+  test("a deactivated user is refused", async () => {
+    const workspace = await workspaceWithSso(jitForAll);
+    idp.signInAs(nora);
+    const user = await signedInUser(
+      workspace.app,
+      await ssoRoundTrip(workspace.app),
+    );
+    const deactivated = await send(
+      workspace.app,
+      "PATCH",
+      `/api/v1/users/${user.id}`,
+      { as: workspace.admin, body: { deactivated: true } },
+    );
+    expect(deactivated.status).toBe(200);
+    expectDenied(await ssoRoundTrip(workspace.app), "deactivated");
+  });
+
+  test("claims missing from the ID token are read from userinfo", async () => {
+    const workspace = await workspaceWithSso(jitForAll);
+    idp.signInAs(nora);
+    idp.idTokenCarriesProfile = false;
+    const before = idp.userinfoRequests;
+    try {
+      const user = await signedInUser(
+        workspace.app,
+        await ssoRoundTrip(workspace.app),
+      );
+      expect(user).toMatchObject({
+        email: "nora@example.com",
+        handle: "nora",
+        displayName: "Nora North",
+      });
+    } finally {
+      idp.idTokenCarriesProfile = true;
+    }
+    expect(idp.userinfoRequests).toBe(before + 1);
+  });
+
+  test("an account without a password cannot unlink its only identity, one with a password can", async () => {
+    const workspace = await workspaceWithSso(jitForAll);
+    idp.signInAs(nora);
+    const noraSession = (await ssoRoundTrip(workspace.app))
+      .credentials as Credentials;
+    const [noraIdentity] = await identitiesOf(workspace, noraSession);
+    const refused = await send(
+      workspace.app,
+      "DELETE",
+      `/api/v1/me/identities/${noraIdentity?.id}`,
+      { as: noraSession },
+    );
+    expect(refused.status).toBe(409);
+    expect(refused.body).toMatchObject({
+      type: "urn:resolay:problem:last-sign-in-method",
+    });
+    expect(await identitiesOf(workspace, noraSession)).toHaveLength(1);
+
+    await addUser(workspace, "mia");
+    idp.signInAs({
+      sub: "idp-mia",
+      email: "mia@example.com",
+      email_verified: true,
+    });
+    const miaSession = (await ssoRoundTrip(workspace.app))
+      .credentials as Credentials;
+    const [miaIdentity] = await identitiesOf(workspace, miaSession);
+    const unlinked = await send(
+      workspace.app,
+      "DELETE",
+      `/api/v1/me/identities/${miaIdentity?.id}`,
+      { as: miaSession },
+    );
+    expect(unlinked.status).toBe(204);
+    expect(await identitiesOf(workspace, miaSession)).toEqual([]);
+    const someoneElses = await send(
+      workspace.app,
+      "DELETE",
+      `/api/v1/me/identities/${noraIdentity?.id}`,
+      { as: miaSession },
+    );
+    expect(someoneElses.status).toBe(404);
+  });
+
+  test("the instance lists enabled providers, and a disabled one cannot start a sign-in", async () => {
+    const workspace = await workspaceWithSso();
+    const instance = await send(workspace.app, "GET", "/api/v1/instance");
+    expect(instance.body).toMatchObject({
+      ssoProviders: [{ slug: "corp", displayName: "Corp" }],
+    });
+    const listed = await send(
+      workspace.app,
+      "GET",
+      "/api/v1/admin/identity-providers",
+      { as: workspace.admin },
+    );
+    const id = (listed.body as { data: { id: string }[] }).data[0]?.id;
+    await send(
+      workspace.app,
+      "PATCH",
+      `/api/v1/admin/identity-providers/${id}`,
+      {
+        as: workspace.admin,
+        body: { enabled: false },
+      },
+    );
+    const after = await send(workspace.app, "GET", "/api/v1/instance");
+    expect(after.body).toMatchObject({ ssoProviders: [] });
+    const start = await send(
+      workspace.app,
+      "GET",
+      "/api/v1/auth/sso/corp/start",
+    );
+    expect(start.status).toBe(404);
+  });
+
+  test("sign-in never changes a role, and password sign-in still works for the break-glass admin", async () => {
+    const workspace = await workspaceWithSso(jitForAll);
+    const mia = await addUser(workspace, "mia");
+    idp.signInAs({
+      sub: "idp-mia",
+      email: "mia@example.com",
+      email_verified: true,
+      groups: ["admins"],
+    });
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const user = await signedInUser(
+        workspace.app,
+        await ssoRoundTrip(workspace.app),
+      );
+      expect(user).toMatchObject({ id: mia.id, role: "member" });
+    }
+    const root = await send(workspace.app, "POST", "/api/v1/auth/login", {
+      body: { email: "root@example.com", password: adminPassword },
+    });
+    expect(root.status).toBe(200);
+  });
+});

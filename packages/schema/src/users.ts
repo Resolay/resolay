@@ -56,7 +56,7 @@ export const AuthPolicy = z
   .openapi("AuthPolicy");
 export type AuthPolicy = z.infer<typeof AuthPolicy>;
 
-const adminOnlyResponse = problemResponse(
+export const adminOnlyResponse = problemResponse(
   "The caller is not a workspace admin, lacks the `admin` scope, or the origin does not match.",
 );
 const inviteTokenParams = z.object({ token: z.string().min(1) });

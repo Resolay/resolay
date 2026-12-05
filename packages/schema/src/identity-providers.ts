@@ -1,0 +1,252 @@
+import { z } from "@hono/zod-openapi";
+import { DisplayName, Email } from "./actors.ts";
+import { problemFields } from "./problem.ts";
+
+export const IdentityProviderId = z
+  .uuid()
+  .brand<"IdentityProviderId">()
+  .openapi("IdentityProviderId");
+export type IdentityProviderId = z.infer<typeof IdentityProviderId>;
+
+export const ProviderSlug = z
+  .string()
+  .regex(/^[a-z0-9][a-z0-9-]{0,62}$/, {
+    error:
+      "Use 1 to 63 lowercase letters, digits, or hyphens, starting with a letter or digit.",
+  })
+  .brand<"ProviderSlug">()
+  .openapi("ProviderSlug", { example: "authentik" });
+export type ProviderSlug = z.infer<typeof ProviderSlug>;
+
+const loopbackHostname = /^(?:localhost|127(?:\.\d{1,3}){3}|\[::1\])$/;
+
+export function isLoopbackHostname(hostname: string): boolean {
+  return loopbackHostname.test(hostname);
+}
+
+export const IssuerUrl = z
+  .url({ protocol: /^https?$/ })
+  .refine(
+    (value) => {
+      const url = new URL(value);
+      return url.protocol === "https:" || isLoopbackHostname(url.hostname);
+    },
+    { error: "Use https. Plain http works only for localhost and 127.0.0.1." },
+  )
+  .refine(
+    (value) => {
+      const url = new URL(value);
+      return !url.search && !url.hash && !url.username && !url.password;
+    },
+    { error: "Remove the query, fragment, and credentials from the URL." },
+  )
+  .brand<"IssuerUrl">()
+  .openapi("IssuerUrl", {
+    type: "string",
+    format: "uri",
+    example: "https://auth.example.com/application/o/resolay/",
+  });
+export type IssuerUrl = z.infer<typeof IssuerUrl>;
+
+export const PresetId = z
+  .enum(["authentik-oidc", "generic-oidc"])
+  .openapi("IdentityProviderPresetId");
+export type PresetId = z.infer<typeof PresetId>;
+
+export const EmailTrust = z
+  .enum(["claim", "always", "never"])
+  .openapi("EmailTrust", {
+    description:
+      "`claim` trusts an email when the mapped verified-email claim is true, `always` trusts every email this provider sends, and `never` trusts none.",
+  });
+export type EmailTrust = z.infer<typeof EmailTrust>;
+
+const ClaimName = z.string().trim().min(1).max(100);
+
+export const ClaimMapping = z
+  .object({
+    email: ClaimName,
+    emailVerified: ClaimName,
+    name: ClaimName,
+    username: ClaimName,
+    groups: ClaimName.nullable(),
+  })
+  .openapi("ClaimMapping");
+export type ClaimMapping = z.infer<typeof ClaimMapping>;
+
+export const OidcScopes = z
+  .array(z.string().regex(/^[\x21\x23-\x5B\x5D-\x7E]+$/))
+  .min(1)
+  .max(20)
+  .refine((scopes) => scopes.includes("openid"), {
+    error: "Include the openid scope.",
+  })
+  .openapi("OidcScopes", { example: ["openid", "email", "profile"] });
+export type OidcScopes = z.infer<typeof OidcScopes>;
+
+export const EmailDomain = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .regex(/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/, {
+    error: "Use a domain such as example.com.",
+  });
+
+export const JitProvisioning = z
+  .object({
+    enabled: z.boolean(),
+    allowedDomains: z.array(EmailDomain).max(100).openapi({
+      description:
+        "Email domains that may create accounts. Empty allows every domain.",
+    }),
+  })
+  .openapi("JitProvisioning", {
+    description:
+      "Create a member account on first sign-in for a person with no account and no invite.",
+  });
+export type JitProvisioning = z.infer<typeof JitProvisioning>;
+
+export const OidcSettings = z
+  .object({
+    issuer: IssuerUrl,
+    clientId: z.string().trim().min(1).max(500),
+    scopes: OidcScopes,
+    claims: ClaimMapping,
+  })
+  .openapi("OidcSettings");
+export type OidcSettings = z.infer<typeof OidcSettings>;
+
+export const ClientSecret = z.string().min(1).max(2000);
+
+export const IdentityProvider = z
+  .object({
+    id: IdentityProviderId,
+    slug: ProviderSlug,
+    displayName: z.string(),
+    enabled: z.boolean(),
+    preset: PresetId,
+    protocol: z.literal("oidc"),
+    config: OidcSettings,
+    emailTrust: EmailTrust,
+    jit: JitProvisioning,
+    redirectUri: z.url().openapi({
+      description: "Register this URL as the redirect URI at the provider.",
+    }),
+  })
+  .openapi("IdentityProvider");
+export type IdentityProvider = z.infer<typeof IdentityProvider>;
+
+export const CreateIdentityProvider = z
+  .object({
+    preset: PresetId,
+    slug: ProviderSlug,
+    displayName: DisplayName,
+    enabled: z.boolean().default(true),
+    fields: z.record(z.string(), z.string()).openapi({
+      description:
+        "Values for the preset's fields, keyed by field name. See `GET /api/v1/admin/identity-provider-presets`.",
+    }),
+    emailTrust: EmailTrust.optional().openapi({
+      description: "Defaults to the preset's choice.",
+    }),
+    jit: JitProvisioning.default({ enabled: false, allowedDomains: [] }),
+    scopes: OidcScopes.optional(),
+    claims: ClaimMapping.partial().optional(),
+  })
+  .openapi("CreateIdentityProvider");
+export type CreateIdentityProvider = z.infer<typeof CreateIdentityProvider>;
+
+export const UpdateIdentityProvider = z
+  .object({
+    displayName: DisplayName,
+    enabled: z.boolean(),
+    emailTrust: EmailTrust,
+    jit: JitProvisioning,
+    config: z
+      .object({
+        issuer: IssuerUrl,
+        clientId: z.string().trim().min(1).max(500),
+        clientSecret: ClientSecret,
+        scopes: OidcScopes,
+        claims: ClaimMapping.partial(),
+      })
+      .partial(),
+  })
+  .partial()
+  .openapi("UpdateIdentityProvider");
+export type UpdateIdentityProvider = z.infer<typeof UpdateIdentityProvider>;
+
+export const PresetField = z
+  .object({
+    name: z.string(),
+    label: z.string(),
+    help: z.string(),
+    secret: z.boolean(),
+  })
+  .openapi("IdentityProviderPresetField");
+export type PresetField = z.infer<typeof PresetField>;
+
+export const IdentityProviderPreset = z
+  .object({
+    id: PresetId,
+    protocol: z.literal("oidc"),
+    label: z.string(),
+    fields: z.array(PresetField),
+    defaults: z.object({
+      emailTrust: EmailTrust,
+      scopes: OidcScopes,
+      claims: ClaimMapping,
+    }),
+    notes: z.string(),
+  })
+  .openapi("IdentityProviderPreset");
+export type IdentityProviderPreset = z.infer<typeof IdentityProviderPreset>;
+
+export const IdentityProviderPresetList = z
+  .object({ data: z.array(IdentityProviderPreset) })
+  .openapi("IdentityProviderPresetList");
+
+export const SsoProviderSummary = z
+  .object({ slug: ProviderSlug, displayName: z.string() })
+  .openapi("SsoProviderSummary");
+export type SsoProviderSummary = z.infer<typeof SsoProviderSummary>;
+
+export const LinkedIdentityId = z
+  .uuid()
+  .brand<"LinkedIdentityId">()
+  .openapi("LinkedIdentityId");
+export type LinkedIdentityId = z.infer<typeof LinkedIdentityId>;
+
+export const LinkedIdentity = z
+  .object({
+    id: LinkedIdentityId,
+    provider: z.object({
+      id: IdentityProviderId,
+      slug: ProviderSlug,
+      displayName: z.string(),
+    }),
+    subject: z.string(),
+    emailAtLink: Email.nullable(),
+    linkedAt: z.iso.datetime(),
+    lastLoginAt: z.iso.datetime().nullable(),
+  })
+  .openapi("LinkedIdentity");
+export type LinkedIdentity = z.infer<typeof LinkedIdentity>;
+
+export const SsoDenyReason = z
+  .enum([
+    "password-only",
+    "link-from-settings",
+    "deactivated",
+    "invite-required",
+    "email-in-use",
+    "email-missing",
+    "identity-in-use",
+  ])
+  .openapi("SsoDenyReason");
+export type SsoDenyReason = z.infer<typeof SsoDenyReason>;
+
+export const SsoDeniedProblem = problemFields("sso-denied")
+  .extend({ reason: SsoDenyReason, detail: z.string() })
+  .openapi("SsoDeniedProblem");
+export type SsoDeniedProblem = z.infer<typeof SsoDeniedProblem>;

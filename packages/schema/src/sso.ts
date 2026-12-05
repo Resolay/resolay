@@ -1,0 +1,236 @@
+import { createRoute, z } from "@hono/zod-openapi";
+import {
+  authenticated,
+  missingScopeResponse,
+  unauthenticatedResponse,
+} from "./auth.ts";
+import {
+  CreateIdentityProvider,
+  IdentityProvider,
+  IdentityProviderId,
+  IdentityProviderPresetList,
+  LinkedIdentity,
+  LinkedIdentityId,
+  ProviderSlug,
+  SsoDeniedProblem,
+  UpdateIdentityProvider,
+} from "./identity-providers.ts";
+import { PageQuery, page } from "./pagination.ts";
+import {
+  problemMediaType,
+  problemResponse,
+  validationResponse,
+} from "./problem.ts";
+import { adminOnlyResponse } from "./users.ts";
+
+export const ssoFlowCookieName = "resolay_sso_flow";
+
+const providerParams = z.object({ slug: ProviderSlug });
+
+function redirectResponse(description: string) {
+  return { description, headers: z.object({ location: z.url() }) };
+}
+
+const unknownProviderResponse = problemResponse(
+  "No enabled identity provider has this slug.",
+);
+const providerUnavailableResponse = problemResponse(
+  "The identity provider's discovery document or keys could not be fetched.",
+);
+
+export const ssoStartRoute = createRoute({
+  method: "get",
+  path: "/api/v1/auth/sso/{slug}/start",
+  operationId: "startSingleSignOn",
+  request: {
+    params: providerParams,
+    query: z.object({
+      link: z.literal("1").optional().openapi({
+        description:
+          "Link the identity to the signed-in caller instead of signing in.",
+      }),
+    }),
+  },
+  responses: {
+    302: redirectResponse(
+      "Redirects to the identity provider and sets a 10-minute cookie that ties the callback to this browser.",
+    ),
+    400: validationResponse,
+    401: problemResponse("`link=1` needs a signed-in caller."),
+    403: problemResponse(
+      "`link=1` needs a browser session, not a personal access token.",
+    ),
+    404: unknownProviderResponse,
+    502: providerUnavailableResponse,
+  },
+});
+
+export const ssoCallbackRoute = createRoute({
+  method: "get",
+  path: "/api/v1/auth/sso/{slug}/callback",
+  operationId: "finishSingleSignOn",
+  request: {
+    params: providerParams,
+    query: z.object({
+      code: z.string().optional(),
+      state: z.string().optional(),
+      iss: z.string().optional(),
+      error: z.string().optional(),
+      error_description: z.string().optional(),
+    }),
+  },
+  responses: {
+    302: redirectResponse(
+      "Signed in, or the identity is linked. A sign-in also sets the session cookie.",
+    ),
+    400: problemResponse(
+      "No sign-in is in progress in this browser, or the response belongs to another one.",
+    ),
+    401: problemResponse(
+      "The identity provider refused, or its tokens failed validation, or a link callback arrived without the session that started it.",
+    ),
+    403: {
+      description:
+        "Account resolution refused the sign-in or link. `reason` says why.",
+      content: { [problemMediaType]: { schema: SsoDeniedProblem } },
+    },
+    404: unknownProviderResponse,
+    502: providerUnavailableResponse,
+  },
+});
+
+export const listIdentitiesRoute = createRoute({
+  method: "get",
+  path: "/api/v1/me/identities",
+  operationId: "listLinkedIdentities",
+  security: authenticated,
+  request: { query: PageQuery },
+  responses: {
+    200: {
+      description: "The caller's linked single sign-on identities.",
+      content: { "application/json": { schema: page(LinkedIdentity) } },
+    },
+    400: validationResponse,
+    401: unauthenticatedResponse,
+    403: missingScopeResponse,
+  },
+});
+
+export const unlinkIdentityRoute = createRoute({
+  method: "delete",
+  path: "/api/v1/me/identities/{id}",
+  operationId: "unlinkIdentity",
+  security: authenticated,
+  request: { params: z.object({ id: LinkedIdentityId }) },
+  responses: {
+    204: { description: "The identity is unlinked." },
+    400: validationResponse,
+    401: unauthenticatedResponse,
+    403: problemResponse(
+      "The credentials lack the scope this needs, or the origin does not match.",
+    ),
+    404: problemResponse("No such identity belongs to the caller."),
+    409: problemResponse(
+      "The caller has no password and no other identity, so unlinking would lock the account out.",
+    ),
+  },
+});
+
+export const listIdentityProviderPresetsRoute = createRoute({
+  method: "get",
+  path: "/api/v1/admin/identity-provider-presets",
+  operationId: "listIdentityProviderPresets",
+  security: authenticated,
+  responses: {
+    200: {
+      description:
+        "Preset definitions: the form fields each one asks for, its defaults, and setup notes.",
+      content: { "application/json": { schema: IdentityProviderPresetList } },
+    },
+    401: unauthenticatedResponse,
+    403: adminOnlyResponse,
+  },
+});
+
+const identityProviderBody = {
+  content: { "application/json": { schema: IdentityProvider } },
+};
+
+export const listIdentityProvidersRoute = createRoute({
+  method: "get",
+  path: "/api/v1/admin/identity-providers",
+  operationId: "listIdentityProviders",
+  security: authenticated,
+  request: { query: PageQuery },
+  responses: {
+    200: {
+      description: "Every configured identity provider, enabled or not.",
+      content: { "application/json": { schema: page(IdentityProvider) } },
+    },
+    400: validationResponse,
+    401: unauthenticatedResponse,
+    403: adminOnlyResponse,
+  },
+});
+
+export const createIdentityProviderRoute = createRoute({
+  method: "post",
+  path: "/api/v1/admin/identity-providers",
+  operationId: "createIdentityProvider",
+  security: authenticated,
+  request: {
+    body: {
+      required: true,
+      content: { "application/json": { schema: CreateIdentityProvider } },
+    },
+  },
+  responses: {
+    201: {
+      description:
+        "The provider, with its configuration derived from the preset. The client secret is stored encrypted and never returned.",
+      ...identityProviderBody,
+    },
+    400: validationResponse,
+    401: unauthenticatedResponse,
+    403: adminOnlyResponse,
+    409: problemResponse("Another provider has this slug."),
+  },
+});
+
+export const updateIdentityProviderRoute = createRoute({
+  method: "patch",
+  path: "/api/v1/admin/identity-providers/{id}",
+  operationId: "updateIdentityProvider",
+  security: authenticated,
+  request: {
+    params: z.object({ id: IdentityProviderId }),
+    body: {
+      required: true,
+      content: { "application/json": { schema: UpdateIdentityProvider } },
+    },
+  },
+  responses: {
+    200: { description: "The updated provider.", ...identityProviderBody },
+    400: validationResponse,
+    401: unauthenticatedResponse,
+    403: adminOnlyResponse,
+    404: problemResponse("No such provider."),
+  },
+});
+
+export const deleteIdentityProviderRoute = createRoute({
+  method: "delete",
+  path: "/api/v1/admin/identity-providers/{id}",
+  operationId: "deleteIdentityProvider",
+  security: authenticated,
+  request: { params: z.object({ id: IdentityProviderId }) },
+  responses: {
+    204: {
+      description: "The provider is gone, and every identity linked to it.",
+    },
+    400: validationResponse,
+    401: unauthenticatedResponse,
+    403: adminOnlyResponse,
+    404: problemResponse("No such provider."),
+  },
+});
