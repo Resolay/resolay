@@ -15,6 +15,13 @@
       "when": 1796498558822,
       "tag": "0001_local_auth",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796499279254,
+      "tag": "0002_events_webhooks",
+      "breakpoints": true
     }
   ]
 }

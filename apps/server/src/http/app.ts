@@ -9,6 +9,8 @@ import { HTTPException } from "hono/http-exception";
 import type pg from "pg";
 import type { Database } from "../db/client.ts";
 import { pendingMigrations } from "../db/migrations.ts";
+import type { EgressAllowList } from "../events/egress.ts";
+import type { SecretKey } from "../secret-box.ts";
 import {
   type AppEnv,
   originCheck,
@@ -18,14 +20,18 @@ import {
 import type { TrustedProxies } from "./client-address.ts";
 import { problem, validationHook } from "./problem.ts";
 import { registerAuthRoutes } from "./routes/auth.ts";
+import { registerEventRoutes } from "./routes/events.ts";
 import { registerTokenRoutes } from "./routes/tokens.ts";
 import { registerUserRoutes } from "./routes/users.ts";
+import { registerWebhookRoutes } from "./routes/webhooks.ts";
 
 export type AppDependencies = {
   pool: pg.Pool;
   db: Database;
   publicUrl: URL;
   trustedProxies: TrustedProxies;
+  secretKey: SecretKey;
+  egressAllow: EgressAllowList;
 };
 
 export function createApp(dependencies: AppDependencies) {
@@ -68,6 +74,8 @@ export function createApp(dependencies: AppDependencies) {
   registerAuthRoutes(app, dependencies);
   registerTokenRoutes(app, dependencies);
   registerUserRoutes(app, dependencies);
+  registerEventRoutes(app, dependencies);
+  registerWebhookRoutes(app, dependencies);
 
   return app;
 }

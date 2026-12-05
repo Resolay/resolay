@@ -18,8 +18,16 @@ import { bootstrapWorkspace } from "../auth/setup.ts";
 import type { Config } from "../config.ts";
 import { type Database, database } from "../db/client.ts";
 import { actor, appUser } from "../db/schema.ts";
-import { createUser, usersQuery } from "../db/users.ts";
+import {
+  type CreateUserResult,
+  createUser,
+  findUser,
+  toUser,
+  usersQuery,
+} from "../db/users.ts";
 import { readWorkspace, updateWorkspaceSettings } from "../db/workspace.ts";
+import { actorChanged, actorCreated } from "../events/actor-events.ts";
+import { systemActor, transactWithEvents } from "../events/log.ts";
 
 export const adminCommands = [
   "resolay-server admin create --email <email> --handle <handle> [--display-name <name>] [--workspace-name <name>] [--password-stdin]",
@@ -140,22 +148,34 @@ async function createAdmin(db: Database, values: Values): Promise<void> {
     }
   }
 
-  const created = await createUser(db, {
-    email,
-    handle,
-    displayName,
-    role: "admin",
-    passwordHash: await hashPassword(password),
-    breakGlass: false,
-  });
-  if (!created.created)
+  const passwordHash = await hashPassword(password);
+  const { result: created } = await transactWithEvents<CreateUserResult>(
+    db,
+    async (tx) => {
+      const created = await createUser(tx, {
+        email,
+        handle,
+        displayName,
+        role: "admin",
+        passwordHash,
+        breakGlass: false,
+      });
+      if (!created.created) return { result: created, events: [] };
+      await audit(tx, {
+        action: "admin-create",
+        outcome: "success",
+        userId: created.user.id,
+        detail: { via: "shell" },
+      });
+      return {
+        result: created,
+        events: [actorCreated(await systemActor(tx), created.user)],
+      };
+    },
+  );
+  if (!created.created) {
     throw new UsageError(`Cannot create: ${created.conflict}`);
-  await audit(db, {
-    action: "admin-create",
-    outcome: "success",
-    userId: created.user.id,
-    detail: { via: "shell" },
-  });
+  }
   report([`Created the admin ${email}.`, ...shownPassword]);
 }
 
@@ -212,62 +232,81 @@ async function setPolicy(db: Database, values: Values): Promise<void> {
 
 async function transferBreakGlass(db: Database, values: Values): Promise<void> {
   const email = parseOption(Email, "to", values.to);
-  const outcome = await db.transaction(async (tx) => {
-    const [target] = await usersQuery(tx)
-      .where(eq(appUser.email, email))
-      .for("update");
-    if (!target) return `No user has the email ${email}.`;
-    if (target.deactivatedAt) return `${email} is deactivated.`;
-    const [withPassword] = await tx
-      .select({ id: appUser.actorId })
-      .from(appUser)
-      .where(
-        and(eq(appUser.actorId, target.id), isNotNull(appUser.passwordHash)),
+  const { result: outcome } = await transactWithEvents<string | null>(
+    db,
+    async (tx) => {
+      const refuse = (message: string) => ({ result: message, events: [] });
+      const [target] = await usersQuery(tx)
+        .where(eq(appUser.email, email))
+        .for("update");
+      if (!target) return refuse(`No user has the email ${email}.`);
+      if (target.deactivatedAt) return refuse(`${email} is deactivated.`);
+      const [withPassword] = await tx
+        .select({ id: appUser.actorId })
+        .from(appUser)
+        .where(
+          and(eq(appUser.actorId, target.id), isNotNull(appUser.passwordHash)),
+        );
+      if (!withPassword) {
+        return refuse(
+          `${email} has no password. Run reset-password for it first.`,
+        );
+      }
+      const [previousRow] = await usersQuery(tx).where(
+        eq(appUser.breakGlass, true),
       );
-    if (!withPassword) {
-      return `${email} has no password. Run reset-password for it first.`;
-    }
-    const [previous] = await tx
-      .update(appUser)
-      .set({ breakGlass: false })
-      .where(eq(appUser.breakGlass, true))
-      .returning({ id: appUser.actorId });
-    await tx
-      .update(appUser)
-      .set({ breakGlass: true, role: "admin" })
-      .where(eq(appUser.actorId, target.id));
-    await audit(tx, {
-      action: "transfer-break-glass",
-      outcome: "success",
-      userId: target.id,
-      detail: { from: previous?.id ?? null, via: "shell" },
-    });
-    return null;
-  });
+      const before = [previousRow, target].flatMap((row) =>
+        row ? [toUser(row)] : [],
+      );
+      await tx
+        .update(appUser)
+        .set({ breakGlass: false })
+        .where(eq(appUser.breakGlass, true));
+      await tx
+        .update(appUser)
+        .set({ breakGlass: true, role: "admin" })
+        .where(eq(appUser.actorId, target.id));
+      await audit(tx, {
+        action: "transfer-break-glass",
+        outcome: "success",
+        userId: target.id,
+        detail: { from: previousRow?.id ?? null, via: "shell" },
+      });
+      const system = await systemActor(tx);
+      const events = [];
+      for (const user of before) {
+        const after = await findUser(tx, user.id);
+        if (after) events.push(...actorChanged(system, user, after));
+      }
+      return { result: null, events };
+    },
+  );
   if (outcome) throw new UsageError(outcome);
   report([`${email} is now the break-glass admin.`]);
 }
 
 async function deactivate(db: Database, values: Values): Promise<void> {
   const email = parseOption(Email, "email", values.email);
-  const found = await db.transaction(async (tx) => {
-    const [user] = await tx
-      .select({ id: appUser.actorId })
-      .from(appUser)
-      .where(eq(appUser.email, email));
-    if (!user) return false;
+  const { result: found } = await transactWithEvents(db, async (tx) => {
+    const [row] = await usersQuery(tx).where(eq(appUser.email, email));
+    if (!row) return { result: false, events: [] };
+    const before = toUser(row);
     await tx
       .update(actor)
       .set({ deactivatedAt: sql`coalesce(${actor.deactivatedAt}, now())` })
-      .where(eq(actor.id, user.id));
-    await endAccessOf(tx, user.id);
+      .where(eq(actor.id, before.id));
+    await endAccessOf(tx, before.id);
     await audit(tx, {
       action: "deactivate",
       outcome: "success",
-      userId: user.id,
+      userId: before.id,
       detail: { via: "shell" },
     });
-    return true;
+    const after = await findUser(tx, before.id);
+    return {
+      result: true,
+      events: after ? actorChanged(await systemActor(tx), before, after) : [],
+    };
   });
   if (!found) throw new UsageError(`No user has the email ${email}.`);
   report([

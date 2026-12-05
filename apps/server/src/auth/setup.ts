@@ -4,10 +4,12 @@ import {
   systemHandle,
   type User,
 } from "@resolay/schema";
-import type { Database, Transaction } from "../db/client.ts";
+import { type Database, one, type Transaction } from "../db/client.ts";
 import { actor, setupToken, workspace } from "../db/schema.ts";
 import { createUser } from "../db/users.ts";
 import { readWorkspace } from "../db/workspace.ts";
+import { actorCreated } from "../events/actor-events.ts";
+import { type EventActor, transactWithEvents } from "../events/log.ts";
 import { audit } from "./audit.ts";
 import { hashPassword, randomUrlToken, sameHash, sha256 } from "./secrets.ts";
 
@@ -48,46 +50,59 @@ export async function bootstrapWorkspace(
   proof: { kind: "setup-token"; token: string } | { kind: "shell" },
 ): Promise<BootstrapResult> {
   const passwordHash = await hashPassword(request.admin.password);
-  return db.transaction(async (tx) => {
-    const [stored] = await tx.select().from(setupToken).for("update");
-    if (await readWorkspace(tx)) return { outcome: "already-complete" };
-    if (
-      proof.kind === "setup-token" &&
-      !(stored && sameHash(stored.tokenHash, sha256(proof.token)))
-    ) {
-      return { outcome: "invalid-token" };
-    }
-    await createWorkspaceRows(tx, request.workspaceName);
-    const created = await createUser(tx, {
-      email: request.admin.email,
-      handle: request.admin.handle,
-      displayName: request.admin.displayName,
-      role: "admin",
-      passwordHash,
-      breakGlass: true,
-    });
-    if (!created.created) {
-      throw new Error(
-        `The first user cannot conflict, got ${created.conflict}`,
-      );
-    }
-    await tx.delete(setupToken);
-    await audit(tx, {
-      action: "setup",
-      outcome: "success",
-      userId: created.user.id,
-      detail: { via: proof.kind },
-    });
-    return { outcome: "complete", user: created.user };
-  });
+  const { result } = await transactWithEvents<BootstrapResult>(
+    db,
+    async (tx) => {
+      const [stored] = await tx.select().from(setupToken).for("update");
+      if (await readWorkspace(tx)) {
+        return { result: { outcome: "already-complete" }, events: [] };
+      }
+      if (
+        proof.kind === "setup-token" &&
+        !(stored && sameHash(stored.tokenHash, sha256(proof.token)))
+      ) {
+        return { result: { outcome: "invalid-token" }, events: [] };
+      }
+      const system = await createWorkspaceRows(tx, request.workspaceName);
+      const created = await createUser(tx, {
+        email: request.admin.email,
+        handle: request.admin.handle,
+        displayName: request.admin.displayName,
+        role: "admin",
+        passwordHash,
+        breakGlass: true,
+      });
+      if (!created.created) {
+        throw new Error(
+          `The first user cannot conflict, got ${created.conflict}`,
+        );
+      }
+      await tx.delete(setupToken);
+      await audit(tx, {
+        action: "setup",
+        outcome: "success",
+        userId: created.user.id,
+        detail: { via: proof.kind },
+      });
+      return {
+        result: { outcome: "complete", user: created.user },
+        events: [actorCreated(system, created.user)],
+      };
+    },
+  );
+  return result;
 }
 
 async function createWorkspaceRows(
   tx: Transaction,
   name: string,
-): Promise<void> {
+): Promise<EventActor> {
   await tx.insert(workspace).values({ name });
-  await tx
-    .insert(actor)
-    .values({ kind: "system", handle: systemHandle, displayName: "System" });
+  const { id } = one(
+    await tx
+      .insert(actor)
+      .values({ kind: "system", handle: systemHandle, displayName: "System" })
+      .returning({ id: actor.id }),
+  );
+  return { id, kind: "system" };
 }

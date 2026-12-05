@@ -1,0 +1,297 @@
+import { createRoute, z } from "@hono/zod-openapi";
+import { ActorId } from "./actors.ts";
+import {
+  authenticated,
+  missingScopeResponse,
+  unauthenticatedResponse,
+} from "./auth.ts";
+import {
+  DisabledReason,
+  EventSeq,
+  EventTypePattern,
+  WebhookId,
+} from "./events.ts";
+import { PageQuery, page } from "./pagination.ts";
+import { problemResponse, validationResponse } from "./problem.ts";
+
+export const WebhookFilter = z
+  .object({
+    types: z.array(EventTypePattern).default([]).openapi({
+      description: "Event types or globs to send. Empty sends every type.",
+    }),
+  })
+  .openapi("WebhookFilter");
+export type WebhookFilter = z.infer<typeof WebhookFilter>;
+
+export const WebhookSubscription = z
+  .object({
+    id: WebhookId,
+    ownerId: ActorId,
+    url: z.url(),
+    description: z.string(),
+    filter: WebhookFilter,
+    disabledReason: DisabledReason.nullable().openapi({
+      description:
+        "Null while the subscription sends. `paused` is set by the owner, `gone` and `failing` by the server.",
+    }),
+    createdAt: z.iso.datetime(),
+  })
+  .openapi("WebhookSubscription");
+export type WebhookSubscription = z.infer<typeof WebhookSubscription>;
+
+export const WebhookUrl = z.url({ protocol: /^https?$/ }).max(2048);
+
+export const CreateWebhook = z
+  .object({
+    url: WebhookUrl,
+    description: z.string().max(500).default(""),
+    filter: WebhookFilter.default({ types: [] }),
+  })
+  .openapi("CreateWebhook");
+export type CreateWebhook = z.infer<typeof CreateWebhook>;
+
+export const UpdateWebhook = z
+  .object({
+    url: WebhookUrl,
+    description: z.string().max(500),
+    filter: WebhookFilter,
+    disabledReason: z.enum(["paused"]).nullable().openapi({
+      description:
+        "`paused` stops sending. `null` resumes from where fan-out stopped.",
+    }),
+  })
+  .partial()
+  .openapi("UpdateWebhook");
+export type UpdateWebhook = z.infer<typeof UpdateWebhook>;
+
+export const WebhookSecret = z
+  .string()
+  .regex(/^whsec_[A-Za-z0-9+/]+={0,2}$/)
+  .openapi("WebhookSecret", {
+    description:
+      "The Standard Webhooks signing secret. It appears only in this response.",
+  });
+
+export const WebhookWithSecret = WebhookSubscription.extend({
+  secret: WebhookSecret,
+}).openapi("WebhookWithSecret");
+export type WebhookWithSecret = z.infer<typeof WebhookWithSecret>;
+
+export const DeliveryState = z
+  .enum(["pending", "succeeded", "dead"])
+  .openapi("DeliveryState");
+export type DeliveryState = z.infer<typeof DeliveryState>;
+
+export const WebhookDelivery = z
+  .object({
+    eventSeq: EventSeq,
+    state: DeliveryState,
+    attempt: z.number().int().min(0),
+    nextAttemptAt: z.iso.datetime(),
+    lastStatus: z.number().int().nullable(),
+    lastError: z.string().nullable(),
+  })
+  .openapi("WebhookDelivery");
+export type WebhookDelivery = z.infer<typeof WebhookDelivery>;
+
+export const ReplayRequest = z
+  .object({ fromSeq: EventSeq, toSeq: EventSeq.optional() })
+  .refine(
+    (range) => range.toSeq === undefined || range.toSeq >= range.fromSeq,
+    {
+      error: "toSeq must not be below fromSeq.",
+      path: ["toSeq"],
+    },
+  )
+  .openapi("ReplayRequest");
+export type ReplayRequest = z.infer<typeof ReplayRequest>;
+
+export const ReplayResult = z
+  .object({ queued: z.number().int().min(0) })
+  .openapi("ReplayResult");
+
+const json = <Schema extends z.ZodType>(schema: Schema) => ({
+  content: { "application/json": { schema } },
+});
+const webhookParams = z.object({ id: WebhookId });
+const notFound = problemResponse("No such webhook belongs to the caller.");
+const forbidden = problemResponse(
+  "The credentials lack the `webhooks:manage` scope, or the origin does not match.",
+);
+const egressBlocked = problemResponse(
+  "The URL is not https, or it resolves to a private address that `RESOLAY_EGRESS_ALLOW` does not list.",
+);
+
+export const listWebhooksRoute = createRoute({
+  method: "get",
+  path: "/api/v1/webhooks",
+  operationId: "listWebhooks",
+  security: authenticated,
+  request: { query: PageQuery },
+  responses: {
+    200: {
+      description: "Webhook subscriptions.",
+      ...json(page(WebhookSubscription)),
+    },
+    400: validationResponse,
+    401: unauthenticatedResponse,
+    403: missingScopeResponse,
+  },
+});
+
+export const createWebhookRoute = createRoute({
+  method: "post",
+  path: "/api/v1/webhooks",
+  operationId: "createWebhook",
+  security: authenticated,
+  request: { body: { required: true, ...json(CreateWebhook) } },
+  responses: {
+    201: {
+      description: "The subscription. It receives events appended from now on.",
+      ...json(WebhookWithSecret),
+    },
+    400: validationResponse,
+    401: unauthenticatedResponse,
+    403: forbidden,
+    422: egressBlocked,
+  },
+});
+
+export const getWebhookRoute = createRoute({
+  method: "get",
+  path: "/api/v1/webhooks/{id}",
+  operationId: "getWebhook",
+  security: authenticated,
+  request: { params: webhookParams },
+  responses: {
+    200: { description: "The subscription.", ...json(WebhookSubscription) },
+    400: validationResponse,
+    401: unauthenticatedResponse,
+    403: missingScopeResponse,
+    404: notFound,
+  },
+});
+
+export const updateWebhookRoute = createRoute({
+  method: "patch",
+  path: "/api/v1/webhooks/{id}",
+  operationId: "updateWebhook",
+  security: authenticated,
+  request: {
+    params: webhookParams,
+    body: { required: true, ...json(UpdateWebhook) },
+  },
+  responses: {
+    200: {
+      description: "The updated subscription.",
+      ...json(WebhookSubscription),
+    },
+    400: validationResponse,
+    401: unauthenticatedResponse,
+    403: forbidden,
+    404: notFound,
+    422: egressBlocked,
+  },
+});
+
+export const deleteWebhookRoute = createRoute({
+  method: "delete",
+  path: "/api/v1/webhooks/{id}",
+  operationId: "deleteWebhook",
+  security: authenticated,
+  request: { params: webhookParams },
+  responses: {
+    204: { description: "The subscription and its deliveries are gone." },
+    400: validationResponse,
+    401: unauthenticatedResponse,
+    403: forbidden,
+    404: notFound,
+  },
+});
+
+export const rotateWebhookSecretRoute = createRoute({
+  method: "post",
+  path: "/api/v1/webhooks/{id}/rotate-secret",
+  operationId: "rotateWebhookSecret",
+  security: authenticated,
+  request: { params: webhookParams },
+  responses: {
+    200: {
+      description:
+        "The new secret. Deliveries carry signatures from both secrets for 24 hours.",
+      ...json(WebhookWithSecret),
+    },
+    400: validationResponse,
+    401: unauthenticatedResponse,
+    403: forbidden,
+    404: notFound,
+  },
+});
+
+export const listDeliveriesRoute = createRoute({
+  method: "get",
+  path: "/api/v1/webhooks/{id}/deliveries",
+  operationId: "listWebhookDeliveries",
+  security: authenticated,
+  request: {
+    params: webhookParams,
+    query: z.object({
+      limit: z.coerce.number().int().min(1).max(200).default(50),
+      beforeSeq: z.coerce.number().int().min(1).optional(),
+    }),
+  },
+  responses: {
+    200: {
+      description: "Deliveries, newest event first.",
+      ...json(z.object({ data: z.array(WebhookDelivery) })),
+    },
+    400: validationResponse,
+    401: unauthenticatedResponse,
+    403: missingScopeResponse,
+    404: notFound,
+  },
+});
+
+export const replayWebhookRoute = createRoute({
+  method: "post",
+  path: "/api/v1/webhooks/{id}/replay",
+  operationId: "replayWebhook",
+  security: authenticated,
+  request: {
+    params: webhookParams,
+    body: { required: true, ...json(ReplayRequest) },
+  },
+  responses: {
+    202: {
+      description:
+        "Matching events in the range are queued again with their original `webhook-id`.",
+      ...json(ReplayResult),
+    },
+    400: validationResponse,
+    401: unauthenticatedResponse,
+    403: forbidden,
+    404: notFound,
+    410: problemResponse(
+      "Retention already pruned `fromSeq`. The problem's `oldestSeq` is the oldest event kept.",
+    ),
+  },
+});
+
+export const pingWebhookRoute = createRoute({
+  method: "post",
+  path: "/api/v1/webhooks/{id}/ping",
+  operationId: "pingWebhook",
+  security: authenticated,
+  request: { params: webhookParams },
+  responses: {
+    202: {
+      description:
+        "A `webhook.ping` event is queued for this subscription only.",
+      ...json(z.object({ seq: EventSeq })),
+    },
+    400: validationResponse,
+    401: unauthenticatedResponse,
+    403: forbidden,
+    404: notFound,
+  },
+});

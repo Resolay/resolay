@@ -5,6 +5,7 @@ import { workspace } from "./schema.ts";
 
 export const WorkspaceSettings = z.object({
   localLogin: LocalLogin.default("all"),
+  eventRetentionDays: z.number().int().min(1).max(3650).default(90),
 });
 export type WorkspaceSettings = z.infer<typeof WorkspaceSettings>;
 

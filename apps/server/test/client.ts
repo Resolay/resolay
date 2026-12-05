@@ -1,19 +1,33 @@
 import { sessionCookieName } from "@resolay/schema";
 import { database } from "../src/db/client.ts";
+import {
+  type EgressAllowList,
+  parseEgressAllow,
+} from "../src/events/egress.ts";
 import { createApp } from "../src/http/app.ts";
 import { parseTrustedProxies } from "../src/http/client-address.ts";
+import { parseSecretKey, type SecretKey } from "../src/secret-box.ts";
 import type { TestDatabase } from "./database.ts";
 
 export const publicUrl = new URL("https://resolay.test");
+export const secretKey = parseSecretKey(
+  Buffer.alloc(32, 7).toString("base64"),
+) as SecretKey;
+export const loopbackAllowed = parseEgressAllow("127.0.0.1");
 
 export type TestApp = ReturnType<typeof createApp>;
 
-export function appFor({ pool }: Pick<TestDatabase, "pool">): TestApp {
+export function appFor(
+  { pool }: Pick<TestDatabase, "pool">,
+  egressAllow: EgressAllowList = loopbackAllowed,
+): TestApp {
   return createApp({
     pool,
     db: database(pool),
     publicUrl,
     trustedProxies: parseTrustedProxies(undefined),
+    secretKey,
+    egressAllow,
   });
 }
 

@@ -1,0 +1,423 @@
+import { randomUUID } from "node:crypto";
+import {
+  Event,
+  WebhookDelivery,
+  WebhookSubscription,
+  WebhookWithSecret,
+} from "@resolay/schema";
+import { Webhook } from "standardwebhooks";
+import { describe, expect, test } from "vitest";
+import { database } from "../src/db/client.ts";
+import {
+  type DispatcherDependencies,
+  dispatchOnce,
+  maxAttempts,
+  pollIntervalMs,
+  retryDelaysSeconds,
+  startDispatcher,
+} from "../src/events/dispatcher.ts";
+import { parseEgressAllow } from "../src/events/egress.ts";
+import {
+  newEvent,
+  systemActor,
+  transactWithEvents,
+} from "../src/events/log.ts";
+import { appFor, loopbackAllowed, secretKey, send } from "./client.ts";
+import { addUser, setUpWorkspace, type Workspace } from "./fixtures.ts";
+import { type Received, startReceiver } from "./receiver.ts";
+
+function dispatcher(
+  workspace: Workspace,
+  egressAllow = loopbackAllowed,
+): DispatcherDependencies {
+  return {
+    db: database(workspace.pool),
+    secretKey,
+    egressAllow,
+    random: () => 0.5,
+  };
+}
+
+async function subscribe(
+  workspace: Workspace,
+  url: string,
+  types: string[] = [],
+): Promise<WebhookWithSecret> {
+  const sent = await send(workspace.app, "POST", "/api/v1/webhooks", {
+    as: workspace.admin,
+    body: { url, filter: { types } },
+  });
+  expect(sent.status).toBe(201);
+  return WebhookWithSecret.parse(sent.body);
+}
+
+async function appendPing(workspace: Workspace) {
+  const db = database(workspace.pool);
+  const system = await systemActor(db);
+  const id = randomUUID();
+  await transactWithEvents(db, async () => ({
+    result: undefined,
+    events: [
+      newEvent(
+        "webhook.disabled",
+        system,
+        { type: "webhook", id },
+        {
+          object: { id, ownerId: system.id, disabledReason: "paused" },
+        },
+      ),
+    ],
+  }));
+}
+
+function verified(secret: string, delivery: Received): Event {
+  const headers = Object.fromEntries(
+    Object.entries(delivery.headers).map(([key, value]) => [
+      key,
+      String(value),
+    ]),
+  );
+  return Event.parse(new Webhook(secret).verify(delivery.body, headers));
+}
+
+async function makeDue(workspace: Workspace) {
+  await workspace.pool.query(
+    "UPDATE webhook_delivery SET next_attempt_at = now() WHERE state = 'pending'",
+  );
+}
+
+async function deliveries(workspace: Workspace, id: string) {
+  const sent = await send(
+    workspace.app,
+    "GET",
+    `/api/v1/webhooks/${id}/deliveries`,
+    { as: workspace.admin },
+  );
+  return (sent.body as { data: unknown[] }).data.map((row) =>
+    WebhookDelivery.parse(row),
+  );
+}
+
+async function subscription(workspace: Workspace, id: string) {
+  const sent = await send(workspace.app, "GET", `/api/v1/webhooks/${id}`, {
+    as: workspace.admin,
+  });
+  return WebhookSubscription.parse(sent.body);
+}
+
+describe("webhook delivery", () => {
+  test("deliveries verify with the standardwebhooks package and carry the Resolay headers", async () => {
+    const workspace = await setUpWorkspace();
+    const receiver = await startReceiver();
+    const hook = await subscribe(workspace, receiver.url);
+    await addUser(workspace, "mia");
+    await dispatchOnce(dispatcher(workspace));
+    const [delivery] = await receiver.waitFor(1);
+    const event = verified(hook.secret, delivery as Received);
+    expect(event.type).toBe("actor.created");
+    expect(delivery?.headers).toMatchObject({
+      "content-type": "application/json",
+      "user-agent": "Resolay-Webhooks/1",
+      "webhook-id": event.id,
+      "resolay-event-type": "actor.created",
+      "resolay-event-seq": String(event.seq),
+      "resolay-prev-seq": "0",
+      "resolay-delivery-attempt": "1",
+    });
+  });
+
+  test("a subscription starts at the head, and resolay-prev-seq chains the events it matched", async () => {
+    const workspace = await setUpWorkspace();
+    const receiver = await startReceiver();
+    await appendPing(workspace);
+    const hook = await subscribe(workspace, receiver.url, ["actor.*"]);
+    await addUser(workspace, "mia");
+    await appendPing(workspace);
+    await addUser(workspace, "noah");
+    await dispatchOnce(dispatcher(workspace));
+    const received = await receiver.waitFor(2);
+    const events = received
+      .map((delivery) => verified(hook.secret, delivery))
+      .sort((a, b) => a.seq - b.seq);
+    expect(events.map((event) => event.type)).toEqual([
+      "actor.created",
+      "actor.created",
+    ]);
+    const prevBySeq = Object.fromEntries(
+      received.map((d) => [
+        d.headers["resolay-event-seq"],
+        d.headers["resolay-prev-seq"],
+      ]),
+    );
+    expect(prevBySeq[String(events[0]?.seq)]).toBe("0");
+    expect(prevBySeq[String(events[1]?.seq)]).toBe(String(events[0]?.seq));
+  });
+
+  test("a failed attempt is retried with the same webhook-id until it succeeds", async () => {
+    const workspace = await setUpWorkspace();
+    const receiver = await startReceiver();
+    const hook = await subscribe(workspace, receiver.url);
+    receiver.respondWith([500, 503]);
+    await addUser(workspace, "mia");
+    const deps = dispatcher(workspace);
+    await dispatchOnce(deps);
+    const [first] = await deliveries(workspace, hook.id);
+    expect(first).toMatchObject({
+      state: "pending",
+      attempt: 1,
+      lastStatus: 500,
+    });
+    const wait = (Date.parse(first?.nextAttemptAt ?? "") - Date.now()) / 1000;
+    expect(wait).toBeGreaterThan(retryDelaysSeconds[0] * 0.8 - 1);
+    await dispatchOnce(deps);
+    expect(receiver.received).toHaveLength(1);
+    await makeDue(workspace);
+    await dispatchOnce(deps);
+    await makeDue(workspace);
+    await dispatchOnce(deps);
+    const received = await receiver.waitFor(3);
+    expect(received.map((d) => d.headers["resolay-delivery-attempt"])).toEqual([
+      "1",
+      "2",
+      "3",
+    ]);
+    expect(new Set(received.map((d) => d.headers["webhook-id"])).size).toBe(1);
+    const [last] = await deliveries(workspace, hook.id);
+    expect(last).toMatchObject({ state: "succeeded", attempt: 3 });
+  });
+
+  test("Retry-After on 429 delays the next attempt beyond the schedule", async () => {
+    const workspace = await setUpWorkspace();
+    const receiver = await startReceiver();
+    const hook = await subscribe(workspace, receiver.url);
+    receiver.respondWith([429], { "retry-after": "600" });
+    await addUser(workspace, "mia");
+    await dispatchOnce(dispatcher(workspace));
+    const [delivery] = await deliveries(workspace, hook.id);
+    const wait =
+      (Date.parse(delivery?.nextAttemptAt ?? "") - Date.now()) / 1000;
+    expect(wait).toBeGreaterThan(590);
+  });
+
+  test("410 Gone disables the subscription and appends webhook.disabled", async () => {
+    const workspace = await setUpWorkspace();
+    const receiver = await startReceiver();
+    const hook = await subscribe(workspace, receiver.url);
+    receiver.respondWith([410]);
+    await addUser(workspace, "mia");
+    await dispatchOnce(dispatcher(workspace));
+    expect((await subscription(workspace, hook.id)).disabledReason).toBe(
+      "gone",
+    );
+    const events = await send(
+      workspace.app,
+      "GET",
+      "/api/v1/events?types=webhook.disabled",
+      {
+        as: workspace.admin,
+      },
+    );
+    expect(events.body).toMatchObject({
+      data: [{ data: { object: { id: hook.id, disabledReason: "gone" } } }],
+    });
+  });
+
+  test("ten failed attempts mark the delivery dead and the subscription failing", async () => {
+    const workspace = await setUpWorkspace();
+    const receiver = await startReceiver();
+    const hook = await subscribe(workspace, receiver.url);
+    receiver.respondWith(Array(maxAttempts).fill(500));
+    await addUser(workspace, "mia");
+    const deps = dispatcher(workspace);
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+      await makeDue(workspace);
+      await dispatchOnce(deps);
+    }
+    expect(receiver.received).toHaveLength(10);
+    const [delivery] = await deliveries(workspace, hook.id);
+    expect(delivery).toMatchObject({ state: "dead", attempt: 10 });
+    expect((await subscription(workspace, hook.id)).disabledReason).toBe(
+      "failing",
+    );
+  });
+
+  test("a paused subscription sends nothing, then resumes from where fan-out stopped", async () => {
+    const workspace = await setUpWorkspace();
+    const receiver = await startReceiver();
+    const hook = await subscribe(workspace, receiver.url);
+    await send(workspace.app, "PATCH", `/api/v1/webhooks/${hook.id}`, {
+      as: workspace.admin,
+      body: { disabledReason: "paused" },
+    });
+    await addUser(workspace, "mia");
+    await dispatchOnce(dispatcher(workspace));
+    expect(receiver.received).toHaveLength(0);
+    await send(workspace.app, "PATCH", `/api/v1/webhooks/${hook.id}`, {
+      as: workspace.admin,
+      body: { disabledReason: null },
+    });
+    await dispatchOnce(dispatcher(workspace));
+    const received = await receiver.waitFor(1);
+    expect(verified(hook.secret, received[0] as Received).type).toBe(
+      "actor.created",
+    );
+  });
+
+  test("during a rotation each delivery is signed by both secrets", async () => {
+    const workspace = await setUpWorkspace();
+    const receiver = await startReceiver();
+    const hook = await subscribe(workspace, receiver.url);
+    const rotated = WebhookWithSecret.parse(
+      (
+        await send(
+          workspace.app,
+          "POST",
+          `/api/v1/webhooks/${hook.id}/rotate-secret`,
+          {
+            as: workspace.admin,
+          },
+        )
+      ).body,
+    );
+    await addUser(workspace, "mia");
+    await dispatchOnce(dispatcher(workspace));
+    const [delivery] = await receiver.waitFor(1);
+    expect(
+      String(delivery?.headers["webhook-signature"]).split(" "),
+    ).toHaveLength(2);
+    expect(verified(hook.secret, delivery as Received).type).toBe(
+      "actor.created",
+    );
+    expect(verified(rotated.secret, delivery as Received).type).toBe(
+      "actor.created",
+    );
+  });
+
+  test("ping reaches only the pinged subscription", async () => {
+    const workspace = await setUpWorkspace();
+    const pinged = await startReceiver();
+    const other = await startReceiver();
+    const hook = await subscribe(workspace, pinged.url);
+    await subscribe(workspace, other.url);
+    const sent = await send(
+      workspace.app,
+      "POST",
+      `/api/v1/webhooks/${hook.id}/ping`,
+      {
+        as: workspace.admin,
+      },
+    );
+    expect(sent.status).toBe(202);
+    await dispatchOnce(dispatcher(workspace));
+    const [delivery] = await pinged.waitFor(1);
+    expect(verified(hook.secret, delivery as Received).type).toBe(
+      "webhook.ping",
+    );
+    expect(other.received).toHaveLength(0);
+  });
+
+  test("replay sends delivered events again with their original webhook-id", async () => {
+    const workspace = await setUpWorkspace();
+    const receiver = await startReceiver();
+    const hook = await subscribe(workspace, receiver.url);
+    await addUser(workspace, "mia");
+    await dispatchOnce(dispatcher(workspace));
+    const [original] = await receiver.waitFor(1);
+    const seq = Number(original?.headers["resolay-event-seq"]);
+    const replay = await send(
+      workspace.app,
+      "POST",
+      `/api/v1/webhooks/${hook.id}/replay`,
+      {
+        as: workspace.admin,
+        body: { fromSeq: seq },
+      },
+    );
+    expect(replay.body).toEqual({ queued: 1 });
+    await dispatchOnce(dispatcher(workspace));
+    const [, again] = await receiver.waitFor(2);
+    expect(again?.headers["webhook-id"]).toBe(original?.headers["webhook-id"]);
+  });
+
+  test("only admins manage webhooks", async () => {
+    const workspace = await setUpWorkspace();
+    const mia = await addUser(workspace, "mia");
+    const sent = await send(workspace.app, "POST", "/api/v1/webhooks", {
+      as: mia.credentials,
+      body: { url: "https://example.com/hook" },
+    });
+    expect(sent.status).toBe(403);
+  });
+});
+
+describe("the outbound address rule", () => {
+  test("saving a private URL is refused unless RESOLAY_EGRESS_ALLOW lists it", async () => {
+    const workspace = await setUpWorkspace();
+    const receiver = await startReceiver();
+    const strict = appFor(workspace, parseEgressAllow(undefined));
+    const refused = await send(strict, "POST", "/api/v1/webhooks", {
+      as: workspace.admin,
+      body: { url: receiver.url },
+    });
+    expect(refused.status).toBe(422);
+    expect(refused.body).toMatchObject({
+      type: "urn:resolay:problem:egress-blocked",
+    });
+    const plainHttp = await send(workspace.app, "POST", "/api/v1/webhooks", {
+      as: workspace.admin,
+      body: { url: "http://example.com/hook" },
+    });
+    expect(plainHttp.status).toBe(422);
+  });
+
+  test("a send to a private address is blocked at send time and counts as a failed attempt", async () => {
+    const workspace = await setUpWorkspace();
+    const receiver = await startReceiver();
+    const hook = await subscribe(workspace, receiver.url);
+    await addUser(workspace, "mia");
+    await dispatchOnce(dispatcher(workspace, parseEgressAllow(undefined)));
+    expect(receiver.received).toHaveLength(0);
+    const [delivery] = await deliveries(workspace, hook.id);
+    expect(delivery).toMatchObject({
+      state: "pending",
+      attempt: 1,
+      lastError: "egress-blocked",
+    });
+  });
+
+  test("a hostname that resolves to a private address is blocked unless the hostname is listed", async () => {
+    const workspace = await setUpWorkspace();
+    const receiver = await startReceiver();
+    const byName = receiver.url.replace("127.0.0.1", "localhost");
+    const hook = await subscribe(workspace, receiver.url);
+    await workspace.pool.query("UPDATE webhook_subscription SET url = $1", [
+      byName,
+    ]);
+    await addUser(workspace, "mia");
+    await dispatchOnce(dispatcher(workspace, parseEgressAllow("10.0.0.0/8")));
+    expect(receiver.received).toHaveLength(0);
+    await makeDue(workspace);
+    await dispatchOnce(dispatcher(workspace, parseEgressAllow("localhost")));
+    const [delivery] = await receiver.waitFor(1);
+    expect(verified(hook.secret, delivery as Received).type).toBe(
+      "actor.created",
+    );
+  });
+});
+
+test("the running dispatcher wakes on NOTIFY instead of waiting for its 5-second poll", async () => {
+  const workspace = await setUpWorkspace();
+  const receiver = await startReceiver();
+  await subscribe(workspace, receiver.url);
+  const stop = await startDispatcher(workspace.pool, dispatcher(workspace));
+  try {
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    const started = Date.now();
+    await addUser(workspace, "mia");
+    await receiver.waitFor(1, pollIntervalMs - 1000);
+    expect(receiver.received).toHaveLength(1);
+    expect(Date.now() - started).toBeLessThan(pollIntervalMs - 1000);
+  } finally {
+    await stop();
+  }
+}, 20_000);

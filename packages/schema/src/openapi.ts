@@ -14,6 +14,7 @@ import {
   sessionCookieName,
   setupRoute,
 } from "./auth.ts";
+import { listEventsRoute } from "./events.ts";
 import { healthzRoute, readyzRoute } from "./health.ts";
 import {
   acceptInviteRoute,
@@ -25,6 +26,17 @@ import {
   updateAuthPolicyRoute,
   updateUserRoute,
 } from "./users.ts";
+import {
+  createWebhookRoute,
+  deleteWebhookRoute,
+  getWebhookRoute,
+  listDeliveriesRoute,
+  listWebhooksRoute,
+  pingWebhookRoute,
+  replayWebhookRoute,
+  rotateWebhookSecretRoute,
+  updateWebhookRoute,
+} from "./webhooks.ts";
 
 export const OpenApiDocument = z
   .looseObject({ openapi: z.string() })
@@ -63,6 +75,16 @@ export const contractRoutes = [
   listUsersRoute,
   updateUserRoute,
   updateAuthPolicyRoute,
+  listEventsRoute,
+  listWebhooksRoute,
+  createWebhookRoute,
+  getWebhookRoute,
+  updateWebhookRoute,
+  deleteWebhookRoute,
+  rotateWebhookSecretRoute,
+  listDeliveriesRoute,
+  replayWebhookRoute,
+  pingWebhookRoute,
 ] as const;
 
 export const openApiDocumentConfig = {

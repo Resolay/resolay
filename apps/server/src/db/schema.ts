@@ -1,6 +1,15 @@
-import { type Email, Scope, WorkspaceRole } from "@resolay/schema";
+import {
+  DeliveryState,
+  DisabledReason,
+  type Email,
+  Scope,
+  type SubjectType,
+  type WebhookFilter,
+  WorkspaceRole,
+} from "@resolay/schema";
 import { type SQL, sql } from "drizzle-orm";
 import {
+  bigint,
   boolean,
   check,
   customType,
@@ -10,6 +19,7 @@ import {
   jsonb,
   pgEnum,
   pgTable,
+  primaryKey,
   smallint,
   text,
   timestamp,
@@ -211,4 +221,95 @@ export const authAudit = pgTable(
     detail: jsonb().notNull().default({}).$type<Record<string, unknown>>(),
   },
   (table) => [index("auth_audit_action_at").on(table.action, table.at)],
+);
+
+const seq = () => bigint({ mode: "number" });
+
+export const eventLogHead = pgTable(
+  "event_log_head",
+  {
+    id: smallint().primaryKey().default(1),
+    lastSeq: seq().notNull().default(0),
+  },
+  (table) => [check("event_log_head_singleton", sql`${table.id} = 1`)],
+);
+
+export const event = pgTable(
+  "event",
+  {
+    seq: seq().primaryKey(),
+    id: uuidv7().notNull().unique("event_id_unique"),
+    type: text().notNull(),
+    occurredAt: instant().notNull().defaultNow(),
+    actorId: uuid().notNull(),
+    actorKind: actorKind().notNull(),
+    subjectType: text().notNull().$type<SubjectType>(),
+    subjectId: uuid().notNull(),
+    taskId: uuid(),
+    projectId: uuid(),
+    data: jsonb().notNull().$type<Record<string, unknown>>(),
+    schemaVersion: smallint().notNull().default(1),
+  },
+  (table) => [
+    index("event_occurred_at").on(table.occurredAt),
+    index("event_task")
+      .on(table.taskId, table.seq)
+      .where(sql`${table.taskId} IS NOT NULL`),
+  ],
+);
+
+export const webhookSubscription = pgTable(
+  "webhook_subscription",
+  {
+    id: uuidv7().primaryKey(),
+    ownerId: uuid()
+      .notNull()
+      .references(() => actor.id),
+    url: text().notNull(),
+    description: text().notNull().default(""),
+    filter: jsonb().notNull().$type<WebhookFilter>(),
+    signingSecret: bytea().notNull(),
+    previousSecret: bytea(),
+    secretRotatedAt: instant(),
+    disabledReason: text().$type<DisabledReason>(),
+    fanoutSeq: seq().notNull(),
+    lastMatchedSeq: seq(),
+    createdAt: instant().notNull().defaultNow(),
+  },
+  (table) => [
+    check(
+      "webhook_subscription_disabled_reason",
+      sql`${table.disabledReason} IN (${literalList(DisabledReason.options)})`,
+    ),
+    check(
+      "webhook_subscription_previous_secret_has_rotation_time",
+      sql`${table.previousSecret} IS NULL OR ${table.secretRotatedAt} IS NOT NULL`,
+    ),
+  ],
+);
+
+export const webhookDelivery = pgTable(
+  "webhook_delivery",
+  {
+    subscriptionId: uuid()
+      .notNull()
+      .references(() => webhookSubscription.id, { onDelete: "cascade" }),
+    eventSeq: seq().notNull(),
+    prevSeq: seq(),
+    state: text().$type<DeliveryState>().notNull().default("pending"),
+    attempt: smallint().notNull().default(0),
+    nextAttemptAt: instant().notNull().defaultNow(),
+    lastStatus: smallint(),
+    lastError: text(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.subscriptionId, table.eventSeq] }),
+    check(
+      "webhook_delivery_state",
+      sql`${table.state} IN (${literalList(DeliveryState.options)})`,
+    ),
+    index("webhook_delivery_due")
+      .on(table.nextAttemptAt)
+      .where(sql`${table.state} = 'pending'`),
+  ],
 );

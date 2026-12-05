@@ -4,6 +4,7 @@ import { prepareSetup } from "./auth/setup.ts";
 import type { Config } from "./config.ts";
 import { database } from "./db/client.ts";
 import { migrateUnderLock } from "./db/migrations.ts";
+import { startDispatcher } from "./events/dispatcher.ts";
 import { createApp } from "./http/app.ts";
 
 export function setupUrl(publicUrl: URL, token: string): string {
@@ -28,20 +29,40 @@ export async function serve(config: Config): Promise<void> {
     process.stdout.write(`Setup: ${shown}\n`);
   }
 
-  const server = serveHttp({
-    fetch: createApp({
-      pool,
-      db,
-      publicUrl: config.publicUrl,
-      trustedProxies: config.trustedProxies,
-    }).fetch,
-    port: config.port,
-  });
-  process.stdout.write(`Listening on port ${config.port}\n`);
+  const { secretKey, egressAllow, trustedProxies } = config;
+  const stopDispatcher =
+    config.role === "api"
+      ? async () => {}
+      : await startDispatcher(pool, {
+          db,
+          secretKey,
+          egressAllow,
+          random: Math.random,
+        });
 
-  const shutDown = () => {
-    server.close(() => void pool.end());
+  const server =
+    config.role === "worker"
+      ? null
+      : serveHttp({
+          fetch: createApp({
+            pool,
+            db,
+            publicUrl: config.publicUrl,
+            trustedProxies,
+            secretKey,
+            egressAllow,
+          }).fetch,
+          port: config.port,
+        });
+  if (server) process.stdout.write(`Listening on port ${config.port}\n`);
+
+  const shutDown = async () => {
+    await new Promise((resolve) =>
+      server ? server.close(resolve) : resolve(null),
+    );
+    await stopDispatcher();
+    await pool.end();
   };
-  process.once("SIGTERM", shutDown);
-  process.once("SIGINT", shutDown);
+  process.once("SIGTERM", () => void shutDown());
+  process.once("SIGINT", () => void shutDown());
 }

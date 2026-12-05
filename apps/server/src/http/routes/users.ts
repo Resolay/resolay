@@ -7,6 +7,7 @@ import {
   Invite,
   listInvitesRoute,
   listUsersRoute,
+  type User,
   updateAuthPolicyRoute,
   updateUserRoute,
 } from "@resolay/schema";
@@ -18,6 +19,8 @@ import { one, type Queryable } from "../../db/client.ts";
 import { actor, appUser, invite } from "../../db/schema.ts";
 import { createUser, findUser, toUser, usersQuery } from "../../db/users.ts";
 import { readWorkspace, updateWorkspaceSettings } from "../../db/workspace.ts";
+import { actorChanged, actorCreated } from "../../events/actor-events.ts";
+import { transactWithEvents } from "../../events/log.ts";
 import type { AppDependencies } from "../app.ts";
 import {
   type AppEnv,
@@ -32,6 +35,16 @@ const inviteLifetimeDays = 7;
 const inviteLifetime = sql`now() + make_interval(days => ${inviteLifetimeDays})`;
 
 type InviteRow = typeof invite.$inferSelect;
+
+type AcceptOutcome =
+  | { outcome: "accepted"; user: User; sessionId: string }
+  | {
+      outcome:
+        | "not-found"
+        | "handle-taken"
+        | "email-taken"
+        | "local-login-disabled";
+    };
 
 function toInvite(row: InviteRow): Invite {
   return Invite.parse({
@@ -129,35 +142,46 @@ export function registerUserRoutes(
     const account = c.req.valid("json");
     const passwordHash = await hashPassword(account.password);
     const client = clientInfo(c);
-    const result = await db.transaction(async (tx) => {
-      const [row] = await pendingInviteByToken(tx, token).for("update");
-      if (!row) return { outcome: "not-found" } as const;
-      const workspace = await readWorkspace(tx);
-      if (workspace?.settings.localLogin === "admins" && row.role !== "admin") {
-        return { outcome: "local-login-disabled" } as const;
-      }
-      const created = await createUser(tx, {
-        ...account,
-        email: row.email,
-        role: row.role,
-        passwordHash,
-        breakGlass: false,
-      });
-      if (!created.created) return { outcome: created.conflict } as const;
-      await tx
-        .update(invite)
-        .set({ acceptedAt: sql`now()` })
-        .where(eq(invite.id, row.id));
-      await audit(tx, {
-        action: "invite-accept",
-        outcome: "success",
-        userId: created.user.id,
-        ip: client.ip,
-        detail: { inviteId: row.id },
-      });
-      const sessionId = await startSession(tx, created.user.id, client);
-      return { outcome: "accepted", user: created.user, sessionId } as const;
-    });
+    const { result } = await transactWithEvents<AcceptOutcome>(
+      db,
+      async (tx) => {
+        const [row] = await pendingInviteByToken(tx, token).for("update");
+        if (!row) return { result: { outcome: "not-found" }, events: [] };
+        const workspace = await readWorkspace(tx);
+        if (
+          workspace?.settings.localLogin === "admins" &&
+          row.role !== "admin"
+        ) {
+          return { result: { outcome: "local-login-disabled" }, events: [] };
+        }
+        const created = await createUser(tx, {
+          ...account,
+          email: row.email,
+          role: row.role,
+          passwordHash,
+          breakGlass: false,
+        });
+        if (!created.created) {
+          return { result: { outcome: created.conflict }, events: [] };
+        }
+        await tx
+          .update(invite)
+          .set({ acceptedAt: sql`now()` })
+          .where(eq(invite.id, row.id));
+        await audit(tx, {
+          action: "invite-accept",
+          outcome: "success",
+          userId: created.user.id,
+          ip: client.ip,
+          detail: { inviteId: row.id },
+        });
+        const sessionId = await startSession(tx, created.user.id, client);
+        return {
+          result: { outcome: "accepted", user: created.user, sessionId },
+          events: [actorCreated(created.user, created.user)],
+        };
+      },
+    );
     if (result.outcome !== "accepted") return problem(c, result.outcome);
     setSessionCookie(c, result.sessionId, publicUrl);
     return c.json(result.user, 201);
@@ -184,7 +208,7 @@ export function registerUserRoutes(
     const target = await findUser(db, id);
     if (!target) return problem(c, "not-found");
     if (target.breakGlass) return problem(c, "break-glass-protected");
-    await db.transaction(async (tx) => {
+    const { result: updated } = await transactWithEvents(db, async (tx) => {
       if (change.role !== undefined) {
         await tx
           .update(appUser)
@@ -211,11 +235,13 @@ export function registerUserRoutes(
         ip: clientInfo(c).ip,
         detail: { by: auth.caller.user.id, ...change },
       });
+      const after = toUser(one(await usersQuery(tx).where(eq(actor.id, id))));
+      return {
+        result: after,
+        events: actorChanged(auth.caller.user, target, after),
+      };
     });
-    return c.json(
-      toUser(one(await usersQuery(db).where(eq(actor.id, id)))),
-      200,
-    );
+    return c.json(updated, 200);
   });
 
   app.openapi(updateAuthPolicyRoute, async (c) => {

@@ -3,6 +3,8 @@ set -euo pipefail
 
 cd "$(dirname "$0")/../docker"
 export POSTGRES_PASSWORD="smoke-$RANDOM-$RANDOM"
+RESOLAY_SECRET_KEY=$(openssl rand -base64 32)
+export RESOLAY_SECRET_KEY
 compose=(docker compose --project-name resolay-smoke)
 base=http://localhost:3000
 cookies=$(mktemp)
@@ -32,5 +34,9 @@ curl --silent --show-error --fail --cookie-jar "$cookies" \
 me=$(curl --silent --show-error --fail --cookie "$cookies" "$base/api/v1/me")
 echo "me: $me"
 grep --quiet '"breakGlass":true' <<<"$me"
+
+events=$(curl --silent --show-error --fail --cookie "$cookies" "$base/api/v1/events?types=actor.created")
+echo "events: $events"
+grep --quiet '"type":"actor.created"' <<<"$events"
 
 "${compose[@]}" exec -T resolay resolay-server admin set-policy --local-login all

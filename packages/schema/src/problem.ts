@@ -29,6 +29,14 @@ export const problemCatalog = {
   "not-found": { status: 404, title: "Not found" },
   "handle-taken": { status: 409, title: "Handle already in use" },
   "email-taken": { status: 409, title: "Email already in use" },
+  "events-pruned": {
+    status: 410,
+    title: "Retention already pruned the requested events",
+  },
+  "egress-blocked": {
+    status: 422,
+    title: "The URL is not an allowed destination",
+  },
   "too-many-attempts": { status: 429, title: "Too many failed sign-ins" },
   internal: { status: 500, title: "Internal server error" },
   "database-unavailable": { status: 503, title: "Database unavailable" },

@@ -1,0 +1,133 @@
+import {
+  ActorId,
+  type ActorKind,
+  Event,
+  type EventType,
+  type SubjectType,
+} from "@resolay/schema";
+import { eq, sql } from "drizzle-orm";
+import type { z } from "zod";
+import {
+  type Database,
+  one,
+  type Queryable,
+  type Transaction,
+} from "../db/client.ts";
+import { actor, event, eventLogHead } from "../db/schema.ts";
+
+export const eventsChannel = "resolay_events";
+
+type DistributiveOmit<T, K extends PropertyKey> = T extends unknown
+  ? Omit<T, K>
+  : never;
+
+export type NewEvent = DistributiveOmit<
+  Event,
+  "id" | "seq" | "occurredAt" | "schemaVersion"
+>;
+
+export type EventRow = typeof event.$inferSelect;
+
+export function toEvent(row: EventRow): Event {
+  return Event.parse({
+    id: row.id,
+    seq: row.seq,
+    type: row.type,
+    occurredAt: row.occurredAt.toISOString(),
+    actor: { id: row.actorId, kind: row.actorKind },
+    subject: { type: row.subjectType, id: row.subjectId },
+    taskId: row.taskId,
+    projectId: row.projectId,
+    schemaVersion: row.schemaVersion,
+    data: row.data,
+  });
+}
+
+async function appendEvents(
+  tx: Transaction,
+  events: readonly NewEvent[],
+): Promise<number[]> {
+  if (events.length === 0) return [];
+  const head = one(
+    await tx
+      .insert(eventLogHead)
+      .values({ lastSeq: events.length })
+      .onConflictDoUpdate({
+        target: eventLogHead.id,
+        set: { lastSeq: sql`${eventLogHead.lastSeq} + ${events.length}` },
+      })
+      .returning({ lastSeq: eventLogHead.lastSeq }),
+  );
+  const firstSeq = head.lastSeq - events.length + 1;
+  const seqs = events.map((_, index) => firstSeq + index);
+  await tx.insert(event).values(
+    events.map((newEvent, index) => ({
+      seq: firstSeq + index,
+      type: newEvent.type,
+      actorId: newEvent.actor.id,
+      actorKind: newEvent.actor.kind,
+      subjectType: newEvent.subject.type,
+      subjectId: newEvent.subject.id,
+      taskId: newEvent.taskId,
+      projectId: newEvent.projectId,
+      data: newEvent.data,
+    })),
+  );
+  await notifyEvents(tx);
+  return seqs;
+}
+
+export async function notifyEvents(db: Queryable): Promise<void> {
+  await db.execute(sql`SELECT pg_notify(${eventsChannel}, '')`);
+}
+
+export type WriteWithEvents<Result> = { result: Result; events: NewEvent[] };
+
+export async function transactWithEvents<Result>(
+  db: Database | Transaction,
+  work: (tx: Transaction) => Promise<WriteWithEvents<Result>>,
+): Promise<{ result: Result; seqs: number[] }> {
+  return db.transaction(async (tx) => {
+    const { result, events } = await work(tx);
+    const seqs = await appendEvents(tx, events);
+    return { result, seqs };
+  });
+}
+
+export type EventActor = { id: string; kind: ActorKind };
+
+export async function systemActor(db: Queryable): Promise<EventActor> {
+  const [row] = await db
+    .select({ id: actor.id })
+    .from(actor)
+    .where(eq(actor.kind, "system"));
+  if (!row) throw new Error("The system actor is missing; run setup first.");
+  return { id: row.id, kind: "system" };
+}
+
+type DataInput<Type extends EventType> = z.input<
+  Extract<
+    (typeof Event.options)[number],
+    { shape: { type: z.ZodLiteral<Type> } }
+  >
+>["data"];
+
+export function newEvent<Type extends EventType>(
+  type: Type,
+  by: EventActor,
+  subject: { type: SubjectType; id: string },
+  data: DataInput<Type>,
+): NewEvent {
+  const schema = Event.options.find(
+    (option) => option.shape.type.value === type,
+  );
+  if (!schema) throw new Error(`Unknown event type ${type}`);
+  return {
+    type,
+    actor: { id: ActorId.parse(by.id), kind: by.kind },
+    subject,
+    taskId: null,
+    projectId: null,
+    data: schema.shape.data.parse(data),
+  } as NewEvent;
+}

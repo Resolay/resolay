@@ -2,7 +2,13 @@ import { describe, expect, test, vi } from "vitest";
 import { runAdmin, UsageError } from "../src/cli/admin.ts";
 import type { Config } from "../src/config.ts";
 import { parseTrustedProxies } from "../src/http/client-address.ts";
-import { appFor, publicUrl, send } from "./client.ts";
+import {
+  appFor,
+  loopbackAllowed,
+  publicUrl,
+  secretKey,
+  send,
+} from "./client.ts";
 import { createDatabase } from "./database.ts";
 import {
   addUser,
@@ -15,6 +21,9 @@ function configFor(url: string): Config {
   return {
     databaseUrl: url,
     publicUrl,
+    secretKey,
+    role: "all",
+    egressAllow: loopbackAllowed,
     setupToken: null,
     trustedProxies: parseTrustedProxies(undefined),
     migrateOnStart: false,
@@ -161,6 +170,13 @@ describe("resolay-server admin", () => {
       as: workspace.admin,
     });
     expect(me.status).toBe(401);
+    const { rows } = await workspace.pool.query(
+      "SELECT type, actor_kind FROM event ORDER BY seq",
+    );
+    expect(rows.slice(-2)).toEqual([
+      { type: "actor.updated", actor_kind: "system" },
+      { type: "actor.deactivated", actor_kind: "system" },
+    ]);
   });
 
   test("set-policy before setup is refused instead of silently doing nothing", async () => {
