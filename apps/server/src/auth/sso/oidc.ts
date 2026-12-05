@@ -1,4 +1,8 @@
-import { type ClaimMapping, Email } from "@resolay/schema";
+import {
+  type ClaimMapping,
+  Email,
+  type IdentityProviderId,
+} from "@resolay/schema";
 import * as client from "openid-client";
 import { z } from "zod";
 import type { OidcProvider } from "./providers.ts";
@@ -20,10 +24,12 @@ function failure(error: unknown): Failure {
   };
 }
 
-export async function discover(
+type Discovered = { ok: true; configuration: client.Configuration } | Failure;
+
+async function discover(
   provider: OidcProvider,
   clientSecret: string,
-): Promise<{ ok: true; configuration: client.Configuration } | Failure> {
+): Promise<Discovered> {
   const issuer = new URL(provider.config.issuer);
   try {
     const configuration = await client.discovery(
@@ -39,6 +45,35 @@ export async function discover(
   } catch (error) {
     return failure(error);
   }
+}
+
+const discoveryLifetimeMs = 10 * 60 * 1000;
+
+export function discoveryCache() {
+  const entries = new Map<
+    IdentityProviderId,
+    { inputs: string; expiresAt: number; configuration: client.Configuration }
+  >();
+  return async (
+    provider: OidcProvider,
+    clientSecret: string,
+  ): Promise<Discovered> => {
+    const { issuer, clientId, clientSecret: sealed } = provider.config;
+    const inputs = JSON.stringify([issuer, clientId, sealed]);
+    const cached = entries.get(provider.id);
+    if (cached?.inputs === inputs && cached.expiresAt > Date.now()) {
+      return { ok: true, configuration: cached.configuration };
+    }
+    const discovered = await discover(provider, clientSecret);
+    if (discovered.ok) {
+      entries.set(provider.id, {
+        inputs,
+        expiresAt: Date.now() + discoveryLifetimeMs,
+        configuration: discovered.configuration,
+      });
+    }
+    return discovered;
+  };
 }
 
 export async function authorizationRequest(

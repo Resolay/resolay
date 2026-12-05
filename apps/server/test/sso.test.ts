@@ -6,7 +6,7 @@ import {
   ssoFlowCookieName,
   User,
 } from "@resolay/schema";
-import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import {
   type Credentials,
   publicUrl,
@@ -826,6 +826,44 @@ describe.each(presetsUnderTest)("single sign-on with $name", (subject) => {
       idp.idTokenCarriesProfile = true;
     }
     expect(idp.userinfoRequests).toBe(before + 1);
+  });
+
+  test("discovery is fetched once per provider, again after 10 minutes, and again when the provider changes", async () => {
+    const workspace = await workspaceWithSso(jitForAll);
+    idp.signInAs(nora);
+    const before = idp.discoveryRequests;
+    const fetched = () => idp.discoveryRequests - before;
+    const signIn = async () =>
+      signedInUser(workspace.app, await ssoRoundTrip(workspace.app));
+
+    await signIn();
+    await signIn();
+    expect(fetched()).toBe(1);
+
+    const rotated = await send(
+      workspace.app,
+      "PATCH",
+      `/api/v1/admin/identity-providers/${await providerIdOf(workspace, "corp")}`,
+      {
+        as: workspace.admin,
+        body: { config: { clientSecret: idp.clientSecret } },
+      },
+    );
+    expect(rotated.status).toBe(200);
+    await signIn();
+    expect(fetched()).toBe(2);
+
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(Date.now() + 9 * 60 * 1000);
+      await signIn();
+      expect(fetched()).toBe(2);
+      vi.setSystemTime(Date.now() + 2 * 60 * 1000);
+      await signIn();
+      expect(fetched()).toBe(3);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   test("an account without a password cannot unlink its only identity, one with a password can", async () => {

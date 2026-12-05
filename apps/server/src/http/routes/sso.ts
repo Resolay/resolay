@@ -24,7 +24,7 @@ import {
 import {
   authorizationRequest,
   claimsOfCallback,
-  discover,
+  discoveryCache,
   OidcFlow,
 } from "../../auth/sso/oidc.ts";
 import {
@@ -118,6 +118,7 @@ export function registerSsoRoutes(
   { db, publicUrl, secretKey }: AppDependencies,
 ): void {
   const appHome = new URL("/", publicUrl).href;
+  const discover = discoveryCache();
 
   const recordFailure = (
     c: Context<AppEnv>,

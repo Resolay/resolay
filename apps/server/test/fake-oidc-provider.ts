@@ -34,6 +34,7 @@ export type FakeOidcProvider = {
   idTokenCarriesProfile: boolean;
   nonceOverride: string | null;
   userinfoRequests: number;
+  discoveryRequests: number;
   close(): Promise<void>;
 };
 
@@ -116,6 +117,7 @@ export async function startFakeOidcProvider(
     idTokenCarriesProfile: true,
     nonceOverride: null,
     userinfoRequests: 0,
+    discoveryRequests: 0,
     close: () =>
       new Promise((resolve, reject) =>
         server.close((error) => (error ? reject(error) : resolve())),
@@ -205,7 +207,8 @@ export async function startFakeOidcProvider(
     const url = new URL(request.url ?? "/", origin);
     const route = `${request.method} ${url.origin}${url.pathname}`;
     const handled = {
-      [`GET ${issuer}.well-known/openid-configuration`]: () =>
+      [`GET ${issuer}.well-known/openid-configuration`]: () => {
+        provider.discoveryRequests += 1;
         respond(response, 200, {
           issuer,
           authorization_endpoint: endpoints.authorize,
@@ -220,7 +223,8 @@ export async function startFakeOidcProvider(
             "client_secret_post",
             "client_secret_basic",
           ],
-        }),
+        });
+      },
       [`GET ${endpoints.jwks}`]: () => respond(response, 200, { keys: [jwk] }),
       [`GET ${endpoints.authorize}`]: () => authorize(url, response),
       [`POST ${endpoints.token}`]: () => token(request, response),
