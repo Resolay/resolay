@@ -1,0 +1,69 @@
+import { sessionCookieName } from "@resolay/schema";
+import { database } from "../src/db/client.ts";
+import { createApp } from "../src/http/app.ts";
+import type { TestDatabase } from "./database.ts";
+
+export const publicUrl = new URL("https://resolay.test");
+
+export type TestApp = ReturnType<typeof createApp>;
+
+export function appFor({ pool }: Pick<TestDatabase, "pool">): TestApp {
+  return createApp({ pool, db: database(pool), publicUrl });
+}
+
+export type Credentials =
+  | { kind: "anonymous" }
+  | { kind: "session"; sessionId: string }
+  | { kind: "token"; secret: string };
+
+export type Sent = {
+  status: number;
+  headers: Headers;
+  body: unknown;
+  sessionId: string | null;
+};
+
+export async function send(
+  app: TestApp,
+  method: string,
+  path: string,
+  options: {
+    as?: Credentials;
+    body?: unknown;
+    origin?: string | null;
+  } = {},
+): Promise<Sent> {
+  const as = options.as ?? { kind: "anonymous" };
+  const headers = new Headers();
+  if (options.body !== undefined)
+    headers.set("content-type", "application/json");
+  const origin =
+    options.origin === undefined ? publicUrl.origin : options.origin;
+  if (origin !== null) headers.set("origin", origin);
+  if (as.kind === "session") {
+    headers.set("cookie", `${sessionCookieName}=${as.sessionId}`);
+  }
+  if (as.kind === "token") headers.set("authorization", `Bearer ${as.secret}`);
+  const response = await app.request(path, {
+    method,
+    headers,
+    ...(options.body === undefined
+      ? {}
+      : { body: JSON.stringify(options.body) }),
+  });
+  const text = await response.text();
+  const cookie = new RegExp(`${sessionCookieName}=([^;]*)`).exec(
+    response.headers.get("set-cookie") ?? "",
+  );
+  return {
+    status: response.status,
+    headers: response.headers,
+    body: text ? JSON.parse(text) : null,
+    sessionId: cookie?.[1] || null,
+  };
+}
+
+export function session(sent: Sent): Credentials {
+  if (!sent.sessionId) throw new Error(`No session cookie in ${sent.status}`);
+  return { kind: "session", sessionId: sent.sessionId };
+}

@@ -1,5 +1,30 @@
+import type { Scope } from "@resolay/schema";
 import { sql } from "drizzle-orm";
-import { check, jsonb, pgTable, smallint, text } from "drizzle-orm/pg-core";
+import {
+  boolean,
+  check,
+  customType,
+  foreignKey,
+  index,
+  inet,
+  jsonb,
+  pgEnum,
+  pgTable,
+  smallint,
+  text,
+  timestamp,
+  unique,
+  uniqueIndex,
+  uuid,
+} from "drizzle-orm/pg-core";
+
+const bytea = customType<{ data: Buffer; driverData: Buffer }>({
+  dataType: () => "bytea",
+});
+
+const instant = () => timestamp({ withTimezone: true, mode: "date" });
+
+const uuidv7 = () => uuid().default(sql`uuidv7()`);
 
 export const workspace = pgTable(
   "workspace",
@@ -10,4 +35,176 @@ export const workspace = pgTable(
     settings: jsonb().notNull().default({}),
   },
   (table) => [check("workspace_singleton", sql`${table.id} = 1`)],
+);
+
+export const setupToken = pgTable(
+  "setup_token",
+  {
+    id: smallint().primaryKey().default(1),
+    tokenHash: bytea().notNull(),
+  },
+  (table) => [check("setup_token_singleton", sql`${table.id} = 1`)],
+);
+
+export const uniqueConstraint = {
+  actorHandle: "actor_handle_unique",
+  userEmail: "app_user_email_unique",
+} as const;
+
+export const actorKind = pgEnum("actor_kind", ["human", "agent", "system"]);
+
+export const actor = pgTable(
+  "actor",
+  {
+    id: uuidv7().primaryKey(),
+    kind: actorKind().notNull(),
+    handle: text().notNull().unique(uniqueConstraint.actorHandle),
+    displayName: text().notNull(),
+    avatarUrl: text(),
+    createdAt: instant().notNull().defaultNow(),
+    deactivatedAt: instant(),
+  },
+  (table) => [
+    unique("actor_id_kind").on(table.id, table.kind),
+    uniqueIndex("actor_one_system")
+      .on(table.kind)
+      .where(sql`${table.kind} = 'system'`),
+    check(
+      "actor_handle_format",
+      sql`${table.handle} ~ '^[a-z0-9][a-z0-9_-]{0,38}$'`,
+    ),
+  ],
+);
+
+export const workspaceRole = ["admin", "member"] as const;
+
+export const appUser = pgTable(
+  "app_user",
+  {
+    actorId: uuid().primaryKey(),
+    kind: actorKind().notNull().default("human"),
+    email: text().notNull().unique(uniqueConstraint.userEmail),
+    role: text({ enum: workspaceRole }).notNull(),
+    passwordHash: text(),
+    breakGlass: boolean().notNull().default(false),
+  },
+  (table) => [
+    check("app_user_is_human", sql`${table.kind} = 'human'`),
+    check(
+      "app_user_email_lowercase",
+      sql`${table.email} = lower(${table.email})`,
+    ),
+    check("app_user_role", sql`${table.role} IN ('admin', 'member')`),
+    check(
+      "app_user_break_glass_is_password_admin",
+      sql`NOT ${table.breakGlass} OR (${table.role} = 'admin' AND ${table.passwordHash} IS NOT NULL)`,
+    ),
+    unique("app_user_actor_break_glass").on(table.actorId, table.breakGlass),
+    foreignKey({
+      name: "app_user_actor",
+      columns: [table.actorId, table.kind],
+      foreignColumns: [actor.id, actor.kind],
+    }),
+    uniqueIndex("app_user_one_break_glass")
+      .on(table.breakGlass)
+      .where(sql`${table.breakGlass}`),
+  ],
+);
+
+export const webSession = pgTable(
+  "web_session",
+  {
+    idHash: bytea().primaryKey(),
+    userId: uuid()
+      .notNull()
+      .references(() => appUser.actorId),
+    createdAt: instant().notNull().defaultNow(),
+    expiresAt: instant().notNull(),
+    ip: inet(),
+    userAgent: text(),
+  },
+  (table) => [index("web_session_user").on(table.userId)],
+);
+
+export const scopes = [
+  "read",
+  "tasks:write",
+  "comments:write",
+  "webhooks:manage",
+  "admin",
+] as const satisfies readonly Scope[];
+
+export const apiToken = pgTable(
+  "api_token",
+  {
+    id: uuidv7().primaryKey(),
+    actorId: uuid()
+      .notNull()
+      .references(() => actor.id),
+    name: text().notNull(),
+    prefix: text().notNull(),
+    hash: bytea().notNull().unique("api_token_hash_unique"),
+    scopes: text().array().notNull().$type<Scope[]>(),
+    createdAt: instant().notNull().defaultNow(),
+    expiresAt: instant(),
+    lastUsedAt: instant(),
+    revokedAt: instant(),
+  },
+  (table) => [
+    check(
+      "api_token_known_scopes",
+      sql`${table.scopes} <@ ARRAY[${sql.raw(scopes.map((scope) => `'${scope}'`).join(", "))}]::text[]`,
+    ),
+    index("api_token_actor").on(table.actorId),
+  ],
+);
+
+export const invite = pgTable(
+  "invite",
+  {
+    id: uuidv7().primaryKey(),
+    email: text().notNull(),
+    role: text({ enum: workspaceRole }).notNull(),
+    tokenHash: bytea().notNull().unique("invite_token_hash_unique"),
+    createdBy: uuid()
+      .notNull()
+      .references(() => appUser.actorId),
+    createdAt: instant().notNull().defaultNow(),
+    expiresAt: instant().notNull(),
+    acceptedAt: instant(),
+  },
+  (table) => [
+    check(
+      "invite_email_lowercase",
+      sql`${table.email} = lower(${table.email})`,
+    ),
+    check("invite_role", sql`${table.role} IN ('admin', 'member')`),
+  ],
+);
+
+export type AuthAction =
+  | "setup"
+  | "login"
+  | "logout"
+  | "invite-accept"
+  | "admin-create"
+  | "reset-password"
+  | "set-policy"
+  | "user-update";
+
+export type AuthOutcome = "success" | "failure" | "denied";
+
+export const authAudit = pgTable(
+  "auth_audit",
+  {
+    id: uuidv7().primaryKey(),
+    at: instant().notNull().defaultNow(),
+    userId: uuid(),
+    providerId: uuid(),
+    action: text().notNull().$type<AuthAction>(),
+    outcome: text().notNull().$type<AuthOutcome>(),
+    ip: inet(),
+    detail: jsonb().notNull().default({}).$type<Record<string, unknown>>(),
+  },
+  (table) => [index("auth_audit_action_at").on(table.action, table.at)],
 );

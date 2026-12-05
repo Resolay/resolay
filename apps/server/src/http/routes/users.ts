@@ -1,0 +1,239 @@
+import type { OpenAPIHono } from "@hono/zod-openapi";
+import {
+  acceptInviteRoute,
+  createInviteRoute,
+  deleteInviteRoute,
+  Email,
+  getInviteRoute,
+  Invite,
+  listInvitesRoute,
+  listUsersRoute,
+  updateAuthPolicyRoute,
+  updateUserRoute,
+} from "@resolay/schema";
+import { and, asc, eq, gt, isNull, sql } from "drizzle-orm";
+import { audit } from "../../auth/audit.ts";
+import { hashPassword, randomUrlToken, sha256 } from "../../auth/secrets.ts";
+import { endSessionsOf, startSession } from "../../auth/sessions.ts";
+import { one, type Queryable } from "../../db/client.ts";
+import { actor, apiToken, appUser, invite } from "../../db/schema.ts";
+import { createUser, findUser, toUser, usersQuery } from "../../db/users.ts";
+import { updateWorkspaceSettings } from "../../db/workspace.ts";
+import type { AppDependencies } from "../app.ts";
+import {
+  type AppEnv,
+  authorize,
+  clientInfo,
+  setSessionCookie,
+} from "../caller.ts";
+import { decodeCursor, pageOf } from "../pagination.ts";
+import { problem } from "../problem.ts";
+
+const inviteLifetimeDays = 7;
+const inviteLifetime = sql`now() + make_interval(days => ${inviteLifetimeDays})`;
+
+type InviteRow = typeof invite.$inferSelect;
+
+function toInvite(row: InviteRow): Invite {
+  return Invite.parse({
+    ...row,
+    createdById: row.createdBy,
+    createdAt: row.createdAt.toISOString(),
+    expiresAt: row.expiresAt.toISOString(),
+  });
+}
+
+const pendingInvite = and(
+  isNull(invite.acceptedAt),
+  gt(invite.expiresAt, sql`now()`),
+);
+
+function pendingInviteByToken(db: Queryable, token: string) {
+  return db
+    .select()
+    .from(invite)
+    .where(and(eq(invite.tokenHash, sha256(token)), pendingInvite));
+}
+
+export function registerUserRoutes(
+  app: OpenAPIHono<AppEnv>,
+  { db, publicUrl }: AppDependencies,
+): void {
+  app.openapi(listInvitesRoute, async (c) => {
+    const auth = authorize(c, "admin");
+    if ("denied" in auth) return auth.denied;
+    const { limit, cursor } = c.req.valid("query");
+    const start = decodeCursor(cursor);
+    if (!start.valid) return problem(c, "validation", { errors: start.errors });
+    const rows = await db
+      .select()
+      .from(invite)
+      .where(
+        and(
+          pendingInvite,
+          start.after ? gt(invite.id, start.after) : undefined,
+        ),
+      )
+      .orderBy(asc(invite.id))
+      .limit(limit + 1);
+    return c.json(pageOf(rows, limit, toInvite), 200);
+  });
+
+  app.openapi(createInviteRoute, async (c) => {
+    const auth = authorize(c, "admin");
+    if ("denied" in auth) return auth.denied;
+    const { email, role } = c.req.valid("json");
+    const [existing] = await db
+      .select({ id: appUser.actorId })
+      .from(appUser)
+      .where(eq(appUser.email, email));
+    if (existing) return problem(c, "email-taken");
+    const token = randomUrlToken();
+    const row = one(
+      await db
+        .insert(invite)
+        .values({
+          email,
+          role,
+          tokenHash: sha256(token),
+          createdBy: auth.caller.user.id,
+          expiresAt: inviteLifetime,
+        })
+        .returning(),
+    );
+    const url = new URL(`/invite#token=${token}`, publicUrl).toString();
+    return c.json({ ...toInvite(row), url }, 201);
+  });
+
+  app.openapi(deleteInviteRoute, async (c) => {
+    const auth = authorize(c, "admin");
+    if ("denied" in auth) return auth.denied;
+    const { id } = c.req.valid("param");
+    const deleted = await db
+      .delete(invite)
+      .where(and(eq(invite.id, id), isNull(invite.acceptedAt)))
+      .returning({ id: invite.id });
+    if (deleted.length === 0) return problem(c, "not-found");
+    return c.body(null, 204);
+  });
+
+  app.openapi(getInviteRoute, async (c) => {
+    const { token } = c.req.valid("param");
+    const [row] = await pendingInviteByToken(db, token);
+    if (!row) return problem(c, "not-found");
+    const { email, role, expiresAt } = toInvite(row);
+    return c.json({ email, role, expiresAt }, 200);
+  });
+
+  app.openapi(acceptInviteRoute, async (c) => {
+    const { token } = c.req.valid("param");
+    const account = c.req.valid("json");
+    const passwordHash = await hashPassword(account.password);
+    const client = clientInfo(c);
+    const result = await db.transaction(async (tx) => {
+      const [row] = await pendingInviteByToken(tx, token).for("update");
+      if (!row) return { outcome: "not-found" } as const;
+      const created = await createUser(tx, {
+        ...account,
+        email: Email.parse(row.email),
+        role: row.role,
+        passwordHash,
+        breakGlass: false,
+      });
+      if (!created.created) return { outcome: created.conflict } as const;
+      await tx
+        .update(invite)
+        .set({ acceptedAt: sql`now()` })
+        .where(eq(invite.id, row.id));
+      await audit(tx, {
+        action: "invite-accept",
+        outcome: "success",
+        userId: created.user.id,
+        ip: client.ip,
+        detail: { inviteId: row.id },
+      });
+      const sessionId = await startSession(tx, created.user.id, client);
+      return { outcome: "accepted", user: created.user, sessionId } as const;
+    });
+    if (result.outcome !== "accepted") return problem(c, result.outcome);
+    setSessionCookie(c, result.sessionId, publicUrl);
+    return c.json(result.user, 201);
+  });
+
+  app.openapi(listUsersRoute, async (c) => {
+    const auth = authorize(c, "admin");
+    if ("denied" in auth) return auth.denied;
+    const { limit, cursor } = c.req.valid("query");
+    const start = decodeCursor(cursor);
+    if (!start.valid) return problem(c, "validation", { errors: start.errors });
+    const rows = await usersQuery(db)
+      .where(start.after ? gt(actor.id, start.after) : undefined)
+      .orderBy(asc(actor.id))
+      .limit(limit + 1);
+    return c.json(pageOf(rows, limit, toUser), 200);
+  });
+
+  app.openapi(updateUserRoute, async (c) => {
+    const auth = authorize(c, "admin");
+    if ("denied" in auth) return auth.denied;
+    const { id } = c.req.valid("param");
+    const change = c.req.valid("json");
+    const target = await findUser(db, id);
+    if (!target) return problem(c, "not-found");
+    if (target.breakGlass) return problem(c, "break-glass-protected");
+    await db.transaction(async (tx) => {
+      if (change.role !== undefined) {
+        await tx
+          .update(appUser)
+          .set({ role: change.role })
+          .where(eq(appUser.actorId, id));
+      }
+      if (change.deactivated === true) {
+        await tx
+          .update(actor)
+          .set({ deactivatedAt: sql`coalesce(${actor.deactivatedAt}, now())` })
+          .where(eq(actor.id, id));
+        await endSessionsOf(tx, id);
+        await tx
+          .update(apiToken)
+          .set({ revokedAt: sql`now()` })
+          .where(and(eq(apiToken.actorId, id), isNull(apiToken.revokedAt)));
+      }
+      if (change.deactivated === false) {
+        await tx
+          .update(actor)
+          .set({ deactivatedAt: null })
+          .where(eq(actor.id, id));
+      }
+      await audit(tx, {
+        action: "user-update",
+        outcome: "success",
+        userId: id,
+        ip: clientInfo(c).ip,
+        detail: { by: auth.caller.user.id, ...change },
+      });
+    });
+    return c.json(
+      toUser(one(await usersQuery(db).where(eq(actor.id, id)))),
+      200,
+    );
+  });
+
+  app.openapi(updateAuthPolicyRoute, async (c) => {
+    const auth = authorize(c, "admin");
+    if ("denied" in auth) return auth.denied;
+    const { localLogin } = c.req.valid("json");
+    const settings = await db.transaction(async (tx) => {
+      const updated = await updateWorkspaceSettings(tx, { localLogin });
+      await audit(tx, {
+        action: "set-policy",
+        outcome: "success",
+        userId: auth.caller.user.id,
+        ip: clientInfo(c).ip,
+        detail: { localLogin },
+      });
+      return updated;
+    });
+    return c.json({ localLogin: settings.localLogin }, 200);
+  });
+}

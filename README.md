@@ -2,7 +2,7 @@
 
 Resolay (resonate + relay) is a self-hosted, open-source task tracker for teams of people and AI agents. Work lives in projects with Jira-style keys such as `ENG-123`. Each task has an assignee who owns it and an optional delegate who holds it right now, and either one can be a person or an agent. Handing work over is setting the delegate, with a note that appears in the task's timeline. Agents have their own accounts and tokens, use the same API as people, and post progress as comments. Integrations receive signed, retried webhooks fed from an ordered event log. Resolay ships as a Docker image with Postgres and has no seat or item limits.
 
-**Status:** early development. The server runs, migrates its database, and answers health checks. Tasks are not built yet.
+**Status:** early development. The server runs, migrates its database, and handles setup, local accounts, invites, sessions, and personal access tokens. Tasks are not built yet.
 
 **License:** [Apache-2.0](LICENSE) for the server, web app, SDK, CLI, and MCP server.
 
@@ -22,13 +22,52 @@ The server applies pending database migrations on start, under a Postgres adviso
 | `GET /readyz`              | `200` when the database answers and every migration is applied, otherwise `503` with a problem document that names the cause. |
 | `GET /api/v1/openapi.json` | The OpenAPI 3.1 contract.                                                                                                     |
 
+### First run
+
+Until the workspace exists, the server prints one line on start:
+
+```
+Setup: http://localhost:3000/setup#token=…
+```
+
+Pass that token to `POST /api/v1/setup` to create the workspace and its first admin. A restart before setup prints a new token. For automated installs, set `RESOLAY_SETUP_TOKEN` instead. Without HTTP, create the admin from a shell in the container:
+
+```sh
+docker compose exec resolay resolay-server admin create --email you@example.com --handle you
+```
+
+The first admin is the break-glass account. It signs in with its password only, and the API cannot demote or deactivate it. Everyone else joins through invites (`POST /api/v1/invites`), which an admin shares as a link valid for 7 days.
+
+### Break-glass commands
+
+Run these with `docker compose exec resolay` in front. Each one writes an audit record.
+
+| Command                                             | Effect                                                                           |
+| --------------------------------------------------- | -------------------------------------------------------------------------------- |
+| `resolay-server admin create --email E --handle H`  | Creates an admin. Before setup, creates the workspace and its break-glass admin. |
+| `resolay-server admin reset-password --email E`     | Sets a new password and ends the user's sessions.                                |
+| `resolay-server admin set-policy --local-login all` | Lets every user sign in with a password again.                                   |
+
+`create` and `reset-password` print a generated password, or read one from stdin with `--password-stdin`.
+
 ### Configuration
 
-| Variable          | Required | Meaning                        |
-| ----------------- | -------- | ------------------------------ |
-| `DATABASE_URL`    | yes      | Postgres 18 connection string. |
-| `RESOLAY_MIGRATE` | no       | `on` (default) or `off`.       |
-| `PORT`            | no       | HTTP port, `3000` by default.  |
+| Variable              | Required | Meaning                                                                                                                           |
+| --------------------- | -------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `DATABASE_URL`        | yes      | Postgres 18 connection string.                                                                                                    |
+| `RESOLAY_PUBLIC_URL`  | yes      | External base URL. Used for links and for the `Origin` check on cookie requests. Session cookies are `Secure` when it is `https`. |
+| `RESOLAY_SETUP_TOKEN` | no       | Fixed setup token, at least 16 characters.                                                                                        |
+| `RESOLAY_MIGRATE`     | no       | `on` (default) or `off`.                                                                                                          |
+| `PORT`                | no       | HTTP port, `3000` by default.                                                                                                     |
+
+## API authentication
+
+| Caller  | Credential                                                                                                                                                                |
+| ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Browser | `resolay_session` cookie from `POST /api/v1/auth/login`. It lasts 30 days from last use. State-changing requests must send an `Origin` that matches `RESOLAY_PUBLIC_URL`. |
+| Scripts | `Authorization: Bearer ent_pat_…`, a personal access token from `POST /api/v1/me/tokens`. It expires after 90 days unless set otherwise.                                  |
+
+Token scopes are `read`, `tasks:write`, `comments:write`, `webhooks:manage`, and `admin`. A token never holds a scope its user lacks. Ten failed sign-ins for one email from one address within 15 minutes block that pair for 15 minutes.
 
 ## Development
 

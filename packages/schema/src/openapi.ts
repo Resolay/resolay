@@ -3,7 +3,28 @@ import {
   OpenApiGeneratorV31,
 } from "@asteasolutions/zod-to-openapi";
 import { createRoute, z } from "@hono/zod-openapi";
+import {
+  createTokenRoute,
+  instanceRoute,
+  listTokensRoute,
+  loginRoute,
+  logoutRoute,
+  meRoute,
+  revokeTokenRoute,
+  sessionCookieName,
+  setupRoute,
+} from "./auth.ts";
 import { healthzRoute, readyzRoute } from "./health.ts";
+import {
+  acceptInviteRoute,
+  createInviteRoute,
+  deleteInviteRoute,
+  getInviteRoute,
+  listInvitesRoute,
+  listUsersRoute,
+  updateAuthPolicyRoute,
+  updateUserRoute,
+} from "./users.ts";
 
 export const OpenApiDocument = z
   .looseObject({ openapi: z.string() })
@@ -26,6 +47,22 @@ export const contractRoutes = [
   healthzRoute,
   readyzRoute,
   openApiDocumentRoute,
+  instanceRoute,
+  setupRoute,
+  loginRoute,
+  logoutRoute,
+  meRoute,
+  listTokensRoute,
+  createTokenRoute,
+  revokeTokenRoute,
+  listInvitesRoute,
+  createInviteRoute,
+  deleteInviteRoute,
+  getInviteRoute,
+  acceptInviteRoute,
+  listUsersRoute,
+  updateUserRoute,
+  updateAuthPolicyRoute,
 ] as const;
 
 export const openApiDocumentConfig = {
@@ -37,6 +74,16 @@ export function openApiDocument(): ReturnType<
   OpenApiGeneratorV31["generateDocument"]
 > {
   const registry = new OpenAPIRegistry();
+  registry.registerComponent("securitySchemes", "bearerAuth", {
+    type: "http",
+    scheme: "bearer",
+    description: "A personal access token, `ent_pat_…`.",
+  });
+  registry.registerComponent("securitySchemes", "sessionCookie", {
+    type: "apiKey",
+    in: "cookie",
+    name: sessionCookieName,
+  });
   for (const route of contractRoutes) registry.registerPath(route);
   return new OpenApiGeneratorV31(registry.definitions).generateDocument(
     openApiDocumentConfig,

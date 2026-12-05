@@ -8,9 +8,10 @@ import {
   type RequestPart,
   type ValidationProblem,
 } from "@resolay/schema";
-import type { Context, Env, TypedResponse } from "hono";
+import type { Context, TypedResponse } from "hono";
 import type { JSONParsed } from "hono/utils/types";
 import type { ZodError } from "zod";
+import type { AppEnv } from "./caller.ts";
 
 const problemHeaders = { "content-type": problemMediaType };
 
@@ -72,7 +73,7 @@ export function validationProblem(
   };
 }
 
-export const validationHook: Hook<unknown, Env, string, unknown> = (
+export const validationHook: Hook<unknown, AppEnv, string, unknown> = (
   result,
   c,
 ) => {

@@ -6,13 +6,23 @@ import {
   readyzRoute,
 } from "@resolay/schema";
 import type pg from "pg";
+import type { Database } from "../db/client.ts";
 import { pendingMigrations } from "../db/migrations.ts";
+import { type AppEnv, originCheck, resolveCaller } from "./caller.ts";
 import { problem, validationHook } from "./problem.ts";
+import { registerAuthRoutes } from "./routes/auth.ts";
+import { registerTokenRoutes } from "./routes/tokens.ts";
+import { registerUserRoutes } from "./routes/users.ts";
 
-export type AppDependencies = { pool: pg.Pool };
+export type AppDependencies = { pool: pg.Pool; db: Database; publicUrl: URL };
 
-export function createApp({ pool }: AppDependencies) {
-  const app = new OpenAPIHono({ defaultHook: validationHook });
+export function createApp(dependencies: AppDependencies) {
+  const { pool, db, publicUrl } = dependencies;
+  const app = new OpenAPIHono<AppEnv>({ defaultHook: validationHook });
+  app.onError((error, c) => {
+    process.stderr.write(`${error.stack ?? error}\n`);
+    return problem(c, "internal");
+  });
 
   app.openapi(healthzRoute, (c) => c.json({ status: "ok" as const }, 200));
 
@@ -31,6 +41,11 @@ export function createApp({ pool }: AppDependencies) {
 
   const document = openApiDocument();
   app.openapi(openApiDocumentRoute, (c) => c.json(document, 200));
+
+  app.use("/api/v1/*", originCheck(publicUrl), resolveCaller(db));
+  registerAuthRoutes(app, dependencies);
+  registerTokenRoutes(app, dependencies);
+  registerUserRoutes(app, dependencies);
 
   return app;
 }

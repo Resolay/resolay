@@ -2,6 +2,31 @@ import { z } from "@hono/zod-openapi";
 
 export const problemCatalog = {
   validation: { status: 400, title: "Request validation failed" },
+  unauthenticated: { status: 401, title: "Authentication required" },
+  "invalid-credentials": { status: 401, title: "Invalid email or password" },
+  forbidden: { status: 403, title: "Not allowed" },
+  "origin-mismatch": {
+    status: 403,
+    title: "Origin does not match the public URL",
+  },
+  "invalid-setup-token": { status: 403, title: "Invalid setup token" },
+  "local-login-disabled": {
+    status: 403,
+    title: "Password sign-in is limited to admins",
+  },
+  "break-glass-protected": {
+    status: 403,
+    title: "The break-glass admin can only be changed from the server CLI",
+  },
+  "scope-exceeds-caller": {
+    status: 403,
+    title: "A token cannot have scopes its creator lacks",
+  },
+  "not-found": { status: 404, title: "Not found" },
+  "handle-taken": { status: 409, title: "Handle already in use" },
+  "email-taken": { status: 409, title: "Email already in use" },
+  "too-many-attempts": { status: 429, title: "Too many failed sign-ins" },
+  internal: { status: 500, title: "Internal server error" },
   "database-unavailable": { status: 503, title: "Database unavailable" },
   "migrations-pending": { status: 503, title: "Database migrations pending" },
 } as const;
@@ -30,6 +55,23 @@ function problemFields<Slug extends ProblemSlug>(slug: Slug) {
   });
 }
 
+export const Problem = z
+  .looseObject({
+    type: z.string().openapi({ example: "urn:resolay:problem:not-found" }),
+    title: z.string(),
+    status: z.number().int(),
+    detail: z.string().optional(),
+  })
+  .openapi("Problem");
+export type Problem = z.infer<typeof Problem>;
+
+export function problemResponse(description: string) {
+  return {
+    description,
+    content: { [problemMediaType]: { schema: Problem } },
+  };
+}
+
 export const RequestPart = z
   .enum(["body", "query", "path", "header", "cookie"])
   .openapi("RequestPart");
@@ -48,6 +90,11 @@ export const ValidationProblem = problemFields("validation")
   .extend({ errors: z.array(ValidationIssue) })
   .openapi("ValidationProblem");
 export type ValidationProblem = z.infer<typeof ValidationProblem>;
+
+export const validationResponse = {
+  description: "The request failed validation.",
+  content: { [problemMediaType]: { schema: ValidationProblem } },
+};
 
 export const DatabaseUnavailableProblem = problemFields(
   "database-unavailable",
