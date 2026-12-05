@@ -16,6 +16,11 @@ import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { z } from "zod";
 import { audit } from "../../auth/audit.ts";
 import {
+  canSignInWithout,
+  localLoginOf,
+  lockSignInPaths,
+} from "../../auth/sign-in-paths.ts";
+import {
   authorizationRequest,
   claimsOfCallback,
   discover,
@@ -28,7 +33,7 @@ import {
   type OidcProvider,
 } from "../../auth/sso/providers.ts";
 import { completeSso, type FlowIntent } from "../../auth/sso/sign-in.ts";
-import { appUser, identityProvider, userIdentity } from "../../db/schema.ts";
+import { identityProvider, userIdentity } from "../../db/schema.ts";
 import { open, type SecretKey, seal } from "../../secret-box.ts";
 import type { AppDependencies } from "../app.ts";
 import {
@@ -264,23 +269,16 @@ export function registerSsoRoutes(
   });
 
   app.openapi(unlinkIdentityRoute, async (c) => {
-    const auth = authorize(c, "read");
+    const auth = authorizeSession(c, "read");
     if ("denied" in auth) return auth.denied;
     const { id } = c.req.valid("param");
     const userId = auth.caller.user.id;
     const outcome = await db.transaction(async (tx) => {
-      const [account] = await tx
-        .select({ passwordHash: appUser.passwordHash })
-        .from(appUser)
-        .where(eq(appUser.actorId, userId))
-        .for("update");
-      const identities = await tx
-        .select({ id: userIdentity.id, providerId: userIdentity.providerId })
-        .from(userIdentity)
-        .where(eq(userIdentity.userId, userId));
-      const target = identities.find((identity) => identity.id === id);
-      if (!target) return "not-found" as const;
-      if (!account?.passwordHash && identities.length === 1) {
+      const paths = (await lockSignInPaths(tx, [userId])).get(userId);
+      const target = paths?.identities.find((identity) => identity.id === id);
+      if (!paths || !target) return "not-found" as const;
+      const localLogin = await localLoginOf(tx);
+      if (!canSignInWithout(paths, localLogin, (ref) => ref.id === id)) {
         return "last-sign-in-method" as const;
       }
       await tx.delete(userIdentity).where(eq(userIdentity.id, id));

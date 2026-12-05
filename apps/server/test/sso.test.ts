@@ -24,6 +24,7 @@ import {
   adminPassword,
   invite,
   memberPassword,
+  personalToken,
   setUpWorkspace,
   type Workspace,
 } from "./fixtures.ts";
@@ -91,6 +92,7 @@ async function ssoRoundTrip(
   options: {
     as?: Credentials;
     link?: boolean;
+    slug?: string;
     alterCallback?: (callback: URL) => void;
     dropFlowCookie?: boolean;
   } = {},
@@ -100,7 +102,7 @@ async function ssoRoundTrip(
     cookies.set(sessionCookieName, options.as.sessionId);
   }
   const start = await app.request(
-    `/api/v1/auth/sso/corp/start${options.link ? "?link=1" : ""}`,
+    `/api/v1/auth/sso/${options.slug ?? "corp"}/start${options.link ? "?link=1" : ""}`,
     { headers: { cookie: cookieHeader(cookies) } },
   );
   expect(start.status).toBe(302);
@@ -180,6 +182,41 @@ async function passwordSession(
   );
 }
 
+async function setLocalLogin(
+  workspace: Workspace,
+  localLogin: "all" | "admins",
+): Promise<void> {
+  const sent = await send(workspace.app, "PATCH", "/api/v1/admin/auth-policy", {
+    as: workspace.admin,
+    body: { localLogin },
+  });
+  expect(sent.status).toBe(200);
+}
+
+async function providerIdOf(workspace: Workspace, slug: string) {
+  const { rows } = await workspace.pool.query(
+    "SELECT id FROM identity_provider WHERE slug = $1",
+    [slug],
+  );
+  return rows[0].id as string;
+}
+
+async function deleteProvider(workspace: Workspace, slug: string) {
+  return send(
+    workspace.app,
+    "DELETE",
+    `/api/v1/admin/identity-providers/${await providerIdOf(workspace, slug)}`,
+    { as: workspace.admin },
+  );
+}
+
+function expectProviderInUse(sent: { status: number; body: unknown }): void {
+  expect(sent.status).toBe(409);
+  expect(sent.body).toMatchObject({
+    type: "urn:resolay:problem:identity-provider-in-use",
+  });
+}
+
 const nora: FakeUser = {
   sub: "idp-nora",
   email: "nora@example.com",
@@ -190,10 +227,11 @@ const nora: FakeUser = {
 };
 
 describe.each(presetsUnderTest)("single sign-on with $name", (subject) => {
-  async function workspaceWithSso(
+  async function addProvider(
+    workspace: Workspace,
+    slug: string,
     settings: Record<string, unknown> = {},
-  ): Promise<Workspace> {
-    const workspace = await setUpWorkspace();
+  ): Promise<void> {
     const created = await send(
       workspace.app,
       "POST",
@@ -202,7 +240,7 @@ describe.each(presetsUnderTest)("single sign-on with $name", (subject) => {
         as: workspace.admin,
         body: {
           preset: subject.preset,
-          slug: "corp",
+          slug,
           displayName: "Corp",
           fields: subject.fields(),
           ...settings,
@@ -210,6 +248,13 @@ describe.each(presetsUnderTest)("single sign-on with $name", (subject) => {
       },
     );
     expect(created.status).toBe(201);
+  }
+
+  async function workspaceWithSso(
+    settings: Record<string, unknown> = {},
+  ): Promise<Workspace> {
+    const workspace = await setUpWorkspace();
+    await addProvider(workspace, "corp", settings);
     return workspace;
   }
 
@@ -737,6 +782,123 @@ describe.each(presetsUnderTest)("single sign-on with $name", (subject) => {
       { as: miaSession },
     );
     expect(someoneElses.status).toBe(404);
+  });
+
+  test("unlinking an identity needs a browser session, not a token", async () => {
+    const workspace = await workspaceWithSso();
+    const mia = await addUser(workspace, "mia");
+    idp.signInAs({
+      sub: "idp-mia",
+      email: "mia@example.com",
+      email_verified: true,
+    });
+    const miaSession = (await ssoRoundTrip(workspace.app))
+      .credentials as Credentials;
+    const [identity] = await identitiesOf(workspace, miaSession);
+    const token = await personalToken(workspace, mia.credentials, ["read"]);
+    const sent = await send(
+      workspace.app,
+      "DELETE",
+      `/api/v1/me/identities/${identity?.id}`,
+      { as: token },
+    );
+    expect(sent.status).toBe(403);
+    expect(sent.body).toMatchObject({
+      type: "urn:resolay:problem:session-required",
+    });
+    expect(await identitiesOf(workspace, miaSession)).toHaveLength(1);
+  });
+
+  test("under the admins-only password policy, a member's password is no other way to sign in, an admin's is", async () => {
+    const workspace = await workspaceWithSso();
+    await addUser(workspace, "mia");
+    await addUser(workspace, "ada", "admin");
+    idp.signInAs({
+      sub: "idp-mia",
+      email: "mia@example.com",
+      email_verified: true,
+    });
+    const miaSession = (await ssoRoundTrip(workspace.app))
+      .credentials as Credentials;
+    const adaSession = await passwordSession(
+      workspace,
+      "ada@example.com",
+      memberPassword,
+    );
+    idp.signInAs({ sub: "idp-ada", email: "ada@example.com" });
+    await ssoRoundTrip(workspace.app, { as: adaSession, link: true });
+    await setLocalLogin(workspace, "admins");
+
+    const [miaIdentity] = await identitiesOf(workspace, miaSession);
+    const refused = await send(
+      workspace.app,
+      "DELETE",
+      `/api/v1/me/identities/${miaIdentity?.id}`,
+      { as: miaSession },
+    );
+    expect(refused.status).toBe(409);
+    expect(refused.body).toMatchObject({
+      type: "urn:resolay:problem:last-sign-in-method",
+    });
+    expect(await identitiesOf(workspace, miaSession)).toHaveLength(1);
+
+    const [adaIdentity] = await identitiesOf(workspace, adaSession);
+    const unlinked = await send(
+      workspace.app,
+      "DELETE",
+      `/api/v1/me/identities/${adaIdentity?.id}`,
+      { as: adaSession },
+    );
+    expect(unlinked.status).toBe(204);
+  });
+
+  test("deleting a provider is refused while it is someone's only way to sign in", async () => {
+    const workspace = await workspaceWithSso(jitForAll);
+    await addProvider(workspace, "corp-two");
+    idp.signInAs(nora);
+    const noraAttempt = await ssoRoundTrip(workspace.app);
+    const noraUser = await signedInUser(workspace.app, noraAttempt);
+    await ssoRoundTrip(workspace.app, {
+      as: noraAttempt.credentials as Credentials,
+      link: true,
+      slug: "corp-two",
+    });
+    expect(await rowCount(workspace, "user_identity")).toBe(2);
+
+    expect((await deleteProvider(workspace, "corp")).status).toBe(204);
+    expectProviderInUse(await deleteProvider(workspace, "corp-two"));
+    expect(await rowCount(workspace, "user_identity")).toBe(1);
+
+    const deactivated = await send(
+      workspace.app,
+      "PATCH",
+      `/api/v1/users/${noraUser.id}`,
+      { as: workspace.admin, body: { deactivated: true } },
+    );
+    expect(deactivated.status).toBe(200);
+    expect((await deleteProvider(workspace, "corp-two")).status).toBe(204);
+    expect(await rowCount(workspace, "user_identity")).toBe(0);
+  });
+
+  test("deleting a provider counts a member's password only when the password policy accepts it", async () => {
+    const workspace = await workspaceWithSso();
+    await addUser(workspace, "mia");
+    idp.signInAs({
+      sub: "idp-mia",
+      email: "mia@example.com",
+      email_verified: true,
+    });
+    await signedInUser(workspace.app, await ssoRoundTrip(workspace.app));
+    await setLocalLogin(workspace, "admins");
+    expectProviderInUse(await deleteProvider(workspace, "corp"));
+    expect(await rowCount(workspace, "user_identity")).toBe(1);
+
+    await setLocalLogin(workspace, "all");
+    expect((await deleteProvider(workspace, "corp")).status).toBe(204);
+    const login = await send(workspace.app, "POST", "/api/v1/auth/login", {
+      body: { email: "mia@example.com", password: memberPassword },
+    });
+    expect(login.status).toBe(200);
   });
 
   test("the instance lists enabled providers, and a disabled one cannot start a sign-in", async () => {

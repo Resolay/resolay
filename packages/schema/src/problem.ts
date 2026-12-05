@@ -47,6 +47,10 @@ export const problemCatalog = {
     status: 409,
     title: "The account has no other way to sign in",
   },
+  "identity-provider-in-use": {
+    status: 409,
+    title: "Linked identities depend on this identity provider",
+  },
   "events-pruned": {
     status: 410,
     title: "Retention already pruned the requested events",

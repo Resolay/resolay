@@ -2878,7 +2878,7 @@
             }
           },
           "403": {
-            "description": "The credentials lack the scope this needs, or the origin does not match.",
+            "description": "The credentials lack the scope this needs, are a personal access token instead of a browser session, or the origin does not match.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2898,7 +2898,7 @@
             }
           },
           "409": {
-            "description": "The caller has no password and no other identity, so unlinking would lock the account out.",
+            "description": "The caller has no other identity and no password that the password policy accepts, so unlinking would lock the account out.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -4664,6 +4664,16 @@
                 }
               }
             }
+          },
+          "409": {
+            "description": "Identities are linked to the provider, so its issuer cannot change.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
         }
       },
@@ -4723,6 +4733,16 @@
           },
           "404": {
             "description": "No such provider.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "An active person would have no way to sign in without this provider: no identity at another provider and no password that the password policy accepts.",
             "content": {
               "application/problem+json": {
                 "schema": {

@@ -7,8 +7,13 @@ import {
   listIdentityProvidersRoute,
   updateIdentityProviderRoute,
 } from "@resolay/schema";
-import { asc, eq, gt } from "drizzle-orm";
+import { and, asc, eq, gt, isNull } from "drizzle-orm";
 import { audit } from "../../auth/audit.ts";
+import {
+  canSignInWithout,
+  localLoginOf,
+  lockSignInPaths,
+} from "../../auth/sign-in-paths.ts";
 import {
   endpointFromFields,
   presets,
@@ -21,7 +26,12 @@ import {
   toIdentityProvider,
 } from "../../auth/sso/providers.ts";
 import { isUniqueViolation, one } from "../../db/client.ts";
-import { identityProvider, uniqueConstraint } from "../../db/schema.ts";
+import {
+  actor,
+  identityProvider,
+  uniqueConstraint,
+  userIdentity,
+} from "../../db/schema.ts";
 import type { AppDependencies } from "../app.ts";
 import { type AppEnv, authorize, clientInfo } from "../caller.ts";
 import { decodeCursor, pageOf } from "../pagination.ts";
@@ -128,10 +138,18 @@ export function registerIdentityProviderRoutes(
         .from(identityProvider)
         .where(eq(identityProvider.id, id))
         .for("update");
-      if (!row) return null;
+      if (!row) return "not-found" as const;
       const current = parseProviderRow(row);
       const { issuer, clientId, clientSecret, scopes, claims } =
         change.config ?? {};
+      if (issuer !== undefined && issuer !== current.config.issuer) {
+        const [linked] = await tx
+          .select({ id: userIdentity.id })
+          .from(userIdentity)
+          .where(eq(userIdentity.providerId, id))
+          .limit(1);
+        if (linked) return "issuer-in-use" as const;
+      }
       const config: StoredOidcConfig = {
         issuer: issuer ?? current.config.issuer,
         clientId: clientId ?? current.config.clientId,
@@ -170,7 +188,13 @@ export function registerIdentityProviderRoutes(
       });
       return parseProviderRow(saved);
     });
-    if (!updated) return problem(c, "not-found");
+    if (updated === "not-found") return problem(c, "not-found");
+    if (updated === "issuer-in-use") {
+      return problem(c, "identity-provider-in-use", {
+        detail:
+          "Identities are linked to this provider, and their subjects belong to its current issuer. Add a new provider for the new issuer instead.",
+      });
+    }
     return c.json(toIdentityProvider(updated, publicUrl), 200);
   });
 
@@ -178,12 +202,35 @@ export function registerIdentityProviderRoutes(
     const auth = authorize(c, "admin");
     if ("denied" in auth) return auth.denied;
     const { id } = c.req.valid("param");
-    const deleted = await db.transaction(async (tx) => {
+    const outcome = await db.transaction(async (tx) => {
       const [row] = await tx
-        .delete(identityProvider)
+        .select({ slug: identityProvider.slug })
+        .from(identityProvider)
         .where(eq(identityProvider.id, id))
-        .returning({ slug: identityProvider.slug });
-      if (!row) return false;
+        .for("update");
+      if (!row) return { kind: "not-found" } as const;
+      const linkedUsers = await tx
+        .selectDistinct({ id: userIdentity.userId })
+        .from(userIdentity)
+        .innerJoin(actor, eq(actor.id, userIdentity.userId))
+        .where(
+          and(eq(userIdentity.providerId, id), isNull(actor.deactivatedAt)),
+        );
+      const paths = await lockSignInPaths(
+        tx,
+        linkedUsers.map((user) => user.id),
+      );
+      const localLogin = await localLoginOf(tx);
+      const stranded = [...paths.values()].filter(
+        (account) =>
+          !canSignInWithout(
+            account,
+            localLogin,
+            (ref) => ref.providerId === id,
+          ),
+      ).length;
+      if (stranded > 0) return { kind: "stranding", stranded } as const;
+      await tx.delete(identityProvider).where(eq(identityProvider.id, id));
       await audit(tx, {
         action: "identity-provider-change",
         outcome: "success",
@@ -192,9 +239,17 @@ export function registerIdentityProviderRoutes(
         ip: clientInfo(c).ip,
         detail: { change: "delete", slug: row.slug },
       });
-      return true;
+      return { kind: "deleted" } as const;
     });
-    if (!deleted) return problem(c, "not-found");
-    return c.body(null, 204);
+    switch (outcome.kind) {
+      case "not-found":
+        return problem(c, "not-found");
+      case "stranding":
+        return problem(c, "identity-provider-in-use", {
+          detail: `Deleting this provider would leave ${outcome.stranded === 1 ? "1 person" : `${outcome.stranded} people`} with no way to sign in.`,
+        });
+      case "deleted":
+        return c.body(null, 204);
+    }
   });
 }

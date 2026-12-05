@@ -245,6 +245,53 @@ describe("identity provider administration", () => {
     expect(after).not.toContain(rotated);
   });
 
+  test("the issuer cannot change while identities are linked to the provider", async () => {
+    const workspace = await setUpWorkspace();
+    const created = IdentityProvider.parse(
+      (await createProvider(workspace, authentik)).body,
+    );
+    const mia = await addUser(workspace, "mia");
+    await workspace.pool.query(
+      "INSERT INTO user_identity (user_id, provider_id, subject) VALUES ($1, $2, 'idp-mia')",
+      [mia.id, created.id],
+    );
+    const path = `/api/v1/admin/identity-providers/${created.id}`;
+    const otherIssuer = "https://other.example.com/application/o/resolay/";
+    const update = (config: Record<string, string>) =>
+      send(workspace.app, "PATCH", path, {
+        as: workspace.admin,
+        body: { config },
+      });
+
+    const moved = await update({ issuer: otherIssuer });
+    expect(moved.status).toBe(409);
+    expect(moved.body).toMatchObject({
+      type: "urn:resolay:problem:identity-provider-in-use",
+    });
+    const listed = await send(
+      workspace.app,
+      "GET",
+      "/api/v1/admin/identity-providers",
+      { as: workspace.admin },
+    );
+    expect(listed.body).toMatchObject({
+      data: [{ config: { issuer: created.config.issuer } }],
+    });
+
+    const kept = await update({
+      issuer: created.config.issuer,
+      clientId: "rotated-client",
+    });
+    expect(kept.status).toBe(200);
+
+    await workspace.pool.query("DELETE FROM user_identity");
+    const movedLater = await update({ issuer: otherIssuer });
+    expect(movedLater.status).toBe(200);
+    expect(IdentityProvider.parse(movedLater.body).config.issuer).toBe(
+      otherIssuer,
+    );
+  });
+
   test("deleting a provider removes it and every identity linked to it", async () => {
     const workspace = await setUpWorkspace();
     const created = IdentityProvider.parse(

@@ -127,11 +127,11 @@ export const unlinkIdentityRoute = createRoute({
     400: validationResponse,
     401: unauthenticatedResponse,
     403: problemResponse(
-      "The credentials lack the scope this needs, or the origin does not match.",
+      "The credentials lack the scope this needs, are a personal access token instead of a browser session, or the origin does not match.",
     ),
     404: problemResponse("No such identity belongs to the caller."),
     409: problemResponse(
-      "The caller has no password and no other identity, so unlinking would lock the account out.",
+      "The caller has no other identity and no password that the password policy accepts, so unlinking would lock the account out.",
     ),
   },
 });
@@ -215,6 +215,9 @@ export const updateIdentityProviderRoute = createRoute({
     401: unauthenticatedResponse,
     403: adminOnlyResponse,
     404: problemResponse("No such provider."),
+    409: problemResponse(
+      "Identities are linked to the provider, so its issuer cannot change.",
+    ),
   },
 });
 
@@ -232,5 +235,8 @@ export const deleteIdentityProviderRoute = createRoute({
     401: unauthenticatedResponse,
     403: adminOnlyResponse,
     404: problemResponse("No such provider."),
+    409: problemResponse(
+      "An active person would have no way to sign in without this provider: no identity at another provider and no password that the password policy accepts.",
+    ),
   },
 });
