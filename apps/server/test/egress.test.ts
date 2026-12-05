@@ -65,20 +65,20 @@ describe("the outbound address rule", () => {
 
   test("a listed IP, CIDR, hostname, or suffix lets a private destination through", () => {
     const allow = parseEgressAllow(
-      " hermes.lan, 10.0.5.0/24 ,fd00:1::/64,192.168.1.7, *.internal",
+      " ci.example.test, 10.0.5.0/24 ,fd00:1::/64,192.168.1.7, *.internal",
     );
     expect(destinationAllowed(allow, "x", "10.0.5.200")).toBe(true);
     expect(destinationAllowed(allow, "x", "10.0.6.1")).toBe(false);
     expect(destinationAllowed(allow, "x", "fd00:1::9")).toBe(true);
     expect(destinationAllowed(allow, "x", "192.168.1.7")).toBe(true);
-    expect(destinationAllowed(allow, "HERMES.lan", "10.9.9.9")).toBe(true);
+    expect(destinationAllowed(allow, "CI.EXAMPLE.test", "10.9.9.9")).toBe(true);
     expect(destinationAllowed(allow, "a.b.internal", "10.9.9.9")).toBe(true);
     expect(destinationAllowed(allow, "internal", "10.9.9.9")).toBe(false);
   });
 
   test("an entry that does not parse is refused and named", () => {
     for (const entry of ["10.0.0.0/33", "bad host", "10.0.0.0/8/1", "*."]) {
-      expect(() => parseEgressAllow(`hermes.lan,${entry}`)).toThrow(entry);
+      expect(() => parseEgressAllow(`ci.example.test,${entry}`)).toThrow(entry);
     }
   });
 });
