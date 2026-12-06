@@ -129,18 +129,30 @@ export function defaultStatus(
   );
 }
 
-export function statusAfterMove(
+function closestStatus(
   from: StatusOption,
-  destination: readonly StatusOption[],
+  candidates: readonly StatusOption[],
 ): StatusOption | undefined {
   const rank = (type: StatusType) => StatusType.options.indexOf(type);
   const distance = (status: StatusOption) =>
     Math.abs(rank(status.type) - rank(from.type));
   return (
-    destination.find((status) => status.name === from.name) ??
-    destination.toSorted(
+    candidates.find((status) => status.name === from.name) ??
+    candidates.toSorted(
       (a, b) => distance(a) - distance(b) || rank(a.type) - rank(b.type),
     )[0]
+  );
+}
+
+export function statusAfterMove(
+  from: StatusOption,
+  destination: readonly StatusOption[],
+): StatusOption | undefined {
+  return closestStatus(
+    from,
+    isResolved(from.type)
+      ? destination.filter((status) => isResolved(status.type))
+      : destination,
   );
 }
 
@@ -563,7 +575,9 @@ function keptParent(
 }
 
 function requireStatus(status: StatusOption | undefined): StatusOption {
-  if (!status) throw new Error("A project always keeps a backlog status");
+  if (!status) {
+    throw new Error("A project always keeps a status of every type but triage");
+  }
   return status;
 }
 

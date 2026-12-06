@@ -37,6 +37,10 @@ const people: ActorRef[] = ["ada", "bo", "cy", "di"].map((handle, i) => ({
 }));
 const mover: Writer = { id: people[0]?.id as ActorId, kind: "human" };
 const names = ["Backlog", "Todo", "Doing", "Review", "Done", "Dropped"];
+const typesThatNeverRunOut = StatusType.options.filter(
+  (type) => type !== "triage",
+);
+const closedTypes: ReadonlySet<StatusType> = new Set(["completed", "canceled"]);
 
 const statusList = (projectId: ProjectId, offset: number) =>
   fc
@@ -45,8 +49,14 @@ const statusList = (projectId: ProjectId, offset: number) =>
         name: fc.constantFrom(...names),
         type: fc.constantFrom(...StatusType.options),
       }),
-      { minLength: 1, maxLength: 6, selector: (status) => status.name },
+      { maxLength: 6, selector: (status) => status.name },
     )
+    .map((drafts) => [
+      ...drafts,
+      ...typesThatNeverRunOut
+        .filter((type) => !drafts.some((draft) => draft.type === type))
+        .map((type) => ({ name: type, type })),
+    ])
     .map((drafts): StatusOption[] =>
       drafts.map((draft, i) => ({
         ...draft,
@@ -83,7 +93,7 @@ const scenario = fc
 
 const typeRank = (type: StatusType) => StatusType.options.indexOf(type);
 
-test("a move lands the task in the target with a target status chosen by name, then type, then nearest type, keeps only workspace labels and member holders, and writes one history entry", () => {
+test("a move lands the task in the target with a target status chosen by name, then type, then nearest type, among the closed statuses only when the task is closed, keeps only workspace labels and member holders, and writes one history entry", () => {
   fc.assert(
     fc.property(scenario, (drafted) => {
       const delegateId =
@@ -156,11 +166,14 @@ test("a move lands the task in the target with a target status chosen by name, t
         version: 4,
       });
 
-      const landed = drafted.targetStatuses.find(
-        (status) => status.id === task.statusId,
-      );
+      const candidates = closedTypes.has(drafted.status.type)
+        ? drafted.targetStatuses.filter((status) =>
+            closedTypes.has(status.type),
+          )
+        : drafted.targetStatuses;
+      const landed = candidates.find((status) => status.id === task.statusId);
       expect(landed).toBeDefined();
-      const sameName = drafted.targetStatuses.find(
+      const sameName = candidates.find(
         (status) => status.name === drafted.status.name,
       );
       const distance = (type: StatusType) =>
@@ -169,12 +182,12 @@ test("a move lands the task in the target with a target status chosen by name, t
         expect(landed).toBe(sameName);
       } else {
         const nearest = Math.min(
-          ...drafted.targetStatuses.map((status) => distance(status.type)),
+          ...candidates.map((status) => distance(status.type)),
         );
         expect(distance(landed?.type ?? "triage")).toBe(nearest);
-        expect(
-          drafted.targetStatuses.find((status) => status.type === landed?.type),
-        ).toBe(landed);
+        expect(candidates.find((status) => status.type === landed?.type)).toBe(
+          landed,
+        );
       }
 
       expect(task.labelIds).toEqual(

@@ -175,6 +175,35 @@ describe("moving a task to another project", () => {
     }
   });
 
+  test("a closed task stays closed after a move, even when the target's status of the same name is open", async () => {
+    const { workspace, alice, eng, ops } = await twoProjects();
+    const shipped = await addStatus(workspace, "ENG", "Shipped", "completed");
+    await addStatus(workspace, "OPS", "Shipped", "started");
+    const dropped = await addStatus(workspace, "ENG", "Dropped", "canceled");
+    await addStatus(workspace, "OPS", "Dropped", "backlog");
+    const cases = [
+      [shipped.id, await statusIdOf(workspace, "OPS", "completed")],
+      [dropped.id, await statusIdOf(workspace, "OPS", "canceled")],
+    ] as const;
+    for (const [source, expected] of cases) {
+      const task = await newTask(workspace, alice.credentials, {
+        projectId: eng.id,
+        title: "Closed",
+        statusId: source,
+      });
+      const { task: moved } = written(
+        await patchTask(workspace, alice.credentials, task.id, {
+          projectId: ops.id,
+        }),
+      );
+      expect(moved).toMatchObject({
+        statusId: expected,
+        completedAt: task.completedAt,
+        canceledAt: task.canceledAt,
+      });
+    }
+  });
+
   test("a status named in the request must be the target's", async () => {
     const { workspace, alice, eng, ops } = await twoProjects();
     const task = await newTask(workspace, alice.credentials, {
