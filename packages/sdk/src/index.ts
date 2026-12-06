@@ -8,4 +8,5 @@ export {
   type RequestOptions,
   type ResponseBody,
 } from "./client.ts";
+export { isHiddenTask } from "./hidden-task.ts";
 export { isProblem, ProblemError } from "./problem-error.ts";
