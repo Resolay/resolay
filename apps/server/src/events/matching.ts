@@ -1,7 +1,6 @@
 import type { ContextBundle, Event, HiddenTask, TaskId } from "@resolay/schema";
 import { and, eq, inArray, like, or, type SQL, sql } from "drizzle-orm";
 import type { PgColumn } from "drizzle-orm/pg-core";
-import { z } from "zod";
 import { event } from "../db/schema.ts";
 
 export type Viewer = {
@@ -16,29 +15,25 @@ export type MatchableEvent = {
   type: string;
   subject: { type: string; id: string };
   projectId: string | null;
-  data: unknown;
+  removedActorId: string | null;
   involvedActorIds: readonly string[];
 };
 
-export function matchableOf(row: typeof event.$inferSelect): MatchableEvent {
-  return {
-    type: row.type,
-    subject: { type: row.subjectType, id: row.subjectId },
-    projectId: row.projectId,
-    data: row.data,
-    involvedActorIds: row.involvedActorIds,
-  };
-}
+const removedActorId = sql<
+  string | null
+>`CASE WHEN ${event.type} = ${"project.member_removed"} THEN ${event.data}->'object'->'actor'->>'id' END`;
 
-const RemovedMember = z.object({
-  object: z.object({ actor: z.object({ id: z.string() }) }),
-});
+export const matchableColumns = {
+  seq: event.seq,
+  type: event.type,
+  subject: { type: event.subjectType, id: event.subjectId },
+  projectId: event.projectId,
+  removedActorId,
+  involvedActorIds: event.involvedActorIds,
+};
 
 function removesViewer(viewer: Viewer, event: MatchableEvent): boolean {
-  return (
-    event.type === "project.member_removed" &&
-    RemovedMember.safeParse(event.data).data?.object.actor.id === viewer.id
-  );
+  return event.removedActorId === viewer.id;
 }
 
 export function shownTo(viewer: Viewer, event: Event): Event {
@@ -133,13 +128,9 @@ export function visibleCondition(viewer: Viewer): SQL | undefined {
     eq(event.subjectType, "actor"),
     eq(event.subjectId, viewer.id),
   );
-  const ownRemoval = and(
-    eq(event.type, "project.member_removed"),
-    sql`${event.data}->'object'->'actor'->>'id' = ${viewer.id}`,
-  );
   return or(
     ownSubject,
-    ownRemoval,
+    eq(removedActorId, viewer.id),
     viewer.projectIds.size === 0
       ? undefined
       : inArray(event.projectId, [...viewer.projectIds]),

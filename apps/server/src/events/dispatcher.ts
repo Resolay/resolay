@@ -1,5 +1,5 @@
 import type { DisabledReason } from "@resolay/schema";
-import { and, asc, eq, gt, isNull, sql } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, isNull, sql } from "drizzle-orm";
 import type pg from "pg";
 import { Webhook } from "standardwebhooks";
 import type { Database } from "../db/client.ts";
@@ -14,13 +14,14 @@ import { open, type SecretKey } from "../secret-box.ts";
 import type { EgressAllowList } from "./egress.ts";
 import { postJson } from "./http-post.ts";
 import {
+  type EventRow,
   eventsChannel,
   newEvent,
   systemActor,
   toEvent,
   transactWithEvents,
 } from "./log.ts";
-import { matchableOf, shownTo, subscriptionMatches } from "./matching.ts";
+import { matchableColumns, shownTo, subscriptionMatches } from "./matching.ts";
 import { viewerOf } from "./viewer.ts";
 
 export const retryDelaysSeconds = [
@@ -90,7 +91,7 @@ async function fanOutOne(
       .for("update", { skipLocked: true });
     if (!subscription) return 0;
     const events = await tx
-      .select()
+      .select(matchableColumns)
       .from(event)
       .where(gt(event.seq, subscription.fanoutSeq))
       .orderBy(asc(event.seq))
@@ -108,7 +109,7 @@ async function fanOutOne(
     const deliveries: { eventSeq: number; prevSeq: number | null }[] = [];
     for (const row of events) {
       lastRead = row.seq;
-      if (subscriptionMatches(matchable, matchableOf(row))) {
+      if (subscriptionMatches(matchable, row)) {
         deliveries.push({ eventSeq: row.seq, prevSeq: lastMatched });
         lastMatched = row.seq;
       }
@@ -181,16 +182,27 @@ type Outcome =
 
 export async function sendDue(deps: DispatcherDependencies): Promise<number> {
   const claimed = await claimDue(deps.db, sendBatch);
+  if (claimed.length === 0) return 0;
+  const seqs = new Set(claimed.map((delivery) => Number(delivery.event_seq)));
+  const eventBySeq = deps.db
+    .select()
+    .from(event)
+    .where(inArray(event.seq, [...seqs]))
+    .then((rows) => new Map(rows.map((row) => [row.seq, row])));
   await Promise.all(
     claimed.map((delivery) =>
-      sendOne(deps, delivery).catch((error: unknown) =>
-        record(deps, delivery, delivery.attempt + 1, {
-          kind: "failed",
-          status: null,
-          error: `dispatcher: ${String(error)}`,
-          retryAfterSeconds: null,
-        }),
-      ),
+      eventBySeq
+        .then((events) =>
+          sendOne(deps, delivery, events.get(Number(delivery.event_seq))),
+        )
+        .catch((error: unknown) =>
+          record(deps, delivery, delivery.attempt + 1, {
+            kind: "failed",
+            status: null,
+            error: `dispatcher: ${String(error)}`,
+            retryAfterSeconds: null,
+          }),
+        ),
     ),
   );
   return claimed.length;
@@ -199,10 +211,9 @@ export async function sendDue(deps: DispatcherDependencies): Promise<number> {
 async function sendOne(
   deps: DispatcherDependencies,
   delivery: ClaimedDelivery,
+  row: EventRow | undefined,
 ): Promise<void> {
   const { db } = deps;
-  const eventSeq = Number(delivery.event_seq);
-  const [row] = await db.select().from(event).where(eq(event.seq, eventSeq));
   const [subscription] = await db
     .select()
     .from(webhookSubscription)

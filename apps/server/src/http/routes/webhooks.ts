@@ -35,7 +35,10 @@ import {
   notifyEvents,
   transactWithEvents,
 } from "../../events/log.ts";
-import { matchableOf, subscriptionMatches } from "../../events/matching.ts";
+import {
+  matchableColumns,
+  subscriptionMatches,
+} from "../../events/matching.ts";
 import { viewerOf } from "../../events/viewer.ts";
 import { type SecretKey, seal } from "../../secret-box.ts";
 import type { AppDependencies } from "../app.ts";
@@ -273,7 +276,7 @@ export function registerWebhookRoutes(
     let after = fromSeq - 1;
     for (;;) {
       const events = await db
-        .select()
+        .select(matchableColumns)
         .from(event)
         .where(
           and(
@@ -287,7 +290,7 @@ export function registerWebhookRoutes(
       if (!last) break;
       after = last.seq;
       const matching = events.filter((row) =>
-        subscriptionMatches(matchable, matchableOf(row)),
+        subscriptionMatches(matchable, row),
       );
       if (matching.length === 0) continue;
       await db
