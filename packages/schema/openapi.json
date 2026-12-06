@@ -1576,17 +1576,73 @@
                 "$ref": "#/components/schemas/TaskChange"
               },
               "handoff": {
-                "allOf": [
-                  {
-                    "$ref": "#/components/schemas/HandoffComment"
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "id": {
+                    "$ref": "#/components/schemas/CommentId"
                   },
-                  {
+                  "taskId": {
+                    "$ref": "#/components/schemas/TaskId"
+                  },
+                  "authorId": {
+                    "$ref": "#/components/schemas/ActorId"
+                  },
+                  "parentId": {
                     "type": [
-                      "object",
+                      "string",
                       "null"
+                    ],
+                    "format": "uuid",
+                    "description": "The comment this one answers, on the same task."
+                  },
+                  "body": {
+                    "type": "string",
+                    "description": "Markdown. Empty once the comment is deleted."
+                  },
+                  "createdAt": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "editedAt": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date-time"
+                  },
+                  "deletedAt": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date-time"
+                  },
+                  "type": {
+                    "type": "string",
+                    "enum": [
+                      "handoff"
                     ]
+                  },
+                  "changeId": {
+                    "$ref": "#/components/schemas/TaskChangeId"
                   }
-                ]
+                },
+                "required": [
+                  "id",
+                  "taskId",
+                  "authorId",
+                  "parentId",
+                  "body",
+                  "createdAt",
+                  "editedAt",
+                  "deletedAt",
+                  "type",
+                  "changeId"
+                ],
+                "description": "The write's hand-off note. A deleted note keeps its place with an empty body and `deletedAt` set."
               }
             },
             "required": [
@@ -1950,6 +2006,396 @@
         "additionalProperties": false,
         "description": "Without `statusId`, the task gets the project's first `triage` status, or its first `backlog` status when it has no triage."
       },
+      "TaskDetail": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Task"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "relay": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ChangeTimelineItem"
+                },
+                "description": "With `include=relay`: the relay trail, oldest first, each hand-off with its note."
+              },
+              "graph": {
+                "$ref": "#/components/schemas/TaskGraph"
+              },
+              "comments": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/DiscussionComment"
+                },
+                "description": "With `include=comments`: the latest 20 comments that are not hand-off notes, oldest first."
+              }
+            }
+          }
+        ]
+      },
+      "ChangeTimelineItem": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "change"
+            ]
+          },
+          "change": {
+            "$ref": "#/components/schemas/TaskChange"
+          },
+          "handoff": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "id": {
+                "$ref": "#/components/schemas/CommentId"
+              },
+              "taskId": {
+                "$ref": "#/components/schemas/TaskId"
+              },
+              "authorId": {
+                "$ref": "#/components/schemas/ActorId"
+              },
+              "parentId": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "uuid",
+                "description": "The comment this one answers, on the same task."
+              },
+              "body": {
+                "type": "string",
+                "description": "Markdown. Empty once the comment is deleted."
+              },
+              "createdAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "editedAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "deletedAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "handoff"
+                ]
+              },
+              "changeId": {
+                "$ref": "#/components/schemas/TaskChangeId"
+              }
+            },
+            "required": [
+              "id",
+              "taskId",
+              "authorId",
+              "parentId",
+              "body",
+              "createdAt",
+              "editedAt",
+              "deletedAt",
+              "type",
+              "changeId"
+            ],
+            "description": "The write's hand-off note. A deleted note keeps its place with an empty body and `deletedAt` set."
+          }
+        },
+        "required": [
+          "kind",
+          "change",
+          "handoff"
+        ]
+      },
+      "TaskGraph": {
+        "type": "object",
+        "properties": {
+          "nodes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TaskSummary"
+            }
+          },
+          "edges": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GraphEdge"
+            },
+            "description": "Every edge of the requested kinds between two nodes."
+          },
+          "truncated": {
+            "type": "boolean",
+            "description": "True when the 500-node cap left out tasks the walk reached."
+          }
+        },
+        "required": [
+          "nodes",
+          "edges",
+          "truncated"
+        ],
+        "description": "With `include=graph`: the parent, the children, the blockers, and the tasks this one blocks."
+      },
+      "TaskSummary": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/TaskId"
+          },
+          "identifier": {
+            "$ref": "#/components/schemas/TaskIdentifier"
+          },
+          "title": {
+            "type": "string"
+          },
+          "statusType": {
+            "$ref": "#/components/schemas/StatusType"
+          },
+          "assigneeId": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ActorId"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ]
+          },
+          "delegateId": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ActorId"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ]
+          },
+          "holderId": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ActorId"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ]
+          },
+          "isBlocked": {
+            "type": "boolean"
+          },
+          "parentId": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TaskId"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "identifier",
+          "title",
+          "statusType",
+          "assigneeId",
+          "delegateId",
+          "holderId",
+          "isBlocked",
+          "parentId"
+        ]
+      },
+      "GraphEdge": {
+        "type": "object",
+        "properties": {
+          "from": {
+            "$ref": "#/components/schemas/TaskId"
+          },
+          "to": {
+            "$ref": "#/components/schemas/TaskId"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/GraphEdgeKind"
+          }
+        },
+        "required": [
+          "from",
+          "to",
+          "kind"
+        ],
+        "description": "A `parent` edge runs from a parent to its child. A `blocks` edge runs from a blocker to the task that waits for it."
+      },
+      "GraphEdgeKind": {
+        "type": "string",
+        "enum": [
+          "parent",
+          "blocks"
+        ]
+      },
+      "DiscussionComment": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "$ref": "#/components/schemas/CommentId"
+              },
+              "taskId": {
+                "$ref": "#/components/schemas/TaskId"
+              },
+              "authorId": {
+                "$ref": "#/components/schemas/ActorId"
+              },
+              "parentId": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "uuid",
+                "description": "The comment this one answers, on the same task."
+              },
+              "body": {
+                "type": "string",
+                "description": "Markdown. Empty once the comment is deleted."
+              },
+              "createdAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "editedAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "deletedAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "comment"
+                ]
+              },
+              "changeId": {
+                "type": "null"
+              }
+            },
+            "required": [
+              "id",
+              "taskId",
+              "authorId",
+              "parentId",
+              "body",
+              "createdAt",
+              "editedAt",
+              "deletedAt",
+              "type",
+              "changeId"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "$ref": "#/components/schemas/CommentId"
+              },
+              "taskId": {
+                "$ref": "#/components/schemas/TaskId"
+              },
+              "authorId": {
+                "$ref": "#/components/schemas/ActorId"
+              },
+              "parentId": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "uuid",
+                "description": "The comment this one answers, on the same task."
+              },
+              "body": {
+                "type": "string",
+                "description": "Markdown. Empty once the comment is deleted."
+              },
+              "createdAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "editedAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "deletedAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "agent_progress"
+                ]
+              },
+              "changeId": {
+                "type": "null"
+              }
+            },
+            "required": [
+              "id",
+              "taskId",
+              "authorId",
+              "parentId",
+              "body",
+              "createdAt",
+              "editedAt",
+              "deletedAt",
+              "type",
+              "changeId"
+            ]
+          }
+        ],
+        "description": "A comment that is not a hand-off note."
+      },
       "UpdateTask": {
         "type": "object",
         "properties": {
@@ -2082,141 +2528,53 @@
         ],
         "additionalProperties": false
       },
-      "TaskGraph": {
+      "Timeline": {
         "type": "object",
         "properties": {
-          "nodes": {
+          "data": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/TaskSummary"
+              "$ref": "#/components/schemas/TimelineItem"
             }
-          },
-          "edges": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/GraphEdge"
-            },
-            "description": "Every edge of the requested kinds between two nodes."
-          },
-          "truncated": {
-            "type": "boolean",
-            "description": "True when the 500-node cap left out tasks the walk reached."
           }
         },
         "required": [
-          "nodes",
-          "edges",
-          "truncated"
+          "data"
         ]
       },
-      "TaskSummary": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "$ref": "#/components/schemas/TaskId"
+      "TimelineItem": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/ChangeTimelineItem"
           },
-          "identifier": {
-            "$ref": "#/components/schemas/TaskIdentifier"
-          },
-          "title": {
-            "type": "string"
-          },
-          "statusType": {
-            "$ref": "#/components/schemas/StatusType"
-          },
-          "assigneeId": {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/ActorId"
-              },
-              {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              }
-            ]
-          },
-          "delegateId": {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/ActorId"
-              },
-              {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              }
-            ]
-          },
-          "holderId": {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/ActorId"
-              },
-              {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              }
-            ]
-          },
-          "isBlocked": {
-            "type": "boolean"
-          },
-          "parentId": {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/TaskId"
-              },
-              {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              }
-            ]
+          {
+            "$ref": "#/components/schemas/CommentTimelineItem"
           }
-        },
-        "required": [
-          "id",
-          "identifier",
-          "title",
-          "statusType",
-          "assigneeId",
-          "delegateId",
-          "holderId",
-          "isBlocked",
-          "parentId"
-        ]
-      },
-      "GraphEdge": {
-        "type": "object",
-        "properties": {
-          "from": {
-            "$ref": "#/components/schemas/TaskId"
-          },
-          "to": {
-            "$ref": "#/components/schemas/TaskId"
-          },
-          "kind": {
-            "$ref": "#/components/schemas/GraphEdgeKind"
-          }
-        },
-        "required": [
-          "from",
-          "to",
-          "kind"
         ],
-        "description": "A `parent` edge runs from a parent to its child. A `blocks` edge runs from a blocker to the task that waits for it."
+        "discriminator": {
+          "propertyName": "kind",
+          "mapping": {
+            "change": "#/components/schemas/ChangeTimelineItem",
+            "comment": "#/components/schemas/CommentTimelineItem"
+          }
+        }
       },
-      "GraphEdgeKind": {
-        "type": "string",
-        "enum": [
-          "parent",
-          "blocks"
+      "CommentTimelineItem": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "comment"
+            ]
+          },
+          "comment": {
+            "$ref": "#/components/schemas/DiscussionComment"
+          }
+        },
+        "required": [
+          "kind",
+          "comment"
         ]
       },
       "GraphDirection": {
@@ -10886,11 +11244,22 @@
             "description": "A task's UUID or its identifier, such as ENG-42.",
             "name": "ref",
             "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Comma-separated parts to embed: `relay`, `graph`, and `comments`.",
+              "example": "relay,graph,comments"
+            },
+            "required": false,
+            "description": "Comma-separated parts to embed: `relay`, `graph`, and `comments`.",
+            "name": "include",
+            "in": "query"
           }
         ],
         "responses": {
           "200": {
-            "description": "The task.",
+            "description": "The task, with the parts named in `include`.",
             "headers": {
               "ETag": {
                 "description": "The task's version, such as \"3\".",
@@ -10902,7 +11271,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Task"
+                  "$ref": "#/components/schemas/TaskDetail"
                 }
               }
             }
@@ -11596,6 +11965,103 @@
           },
           "422": {
             "description": "`idempotency-key-reused`: the key came with a different request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/tasks/{ref}/timeline": {
+      "get": {
+        "operationId": "getTaskTimeline",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/TaskRef"
+                },
+                {
+                  "description": "A task's UUID or its identifier, such as ENG-42."
+                }
+              ]
+            },
+            "required": true,
+            "description": "A task's UUID or its identifier, such as ENG-42.",
+            "name": "ref",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ],
+              "description": "`true` returns the relay trail only: the changes of the assignee or the delegate, each with its note."
+            },
+            "required": false,
+            "description": "`true` returns the relay trail only: the changes of the assignee or the delegate, each with its note.",
+            "name": "relay",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The task's history entries and comments in time order. Each hand-off note rides on its change and never appears as a comment item.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Timeline"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials lack the scope this needs.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such task is visible to the caller.",
             "content": {
               "application/problem+json": {
                 "schema": {

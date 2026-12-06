@@ -5,11 +5,14 @@ import {
   createTaskRoute,
   Dependency,
   deleteDependencyRoute,
+  GraphEdgeKind,
   getTaskGraphRoute,
   getTaskRoute,
+  getTaskTimelineRoute,
   listTasksRoute,
   restoreTaskRoute,
   Task,
+  type TaskDetail,
   TaskWriteResult,
   updateTaskRoute,
 } from "@resolay/schema";
@@ -23,6 +26,11 @@ import {
   setTaskArchived,
   updateTask,
 } from "../../db/tasks.ts";
+import {
+  changeItemsOf,
+  latestDiscussion,
+  timelineOf,
+} from "../../db/timeline.ts";
 import type { TaskWrite } from "../../domain/tasks.ts";
 import type { AppDependencies } from "../app.ts";
 import { type AppEnv, authorize } from "../caller.ts";
@@ -68,13 +76,44 @@ export function registerTaskRoutes(
   app.openapi(getTaskRoute, async (c) => {
     const auth = authorize(c, "read");
     if ("denied" in auth) return auth.denied;
-    const found = await findTask(
+    const { user } = auth.caller;
+    const found = await findTask(db, user, c.req.valid("param").ref);
+    if (!found) return problem(c, "not-found");
+    const include = new Set(c.req.valid("query").include);
+    const detail: TaskDetail = {
+      ...found,
+      ...(include.has("relay")
+        ? { relay: await changeItemsOf(db, found.id, true) }
+        : {}),
+      ...(include.has("graph")
+        ? {
+            graph: await graphAround(db, user, found.id, {
+              direction: "both",
+              depth: 1,
+              edges: GraphEdgeKind.options,
+            }),
+          }
+        : {}),
+      ...(include.has("comments")
+        ? { comments: await latestDiscussion(db, found.id) }
+        : {}),
+    };
+    return c.json(detail, 200, { ETag: etag(found.version) });
+  });
+
+  app.openapi(getTaskTimelineRoute, async (c) => {
+    const auth = authorize(c, "read");
+    if ("denied" in auth) return auth.denied;
+    const located = await locateTask(
       db,
       auth.caller.user,
       c.req.valid("param").ref,
     );
-    if (!found) return problem(c, "not-found");
-    return c.json(found, 200, { ETag: etag(found.version) });
+    if (!located) return problem(c, "not-found");
+    const data = c.req.valid("query").relay
+      ? await changeItemsOf(db, located.id, true)
+      : await timelineOf(db, located.id);
+    return c.json({ data }, 200);
   });
 
   app.openapi(createTaskRoute, async (c) => {

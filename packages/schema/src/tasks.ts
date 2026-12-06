@@ -250,31 +250,55 @@ export const HandoffComment = z
   });
 export type HandoffComment = z.infer<typeof HandoffComment>;
 
+const PlainComment = z.object({
+  ...commentFields,
+  type: z.literal("comment"),
+  changeId: z.null(),
+});
+
+const AgentProgressComment = z.object({
+  ...commentFields,
+  type: z.literal("agent_progress"),
+  changeId: z.null(),
+});
+
 export const Comment = z
   .discriminatedUnion("type", [
-    z.object({
-      ...commentFields,
-      type: z.literal("comment"),
-      changeId: z.null(),
-    }),
+    PlainComment,
     HandoffComment,
-    z.object({
-      ...commentFields,
-      type: z.literal("agent_progress"),
-      changeId: z.null(),
-    }),
+    AgentProgressComment,
   ])
   .openapi("Comment");
 export type Comment = z.infer<typeof Comment>;
+
+export const DiscussionComment = z
+  .discriminatedUnion("type", [PlainComment, AgentProgressComment])
+  .openapi("DiscussionComment", {
+    description: "A comment that is not a hand-off note.",
+  });
+export type DiscussionComment = z.infer<typeof DiscussionComment>;
 
 export const ChangeTimelineItem = z
   .object({
     kind: z.literal("change"),
     change: TaskChange,
-    handoff: z.nullable(HandoffComment),
+    handoff: z.nullable(HandoffComment).openapi({
+      description:
+        "The write's hand-off note. A deleted note keeps its place with an empty body and `deletedAt` set.",
+    }),
   })
   .openapi("ChangeTimelineItem");
 export type ChangeTimelineItem = z.infer<typeof ChangeTimelineItem>;
+
+export const CommentTimelineItem = z
+  .object({ kind: z.literal("comment"), comment: DiscussionComment })
+  .openapi("CommentTimelineItem");
+export type CommentTimelineItem = z.infer<typeof CommentTimelineItem>;
+
+export const TimelineItem = z
+  .discriminatedUnion("kind", [ChangeTimelineItem, CommentTimelineItem])
+  .openapi("TimelineItem");
+export type TimelineItem = z.infer<typeof TimelineItem>;
 
 export const TaskTitle = z.string().trim().min(1).max(500);
 
@@ -486,6 +510,59 @@ export const TaskGraphQuery = z.object({
 });
 export type TaskGraphQuery = z.infer<typeof TaskGraphQuery>;
 
+export const TaskInclude = z
+  .enum(["relay", "graph", "comments"])
+  .openapi("TaskInclude");
+export type TaskInclude = z.infer<typeof TaskInclude>;
+
+export const latestCommentsShown = 20;
+
+export const TaskReadQuery = z.object({
+  include: z
+    .string()
+    .optional()
+    .transform((value) => (value ? [...new Set(value.split(","))] : []))
+    .pipe(z.array(TaskInclude))
+    .openapi({
+      type: "string",
+      description:
+        "Comma-separated parts to embed: `relay`, `graph`, and `comments`.",
+      example: "relay,graph,comments",
+    }),
+});
+
+export const TaskDetail = Task.extend({
+  relay: z.array(ChangeTimelineItem).optional().openapi({
+    description:
+      "With `include=relay`: the relay trail, oldest first, each hand-off with its note.",
+  }),
+  graph: TaskGraph.optional().openapi({
+    description:
+      "With `include=graph`: the parent, the children, the blockers, and the tasks this one blocks.",
+  }),
+  comments: z
+    .array(DiscussionComment)
+    .optional()
+    .openapi({
+      description: `With \`include=comments\`: the latest ${latestCommentsShown} comments that are not hand-off notes, oldest first.`,
+    }),
+}).openapi("TaskDetail");
+export type TaskDetail = z.infer<typeof TaskDetail>;
+
+export const Timeline = z
+  .object({ data: z.array(TimelineItem) })
+  .openapi("Timeline");
+export type Timeline = z.infer<typeof Timeline>;
+
+export const TimelineQuery = z.object({
+  relay: BooleanQuery.default(false).openapi({
+    type: "string",
+    enum: ["true", "false"],
+    description:
+      "`true` returns the relay trail only: the changes of the assignee or the delegate, each with its note.",
+  }),
+});
+
 export const IfMatch = z
   .string()
   .regex(/^(\*|"[0-9]+")$/, {
@@ -582,9 +659,13 @@ export const getTaskRoute = createRoute({
   path: "/api/v1/tasks/{ref}",
   operationId: "getTask",
   security: authenticated,
-  request: { params: taskParams },
+  request: { params: taskParams, query: TaskReadQuery },
   responses: {
-    200: { description: "The task.", headers: etagHeader, ...json(Task) },
+    200: {
+      description: "The task, with the parts named in `include`.",
+      headers: etagHeader,
+      ...json(TaskDetail),
+    },
     400: validationResponse,
     401: unauthenticatedResponse,
     403: missingScopeResponse,
@@ -657,6 +738,25 @@ export const restoreTaskRoute = archiveRoute("restore");
 const keyReused = problemResponse(
   "`idempotency-key-reused`: the key came with a different request.",
 );
+
+export const getTaskTimelineRoute = createRoute({
+  method: "get",
+  path: "/api/v1/tasks/{ref}/timeline",
+  operationId: "getTaskTimeline",
+  security: authenticated,
+  request: { params: taskParams, query: TimelineQuery },
+  responses: {
+    200: {
+      description:
+        "The task's history entries and comments in time order. Each hand-off note rides on its change and never appears as a comment item.",
+      ...json(Timeline),
+    },
+    400: validationResponse,
+    401: unauthenticatedResponse,
+    403: missingScopeResponse,
+    404: taskNotFound,
+  },
+});
 
 export const getTaskGraphRoute = createRoute({
   method: "get",
