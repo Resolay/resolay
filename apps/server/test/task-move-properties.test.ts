@@ -22,6 +22,18 @@ import {
   type TaskContext,
   type Writer,
 } from "../src/domain/tasks.ts";
+import { createProject, setUpWorkspace } from "./fixtures.ts";
+import {
+  addStatus,
+  newTask,
+  patchTask,
+  person,
+  projectStatuses,
+  readTask,
+  storedRows,
+  taskAction,
+  written,
+} from "./task-fixtures.ts";
 
 const uuid = (prefix: string, n: number) =>
   `${prefix}-0000-7000-8000-${n.toString(16).padStart(12, "0")}`;
@@ -219,5 +231,183 @@ test("a move lands the task in the target with a target status chosen by name, t
       ).toEqual([]);
     }),
     { numRuns: 500 },
+  );
+});
+
+type Placement = "source" | "target" | "other";
+type DraftedSubTask = {
+  parent: number;
+  project: Placement;
+  archived: boolean;
+  status: string;
+};
+
+const sourceNames = ["Backlog", "Todo", "In Progress", "Done", "Canceled"];
+
+const subTree = fc.record({
+  rootStatus: fc.constantFrom(...sourceNames, "Review"),
+  subTasks: fc
+    .array(
+      fc.record({
+        parent: fc.nat(),
+        project: fc.constantFrom<Placement>(
+          "source",
+          "source",
+          "source",
+          "target",
+          "other",
+        ),
+        archived: fc.nat({ max: 3 }).map((roll) => roll === 0),
+        status: fc.constantFrom(...sourceNames, "Review"),
+      }),
+      { maxLength: 7 },
+    )
+    .map((drafts): DraftedSubTask[] =>
+      drafts.map((draft, i) => ({ ...draft, parent: draft.parent % (i + 1) })),
+    ),
+  sourceReview: fc.constantFrom(...StatusType.options),
+  targetReview: fc.constantFrom(...StatusType.options),
+  targetTriage: fc.boolean(),
+  mover: fc.constantFrom("member", "outsider"),
+});
+
+function subTasksThatMove(
+  subTasks: readonly DraftedSubTask[],
+  ids: readonly string[],
+): number[] {
+  const moving: number[] = [];
+  let level = [0];
+  while (level.length > 0) {
+    level = level
+      .flatMap((parent) => {
+        const children = subTasks.flatMap((draft, i) =>
+          draft.parent === parent && !draft.archived ? [i + 1] : [],
+        );
+        return children.every(
+          (node) => subTasks[node - 1]?.project === "source",
+        )
+          ? children
+          : [];
+      })
+      .sort((a, b) => ((ids[a] ?? "") < (ids[b] ?? "") ? -1 : 1));
+    moving.push(...level);
+  }
+  return moving;
+}
+
+test("a move takes along the non-archived sub-tasks of each moved task exactly when all of them are in the source project, numbers them breadth-first by id after the root, lands each in a target status, keeps closed tasks closed, and writes one history entry per moved task", {
+  timeout: 300_000,
+}, async () => {
+  const workspace = await setUpWorkspace();
+  const alice = await person(workspace, "alice");
+  let run = 0;
+  await fc.assert(
+    fc.asyncProperty(subTree, async (drafted) => {
+      run += 1;
+      const keys = { source: `S${run}`, target: `T${run}`, other: `O${run}` };
+      const projects = {
+        source: await createProject(workspace, alice.credentials, keys.source),
+        target: await createProject(workspace, alice.credentials, keys.target),
+        other: await createProject(workspace, alice.credentials, keys.other),
+      };
+      await addStatus(workspace, keys.source, "Review", drafted.sourceReview);
+      await addStatus(workspace, keys.target, "Review", drafted.targetReview);
+      if (drafted.targetTriage) {
+        await addStatus(workspace, keys.target, "Inbox", "triage");
+      }
+      const sourceStatuses = await projectStatuses(workspace, keys.source);
+      const targetStatuses = await projectStatuses(workspace, keys.target);
+      const statusNamed = (name: string) =>
+        sourceStatuses.find((status) => status.name === name)?.id;
+
+      const root = await newTask(workspace, alice.credentials, {
+        projectId: projects.source.id,
+        title: "Root",
+        statusId: statusNamed(drafted.rootStatus),
+      });
+      const nodes: Task[] = [root];
+      for (const draft of drafted.subTasks) {
+        nodes.push(
+          await newTask(workspace, alice.credentials, {
+            projectId: projects[draft.project].id,
+            title: "Sub-task",
+            parentId: nodes[draft.parent]?.id,
+            ...(draft.project === "source" && {
+              statusId: statusNamed(draft.status),
+            }),
+          }),
+        );
+      }
+      const subTaskNodes = nodes.slice(1);
+      for (const [i, node] of subTaskNodes.entries()) {
+        if (!drafted.subTasks[i]?.archived) continue;
+        const archived = await taskAction(
+          workspace,
+          alice.credentials,
+          node.id,
+          "archive",
+        );
+        expect(archived.status).toBe(200);
+      }
+      const before: { task: Task; changes: number }[] = [];
+      for (const node of nodes) {
+        before.push({
+          task: await readTask(workspace, workspace.admin, node.id),
+          changes: await storedRows(workspace, "task_change", node.id),
+        });
+      }
+
+      const mover =
+        drafted.mover === "member" ? alice.credentials : workspace.admin;
+      const { task: answered } = written(
+        await patchTask(workspace, mover, root.identifier, {
+          projectId: projects.target.id,
+        }),
+      );
+      expect(answered.id).toBe(root.id);
+
+      const moving = [
+        0,
+        ...subTasksThatMove(
+          drafted.subTasks,
+          nodes.map((node) => node.id),
+        ),
+      ];
+      const firstNumber =
+        drafted.subTasks.filter((draft) => draft.project === "target").length +
+        1;
+      const closed = new Set(
+        [...sourceStatuses, ...targetStatuses].flatMap((status) =>
+          closedTypes.has(status.type) ? [status.id] : [],
+        ),
+      );
+      const triage = targetStatuses.find((status) => status.type === "triage");
+      for (const [index, node] of nodes.entries()) {
+        const was = before[index];
+        if (!was) throw new Error(`No snapshot of node ${index}`);
+        const after = await readTask(workspace, workspace.admin, node.id);
+        const changes = await storedRows(workspace, "task_change", node.id);
+        const place = moving.indexOf(index);
+        if (place === -1) {
+          expect(after).toEqual(was.task);
+          expect(changes).toBe(was.changes);
+          continue;
+        }
+        expect(after).toMatchObject({
+          projectId: projects.target.id,
+          identifier: `${keys.target}-${firstNumber + place}`,
+        });
+        expect(changes).toBe(was.changes + 1);
+        expect(targetStatuses.map((status) => status.id)).toContain(
+          after.statusId,
+        );
+        if (closed.has(was.task.statusId)) {
+          expect(closed.has(after.statusId)).toBe(true);
+        } else if (drafted.mover === "outsider" && triage) {
+          expect(after.statusId).toBe(triage.id);
+        }
+      }
+    }),
+    { numRuns: 40 },
   );
 });

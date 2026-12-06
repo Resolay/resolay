@@ -137,11 +137,10 @@ export async function listTasks(
   };
 }
 
-export async function statusIdOf(
+export async function projectStatuses(
   workspace: Workspace,
   key: string,
-  type: StatusType,
-): Promise<string> {
+): Promise<Status[]> {
   const sent = await send(
     workspace.app,
     "GET",
@@ -149,12 +148,36 @@ export async function statusIdOf(
     { as: workspace.admin },
   );
   expect(sent.status).toBe(200);
-  const statuses = (sent.body as { data: unknown[] }).data
+  return (sent.body as { data: unknown[] }).data
     .map((row) => Status.parse(row))
     .sort((a, b) => a.position - b.position);
+}
+
+export async function statusIdOf(
+  workspace: Workspace,
+  key: string,
+  type: StatusType,
+): Promise<string> {
+  const statuses = await projectStatuses(workspace, key);
   const found = statuses.find((status) => status.type === type);
   if (!found) throw new Error(`${key} has no ${type} status`);
   return found.id;
+}
+
+export async function addStatus(
+  workspace: Workspace,
+  key: string,
+  name: string,
+  type: StatusType,
+): Promise<Status> {
+  const sent = await send(
+    workspace.app,
+    "POST",
+    `/api/v1/projects/${key}/statuses`,
+    { as: workspace.admin, body: { name, type, color: "#f2994a" } },
+  );
+  expect(sent.status, JSON.stringify(sent.body)).toBe(201);
+  return Status.parse(sent.body);
 }
 
 export const noChildren = {

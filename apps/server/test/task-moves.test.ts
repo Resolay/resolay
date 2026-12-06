@@ -1,4 +1,9 @@
-import { Label, Status, type StatusType, TimelineItem } from "@resolay/schema";
+import {
+  Label,
+  type Task,
+  type TaskChange,
+  TimelineItem,
+} from "@resolay/schema";
 import { describe, expect, test } from "vitest";
 import { type Credentials, send } from "./client.ts";
 import {
@@ -10,34 +15,21 @@ import {
   type Workspace,
 } from "./fixtures.ts";
 import {
+  addStatus,
   eventsAfter,
   eventsOfType,
   lastSeq,
   link,
   newTask,
+  noChildren,
   patchTask,
   person,
   readTask,
   refused,
   statusIdOf,
+  taskAction,
   written,
 } from "./task-fixtures.ts";
-
-async function addStatus(
-  workspace: Workspace,
-  key: string,
-  name: string,
-  type: StatusType,
-): Promise<Status> {
-  const sent = await send(
-    workspace.app,
-    "POST",
-    `/api/v1/projects/${key}/statuses`,
-    { as: workspace.admin, body: { name, type, color: "#f2994a" } },
-  );
-  expect(sent.status, JSON.stringify(sent.body)).toBe(201);
-  return Status.parse(sent.body);
-}
 
 async function addLabel(
   workspace: Workspace,
@@ -68,6 +60,20 @@ async function timelineOf(
     TimelineItem.parse(item),
   );
 }
+
+async function moveEntries(
+  workspace: Workspace,
+  as: Credentials,
+  ref: string,
+): Promise<TaskChange[]> {
+  return (await timelineOf(workspace, as, ref)).flatMap((item) =>
+    item.kind === "change" && item.change.changes.projectId
+      ? [item.change]
+      : [],
+  );
+}
+
+const byId = (a: Task, b: Task) => (a.id < b.id ? -1 : 1);
 
 async function twoProjects() {
   const workspace = await setUpWorkspace();
@@ -266,12 +272,32 @@ describe("moving a task to another project", () => {
       title: "Moves",
       statusId: started,
     });
+    const openChild = await newTask(workspace, alice.credentials, {
+      projectId: eng.id,
+      title: "Open sub-task",
+      parentId: task.id,
+    });
+    const closedChild = await newTask(workspace, alice.credentials, {
+      projectId: eng.id,
+      title: "Closed sub-task",
+      parentId: task.id,
+      statusId: await statusIdOf(workspace, "ENG", "completed"),
+    });
     const { task: moved } = written(
       await patchTask(workspace, workspace.admin, task.id, {
         projectId: ops.id,
       }),
     );
-    expect(moved.statusId).toBe(inbox.id);
+    expect(moved).toMatchObject({
+      statusId: inbox.id,
+      childCounts: { ...noChildren, triage: 1, completed: 1 },
+    });
+    expect(
+      (await readTask(workspace, alice.credentials, openChild.id)).statusId,
+    ).toBe(inbox.id);
+    expect(
+      (await readTask(workspace, alice.credentials, closedChild.id)).statusId,
+    ).toBe(await statusIdOf(workspace, "OPS", "completed"));
     const named = await newTask(workspace, alice.credentials, {
       projectId: eng.id,
       title: "Names its status",
@@ -403,6 +429,12 @@ describe("moving a task to another project", () => {
       title: "Child",
       parentId: task.id,
     });
+    const web = await createProject(workspace, alice.credentials, "WEB");
+    await newTask(workspace, alice.credentials, {
+      projectId: web.id,
+      title: "Child elsewhere",
+      parentId: task.id,
+    });
     const blocker = await newTask(workspace, alice.credentials, {
       projectId: eng.id,
       title: "Blocker",
@@ -416,10 +448,190 @@ describe("moving a task to another project", () => {
       }),
     );
     expect(moved).toMatchObject({ parentId: parent.id, isBlocked: true });
-    expect(moved.childCounts.backlog).toBe(1);
+    expect(moved.childCounts.backlog).toBe(2);
     expect(
-      (await readTask(workspace, alice.credentials, child.id)).parentId,
-    ).toBe(task.id);
+      await readTask(workspace, alice.credentials, child.id),
+    ).toMatchObject({ parentId: task.id, projectId: eng.id });
+  });
+
+  test("moving a parent moves its sub-tasks when all of them are in the parent's project", async () => {
+    const { workspace, alice, eng, ops } = await twoProjects();
+    const bob = await person(workspace, "bob");
+    const coder = await addAgent(workspace, "coder");
+    await setMember(workspace, "ENG", bob.id);
+    await setMember(workspace, "ENG", coder.id);
+    await setMember(workspace, "OPS", coder.id);
+    const local = await addLabel(workspace, "frontend", eng.id);
+    const wide = await addLabel(workspace, "bug", null);
+    const parent = await newTask(workspace, alice.credentials, {
+      projectId: eng.id,
+      title: "Parent",
+    });
+    const first = await newTask(workspace, alice.credentials, {
+      projectId: eng.id,
+      title: "First",
+      parentId: parent.id,
+      assigneeId: bob.id,
+      delegateId: coder.id,
+      labelIds: [local.id, wide.id],
+    });
+    const second = await newTask(workspace, alice.credentials, {
+      projectId: eng.id,
+      title: "Second",
+      parentId: parent.id,
+    });
+    const grandchild = await newTask(workspace, alice.credentials, {
+      projectId: eng.id,
+      title: "Grandchild",
+      parentId: first.id,
+    });
+    const from = await lastSeq(workspace);
+    const { task: moved } = written(
+      await patchTask(workspace, alice.credentials, parent.identifier, {
+        projectId: ops.id,
+      }),
+    );
+    expect(moved).toMatchObject({
+      id: parent.id,
+      identifier: "OPS-1",
+      childCounts: { ...noChildren, backlog: 2 },
+    });
+    const order = [parent, ...[first, second].sort(byId), grandchild];
+    for (const [index, task] of order.entries()) {
+      const identifier = `OPS-${index + 1}`;
+      const read = await readTask(workspace, alice.credentials, identifier);
+      expect(read).toMatchObject({
+        id: task.id,
+        projectId: ops.id,
+        parentId: task.parentId,
+      });
+      expect(
+        await readTask(workspace, alice.credentials, task.identifier),
+      ).toEqual(read);
+      expect(
+        await moveEntries(workspace, alice.credentials, task.id),
+      ).toMatchObject([
+        {
+          actorId: alice.id,
+          changes: {
+            projectId: { from: eng.id, to: ops.id },
+            identifier: { from: task.identifier, to: identifier },
+          },
+        },
+      ]);
+    }
+    expect(
+      await readTask(workspace, alice.credentials, first.id),
+    ).toMatchObject({
+      labelIds: [wide.id],
+      assigneeId: null,
+      delegateId: coder.id,
+      holderId: coder.id,
+    });
+    const updated = eventsOfType(
+      await eventsAfter(workspace, from, "task.*"),
+      "task.updated",
+    );
+    expect(
+      updated.map((event) => [
+        event.taskId,
+        event.projectId,
+        event.actor.id,
+        event.data.previous.projectId,
+      ]),
+    ).toEqual(order.map((task) => [task.id, ops.id, alice.id, eng.id]));
+  });
+
+  test("no sub-task moves when any non-archived sub-task is in another project", async () => {
+    const { workspace, alice, eng, ops } = await twoProjects();
+    const web = await createProject(workspace, alice.credentials, "WEB");
+    const parent = await newTask(workspace, alice.credentials, {
+      projectId: eng.id,
+      title: "Parent",
+    });
+    const stays = await newTask(workspace, alice.credentials, {
+      projectId: eng.id,
+      title: "Stays",
+      parentId: parent.id,
+    });
+    const below = await newTask(workspace, alice.credentials, {
+      projectId: eng.id,
+      title: "Below",
+      parentId: stays.id,
+    });
+    await newTask(workspace, alice.credentials, {
+      projectId: web.id,
+      title: "Elsewhere",
+      parentId: parent.id,
+    });
+    const unmoved = [
+      await readTask(workspace, alice.credentials, stays.id),
+      await readTask(workspace, alice.credentials, below.id),
+    ];
+    const from = await lastSeq(workspace);
+    const { task: moved } = written(
+      await patchTask(workspace, alice.credentials, parent.id, {
+        projectId: ops.id,
+      }),
+    );
+    expect(moved.identifier).toBe("OPS-1");
+    for (const task of unmoved) {
+      expect(await readTask(workspace, alice.credentials, task.id)).toEqual(
+        task,
+      );
+    }
+    expect(
+      (await eventsAfter(workspace, from, "task.*")).map(
+        (event) => event.taskId,
+      ),
+    ).toEqual([parent.id]);
+  });
+
+  test("archived sub-tasks neither hold back nor join a parent's move", async () => {
+    const { workspace, alice, eng, ops } = await twoProjects();
+    const web = await createProject(workspace, alice.credentials, "WEB");
+    const parent = await newTask(workspace, alice.credentials, {
+      projectId: eng.id,
+      title: "Parent",
+    });
+    const joins = await newTask(workspace, alice.credentials, {
+      projectId: eng.id,
+      title: "Joins",
+      parentId: parent.id,
+    });
+    const archived = [
+      await newTask(workspace, alice.credentials, {
+        projectId: eng.id,
+        title: "Archived here",
+        parentId: parent.id,
+      }),
+      await newTask(workspace, alice.credentials, {
+        projectId: web.id,
+        title: "Archived elsewhere",
+        parentId: parent.id,
+      }),
+    ];
+    const left: Task[] = [];
+    for (const task of archived) {
+      expect(
+        (await taskAction(workspace, alice.credentials, task.id, "archive"))
+          .status,
+      ).toBe(200);
+      left.push(await readTask(workspace, alice.credentials, task.id));
+    }
+    written(
+      await patchTask(workspace, alice.credentials, parent.id, {
+        projectId: ops.id,
+      }),
+    );
+    expect(
+      await readTask(workspace, alice.credentials, joins.id),
+    ).toMatchObject({ projectId: ops.id, identifier: "OPS-2" });
+    for (const task of left) {
+      expect(await readTask(workspace, alice.credentials, task.id)).toEqual(
+        task,
+      );
+    }
   });
 
   test("a move that resolves the task through the same-named status unblocks its dependents", async () => {
