@@ -1,5 +1,6 @@
-import { sql } from "drizzle-orm";
+import { asc, eq, sql } from "drizzle-orm";
 import type { Transaction } from "./client.ts";
+import { projectMember } from "./schema.ts";
 
 const lockSpace = { taskGraph: 1 } as const;
 
@@ -7,6 +8,18 @@ export async function lockTaskGraph(tx: Transaction): Promise<void> {
   await tx.execute(
     sql`SELECT pg_advisory_xact_lock(${lockSpace.taskGraph}::integer, 0)`,
   );
+}
+
+export async function lockMembershipsOf(
+  tx: Transaction,
+  actorId: string,
+): Promise<void> {
+  await tx
+    .select({ projectId: projectMember.projectId })
+    .from(projectMember)
+    .where(eq(projectMember.actorId, actorId))
+    .orderBy(asc(projectMember.projectId))
+    .for("update");
 }
 
 export async function tryLockIdempotencyKey(

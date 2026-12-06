@@ -400,7 +400,7 @@ function run(
 }
 
 describe("applyTaskPatch properties", () => {
-  test("random writes by random actors keep A1, A2, A3, H1, and C1, and the relay trail replays to the stored assignee and delegate", {
+  test("random writes by random actors keep the delegate apart from the assignee, both active members, the holder derived, one change per write, and handoff comments tied to their change, and the relay trail replays to the stored assignee and delegate", {
     timeout: 60_000,
   }, () => {
     fc.assert(fc.property(creation, fc.array(step, { maxLength: 20 }), run), {

@@ -304,7 +304,7 @@ async function taskSetup() {
 }
 
 describe("task constraints", () => {
-  test("A1: a task's delegate is never its assignee", async () => {
+  test("a task's delegate is never its assignee", async () => {
     const { pool, task, mia } = await taskSetup();
     await expect(
       pool.query(
@@ -314,7 +314,7 @@ describe("task constraints", () => {
     ).rejects.toThrow(/task_delegate_is_not_assignee/);
   });
 
-  test("A3: the holder is the delegate, or else the assignee, and cannot be written", async () => {
+  test("the holder is the delegate, or else the assignee, and cannot be written", async () => {
     const { pool, task, mia, noah } = await taskSetup();
     const holder = async () => {
       const { rows } = await pool.query<{ holder_id: string | null }>(
@@ -414,7 +414,7 @@ describe("task constraints", () => {
     );
   });
 
-  test("C1: a comment is a handoff exactly when it links a change of its own task, once per change", async () => {
+  test("a comment is a handoff exactly when it links a change of its own task, once per change", async () => {
     const { task, second, changeOf, insertComment } = await taskSetup();
     const change = await changeOf(task.id);
     const otherChange = await changeOf(second.id);
@@ -434,7 +434,7 @@ describe("task constraints", () => {
     await expect(insertComment({ type: "comment" })).resolves.toBeDefined();
   });
 
-  test("C2: only agents author agent_progress comments, and the author kind matches the actor", async () => {
+  test("only agents author agent_progress comments, and the author kind matches the actor", async () => {
     const { coder, mia, insertComment } = await taskSetup();
     await expect(insertComment({ type: "agent_progress" })).rejects.toThrow(
       /comment_agent_progress_by_agent/,
@@ -455,7 +455,7 @@ describe("task constraints", () => {
     ).resolves.toBeDefined();
   });
 
-  test("C3: a comment's type and change never change, while its body may", async () => {
+  test("a comment's type and change never change, while its body may", async () => {
     const { pool, task, changeOf, insertComment } = await taskSetup();
     const change = await changeOf(task.id);
     const plain = await insertComment({ type: "comment" });
@@ -490,7 +490,7 @@ describe("task constraints", () => {
     ).rejects.toThrow(/comment_parent_same_task/);
   });
 
-  test("L1: a task carries at most one label per group whatever group_id the insert claims, and ungrouped labels have no limit", async () => {
+  test("a task carries at most one label per group whatever group_id the insert claims, and ungrouped labels have no limit", async () => {
     const { pool, task } = await taskSetup();
     const { rows: groups } = await pool.query<{ id: string }>(
       "INSERT INTO label_group (name) VALUES ('Size') RETURNING id",

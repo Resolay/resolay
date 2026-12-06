@@ -48,7 +48,7 @@ function agent(id: string, handle: string) {
   return { id, kind: "agent", handle, displayName: handle };
 }
 
-const tick = () => new Promise((resolve) => setTimeout(resolve, 3));
+const minute = (n: number) => new Date(Date.UTC(2020, 0, 1, 0, n));
 
 function identifiers(tasks: readonly Task[]): string[] {
   return tasks.map((task) => task.identifier);
@@ -1443,8 +1443,8 @@ describe("listing tasks", () => {
       ]);
     }
 
+    await workspace.pool.query("UPDATE task SET updated_at = $1", [minute(0)]);
     const mark = (await readTask(workspace, as, "OPS-1")).updatedAt;
-    await tick();
     written(await patchTask(workspace, as, "ENG-3", { title: "Fix sign-in" }));
     expect(
       await listed(workspace, as, `updatedAfter=${encodeURIComponent(mark)}`),
@@ -1514,6 +1514,7 @@ describe("listing tasks", () => {
   test("each sort orders tasks by its key, with -updatedAt as the default and urgent priority first", async () => {
     const { workspace, alice, eng } = await teamWorkspace();
     const as = alice.credentials;
+    const tasks: Task[] = [];
     for (const [title, priority] of [
       ["A", 2],
       ["B", 0],
@@ -1521,12 +1522,16 @@ describe("listing tasks", () => {
       ["D", 4],
       ["E", 3],
     ] as const) {
-      await newTask(workspace, as, { projectId: eng.id, title, priority });
-      await tick();
+      tasks.push(
+        await newTask(workspace, as, { projectId: eng.id, title, priority }),
+      );
     }
-    for (const ref of ["ENG-3", "ENG-1", "ENG-5", "ENG-2", "ENG-4"]) {
-      written(await patchTask(workspace, as, ref, { description: "touched" }));
-      await tick();
+    const touched = ["C", "A", "E", "B", "D"];
+    for (const [index, task] of tasks.entries()) {
+      await workspace.pool.query(
+        "UPDATE task SET created_at = $2, updated_at = $3 WHERE id = $1",
+        [task.id, minute(index), minute(10 + touched.indexOf(task.title))],
+      );
     }
     const titles = async (query: string) =>
       (await listTasks(workspace, as, query)).data.map((task) => task.title);

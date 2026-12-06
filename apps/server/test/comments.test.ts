@@ -168,7 +168,7 @@ describe("comments", () => {
     );
   });
 
-  test("C1: a handoff comment is refused with handoff-needs-change, since a handoff note only comes with its hand-off", async () => {
+  test("posting a handoff comment directly is refused with handoff-needs-change", async () => {
     const { task } = await taskWithTeam();
     refused(
       await post(task.id, { body: "Over to you.", type: "handoff" }),
@@ -177,7 +177,7 @@ describe("comments", () => {
     expect(await listed(task.id)).toEqual([]);
   });
 
-  test("C2: a human posting agent_progress is refused with agent-progress-agents-only", async () => {
+  test("a human posting agent_progress is refused with agent-progress-agents-only", async () => {
     const { task } = await taskWithTeam();
     refused(
       await post(task.id, {
@@ -188,7 +188,7 @@ describe("comments", () => {
     );
   });
 
-  test("C2: the comment rule lets an agent post agent_progress and refuses the same post from a human", () => {
+  test("the comment rule lets an agent post agent_progress and refuses the same post from a human", () => {
     const on = {
       id: TaskId.parse("01930000-0000-7000-8000-000000000001"),
       projectId: ProjectId.parse("01930000-0000-7000-8000-000000000002"),
@@ -221,7 +221,7 @@ describe("comments", () => {
     }
   });
 
-  test("C3: an edit changes the body only, sets editedAt, and emits comment.updated with the previous body and the new mentions", async () => {
+  test("an edit changes the body only, sets editedAt, and emits comment.updated with the previous body and the new mentions", async () => {
     const { task } = await taskWithTeam();
     const original = await posted(task.id, { body: "First draft." });
     const from = await lastSeq(workspace);

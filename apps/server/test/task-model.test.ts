@@ -470,7 +470,10 @@ async function play(
       const resolved =
         stored.completedAt !== null || stored.canceledAt !== null;
       if (unblocked.has(id)) {
-        expect(owed.get(id) && !stored.isBlocked, "NoFalseUnblock").toBe(true);
+        expect(
+          owed.get(id) && !stored.isBlocked,
+          "task.unblocked goes only to a task that was blocked and no longer is",
+        ).toBe(true);
       }
       owed.set(
         id,
@@ -478,7 +481,10 @@ async function play(
           ? false
           : stored.isBlocked || (!resolved && owed.get(id) === true),
       );
-      expect(!owed.get(id) || stored.isBlocked, "NoMissedUnblock").toBe(true);
+      expect(
+        !owed.get(id) || stored.isBlocked,
+        "a task that stops being blocked gets task.unblocked",
+      ).toBe(true);
     }
     const { rows: shapes } = await workspace.pool.query<{
       id: string;
@@ -488,11 +494,17 @@ async function play(
       [taskIds],
     );
     for (const { id, shape } of shapes) {
-      expect(commentShapes.get(id) ?? shape, "C3").toBe(shape);
+      expect(
+        commentShapes.get(id) ?? shape,
+        "a comment's type and change never change",
+      ).toBe(shape);
       if (!commentShapes.has(id)) seen.comments += 1;
       commentShapes.set(id, shape);
     }
-    expect(await cyclesAmong(workspace, taskIds), "G1 and G2").toEqual({
+    expect(
+      await cyclesAmong(workspace, taskIds),
+      "parent links and blocks edges form no cycle",
+    ).toEqual({
       tree: 0,
       blocks: 0,
     });
@@ -500,11 +512,13 @@ async function play(
       `SELECT count(*)::integer AS count FROM comment JOIN actor ON actor.id = comment.author_id
        WHERE comment.type = 'agent_progress' AND actor.kind <> 'agent'`,
     );
-    expect(rows[0]?.count, "C2").toBe(0);
+    expect(rows[0]?.count, "only agents author agent_progress comments").toBe(
+      0,
+    );
   }
 }
 
-test("random hand-offs, status and parent changes, edges, comments, leaves, joins, and deactivations keep A1 to A4, H1, C1 to C3, G1, G2, and send no missed or false task.unblocked", {
+test("random hand-offs, status and parent changes, edges, comments, leaves, joins, and deactivations keep the hand-off, change, comment, and graph rules, and send no missed or false task.unblocked", {
   timeout: 300_000,
 }, async () => {
   const setup = await stage();
