@@ -77,7 +77,7 @@ export const problemCatalog = {
   "comment-deleted": { status: 409, title: "The comment was deleted" },
   "labels-would-share-group": {
     status: 409,
-    title: "Moving the label would give a task two labels of one group",
+    title: "The label would give a task two labels of one group",
   },
   "last-status-of-type": {
     status: 409,

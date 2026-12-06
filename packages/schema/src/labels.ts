@@ -68,6 +68,10 @@ export const CreateLabel = z
         "A group of the label's own scope: of the same project for a project label, or workspace-wide for a workspace-wide label.",
     }),
     projectId: LabelScope,
+    replaceProjectLabels: z.boolean().default(false).openapi({
+      description:
+        "For a workspace-wide label: true converts the project labels that hold its name into it. Every task that carries one of them gets the new label instead, with a history entry and `task.updated`, and the project labels are deleted. Without it, those project labels answer `409 name-taken`. Ignored for a project label.",
+    }),
   })
   .openapi("CreateLabel");
 export type CreateLabel = z.infer<typeof CreateLabel>;
@@ -199,7 +203,9 @@ export const createLabelRoute = createRoute({
     404: problemResponse(
       "No such project or label group is visible to the caller.",
     ),
-    409: nameTaken,
+    409: problemResponse(
+      "`name-taken`: the name is in use. Two labels of one scope never share a name, and neither do a workspace-wide label and a label of any project. Labels of two different projects may. When only project labels hold the name of a new workspace-wide label, the problem's `detail` says that `replaceProjectLabels: true` converts them. `labels-would-share-group`: with `replaceProjectLabels`, a task that carries one of those project labels already carries a label of the new label's group; the problem's `tasks` lists them.",
+    ),
     422: problemResponse(
       "The label group belongs to another project, or to the workspace while the label belongs to a project, or the other way round.",
     ),

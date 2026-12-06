@@ -765,10 +765,11 @@ export function moveTasksOfStatus(
   );
 }
 
-export function removeLabelFromTasks(
+export function replaceLabelOnTasks(
   tx: Transaction,
   by: Actor,
-  labelId: LabelId,
+  from: LabelId,
+  to: LabelId | null,
 ): Promise<NewEvent[]> {
   return writeEachTask(
     tx,
@@ -777,10 +778,13 @@ export function removeLabelFromTasks(
       tx
         .select({ id: taskLabel.taskId })
         .from(taskLabel)
-        .where(eq(taskLabel.labelId, labelId)),
+        .where(eq(taskLabel.labelId, from)),
     ),
     (before) => ({
-      labelIds: before.labelIds.filter((id) => id !== labelId),
+      labelIds: [
+        ...before.labelIds.filter((id) => id !== from),
+        ...(to === null ? [] : [to]),
+      ],
     }),
     by,
   );

@@ -1770,6 +1770,11 @@
             "format": "uuid",
             "default": null,
             "description": "The project it belongs to. Null or absent makes it workspace-wide, which needs a workspace admin."
+          },
+          "replaceProjectLabels": {
+            "type": "boolean",
+            "default": false,
+            "description": "For a workspace-wide label: true converts the project labels that hold its name into it. Every task that carries one of them gets the new label instead, with a history entry and `task.updated`, and the project labels are deleted. Without it, those project labels answer `409 name-taken`. Ignored for a project label."
           }
         },
         "required": [
@@ -12467,7 +12472,7 @@
             }
           },
           "409": {
-            "description": "`name-taken`: the name is in use. Two entries of one scope never share a name, and neither do a workspace-wide entry and an entry of any project. Entries of two different projects may.",
+            "description": "`name-taken`: the name is in use. Two labels of one scope never share a name, and neither do a workspace-wide label and a label of any project. Labels of two different projects may. When only project labels hold the name of a new workspace-wide label, the problem's `detail` says that `replaceProjectLabels: true` converts them. `labels-would-share-group`: with `replaceProjectLabels`, a task that carries one of those project labels already carries a label of the new label's group; the problem's `tasks` lists them.",
             "content": {
               "application/problem+json": {
                 "schema": {
