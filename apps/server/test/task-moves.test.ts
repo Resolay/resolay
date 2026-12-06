@@ -255,6 +255,37 @@ describe("moving a task to another project", () => {
     );
   });
 
+  test("a move with labelIds takes labels of the target project and the workspace, and refuses labels of the old project", async () => {
+    const { workspace, alice, eng, ops } = await twoProjects();
+    const old = await addLabel(workspace, "frontend", eng.id);
+    const target = await addLabel(workspace, "oncall", ops.id);
+    const wide = await addLabel(workspace, "bug", null);
+    const task = await newTask(workspace, alice.credentials, {
+      projectId: eng.id,
+      title: "Moves",
+      labelIds: [old.id],
+    });
+    const refusal = refused(
+      await patchTask(workspace, alice.credentials, task.id, {
+        projectId: ops.id,
+        labelIds: [old.id, target.id, wide.id],
+      }),
+      "label-not-in-project",
+    );
+    expect(refusal.labelIds).toEqual([old.id]);
+    expect(await readTask(workspace, alice.credentials, task.id)).toEqual(task);
+    const { task: moved } = written(
+      await patchTask(workspace, alice.credentials, task.id, {
+        projectId: ops.id,
+        labelIds: [target.id, wide.id],
+      }),
+    );
+    expect(moved).toMatchObject({
+      projectId: ops.id,
+      labelIds: [target.id, wide.id].sort(),
+    });
+  });
+
   test("an assignee or delegate who is not an active member of the target is cleared, and one named in the request must be a member", async () => {
     const { workspace, alice, eng, ops } = await twoProjects();
     const bob = await person(workspace, "bob");
