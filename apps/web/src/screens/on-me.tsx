@@ -10,6 +10,7 @@ import {
   projectKeysOf,
 } from "../on-me.ts";
 import { PriorityIcon } from "../ui/priority.tsx";
+import { StatusDot } from "../ui/status-dot.tsx";
 import { useRowNavigation } from "../ui/use-row-navigation.ts";
 
 export async function loadOnMe(queryClient: QueryClient): Promise<void> {
@@ -93,11 +94,7 @@ function TaskRow({ row: { task, status, role } }: { row: OnMeRow }) {
         <span className="w-20 shrink-0 font-mono text-xs text-ink-muted">
           {task.identifier}
         </span>
-        <span
-          aria-hidden
-          className="size-2.5 shrink-0 rounded-full"
-          style={{ backgroundColor: status?.color ?? "var(--line)" }}
-        />
+        <StatusDot status={status ?? undefined} />
         <span className="min-w-0 flex-1 truncate">{task.title}</span>
         {status === null ? null : (
           <span className="shrink-0 text-xs text-ink-muted">{status.name}</span>

@@ -1,14 +1,570 @@
-import { useSuspenseQuery } from "@tanstack/react-query";
-import { taskQuery } from "../api.ts";
+import {
+  type ActorId,
+  type ChangeTimelineItem,
+  createCommentRoute,
+  type Label,
+  type Project,
+  type TaskDetail,
+  type TimelineItem,
+  type UpdateTask,
+  updateTaskRoute,
+} from "@resolay/schema";
+import type { QueryClient } from "@tanstack/react-query";
+import {
+  useMutation,
+  useQueryClient,
+  useSuspenseQuery,
+} from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
+import { type ReactNode, useState } from "react";
+import {
+  actorsQuery,
+  api,
+  labelsQuery,
+  membersQuery,
+  projectById,
+  projectsQuery,
+  statusesQuery,
+  taskQuery,
+  timelineQuery,
+} from "../api.ts";
+import { describeChange, type Names } from "../changes.ts";
+import { textOf } from "../forms.ts";
+import { useActorNames } from "../names.ts";
+import { Button } from "../ui/button.tsx";
+import { Dialog, DialogContent, DialogTrigger } from "../ui/dialog.tsx";
+import { SelectField, TextAreaField } from "../ui/fields.tsx";
+import { ErrorAlert } from "../ui/form-alert.tsx";
+import { Menu, MenuContent, MenuItem, MenuTrigger } from "../ui/menu.tsx";
+import { PriorityIcon, priorities, priorityOf } from "../ui/priority.tsx";
+import { StatusDot } from "../ui/status-dot.tsx";
+import { NotFound } from "./not-found.tsx";
+
+export async function loadTask(
+  queryClient: QueryClient,
+  identifier: string,
+): Promise<void> {
+  const [task, projects] = await Promise.all([
+    queryClient.ensureQueryData(taskQuery(identifier)),
+    queryClient.ensureQueryData(projectsQuery),
+    queryClient.ensureQueryData(timelineQuery(identifier)),
+    queryClient.ensureQueryData(actorsQuery),
+  ]);
+  const project = projectById(projects, task.projectId);
+  if (!project) return;
+  await Promise.all([
+    queryClient.ensureQueryData(statusesQuery(project.key)),
+    queryClient.ensureQueryData(membersQuery(project.key)),
+    queryClient.ensureQueryData(labelsQuery(project.key)),
+  ]);
+}
 
 export function TaskScreen({ identifier }: { identifier: string }) {
   const { data: task } = useSuspenseQuery(taskQuery(identifier));
+  const { data: projects } = useSuspenseQuery(projectsQuery);
+  const project = projectById(projects, task.projectId);
+  if (!project) return <NotFound />;
+  return <TaskDetailView task={task} project={project} />;
+}
+
+function useNames(project: Project): Names {
+  const actor = useActorNames();
+  const { data: statuses } = useSuspenseQuery(statusesQuery(project.key));
+  const { data: labels } = useSuspenseQuery(labelsQuery(project.key));
+  const statusNames = new Map(statuses.map((each) => [each.id, each.name]));
+  const labelNames = new Map(labels.map((each) => [each.id, each.name]));
+  return {
+    actor,
+    status: (id) => statusNames.get(id) ?? "a deleted status",
+    label: (id) => labelNames.get(id) ?? "a deleted label",
+  };
+}
+
+function useTaskWrite(task: TaskDetail) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (body: UpdateTask) =>
+      api.request(updateTaskRoute, {
+        params: { ref: task.identifier },
+        body,
+      }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["tasks"] }),
+  });
+}
+
+function TaskDetailView({
+  task,
+  project,
+}: {
+  task: TaskDetail;
+  project: Project;
+}) {
+  const names = useNames(project);
+  const write = useTaskWrite(task);
   return (
-    <div className="mx-auto max-w-3xl px-6 py-8">
-      <p className="font-mono text-xs text-ink-muted">{task.identifier}</p>
-      <h1 className="mt-1 text-xl font-semibold tracking-tight">
-        {task.title}
-      </h1>
+    <div className="mx-auto grid max-w-6xl gap-8 px-6 py-8 lg:grid-cols-[1fr_18rem]">
+      <article className="min-w-0">
+        <p className="flex items-center gap-2 font-mono text-xs text-ink-muted">
+          <Link
+            to="/projects/$key"
+            params={{ key: project.key }}
+            className="hover:text-ink"
+          >
+            {project.name}
+          </Link>
+          <span aria-hidden>›</span>
+          {task.identifier}
+        </p>
+        <h1 className="mt-1 text-xl font-semibold tracking-tight">
+          {task.title}
+        </h1>
+        {task.description === "" ? (
+          <p className="mt-4 text-ink-faint">No description.</p>
+        ) : (
+          <p className="mt-4 whitespace-pre-wrap leading-relaxed">
+            {task.description}
+          </p>
+        )}
+        <ErrorAlert error={write.error} />
+        <Timeline identifier={task.identifier} names={names} />
+        <CommentForm identifier={task.identifier} />
+      </article>
+      <aside className="grid content-start gap-5">
+        <Properties task={task} project={project} write={write} />
+        <RelayTrail relay={task.relay ?? []} names={names} />
+      </aside>
     </div>
+  );
+}
+
+type TaskWrite = ReturnType<typeof useTaskWrite>;
+
+function Property({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="grid grid-cols-[6rem_1fr] items-center gap-2">
+      <span className="text-[13px] text-ink-muted">{label}</span>
+      <div className="min-w-0">{children}</div>
+    </div>
+  );
+}
+
+const pickerTrigger =
+  "flex h-8 w-full items-center gap-2 rounded-md px-2 text-left text-[13px] hover:bg-hover";
+
+function Properties({
+  task,
+  project,
+  write,
+}: {
+  task: TaskDetail;
+  project: Project;
+  write: TaskWrite;
+}) {
+  const actorName = useActorNames();
+  const { data: statuses } = useSuspenseQuery(statusesQuery(project.key));
+  const { data: members } = useSuspenseQuery(membersQuery(project.key));
+  const status = statuses.find((each) => each.id === task.statusId);
+  const activeMembers = members.filter(
+    ({ actor }) => actor.deactivatedAt === null,
+  );
+  return (
+    <section aria-label="Properties" className="grid gap-1">
+      <Property label="Status">
+        <Menu>
+          <MenuTrigger className={pickerTrigger} aria-label="Status">
+            <StatusDot status={status} />
+            {status?.name ?? "Unknown"}
+          </MenuTrigger>
+          <MenuContent align="start">
+            {[...statuses]
+              .sort((a, b) => a.position - b.position)
+              .map((each) => (
+                <MenuItem
+                  key={each.id}
+                  onSelect={() => write.mutate({ statusId: each.id })}
+                >
+                  <StatusDot status={each} />
+                  {each.name}
+                </MenuItem>
+              ))}
+          </MenuContent>
+        </Menu>
+      </Property>
+      <Property label="Priority">
+        <Menu>
+          <MenuTrigger className={pickerTrigger} aria-label="Priority">
+            <PriorityIcon priority={task.priority} />
+            {priorityOf(task.priority).label}
+          </MenuTrigger>
+          <MenuContent align="start">
+            {priorities.map((each) => (
+              <MenuItem
+                key={each.value}
+                onSelect={() => write.mutate({ priority: each.value })}
+              >
+                <PriorityIcon priority={each.value} />
+                {each.label}
+              </MenuItem>
+            ))}
+          </MenuContent>
+        </Menu>
+      </Property>
+      <Property label="Assignee">
+        <Menu>
+          <MenuTrigger className={pickerTrigger} aria-label="Assignee">
+            {task.assigneeId === null
+              ? "No assignee"
+              : actorName(task.assigneeId)}
+          </MenuTrigger>
+          <MenuContent align="start">
+            <MenuItem onSelect={() => write.mutate({ assigneeId: null })}>
+              No assignee
+            </MenuItem>
+            {activeMembers.map(({ actor }) => (
+              <MenuItem
+                key={actor.id}
+                onSelect={() => write.mutate({ assigneeId: actor.id })}
+              >
+                {actor.displayName}
+              </MenuItem>
+            ))}
+          </MenuContent>
+        </Menu>
+      </Property>
+      <Property label="Delegate">
+        <div className="flex items-center gap-1">
+          <span className="min-w-0 flex-1 truncate px-2 text-[13px]">
+            {task.delegateId === null ? "None" : actorName(task.delegateId)}
+          </span>
+          {task.delegateId === null ? null : (
+            <Handoff
+              task={task}
+              title="Hand back"
+              description={`The task goes back to ${task.assigneeId === null ? "nobody" : actorName(task.assigneeId)}.`}
+              delegateId={null}
+            />
+          )}
+        </div>
+      </Property>
+      <Property label="Labels">
+        <LabelPicker task={task} project={project} write={write} />
+      </Property>
+      <div className="mt-2">
+        <Handoff
+          task={task}
+          title="Delegate to…"
+          candidates={activeMembers
+            .map(({ actor }) => actor)
+            .filter(
+              (actor) =>
+                actor.id !== task.assigneeId && actor.id !== task.delegateId,
+            )}
+        />
+      </div>
+    </section>
+  );
+}
+
+function LabelPicker({
+  task,
+  project,
+  write,
+}: {
+  task: TaskDetail;
+  project: Project;
+  write: TaskWrite;
+}) {
+  const { data: labels } = useSuspenseQuery(labelsQuery(project.key));
+  const applied = labels.filter((label) => task.labelIds.includes(label.id));
+  function toggle(label: Label) {
+    const labelIds = task.labelIds.includes(label.id)
+      ? task.labelIds.filter((id) => id !== label.id)
+      : [
+          ...applied
+            .filter(
+              (each) =>
+                label.groupId === null || each.groupId !== label.groupId,
+            )
+            .map((each) => each.id),
+          label.id,
+        ];
+    write.mutate({ labelIds });
+  }
+  return (
+    <Menu>
+      <MenuTrigger className={pickerTrigger} aria-label="Labels">
+        {applied.length === 0 ? (
+          <span className="text-ink-faint">No labels</span>
+        ) : (
+          <span className="flex flex-wrap gap-1">
+            {applied.map((label) => (
+              <LabelChip key={label.id} label={label} />
+            ))}
+          </span>
+        )}
+      </MenuTrigger>
+      <MenuContent align="start">
+        {labels.length === 0 ? (
+          <MenuItem disabled>No labels in this project</MenuItem>
+        ) : (
+          labels.map((label) => (
+            <MenuItem key={label.id} onSelect={() => toggle(label)}>
+              <span
+                aria-hidden
+                className="size-2.5 rounded-full"
+                style={{ backgroundColor: label.color }}
+              />
+              <span className="flex-1">{label.name}</span>
+              {task.labelIds.includes(label.id) ? <span>✓</span> : null}
+            </MenuItem>
+          ))
+        )}
+      </MenuContent>
+    </Menu>
+  );
+}
+
+function LabelChip({ label }: { label: Label }) {
+  return (
+    <span className="inline-flex items-center gap-1 rounded-full border border-line px-2 py-0.5 text-xs">
+      <span
+        aria-hidden
+        className="size-2 rounded-full"
+        style={{ backgroundColor: label.color }}
+      />
+      {label.name}
+    </span>
+  );
+}
+
+type HandoffProps = { task: TaskDetail; title: string } & (
+  | {
+      delegateId: null;
+      description: string;
+    }
+  | {
+      candidates: { id: ActorId; displayName: string }[];
+    }
+);
+
+function Handoff(props: HandoffProps) {
+  const [open, setOpen] = useState(false);
+  return (
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogTrigger asChild>
+        <Button variant={"candidates" in props ? "secondary" : "ghost"}>
+          {props.title}
+        </Button>
+      </DialogTrigger>
+      {open ? <HandoffForm {...props} onDone={() => setOpen(false)} /> : null}
+    </Dialog>
+  );
+}
+
+function HandoffForm(props: HandoffProps & { onDone: () => void }) {
+  const write = useTaskWrite(props.task);
+  const candidates = "candidates" in props ? props.candidates : null;
+  return (
+    <DialogContent
+      title={props.title}
+      {...("description" in props ? { description: props.description } : {})}
+    >
+      <form
+        className="grid gap-4"
+        onSubmit={(event) => {
+          event.preventDefault();
+          const form = new FormData(event.currentTarget);
+          const note = textOf(form, "note").trim();
+          const delegateId =
+            candidates === null
+              ? null
+              : (candidates.find((actor) => actor.id === textOf(form, "to"))
+                  ?.id ?? null);
+          write.mutate(
+            { delegateId, ...(note === "" ? {} : { handoffNote: note }) },
+            { onSuccess: props.onDone },
+          );
+        }}
+      >
+        {candidates === null ? null : (
+          <SelectField label="Delegate" name="to" required defaultValue="">
+            <option value="" disabled>
+              Choose a member
+            </option>
+            {candidates.map((actor) => (
+              <option key={actor.id} value={actor.id}>
+                {actor.displayName}
+              </option>
+            ))}
+          </SelectField>
+        )}
+        <TextAreaField
+          label="Hand-off note"
+          name="note"
+          maxLength={20_000}
+          placeholder="What they need to know. Markdown, optional."
+        />
+        <ErrorAlert error={write.error} />
+        <Button type="submit" variant="primary" disabled={write.isPending}>
+          {candidates === null ? "Hand back" : "Delegate"}
+        </Button>
+      </form>
+    </DialogContent>
+  );
+}
+
+function HandoffNote({ item }: { item: ChangeTimelineItem }) {
+  if (item.handoff === null) return null;
+  return item.handoff.deletedAt === null ? (
+    <blockquote className="mt-1.5 whitespace-pre-wrap rounded-md border-line border-l-2 bg-hover/60 px-3 py-2 text-[13px]">
+      {item.handoff.body}
+    </blockquote>
+  ) : (
+    <p className="mt-1.5 text-xs text-ink-faint">The note was deleted.</p>
+  );
+}
+
+function RelayTrail({
+  relay,
+  names,
+}: {
+  relay: ChangeTimelineItem[];
+  names: Names;
+}) {
+  return (
+    <section aria-label="Relay trail">
+      <h2 className="text-[13px] font-medium text-ink-muted">Relay trail</h2>
+      {relay.length === 0 ? (
+        <p className="mt-2 text-[13px] text-ink-faint">No hand-offs yet.</p>
+      ) : (
+        <ol className="mt-2 grid gap-3 border-line border-l pl-3">
+          {relay.map((item) => (
+            <li key={item.change.id} className="text-[13px]">
+              <ChangeLine item={item} names={names} />
+              <HandoffNote item={item} />
+            </li>
+          ))}
+        </ol>
+      )}
+    </section>
+  );
+}
+
+const timeFormat = new Intl.DateTimeFormat(undefined, {
+  dateStyle: "medium",
+  timeStyle: "short",
+});
+
+function When({ at }: { at: string }) {
+  return (
+    <time dateTime={at} className="text-xs text-ink-faint">
+      {timeFormat.format(new Date(at))}
+    </time>
+  );
+}
+
+function ChangeLine({
+  item,
+  names,
+}: {
+  item: ChangeTimelineItem;
+  names: Names;
+}) {
+  return (
+    <p>
+      <span className="font-medium">{names.actor(item.change.actorId)}</span>{" "}
+      <span className="text-ink-muted">
+        {describeChange(item.change.changes, names).join(", ")}
+      </span>{" "}
+      <When at={item.change.createdAt} />
+    </p>
+  );
+}
+
+function Timeline({ identifier, names }: { identifier: string; names: Names }) {
+  const { data: items } = useSuspenseQuery(timelineQuery(identifier));
+  return (
+    <section aria-label="Timeline" className="mt-10">
+      <h2 className="text-[13px] font-medium text-ink-muted">Activity</h2>
+      <ol className="mt-3 grid gap-3">
+        {items.map((item) => (
+          <li key={keyOf(item)} className="text-[13px]">
+            {item.kind === "change" ? (
+              <>
+                <ChangeLine item={item} names={names} />
+                <HandoffNote item={item} />
+              </>
+            ) : (
+              <div className="rounded-lg border border-line bg-surface px-3 py-2.5">
+                <p className="flex items-baseline gap-2">
+                  <span className="font-medium">
+                    {names.actor(item.comment.authorId)}
+                  </span>
+                  <When at={item.comment.createdAt} />
+                </p>
+                {item.comment.deletedAt === null ? (
+                  <p className="mt-1 whitespace-pre-wrap">
+                    {item.comment.body}
+                  </p>
+                ) : (
+                  <p className="mt-1 text-ink-faint">
+                    The comment was deleted.
+                  </p>
+                )}
+              </div>
+            )}
+          </li>
+        ))}
+      </ol>
+    </section>
+  );
+}
+
+function keyOf(item: TimelineItem): string {
+  return item.kind === "change" ? item.change.id : item.comment.id;
+}
+
+function CommentForm({ identifier }: { identifier: string }) {
+  const queryClient = useQueryClient();
+  const [body, setBody] = useState("");
+  const comment = useMutation({
+    mutationFn: (text: string) =>
+      api.request(createCommentRoute, {
+        params: { ref: identifier },
+        body: { body: text },
+      }),
+    onSuccess: async () => {
+      setBody("");
+      await queryClient.invalidateQueries({ queryKey: ["tasks", identifier] });
+    },
+  });
+  return (
+    <form
+      className="mt-6 grid gap-2"
+      onSubmit={(event) => {
+        event.preventDefault();
+        comment.mutate(body);
+      }}
+    >
+      <TextAreaField
+        label="Comment"
+        name="body"
+        rows={3}
+        required
+        value={body}
+        onChange={(event) => setBody(event.currentTarget.value)}
+        placeholder="Leave a comment. Markdown."
+      />
+      <ErrorAlert error={comment.error} />
+      <div className="flex justify-end">
+        <Button
+          type="submit"
+          variant="primary"
+          disabled={comment.isPending || body.trim() === ""}
+        >
+          Comment
+        </Button>
+      </div>
+    </form>
   );
 }

@@ -6,20 +6,19 @@ import {
   Outlet,
   redirect,
 } from "@tanstack/react-router";
-import {
-  instanceQuery,
-  projectsQuery,
-  signedInUser,
-  taskQuery,
-} from "./api.ts";
+import { instanceQuery, projectsQuery, signedInUser } from "./api.ts";
 import { InviteScreen } from "./screens/invite.tsx";
 import { NotFound } from "./screens/not-found.tsx";
 import { loadOnMe, OnMeScreen } from "./screens/on-me.tsx";
-import { ProjectScreen } from "./screens/project.tsx";
+import { loadProject, ProjectScreen } from "./screens/project.tsx";
+import {
+  loadProjectSettings,
+  ProjectSettingsScreen,
+} from "./screens/project-settings.tsx";
 import { Pending, RouteError } from "./screens/route-error.tsx";
 import { SetupScreen } from "./screens/setup.tsx";
 import { SignInScreen } from "./screens/sign-in.tsx";
-import { TaskScreen } from "./screens/task.tsx";
+import { loadTask, TaskScreen } from "./screens/task.tsx";
 import { AppShell } from "./shell/app-shell.tsx";
 
 type RouterContext = { queryClient: QueryClient };
@@ -90,8 +89,31 @@ const onMeRoute = createRoute({
 const projectRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "/projects/$key",
+  validateSearch: (search: Record<string, unknown>): { view?: "board" } =>
+    search.view === "board" ? { view: "board" } : {},
+  loader: ({ context: { queryClient }, params }) =>
+    loadProject(queryClient, params.key),
   component: function ProjectRoute() {
-    return <ProjectScreen projectKey={projectRoute.useParams().key} />;
+    return (
+      <ProjectScreen
+        projectKey={projectRoute.useParams().key}
+        view={projectRoute.useSearch().view ?? "list"}
+      />
+    );
+  },
+});
+
+const projectSettingsRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/projects/$key/settings",
+  loader: ({ context: { queryClient }, params }) =>
+    loadProjectSettings(queryClient, params.key),
+  component: function ProjectSettingsRoute() {
+    return (
+      <ProjectSettingsScreen
+        projectKey={projectSettingsRoute.useParams().key}
+      />
+    );
   },
 });
 
@@ -99,7 +121,7 @@ const taskRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "/tasks/$identifier",
   loader: ({ context: { queryClient }, params }) =>
-    queryClient.ensureQueryData(taskQuery(params.identifier)),
+    loadTask(queryClient, params.identifier),
   component: function TaskRoute() {
     return <TaskScreen identifier={taskRoute.useParams().identifier} />;
   },
@@ -109,7 +131,12 @@ const routeTree = rootRoute.addChildren([
   setupRoute,
   signInRoute,
   inviteRoute,
-  appRoute.addChildren([onMeRoute, projectRoute, taskRoute]),
+  appRoute.addChildren([
+    onMeRoute,
+    projectRoute,
+    projectSettingsRoute,
+    taskRoute,
+  ]),
 ]);
 
 export function createAppRouter(queryClient: QueryClient) {
