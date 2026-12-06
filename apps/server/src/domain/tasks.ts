@@ -20,7 +20,6 @@ import {
 import { type NewEvent, newEvent } from "../events/log.ts";
 import {
   blockedState,
-  countChildren,
   type Dependent,
   everyResolved,
   type GraphNode,
@@ -28,6 +27,7 @@ import {
   noChildren,
   type ParentNode,
   replaceNode,
+  shiftChildCounts,
   unblockedByResolving,
 } from "./graph.ts";
 
@@ -447,10 +447,11 @@ function graphEvents(
     isBlocked: unblocked.some((entry) => entry.task.id === task.id)
       ? false
       : task.isBlocked,
-    childCounts:
-      parent && siblings && parent.task.id === task.id
-        ? countChildren(siblings)
-        : task.childCounts,
+    childCounts: shiftChildCounts(
+      task.childCounts,
+      task.id === before.parentId ? typeBefore : null,
+      task.id === after.parentId ? typeAfter : null,
+    ),
   });
   const events = unblocked.map(({ task, blockers }) =>
     newEvent(

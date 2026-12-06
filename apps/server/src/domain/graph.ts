@@ -43,6 +43,17 @@ export function countChildren(children: readonly GraphNode[]): ChildCounts {
 
 export const noChildren: ChildCounts = countChildren([]);
 
+export function shiftChildCounts(
+  counts: ChildCounts,
+  left: StatusType | null,
+  arrived: StatusType | null,
+): ChildCounts {
+  const shifted = { ...counts };
+  if (left) shifted[left] -= 1;
+  if (arrived) shifted[arrived] += 1;
+  return shifted;
+}
+
 export function replaceNode(
   nodes: readonly GraphNode[],
   node: GraphNode,
