@@ -1,6 +1,7 @@
 import type { OpenAPIHono } from "@hono/zod-openapi";
 import {
   createProjectRoute,
+  getActorRoute,
   getProjectRoute,
   listActorsRoute,
   listProjectMembersRoute,
@@ -63,6 +64,17 @@ export function registerProjectRoutes(
       .orderBy(asc(actor.id))
       .limit(limit + 1);
     return c.json(pageOf(rows, limit, toActorSummary), 200);
+  });
+
+  app.openapi(getActorRoute, async (c) => {
+    const auth = authorize(c, "read");
+    if ("denied" in auth) return auth.denied;
+    const { id } = c.req.valid("param");
+    const [row] = await actorSummaries(db).where(
+      and(eq(actor.id, id), ne(actor.kind, "system")),
+    );
+    if (!row) return problem(c, "not-found");
+    return c.json(toActorSummary(row), 200);
   });
 
   app.openapi(listProjectsRoute, async (c) => {

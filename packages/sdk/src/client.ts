@@ -148,7 +148,8 @@ async function problemOf(response: Response): Promise<ProblemError> {
 }
 
 export function createClient(options: ClientOptions = {}): Client {
-  const { baseUrl = "", token, fetch: send = globalThis.fetch } = options;
+  const { token, fetch: send = globalThis.fetch } = options;
+  const baseUrl = (options.baseUrl ?? "").replace(/\/+$/, "");
 
   async function call(route: Route, options: Options = {}): Promise<unknown> {
     const { params, query, body, signal } = options;

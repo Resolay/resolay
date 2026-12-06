@@ -1,12 +1,12 @@
-import { createRoute } from "@hono/zod-openapi";
-import { ActorSummary } from "./actors.ts";
+import { createRoute, z } from "@hono/zod-openapi";
+import { ActorId, ActorSummary } from "./actors.ts";
 import {
   authenticated,
   missingScopeResponse,
   unauthenticatedResponse,
 } from "./auth.ts";
 import { PageQuery, page } from "./pagination.ts";
-import { validationResponse } from "./problem.ts";
+import { problemResponse, validationResponse } from "./problem.ts";
 
 export const listActorsRoute = createRoute({
   method: "get",
@@ -23,5 +23,26 @@ export const listActorsRoute = createRoute({
     400: validationResponse,
     401: unauthenticatedResponse,
     403: missingScopeResponse,
+  },
+});
+
+export const getActorRoute = createRoute({
+  method: "get",
+  path: "/api/v1/actors/{id}",
+  operationId: "getActor",
+  security: authenticated,
+  request: { params: z.object({ id: ActorId }) },
+  responses: {
+    200: {
+      description:
+        "The human or agent, deactivated or not. An agent carries its owner.",
+      content: { "application/json": { schema: ActorSummary } },
+    },
+    400: validationResponse,
+    401: unauthenticatedResponse,
+    403: missingScopeResponse,
+    404: problemResponse(
+      "No such human or agent. The system actor answers 404 as well.",
+    ),
   },
 });

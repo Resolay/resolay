@@ -1,4 +1,8 @@
+import { once } from "node:events";
+import type { AddressInfo } from "node:net";
+import { serve } from "@hono/node-server";
 import { sessionCookieName } from "@resolay/schema";
+import { onTestFinished } from "vitest";
 import { database } from "../src/db/client.ts";
 import { parseEgressAllow } from "../src/events/egress.ts";
 import { type AppDependencies, createApp } from "../src/http/app.ts";
@@ -28,6 +32,16 @@ export function appFor(
     webApp: null,
     ...overrides,
   });
+}
+
+export async function listen(app: TestApp): Promise<string> {
+  const server = serve({ fetch: app.fetch, hostname: "127.0.0.1", port: 0 });
+  await once(server, "listening");
+  onTestFinished(
+    () => new Promise<void>((resolve) => server.close(() => resolve())),
+  );
+  const { port } = server.address() as AddressInfo;
+  return `http://127.0.0.1:${port}`;
 }
 
 export type Credentials =

@@ -5,6 +5,8 @@
     { "path": "packages/schema" },
     { "path": "packages/sdk" },
     { "path": "packages/sdk/test" },
+    { "path": "packages/mcp" },
+    { "path": "packages/cli" },
     { "path": "apps/server" },
     { "path": "apps/server/test" },
     { "path": "apps/web" },

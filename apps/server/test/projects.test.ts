@@ -11,6 +11,7 @@ import { type Credentials, send } from "./client.ts";
 import {
   addAgent,
   addUser,
+  agentToken,
   createProject,
   personalToken,
   setMember,
@@ -476,6 +477,48 @@ describe("the actor directory", () => {
       ["coder", "agent", mia.id],
     ]);
     expect(coder.ownerId).toBe(mia.id);
+  });
+
+  test("reads one human or agent by ID, deactivated or not, for any caller with read", async () => {
+    const workspace = await setUpWorkspace();
+    const mia = await addUser(workspace, "mia");
+    const noah = await addUser(workspace, "noah");
+    const coder = await addAgent(workspace, "coder", mia.credentials);
+    const asCoder = await agentToken(workspace, coder.id);
+    await send(workspace.app, "PATCH", `/api/v1/users/${noah.id}`, {
+      as: workspace.admin,
+      body: { deactivated: true },
+    });
+    const read = async (id: string) => {
+      const sent = await send(workspace.app, "GET", `/api/v1/actors/${id}`, {
+        as: asCoder,
+      });
+      expect(sent.status, JSON.stringify(sent.body)).toBe(200);
+      return ActorSummary.parse(sent.body);
+    };
+    expect(await read(coder.id)).toEqual({
+      id: coder.id,
+      kind: "agent",
+      handle: "coder",
+      displayName: "coder",
+      ownerId: mia.id,
+      deactivatedAt: null,
+    });
+    expect(await read(mia.id)).toMatchObject({ kind: "human", ownerId: null });
+    expect((await read(noah.id)).deactivatedAt).not.toBeNull();
+  });
+
+  test("answers 404 for an unknown ID and for the system actor", async () => {
+    const workspace = await setUpWorkspace();
+    const { rows } = await workspace.pool.query<{ id: string }>(
+      "SELECT id FROM actor WHERE kind = 'system'",
+    );
+    for (const id of [rows[0]?.id, "0190f6a0-0000-7000-8000-000000000001"]) {
+      const sent = await send(workspace.app, "GET", `/api/v1/actors/${id}`, {
+        as: workspace.admin,
+      });
+      expect(sent.status).toBe(404);
+    }
   });
 
   test("pages with a cursor", async () => {

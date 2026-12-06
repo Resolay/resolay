@@ -10,3 +10,4 @@ export {
 } from "./client.ts";
 export { isHiddenTask } from "./hidden-task.ts";
 export { isProblem, ProblemError } from "./problem-error.ts";
+export { verifyWebhook } from "./webhooks.ts";

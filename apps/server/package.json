@@ -28,6 +28,9 @@
     "zod": "4.6.7"
   },
   "devDependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "@resolay/mcp": "workspace:*",
+    "@resolay/sdk": "workspace:*",
     "@types/pg": "8.23.1",
     "drizzle-kit": "0.31.11",
     "embedded-postgres": "18.7.0-beta.19",

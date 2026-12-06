@@ -67,3 +67,10 @@ jobs:
           cache-to: type=gha,mode=max
       - name: docker compose up reaches readiness
         run: scripts/compose-smoke.sh
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+      - run: npm install --global pnpm@12.26.0
+      - run: pnpm install --frozen-lockfile
+      - name: An agent runs the relay and fan-out examples against the compose stack
+        run: bash scripts/agent-e2e.sh
