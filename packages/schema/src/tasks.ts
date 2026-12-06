@@ -458,7 +458,8 @@ export const TaskListQuery = PageQuery.extend({
   priority: z.coerce.number().int().min(0).max(4).optional(),
   updatedAfter: z.iso.datetime().optional(),
   q: z.string().trim().min(1).max(200).optional().openapi({
-    description: "Full-text search over the title and the description.",
+    description:
+      "Full-text search over the title and the description. A task identifier such as `ENG-42` also finds the task it names, current or from before a move or a key change.",
   }),
   archived: BooleanQuery.default(false).openapi({
     type: "string",

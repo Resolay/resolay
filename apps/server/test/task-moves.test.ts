@@ -20,6 +20,7 @@ import {
   eventsOfType,
   lastSeq,
   link,
+  listTasks,
   newTask,
   noChildren,
   patchTask,
@@ -693,6 +694,31 @@ describe("moving a task to another project", () => {
       }),
     );
     expect(moved.identifier).toBe("SEC-1");
+  });
+
+  test("a previous identifier finds the moved task in search", async () => {
+    const { workspace, alice, eng, ops } = await twoProjects();
+    const bob = await person(workspace, "bob");
+    await setMember(workspace, "ENG", bob.id);
+    const task = await newTask(workspace, alice.credentials, {
+      projectId: eng.id,
+      title: "Moves",
+    });
+    written(
+      await patchTask(workspace, alice.credentials, task.id, {
+        projectId: ops.id,
+      }),
+    );
+    const stays = await newTask(workspace, alice.credentials, {
+      projectId: eng.id,
+      title: "Stays",
+    });
+    const found = async (as: Credentials, q: string) =>
+      (await listTasks(workspace, as, `q=${q}`)).data.map((row) => row.id);
+    expect(await found(alice.credentials, "ENG-1")).toEqual([task.id]);
+    expect(await found(alice.credentials, "OPS-1")).toEqual([task.id]);
+    expect(await found(alice.credentials, "ENG-2")).toEqual([stays.id]);
+    expect(await found(bob.credentials, "ENG-1")).toEqual([]);
   });
 
   test("members of the old project who are not in the new one lose the task and its later events", async () => {

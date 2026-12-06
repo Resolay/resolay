@@ -1020,6 +1020,14 @@ async function locateNamedTasks<Name extends string>(
   return Object.fromEntries(located) as Record<Name, TaskId | undefined>;
 }
 
+function searchCondition(q: string): SQL {
+  const words = sql`to_tsvector('simple', ${task.title} || ' ' || ${task.description}) @@ websearch_to_tsquery('simple', ${q})`;
+  const identifier = TaskIdentifier.safeParse(q);
+  return identifier.success
+    ? sql`(${words} or ${refCondition(identifier.data)})`
+    : words;
+}
+
 function descendantsOf(ancestorId: TaskId): SQL {
   return sql`(WITH RECURSIVE subtree(id) AS (SELECT id FROM ${task} WHERE parent_id = ${ancestorId} UNION SELECT below.id FROM ${task} AS below JOIN subtree ON below.parent_id = subtree.id) SELECT id FROM subtree)`;
 }
@@ -1128,9 +1136,7 @@ export async function listTasks(
         query.updatedAfter === undefined
           ? undefined
           : gt(task.updatedAt, new Date(query.updatedAfter)),
-        query.q === undefined
-          ? undefined
-          : sql`to_tsvector('simple', ${task.title} || ' ' || ${task.description}) @@ websearch_to_tsquery('simple', ${query.q})`,
+        query.q === undefined ? undefined : searchCondition(query.q),
         query.archived ? isNotNull(task.archivedAt) : isNull(task.archivedAt),
         after === null
           ? undefined
