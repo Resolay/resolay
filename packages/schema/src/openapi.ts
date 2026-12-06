@@ -5,13 +5,13 @@ import {
 import { createRoute, z } from "@hono/zod-openapi";
 import {
   createAgentRoute,
-  createAgentTokenRoute,
   deleteAgentWebhookRoute,
   getAgentRoute,
   getAgentWebhookRoute,
   listAgentsRoute,
   listAgentTokensRoute,
   revokeAgentTokenRoute,
+  rotateAgentClientSecretRoute,
   setAgentWebhookRoute,
   updateAgentRoute,
 } from "./agents.ts";
@@ -53,6 +53,7 @@ import {
   updateLabelRoute,
 } from "./labels.ts";
 import { meRoute } from "./me.ts";
+import { oauthRevokeRoute, oauthTokenRoute } from "./oauth.ts";
 import {
   createProjectRoute,
   getProjectRoute,
@@ -166,8 +167,8 @@ export const contractRoutes = [
   createAgentRoute,
   getAgentRoute,
   updateAgentRoute,
+  rotateAgentClientSecretRoute,
   listAgentTokensRoute,
-  createAgentTokenRoute,
   revokeAgentTokenRoute,
   getAgentWebhookRoute,
   setAgentWebhookRoute,
@@ -244,7 +245,8 @@ export function openApiDocument(): ReturnType<
   registry.registerComponent("securitySchemes", "bearerAuth", {
     type: "http",
     scheme: "bearer",
-    description: "A personal access token, `rsp_…`, or an agent token.",
+    description:
+      "A personal access token, `rsp_…`, or an agent's access token, `rso_…`, from `POST /oauth/token`.",
   });
   registry.registerComponent("securitySchemes", "sessionCookie", {
     type: "apiKey",
@@ -254,7 +256,9 @@ export function openApiDocument(): ReturnType<
   for (const [name, schema] of Object.entries(componentsSeenNullableFirst)) {
     registry.register(name, schema);
   }
-  for (const route of contractRoutes) registry.registerPath(route);
+  for (const route of [...contractRoutes, oauthTokenRoute, oauthRevokeRoute]) {
+    registry.registerPath(route);
+  }
   return new OpenApiGeneratorV31(registry.definitions).generateDocument(
     openApiDocumentConfig,
   );

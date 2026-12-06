@@ -8,20 +8,15 @@ export type Scope = z.infer<typeof Scope>;
 export const TokenId = z.uuid().brand<"TokenId">().openapi("TokenId");
 export type TokenId = z.infer<typeof TokenId>;
 
-const tokenFields = {
-  id: TokenId,
-  name: z.string(),
-  prefix: z.string(),
-  scopes: z.array(Scope),
-  createdAt: z.iso.datetime(),
-  expiresAt: z.iso.datetime().nullable(),
-  lastUsedAt: z.iso.datetime().nullable(),
-};
-
 export const PersonalAccessToken = z
   .object({
-    ...tokenFields,
+    id: TokenId,
+    name: z.string(),
     prefix: z.string().openapi({ example: "rsp_3xK9vQ2m" }),
+    scopes: z.array(Scope),
+    createdAt: z.iso.datetime(),
+    expiresAt: z.iso.datetime().nullable(),
+    lastUsedAt: z.iso.datetime().nullable(),
   })
   .openapi("PersonalAccessToken");
 export type PersonalAccessToken = z.infer<typeof PersonalAccessToken>;
@@ -47,23 +42,14 @@ export type CreatedPersonalAccessToken = z.infer<
   typeof CreatedPersonalAccessToken
 >;
 
-export const AgentToken = z.object(tokenFields).openapi("AgentToken");
-export type AgentToken = z.infer<typeof AgentToken>;
-
-export const CreateAgentToken = z
+export const AgentToken = z
   .object({
-    name: TokenName,
-    scopes: z.array(Scope).min(1).openapi({
-      description: "At most `read`, `tasks:write`, and `comments:write`.",
-    }),
-    expiresInDays: ExpiresInDays.default(null).openapi({
-      description: "Null, the default, never expires.",
-    }),
+    id: TokenId,
+    prefix: z.string().openapi({ example: "rso_7pQ2wN4c" }),
+    scopes: z.array(Scope),
+    createdAt: z.iso.datetime(),
+    expiresAt: z.iso.datetime(),
+    lastUsedAt: z.iso.datetime().nullable(),
   })
-  .openapi("CreateAgentToken");
-export type CreateAgentToken = z.infer<typeof CreateAgentToken>;
-
-export const CreatedAgentToken = AgentToken.extend({
-  secret: z.string(),
-}).openapi("CreatedAgentToken");
-export type CreatedAgentToken = z.infer<typeof CreatedAgentToken>;
+  .openapi("AgentToken");
+export type AgentToken = z.infer<typeof AgentToken>;

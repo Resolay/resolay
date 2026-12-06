@@ -38,10 +38,6 @@ export const problemCatalog = {
     status: 403,
     title: "A token cannot have scopes its creator lacks",
   },
-  "scope-exceeds-agent": {
-    status: 403,
-    title: "An agent token cannot have scopes agents never hold",
-  },
   "session-required": {
     status: 403,
     title: "This needs a signed-in browser session, not a token",
