@@ -2129,7 +2129,7 @@
               "change",
               "handoff"
             ],
-            "description": "The write's history entry with its handoff comment, or null when the write changed nothing."
+            "description": "The write's history entry for the task's fields, with its handoff comment, or null when no field changed. Each dependency that the write adds or removes records its own history entries on both of its tasks, so a write that only edits dependencies answers null."
           }
         },
         "required": [
@@ -2602,6 +2602,36 @@
             "minLength": 1,
             "maxLength": 20000,
             "description": "Markdown, stored as a `handoff` comment linked to this write's change. Only a write that changes `assigneeId` or `delegateId` may carry one."
+          },
+          "blocks": {
+            "type": "array",
+            "items": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/TaskRef"
+                },
+                {
+                  "description": "A task's UUID or its identifier, such as ENG-42. Every identifier the task had before a move or a project key change keeps resolving to it, and responses carry the current one."
+                }
+              ]
+            },
+            "maxItems": 50,
+            "description": "Tasks this task blocks, by UUID or identifier, in any project the caller can read. Append-only: existing dependencies are never removed."
+          },
+          "blockedBy": {
+            "type": "array",
+            "items": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/TaskRef"
+                },
+                {
+                  "description": "A task's UUID or its identifier, such as ENG-42. Every identifier the task had before a move or a project key change keeps resolving to it, and responses carry the current one."
+                }
+              ]
+            },
+            "maxItems": 50,
+            "description": "Tasks that block this task, by UUID or identifier, in any project the caller can read. Append-only: existing dependencies are never removed."
           }
         },
         "required": [
@@ -3120,6 +3150,66 @@
             "minLength": 1,
             "maxLength": 20000,
             "description": "Markdown, stored as a `handoff` comment linked to this write's change. Only a write that changes `assigneeId` or `delegateId` may carry one."
+          },
+          "removeBlocks": {
+            "type": "array",
+            "items": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/TaskRef"
+                },
+                {
+                  "description": "A task's UUID or its identifier, such as ENG-42. Every identifier the task had before a move or a project key change keeps resolving to it, and responses carry the current one."
+                }
+              ]
+            },
+            "maxItems": 50,
+            "description": "Tasks this task stops blocking, by UUID or identifier. Removals apply before additions."
+          },
+          "removeBlockedBy": {
+            "type": "array",
+            "items": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/TaskRef"
+                },
+                {
+                  "description": "A task's UUID or its identifier, such as ENG-42. Every identifier the task had before a move or a project key change keeps resolving to it, and responses carry the current one."
+                }
+              ]
+            },
+            "maxItems": 50,
+            "description": "Tasks to remove as blockers of this task, by UUID or identifier. Removals apply before additions."
+          },
+          "blocks": {
+            "type": "array",
+            "items": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/TaskRef"
+                },
+                {
+                  "description": "A task's UUID or its identifier, such as ENG-42. Every identifier the task had before a move or a project key change keeps resolving to it, and responses carry the current one."
+                }
+              ]
+            },
+            "maxItems": 50,
+            "description": "Tasks this task blocks, by UUID or identifier, in any project the caller can read. Append-only: existing dependencies are never removed."
+          },
+          "blockedBy": {
+            "type": "array",
+            "items": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/TaskRef"
+                },
+                {
+                  "description": "A task's UUID or its identifier, such as ENG-42. Every identifier the task had before a move or a project key change keeps resolving to it, and responses carry the current one."
+                }
+              ]
+            },
+            "maxItems": 50,
+            "description": "Tasks that block this task, by UUID or identifier, in any project the caller can read. Append-only: existing dependencies are never removed."
           }
         },
         "additionalProperties": false,
@@ -13092,7 +13182,7 @@
             }
           },
           "404": {
-            "description": "No such project, or no such parent task, is visible to the caller.",
+            "description": "No such project, parent task, blocker, or blocked task is visible to the caller.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -13102,7 +13192,7 @@
             }
           },
           "409": {
-            "description": "A request with the same `Idempotency-Key` is still running.",
+            "description": "`dependency-cycle`: the blocker of a dependency named in `blocks` or `blockedBy` already waits on the task it would block, directly or through other tasks. The problem's `cycle` lists the tasks around the cycle, starting and ending with that blocker: an identifier for each task the caller can read, and a `HiddenTask` for each other one. `idempotency-key-in-use`: a request with the same `Idempotency-Key` is still running.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -13288,7 +13378,7 @@
         },
         "responses": {
           "200": {
-            "description": "The task and the write's history entry, or `change: null` when nothing changed. Changing `assigneeId` or `delegateId` is a hand-off.",
+            "description": "The task and the write's history entry, or `change: null` when no field changed. Changing `assigneeId` or `delegateId` is a hand-off.",
             "headers": {
               "ETag": {
                 "description": "The task's version, such as \"3\".",
@@ -13336,7 +13426,7 @@
             }
           },
           "404": {
-            "description": "No such task, parent task, or target project is visible to the caller.",
+            "description": "No such task, parent task, target project, blocker, or blocked task is visible to the caller.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -13346,7 +13436,7 @@
             }
           },
           "409": {
-            "description": "`task-tree-cycle`: the parent is the task itself or one of its descendants. `idempotency-key-in-use`: a request with the same `Idempotency-Key` is still running.",
+            "description": "`task-tree-cycle`: the parent is the task itself or one of its descendants. `dependency-cycle`: the blocker of a dependency named in `blocks` or `blockedBy` already waits on the task it would block, directly or through other tasks. The problem's `cycle` lists the tasks around the cycle, starting and ending with that blocker: an identifier for each task the caller can read, and a `HiddenTask` for each other one. `idempotency-key-in-use`: a request with the same `Idempotency-Key` is still running.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -13366,7 +13456,7 @@
             }
           },
           "422": {
-            "description": "`actor-not-member`: an assignee or delegate is not an active member of the project. `handoff-without-change`: a `handoffNote` on a write that changes neither the assignee nor the delegate; the problem carries the current `assigneeId` and `delegateId`. `status-not-in-project`, `label-not-in-project`, or `labels-share-group`. `idempotency-key-reused`: the key came with a different request.",
+            "description": "`actor-not-member`: an assignee or delegate is not an active member of the project. `handoff-without-change`: a `handoffNote` on a write that changes neither the assignee nor the delegate; the problem carries the current `assigneeId` and `delegateId`. `status-not-in-project`, `label-not-in-project`, or `labels-share-group`. `dependency-on-itself`: `blocks` or `blockedBy` names the task itself. `idempotency-key-reused`: the key came with a different request.",
             "content": {
               "application/problem+json": {
                 "schema": {

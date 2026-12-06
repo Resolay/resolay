@@ -16,6 +16,7 @@ import {
   type DependencyRefusal,
   type DependencyWrite,
   dependencyHistory,
+  type EdgeEdit,
   type EdgeNeighbors,
   removeDependency,
 } from "../domain/dependencies.ts";
@@ -25,7 +26,7 @@ import {
   type GraphNode,
   pathAlong,
 } from "../domain/graph.ts";
-import type { Refusable } from "../events/log.ts";
+import type { NewEvent, Refusable } from "../events/log.ts";
 import type { Transaction } from "./client.ts";
 import { lockTaskGraph } from "./locks.ts";
 import { dependency, project, task } from "./schema.ts";
@@ -259,6 +260,22 @@ export async function unlinkTasks(
           eq(dependency.blockedId, existing.blockedId),
         ),
       );
+  }
+  return { result: null, events };
+}
+
+const edgeWrites = { link: linkTasks, unlink: unlinkTasks };
+
+export async function editDependencies(
+  tx: Transaction,
+  by: Actor,
+  edits: readonly EdgeEdit[],
+): Promise<Refusable<null, DependencyRefusal | NotFound>> {
+  const events: NewEvent[] = [];
+  for (const { edit, blocked, blocker } of edits) {
+    const written = await edgeWrites[edit](tx, by, blocked, blocker);
+    if ("refusal" in written) return written;
+    events.push(...written.events);
   }
   return { result: null, events };
 }

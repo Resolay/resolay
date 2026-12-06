@@ -364,6 +364,28 @@ const writableFields = {
   handoffNote: HandoffNote,
 };
 
+const taskRefs = (description: string) =>
+  z.array(TaskRef).max(50).openapi({ description });
+
+const removalsFirst = "Removals apply before additions.";
+
+const dependencyRemovals = {
+  removeBlocks: taskRefs(
+    `Tasks this task stops blocking, by UUID or identifier. ${removalsFirst}`,
+  ),
+  removeBlockedBy: taskRefs(
+    `Tasks to remove as blockers of this task, by UUID or identifier. ${removalsFirst}`,
+  ),
+};
+
+const appendOnly =
+  "by UUID or identifier, in any project the caller can read. Append-only: existing dependencies are never removed.";
+
+const dependencyAdditions = {
+  blocks: taskRefs(`Tasks this task blocks, ${appendOnly}`),
+  blockedBy: taskRefs(`Tasks that block this task, ${appendOnly}`),
+};
+
 export const UpdateTask = z
   .strictObject({
     projectId: ProjectId.openapi({
@@ -371,13 +393,19 @@ export const UpdateTask = z
         "Moves the task to this project, which the caller must be able to read. The task gets the project's next number and a new identifier, and the old identifier keeps resolving to it. Unless the request names them, the status becomes the project's status of the same name, else its first status of the same type, else its first status of the nearest type; labels of the old project are dropped; and an assignee or delegate who is not an active member of the project is cleared. When the request names no `statusId`, a completed or canceled task gets a completed or canceled status, and a caller who is not a member of the project moves an open task into its first `triage` status, when it has one. The parent and the dependencies stay. The sub-tasks move along when every sub-task that is not archived is in the task's project, and each moved sub-task applies the same rule to its own sub-tasks. A moved sub-task changes as if it moved alone, so the other fields of the request apply only to this task. This task takes the first new number, then its sub-tasks take the next ones, level by level in ID order. The answer is this task.",
     }),
     ...writableFields,
+    ...dependencyRemovals,
+    ...dependencyAdditions,
   })
   .partial()
   .openapi("UpdateTask", { description: "The fields to change." });
 export type UpdateTask = z.infer<typeof UpdateTask>;
 
 export const CreateTask = z
-  .strictObject({ projectId: ProjectId, ...writableFields })
+  .strictObject({
+    projectId: ProjectId,
+    ...writableFields,
+    ...dependencyAdditions,
+  })
   .partial()
   .required({ projectId: true, title: true })
   .openapi("CreateTask", {
@@ -391,7 +419,7 @@ export const TaskWriteResult = z
     task: Task,
     change: z.nullable(ChangeTimelineItem).openapi({
       description:
-        "The write's history entry with its handoff comment, or null when the write changed nothing.",
+        "The write's history entry for the task's fields, with its handoff comment, or null when no field changed. Each dependency that the write adds or removes records its own history entries on both of its tasks, so a write that only edits dependencies answers null.",
     }),
   })
   .openapi("TaskWriteResult");
@@ -645,11 +673,20 @@ const writeForbidden = problemResponse(
 const keyStillRunning = problemResponse(
   "A request with the same `Idempotency-Key` is still running.",
 );
+const keyInUseRefusal =
+  "`idempotency-key-in-use`: a request with the same `Idempotency-Key` is still running.";
+const dependencyCycle =
+  "`dependency-cycle`: the blocker of a dependency named in `blocks` or `blockedBy` already waits on the task it would block, directly or through other tasks. The problem's `cycle` lists the tasks around the cycle, starting and ending with that blocker: an identifier for each task the caller can read, and a `HiddenTask` for each other one.";
 const taskWriteConflict = problemResponse(
-  "`task-tree-cycle`: the parent is the task itself or one of its descendants. `idempotency-key-in-use`: a request with the same `Idempotency-Key` is still running.",
+  `\`task-tree-cycle\`: the parent is the task itself or one of its descendants. ${dependencyCycle} ${keyInUseRefusal}`,
 );
-const writeRefused = problemResponse(
-  "`actor-not-member`: an assignee or delegate is not an active member of the project. `handoff-without-change`: a `handoffNote` on a write that changes neither the assignee nor the delegate; the problem carries the current `assigneeId` and `delegateId`. `status-not-in-project`, `label-not-in-project`, or `labels-share-group`. `idempotency-key-reused`: the key came with a different request.",
+const fieldRefusals =
+  "`actor-not-member`: an assignee or delegate is not an active member of the project. `handoff-without-change`: a `handoffNote` on a write that changes neither the assignee nor the delegate; the problem carries the current `assigneeId` and `delegateId`. `status-not-in-project`, `label-not-in-project`, or `labels-share-group`.";
+const keyReusedRefusal =
+  "`idempotency-key-reused`: the key came with a different request.";
+const writeRefused = problemResponse(`${fieldRefusals} ${keyReusedRefusal}`);
+const updateRefused = problemResponse(
+  `${fieldRefusals} \`dependency-on-itself\`: \`blocks\` or \`blockedBy\` names the task itself. ${keyReusedRefusal}`,
 );
 
 export const listTasksRoute = createRoute({
@@ -693,9 +730,9 @@ export const createTaskRoute = createRoute({
     401: unauthenticatedResponse,
     403: writeForbidden,
     404: problemResponse(
-      "No such project, or no such parent task, is visible to the caller.",
+      "No such project, parent task, blocker, or blocked task is visible to the caller.",
     ),
-    409: keyStillRunning,
+    409: problemResponse(`${dependencyCycle} ${keyInUseRefusal}`),
     422: writeRefused,
   },
 });
@@ -732,7 +769,7 @@ export const updateTaskRoute = createRoute({
   responses: {
     200: {
       description:
-        "The task and the write's history entry, or `change: null` when nothing changed. Changing `assigneeId` or `delegateId` is a hand-off.",
+        "The task and the write's history entry, or `change: null` when no field changed. Changing `assigneeId` or `delegateId` is a hand-off.",
       headers: etagHeader,
       ...json(TaskWriteResult),
     },
@@ -740,13 +777,13 @@ export const updateTaskRoute = createRoute({
     401: unauthenticatedResponse,
     403: writeForbidden,
     404: problemResponse(
-      "No such task, parent task, or target project is visible to the caller.",
+      "No such task, parent task, target project, blocker, or blocked task is visible to the caller.",
     ),
     409: taskWriteConflict,
     412: problemResponse(
       "`If-Match` named another version. The problem carries the current `version`.",
     ),
-    422: writeRefused,
+    422: updateRefused,
   },
 });
 
@@ -781,9 +818,7 @@ function archiveRoute(action: "archive" | "restore") {
 export const archiveTaskRoute = archiveRoute("archive");
 export const restoreTaskRoute = archiveRoute("restore");
 
-const keyReused = problemResponse(
-  "`idempotency-key-reused`: the key came with a different request.",
-);
+const keyReused = problemResponse(keyReusedRefusal);
 
 export const getTaskTimelineRoute = createRoute({
   method: "get",

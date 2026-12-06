@@ -7,6 +7,8 @@ import type {
   TaskChanges,
   TaskId,
   TaskIdentifier,
+  TaskRef,
+  UpdateTask,
 } from "@resolay/schema";
 import { type NewEvent, newEvent } from "../events/log.ts";
 import {
@@ -28,6 +30,38 @@ export type DependencyWrite = {
   created: boolean;
   events: NewEvent[];
 };
+
+type EdgeChange = "link" | "unlink";
+
+const dependencyFields = {
+  removeBlocks: { edit: "unlink", taskIs: "blocker" },
+  removeBlockedBy: { edit: "unlink", taskIs: "blocked" },
+  blocks: { edit: "link", taskIs: "blocker" },
+  blockedBy: { edit: "link", taskIs: "blocked" },
+} as const satisfies Record<
+  string,
+  { edit: EdgeChange; taskIs: "blocker" | "blocked" }
+>;
+
+export type DependencyField = keyof typeof dependencyFields;
+
+export type DependencyEdits = Pick<UpdateTask, DependencyField>;
+
+export type EdgeEdit = { edit: EdgeChange; blocked: TaskRef; blocker: TaskRef };
+
+export function edgeEdits(
+  taskId: TaskId,
+  requested: DependencyEdits,
+): EdgeEdit[] {
+  return Object.entries(dependencyFields).flatMap(([field, { edit, taskIs }]) =>
+    (requested[field as DependencyField] ?? []).map(
+      (other): EdgeEdit =>
+        taskIs === "blocker"
+          ? { edit, blocker: taskId, blocked: other }
+          : { edit, blocked: taskId, blocker: other },
+    ),
+  );
+}
 
 export function addDependency(
   blocker: GraphNode,

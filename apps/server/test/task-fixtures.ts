@@ -137,6 +137,21 @@ export async function listTasks(
   };
 }
 
+export async function dependencyNeighbors(
+  workspace: Workspace,
+  as: Credentials,
+  ref: string,
+): Promise<{ blockers: string[]; blocking: string[] }> {
+  const identifiers = async (query: string) =>
+    (await listTasks(workspace, as, query)).data
+      .map((row) => row.identifier)
+      .sort();
+  return {
+    blockers: await identifiers(`blocks=${ref}`),
+    blocking: await identifiers(`blockedBy=${ref}`),
+  };
+}
+
 export async function projectStatuses(
   workspace: Workspace,
   key: string,
