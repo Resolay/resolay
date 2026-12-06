@@ -3,6 +3,7 @@ import { describe, expect, test } from "vitest";
 import { type Credentials, send } from "./client.ts";
 import {
   addAgent,
+  addUser,
   createProject,
   setMember,
   setUpWorkspace,
@@ -253,6 +254,74 @@ describe("moving a task to another project", () => {
       }),
       "label-not-in-project",
     );
+  });
+
+  test("an open task moved in by someone outside the target project lands in the target's triage status", async () => {
+    const { workspace, alice, eng, ops } = await twoProjects();
+    const inbox = await addStatus(workspace, "OPS", "Inbox", "triage");
+    await addStatus(workspace, "OPS", "Screening", "triage");
+    const started = await statusIdOf(workspace, "ENG", "started");
+    const task = await newTask(workspace, alice.credentials, {
+      projectId: eng.id,
+      title: "Moves",
+      statusId: started,
+    });
+    const { task: moved } = written(
+      await patchTask(workspace, workspace.admin, task.id, {
+        projectId: ops.id,
+      }),
+    );
+    expect(moved.statusId).toBe(inbox.id);
+    const named = await newTask(workspace, alice.credentials, {
+      projectId: eng.id,
+      title: "Names its status",
+      statusId: started,
+    });
+    const opsStarted = await statusIdOf(workspace, "OPS", "started");
+    const { task: placed } = written(
+      await patchTask(workspace, workspace.admin, named.id, {
+        projectId: ops.id,
+        statusId: opsStarted,
+      }),
+    );
+    expect(placed.statusId).toBe(opsStarted);
+  });
+
+  test("a closed task moved in by someone outside the target project stays closed", async () => {
+    const { workspace, alice, eng, ops } = await twoProjects();
+    await addStatus(workspace, "OPS", "Inbox", "triage");
+    for (const type of ["completed", "canceled"] as const) {
+      const task = await newTask(workspace, alice.credentials, {
+        projectId: eng.id,
+        title: "Closed",
+        statusId: await statusIdOf(workspace, "ENG", type),
+      });
+      const { task: moved } = written(
+        await patchTask(workspace, workspace.admin, task.id, {
+          projectId: ops.id,
+        }),
+      );
+      expect(moved.statusId).toBe(await statusIdOf(workspace, "OPS", type));
+    }
+  });
+
+  test("a member's move ignores the target's triage status", async () => {
+    const { workspace, alice, eng, ops } = await twoProjects();
+    const dana = await addUser(workspace, "dana", "admin", "dana@example.test");
+    await setMember(workspace, "OPS", dana.id);
+    await addStatus(workspace, "OPS", "Inbox", "triage");
+    const opsStarted = await statusIdOf(workspace, "OPS", "started");
+    for (const mover of [alice.credentials, dana.credentials]) {
+      const task = await newTask(workspace, alice.credentials, {
+        projectId: eng.id,
+        title: "Moves",
+        statusId: await statusIdOf(workspace, "ENG", "started"),
+      });
+      const { task: moved } = written(
+        await patchTask(workspace, mover, task.id, { projectId: ops.id }),
+      );
+      expect(moved.statusId).toBe(opsStarted);
+    }
   });
 
   test("a move with labelIds takes labels of the target project and the workspace, and refuses labels of the old project", async () => {

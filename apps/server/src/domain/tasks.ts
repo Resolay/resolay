@@ -144,16 +144,24 @@ function closestStatus(
   );
 }
 
+export type Mover = "member" | "outsider";
+
 export function statusAfterMove(
   from: StatusOption,
   destination: readonly StatusOption[],
+  mover: Mover,
 ): StatusOption | undefined {
-  return closestStatus(
-    from,
-    isResolved(from.type)
-      ? destination.filter((status) => isResolved(status.type))
-      : destination,
-  );
+  if (isResolved(from.type)) {
+    return closestStatus(
+      from,
+      destination.filter((status) => isResolved(status.type)),
+    );
+  }
+  const triage =
+    mover === "outsider"
+      ? destination.find((status) => status.type === "triage")
+      : undefined;
+  return triage ?? closestStatus(from, destination);
 }
 
 function statusOf(
@@ -279,7 +287,11 @@ export function applyTaskPatch(
   const enteredStatus =
     requestedStatus ??
     (moved
-      ? statusAfterMove(statusOf(context.statuses, before.statusId), statuses)
+      ? statusAfterMove(
+          statusOf(context.statuses, before.statusId),
+          statuses,
+          members.has(by.id) ? "member" : "outsider",
+        )
       : before
         ? undefined
         : defaultStatus(statuses));

@@ -93,7 +93,7 @@ const scenario = fc
 
 const typeRank = (type: StatusType) => StatusType.options.indexOf(type);
 
-test("a move lands the task in the target with a target status chosen by name, then type, then nearest type, among the closed statuses only when the task is closed, keeps only workspace labels and member holders, and writes one history entry", () => {
+test("a move lands the task in the target with a target status chosen by name, then type, then nearest type, among the closed statuses only when the task is closed, or the first triage status for an open task moved by an outsider, keeps only workspace labels and member holders, and writes one history entry", () => {
   fc.assert(
     fc.property(scenario, (drafted) => {
       const delegateId =
@@ -166,19 +166,25 @@ test("a move lands the task in the target with a target status chosen by name, t
         version: 4,
       });
 
-      const candidates = closedTypes.has(drafted.status.type)
+      const closed = closedTypes.has(drafted.status.type);
+      const candidates = closed
         ? drafted.targetStatuses.filter((status) =>
             closedTypes.has(status.type),
           )
         : drafted.targetStatuses;
       const landed = candidates.find((status) => status.id === task.statusId);
       expect(landed).toBeDefined();
+      const triage = drafted.targetStatuses.find(
+        (status) => status.type === "triage",
+      );
       const sameName = candidates.find(
         (status) => status.name === drafted.status.name,
       );
       const distance = (type: StatusType) =>
         Math.abs(typeRank(type) - typeRank(drafted.status.type));
-      if (sameName) {
+      if (!closed && triage && !drafted.members.includes(mover.id)) {
+        expect(landed).toBe(triage);
+      } else if (sameName) {
         expect(landed).toBe(sameName);
       } else {
         const nearest = Math.min(
