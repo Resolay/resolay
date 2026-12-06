@@ -11,6 +11,7 @@ import {
   rotateWebhookSecretRoute,
   updateWebhookRoute,
   WebhookDelivery,
+  WebhookFilter,
   WebhookSubscription,
 } from "@resolay/schema";
 import { and, asc, desc, eq, gt, lt, lte, min, sql } from "drizzle-orm";
@@ -22,7 +23,6 @@ import {
   webhookDelivery,
   webhookSubscription,
 } from "../../db/schema.ts";
-import { ownerViewer } from "../../events/dispatcher.ts";
 import {
   type EgressAllowList,
   explicitlyAllowed,
@@ -35,6 +35,7 @@ import {
   transactWithEvents,
 } from "../../events/log.ts";
 import { subscriptionMatches } from "../../events/matching.ts";
+import { viewerOf } from "../../events/viewer.ts";
 import { seal } from "../../secret-box.ts";
 import type { AppDependencies } from "../app.ts";
 import { type AppEnv, authorize, type Caller } from "../caller.ts";
@@ -247,7 +248,11 @@ export function registerWebhookRoutes(
     if (oldest?.seq == null || fromSeq < oldest.seq) {
       return problem(c, "events-pruned", { oldestSeq: oldest?.seq ?? null });
     }
-    const owner = await ownerViewer(db, subscription.ownerId);
+    const matchable = {
+      id,
+      filter: WebhookFilter.parse(subscription.filter),
+      owner: await viewerOf(db, subscription.ownerId),
+    };
     let queued = 0;
     let after = fromSeq - 1;
     for (;;) {
@@ -266,14 +271,11 @@ export function registerWebhookRoutes(
       if (!last) break;
       after = last.seq;
       const matching = events.filter((row) =>
-        subscriptionMatches(
-          { id, filter: subscription.filter, owner },
-          {
-            type: row.type,
-            subject: { type: row.subjectType, id: row.subjectId },
-            projectId: row.projectId,
-          },
-        ),
+        subscriptionMatches(matchable, {
+          type: row.type,
+          subject: { type: row.subjectType, id: row.subjectId },
+          projectId: row.projectId,
+        }),
       );
       if (matching.length === 0) continue;
       await db

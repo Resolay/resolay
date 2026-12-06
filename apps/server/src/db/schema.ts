@@ -7,8 +7,8 @@ import {
   projectKeyPattern,
   Scope,
   StatusType,
+  type StoredWebhookFilter,
   type SubjectType,
-  type WebhookFilter,
   WorkspaceRole,
 } from "@resolay/schema";
 import { type SQL, sql } from "drizzle-orm";
@@ -352,7 +352,7 @@ export const webhookSubscription = pgTable(
       .references(() => actor.id),
     url: text().notNull(),
     description: text().notNull().default(""),
-    filter: jsonb().notNull().$type<WebhookFilter>(),
+    filter: jsonb().notNull().$type<StoredWebhookFilter>(),
     signingSecret: bytea().notNull(),
     previousSecret: bytea(),
     secretRotatedAt: instant(),

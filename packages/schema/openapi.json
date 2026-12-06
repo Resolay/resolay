@@ -3450,6 +3450,14 @@
             },
             "default": [],
             "description": "Event types or globs to send. Empty sends every type."
+          },
+          "projectIds": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProjectId"
+            },
+            "default": [],
+            "description": "Projects whose events to send. Empty sends events of every project the owner can see, and events outside projects."
           }
         }
       },
