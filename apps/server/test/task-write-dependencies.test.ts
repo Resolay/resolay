@@ -8,6 +8,7 @@ import {
   type Workspace,
 } from "./fixtures.ts";
 import {
+  dependencyNeighbors,
   eventsAfter,
   eventsOfType,
   lastSeq,
@@ -66,15 +67,8 @@ function since(from: number) {
   return eventsAfter(workspace, from, "task.*,dependency.*");
 }
 
-async function neighbors(target: Task) {
-  const identifiers = async (query: string) =>
-    (await listTasks(workspace, alice, query)).data
-      .map((row) => row.identifier)
-      .sort();
-  return {
-    blockers: await identifiers(`blocks=${target.id}`),
-    blocking: await identifiers(`blockedBy=${target.id}`),
-  };
+function neighbors(target: Task) {
+  return dependencyNeighbors(workspace, alice, target.id);
 }
 
 async function dependencyHistory(target: Task): Promise<TaskChanges[]> {

@@ -38,7 +38,12 @@ import {
   setUpWorkspace,
   type Workspace,
 } from "./fixtures.ts";
-import { listTasks, person, postTask, readTask } from "./task-fixtures.ts";
+import {
+  dependencyNeighbors,
+  person,
+  postTask,
+  readTask,
+} from "./task-fixtures.ts";
 
 const fieldsOf = (schema: z.ZodObject) => Object.keys(schema.shape);
 
@@ -309,16 +314,8 @@ describe("the MCP server", () => {
 
   test("save_task adds blockedBy and blocks on create and on update, and removes them with removeBlockedBy and removeBlocks, one call each", async () => {
     const { workspace, mia, project, mcp } = await team();
-    const neighbors = async (ref: string) => {
-      const identifiers = async (query: string) =>
-        (await listTasks(workspace, mia.credentials, query)).data
-          .map((row) => row.identifier)
-          .sort();
-      return {
-        blockers: await identifiers(`blocks=${ref}`),
-        blocking: await identifiers(`blockedBy=${ref}`),
-      };
-    };
+    const neighbors = (ref: string) =>
+      dependencyNeighbors(workspace, mia.credentials, ref);
     for (const title of ["Export API", "Release", "Export button", "Docs"]) {
       await postTask(workspace, mia.credentials, {
         projectId: project.id,

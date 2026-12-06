@@ -254,18 +254,46 @@ async function withParent(
   return parent && { ...request, parentId: parent.id };
 }
 
-async function locateCounterparts(
+async function locateDependencyEdits(
   tx: Transaction,
   reader: Actor,
   edits: DependencyEdits,
-): Promise<TaskId[] | null> {
-  const located: TaskId[] = [];
-  for (const ref of Object.values(edits).flatMap((refs) => refs ?? [])) {
-    const found = await locateTask(tx, reader, ref);
-    if (!found) return null;
-    located.push(found.id);
+): Promise<{ located: DependencyEdits; counterparts: TaskId[] } | null> {
+  const located: DependencyEdits = {};
+  const counterparts: TaskId[] = [];
+  for (const [field, refs] of Object.entries(edits) as [
+    DependencyField,
+    TaskRef[] | undefined,
+  ][]) {
+    if (refs === undefined) continue;
+    const ids: TaskId[] = [];
+    for (const ref of refs) {
+      const found = await locateTask(tx, reader, ref);
+      if (!found) return null;
+      ids.push(found.id);
+    }
+    located[field] = ids;
+    counterparts.push(...ids);
   }
-  return located;
+  return { located, counterparts };
+}
+
+async function withDependencyEdits(
+  tx: Transaction,
+  by: Actor,
+  taskId: TaskId,
+  located: DependencyEdits,
+  written: { result: TaskWrite; events: NewEvent[] },
+  movedEvents: readonly NewEvent[] = [],
+): Promise<Refusable<TaskWrite, TaskWriteRefusal>> {
+  const edited = await editDependencies(tx, by, edgeEdits(taskId, located));
+  if ("refusal" in edited) return edited;
+  const later = [...movedEvents, ...edited.events];
+  if (later.length === 0) return written;
+  return {
+    result: { ...written.result, task: await taskById(tx, taskId) },
+    events: [...written.events, ...later],
+  };
 }
 
 async function lineOf(tx: Transaction, parentId: TaskId): Promise<TaskId[]> {
@@ -825,9 +853,12 @@ export async function createTask(
 ): Promise<Refusable<TaskWrite, TaskWriteRefusal>> {
   const lookup = await projectFor(tx, by, eq(project.id, projectId), "read");
   if ("problem" in lookup) return { refusal: { problem: "not-found" } };
-  const dependencies = { blocks, blockedBy };
-  const counterparts = await locateCounterparts(tx, by, dependencies);
-  if (!counterparts) return { refusal: { problem: "not-found" } };
+  const dependencies = await locateDependencyEdits(tx, by, {
+    blocks,
+    blockedBy,
+  });
+  if (!dependencies) return { refusal: { problem: "not-found" } };
+  const { located, counterparts } = dependencies;
   if (movesInGraph(request) || counterparts.length > 0) {
     await lockTaskGraph(tx);
   }
@@ -848,14 +879,7 @@ export async function createTask(
     await loadContext(tx, projectId, null, patch, labels, ids),
   );
   if ("refusal" in written) return written;
-  const edits = edgeEdits(ids.task, dependencies);
-  const edited = await editDependencies(tx, by, edits);
-  if ("refusal" in edited) return edited;
-  if (edits.length === 0) return written;
-  return {
-    result: { ...written.result, task: await taskById(tx, ids.task) },
-    events: [...written.events, ...edited.events],
-  };
+  return withDependencyEdits(tx, by, ids.task, located, written);
 }
 
 export async function updateTask(
@@ -880,7 +904,6 @@ export async function updateTask(
     blockedBy,
     ...fields
   } = request;
-  const dependencies = { removeBlocks, removeBlockedBy, blocks, blockedBy };
   const moves =
     destinationId !== undefined && destinationId !== located.projectId;
   if (moves) {
@@ -892,8 +915,14 @@ export async function updateTask(
     );
     if ("problem" in lookup) return { refusal: { problem: "not-found" } };
   }
-  const counterparts = await locateCounterparts(tx, by, dependencies);
-  if (!counterparts) return { refusal: { problem: "not-found" } };
+  const dependencies = await locateDependencyEdits(tx, by, {
+    removeBlocks,
+    removeBlockedBy,
+    blocks,
+    blockedBy,
+  });
+  if (!dependencies) return { refusal: { problem: "not-found" } };
+  const { located: dependencyIds, counterparts } = dependencies;
   if (moves || movesInGraph(fields) || counterparts.length > 0) {
     await lockTaskGraph(tx);
   }
@@ -932,14 +961,14 @@ export async function updateTask(
   const subTaskEvents = move
     ? await moveSubTasks(tx, move.subTasks, by, members, move.place.projectId)
     : [];
-  const edits = edgeEdits(located.id, dependencies);
-  const edited = await editDependencies(tx, by, edits);
-  if ("refusal" in edited) return edited;
-  if (subTaskEvents.length === 0 && edits.length === 0) return written;
-  return {
-    result: { ...written.result, task: await taskById(tx, located.id) },
-    events: [...written.events, ...subTaskEvents, ...edited.events],
-  };
+  return withDependencyEdits(
+    tx,
+    by,
+    located.id,
+    dependencyIds,
+    written,
+    subTaskEvents,
+  );
 }
 
 export async function setTaskArchived(

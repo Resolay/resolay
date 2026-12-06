@@ -378,13 +378,12 @@ const dependencyRemovals = {
   ),
 };
 
+const appendOnly =
+  "by UUID or identifier, in any project the caller can read. Append-only: existing dependencies are never removed.";
+
 const dependencyAdditions = {
-  blocks: taskRefs(
-    "Tasks this task blocks, by UUID or identifier, in any project the caller can read. Append-only: existing dependencies are never removed.",
-  ),
-  blockedBy: taskRefs(
-    "Tasks that block this task, by UUID or identifier, in any project the caller can read. Append-only: existing dependencies are never removed.",
-  ),
+  blocks: taskRefs(`Tasks this task blocks, ${appendOnly}`),
+  blockedBy: taskRefs(`Tasks that block this task, ${appendOnly}`),
 };
 
 export const UpdateTask = z
@@ -674,10 +673,12 @@ const writeForbidden = problemResponse(
 const keyStillRunning = problemResponse(
   "A request with the same `Idempotency-Key` is still running.",
 );
+const keyInUseRefusal =
+  "`idempotency-key-in-use`: a request with the same `Idempotency-Key` is still running.";
 const dependencyCycle =
   "`dependency-cycle`: the blocker of a dependency named in `blocks` or `blockedBy` already waits on the task it would block, directly or through other tasks. The problem's `cycle` lists the tasks around the cycle, starting and ending with that blocker: an identifier for each task the caller can read, and a `HiddenTask` for each other one.";
 const taskWriteConflict = problemResponse(
-  `\`task-tree-cycle\`: the parent is the task itself or one of its descendants. ${dependencyCycle} \`idempotency-key-in-use\`: a request with the same \`Idempotency-Key\` is still running.`,
+  `\`task-tree-cycle\`: the parent is the task itself or one of its descendants. ${dependencyCycle} ${keyInUseRefusal}`,
 );
 const fieldRefusals =
   "`actor-not-member`: an assignee or delegate is not an active member of the project. `handoff-without-change`: a `handoffNote` on a write that changes neither the assignee nor the delegate; the problem carries the current `assigneeId` and `delegateId`. `status-not-in-project`, `label-not-in-project`, or `labels-share-group`.";
@@ -731,9 +732,7 @@ export const createTaskRoute = createRoute({
     404: problemResponse(
       "No such project, parent task, blocker, or blocked task is visible to the caller.",
     ),
-    409: problemResponse(
-      `${dependencyCycle} \`idempotency-key-in-use\`: a request with the same \`Idempotency-Key\` is still running.`,
-    ),
+    409: problemResponse(`${dependencyCycle} ${keyInUseRefusal}`),
     422: writeRefused,
   },
 });
