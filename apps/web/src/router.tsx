@@ -12,6 +12,7 @@ import {
   projectsQuery,
   signedInUser,
 } from "./api.ts";
+import { AgentsScreen, loadAgents } from "./screens/agents.tsx";
 import { InviteScreen } from "./screens/invite.tsx";
 import { NotFound } from "./screens/not-found.tsx";
 import { loadOnMe, OnMeScreen } from "./screens/on-me.tsx";
@@ -147,6 +148,13 @@ const projectSettingsRoute = createRoute({
   },
 });
 
+const agentsRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/agents",
+  loader: ({ context: { queryClient } }) => loadAgents(queryClient),
+  component: AgentsScreen,
+});
+
 const taskRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "/tasks/$identifier",
@@ -173,6 +181,7 @@ const routeTree = rootRoute.addChildren([
     projectRoute,
     projectSettingsRoute,
     taskRoute,
+    agentsRoute,
   ]),
 ]);
 

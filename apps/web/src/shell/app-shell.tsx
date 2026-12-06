@@ -37,6 +37,12 @@ export function AppShell() {
             On me
           </Link>
           <ProjectSwitcher />
+          <Link
+            to="/agents"
+            className="rounded-md px-2 py-1 text-[13px] font-medium text-ink-muted hover:bg-hover hover:text-ink aria-[current=page]:bg-hover aria-[current=page]:text-ink"
+          >
+            Agents
+          </Link>
         </nav>
         <div className="ml-auto">
           <UserMenu user={me} />

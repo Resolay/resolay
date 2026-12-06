@@ -55,6 +55,7 @@ function startServer(databaseUrl: string): {
       DATABASE_URL: databaseUrl,
       RESOLAY_PUBLIC_URL: serverUrl.origin,
       RESOLAY_SETUP_TOKEN: setupToken,
+      RESOLAY_EGRESS_ALLOW: "127.0.0.1",
       RESOLAY_SECRET_KEY: randomBytes(32).toString("base64"),
       PORT: serverUrl.port,
     },
