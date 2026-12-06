@@ -135,6 +135,20 @@ Work lives in projects. A project key has 2 to 10 uppercase letters and digits a
 - **Labels.** A label group or label belongs to one project, or to the whole workspace when it has no `projectId`. Workspace-wide ones need a workspace admin. `GET /api/v1/labels?project=ENG` lists the workspace-wide labels and those of `ENG`. A label belongs to the same project as its group. Names are unique within a project, and within the workspace-wide set.
 - **People.** `GET /api/v1/actors` lists active humans and agents for pickers and mentions.
 
+## Tasks
+
+A task belongs to one project for its whole life and gets the project's next number, such as `ENG-42`. Every task route takes the UUID or the identifier.
+
+- **Create and edit.** `POST /api/v1/tasks` with `projectId` and `title` creates a task. Without `statusId` it starts in the project's first `triage` status, or its first `backlog` status when the project has no triage. `PATCH /api/v1/tasks/{ref}` changes `title`, `description`, `statusId`, `priority` (0 none, 1 urgent to 4 low), `assigneeId`, `delegateId`, `labelIds`, and `dueOn`. Any project member, and any workspace admin, may change any field. Both answer `{ task, change }`, where `change` is the history entry of the write, or `null` when the write changed nothing.
+- **Assignee and delegate.** The assignee owns the task. The delegate is the actor who works on it now. `holderId` is the delegate, or the assignee when the task has no delegate. A write that changes either field is a hand-off, between people and agents alike. Setting `delegateId` to `null` hands the task back to the assignee, and setting it to the assignee stores `null`. A new assignee or delegate must be an active member of the task's project, or the write answers `422 actor-not-member`. A `handoffNote` on the same write becomes a `handoff` comment linked to that write. A note on a write that hands nothing off answers `422 handoff-without-change` with the current `assigneeId` and `delegateId`.
+- **Leaving.** When an actor leaves a project, every task there that they delegate goes back to its assignee, open or closed, with a note from the `system` actor. Deactivating a user does the same in every project. Assignments stay.
+- **Status.** Any status of the project may follow any other. Entering a `completed` or `canceled` status sets `completedAt` or `canceledAt`, and leaving it clears the time.
+- **Labels.** A task carries workspace-wide labels and labels of its own project, at most one from each label group.
+- **History and events.** Every write that changes something records one history entry with the old and new value of each changed field. Entries that change the assignee or the delegate form the task's relay trail. Each write appends `task.created` or `task.updated`, then `task.assigned` or `task.delegated` for a hand-off, then `comment.created` for its note.
+- **Lists.** `GET /api/v1/tasks` filters by `project`, `status`, `statusType`, `open`, `assignee`, `delegate`, `holder`, `label`, `priority`, `updatedAfter`, `q`, and `archived`, and sorts by `updatedAt`, `createdAt`, or `priority`, with `-` for descending. Actor filters take `me`. `GET /api/v1/tasks?holder=me&open=true` is your inbox.
+- **Archive.** `POST /api/v1/tasks/{ref}/archive` hides a task from lists, and `POST /api/v1/tasks/{ref}/restore` brings it back. `archived=true` lists archived tasks. Tasks are never deleted.
+- **Safe retries.** Task responses carry `ETag: "<version>"`. A `PATCH` with `If-Match` answers `412` when the task changed since that version. Task writes accept an `Idempotency-Key` header. A retry with the same key and body within 24 hours returns the first answer with `Idempotency-Replayed: true` and writes nothing again. The same key with another body answers `422`. A key whose first request is still running answers `409`.
+
 ## Events and webhooks
 
 Every change appends events to one ordered log. Each event has a `seq` that is gapless and becomes visible in commit order, so "the last `seq` I processed" is a safe cursor.
