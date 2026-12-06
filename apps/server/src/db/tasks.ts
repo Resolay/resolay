@@ -783,7 +783,7 @@ export function replaceLabelOnTasks(
     (before) => ({
       labelIds: [
         ...before.labelIds.filter((id) => !from.includes(id)),
-        ...(to === null ? [] : [to]),
+        ...(to === null || before.labelIds.includes(to) ? [] : [to]),
       ],
     }),
     by,

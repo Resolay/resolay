@@ -59,7 +59,11 @@ const toolFields = {
   list_task_statuses: ["project"],
   get_task_status: ["project", "id", "name"],
   list_task_labels: fieldsOf(listLabelsRoute.request.query),
-  save_task_label: ["id", "projectId", ...fieldsOf(UpdateLabel)],
+  save_task_label: [
+    "id",
+    "projectId",
+    ...fieldsOf(UpdateLabel.omit({ replaceProjectLabels: true })),
+  ],
   list_users: fieldsOf(listActorsRoute.request.query),
   get_user: ["query"],
   whoami: [],
@@ -389,6 +393,7 @@ describe("the MCP server", () => {
     expect(fields).toContain("projectId");
     expect(fields).not.toContain("replaceProjectLabels");
     expect(Object.keys(CreateLabel.shape)).toContain("replaceProjectLabels");
+    expect(Object.keys(UpdateLabel.shape)).toContain("replaceProjectLabels");
   });
 
   test("the read tools answer what the API answers for the same request", async () => {

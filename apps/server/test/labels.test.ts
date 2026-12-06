@@ -820,29 +820,221 @@ describe("converting project labels into a workspace-wide label", () => {
     expect(await labelIdsOf("ENG")).toEqual([wide.id]);
   });
 
-  test("renaming a label onto a taken name stays name-taken", async () => {
-    const { workspace, eng, projectLabel, createWide, labelIdsOf } =
+  test("renaming a workspace label with replaceProjectLabels replaces same-name project labels on every task", async () => {
+    const {
+      workspace,
+      ada,
+      eng,
+      ops,
+      projectLabel,
+      task,
+      labelIdsOf,
+      historyOf,
+    } = await twoProjects();
+    const size = await createGroup(workspace, workspace.admin, {
+      name: "Size",
+    });
+    const wide = await createLabel(workspace, workspace.admin, {
+      name: "defect",
+      groupId: size.id,
+    });
+    const engBug = await projectLabel(eng.id, "bug");
+    const opsBug = await projectLabel(ops.id, "bug");
+    const chore = await projectLabel(eng.id, "chore");
+    const both = await task(eng.id, "Defect and bug", [wide.id, engBug.id]);
+    const withChore = await task(eng.id, "Bug and chore", [
+      engBug.id,
+      chore.id,
+    ]);
+    const opsOnly = await task(ops.id, "Ops bug", [opsBug.id]);
+    const archived = await task(ops.id, "Archived bug", [opsBug.id]);
+    expect(
+      (await taskAction(workspace, workspace.admin, archived.id, "archive"))
+        .status,
+    ).toBe(200);
+    const untouched = await task(eng.id, "Defect only", [wide.id]);
+    const converted = [both, withChore, opsOnly, archived];
+    const historyLengths = new Map<string, number>();
+    for (const { id } of converted) {
+      historyLengths.set(id, (await historyOf(id)).length);
+    }
+    const from = await lastSeq(workspace);
+
+    const sent = await send(
+      workspace.app,
+      "PATCH",
+      `/api/v1/labels/${wide.id}`,
+      {
+        as: ada.credentials,
+        body: { name: "bug", replaceProjectLabels: true },
+      },
+    );
+    expect(sent.status, JSON.stringify(sent.body)).toBe(200);
+    expect(Label.parse(sent.body)).toEqual({ ...wide, name: "bug" });
+
+    const labelsAfter = new Map([
+      [both.id, [wide.id]],
+      [withChore.id, sorted([chore.id, wide.id])],
+      [opsOnly.id, [wide.id]],
+      [archived.id, [wide.id]],
+    ]);
+    for (const { id, labelIds } of converted) {
+      expect((await readTask(workspace, workspace.admin, id)).labelIds).toEqual(
+        labelsAfter.get(id),
+      );
+      const history = await historyOf(id);
+      expect(history).toHaveLength((historyLengths.get(id) ?? 0) + 1);
+      expect(history.at(-1)).toMatchObject({
+        actorId: ada.id,
+        changes: {
+          labelIds: { from: sorted(labelIds), to: labelsAfter.get(id) },
+        },
+      });
+    }
+    expect(
+      (await readTask(workspace, workspace.admin, untouched.id)).version,
+    ).toBe(1);
+
+    const events = await eventsAfter(workspace, from, "task.*,label.*");
+    expect(events.map((event) => [event.type, event.actor.id])).toEqual([
+      ["label.updated", ada.id],
+      ...converted.map(() => ["task.updated", ada.id]),
+      ["label.deleted", ada.id],
+      ["label.deleted", ada.id],
+    ]);
+    expect(events[0]?.subject.id).toBe(wide.id);
+    expect(
+      new Map(
+        eventsOfType(events, "task.updated").map((event) => [
+          event.subject.id,
+          event.data.previous.labelIds,
+        ]),
+      ),
+    ).toEqual(new Map(converted.map(({ id, labelIds }) => [id, labelIds])));
+    expect(
+      sorted(
+        eventsOfType(events, "label.deleted").map((event) => event.subject.id),
+      ),
+    ).toEqual(sorted([engBug.id, opsBug.id]));
+
+    expect(await labelIdsOf("ENG")).toEqual(sorted([chore.id, wide.id]));
+    expect(await labelIdsOf("OPS")).toEqual([wide.id]);
+  });
+
+  test("renaming a workspace label onto project labels' name without replaceProjectLabels is refused and says conversion is possible", async () => {
+    const { workspace, eng, ops, projectLabel, task, createWide, labelIdsOf } =
       await twoProjects();
     const engBug = await projectLabel(eng.id, "bug");
+    const opsBug = await projectLabel(ops.id, "bug");
+    const carrier = await task(eng.id, "Bug", [engBug.id]);
     const wide = Label.parse((await createWide({ name: "defect" })).body);
-    const rename = (body: Record<string, unknown>) =>
-      send(workspace.app, "PATCH", `/api/v1/labels/${wide.id}`, {
-        as: workspace.admin,
-        body,
-      });
+    const from = await lastSeq(workspace);
 
-    expect(refused(await rename({ name: "bug" }), "name-taken").detail).toBe(
-      undefined,
-    );
-    refused(
-      await rename({ name: "bug", replaceProjectLabels: true }),
-      "validation",
-    );
+    for (const body of [
+      { name: "bug" },
+      { name: "bug", replaceProjectLabels: false },
+    ]) {
+      const sent = await send(
+        workspace.app,
+        "PATCH",
+        `/api/v1/labels/${wide.id}`,
+        { as: workspace.admin, body },
+      );
+      const problem = refused(sent, "name-taken");
+      expect(problem.detail).toEqual(
+        expect.stringContaining("replaceProjectLabels: true"),
+      );
+      const text = JSON.stringify(problem);
+      for (const hidden of [eng, ops].flatMap(({ id, key, name }) => [
+        id,
+        key,
+        name,
+      ])) {
+        expect(text).not.toContain(hidden);
+      }
+      for (const hidden of [engBug.id, opsBug.id, carrier.identifier]) {
+        expect(text).not.toContain(hidden);
+      }
+    }
+
+    expect(
+      (await readTask(workspace, workspace.admin, carrier.id)).labelIds,
+    ).toEqual([engBug.id]);
     expect(await labelIdsOf("ENG")).toEqual(sorted([engBug.id, wide.id]));
-    const listed = await send(workspace.app, "GET", "/api/v1/labels", {
-      as: workspace.admin,
+    expect(await labelIdsOf("OPS")).toEqual(sorted([opsBug.id, wide.id]));
+    expect(await eventsAfter(workspace, from, "task.*,label.*")).toEqual([]);
+  });
+
+  test("renaming a workspace label with replaceProjectLabels refuses the whole conversion when a task would carry two labels of its group", async () => {
+    const { workspace, eng, ops, projectLabel, task, labelIdsOf } =
+      await twoProjects();
+    const size = await createGroup(workspace, workspace.admin, {
+      name: "Size",
     });
-    expect(page(Label).parse(listed.body).data).toEqual([wide]);
+    const small = await createLabel(workspace, workspace.admin, {
+      name: "small",
+      groupId: size.id,
+    });
+    const grouped = await createLabel(workspace, workspace.admin, {
+      name: "big",
+      groupId: size.id,
+    });
+    const ungrouped = await createLabel(workspace, workspace.admin, {
+      name: "huge",
+    });
+    const engLarge = await projectLabel(eng.id, "large");
+    const opsLarge = await projectLabel(ops.id, "large");
+    const crowded = await task(eng.id, "Crowded", [small.id, engLarge.id]);
+    const fine = await task(ops.id, "Fine", [opsLarge.id]);
+    const from = await lastSeq(workspace);
+
+    for (const [target, body] of [
+      [grouped, { name: "large", replaceProjectLabels: true }],
+      [
+        ungrouped,
+        { name: "large", groupId: size.id, replaceProjectLabels: true },
+      ],
+    ] as const) {
+      const sent = await send(
+        workspace.app,
+        "PATCH",
+        `/api/v1/labels/${target.id}`,
+        { as: workspace.admin, body },
+      );
+      expect(refused(sent, "labels-would-share-group")).toMatchObject({
+        tasks: [crowded.identifier],
+      });
+    }
+
+    expect(
+      (await readTask(workspace, workspace.admin, crowded.id)).labelIds,
+    ).toEqual(sorted([small.id, engLarge.id]));
+    expect(
+      (await readTask(workspace, workspace.admin, fine.id)).labelIds,
+    ).toEqual([opsLarge.id]);
+    expect(await labelIdsOf("OPS")).toEqual(
+      sorted([small.id, grouped.id, ungrouped.id, opsLarge.id]),
+    );
+    expect(await eventsAfter(workspace, from, "task.*,label.*")).toEqual([]);
+  });
+
+  test("renaming a project label onto a workspace label's name stays name-taken even with replaceProjectLabels", async () => {
+    const { workspace, eng, projectLabel, createWide, labelIdsOf } =
+      await twoProjects();
+    const engDefect = await projectLabel(eng.id, "defect");
+    const wide = Label.parse((await createWide({ name: "bug" })).body);
+
+    const sent = await send(
+      workspace.app,
+      "PATCH",
+      `/api/v1/labels/${engDefect.id}`,
+      {
+        as: workspace.admin,
+        body: { name: "bug", replaceProjectLabels: true },
+      },
+    );
+    expect(refused(sent, "name-taken").detail).toBeUndefined();
+    expect(await labelIdsOf("ENG")).toEqual(sorted([engDefect.id, wide.id]));
   });
 
   test("a workspace label group taking a project group's name stays name-taken", async () => {
