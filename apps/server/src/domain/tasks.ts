@@ -18,6 +18,7 @@ import {
   type UpdateTask,
 } from "@resolay/schema";
 import { type NewEvent, newEvent } from "../events/log.ts";
+import type { DependencyField } from "./dependencies.ts";
 import {
   blockedState,
   type Dependent,
@@ -31,7 +32,10 @@ import {
   unblockedByResolving,
 } from "./graph.ts";
 
-export type TaskPatch = Omit<UpdateTask, "parentId" | "projectId"> & {
+export type TaskPatch = Omit<
+  UpdateTask,
+  "parentId" | "projectId" | DependencyField
+> & {
   parentId?: TaskId | null;
 };
 export type TaskFieldValues = Pick<Task, TaskField>;
