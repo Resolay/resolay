@@ -10,6 +10,7 @@ import {
   StatusId,
   type StatusType,
   Task,
+  type TaskChange,
   TaskChangeId,
   TaskId,
   TaskIdentifier,
@@ -192,6 +193,10 @@ export function visibleTo(user: User): SQL | undefined {
   );
 }
 
+export function readableBy(user: User): SQL<boolean> {
+  return sql<boolean>`${visibleTo(user) ?? sql`true`}`;
+}
+
 export async function findTask(
   db: Queryable,
   user: User,
@@ -330,19 +335,16 @@ function handOffTargets(patch: TaskPatch): ActorId[] {
 async function lockActiveMembers(
   tx: Transaction,
   projectId: ProjectId,
-  actorIds: readonly ActorId[] | "everyone",
+  actorIds?: readonly ActorId[],
 ): Promise<Set<ActorId>> {
-  const ids = actorIds === "everyone" ? [] : [...new Set(actorIds)].sort();
-  if (actorIds !== "everyone" && ids.length === 0) return new Set();
+  if (actorIds?.length === 0) return new Set();
   const held = await tx
     .select({ actorId: projectMember.actorId })
     .from(projectMember)
     .where(
       and(
         eq(projectMember.projectId, projectId),
-        actorIds === "everyone"
-          ? undefined
-          : inArray(projectMember.actorId, ids),
+        actorIds && inArray(projectMember.actorId, [...new Set(actorIds)]),
       ),
     )
     .orderBy(asc(projectMember.actorId))
@@ -508,6 +510,21 @@ async function loadContext(
   };
 }
 
+export async function insertTaskChanges(
+  tx: Transaction,
+  changes: readonly TaskChange[],
+): Promise<void> {
+  await tx.insert(taskChange).values(
+    changes.map((change) => ({
+      id: change.id,
+      taskId: change.taskId,
+      actorId: change.actorId,
+      changes: change.changes,
+      createdAt: new Date(change.createdAt),
+    })),
+  );
+}
+
 const dateOrNull = (iso: string | null) =>
   iso === null ? null : new Date(iso);
 
@@ -574,13 +591,7 @@ async function saveTaskWrite(
         .values(added.map((labelId) => ({ taskId: after.id, labelId })));
     }
   }
-  await tx.insert(taskChange).values({
-    id: change.id,
-    taskId: change.taskId,
-    actorId: change.actorId,
-    changes: change.changes,
-    createdAt: new Date(change.createdAt),
-  });
+  await insertTaskChanges(tx, [change]);
   if (handoff) {
     await tx.insert(comment).values({
       id: handoff.id,
@@ -770,7 +781,7 @@ export async function updateTask(
   const patch = await withParent(tx, by, fields);
   if (!patch) return { refusal: { problem: "not-found" } };
   const members = moves
-    ? await lockActiveMembers(tx, destinationId, "everyone")
+    ? await lockActiveMembers(tx, destinationId)
     : await lockActiveMembers(tx, located.projectId, handOffTargets(patch));
   const labels = await labelPlacements(tx, patch.labelIds, "lock");
   const destination = moves
@@ -808,10 +819,7 @@ export async function setTaskArchived(
         updatedAt: new Date(after.updatedAt),
       })
       .where(eq(task.id, after.id));
-    await tx.insert(taskChange).values({
-      ...change,
-      createdAt: new Date(change.createdAt),
-    });
+    await insertTaskChanges(tx, [change]);
   }
   return { result: after, events };
 }

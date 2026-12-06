@@ -103,13 +103,13 @@ export function visibleCondition(viewer: Viewer): SQL | undefined {
     eq(event.type, "project.member_removed"),
     sql`${event.data}->'object'->'actor'->>'id' = ${viewer.id}`,
   );
-  return viewer.projectIds.size === 0
-    ? or(ownSubject, ownRemoval)
-    : or(
-        ownSubject,
-        ownRemoval,
-        inArray(event.projectId, [...viewer.projectIds]),
-      );
+  return or(
+    ownSubject,
+    ownRemoval,
+    viewer.projectIds.size === 0
+      ? undefined
+      : inArray(event.projectId, [...viewer.projectIds]),
+  );
 }
 
 export function projectMatches(

@@ -266,11 +266,11 @@ export function applyTaskPatch(
   }
   const enteredStatus =
     requestedStatus ??
-    (before
-      ? moved
-        ? statusAfterMove(statusOf(context.statuses, before.statusId), statuses)
-        : undefined
-      : defaultStatus(statuses));
+    (moved
+      ? statusAfterMove(statusOf(context.statuses, before.statusId), statuses)
+      : before
+        ? undefined
+        : defaultStatus(statuses));
 
   const labelIds =
     requested.labelIds && [...new Set(requested.labelIds)].sort();

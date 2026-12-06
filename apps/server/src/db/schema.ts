@@ -94,7 +94,6 @@ export const uniqueConstraint = {
   identityProviderSlug: "identity_provider_slug_unique",
   identitySubject: "user_identity_provider_subject",
   projectKey: "project_key_unique",
-  reservedProjectKey: "project_key_pkey",
   statusName: "status_project_name",
   labelGroupName: "label_group_scope_name",
   labelName: "label_scope_name",

@@ -73,7 +73,7 @@ export type EdgeNeighbors = {
 export function dependencyHistory(
   edge: Edge,
   neighbors: EdgeNeighbors,
-  linked: boolean,
+  edit: "link" | "unlink",
   by: Writer,
   draft: {
     at: string;
@@ -81,11 +81,12 @@ export function dependencyHistory(
     blockerChange: TaskChangeId;
   },
 ): TaskChange[] {
-  const edit = (ids: readonly TaskId[], id: TaskId) => {
+  const listChange = (ids: readonly TaskId[], id: TaskId) => {
     const from = [...ids].sort();
-    const to = linked
-      ? [...new Set([...from, id])].sort()
-      : from.filter((other) => other !== id);
+    const to =
+      edit === "link"
+        ? [...new Set([...from, id])].sort()
+        : from.filter((other) => other !== id);
     return { from, to };
   };
   const entry = (
@@ -102,10 +103,10 @@ export function dependencyHistory(
   });
   return [
     entry(draft.blockedChange, edge.blockedId, {
-      blockerIds: edit(neighbors.blockersOfBlocked, edge.blockerId),
+      blockerIds: listChange(neighbors.blockersOfBlocked, edge.blockerId),
     }),
     entry(draft.blockerChange, edge.blockerId, {
-      blockingIds: edit(neighbors.blockedByBlocker, edge.blockedId),
+      blockingIds: listChange(neighbors.blockedByBlocker, edge.blockedId),
     }),
   ];
 }

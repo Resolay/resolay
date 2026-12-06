@@ -10,11 +10,11 @@ import {
   type TaskSummary,
   type User,
 } from "@resolay/schema";
-import { and, asc, eq, inArray, isNotNull, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull } from "drizzle-orm";
 import { topologicalOrder } from "../domain/graph.ts";
 import type { Queryable } from "./client.ts";
 import { dependency, project, status, task } from "./schema.ts";
-import { isBlockedColumn, visibleTo } from "./tasks.ts";
+import { isBlockedColumn, readableBy } from "./tasks.ts";
 
 type Way = "up" | "down";
 
@@ -67,7 +67,7 @@ async function neighbors(
   return db
     .select({
       id: task.id,
-      readable: sql<boolean>`${visibleTo(user) ?? sql`true`}`,
+      readable: readableBy(user),
     })
     .from(task)
     .where(inArray(task.id, [...found]))

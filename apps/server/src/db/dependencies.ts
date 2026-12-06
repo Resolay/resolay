@@ -28,8 +28,13 @@ import {
 import type { Refusable } from "../events/log.ts";
 import type { Transaction } from "./client.ts";
 import { lockTaskGraph } from "./locks.ts";
-import { dependency, project, task, taskChange } from "./schema.ts";
-import { dependentsWhere, locateTask, visibleTo } from "./tasks.ts";
+import { dependency, project, task } from "./schema.ts";
+import {
+  dependentsWhere,
+  insertTaskChanges,
+  locateTask,
+  readableBy,
+} from "./tasks.ts";
 
 type NotFound = { problem: "not-found" };
 
@@ -117,13 +122,12 @@ async function cycleThrough(
   }));
   const path = pathAlong(edges, blocked.task.id, blocker.task.id);
   if (!path) return null;
-  const readable = visibleTo(user) ?? sql`true`;
   const named = await tx
     .select({
       id: task.id,
       key: project.key,
       number: task.number,
-      readable: sql<boolean>`${readable}`,
+      readable: readableBy(user),
     })
     .from(task)
     .innerJoin(project, eq(project.id, task.projectId))
@@ -160,32 +164,20 @@ async function neighborsOf(
 async function recordHistory(
   tx: Transaction,
   changes: readonly TaskChange[],
+  at: string,
 ): Promise<void> {
-  const ids = changes.map((change) => change.taskId).sort();
+  const ids = changes.map((change) => change.taskId);
   await tx
     .select({ id: task.id })
     .from(task)
     .where(inArray(task.id, ids))
     .orderBy(asc(task.id))
     .for("update");
-  for (const { taskId, createdAt } of changes) {
-    await tx
-      .update(task)
-      .set({
-        version: sql`${task.version} + 1`,
-        updatedAt: new Date(createdAt),
-      })
-      .where(eq(task.id, taskId));
-  }
-  await tx.insert(taskChange).values(
-    changes.map((change) => ({
-      id: change.id,
-      taskId: change.taskId,
-      actorId: change.actorId,
-      changes: change.changes,
-      createdAt: new Date(change.createdAt),
-    })),
-  );
+  await tx
+    .update(task)
+    .set({ version: sql`${task.version} + 1`, updatedAt: new Date(at) })
+    .where(inArray(task.id, ids));
+  await insertTaskChanges(tx, changes);
 }
 
 export async function linkTasks(
@@ -227,7 +219,8 @@ export async function linkTasks(
     });
     await recordHistory(
       tx,
-      dependencyHistory(pair, neighbors, true, by, draft),
+      dependencyHistory(pair, neighbors, "link", by, draft),
+      draft.at,
     );
   }
   return { result: outcome, events: outcome.events };
@@ -246,15 +239,17 @@ export async function unlinkTasks(
   const { blocked, blocker, existing } = loaded;
   const events = removeDependency(existing, nodeOf(blocker), blocked, by);
   if (existing) {
+    const draft = await draftDependency(tx);
     await recordHistory(
       tx,
       dependencyHistory(
         pair,
         await neighborsOf(tx, loaded),
-        false,
+        "unlink",
         by,
-        await draftDependency(tx),
+        draft,
       ),
+      draft.at,
     );
     await tx
       .delete(dependency)
