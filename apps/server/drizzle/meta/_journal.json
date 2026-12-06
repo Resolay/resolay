@@ -71,6 +71,13 @@
       "when": 1796561585672,
       "tag": "0009_agent_events",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1796577893659,
+      "tag": "0010_chat_integrations",
+      "breakpoints": true
     }
   ]
 }

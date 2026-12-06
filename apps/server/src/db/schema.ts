@@ -1,5 +1,8 @@
 import {
   type ActorId,
+  ChatEventType,
+  type ChatIntegrationId,
+  ChatTarget,
   type CommentId,
   CommentType,
   colorPattern,
@@ -55,7 +58,7 @@ const instant = () => timestamp({ withTimezone: true, mode: "date" });
 const uuidv7 = () => uuid().default(sql`uuidv7()`);
 
 function literalList(values: readonly string[]): SQL {
-  if (values.some((value) => !/^[a-z_:]+$/.test(value))) {
+  if (values.some((value) => !/^[a-z_:.]+$/.test(value))) {
     throw new Error(`Not a plain enum value list: ${values.join(", ")}`);
   }
   return sql.raw(values.map((value) => `'${value}'`).join(", "));
@@ -374,6 +377,8 @@ export const event = pgTable(
     data: jsonb().notNull().$type<Record<string, unknown>>(),
     schemaVersion: smallint().notNull().default(1),
     involvedActorIds: uuid().array().notNull().default(sql`'{}'`),
+    notifiesChannel: boolean().notNull().default(false),
+    notifiedActorIds: uuid().array().notNull().default(sql`'{}'`),
   },
   (table) => [
     index("event_occurred_at").on(table.occurredAt),
@@ -443,6 +448,84 @@ export const webhookDelivery = pgTable(
       sql`${table.state} IN (${literalList(DeliveryState.options)})`,
     ),
     index("webhook_delivery_due")
+      .on(table.nextAttemptAt)
+      .where(sql`${table.state} = 'pending'`),
+  ],
+);
+
+export const chatIntegration = pgTable(
+  "chat_integration",
+  {
+    id: uuidv7().primaryKey().$type<ChatIntegrationId>(),
+    target: text().notNull().$type<ChatTarget>(),
+    url: bytea().notNull(),
+    urlHint: text().notNull(),
+    projectId: uuid()
+      .references((): AnyPgColumn => project.id, { onDelete: "cascade" })
+      .$type<ProjectId>(),
+    types: text().array().notNull().default(sql`'{}'`).$type<ChatEventType[]>(),
+    userId: uuid()
+      .references((): AnyPgColumn => appUser.actorId)
+      .$type<ActorId>(),
+    mentions: boolean(),
+    createdById: uuid()
+      .notNull()
+      .references(() => actor.id)
+      .$type<ActorId>(),
+    disabledReason: text().$type<DisabledReason>(),
+    fanoutSeq: seq().notNull(),
+    createdAt: instant().notNull().defaultNow(),
+  },
+  (table) => {
+    const projectScope = sql`${table.projectId} IS NOT NULL AND ${table.userId} IS NULL AND ${table.mentions} IS NULL`;
+    const userScope = sql`${table.projectId} IS NULL AND ${table.userId} IS NOT NULL AND ${table.mentions} IS NOT NULL AND ${table.types} = '{}'`;
+    return [
+      check(
+        "chat_integration_target",
+        sql`${table.target} IN (${literalList(ChatTarget.options)})`,
+      ),
+      check(
+        "chat_integration_known_types",
+        sql`${table.types} <@ ARRAY[${literalList(ChatEventType.options)}]::text[]`,
+      ),
+      check(
+        "chat_integration_disabled_reason",
+        sql`${table.disabledReason} IN (${literalList(DisabledReason.options)})`,
+      ),
+      check(
+        "chat_integration_project_or_user_scope",
+        sql`(${projectScope}) OR (${userScope})`,
+      ),
+      index("chat_integration_project")
+        .on(table.projectId)
+        .where(sql`${table.projectId} IS NOT NULL`),
+      index("chat_integration_user")
+        .on(table.userId)
+        .where(sql`${table.userId} IS NOT NULL`),
+    ];
+  },
+);
+
+export const chatDelivery = pgTable(
+  "chat_delivery",
+  {
+    integrationId: uuid()
+      .notNull()
+      .references(() => chatIntegration.id, { onDelete: "cascade" }),
+    eventSeq: seq().notNull(),
+    state: text().$type<DeliveryState>().notNull().default("pending"),
+    attempt: smallint().notNull().default(0),
+    nextAttemptAt: instant().notNull().defaultNow(),
+    lastStatus: smallint(),
+    lastError: text(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.integrationId, table.eventSeq] }),
+    check(
+      "chat_delivery_state",
+      sql`${table.state} IN (${literalList(DeliveryState.options)})`,
+    ),
+    index("chat_delivery_due")
       .on(table.nextAttemptAt)
       .where(sql`${table.state} = 'pending'`),
   ],

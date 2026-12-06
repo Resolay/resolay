@@ -1,6 +1,12 @@
 import { z } from "@hono/zod-openapi";
 import type { EventType } from "./events.ts";
 
+export const ChatIntegrationId = z
+  .uuid()
+  .brand<"ChatIntegrationId">()
+  .openapi("ChatIntegrationId");
+export type ChatIntegrationId = z.infer<typeof ChatIntegrationId>;
+
 export const ChatTarget = z.enum(["discord", "slack"]).openapi("ChatTarget");
 export type ChatTarget = z.infer<typeof ChatTarget>;
 

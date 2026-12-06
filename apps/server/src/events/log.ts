@@ -17,7 +17,11 @@ import {
 } from "../db/client.ts";
 import { withContexts } from "../db/context.ts";
 import { actor, event, eventLogHead, task } from "../db/schema.ts";
-import { involvedActorIds } from "./involvement.ts";
+import {
+  involvedActorIds,
+  notifiedActorIdsPerEvent,
+  notifiesChannel,
+} from "./involvement.ts";
 
 export const eventsChannel = "resolay_events";
 
@@ -87,6 +91,7 @@ async function appendEvents(
   );
   const firstSeq = head.lastSeq - events.length + 1;
   const seqs = events.map((_, index) => firstSeq + index);
+  const notified = notifiedActorIdsPerEvent(events);
   await tx.insert(event).values(
     events.map((newEvent, index) => ({
       seq: firstSeq + index,
@@ -102,6 +107,8 @@ async function appendEvents(
         newEvent,
         holders.get(newEvent.taskId) ?? null,
       ),
+      notifiesChannel: notifiesChannel(newEvent),
+      notifiedActorIds: notified[index],
     })),
   );
   await notifyEvents(tx);
