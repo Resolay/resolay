@@ -1,5 +1,5 @@
 import type { DisabledReason } from "@resolay/schema";
-import { and, asc, eq, gt, isNull, sql } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, isNull, sql } from "drizzle-orm";
 import type pg from "pg";
 import { Webhook } from "standardwebhooks";
 import type { Database } from "../db/client.ts";
@@ -14,6 +14,7 @@ import { open, type SecretKey } from "../secret-box.ts";
 import type { EgressAllowList } from "./egress.ts";
 import { postJson } from "./http-post.ts";
 import {
+  type EventRow,
   eventsChannel,
   newEvent,
   systemActor,
@@ -181,15 +182,23 @@ type Outcome =
 
 export async function sendDue(deps: DispatcherDependencies): Promise<number> {
   const claimed = await claimDue(deps.db, sendBatch);
+  if (claimed.length === 0) return 0;
+  const seqs = new Set(claimed.map((delivery) => Number(delivery.event_seq)));
+  const rows = await deps.db
+    .select()
+    .from(event)
+    .where(inArray(event.seq, [...seqs]));
+  const eventBySeq = new Map(rows.map((row) => [row.seq, row]));
   await Promise.all(
     claimed.map((delivery) =>
-      sendOne(deps, delivery).catch((error: unknown) =>
-        record(deps, delivery, delivery.attempt + 1, {
-          kind: "failed",
-          status: null,
-          error: `dispatcher: ${String(error)}`,
-          retryAfterSeconds: null,
-        }),
+      sendOne(deps, delivery, eventBySeq.get(Number(delivery.event_seq))).catch(
+        (error: unknown) =>
+          record(deps, delivery, delivery.attempt + 1, {
+            kind: "failed",
+            status: null,
+            error: `dispatcher: ${String(error)}`,
+            retryAfterSeconds: null,
+          }),
       ),
     ),
   );
@@ -199,10 +208,9 @@ export async function sendDue(deps: DispatcherDependencies): Promise<number> {
 async function sendOne(
   deps: DispatcherDependencies,
   delivery: ClaimedDelivery,
+  row: EventRow | undefined,
 ): Promise<void> {
   const { db } = deps;
-  const eventSeq = Number(delivery.event_seq);
-  const [row] = await db.select().from(event).where(eq(event.seq, eventSeq));
   const [subscription] = await db
     .select()
     .from(webhookSubscription)
