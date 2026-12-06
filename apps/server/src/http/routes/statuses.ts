@@ -10,6 +10,7 @@ import {
 } from "@resolay/schema";
 import { eq } from "drizzle-orm";
 import { isUniqueViolation, one, type Transaction } from "../../db/client.ts";
+import { lockTaskGraph } from "../../db/locks.ts";
 import {
   type ProjectRefusal,
   projectFor,
@@ -18,6 +19,7 @@ import {
   toStatus,
 } from "../../db/projects.ts";
 import { project, status, uniqueConstraint } from "../../db/schema.ts";
+import { moveTasksOfStatus } from "../../db/tasks.ts";
 import {
   type EventActor,
   type NewEvent,
@@ -236,6 +238,7 @@ export function registerStatusRoutes(
       | { problem: "invalid-move-target" | "last-status-of-type" }
       | null
     >(db, async (tx) => {
+      await lockTaskGraph(tx);
       const found = await lockedStatuses(tx, user, id);
       if ("problem" in found) return { result: found, events: [] };
       const { target, all } = found;
@@ -249,12 +252,17 @@ export function registerStatusRoutes(
       ) {
         return { result: { problem: "last-status-of-type" }, events: [] };
       }
+      const moved = await moveTasksOfStatus(tx, user, id, moveTo);
       await tx.delete(status).where(eq(status.id, id));
       const placed = placeAmong(others, others.length);
       const shifted = await moveOthers(tx, user, placed.positions);
       return {
         result: null,
-        events: [statusEvent("status.deleted", user, target), ...shifted],
+        events: [
+          ...moved,
+          statusEvent("status.deleted", user, target),
+          ...shifted,
+        ],
       };
     });
     if (result) return problem(c, result.problem);

@@ -18,6 +18,125 @@
       }
     },
     "schemas": {
+      "ActorRef": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/ActorId"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "human",
+              "agent"
+            ]
+          },
+          "handle": {
+            "$ref": "#/components/schemas/Handle"
+          },
+          "displayName": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "handle",
+          "displayName"
+        ]
+      },
+      "ActorId": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "Handle": {
+        "type": "string",
+        "pattern": "^[a-z0-9][a-z0-9_-]{0,38}$",
+        "example": "alice"
+      },
+      "DueOn": {
+        "type": "string",
+        "format": "date",
+        "example": "2026-12-31"
+      },
+      "HandoffComment": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/CommentId"
+          },
+          "taskId": {
+            "$ref": "#/components/schemas/TaskId"
+          },
+          "authorId": {
+            "$ref": "#/components/schemas/ActorId"
+          },
+          "parentId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The comment this one answers, on the same task."
+          },
+          "body": {
+            "type": "string",
+            "description": "Markdown. Empty once the comment is deleted."
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "editedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "deletedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "handoff"
+            ]
+          },
+          "changeId": {
+            "$ref": "#/components/schemas/TaskChangeId"
+          }
+        },
+        "required": [
+          "id",
+          "taskId",
+          "authorId",
+          "parentId",
+          "body",
+          "createdAt",
+          "editedAt",
+          "deletedAt",
+          "type",
+          "changeId"
+        ],
+        "description": "The note on one hand-off, linked to its change."
+      },
+      "CommentId": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "TaskId": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "TaskChangeId": {
+        "type": "string",
+        "format": "uuid"
+      },
       "Liveness": {
         "type": "object",
         "properties": {
@@ -245,15 +364,6 @@
           "createdAt",
           "deactivatedAt"
         ]
-      },
-      "ActorId": {
-        "type": "string",
-        "format": "uuid"
-      },
-      "Handle": {
-        "type": "string",
-        "pattern": "^[a-z0-9][a-z0-9_-]{0,38}$",
-        "example": "alice"
       },
       "Email": {
         "type": "string",
@@ -1216,9 +1326,1470 @@
           },
           "color": {
             "$ref": "#/components/schemas/Color"
+          },
+          "groupId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "A group of the same project, or of the workspace, or null to ungroup the label. The tasks that carry the label follow it into the group."
           }
         },
         "additionalProperties": false
+      },
+      "Task": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/TaskId"
+          },
+          "identifier": {
+            "$ref": "#/components/schemas/TaskIdentifier"
+          },
+          "projectId": {
+            "$ref": "#/components/schemas/ProjectId"
+          },
+          "number": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "title": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string",
+            "description": "Markdown."
+          },
+          "statusId": {
+            "$ref": "#/components/schemas/StatusId"
+          },
+          "priority": {
+            "$ref": "#/components/schemas/Priority"
+          },
+          "assigneeId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The accountable actor, human or agent."
+          },
+          "delegateId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The actor who holds the ball now. Null means the assignee holds it. Never equal to `assigneeId`."
+          },
+          "parentId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The parent task, or null for a top-level task."
+          },
+          "labelIds": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LabelId"
+            }
+          },
+          "dueOn": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DueOn"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ]
+          },
+          "holderId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "`delegateId ?? assigneeId`, the actor who holds the ball."
+          },
+          "creatorId": {
+            "$ref": "#/components/schemas/ActorId"
+          },
+          "isBlocked": {
+            "type": "boolean",
+            "description": "True while the task is open and one of its blockers is neither `completed` nor `canceled`."
+          },
+          "childCounts": {
+            "$ref": "#/components/schemas/ChildCounts"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Bumped on every write. The `ETag` carries it."
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "completedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "canceledAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "archivedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "identifier",
+          "projectId",
+          "number",
+          "title",
+          "description",
+          "statusId",
+          "priority",
+          "assigneeId",
+          "delegateId",
+          "parentId",
+          "labelIds",
+          "dueOn",
+          "holderId",
+          "creatorId",
+          "isBlocked",
+          "childCounts",
+          "version",
+          "createdAt",
+          "updatedAt",
+          "completedAt",
+          "canceledAt",
+          "archivedAt"
+        ]
+      },
+      "TaskIdentifier": {
+        "type": "string",
+        "pattern": "^([A-Z][A-Z0-9]{1,9})-([1-9][0-9]{0,8})$",
+        "example": "ENG-42"
+      },
+      "Priority": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 4,
+        "description": "0 none, 1 urgent, 2 high, 3 medium, 4 low."
+      },
+      "ChildCounts": {
+        "type": "object",
+        "properties": {
+          "triage": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "backlog": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "unstarted": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "started": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "completed": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "canceled": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "triage",
+          "backlog",
+          "unstarted",
+          "started",
+          "completed",
+          "canceled"
+        ],
+        "description": "The task's children counted by their status type."
+      },
+      "TaskRef": {
+        "anyOf": [
+          {
+            "$ref": "#/components/schemas/TaskId"
+          },
+          {
+            "$ref": "#/components/schemas/TaskIdentifier"
+          }
+        ],
+        "description": "Keeps the direct children of this task."
+      },
+      "TaskSort": {
+        "type": "string",
+        "enum": [
+          "updatedAt",
+          "-updatedAt",
+          "createdAt",
+          "-createdAt",
+          "priority",
+          "-priority"
+        ],
+        "default": "-updatedAt",
+        "description": "A leading `-` sorts descending. `priority` puts urgent first and no priority last."
+      },
+      "TaskWriteResult": {
+        "type": "object",
+        "properties": {
+          "task": {
+            "$ref": "#/components/schemas/Task"
+          },
+          "change": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "change"
+                ]
+              },
+              "change": {
+                "$ref": "#/components/schemas/TaskChange"
+              },
+              "handoff": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "id": {
+                    "$ref": "#/components/schemas/CommentId"
+                  },
+                  "taskId": {
+                    "$ref": "#/components/schemas/TaskId"
+                  },
+                  "authorId": {
+                    "$ref": "#/components/schemas/ActorId"
+                  },
+                  "parentId": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "uuid",
+                    "description": "The comment this one answers, on the same task."
+                  },
+                  "body": {
+                    "type": "string",
+                    "description": "Markdown. Empty once the comment is deleted."
+                  },
+                  "createdAt": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "editedAt": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date-time"
+                  },
+                  "deletedAt": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date-time"
+                  },
+                  "type": {
+                    "type": "string",
+                    "enum": [
+                      "handoff"
+                    ]
+                  },
+                  "changeId": {
+                    "$ref": "#/components/schemas/TaskChangeId"
+                  }
+                },
+                "required": [
+                  "id",
+                  "taskId",
+                  "authorId",
+                  "parentId",
+                  "body",
+                  "createdAt",
+                  "editedAt",
+                  "deletedAt",
+                  "type",
+                  "changeId"
+                ],
+                "description": "The write's hand-off note. A deleted note keeps its place with an empty body and `deletedAt` set."
+              }
+            },
+            "required": [
+              "kind",
+              "change",
+              "handoff"
+            ],
+            "description": "The write's history entry with its handoff comment, or null when the write changed nothing."
+          }
+        },
+        "required": [
+          "task",
+          "change"
+        ]
+      },
+      "TaskChange": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/TaskChangeId"
+          },
+          "taskId": {
+            "$ref": "#/components/schemas/TaskId"
+          },
+          "actorId": {
+            "$ref": "#/components/schemas/ActorId"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "changes": {
+            "$ref": "#/components/schemas/TaskChanges"
+          },
+          "relay": {
+            "type": "boolean",
+            "description": "True when the write changed `assigneeId` or `delegateId`, which makes it an entry of the relay trail."
+          }
+        },
+        "required": [
+          "id",
+          "taskId",
+          "actorId",
+          "createdAt",
+          "changes",
+          "relay"
+        ]
+      },
+      "TaskChanges": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "object",
+            "properties": {
+              "from": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "to": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "from",
+              "to"
+            ]
+          },
+          "description": {
+            "type": "object",
+            "properties": {
+              "from": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Markdown."
+              },
+              "to": {
+                "type": "string",
+                "description": "Markdown."
+              }
+            },
+            "required": [
+              "from",
+              "to"
+            ]
+          },
+          "statusId": {
+            "type": "object",
+            "properties": {
+              "from": {
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/StatusId"
+                  },
+                  {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                ]
+              },
+              "to": {
+                "$ref": "#/components/schemas/StatusId"
+              }
+            },
+            "required": [
+              "from",
+              "to"
+            ]
+          },
+          "priority": {
+            "type": "object",
+            "properties": {
+              "from": {
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/Priority"
+                  },
+                  {
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  }
+                ]
+              },
+              "to": {
+                "$ref": "#/components/schemas/Priority"
+              }
+            },
+            "required": [
+              "from",
+              "to"
+            ]
+          },
+          "assigneeId": {
+            "type": "object",
+            "properties": {
+              "from": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "uuid",
+                "description": "The accountable actor, human or agent."
+              },
+              "to": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "uuid",
+                "description": "The accountable actor, human or agent."
+              }
+            },
+            "required": [
+              "from",
+              "to"
+            ]
+          },
+          "delegateId": {
+            "type": "object",
+            "properties": {
+              "from": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "uuid",
+                "description": "The actor who holds the ball now. Null means the assignee holds it. Never equal to `assigneeId`."
+              },
+              "to": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "uuid",
+                "description": "The actor who holds the ball now. Null means the assignee holds it. Never equal to `assigneeId`."
+              }
+            },
+            "required": [
+              "from",
+              "to"
+            ]
+          },
+          "parentId": {
+            "type": "object",
+            "properties": {
+              "from": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "uuid",
+                "description": "The parent task, or null for a top-level task."
+              },
+              "to": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "uuid",
+                "description": "The parent task, or null for a top-level task."
+              }
+            },
+            "required": [
+              "from",
+              "to"
+            ]
+          },
+          "labelIds": {
+            "type": "object",
+            "properties": {
+              "from": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "$ref": "#/components/schemas/LabelId"
+                }
+              },
+              "to": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/LabelId"
+                }
+              }
+            },
+            "required": [
+              "from",
+              "to"
+            ]
+          },
+          "dueOn": {
+            "type": "object",
+            "properties": {
+              "from": {
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/DueOn"
+                  },
+                  {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                ]
+              },
+              "to": {
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/DueOn"
+                  },
+                  {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                ]
+              }
+            },
+            "required": [
+              "from",
+              "to"
+            ]
+          }
+        },
+        "description": "The changed fields only. `from` is null for every field of a new task."
+      },
+      "CreateTask": {
+        "type": "object",
+        "properties": {
+          "projectId": {
+            "$ref": "#/components/schemas/ProjectId"
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 100000,
+            "description": "Markdown."
+          },
+          "statusId": {
+            "$ref": "#/components/schemas/StatusId"
+          },
+          "priority": {
+            "$ref": "#/components/schemas/Priority"
+          },
+          "assigneeId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "An active member of the task's project, or null."
+          },
+          "delegateId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "An active member of the task's project, or null to hand the task back to its assignee. The assignee itself is stored as null."
+          },
+          "parentId": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TaskId"
+              },
+              {
+                "$ref": "#/components/schemas/TaskIdentifier"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The parent task's UUID or identifier, or null to detach the task. The parent may be in another project the caller can read, and may not be the task itself or one of its descendants."
+          },
+          "labelIds": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LabelId"
+            },
+            "maxItems": 50,
+            "description": "Workspace-wide labels or labels of the task's project, at most one per group. Replaces the task's labels."
+          },
+          "dueOn": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DueOn"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ]
+          },
+          "handoffNote": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 20000,
+            "description": "Markdown, stored as a `handoff` comment linked to this write's change. Only a write that changes `assigneeId` or `delegateId` may carry one."
+          }
+        },
+        "required": [
+          "projectId",
+          "title"
+        ],
+        "additionalProperties": false,
+        "description": "Without `statusId`, the task gets the project's first `triage` status, or its first `backlog` status when it has no triage."
+      },
+      "TaskDetail": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Task"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "relay": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ChangeTimelineItem"
+                },
+                "description": "With `include=relay`: the relay trail, oldest first, each hand-off with its note."
+              },
+              "graph": {
+                "$ref": "#/components/schemas/TaskGraph"
+              },
+              "comments": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/DiscussionComment"
+                },
+                "description": "With `include=comments`: the latest 20 comments that are not hand-off notes, oldest first."
+              }
+            }
+          }
+        ]
+      },
+      "ChangeTimelineItem": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "change"
+            ]
+          },
+          "change": {
+            "$ref": "#/components/schemas/TaskChange"
+          },
+          "handoff": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "id": {
+                "$ref": "#/components/schemas/CommentId"
+              },
+              "taskId": {
+                "$ref": "#/components/schemas/TaskId"
+              },
+              "authorId": {
+                "$ref": "#/components/schemas/ActorId"
+              },
+              "parentId": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "uuid",
+                "description": "The comment this one answers, on the same task."
+              },
+              "body": {
+                "type": "string",
+                "description": "Markdown. Empty once the comment is deleted."
+              },
+              "createdAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "editedAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "deletedAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "handoff"
+                ]
+              },
+              "changeId": {
+                "$ref": "#/components/schemas/TaskChangeId"
+              }
+            },
+            "required": [
+              "id",
+              "taskId",
+              "authorId",
+              "parentId",
+              "body",
+              "createdAt",
+              "editedAt",
+              "deletedAt",
+              "type",
+              "changeId"
+            ],
+            "description": "The write's hand-off note. A deleted note keeps its place with an empty body and `deletedAt` set."
+          }
+        },
+        "required": [
+          "kind",
+          "change",
+          "handoff"
+        ]
+      },
+      "TaskGraph": {
+        "type": "object",
+        "properties": {
+          "nodes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TaskSummary"
+            }
+          },
+          "edges": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GraphEdge"
+            },
+            "description": "Every edge of the requested kinds between two nodes."
+          },
+          "truncated": {
+            "type": "boolean",
+            "description": "True when the 500-node cap left out tasks the walk reached."
+          }
+        },
+        "required": [
+          "nodes",
+          "edges",
+          "truncated"
+        ],
+        "description": "With `include=graph`: the parent, the children, the blockers, and the tasks this one blocks."
+      },
+      "TaskSummary": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/TaskId"
+          },
+          "identifier": {
+            "$ref": "#/components/schemas/TaskIdentifier"
+          },
+          "title": {
+            "type": "string"
+          },
+          "statusType": {
+            "$ref": "#/components/schemas/StatusType"
+          },
+          "assigneeId": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ActorId"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ]
+          },
+          "delegateId": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ActorId"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ]
+          },
+          "holderId": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ActorId"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ]
+          },
+          "isBlocked": {
+            "type": "boolean"
+          },
+          "parentId": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TaskId"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "identifier",
+          "title",
+          "statusType",
+          "assigneeId",
+          "delegateId",
+          "holderId",
+          "isBlocked",
+          "parentId"
+        ]
+      },
+      "GraphEdge": {
+        "type": "object",
+        "properties": {
+          "from": {
+            "$ref": "#/components/schemas/TaskId"
+          },
+          "to": {
+            "$ref": "#/components/schemas/TaskId"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/GraphEdgeKind"
+          }
+        },
+        "required": [
+          "from",
+          "to",
+          "kind"
+        ],
+        "description": "A `parent` edge runs from a parent to its child. A `blocks` edge runs from a blocker to the task that waits for it."
+      },
+      "GraphEdgeKind": {
+        "type": "string",
+        "enum": [
+          "parent",
+          "blocks"
+        ]
+      },
+      "DiscussionComment": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "$ref": "#/components/schemas/CommentId"
+              },
+              "taskId": {
+                "$ref": "#/components/schemas/TaskId"
+              },
+              "authorId": {
+                "$ref": "#/components/schemas/ActorId"
+              },
+              "parentId": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "uuid",
+                "description": "The comment this one answers, on the same task."
+              },
+              "body": {
+                "type": "string",
+                "description": "Markdown. Empty once the comment is deleted."
+              },
+              "createdAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "editedAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "deletedAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "comment"
+                ]
+              },
+              "changeId": {
+                "type": "null"
+              }
+            },
+            "required": [
+              "id",
+              "taskId",
+              "authorId",
+              "parentId",
+              "body",
+              "createdAt",
+              "editedAt",
+              "deletedAt",
+              "type",
+              "changeId"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "$ref": "#/components/schemas/CommentId"
+              },
+              "taskId": {
+                "$ref": "#/components/schemas/TaskId"
+              },
+              "authorId": {
+                "$ref": "#/components/schemas/ActorId"
+              },
+              "parentId": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "uuid",
+                "description": "The comment this one answers, on the same task."
+              },
+              "body": {
+                "type": "string",
+                "description": "Markdown. Empty once the comment is deleted."
+              },
+              "createdAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "editedAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "deletedAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "agent_progress"
+                ]
+              },
+              "changeId": {
+                "type": "null"
+              }
+            },
+            "required": [
+              "id",
+              "taskId",
+              "authorId",
+              "parentId",
+              "body",
+              "createdAt",
+              "editedAt",
+              "deletedAt",
+              "type",
+              "changeId"
+            ]
+          }
+        ],
+        "description": "A comment that is not a hand-off note."
+      },
+      "UpdateTask": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 100000,
+            "description": "Markdown."
+          },
+          "statusId": {
+            "$ref": "#/components/schemas/StatusId"
+          },
+          "priority": {
+            "$ref": "#/components/schemas/Priority"
+          },
+          "assigneeId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "An active member of the task's project, or null."
+          },
+          "delegateId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "An active member of the task's project, or null to hand the task back to its assignee. The assignee itself is stored as null."
+          },
+          "parentId": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TaskId"
+              },
+              {
+                "$ref": "#/components/schemas/TaskIdentifier"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The parent task's UUID or identifier, or null to detach the task. The parent may be in another project the caller can read, and may not be the task itself or one of its descendants."
+          },
+          "labelIds": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LabelId"
+            },
+            "maxItems": 50,
+            "description": "Workspace-wide labels or labels of the task's project, at most one per group. Replaces the task's labels."
+          },
+          "dueOn": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/DueOn"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ]
+          },
+          "handoffNote": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 20000,
+            "description": "Markdown, stored as a `handoff` comment linked to this write's change. Only a write that changes `assigneeId` or `delegateId` may carry one."
+          }
+        },
+        "additionalProperties": false,
+        "description": "The fields to change. A task never moves to another project, so `projectId` is not accepted."
+      },
+      "Dependency": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/DependencyId"
+          },
+          "blockerId": {
+            "$ref": "#/components/schemas/TaskId"
+          },
+          "blockedId": {
+            "$ref": "#/components/schemas/TaskId"
+          },
+          "createdById": {
+            "$ref": "#/components/schemas/ActorId"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "blockerId",
+          "blockedId",
+          "createdById",
+          "createdAt"
+        ],
+        "description": "A `blocks` edge: the task `blockedId` waits for the task `blockerId`."
+      },
+      "DependencyId": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "CreateDependency": {
+        "type": "object",
+        "properties": {
+          "blockerId": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TaskRef"
+              },
+              {
+                "description": "The UUID or identifier of the task that blocks this one. It may be in another project the caller can read."
+              }
+            ]
+          }
+        },
+        "required": [
+          "blockerId"
+        ],
+        "additionalProperties": false
+      },
+      "Timeline": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TimelineItem"
+            }
+          }
+        },
+        "required": [
+          "data"
+        ]
+      },
+      "TimelineItem": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/ChangeTimelineItem"
+          },
+          {
+            "$ref": "#/components/schemas/CommentTimelineItem"
+          }
+        ],
+        "discriminator": {
+          "propertyName": "kind",
+          "mapping": {
+            "change": "#/components/schemas/ChangeTimelineItem",
+            "comment": "#/components/schemas/CommentTimelineItem"
+          }
+        }
+      },
+      "CommentTimelineItem": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "comment"
+            ]
+          },
+          "comment": {
+            "$ref": "#/components/schemas/DiscussionComment"
+          }
+        },
+        "required": [
+          "kind",
+          "comment"
+        ]
+      },
+      "GraphDirection": {
+        "type": "string",
+        "enum": [
+          "up",
+          "down",
+          "both"
+        ],
+        "default": "both",
+        "description": "`up` walks to parents and blockers, `down` to children and the tasks it blocks, and `both` does each walk."
+      },
+      "Comment": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "$ref": "#/components/schemas/CommentId"
+              },
+              "taskId": {
+                "$ref": "#/components/schemas/TaskId"
+              },
+              "authorId": {
+                "$ref": "#/components/schemas/ActorId"
+              },
+              "parentId": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "uuid",
+                "description": "The comment this one answers, on the same task."
+              },
+              "body": {
+                "type": "string",
+                "description": "Markdown. Empty once the comment is deleted."
+              },
+              "createdAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "editedAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "deletedAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "comment"
+                ]
+              },
+              "changeId": {
+                "type": "null"
+              }
+            },
+            "required": [
+              "id",
+              "taskId",
+              "authorId",
+              "parentId",
+              "body",
+              "createdAt",
+              "editedAt",
+              "deletedAt",
+              "type",
+              "changeId"
+            ]
+          },
+          {
+            "$ref": "#/components/schemas/HandoffComment"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "$ref": "#/components/schemas/CommentId"
+              },
+              "taskId": {
+                "$ref": "#/components/schemas/TaskId"
+              },
+              "authorId": {
+                "$ref": "#/components/schemas/ActorId"
+              },
+              "parentId": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "uuid",
+                "description": "The comment this one answers, on the same task."
+              },
+              "body": {
+                "type": "string",
+                "description": "Markdown. Empty once the comment is deleted."
+              },
+              "createdAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "editedAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "deletedAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "agent_progress"
+                ]
+              },
+              "changeId": {
+                "type": "null"
+              }
+            },
+            "required": [
+              "id",
+              "taskId",
+              "authorId",
+              "parentId",
+              "body",
+              "createdAt",
+              "editedAt",
+              "deletedAt",
+              "type",
+              "changeId"
+            ]
+          }
+        ]
+      },
+      "CommentType": {
+        "type": "string",
+        "enum": [
+          "comment",
+          "handoff",
+          "agent_progress"
+        ],
+        "description": "Keeps the comments of this type."
+      },
+      "CreateComment": {
+        "type": "object",
+        "properties": {
+          "body": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 20000,
+            "description": "Markdown. `@handle` mentions an actor."
+          },
+          "type": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/CommentType"
+              },
+              {
+                "description": "`comment`, or `agent_progress` for an agent's progress report. A `handoff` note is written only with its hand-off, as the `handoffNote` of a task write."
+              }
+            ]
+          },
+          "parentId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "default": null,
+            "description": "The comment this one answers, on the same task."
+          }
+        },
+        "required": [
+          "body"
+        ],
+        "additionalProperties": false
+      },
+      "UpdateComment": {
+        "type": "object",
+        "properties": {
+          "body": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 20000,
+            "description": "Markdown. `@handle` mentions an actor."
+          }
+        },
+        "required": [
+          "body"
+        ],
+        "additionalProperties": false,
+        "description": "A comment keeps its type and its change."
       },
       "EventsPage": {
         "type": "object",
@@ -1294,6 +2865,45 @@
           },
           {
             "$ref": "#/components/schemas/LabelDeletedEvent"
+          },
+          {
+            "$ref": "#/components/schemas/TaskCreatedEvent"
+          },
+          {
+            "$ref": "#/components/schemas/TaskUpdatedEvent"
+          },
+          {
+            "$ref": "#/components/schemas/TaskArchivedEvent"
+          },
+          {
+            "$ref": "#/components/schemas/TaskRestoredEvent"
+          },
+          {
+            "$ref": "#/components/schemas/TaskUnblockedEvent"
+          },
+          {
+            "$ref": "#/components/schemas/TaskChildrenResolvedEvent"
+          },
+          {
+            "$ref": "#/components/schemas/DependencyCreatedEvent"
+          },
+          {
+            "$ref": "#/components/schemas/DependencyDeletedEvent"
+          },
+          {
+            "$ref": "#/components/schemas/TaskAssignedEvent"
+          },
+          {
+            "$ref": "#/components/schemas/TaskDelegatedEvent"
+          },
+          {
+            "$ref": "#/components/schemas/CommentCreatedEvent"
+          },
+          {
+            "$ref": "#/components/schemas/CommentUpdatedEvent"
+          },
+          {
+            "$ref": "#/components/schemas/CommentDeletedEvent"
           }
         ],
         "discriminator": {
@@ -1316,7 +2926,20 @@
             "label_group.updated": "#/components/schemas/LabelGroupUpdatedEvent",
             "label.created": "#/components/schemas/LabelCreatedEvent",
             "label.updated": "#/components/schemas/LabelUpdatedEvent",
-            "label.deleted": "#/components/schemas/LabelDeletedEvent"
+            "label.deleted": "#/components/schemas/LabelDeletedEvent",
+            "task.created": "#/components/schemas/TaskCreatedEvent",
+            "task.updated": "#/components/schemas/TaskUpdatedEvent",
+            "task.archived": "#/components/schemas/TaskArchivedEvent",
+            "task.restored": "#/components/schemas/TaskRestoredEvent",
+            "task.unblocked": "#/components/schemas/TaskUnblockedEvent",
+            "task.children_resolved": "#/components/schemas/TaskChildrenResolvedEvent",
+            "dependency.created": "#/components/schemas/DependencyCreatedEvent",
+            "dependency.deleted": "#/components/schemas/DependencyDeletedEvent",
+            "task.assigned": "#/components/schemas/TaskAssignedEvent",
+            "task.delegated": "#/components/schemas/TaskDelegatedEvent",
+            "comment.created": "#/components/schemas/CommentCreatedEvent",
+            "comment.updated": "#/components/schemas/CommentUpdatedEvent",
+            "comment.deleted": "#/components/schemas/CommentDeletedEvent"
           }
         }
       },
@@ -1365,11 +2988,17 @@
             ]
           },
           "taskId": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "uuid"
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TaskId"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ]
           },
           "projectId": {
             "allOf": [
@@ -1445,7 +3074,10 @@
           "project",
           "status",
           "label_group",
-          "label"
+          "label",
+          "task",
+          "comment",
+          "dependency"
         ]
       },
       "ActorUpdatedEvent": {
@@ -1493,11 +3125,17 @@
             ]
           },
           "taskId": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "uuid"
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TaskId"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ]
           },
           "projectId": {
             "allOf": [
@@ -1635,11 +3273,17 @@
             ]
           },
           "taskId": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "uuid"
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TaskId"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ]
           },
           "projectId": {
             "allOf": [
@@ -1736,11 +3380,17 @@
             ]
           },
           "taskId": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "uuid"
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TaskId"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ]
           },
           "projectId": {
             "allOf": [
@@ -1849,11 +3499,17 @@
             ]
           },
           "taskId": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "uuid"
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TaskId"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ]
           },
           "projectId": {
             "allOf": [
@@ -1974,11 +3630,17 @@
             ]
           },
           "taskId": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "uuid"
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TaskId"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ]
           },
           "projectId": {
             "allOf": [
@@ -2107,11 +3769,17 @@
             ]
           },
           "taskId": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "uuid"
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TaskId"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ]
           },
           "projectId": {
             "allOf": [
@@ -2233,11 +3901,17 @@
             ]
           },
           "taskId": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "uuid"
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TaskId"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ]
           },
           "projectId": {
             "allOf": [
@@ -2334,11 +4008,17 @@
             ]
           },
           "taskId": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "uuid"
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TaskId"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ]
           },
           "projectId": {
             "allOf": [
@@ -2447,11 +4127,17 @@
             ]
           },
           "taskId": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "uuid"
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TaskId"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ]
           },
           "projectId": {
             "allOf": [
@@ -2548,11 +4234,17 @@
             ]
           },
           "taskId": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "uuid"
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TaskId"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ]
           },
           "projectId": {
             "allOf": [
@@ -2649,11 +4341,17 @@
             ]
           },
           "taskId": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "uuid"
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TaskId"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ]
           },
           "projectId": {
             "allOf": [
@@ -2775,11 +4473,17 @@
             ]
           },
           "taskId": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "uuid"
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TaskId"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ]
           },
           "projectId": {
             "allOf": [
@@ -2876,11 +4580,17 @@
             ]
           },
           "taskId": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "uuid"
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TaskId"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ]
           },
           "projectId": {
             "allOf": [
@@ -2977,11 +4687,17 @@
             ]
           },
           "taskId": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "uuid"
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TaskId"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ]
           },
           "projectId": {
             "allOf": [
@@ -3098,11 +4814,17 @@
             ]
           },
           "taskId": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "uuid"
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TaskId"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ]
           },
           "projectId": {
             "allOf": [
@@ -3199,11 +4921,17 @@
             ]
           },
           "taskId": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "uuid"
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TaskId"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ]
           },
           "projectId": {
             "allOf": [
@@ -3336,11 +5064,17 @@
             ]
           },
           "taskId": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "uuid"
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TaskId"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ]
           },
           "projectId": {
             "allOf": [
@@ -3376,6 +5110,1718 @@
             },
             "required": [
               "object"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "seq",
+          "occurredAt",
+          "actor",
+          "subject",
+          "taskId",
+          "projectId",
+          "schemaVersion",
+          "type",
+          "data"
+        ]
+      },
+      "TaskCreatedEvent": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/EventId"
+          },
+          "seq": {
+            "$ref": "#/components/schemas/EventSeq"
+          },
+          "occurredAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "actor": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "$ref": "#/components/schemas/ActorId"
+              },
+              "kind": {
+                "$ref": "#/components/schemas/ActorKind"
+              }
+            },
+            "required": [
+              "id",
+              "kind"
+            ]
+          },
+          "subject": {
+            "type": "object",
+            "properties": {
+              "type": {
+                "$ref": "#/components/schemas/SubjectType"
+              },
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              }
+            },
+            "required": [
+              "type",
+              "id"
+            ]
+          },
+          "taskId": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TaskId"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ]
+          },
+          "projectId": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ]
+          },
+          "schemaVersion": {
+            "type": "number",
+            "enum": [
+              1
+            ]
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "task.created"
+            ]
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "object": {
+                "$ref": "#/components/schemas/Task"
+              }
+            },
+            "required": [
+              "object"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "seq",
+          "occurredAt",
+          "actor",
+          "subject",
+          "taskId",
+          "projectId",
+          "schemaVersion",
+          "type",
+          "data"
+        ]
+      },
+      "TaskUpdatedEvent": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/EventId"
+          },
+          "seq": {
+            "$ref": "#/components/schemas/EventSeq"
+          },
+          "occurredAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "actor": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "$ref": "#/components/schemas/ActorId"
+              },
+              "kind": {
+                "$ref": "#/components/schemas/ActorKind"
+              }
+            },
+            "required": [
+              "id",
+              "kind"
+            ]
+          },
+          "subject": {
+            "type": "object",
+            "properties": {
+              "type": {
+                "$ref": "#/components/schemas/SubjectType"
+              },
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              }
+            },
+            "required": [
+              "type",
+              "id"
+            ]
+          },
+          "taskId": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TaskId"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ]
+          },
+          "projectId": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ]
+          },
+          "schemaVersion": {
+            "type": "number",
+            "enum": [
+              1
+            ]
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "task.updated"
+            ]
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "object": {
+                "$ref": "#/components/schemas/Task"
+              },
+              "previous": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "$ref": "#/components/schemas/TaskId"
+                  },
+                  "identifier": {
+                    "$ref": "#/components/schemas/TaskIdentifier"
+                  },
+                  "projectId": {
+                    "$ref": "#/components/schemas/ProjectId"
+                  },
+                  "number": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "title": {
+                    "type": "string"
+                  },
+                  "description": {
+                    "type": "string",
+                    "description": "Markdown."
+                  },
+                  "statusId": {
+                    "$ref": "#/components/schemas/StatusId"
+                  },
+                  "priority": {
+                    "$ref": "#/components/schemas/Priority"
+                  },
+                  "assigneeId": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "uuid",
+                    "description": "The accountable actor, human or agent."
+                  },
+                  "delegateId": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "uuid",
+                    "description": "The actor who holds the ball now. Null means the assignee holds it. Never equal to `assigneeId`."
+                  },
+                  "parentId": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "uuid",
+                    "description": "The parent task, or null for a top-level task."
+                  },
+                  "labelIds": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/LabelId"
+                    }
+                  },
+                  "dueOn": {
+                    "allOf": [
+                      {
+                        "$ref": "#/components/schemas/DueOn"
+                      },
+                      {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    ]
+                  },
+                  "holderId": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "uuid",
+                    "description": "`delegateId ?? assigneeId`, the actor who holds the ball."
+                  },
+                  "creatorId": {
+                    "$ref": "#/components/schemas/ActorId"
+                  },
+                  "isBlocked": {
+                    "type": "boolean",
+                    "description": "True while the task is open and one of its blockers is neither `completed` nor `canceled`."
+                  },
+                  "childCounts": {
+                    "$ref": "#/components/schemas/ChildCounts"
+                  },
+                  "version": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "Bumped on every write. The `ETag` carries it."
+                  },
+                  "createdAt": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "updatedAt": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "completedAt": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date-time"
+                  },
+                  "canceledAt": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date-time"
+                  },
+                  "archivedAt": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date-time"
+                  }
+                }
+              }
+            },
+            "required": [
+              "object",
+              "previous"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "seq",
+          "occurredAt",
+          "actor",
+          "subject",
+          "taskId",
+          "projectId",
+          "schemaVersion",
+          "type",
+          "data"
+        ]
+      },
+      "TaskArchivedEvent": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/EventId"
+          },
+          "seq": {
+            "$ref": "#/components/schemas/EventSeq"
+          },
+          "occurredAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "actor": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "$ref": "#/components/schemas/ActorId"
+              },
+              "kind": {
+                "$ref": "#/components/schemas/ActorKind"
+              }
+            },
+            "required": [
+              "id",
+              "kind"
+            ]
+          },
+          "subject": {
+            "type": "object",
+            "properties": {
+              "type": {
+                "$ref": "#/components/schemas/SubjectType"
+              },
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              }
+            },
+            "required": [
+              "type",
+              "id"
+            ]
+          },
+          "taskId": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TaskId"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ]
+          },
+          "projectId": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ]
+          },
+          "schemaVersion": {
+            "type": "number",
+            "enum": [
+              1
+            ]
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "task.archived"
+            ]
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "object": {
+                "$ref": "#/components/schemas/Task"
+              }
+            },
+            "required": [
+              "object"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "seq",
+          "occurredAt",
+          "actor",
+          "subject",
+          "taskId",
+          "projectId",
+          "schemaVersion",
+          "type",
+          "data"
+        ]
+      },
+      "TaskRestoredEvent": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/EventId"
+          },
+          "seq": {
+            "$ref": "#/components/schemas/EventSeq"
+          },
+          "occurredAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "actor": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "$ref": "#/components/schemas/ActorId"
+              },
+              "kind": {
+                "$ref": "#/components/schemas/ActorKind"
+              }
+            },
+            "required": [
+              "id",
+              "kind"
+            ]
+          },
+          "subject": {
+            "type": "object",
+            "properties": {
+              "type": {
+                "$ref": "#/components/schemas/SubjectType"
+              },
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              }
+            },
+            "required": [
+              "type",
+              "id"
+            ]
+          },
+          "taskId": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TaskId"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ]
+          },
+          "projectId": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ]
+          },
+          "schemaVersion": {
+            "type": "number",
+            "enum": [
+              1
+            ]
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "task.restored"
+            ]
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "object": {
+                "$ref": "#/components/schemas/Task"
+              }
+            },
+            "required": [
+              "object"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "seq",
+          "occurredAt",
+          "actor",
+          "subject",
+          "taskId",
+          "projectId",
+          "schemaVersion",
+          "type",
+          "data"
+        ]
+      },
+      "TaskUnblockedEvent": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/EventId"
+          },
+          "seq": {
+            "$ref": "#/components/schemas/EventSeq"
+          },
+          "occurredAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "actor": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "$ref": "#/components/schemas/ActorId"
+              },
+              "kind": {
+                "$ref": "#/components/schemas/ActorKind"
+              }
+            },
+            "required": [
+              "id",
+              "kind"
+            ]
+          },
+          "subject": {
+            "type": "object",
+            "properties": {
+              "type": {
+                "$ref": "#/components/schemas/SubjectType"
+              },
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              }
+            },
+            "required": [
+              "type",
+              "id"
+            ]
+          },
+          "taskId": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TaskId"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ]
+          },
+          "projectId": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ]
+          },
+          "schemaVersion": {
+            "type": "number",
+            "enum": [
+              1
+            ]
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "task.unblocked"
+            ]
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "object": {
+                "$ref": "#/components/schemas/Task"
+              },
+              "blockers": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ResolvedTask"
+                },
+                "description": "Every blocker of the task, each with its status type."
+              }
+            },
+            "required": [
+              "object",
+              "blockers"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "seq",
+          "occurredAt",
+          "actor",
+          "subject",
+          "taskId",
+          "projectId",
+          "schemaVersion",
+          "type",
+          "data"
+        ]
+      },
+      "ResolvedTask": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/TaskId"
+          },
+          "identifier": {
+            "$ref": "#/components/schemas/TaskIdentifier"
+          },
+          "statusType": {
+            "$ref": "#/components/schemas/ResolvedStatusType"
+          }
+        },
+        "required": [
+          "id",
+          "identifier",
+          "statusType"
+        ],
+        "description": "A task in a `completed` or `canceled` status."
+      },
+      "ResolvedStatusType": {
+        "type": "string",
+        "enum": [
+          "completed",
+          "canceled"
+        ]
+      },
+      "TaskChildrenResolvedEvent": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/EventId"
+          },
+          "seq": {
+            "$ref": "#/components/schemas/EventSeq"
+          },
+          "occurredAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "actor": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "$ref": "#/components/schemas/ActorId"
+              },
+              "kind": {
+                "$ref": "#/components/schemas/ActorKind"
+              }
+            },
+            "required": [
+              "id",
+              "kind"
+            ]
+          },
+          "subject": {
+            "type": "object",
+            "properties": {
+              "type": {
+                "$ref": "#/components/schemas/SubjectType"
+              },
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              }
+            },
+            "required": [
+              "type",
+              "id"
+            ]
+          },
+          "taskId": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TaskId"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ]
+          },
+          "projectId": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ]
+          },
+          "schemaVersion": {
+            "type": "number",
+            "enum": [
+              1
+            ]
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "task.children_resolved"
+            ]
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "object": {
+                "$ref": "#/components/schemas/Task"
+              },
+              "children": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ResolvedTask"
+                },
+                "description": "Every child of the task, each with its status type."
+              }
+            },
+            "required": [
+              "object",
+              "children"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "seq",
+          "occurredAt",
+          "actor",
+          "subject",
+          "taskId",
+          "projectId",
+          "schemaVersion",
+          "type",
+          "data"
+        ]
+      },
+      "DependencyCreatedEvent": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/EventId"
+          },
+          "seq": {
+            "$ref": "#/components/schemas/EventSeq"
+          },
+          "occurredAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "actor": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "$ref": "#/components/schemas/ActorId"
+              },
+              "kind": {
+                "$ref": "#/components/schemas/ActorKind"
+              }
+            },
+            "required": [
+              "id",
+              "kind"
+            ]
+          },
+          "subject": {
+            "type": "object",
+            "properties": {
+              "type": {
+                "$ref": "#/components/schemas/SubjectType"
+              },
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              }
+            },
+            "required": [
+              "type",
+              "id"
+            ]
+          },
+          "taskId": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TaskId"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ]
+          },
+          "projectId": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ]
+          },
+          "schemaVersion": {
+            "type": "number",
+            "enum": [
+              1
+            ]
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "dependency.created"
+            ]
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "object": {
+                "$ref": "#/components/schemas/Dependency"
+              }
+            },
+            "required": [
+              "object"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "seq",
+          "occurredAt",
+          "actor",
+          "subject",
+          "taskId",
+          "projectId",
+          "schemaVersion",
+          "type",
+          "data"
+        ]
+      },
+      "DependencyDeletedEvent": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/EventId"
+          },
+          "seq": {
+            "$ref": "#/components/schemas/EventSeq"
+          },
+          "occurredAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "actor": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "$ref": "#/components/schemas/ActorId"
+              },
+              "kind": {
+                "$ref": "#/components/schemas/ActorKind"
+              }
+            },
+            "required": [
+              "id",
+              "kind"
+            ]
+          },
+          "subject": {
+            "type": "object",
+            "properties": {
+              "type": {
+                "$ref": "#/components/schemas/SubjectType"
+              },
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              }
+            },
+            "required": [
+              "type",
+              "id"
+            ]
+          },
+          "taskId": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TaskId"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ]
+          },
+          "projectId": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ]
+          },
+          "schemaVersion": {
+            "type": "number",
+            "enum": [
+              1
+            ]
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "dependency.deleted"
+            ]
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "object": {
+                "$ref": "#/components/schemas/Dependency"
+              }
+            },
+            "required": [
+              "object"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "seq",
+          "occurredAt",
+          "actor",
+          "subject",
+          "taskId",
+          "projectId",
+          "schemaVersion",
+          "type",
+          "data"
+        ]
+      },
+      "TaskAssignedEvent": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/EventId"
+          },
+          "seq": {
+            "$ref": "#/components/schemas/EventSeq"
+          },
+          "occurredAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "actor": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "$ref": "#/components/schemas/ActorId"
+              },
+              "kind": {
+                "$ref": "#/components/schemas/ActorKind"
+              }
+            },
+            "required": [
+              "id",
+              "kind"
+            ]
+          },
+          "subject": {
+            "type": "object",
+            "properties": {
+              "type": {
+                "$ref": "#/components/schemas/SubjectType"
+              },
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              }
+            },
+            "required": [
+              "type",
+              "id"
+            ]
+          },
+          "taskId": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TaskId"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ]
+          },
+          "projectId": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ]
+          },
+          "schemaVersion": {
+            "type": "number",
+            "enum": [
+              1
+            ]
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "task.assigned"
+            ]
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "object": {
+                "$ref": "#/components/schemas/Task"
+              },
+              "change": {
+                "$ref": "#/components/schemas/TaskChange"
+              },
+              "handoff": {
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/HandoffComment"
+                  },
+                  {
+                    "type": [
+                      "object",
+                      "null"
+                    ]
+                  }
+                ]
+              },
+              "assignee": {
+                "$ref": "#/components/schemas/ActorMove"
+              },
+              "delegate": {
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/ActorRef"
+                  },
+                  {
+                    "type": [
+                      "object",
+                      "null"
+                    ]
+                  }
+                ]
+              }
+            },
+            "required": [
+              "object",
+              "change",
+              "handoff",
+              "assignee",
+              "delegate"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "seq",
+          "occurredAt",
+          "actor",
+          "subject",
+          "taskId",
+          "projectId",
+          "schemaVersion",
+          "type",
+          "data"
+        ]
+      },
+      "ActorMove": {
+        "type": "object",
+        "properties": {
+          "previous": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ActorRef"
+              },
+              {
+                "type": [
+                  "object",
+                  "null"
+                ]
+              }
+            ]
+          },
+          "current": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ActorRef"
+              },
+              {
+                "type": [
+                  "object",
+                  "null"
+                ]
+              }
+            ]
+          }
+        },
+        "required": [
+          "previous",
+          "current"
+        ]
+      },
+      "TaskDelegatedEvent": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/EventId"
+          },
+          "seq": {
+            "$ref": "#/components/schemas/EventSeq"
+          },
+          "occurredAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "actor": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "$ref": "#/components/schemas/ActorId"
+              },
+              "kind": {
+                "$ref": "#/components/schemas/ActorKind"
+              }
+            },
+            "required": [
+              "id",
+              "kind"
+            ]
+          },
+          "subject": {
+            "type": "object",
+            "properties": {
+              "type": {
+                "$ref": "#/components/schemas/SubjectType"
+              },
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              }
+            },
+            "required": [
+              "type",
+              "id"
+            ]
+          },
+          "taskId": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TaskId"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ]
+          },
+          "projectId": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ]
+          },
+          "schemaVersion": {
+            "type": "number",
+            "enum": [
+              1
+            ]
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "task.delegated"
+            ]
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "object": {
+                "$ref": "#/components/schemas/Task"
+              },
+              "change": {
+                "$ref": "#/components/schemas/TaskChange"
+              },
+              "handoff": {
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/HandoffComment"
+                  },
+                  {
+                    "type": [
+                      "object",
+                      "null"
+                    ]
+                  }
+                ]
+              },
+              "delegate": {
+                "$ref": "#/components/schemas/ActorMove"
+              },
+              "assignee": {
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/ActorRef"
+                  },
+                  {
+                    "type": [
+                      "object",
+                      "null"
+                    ]
+                  }
+                ]
+              }
+            },
+            "required": [
+              "object",
+              "change",
+              "handoff",
+              "delegate",
+              "assignee"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "seq",
+          "occurredAt",
+          "actor",
+          "subject",
+          "taskId",
+          "projectId",
+          "schemaVersion",
+          "type",
+          "data"
+        ]
+      },
+      "CommentCreatedEvent": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/EventId"
+          },
+          "seq": {
+            "$ref": "#/components/schemas/EventSeq"
+          },
+          "occurredAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "actor": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "$ref": "#/components/schemas/ActorId"
+              },
+              "kind": {
+                "$ref": "#/components/schemas/ActorKind"
+              }
+            },
+            "required": [
+              "id",
+              "kind"
+            ]
+          },
+          "subject": {
+            "type": "object",
+            "properties": {
+              "type": {
+                "$ref": "#/components/schemas/SubjectType"
+              },
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              }
+            },
+            "required": [
+              "type",
+              "id"
+            ]
+          },
+          "taskId": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TaskId"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ]
+          },
+          "projectId": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ]
+          },
+          "schemaVersion": {
+            "type": "number",
+            "enum": [
+              1
+            ]
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "comment.created"
+            ]
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "object": {
+                "$ref": "#/components/schemas/Comment"
+              },
+              "mentions": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ActorId"
+                },
+                "description": "Actors the body mentions as `@handle`."
+              }
+            },
+            "required": [
+              "object",
+              "mentions"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "seq",
+          "occurredAt",
+          "actor",
+          "subject",
+          "taskId",
+          "projectId",
+          "schemaVersion",
+          "type",
+          "data"
+        ]
+      },
+      "CommentUpdatedEvent": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/EventId"
+          },
+          "seq": {
+            "$ref": "#/components/schemas/EventSeq"
+          },
+          "occurredAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "actor": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "$ref": "#/components/schemas/ActorId"
+              },
+              "kind": {
+                "$ref": "#/components/schemas/ActorKind"
+              }
+            },
+            "required": [
+              "id",
+              "kind"
+            ]
+          },
+          "subject": {
+            "type": "object",
+            "properties": {
+              "type": {
+                "$ref": "#/components/schemas/SubjectType"
+              },
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              }
+            },
+            "required": [
+              "type",
+              "id"
+            ]
+          },
+          "taskId": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TaskId"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ]
+          },
+          "projectId": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ]
+          },
+          "schemaVersion": {
+            "type": "number",
+            "enum": [
+              1
+            ]
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "comment.updated"
+            ]
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "object": {
+                "$ref": "#/components/schemas/Comment"
+              },
+              "previous": {
+                "type": "object",
+                "properties": {
+                  "body": {
+                    "type": "string"
+                  },
+                  "editedAt": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date-time"
+                  }
+                },
+                "required": [
+                  "body",
+                  "editedAt"
+                ]
+              },
+              "mentions": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ActorId"
+                },
+                "description": "Actors the body mentions as `@handle`."
+              }
+            },
+            "required": [
+              "object",
+              "previous",
+              "mentions"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "seq",
+          "occurredAt",
+          "actor",
+          "subject",
+          "taskId",
+          "projectId",
+          "schemaVersion",
+          "type",
+          "data"
+        ]
+      },
+      "CommentDeletedEvent": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/EventId"
+          },
+          "seq": {
+            "$ref": "#/components/schemas/EventSeq"
+          },
+          "occurredAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "actor": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "$ref": "#/components/schemas/ActorId"
+              },
+              "kind": {
+                "$ref": "#/components/schemas/ActorKind"
+              }
+            },
+            "required": [
+              "id",
+              "kind"
+            ]
+          },
+          "subject": {
+            "type": "object",
+            "properties": {
+              "type": {
+                "$ref": "#/components/schemas/SubjectType"
+              },
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              }
+            },
+            "required": [
+              "type",
+              "id"
+            ]
+          },
+          "taskId": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TaskId"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ]
+          },
+          "projectId": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ]
+          },
+          "schemaVersion": {
+            "type": "number",
+            "enum": [
+              1
+            ]
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "comment.deleted"
+            ]
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "object": {
+                "$ref": "#/components/schemas/Comment"
+              },
+              "mentions": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ActorId"
+                },
+                "description": "Actors the body mentions as `@handle`."
+              }
+            },
+            "required": [
+              "object",
+              "mentions"
             ]
           }
         },
@@ -7237,7 +10683,7 @@
             }
           },
           "404": {
-            "description": "No such label is visible to the caller.",
+            "description": "No such label, or no such label group, is visible to the caller.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -7247,7 +10693,17 @@
             }
           },
           "409": {
-            "description": "The project, or the workspace, already has one with this name.",
+            "description": "`name-taken`: the project, or the workspace, already has a label with this name. `labels-would-share-group`: some tasks already carry another label of the group; the problem's `tasks` lists them.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The label group belongs to another project, or to the workspace while the label belongs to a project, or the other way round.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -7280,7 +10736,7 @@
         ],
         "responses": {
           "204": {
-            "description": "The label is gone."
+            "description": "The label is gone. Every task that carried it lost it through a task write, with a history entry and `task.updated`."
           },
           "400": {
             "description": "The request failed validation.",
@@ -7314,6 +10770,1858 @@
           },
           "404": {
             "description": "No such label is visible to the caller.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/tasks": {
+      "get": {
+        "operationId": "listTasks",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": false,
+            "name": "cursor",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "$ref": "#/components/schemas/ProjectKey"
+            },
+            "required": false,
+            "name": "project",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "$ref": "#/components/schemas/StatusId"
+            },
+            "required": false,
+            "name": "status",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "$ref": "#/components/schemas/StatusType"
+            },
+            "required": false,
+            "name": "statusType",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ],
+              "description": "`true` keeps tasks whose status type is neither `completed` nor `canceled`, and `false` keeps the others."
+            },
+            "required": false,
+            "description": "`true` keeps tasks whose status type is neither `completed` nor `canceled`, and `false` keeps the others.",
+            "name": "open",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "me"
+                  ]
+                },
+                {
+                  "$ref": "#/components/schemas/ActorId"
+                }
+              ],
+              "description": "An actor ID, or `me` for the caller."
+            },
+            "required": false,
+            "description": "An actor ID, or `me` for the caller.",
+            "name": "assignee",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "me"
+                  ]
+                },
+                {
+                  "$ref": "#/components/schemas/ActorId"
+                }
+              ],
+              "description": "An actor ID, or `me` for the caller."
+            },
+            "required": false,
+            "description": "An actor ID, or `me` for the caller.",
+            "name": "delegate",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "me"
+                  ]
+                },
+                {
+                  "$ref": "#/components/schemas/ActorId"
+                }
+              ],
+              "description": "An actor ID, or `me`. `holder=me&open=true` is the caller's inbox."
+            },
+            "required": false,
+            "description": "An actor ID, or `me`. `holder=me&open=true` is the caller's inbox.",
+            "name": "holder",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "$ref": "#/components/schemas/LabelId"
+            },
+            "required": false,
+            "name": "label",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "$ref": "#/components/schemas/TaskRef"
+            },
+            "required": false,
+            "description": "Keeps the direct children of this task.",
+            "name": "parent",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/TaskRef"
+                },
+                {
+                  "description": "Keeps every descendant of this task: its children, their children, and so on."
+                }
+              ]
+            },
+            "required": false,
+            "description": "Keeps every descendant of this task: its children, their children, and so on.",
+            "name": "ancestor",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/TaskRef"
+                },
+                {
+                  "description": "Keeps the tasks that block this task."
+                }
+              ]
+            },
+            "required": false,
+            "description": "Keeps the tasks that block this task.",
+            "name": "blocks",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/TaskRef"
+                },
+                {
+                  "description": "Keeps the tasks that this task blocks."
+                }
+              ]
+            },
+            "required": false,
+            "description": "Keeps the tasks that this task blocks.",
+            "name": "blockedBy",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ],
+              "description": "Keeps the tasks whose `isBlocked` matches."
+            },
+            "required": false,
+            "description": "Keeps the tasks whose `isBlocked` matches.",
+            "name": "blocked",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0,
+              "maximum": 4
+            },
+            "required": false,
+            "name": "priority",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "required": false,
+            "name": "updatedAfter",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "description": "Full-text search over the title and the description."
+            },
+            "required": false,
+            "description": "Full-text search over the title and the description.",
+            "name": "q",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ],
+              "description": "`true` lists archived tasks only. Archived tasks are hidden otherwise."
+            },
+            "required": false,
+            "description": "`true` lists archived tasks only. Archived tasks are hidden otherwise.",
+            "name": "archived",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "$ref": "#/components/schemas/TaskSort"
+            },
+            "required": false,
+            "description": "A leading `-` sorts descending. `priority` puts urgent first and no priority last.",
+            "name": "sort",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Tasks in the projects the caller belongs to, or in every project for a workspace admin, filtered and sorted.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Task"
+                      }
+                    },
+                    "nextCursor": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data",
+                    "nextCursor"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials lack the scope this needs.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such project, or no such task named by a filter, is visible to the caller.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "createTask",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 255,
+              "description": "Makes a retry safe for 24 hours. The same key with the same request replays the stored answer with `Idempotency-Replayed: true`."
+            },
+            "required": false,
+            "description": "Makes a retry safe for 24 hours. The same key with the same request replays the stored answer with `Idempotency-Replayed: true`.",
+            "name": "idempotency-key",
+            "in": "header"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateTask"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The task and its first history entry. Setting `assigneeId` or `delegateId` here is a hand-off.",
+            "headers": {
+              "ETag": {
+                "description": "The task's version, such as \"3\".",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskWriteResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials lack the `tasks:write` scope, or the origin does not match.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such project, or no such parent task, is visible to the caller.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A request with the same `Idempotency-Key` is still running.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`actor-not-member`: an assignee or delegate is not an active member of the project. `handoff-without-change`: a `handoffNote` on a write that changes neither the assignee nor the delegate; the problem carries the current `assigneeId` and `delegateId`. `status-not-in-project`, `label-not-in-project`, or `labels-share-group`. `idempotency-key-reused`: the key came with a different request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/tasks/{ref}": {
+      "get": {
+        "operationId": "getTask",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/TaskRef"
+                },
+                {
+                  "description": "A task's UUID or its identifier, such as ENG-42."
+                }
+              ]
+            },
+            "required": true,
+            "description": "A task's UUID or its identifier, such as ENG-42.",
+            "name": "ref",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Comma-separated parts to embed: `relay`, `graph`, and `comments`.",
+              "example": "relay,graph,comments"
+            },
+            "required": false,
+            "description": "Comma-separated parts to embed: `relay`, `graph`, and `comments`.",
+            "name": "include",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The task, with the parts named in `include`.",
+            "headers": {
+              "ETag": {
+                "description": "The task's version, such as \"3\".",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskDetail"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials lack the scope this needs.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such task is visible to the caller.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "operationId": "updateTask",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/TaskRef"
+                },
+                {
+                  "description": "A task's UUID or its identifier, such as ENG-42."
+                }
+              ]
+            },
+            "required": true,
+            "description": "A task's UUID or its identifier, such as ENG-42.",
+            "name": "ref",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 255,
+              "description": "Makes a retry safe for 24 hours. The same key with the same request replays the stored answer with `Idempotency-Replayed: true`."
+            },
+            "required": false,
+            "description": "Makes a retry safe for 24 hours. The same key with the same request replays the stored answer with `Idempotency-Replayed: true`.",
+            "name": "idempotency-key",
+            "in": "header"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^(\\*|\"[0-9]+\")$",
+              "description": "The `ETag` the client last saw. A task whose version moved answers 412."
+            },
+            "required": false,
+            "description": "The `ETag` the client last saw. A task whose version moved answers 412.",
+            "name": "if-match",
+            "in": "header"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateTask"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The task and the write's history entry, or `change: null` when nothing changed. Changing `assigneeId` or `delegateId` is a hand-off.",
+            "headers": {
+              "ETag": {
+                "description": "The task's version, such as \"3\".",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskWriteResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials lack the `tasks:write` scope, or the origin does not match.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such task, or no such parent task, is visible to the caller.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`task-tree-cycle`: the parent is the task itself or one of its descendants. `idempotency-key-in-use`: a request with the same `Idempotency-Key` is still running.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "`If-Match` named another version. The problem carries the current `version`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`actor-not-member`: an assignee or delegate is not an active member of the project. `handoff-without-change`: a `handoffNote` on a write that changes neither the assignee nor the delegate; the problem carries the current `assigneeId` and `delegateId`. `status-not-in-project`, `label-not-in-project`, or `labels-share-group`. `idempotency-key-reused`: the key came with a different request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/tasks/{ref}/archive": {
+      "post": {
+        "operationId": "archiveTask",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/TaskRef"
+                },
+                {
+                  "description": "A task's UUID or its identifier, such as ENG-42."
+                }
+              ]
+            },
+            "required": true,
+            "description": "A task's UUID or its identifier, such as ENG-42.",
+            "name": "ref",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 255,
+              "description": "Makes a retry safe for 24 hours. The same key with the same request replays the stored answer with `Idempotency-Replayed: true`."
+            },
+            "required": false,
+            "description": "Makes a retry safe for 24 hours. The same key with the same request replays the stored answer with `Idempotency-Replayed: true`.",
+            "name": "idempotency-key",
+            "in": "header"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The archived task. `GET /api/v1/tasks` hides it unless `archived=true`.",
+            "headers": {
+              "ETag": {
+                "description": "The task's version, such as \"3\".",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Task"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials lack the `tasks:write` scope, or the origin does not match.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such task is visible to the caller.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A request with the same `Idempotency-Key` is still running.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`idempotency-key-reused`: the key came with a different request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/tasks/{ref}/restore": {
+      "post": {
+        "operationId": "restoreTask",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/TaskRef"
+                },
+                {
+                  "description": "A task's UUID or its identifier, such as ENG-42."
+                }
+              ]
+            },
+            "required": true,
+            "description": "A task's UUID or its identifier, such as ENG-42.",
+            "name": "ref",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 255,
+              "description": "Makes a retry safe for 24 hours. The same key with the same request replays the stored answer with `Idempotency-Replayed: true`."
+            },
+            "required": false,
+            "description": "Makes a retry safe for 24 hours. The same key with the same request replays the stored answer with `Idempotency-Replayed: true`.",
+            "name": "idempotency-key",
+            "in": "header"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The restored task.",
+            "headers": {
+              "ETag": {
+                "description": "The task's version, such as \"3\".",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Task"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials lack the `tasks:write` scope, or the origin does not match.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such task is visible to the caller.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A request with the same `Idempotency-Key` is still running.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`idempotency-key-reused`: the key came with a different request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/tasks/{ref}/dependencies": {
+      "post": {
+        "operationId": "createDependency",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/TaskRef"
+                },
+                {
+                  "description": "A task's UUID or its identifier, such as ENG-42."
+                }
+              ]
+            },
+            "required": true,
+            "description": "A task's UUID or its identifier, such as ENG-42.",
+            "name": "ref",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 255,
+              "description": "Makes a retry safe for 24 hours. The same key with the same request replays the stored answer with `Idempotency-Replayed: true`."
+            },
+            "required": false,
+            "description": "Makes a retry safe for 24 hours. The same key with the same request replays the stored answer with `Idempotency-Replayed: true`.",
+            "name": "idempotency-key",
+            "in": "header"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateDependency"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The edge already existed. Nothing was written.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Dependency"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "The new edge. The task now waits for the blocker, and `dependency.created` is appended.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Dependency"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials lack the `tasks:write` scope, or the origin does not match.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such task, or no such blocker, is visible to the caller.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`dependency-cycle`: the blocker already waits on this task, directly or through other tasks. The problem's `cycle` lists the identifiers around the cycle, starting and ending with the blocker. `idempotency-key-in-use`: a request with the same `Idempotency-Key` is still running.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`dependency-on-itself`: the blocker is the task itself. `idempotency-key-reused`: the key came with a different request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/tasks/{ref}/dependencies/{blockerRef}": {
+      "delete": {
+        "operationId": "deleteDependency",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/TaskRef"
+                },
+                {
+                  "description": "A task's UUID or its identifier, such as ENG-42."
+                }
+              ]
+            },
+            "required": true,
+            "description": "A task's UUID or its identifier, such as ENG-42.",
+            "name": "ref",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/TaskRef"
+                },
+                {
+                  "description": "A task's UUID or its identifier, such as ENG-42."
+                }
+              ]
+            },
+            "required": true,
+            "description": "A task's UUID or its identifier, such as ENG-42.",
+            "name": "blockerRef",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 255,
+              "description": "Makes a retry safe for 24 hours. The same key with the same request replays the stored answer with `Idempotency-Replayed: true`."
+            },
+            "required": false,
+            "description": "Makes a retry safe for 24 hours. The same key with the same request replays the stored answer with `Idempotency-Replayed: true`.",
+            "name": "idempotency-key",
+            "in": "header"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The task no longer waits for the blocker, whether or not it did before."
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials lack the `tasks:write` scope, or the origin does not match.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such task, or no such blocker, is visible to the caller.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A request with the same `Idempotency-Key` is still running.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`idempotency-key-reused`: the key came with a different request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/tasks/{ref}/timeline": {
+      "get": {
+        "operationId": "getTaskTimeline",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/TaskRef"
+                },
+                {
+                  "description": "A task's UUID or its identifier, such as ENG-42."
+                }
+              ]
+            },
+            "required": true,
+            "description": "A task's UUID or its identifier, such as ENG-42.",
+            "name": "ref",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ],
+              "description": "`true` returns the relay trail only: the changes of the assignee or the delegate, each with its note."
+            },
+            "required": false,
+            "description": "`true` returns the relay trail only: the changes of the assignee or the delegate, each with its note.",
+            "name": "relay",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The task's history entries and comments in time order. Each hand-off note rides on its change and never appears as a comment item.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Timeline"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials lack the scope this needs.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such task is visible to the caller.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/tasks/{ref}/graph": {
+      "get": {
+        "operationId": "getTaskGraph",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/TaskRef"
+                },
+                {
+                  "description": "A task's UUID or its identifier, such as ENG-42."
+                }
+              ]
+            },
+            "required": true,
+            "description": "A task's UUID or its identifier, such as ENG-42.",
+            "name": "ref",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "$ref": "#/components/schemas/GraphDirection"
+            },
+            "required": false,
+            "description": "`up` walks to parents and blockers, `down` to children and the tasks it blocks, and `both` does each walk.",
+            "name": "direction",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 500,
+              "description": "How many edges away from the task the walk goes. Without it, the walk goes as far as the node cap allows."
+            },
+            "required": false,
+            "description": "How many edges away from the task the walk goes. Without it, the walk goes as far as the node cap allows.",
+            "name": "depth",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Comma-separated edge kinds to follow. Both by default.",
+              "example": "parent,blocks"
+            },
+            "required": false,
+            "description": "Comma-separated edge kinds to follow. Both by default.",
+            "name": "edges",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "topological"
+              ],
+              "description": "Sorts the nodes so that every blocker comes before the tasks it blocks. Without it, nodes come in the order the walk reached them, the task first."
+            },
+            "required": false,
+            "description": "Sorts the nodes so that every blocker comes before the tasks it blocks. Without it, nodes come in the order the walk reached them, the task first.",
+            "name": "order",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The tasks around this one that the caller can read, with the edges between them. The walk does not pass through tasks the caller cannot read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskGraph"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials lack the scope this needs.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such task is visible to the caller.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/tasks/{ref}/comments": {
+      "get": {
+        "operationId": "listComments",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/TaskRef"
+                },
+                {
+                  "description": "A task's UUID or its identifier, such as ENG-42."
+                }
+              ]
+            },
+            "required": true,
+            "description": "A task's UUID or its identifier, such as ENG-42.",
+            "name": "ref",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": false,
+            "name": "cursor",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "$ref": "#/components/schemas/CommentType"
+            },
+            "required": false,
+            "description": "Keeps the comments of this type.",
+            "name": "type",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The task's comments, oldest first. Deleted comments stay with an empty body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Comment"
+                      }
+                    },
+                    "nextCursor": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data",
+                    "nextCursor"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials lack the scope this needs.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such task is visible to the caller.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "createComment",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/TaskRef"
+                },
+                {
+                  "description": "A task's UUID or its identifier, such as ENG-42."
+                }
+              ]
+            },
+            "required": true,
+            "description": "A task's UUID or its identifier, such as ENG-42.",
+            "name": "ref",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 255,
+              "description": "Makes a retry safe for 24 hours. The same key with the same request replays the stored answer with `Idempotency-Replayed: true`."
+            },
+            "required": false,
+            "description": "Makes a retry safe for 24 hours. The same key with the same request replays the stored answer with `Idempotency-Replayed: true`.",
+            "name": "idempotency-key",
+            "in": "header"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateComment"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The comment. `comment.created` lists the actors it mentions.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Comment"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`agent-progress-agents-only`: only agents post `agent_progress`. Or the credentials lack the `comments:write` scope, or the origin does not match.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such task is visible to the caller.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A request with the same `Idempotency-Key` is still running.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`handoff-needs-change`: a handoff note is written with its hand-off. `comment-parent-not-on-task`: `parentId` is not a comment of this task. `idempotency-key-reused`: the key came with a different request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/comments/{id}": {
+      "patch": {
+        "operationId": "updateComment",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "$ref": "#/components/schemas/CommentId"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateComment"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The edited comment, with `editedAt` set. The same body again changes nothing.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Comment"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Only the author changes a comment. Or the credentials lack the `comments:write` scope, or the origin does not match.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such comment is on a task visible to the caller.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The comment was deleted.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteComment",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "$ref": "#/components/schemas/CommentId"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The comment is deleted. It stays in lists and in the timeline with an empty body and `deletedAt` set."
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Only the author changes a comment. Or the credentials lack the `comments:write` scope, or the origin does not match.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such comment is on a task visible to the caller.",
             "content": {
               "application/problem+json": {
                 "schema": {

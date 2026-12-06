@@ -1,5 +1,6 @@
 export * from "./actors.ts";
 export * from "./auth.ts";
+export * from "./comments.ts";
 export * from "./directory.ts";
 export * from "./events.ts";
 export * from "./health.ts";
@@ -11,6 +12,7 @@ export * from "./problem.ts";
 export * from "./projects.ts";
 export * from "./sso.ts";
 export * from "./statuses.ts";
+export * from "./tasks.ts";
 export * from "./tokens.ts";
 export * from "./users.ts";
 export * from "./webhooks.ts";

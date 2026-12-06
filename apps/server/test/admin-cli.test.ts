@@ -13,9 +13,12 @@ import { createDatabase } from "./database.ts";
 import {
   addUser,
   adminPassword,
+  createProject,
   personalToken,
+  setMember,
   setUpWorkspace,
 } from "./fixtures.ts";
+import { newTask, person, readTask } from "./task-fixtures.ts";
 
 function configFor(url: string): Config {
   return {
@@ -195,6 +198,44 @@ describe("resolay-server admin", () => {
     expect(rows.slice(-2)).toEqual([
       { type: "actor.updated", actor_kind: "system" },
       { type: "actor.deactivated", actor_kind: "system" },
+    ]);
+  });
+
+  test("deactivate returns every task the user delegates to its assignee and keeps their assignments", async () => {
+    const workspace = await setUpWorkspace();
+    const alice = await person(workspace, "alice");
+    const bob = await person(workspace, "bob");
+    const project = await createProject(workspace, alice.credentials, "ENG");
+    await setMember(workspace, "ENG", bob.id);
+    const delegated = await newTask(workspace, alice.credentials, {
+      projectId: project.id,
+      title: "Review",
+      assigneeId: alice.id,
+      delegateId: bob.id,
+    });
+    const owned = await newTask(workspace, alice.credentials, {
+      projectId: project.id,
+      title: "Build",
+      assigneeId: bob.id,
+    });
+
+    await run(workspace.url, ["deactivate", "--email", "bob@example.test"]);
+
+    expect(
+      await readTask(workspace, alice.credentials, delegated.id),
+    ).toMatchObject({ assigneeId: alice.id, delegateId: null });
+    expect(await readTask(workspace, alice.credentials, owned.id)).toEqual(
+      owned,
+    );
+    const { rows } = await workspace.pool.query(
+      "SELECT author_kind, body FROM comment WHERE task_id = $1",
+      [delegated.id],
+    );
+    expect(rows).toEqual([
+      {
+        author_kind: "system",
+        body: "@bob was deactivated, so the task returns to its assignee.",
+      },
     ]);
   });
 

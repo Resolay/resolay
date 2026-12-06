@@ -72,7 +72,14 @@ export const CreateLabel = z
 export type CreateLabel = z.infer<typeof CreateLabel>;
 
 export const UpdateLabel = z
-  .strictObject({ name: LabelName, color: Color })
+  .strictObject({
+    name: LabelName,
+    color: Color,
+    groupId: z.nullable(LabelGroupId).openapi({
+      description:
+        "A group of the same project, or of the workspace, or null to ungroup the label. The tasks that carry the label follow it into the group.",
+    }),
+  })
   .partial()
   .openapi("UpdateLabel");
 export type UpdateLabel = z.infer<typeof UpdateLabel>;
@@ -214,8 +221,15 @@ export const updateLabelRoute = createRoute({
     400: validationResponse,
     401: unauthenticatedResponse,
     403: manageForbidden,
-    404: labelNotFound,
-    409: nameTaken,
+    404: problemResponse(
+      "No such label, or no such label group, is visible to the caller.",
+    ),
+    409: problemResponse(
+      "`name-taken`: the project, or the workspace, already has a label with this name. `labels-would-share-group`: some tasks already carry another label of the group; the problem's `tasks` lists them.",
+    ),
+    422: problemResponse(
+      "The label group belongs to another project, or to the workspace while the label belongs to a project, or the other way round.",
+    ),
   },
 });
 
@@ -226,7 +240,10 @@ export const deleteLabelRoute = createRoute({
   security: authenticated,
   request: { params: labelParams },
   responses: {
-    204: { description: "The label is gone." },
+    204: {
+      description:
+        "The label is gone. Every task that carried it lost it through a task write, with a history entry and `task.updated`.",
+    },
     400: validationResponse,
     401: unauthenticatedResponse,
     403: manageForbidden,

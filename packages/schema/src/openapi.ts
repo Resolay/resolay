@@ -14,6 +14,12 @@ import {
   sessionCookieName,
   setupRoute,
 } from "./auth.ts";
+import {
+  createCommentRoute,
+  deleteCommentRoute,
+  listCommentsRoute,
+  updateCommentRoute,
+} from "./comments.ts";
 import { listActorsRoute } from "./directory.ts";
 import { listEventsRoute } from "./events.ts";
 import { healthzRoute, readyzRoute } from "./health.ts";
@@ -53,6 +59,21 @@ import {
   listStatusesRoute,
   updateStatusRoute,
 } from "./statuses.ts";
+import {
+  ActorRef,
+  archiveTaskRoute,
+  createDependencyRoute,
+  createTaskRoute,
+  DueOn,
+  deleteDependencyRoute,
+  getTaskGraphRoute,
+  getTaskRoute,
+  getTaskTimelineRoute,
+  HandoffComment,
+  listTasksRoute,
+  restoreTaskRoute,
+  updateTaskRoute,
+} from "./tasks.ts";
 import {
   acceptInviteRoute,
   createInviteRoute,
@@ -136,6 +157,20 @@ export const contractRoutes = [
   createLabelRoute,
   updateLabelRoute,
   deleteLabelRoute,
+  listTasksRoute,
+  createTaskRoute,
+  getTaskRoute,
+  updateTaskRoute,
+  archiveTaskRoute,
+  restoreTaskRoute,
+  createDependencyRoute,
+  deleteDependencyRoute,
+  getTaskTimelineRoute,
+  getTaskGraphRoute,
+  listCommentsRoute,
+  createCommentRoute,
+  updateCommentRoute,
+  deleteCommentRoute,
   listEventsRoute,
   listWebhooksRoute,
   createWebhookRoute,
@@ -152,6 +187,8 @@ export const contractRoutes = [
   updateIdentityProviderRoute,
   deleteIdentityProviderRoute,
 ] as const;
+
+const componentsSeenNullableFirst = { ActorRef, DueOn, HandoffComment };
 
 export const openApiDocumentConfig = {
   openapi: "3.1.0",
@@ -172,6 +209,9 @@ export function openApiDocument(): ReturnType<
     in: "cookie",
     name: sessionCookieName,
   });
+  for (const [name, schema] of Object.entries(componentsSeenNullableFirst)) {
+    registry.register(name, schema);
+  }
   for (const route of contractRoutes) registry.registerPath(route);
   return new OpenApiGeneratorV31(registry.definitions).generateDocument(
     openApiDocumentConfig,

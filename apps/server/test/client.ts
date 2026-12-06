@@ -51,10 +51,11 @@ export async function send(
     as?: Credentials;
     body?: unknown;
     origin?: string | null;
+    headers?: Record<string, string>;
   } = {},
 ): Promise<Sent> {
   const as = options.as ?? { kind: "anonymous" };
-  const headers = new Headers();
+  const headers = new Headers(options.headers);
   if (options.body !== undefined)
     headers.set("content-type", "application/json");
   const origin =

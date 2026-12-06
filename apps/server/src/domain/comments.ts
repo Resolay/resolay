@@ -1,0 +1,131 @@
+import type {
+  ActorId,
+  Comment,
+  CommentId,
+  CreateComment,
+  ProjectId,
+  TaskId,
+} from "@resolay/schema";
+import { type NewEvent, newEvent } from "../events/log.ts";
+import type { Writer } from "./tasks.ts";
+
+export type CommentRefusal =
+  | { problem: "handoff-needs-change" }
+  | { problem: "agent-progress-agents-only" }
+  | { problem: "comment-parent-not-on-task" };
+
+export type CommentChangeRefusal =
+  | { problem: "forbidden" }
+  | { problem: "comment-deleted" };
+
+export type CommentWrite = { comment: Comment; events: NewEvent[] };
+
+export type CommentTask = { id: TaskId; projectId: ProjectId };
+
+export type CommentDraft = {
+  id: CommentId;
+  at: string;
+  mentions: readonly ActorId[];
+};
+
+export function shownComment(comment: Comment): Comment {
+  return comment.deletedAt === null ? comment : { ...comment, body: "" };
+}
+
+export function postComment(
+  request: CreateComment,
+  task: CommentTask,
+  parent: { taskId: TaskId } | null,
+  by: Writer,
+  { id, at, mentions }: CommentDraft,
+): CommentWrite | CommentRefusal {
+  const { type } = request;
+  if (type === "handoff") return { problem: "handoff-needs-change" };
+  if (type === "agent_progress" && by.kind !== "agent") {
+    return { problem: "agent-progress-agents-only" };
+  }
+  if (request.parentId !== null && parent?.taskId !== task.id) {
+    return { problem: "comment-parent-not-on-task" };
+  }
+  const comment: Comment = {
+    id,
+    taskId: task.id,
+    authorId: by.id,
+    parentId: request.parentId,
+    body: request.body,
+    createdAt: at,
+    editedAt: null,
+    deletedAt: null,
+    type,
+    changeId: null,
+  };
+  return {
+    comment,
+    events: [
+      newEvent(
+        "comment.created",
+        by,
+        { type: "comment", id },
+        { object: comment, mentions: [...mentions] },
+        task.projectId,
+        task.id,
+      ),
+    ],
+  };
+}
+
+export function editComment(
+  stored: Comment,
+  projectId: ProjectId,
+  by: Writer,
+  body: string,
+  { at, mentions }: Omit<CommentDraft, "id">,
+): CommentWrite | CommentChangeRefusal {
+  if (stored.authorId !== by.id) return { problem: "forbidden" };
+  if (stored.deletedAt !== null) return { problem: "comment-deleted" };
+  if (stored.body === body) return { comment: stored, events: [] };
+  const comment: Comment = { ...stored, body, editedAt: at };
+  return {
+    comment,
+    events: [
+      newEvent(
+        "comment.updated",
+        by,
+        { type: "comment", id: comment.id },
+        {
+          object: comment,
+          previous: { body: stored.body, editedAt: stored.editedAt },
+          mentions: [...mentions],
+        },
+        projectId,
+        comment.taskId,
+      ),
+    ],
+  };
+}
+
+export function deleteComment(
+  stored: Comment,
+  projectId: ProjectId,
+  by: Writer,
+  { at, mentions }: Omit<CommentDraft, "id">,
+): CommentWrite | Extract<CommentChangeRefusal, { problem: "forbidden" }> {
+  if (stored.authorId !== by.id) return { problem: "forbidden" };
+  if (stored.deletedAt !== null) {
+    return { comment: shownComment(stored), events: [] };
+  }
+  const comment = shownComment({ ...stored, deletedAt: at });
+  return {
+    comment,
+    events: [
+      newEvent(
+        "comment.deleted",
+        by,
+        { type: "comment", id: comment.id },
+        { object: comment, mentions: [...mentions] },
+        projectId,
+        comment.taskId,
+      ),
+    ],
+  };
+}

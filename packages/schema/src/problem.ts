@@ -17,6 +17,10 @@ export const problemCatalog = {
     title: "The identity provider's answer was rejected",
   },
   forbidden: { status: 403, title: "Not allowed" },
+  "agent-progress-agents-only": {
+    status: 403,
+    title: "Only agents post agent_progress comments",
+  },
   "origin-mismatch": {
     status: 403,
     title: "Origin does not match the public URL",
@@ -53,6 +57,23 @@ export const problemCatalog = {
   },
   "project-key-taken": { status: 409, title: "Project key already in use" },
   "name-taken": { status: 409, title: "Name already in use here" },
+  "idempotency-key-in-use": {
+    status: 409,
+    title: "A request with this Idempotency-Key is still running",
+  },
+  "task-tree-cycle": {
+    status: 409,
+    title: "A task cannot be its own ancestor",
+  },
+  "dependency-cycle": {
+    status: 409,
+    title: "The edge would close a cycle of blocks edges",
+  },
+  "comment-deleted": { status: 409, title: "The comment was deleted" },
+  "labels-would-share-group": {
+    status: 409,
+    title: "Moving the label would give a task two labels of one group",
+  },
   "last-status-of-type": {
     status: 409,
     title: "A project keeps at least one status of each type but triage",
@@ -60,6 +81,10 @@ export const problemCatalog = {
   "events-pruned": {
     status: 410,
     title: "Retention already pruned the requested events",
+  },
+  "precondition-failed": {
+    status: 412,
+    title: "The task changed since the version in If-Match",
   },
   "egress-blocked": {
     status: 422,
@@ -76,6 +101,42 @@ export const problemCatalog = {
   "label-scope-mismatch": {
     status: 422,
     title: "A label belongs to the same project as its group",
+  },
+  "actor-not-member": {
+    status: 422,
+    title: "An assignee or delegate must be an active member of the project",
+  },
+  "handoff-without-change": {
+    status: 422,
+    title: "A handoff note needs a write that changes the assignee or delegate",
+  },
+  "status-not-in-project": {
+    status: 422,
+    title: "A task's status belongs to the task's project",
+  },
+  "label-not-in-project": {
+    status: 422,
+    title: "A task's labels are workspace-wide or of the task's project",
+  },
+  "labels-share-group": {
+    status: 422,
+    title: "A task carries at most one label from each group",
+  },
+  "dependency-on-itself": {
+    status: 422,
+    title: "A task cannot block itself",
+  },
+  "handoff-needs-change": {
+    status: 422,
+    title: "A handoff note is written with its hand-off, as handoffNote",
+  },
+  "comment-parent-not-on-task": {
+    status: 422,
+    title: "A reply answers a comment of the same task",
+  },
+  "idempotency-key-reused": {
+    status: 422,
+    title: "This Idempotency-Key came with a different request",
   },
   "too-many-attempts": { status: 429, title: "Too many failed sign-ins" },
   internal: { status: 500, title: "Internal server error" },

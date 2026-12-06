@@ -1,0 +1,555 @@
+import {
+  type ActorId,
+  type ActorKind,
+  type ActorRef,
+  type CommentId,
+  type HandoffComment,
+  type LabelGroupId,
+  type LabelId,
+  type ProjectId,
+  type StatusId,
+  type StatusType,
+  type Task,
+  type TaskChange,
+  type TaskChangeId,
+  TaskChanges,
+  TaskField,
+  type TaskId,
+  type UpdateTask,
+} from "@resolay/schema";
+import { type NewEvent, newEvent } from "../events/log.ts";
+import {
+  blockedState,
+  type Dependent,
+  everyResolved,
+  type GraphNode,
+  isResolved,
+  noChildren,
+  type ParentNode,
+  replaceNode,
+  shiftChildCounts,
+  unblockedByResolving,
+} from "./graph.ts";
+
+export type TaskPatch = Omit<UpdateTask, "parentId"> & {
+  parentId?: TaskId | null;
+};
+export type TaskFieldValues = Pick<Task, TaskField>;
+export type Writer = { id: ActorId; kind: ActorKind };
+
+export type TaskSeed = Pick<
+  Task,
+  "id" | "identifier" | "projectId" | "number" | "creatorId"
+>;
+
+export type TaskTarget =
+  | { kind: "create"; seed: TaskSeed }
+  | { kind: "update"; task: Task };
+
+export type StatusOption = { id: StatusId; type: StatusType };
+
+export type LabelPlacement = {
+  projectId: ProjectId | null;
+  groupId: LabelGroupId | null;
+};
+
+export type TaskGraphContext = {
+  waitsOnBlocker: boolean;
+  parentLine: readonly TaskId[];
+  parent: ParentNode | null;
+  dependents: readonly Dependent[];
+};
+
+export const noGraph: TaskGraphContext = {
+  waitsOnBlocker: false,
+  parentLine: [],
+  parent: null,
+  dependents: [],
+};
+
+export type TaskContext = {
+  statuses: readonly StatusOption[];
+  labels: ReadonlyMap<LabelId, LabelPlacement>;
+  actors: ReadonlyMap<ActorId, ActorRef>;
+  mentions: readonly ActorId[];
+  graph: TaskGraphContext;
+  at: string;
+  ids: { change: TaskChangeId; comment: CommentId };
+};
+
+export type TaskRefusal =
+  | { problem: "task-tree-cycle" }
+  | { problem: "actor-not-member"; actorIds: ActorId[] }
+  | {
+      problem: "handoff-without-change";
+      assigneeId: ActorId | null;
+      delegateId: ActorId | null;
+    }
+  | { problem: "status-not-in-project" }
+  | { problem: "label-not-in-project"; labelIds: LabelId[] }
+  | { problem: "labels-share-group"; labelIds: LabelId[] };
+
+export type TaskWrite = {
+  task: Task;
+  change: TaskChange | null;
+  handoff: HandoffComment | null;
+  events: NewEvent[];
+};
+
+const blankFields: { [Field in TaskField]: Task[Field] | null } = {
+  title: null,
+  description: "",
+  statusId: null,
+  priority: 0,
+  assigneeId: null,
+  delegateId: null,
+  parentId: null,
+  labelIds: [],
+  dueOn: null,
+};
+
+const unreportedKeys: ReadonlySet<string> = new Set([
+  "version",
+  "updatedAt",
+  "childCounts",
+]);
+
+const handOffFields = ["assigneeId", "delegateId"] as const;
+
+export function defaultStatus(
+  statuses: readonly StatusOption[],
+): StatusOption | undefined {
+  return (
+    statuses.find((status) => status.type === "triage") ??
+    statuses.find((status) => status.type === "backlog")
+  );
+}
+
+function statusTypeOf(
+  statuses: readonly StatusOption[],
+  id: StatusId,
+): StatusType {
+  const found = statuses.find((status) => status.id === id);
+  if (!found) throw new Error(`The status ${id} is not in the task's project`);
+  return found.type;
+}
+
+function sameValue(a: unknown, b: unknown): boolean {
+  if (Array.isArray(a) && Array.isArray(b)) {
+    return a.length === b.length && a.every((value, i) => value === b[i]);
+  }
+  return a === b;
+}
+
+function fieldsOf(task: Task): TaskFieldValues {
+  return Object.fromEntries(
+    TaskField.options.map((field) => [field, task[field]]),
+  ) as TaskFieldValues;
+}
+
+function withRequested(
+  current: TaskFieldValues,
+  requested: { [Field in TaskField]?: TaskFieldValues[Field] | undefined },
+): TaskFieldValues {
+  const result = { ...current };
+  for (const field of TaskField.options) {
+    if (requested[field] !== undefined) {
+      Object.assign(result, { [field]: requested[field] });
+    }
+  }
+  return result;
+}
+
+function labelRefusal(
+  labelIds: readonly LabelId[],
+  projectId: ProjectId,
+  labels: ReadonlyMap<LabelId, LabelPlacement>,
+): TaskRefusal | null {
+  const elsewhere = labelIds.filter((id) => {
+    const placement = labels.get(id);
+    return (
+      !placement ||
+      (placement.projectId !== null && placement.projectId !== projectId)
+    );
+  });
+  if (elsewhere.length > 0) {
+    return { problem: "label-not-in-project", labelIds: elsewhere };
+  }
+  const byGroup = Map.groupBy(labelIds, (id) => labels.get(id)?.groupId);
+  const crowded = [...byGroup].flatMap(([groupId, ids]) =>
+    groupId && ids.length > 1 ? ids : [],
+  );
+  return crowded.length > 0
+    ? { problem: "labels-share-group", labelIds: crowded }
+    : null;
+}
+
+function previousTaskValues(before: Task, after: Task): Partial<Task> {
+  return Object.fromEntries(
+    Object.entries(before).filter(
+      ([key, value]) =>
+        !unreportedKeys.has(key) && !sameValue(value, after[key as keyof Task]),
+    ),
+  );
+}
+
+export function applyTaskPatch(
+  target: TaskTarget,
+  patch: TaskPatch,
+  by: Writer,
+  members: ReadonlySet<ActorId>,
+  context: TaskContext,
+): TaskWrite | TaskRefusal {
+  const before = target.kind === "update" ? target.task : null;
+  const projectId =
+    target.kind === "update" ? target.task.projectId : target.seed.projectId;
+  const { handoffNote, ...requested } = patch;
+  const { at } = context;
+
+  const requestedStatus =
+    requested.statusId === undefined
+      ? undefined
+      : context.statuses.find((status) => status.id === requested.statusId);
+  if (requested.statusId !== undefined && !requestedStatus) {
+    return { problem: "status-not-in-project" };
+  }
+  const enteredStatus =
+    requestedStatus ?? (before ? undefined : defaultStatus(context.statuses));
+
+  const labelIds =
+    requested.labelIds && [...new Set(requested.labelIds)].sort();
+  const refusedLabels =
+    labelIds && labelRefusal(labelIds, projectId, context.labels);
+  if (refusedLabels) return refusedLabels;
+
+  const taskId = target.kind === "update" ? target.task.id : target.seed.id;
+  if (requested.parentId && context.graph.parentLine.includes(taskId)) {
+    return { problem: "task-tree-cycle" };
+  }
+
+  const current: TaskFieldValues = before
+    ? fieldsOf(before)
+    : {
+        title: "",
+        description: "",
+        statusId: requireStatus(enteredStatus).id,
+        priority: 0,
+        assigneeId: null,
+        delegateId: null,
+        parentId: null,
+        labelIds: [],
+        dueOn: null,
+      };
+  const applied = withRequested(
+    current,
+    labelIds ? { ...requested, labelIds } : requested,
+  );
+  if (applied.delegateId === applied.assigneeId) applied.delegateId = null;
+
+  const arrivals = handOffFields.flatMap((field) => {
+    const id = applied[field];
+    return id !== null && id !== current[field] ? [id] : [];
+  });
+  const outsiders = [...new Set(arrivals)].filter((id) => !members.has(id));
+  if (outsiders.length > 0) {
+    return { problem: "actor-not-member", actorIds: outsiders };
+  }
+
+  const changed = TaskField.options.filter(
+    (field) =>
+      !sameValue(before ? before[field] : blankFields[field], applied[field]),
+  );
+  const changes = TaskChanges.parse(
+    Object.fromEntries(
+      changed.map((field) => [
+        field,
+        { from: before ? before[field] : null, to: applied[field] },
+      ]),
+    ),
+  );
+  const relay = handOffFields.some((field) => changes[field] !== undefined);
+  if (handoffNote !== undefined && !relay) {
+    return {
+      problem: "handoff-without-change",
+      assigneeId: before?.assigneeId ?? null,
+      delegateId: before?.delegateId ?? null,
+    };
+  }
+  if (before && changed.length === 0) {
+    return { task: before, change: null, handoff: null, events: [] };
+  }
+
+  const resolution =
+    enteredStatus && enteredStatus.id !== before?.statusId
+      ? {
+          completedAt:
+            enteredStatus.type === "completed"
+              ? (before?.completedAt ?? at)
+              : null,
+          canceledAt:
+            enteredStatus.type === "canceled"
+              ? (before?.canceledAt ?? at)
+              : null,
+        }
+      : {
+          completedAt: before?.completedAt ?? null,
+          canceledAt: before?.canceledAt ?? null,
+        };
+  const origin =
+    target.kind === "update"
+      ? target.task
+      : { ...target.seed, createdAt: at, archivedAt: null };
+  const task: Task = {
+    id: origin.id,
+    identifier: origin.identifier,
+    projectId: origin.projectId,
+    number: origin.number,
+    creatorId: origin.creatorId,
+    createdAt: origin.createdAt,
+    archivedAt: origin.archivedAt,
+    ...applied,
+    ...resolution,
+    holderId: applied.delegateId ?? applied.assigneeId,
+    isBlocked: blockedState(
+      statusTypeOf(context.statuses, applied.statusId),
+      context.graph.waitsOnBlocker,
+    ),
+    childCounts: before?.childCounts ?? noChildren,
+    version: (before?.version ?? 0) + 1,
+    updatedAt: at,
+  };
+
+  const change: TaskChange = {
+    id: context.ids.change,
+    taskId: task.id,
+    actorId: by.id,
+    createdAt: at,
+    changes,
+    relay,
+  };
+  const handoff: HandoffComment | null =
+    handoffNote === undefined
+      ? null
+      : {
+          id: context.ids.comment,
+          taskId: task.id,
+          authorId: by.id,
+          parentId: null,
+          body: handoffNote,
+          createdAt: at,
+          editedAt: null,
+          deletedAt: null,
+          type: "handoff",
+          changeId: change.id,
+        };
+
+  const refOf = (id: ActorId | null): ActorRef | null => {
+    if (id === null) return null;
+    const ref = context.actors.get(id);
+    if (!ref) throw new Error(`No actor reference was loaded for ${id}`);
+    return ref;
+  };
+  const subject = { type: "task" as const, id: task.id };
+  const scope = [task.projectId, task.id] as const;
+  const handOff = { object: task, change, handoff };
+  const events: NewEvent[] = [
+    before
+      ? newEvent(
+          "task.updated",
+          by,
+          subject,
+          { object: task, previous: previousTaskValues(before, task) },
+          ...scope,
+        )
+      : newEvent("task.created", by, subject, { object: task }, ...scope),
+  ];
+  if (changes.assigneeId) {
+    events.push(
+      newEvent(
+        "task.assigned",
+        by,
+        subject,
+        {
+          ...handOff,
+          assignee: {
+            previous: refOf(changes.assigneeId.from),
+            current: refOf(changes.assigneeId.to),
+          },
+          delegate: refOf(task.delegateId),
+        },
+        ...scope,
+      ),
+    );
+  }
+  if (changes.delegateId) {
+    events.push(
+      newEvent(
+        "task.delegated",
+        by,
+        subject,
+        {
+          ...handOff,
+          delegate: {
+            previous: refOf(changes.delegateId.from),
+            current: refOf(changes.delegateId.to),
+          },
+          assignee: refOf(task.assigneeId),
+        },
+        ...scope,
+      ),
+    );
+  }
+  if (handoff) {
+    events.push(
+      newEvent(
+        "comment.created",
+        by,
+        { type: "comment", id: handoff.id },
+        { object: handoff, mentions: [...context.mentions] },
+        ...scope,
+      ),
+    );
+  }
+  if (before) {
+    events.push(
+      ...graphEvents(
+        before,
+        task,
+        statusTypeOf(context.statuses, before.statusId),
+        statusTypeOf(context.statuses, task.statusId),
+        context.graph,
+        by,
+      ),
+    );
+  }
+  return { task, change, handoff, events };
+}
+
+function graphEvents(
+  before: Task,
+  after: Task,
+  typeBefore: StatusType,
+  typeAfter: StatusType,
+  graph: TaskGraphContext,
+  by: Writer,
+): NewEvent[] {
+  if (isResolved(typeBefore) || !isResolved(typeAfter)) return [];
+  const node: GraphNode = {
+    id: after.id,
+    identifier: after.identifier,
+    statusType: typeAfter,
+  };
+  const unblocked = unblockedByResolving(node, graph.dependents);
+  const parent = keptParent(before, after, graph);
+  const siblings = parent && replaceNode(parent.children, node);
+  const refreshed = (task: Task): Task => ({
+    ...task,
+    isBlocked: unblocked.some((entry) => entry.task.id === task.id)
+      ? false
+      : task.isBlocked,
+    childCounts: shiftChildCounts(
+      task.childCounts,
+      task.id === before.parentId ? typeBefore : null,
+      task.id === after.parentId ? typeAfter : null,
+    ),
+  });
+  const events = unblocked.map(({ task, blockers }) =>
+    newEvent(
+      "task.unblocked",
+      by,
+      { type: "task", id: task.id },
+      { object: refreshed(task), blockers },
+      task.projectId,
+      task.id,
+    ),
+  );
+  const children = siblings && everyResolved(siblings);
+  if (parent && children) {
+    events.push(
+      newEvent(
+        "task.children_resolved",
+        by,
+        { type: "task", id: parent.task.id },
+        { object: refreshed(parent.task), children },
+        parent.task.projectId,
+        parent.task.id,
+      ),
+    );
+  }
+  return events;
+}
+
+function keptParent(
+  before: Task,
+  after: Task,
+  graph: TaskGraphContext,
+): ParentNode | null {
+  if (after.parentId === null || after.parentId !== before.parentId) {
+    return null;
+  }
+  if (graph.parent?.task.id !== after.parentId) {
+    throw new Error(`The parent of ${after.identifier} was not loaded`);
+  }
+  return graph.parent;
+}
+
+function requireStatus(status: StatusOption | undefined): StatusOption {
+  if (!status) throw new Error("A project always keeps a backlog status");
+  return status;
+}
+
+export function archiveTask(
+  task: Task,
+  archived: boolean,
+  by: Writer,
+  at: string,
+): { task: Task; events: NewEvent[] } {
+  if ((task.archivedAt !== null) === archived) return { task, events: [] };
+  const after: Task = {
+    ...task,
+    archivedAt: archived ? at : null,
+    version: task.version + 1,
+    updatedAt: at,
+  };
+  return {
+    task: after,
+    events: [
+      newEvent(
+        archived ? "task.archived" : "task.restored",
+        by,
+        { type: "task", id: after.id },
+        { object: after },
+        after.projectId,
+        after.id,
+      ),
+    ],
+  };
+}
+
+export type Departure = "left" | "deactivated";
+
+const departureNotes: Record<Departure, (handle: string) => string> = {
+  left: (handle) =>
+    `@${handle} left the project, so the task returns to its assignee.`,
+  deactivated: (handle) =>
+    `@${handle} was deactivated, so the task returns to its assignee.`,
+};
+
+export function departurePatch(
+  departure: Departure,
+  handle: string,
+): TaskPatch {
+  return { delegateId: null, handoffNote: departureNotes[departure](handle) };
+}
+
+const mentionPattern = /(?<![\w@.-])@([a-z0-9][a-z0-9_-]{0,38})/gi;
+
+export function mentionedHandles(body: string): string[] {
+  return [
+    ...new Set(
+      [...body.matchAll(mentionPattern)].flatMap(([, handle]) =>
+        handle ? [handle.toLowerCase()] : [],
+      ),
+    ),
+  ];
+}
