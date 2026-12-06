@@ -6,5 +6,9 @@
     "rewriteRelativeImportExtensions": false
   },
   "include": [".", "../vitest.config.ts", "../drizzle.config.ts"],
-  "references": [{ "path": ".." }]
+  "references": [
+    { "path": ".." },
+    { "path": "../../../packages/sdk" },
+    { "path": "../../../packages/mcp" }
+  ]
 }

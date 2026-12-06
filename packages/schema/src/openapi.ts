@@ -31,7 +31,7 @@ import {
   listCommentsRoute,
   updateCommentRoute,
 } from "./comments.ts";
-import { listActorsRoute } from "./directory.ts";
+import { getActorRoute, listActorsRoute } from "./directory.ts";
 import { listEventsRoute } from "./events.ts";
 import { healthzRoute, readyzRoute } from "./health.ts";
 import {
@@ -164,6 +164,7 @@ export const contractRoutes = [
   setAgentWebhookRoute,
   deleteAgentWebhookRoute,
   listActorsRoute,
+  getActorRoute,
   listProjectsRoute,
   createProjectRoute,
   getProjectRoute,

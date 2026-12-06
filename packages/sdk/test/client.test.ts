@@ -146,6 +146,17 @@ describe("request", () => {
     expect(server.sent[0]?.url).toBe("/api/v1/tasks?holder=me&open=true");
   });
 
+  test("a base URL with trailing slashes reaches the same path", async () => {
+    const server = fakeServer(json({ data: [], nextCursor: null }));
+    await createClient({
+      baseUrl: "https://resolay.example.test//",
+      fetch: server.fetch,
+    }).request(listTasksRoute, {});
+    expect(server.sent[0]?.url).toBe(
+      "https://resolay.example.test/api/v1/tasks",
+    );
+  });
+
   test("sends a JSON body with a fresh Idempotency-Key on every POST", async () => {
     const server = fakeServer(json(user), json(user));
     const client = createClient({ fetch: server.fetch });

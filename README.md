@@ -207,6 +207,111 @@ RESOLAY_EGRESS_ALLOW=agents.lan,*.internal,10.0.5.0/24,fd00:1::/64
 
 Entries are IP addresses, CIDR blocks, exact hostnames, or `*.suffix` names. A listed destination may also use plain `http`. The server refuses to start when an entry does not parse, and names it. A blocked send is recorded as a failed attempt whose `lastError` in `GET /api/v1/webhooks/{id}/deliveries` is `egress-blocked`.
 
+## SDK
+
+`@resolay/sdk` is a typed client for the REST API. `createClient` takes the server's URL and a token. `request` takes a route from `@resolay/schema` with its `params`, `query`, and `body`, and returns the parsed response.
+
+```ts
+import { getTaskRoute, updateTaskRoute } from "@resolay/schema";
+import { createClient, isProblem } from "@resolay/sdk";
+
+const resolay = createClient({
+  baseUrl: "https://resolay.example.com",
+  token: process.env.RESOLAY_TOKEN,
+});
+const task = await resolay.request(getTaskRoute, {
+  params: { ref: "ENG-42" },
+  query: { include: "relay,comments" },
+});
+try {
+  await resolay.request(updateTaskRoute, {
+    params: { ref: "ENG-42" },
+    body: { delegateId: null, handoffNote: "Done. PR #7 is ready for review." },
+  });
+} catch (error) {
+  if (!isProblem(error, "handoff-without-change")) throw error;
+}
+```
+
+- **Errors.** An answer outside `2xx` throws a `ProblemError` that carries the problem document. `isProblem(error, slug)` tests for one problem type.
+- **Pages.** `requestAll` follows `nextCursor` and returns the items of every page.
+- **Idempotency-Key.** Every `POST`, and every write whose route takes an `Idempotency-Key` header, sends a new random key. To retry with the same key, pass it in `headers: { "idempotency-key": key }`.
+- **Webhooks.** `verifyWebhook(rawBody, headers, secret)` checks the Standard Webhooks signature and timestamp of a delivery and returns the `Event`. TypeScript narrows `event.data` by `event.type`. It throws when the signature does not match, the timestamp is more than 5 minutes off, or the body is not an event.
+
+```ts
+import { verifyWebhook } from "@resolay/sdk";
+
+const event = verifyWebhook(
+  rawBody,
+  request.headers,
+  process.env.RESOLAY_WEBHOOK_SECRET,
+);
+if (
+  event.type === "task.delegated" &&
+  event.data.delegate.current?.id === agentId
+) {
+  await resolay.request(createCommentRoute, {
+    params: { ref: event.data.object.identifier },
+    body: { type: "agent_progress", body: "On it." },
+  });
+}
+```
+
+## MCP
+
+`resolay mcp` serves Resolay's tools to an MCP client over stdio. It reads two environment variables:
+
+| Variable        | Value                                       |
+| --------------- | ------------------------------------------- |
+| `RESOLAY_URL`   | The server's URL.                           |
+| `RESOLAY_TOKEN` | An agent token, or a personal access token. |
+
+Each tool makes one API call. Its input is the call's path parameters, query, and body in one object, with the route's own schemas. A tool answers with the JSON of the API's response. A problem from the API comes back as a tool error that carries the problem document. Input that the route's schema refuses comes back as a tool error, and the tool makes no call.
+
+| Tool                 | API call                                                                                                                                             |
+| -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `get_task`           | `GET /api/v1/tasks/{ref}`. `id` is the task's identifier, such as `ENG-42`, or its UUID. `include` is the query parameter.                           |
+| `list_tasks`         | `GET /api/v1/tasks`, with the same filters.                                                                                                          |
+| `save_task`          | `POST /api/v1/tasks` without `id`. `PATCH /api/v1/tasks/{ref}` with `id`.                                                                            |
+| `list_comments`      | `GET /api/v1/tasks/{ref}/comments`, with the task in `taskId`.                                                                                       |
+| `save_comment`       | `POST /api/v1/tasks/{ref}/comments` without `id`, with `taskId`, `body`, `type`, and `parentId`. `PATCH /api/v1/comments/{id}` with `id` and `body`. |
+| `delete_comment`     | `DELETE /api/v1/comments/{id}`.                                                                                                                      |
+| `list_projects`      | `GET /api/v1/projects`.                                                                                                                              |
+| `get_project`        | `GET /api/v1/projects/{key}`, with the key in `query`.                                                                                               |
+| `list_task_statuses` | `GET /api/v1/projects/{key}/statuses`, with the key in `project`.                                                                                    |
+| `list_task_labels`   | `GET /api/v1/labels`.                                                                                                                                |
+| `list_users`         | `GET /api/v1/actors`.                                                                                                                                |
+| `get_user`           | `GET /api/v1/me` when `query` is `me`. `GET /api/v1/actors/{id}` when `query` is an actor ID.                                                        |
+
+To add Resolay to an MCP client, run `pnpm build` and point the client at the built binary:
+
+```json
+{
+  "mcpServers": {
+    "resolay": {
+      "command": "node",
+      "args": ["/path/to/resolay/packages/cli/dist/main.js", "mcp"],
+      "env": {
+        "RESOLAY_URL": "https://resolay.example.com",
+        "RESOLAY_TOKEN": "<agent token>"
+      }
+    }
+  }
+}
+```
+
+## CLI
+
+`pnpm build` builds the `resolay` binary at `packages/cli/dist/main.js`.
+
+| Command             | Does                                              |
+| ------------------- | ------------------------------------------------- |
+| `resolay mcp`       | Serves the MCP tools over stdio. See [MCP](#mcp). |
+| `resolay --help`    | Prints the usage.                                 |
+| `resolay --version` | Prints the version.                               |
+
+`resolay mcp` writes only MCP messages to stdout. When `RESOLAY_URL` or `RESOLAY_TOKEN` is missing, it prints one line to stderr and exits with status 2.
+
 ## Development
 
 Requires Node.js 26 and pnpm 12. Tests start an embedded Postgres 18, so they need no Docker.

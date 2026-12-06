@@ -1,0 +1,18 @@
+{
+  "name": "@resolay/cli",
+  "version": "0.0.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "bin": {
+    "resolay": "dist/main.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "@resolay/mcp": "workspace:*",
+    "@resolay/sdk": "workspace:*"
+  }
+}

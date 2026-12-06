@@ -1,0 +1,364 @@
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import { createMcpServer } from "@resolay/mcp";
+import {
+  ActorSummary,
+  Comment,
+  CreateComment,
+  CreateTask,
+  deleteCommentRoute,
+  getTaskRoute,
+  listActorsRoute,
+  listCommentsRoute,
+  listLabelsRoute,
+  listProjectsRoute,
+  listTasksRoute,
+  Me,
+  page,
+  problemType,
+  TaskDetail,
+  TaskWriteResult,
+  UpdateComment,
+  UpdateTask,
+} from "@resolay/schema";
+import { createClient } from "@resolay/sdk";
+import { describe, expect, test } from "vitest";
+import type { z } from "zod";
+import { type Credentials, listen, send } from "./client.ts";
+import {
+  addAgent,
+  agentToken,
+  createProject,
+  setMember,
+  setUpWorkspace,
+  type Workspace,
+} from "./fixtures.ts";
+import { person, postTask } from "./task-fixtures.ts";
+
+const fieldsOf = (schema: z.ZodObject) => Object.keys(schema.shape);
+
+const toolFields = {
+  get_task: ["id", ...fieldsOf(getTaskRoute.request.query)],
+  list_tasks: fieldsOf(listTasksRoute.request.query),
+  save_task: ["id", ...fieldsOf(CreateTask), ...fieldsOf(UpdateTask)],
+  list_comments: ["taskId", ...fieldsOf(listCommentsRoute.request.query)],
+  save_comment: [
+    "id",
+    "taskId",
+    ...fieldsOf(CreateComment),
+    ...fieldsOf(UpdateComment),
+  ],
+  delete_comment: fieldsOf(deleteCommentRoute.request.params),
+  list_projects: fieldsOf(listProjectsRoute.request.query),
+  get_project: ["query"],
+  list_task_statuses: ["project"],
+  list_task_labels: fieldsOf(listLabelsRoute.request.query),
+  list_users: fieldsOf(listActorsRoute.request.query),
+  get_user: ["query"],
+};
+
+async function connect(url: string, as: Credentials): Promise<Client> {
+  if (as.kind !== "token") throw new Error(`Not a token: ${as.kind}`);
+  const [mine, theirs] = InMemoryTransport.createLinkedPair();
+  await createMcpServer(
+    createClient({ baseUrl: url, token: as.secret }),
+  ).connect(theirs);
+  const mcp = new Client({ name: "test", version: "0.0.0" });
+  await mcp.connect(mine);
+  return mcp;
+}
+
+async function call(
+  mcp: Client,
+  name: string,
+  args: Record<string, unknown>,
+): Promise<CallToolResult> {
+  return (await mcp.callTool({ name, arguments: args })) as CallToolResult;
+}
+
+function jsonOf(result: CallToolResult): unknown {
+  const [content] = result.content;
+  if (content?.type !== "text") throw new Error("No text content");
+  const json: unknown = JSON.parse(content.text);
+  expect(result.structuredContent).toEqual(json);
+  return json;
+}
+
+function answered(result: CallToolResult): unknown {
+  expect(result.isError, JSON.stringify(result.content)).toBeFalsy();
+  return jsonOf(result);
+}
+
+async function team() {
+  const workspace = await setUpWorkspace();
+  const mia = await person(workspace, "mia");
+  const coder = await addAgent(workspace, "coder", mia.credentials);
+  const project = await createProject(workspace, workspace.admin, "ENG");
+  await setMember(workspace, "ENG", mia.id);
+  await setMember(workspace, "ENG", coder.id);
+  const asCoder = await agentToken(workspace, coder.id);
+  const mcp = await connect(await listen(workspace.app), asCoder);
+  return { workspace, mia, coder, project, asCoder, mcp };
+}
+
+async function commentsOf(
+  { app }: Workspace,
+  as: Credentials,
+  ref: string,
+): Promise<Comment[]> {
+  const sent = await send(app, "GET", `/api/v1/tasks/${ref}/comments`, { as });
+  expect(sent.status).toBe(200);
+  return page(Comment).parse(sent.body).data;
+}
+
+describe("the MCP server", () => {
+  test("lists exactly the twelve tools", async () => {
+    const { mcp } = await team();
+    const { tools } = await mcp.listTools();
+    expect(tools.map((tool) => tool.name).sort()).toEqual(
+      [
+        "get_task",
+        "list_tasks",
+        "save_task",
+        "list_comments",
+        "save_comment",
+        "delete_comment",
+        "list_projects",
+        "get_project",
+        "list_task_statuses",
+        "list_task_labels",
+        "list_users",
+        "get_user",
+      ].sort(),
+    );
+  });
+
+  test("each tool's input schema holds the fields of the route it wraps", async () => {
+    const { mcp } = await team();
+    const { tools } = await mcp.listTools();
+    for (const tool of tools) {
+      expect(
+        new Set(Object.keys(tool.inputSchema.properties ?? {})),
+        tool.name,
+      ).toEqual(new Set(toolFields[tool.name as keyof typeof toolFields]));
+    }
+  });
+
+  test("save_task creates a task, then hands it to a delegate with a note", async () => {
+    const { workspace, mia, coder, project, mcp } = await team();
+    const created = TaskWriteResult.parse(
+      answered(
+        await call(mcp, "save_task", {
+          projectId: project.id,
+          title: "Parse the fixtures",
+          assigneeId: mia.id,
+        }),
+      ),
+    );
+    expect(created.task).toMatchObject({
+      identifier: "ENG-1",
+      title: "Parse the fixtures",
+      assigneeId: mia.id,
+      delegateId: null,
+      creatorId: coder.id,
+    });
+
+    const handed = TaskWriteResult.parse(
+      answered(
+        await call(mcp, "save_task", {
+          id: "ENG-1",
+          delegateId: coder.id,
+          handoffNote: "Taking the parser.",
+        }),
+      ),
+    );
+    expect(handed.task).toMatchObject({
+      delegateId: coder.id,
+      holderId: coder.id,
+    });
+
+    const read = await send(
+      workspace.app,
+      "GET",
+      "/api/v1/tasks/ENG-1?include=relay",
+      { as: mia.credentials },
+    );
+    const relay = TaskDetail.parse(read.body).relay ?? [];
+    expect(relay.at(-1)?.handoff).toMatchObject({
+      authorId: coder.id,
+      body: "Taking the parser.",
+    });
+  });
+
+  test("save_task and save_comment check the fields with the route's own schema and refuse before any call", async () => {
+    const { workspace, mia, asCoder, project, mcp } = await team();
+    const withoutProject = await call(mcp, "save_task", { title: "Orphan" });
+    expect(withoutProject.isError).toBe(true);
+    const listed = await send(workspace.app, "GET", "/api/v1/tasks", {
+      as: mia.credentials,
+    });
+    expect(page(TaskDetail).parse(listed.body).data).toEqual([]);
+
+    await postTask(workspace, mia.credentials, {
+      projectId: project.id,
+      title: "Parse the fixtures",
+    });
+    const posted = Comment.parse(
+      answered(
+        await call(mcp, "save_comment", { taskId: "ENG-1", body: "First." }),
+      ),
+    );
+    const retyped = await call(mcp, "save_comment", {
+      id: posted.id,
+      body: "Second.",
+      type: "agent_progress",
+    });
+    expect(retyped.isError).toBe(true);
+    expect(await commentsOf(workspace, asCoder, "ENG-1")).toMatchObject([
+      { id: posted.id, body: "First.", type: "comment", editedAt: null },
+    ]);
+  });
+
+  test("save_comment posts agent_progress as an agent and edits it, and delete_comment deletes it", async () => {
+    const { workspace, coder, mia, project, mcp } = await team();
+    await postTask(workspace, mia.credentials, {
+      projectId: project.id,
+      title: "Parse the fixtures",
+    });
+    const posted = Comment.parse(
+      answered(
+        await call(mcp, "save_comment", {
+          taskId: "ENG-1",
+          body: "Parsing the fixtures.",
+          type: "agent_progress",
+        }),
+      ),
+    );
+    expect(posted).toMatchObject({
+      type: "agent_progress",
+      authorId: coder.id,
+      body: "Parsing the fixtures.",
+    });
+
+    const edited = Comment.parse(
+      answered(
+        await call(mcp, "save_comment", {
+          id: posted.id,
+          body: "Parsed the fixtures.",
+        }),
+      ),
+    );
+    expect(edited).toMatchObject({
+      id: posted.id,
+      type: "agent_progress",
+      body: "Parsed the fixtures.",
+    });
+    expect(edited.editedAt).not.toBeNull();
+
+    const deleted = await call(mcp, "delete_comment", { id: posted.id });
+    expect(deleted).toMatchObject({ content: [] });
+    expect(deleted.isError).toBeFalsy();
+    const [comment] = await commentsOf(workspace, mia.credentials, "ENG-1");
+    expect(comment).toMatchObject({ id: posted.id, body: "" });
+    expect(comment?.deletedAt).not.toBeNull();
+  });
+
+  test("a refused write answers isError with the API's problem", async () => {
+    const { workspace, mia, project, mcp } = await team();
+    await postTask(workspace, mia.credentials, {
+      projectId: project.id,
+      title: "Parse the fixtures",
+      assigneeId: mia.id,
+    });
+    const refused = await call(mcp, "save_task", {
+      id: "ENG-1",
+      title: "Parse every fixture",
+      handoffNote: "Renamed it.",
+    });
+    expect(refused.isError).toBe(true);
+    expect(jsonOf(refused)).toMatchObject({
+      type: problemType("handoff-without-change"),
+      status: 422,
+      assigneeId: mia.id,
+      delegateId: null,
+    });
+  });
+
+  test("get_user answers me with the calling agent, and an ID with that actor", async () => {
+    const { mia, coder, mcp } = await team();
+    const me = Me.parse(answered(await call(mcp, "get_user", { query: "me" })));
+    expect(me).toMatchObject({
+      id: coder.id,
+      kind: "agent",
+      handle: "coder",
+      ownerId: mia.id,
+    });
+    expect(
+      ActorSummary.parse(
+        answered(await call(mcp, "get_user", { query: mia.id })),
+      ),
+    ).toMatchObject({ id: mia.id, kind: "human", handle: "mia" });
+  });
+
+  test("the read tools answer what the API answers for the same request", async () => {
+    const { workspace, mia, coder, project, asCoder, mcp } = await team();
+    await postTask(workspace, mia.credentials, {
+      projectId: project.id,
+      title: "Parse the fixtures",
+      assigneeId: mia.id,
+      delegateId: coder.id,
+      handoffNote: "Yours.",
+    });
+    await postTask(workspace, mia.credentials, {
+      projectId: project.id,
+      title: "Ship the parser",
+    });
+    for (const type of ["comment", "agent_progress"]) {
+      const sent = await send(
+        workspace.app,
+        "POST",
+        "/api/v1/tasks/ENG-1/comments",
+        { as: asCoder, body: { body: `A ${type}.`, type } },
+      );
+      expect(sent.status).toBe(201);
+    }
+    const label = await send(workspace.app, "POST", "/api/v1/labels", {
+      as: workspace.admin,
+      body: { name: "Parser", color: "#00aa55", projectId: project.id },
+    });
+    expect(label.status).toBe(201);
+
+    const reads: [string, Record<string, unknown>, string][] = [
+      [
+        "get_task",
+        { id: "ENG-1", include: "relay,comments" },
+        "/api/v1/tasks/ENG-1?include=relay,comments",
+      ],
+      [
+        "list_tasks",
+        { holder: "me", open: "true" },
+        "/api/v1/tasks?holder=me&open=true",
+      ],
+      [
+        "list_comments",
+        { taskId: "ENG-1", type: "agent_progress" },
+        "/api/v1/tasks/ENG-1/comments?type=agent_progress",
+      ],
+      ["list_projects", {}, "/api/v1/projects"],
+      ["get_project", { query: "ENG" }, "/api/v1/projects/ENG"],
+      [
+        "list_task_statuses",
+        { project: "ENG" },
+        "/api/v1/projects/ENG/statuses",
+      ],
+      ["list_task_labels", { project: "ENG" }, "/api/v1/labels?project=ENG"],
+      ["list_users", { limit: 1 }, "/api/v1/actors?limit=1"],
+    ];
+    for (const [name, args, path] of reads) {
+      const sent = await send(workspace.app, "GET", path, { as: asCoder });
+      expect(sent.status, path).toBe(200);
+      expect(answered(await call(mcp, name, args)), name).toEqual(sent.body);
+    }
+  });
+});
