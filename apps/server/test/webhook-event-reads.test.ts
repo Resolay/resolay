@@ -58,6 +58,9 @@ async function workspaceOnPersistentConnections(): Promise<Workspace> {
     idleTimeoutMillis: 0,
   });
   onTestFinished(() => pool.end());
+  await pool.query(
+    "ALTER TABLE event SET (autovacuum_enabled = off, toast.autovacuum_enabled = off)",
+  );
   return { ...workspace, pool, app: appFor({ pool }) };
 }
 

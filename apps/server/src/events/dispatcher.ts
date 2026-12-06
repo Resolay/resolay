@@ -184,22 +184,25 @@ export async function sendDue(deps: DispatcherDependencies): Promise<number> {
   const claimed = await claimDue(deps.db, sendBatch);
   if (claimed.length === 0) return 0;
   const seqs = new Set(claimed.map((delivery) => Number(delivery.event_seq)));
-  const rows = await deps.db
+  const eventBySeq = deps.db
     .select()
     .from(event)
-    .where(inArray(event.seq, [...seqs]));
-  const eventBySeq = new Map(rows.map((row) => [row.seq, row]));
+    .where(inArray(event.seq, [...seqs]))
+    .then((rows) => new Map(rows.map((row) => [row.seq, row])));
   await Promise.all(
     claimed.map((delivery) =>
-      sendOne(deps, delivery, eventBySeq.get(Number(delivery.event_seq))).catch(
-        (error: unknown) =>
+      eventBySeq
+        .then((events) =>
+          sendOne(deps, delivery, events.get(Number(delivery.event_seq))),
+        )
+        .catch((error: unknown) =>
           record(deps, delivery, delivery.attempt + 1, {
             kind: "failed",
             status: null,
             error: `dispatcher: ${String(error)}`,
             retryAfterSeconds: null,
           }),
-      ),
+        ),
     ),
   );
   return claimed.length;
