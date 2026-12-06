@@ -70,6 +70,10 @@ export const problemCatalog = {
     title: "The edge would close a cycle of blocks edges",
   },
   "comment-deleted": { status: 409, title: "The comment was deleted" },
+  "labels-would-share-group": {
+    status: 409,
+    title: "Moving the label would give a task two labels of one group",
+  },
   "last-status-of-type": {
     status: 409,
     title: "A project keeps at least one status of each type but triage",

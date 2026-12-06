@@ -1326,6 +1326,14 @@
           },
           "color": {
             "$ref": "#/components/schemas/Color"
+          },
+          "groupId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "A group of the same project, or of the workspace, or null to ungroup the label. The tasks that carry the label follow it into the group."
           }
         },
         "additionalProperties": false
@@ -10675,7 +10683,7 @@
             }
           },
           "404": {
-            "description": "No such label is visible to the caller.",
+            "description": "No such label, or no such label group, is visible to the caller.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -10685,7 +10693,17 @@
             }
           },
           "409": {
-            "description": "The project, or the workspace, already has one with this name.",
+            "description": "`name-taken`: the project, or the workspace, already has a label with this name. `labels-would-share-group`: some tasks already carry another label of the group; the problem's `tasks` lists them.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The label group belongs to another project, or to the workspace while the label belongs to a project, or the other way round.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -10718,7 +10736,7 @@
         ],
         "responses": {
           "204": {
-            "description": "The label is gone."
+            "description": "The label is gone. Every task that carried it lost it through a task write, with a history entry and `task.updated`."
           },
           "400": {
             "description": "The request failed validation.",

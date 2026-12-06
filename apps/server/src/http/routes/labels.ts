@@ -5,23 +5,36 @@ import {
   deleteLabelRoute,
   Label,
   LabelGroup,
+  type LabelGroupId,
   listLabelGroupsRoute,
   listLabelsRoute,
   type ProjectId,
+  TaskIdentifier,
   type User,
   updateLabelGroupRoute,
   updateLabelRoute,
 } from "@resolay/schema";
-import { and, asc, eq, gt, isNull, or } from "drizzle-orm";
-import type { PgColumn } from "drizzle-orm/pg-core";
-import { isUniqueViolation, one, type Queryable } from "../../db/client.ts";
+import { and, asc, eq, exists, gt, isNull, or, sql } from "drizzle-orm";
+import { alias, type PgColumn } from "drizzle-orm/pg-core";
+import {
+  isUniqueViolation,
+  one,
+  type Queryable,
+  type Transaction,
+} from "../../db/client.ts";
 import { type ProjectRefusal, projectFor } from "../../db/projects.ts";
 import {
   label,
   labelGroup,
   project,
+  task,
+  taskLabel,
   uniqueConstraint,
 } from "../../db/schema.ts";
+import { removeLabelFromTasks } from "../../db/tasks.ts";
+
+const groupMate = alias(taskLabel, "group_mate");
+
 import {
   newEvent,
   previousValues,
@@ -56,6 +69,57 @@ async function refusalFor(
   }
   const lookup = await projectFor(db, user, eq(project.id, projectId), need);
   return "problem" in lookup ? lookup : null;
+}
+
+async function moveLabelToGroup(
+  tx: Transaction,
+  moving: Label,
+  groupId: LabelGroupId | null,
+): Promise<
+  | { problem: "not-found" | "label-scope-mismatch" }
+  | { problem: "labels-would-share-group"; tasks: TaskIdentifier[] }
+  | null
+> {
+  if (groupId === null) return null;
+  const [group] = await tx
+    .select({ projectId: labelGroup.projectId })
+    .from(labelGroup)
+    .where(eq(labelGroup.id, groupId))
+    .for("update");
+  if (!group) return { problem: "not-found" };
+  if (group.projectId !== moving.projectId) {
+    return { problem: "label-scope-mismatch" };
+  }
+  const crowded = await tx
+    .selectDistinct({ key: project.key, number: task.number })
+    .from(taskLabel)
+    .innerJoin(task, eq(task.id, taskLabel.taskId))
+    .innerJoin(project, eq(project.id, task.projectId))
+    .where(
+      and(
+        eq(taskLabel.labelId, moving.id),
+        exists(
+          tx
+            .select({ found: sql`1` })
+            .from(groupMate)
+            .where(
+              and(
+                eq(groupMate.taskId, taskLabel.taskId),
+                eq(groupMate.groupId, groupId),
+              ),
+            ),
+        ),
+      ),
+    )
+    .orderBy(asc(project.key), asc(task.number));
+  return crowded.length === 0
+    ? null
+    : {
+        problem: "labels-would-share-group",
+        tasks: crowded.map(({ key, number }) =>
+          TaskIdentifier.parse(`${key}-${number}`),
+        ),
+      };
 }
 
 async function scopeCondition(
@@ -279,50 +343,69 @@ export function registerLabelRoutes(
     const { id } = c.req.valid("param");
     const change = c.req.valid("json");
     try {
-      const { result } = await transactWithEvents<ProjectRefusal | Label>(
-        db,
-        async (tx) => {
-          const [row] = await tx
-            .select()
-            .from(label)
-            .where(eq(label.id, id))
-            .for("no key update");
-          if (!row) return { result: { problem: "not-found" }, events: [] };
-          const refused = await refusalFor(tx, user, row.projectId, "manage");
-          if (refused) return { result: refused, events: [] };
-          const before = toLabel(row);
-          const after =
-            Object.keys(change).length === 0
-              ? before
-              : toLabel(
-                  one(
-                    await tx
-                      .update(label)
-                      .set(change)
-                      .where(eq(label.id, id))
-                      .returning(),
+      const { result } = await transactWithEvents<
+        | ProjectRefusal
+        | { problem: "label-scope-mismatch" }
+        | { problem: "labels-would-share-group"; tasks: TaskIdentifier[] }
+        | Label
+      >(db, async (tx) => {
+        const [row] = await tx
+          .select()
+          .from(label)
+          .where(eq(label.id, id))
+          .for(change.groupId === undefined ? "no key update" : "update");
+        if (!row) return { result: { problem: "not-found" }, events: [] };
+        const refused = await refusalFor(tx, user, row.projectId, "manage");
+        if (refused) return { result: refused, events: [] };
+        if (change.groupId !== undefined && change.groupId !== row.groupId) {
+          const moved = await moveLabelToGroup(
+            tx,
+            toLabel(row),
+            change.groupId,
+          );
+          if (moved) return { result: moved, events: [] };
+        }
+        const before = toLabel(row);
+        const after =
+          Object.keys(change).length === 0
+            ? before
+            : toLabel(
+                one(
+                  await tx
+                    .update(label)
+                    .set(change)
+                    .where(eq(label.id, id))
+                    .returning(),
+                ),
+              );
+        if (change.groupId !== undefined) {
+          await tx
+            .update(taskLabel)
+            .set({ groupId: after.groupId })
+            .where(eq(taskLabel.labelId, id));
+        }
+        const previous = previousValues(before, after);
+        return {
+          result: after,
+          events:
+            Object.keys(previous).length === 0
+              ? []
+              : [
+                  newEvent(
+                    "label.updated",
+                    user,
+                    { type: "label", id },
+                    { object: after, previous },
+                    after.projectId,
                   ),
-                );
-          const previous = previousValues(before, after);
-          return {
-            result: after,
-            events:
-              Object.keys(previous).length === 0
-                ? []
-                : [
-                    newEvent(
-                      "label.updated",
-                      user,
-                      { type: "label", id },
-                      { object: after, previous },
-                      after.projectId,
-                    ),
-                  ],
-          };
-        },
-      );
-      if ("problem" in result) return problem(c, result.problem);
-      return c.json(result, 200);
+                ],
+        };
+      });
+      if (!("problem" in result)) return c.json(result, 200);
+      if (result.problem === "labels-would-share-group") {
+        return problem(c, result.problem, { tasks: result.tasks });
+      }
+      return problem(c, result.problem);
     } catch (error) {
       if (isUniqueViolation(error, uniqueConstraint.labelName)) {
         return problem(c, "name-taken");
@@ -347,11 +430,13 @@ export function registerLabelRoutes(
         if (!row) return { result: { problem: "not-found" }, events: [] };
         const refused = await refusalFor(tx, user, row.projectId, "manage");
         if (refused) return { result: refused, events: [] };
+        const removed = await removeLabelFromTasks(tx, user, id);
         await tx.delete(label).where(eq(label.id, id));
         const deleted = toLabel(row);
         return {
           result: null,
           events: [
+            ...removed,
             newEvent(
               "label.deleted",
               user,

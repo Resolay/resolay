@@ -420,19 +420,24 @@ export async function resolveMentions(
   });
 }
 
+type Placements = TaskContext["labels"];
+
 async function labelPlacements(
   tx: Transaction,
   ids: readonly LabelId[] | undefined,
-): Promise<TaskContext["labels"]> {
+  lock: "lock" | "read",
+): Promise<Placements> {
   if (!ids || ids.length === 0) return new Map();
-  const rows = await tx
+  const query = tx
     .select({
       id: label.id,
       projectId: label.projectId,
       groupId: label.groupId,
     })
     .from(label)
-    .where(inArray(label.id, [...ids]));
+    .where(inArray(label.id, [...new Set(ids)]))
+    .orderBy(asc(label.id));
+  const rows = lock === "lock" ? await query.for("key share") : await query;
   return new Map(
     rows.map((row) => [
       LabelId.parse(row.id),
@@ -449,6 +454,7 @@ async function loadContext(
   projectId: ProjectId,
   before: LoadedTask | null,
   patch: TaskPatch,
+  labels: Placements,
   ids: NewRowIds,
 ): Promise<TaskContext> {
   const statuses = await statusesOf(tx, projectId);
@@ -457,7 +463,7 @@ async function loadContext(
       id: StatusId.parse(row.id),
       type: row.type,
     })),
-    labels: await labelPlacements(tx, patch.labelIds),
+    labels,
     actors: await actorRefs(tx, [
       before?.task.assigneeId,
       before?.task.delegateId,
@@ -509,14 +515,25 @@ async function saveTaskWrite(
   } else {
     await tx.update(task).set(fields).where(eq(task.id, after.id));
   }
-  if (change.changes.labelIds) {
-    await tx.delete(taskLabel).where(eq(taskLabel.taskId, after.id));
-    if (after.labelIds.length > 0) {
+  const labels = change.changes.labelIds;
+  if (labels) {
+    const previous = labels.from ?? [];
+    const removed = previous.filter((id) => !labels.to.includes(id));
+    const added = labels.to.filter((id) => !previous.includes(id));
+    if (removed.length > 0) {
+      await tx
+        .delete(taskLabel)
+        .where(
+          and(
+            eq(taskLabel.taskId, after.id),
+            inArray(taskLabel.labelId, removed),
+          ),
+        );
+    }
+    if (added.length > 0) {
       await tx
         .insert(taskLabel)
-        .values(
-          after.labelIds.map((labelId) => ({ taskId: after.id, labelId })),
-        );
+        .values(added.map((labelId) => ({ taskId: after.id, labelId })));
     }
   }
   await tx.insert(taskChange).values({
@@ -560,6 +577,7 @@ async function writeTask(
   patch: TaskPatch,
   by: Writer,
   members: ReadonlySet<ActorId>,
+  labels: Placements,
 ): Promise<Refusable<TaskWrite, TaskRefusal>> {
   const ids = await newRowIds(tx);
   return applyAndSave(
@@ -568,7 +586,7 @@ async function writeTask(
     patch,
     by,
     members,
-    await loadContext(tx, before.task.projectId, before, patch, ids),
+    await loadContext(tx, before.task.projectId, before, patch, labels, ids),
   );
 }
 
@@ -578,7 +596,14 @@ async function writeTaskOrThrow(
   patch: TaskPatch,
   by: Writer,
 ): Promise<NewEvent[]> {
-  const written = await writeTask(tx, before, patch, by, new Set());
+  const written = await writeTask(
+    tx,
+    before,
+    patch,
+    by,
+    new Set(),
+    await labelPlacements(tx, patch.labelIds, "read"),
+  );
   if ("refusal" in written) {
     throw new Error(
       `The server's own write to ${before.task.identifier} was refused: ${written.refusal.problem}`,
@@ -623,6 +648,27 @@ export function moveTasksOfStatus(
   );
 }
 
+export function removeLabelFromTasks(
+  tx: Transaction,
+  by: User,
+  labelId: LabelId,
+): Promise<NewEvent[]> {
+  return writeEachTask(
+    tx,
+    inArray(
+      task.id,
+      tx
+        .select({ id: taskLabel.taskId })
+        .from(taskLabel)
+        .where(eq(taskLabel.labelId, labelId)),
+    ),
+    (before) => ({
+      labelIds: before.labelIds.filter((id) => id !== labelId),
+    }),
+    by,
+  );
+}
+
 function movesInGraph(patch: UpdateTask): boolean {
   return patch.statusId !== undefined || patch.parentId !== undefined;
 }
@@ -638,6 +684,7 @@ export async function createTask(
   const patch = await withParent(tx, by, request);
   if (!patch) return { refusal: { problem: "not-found" } };
   const members = await lockActiveMembers(tx, projectId, handOffTargets(patch));
+  const labels = await labelPlacements(tx, patch.labelIds, "lock");
   const number = await allocateNumber(tx, projectId);
   const ids = await newRowIds(tx);
   const seed = {
@@ -653,7 +700,7 @@ export async function createTask(
     patch,
     by,
     members,
-    await loadContext(tx, projectId, null, patch, ids),
+    await loadContext(tx, projectId, null, patch, labels, ids),
   );
 }
 
@@ -679,12 +726,13 @@ export async function updateTask(
     located.projectId,
     handOffTargets(patch),
   );
+  const labels = await labelPlacements(tx, patch.labelIds, "lock");
   const before = await lockTask(tx, located.id);
   const { version } = before.task;
   if (expectedVersion !== null && expectedVersion !== version) {
     return { refusal: { problem: "precondition-failed", version } };
   }
-  return writeTask(tx, before, patch, by, members);
+  return writeTask(tx, before, patch, by, members, labels);
 }
 
 export async function setTaskArchived(

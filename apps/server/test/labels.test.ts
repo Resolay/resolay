@@ -8,6 +8,13 @@ import {
   setUpWorkspace,
   type Workspace,
 } from "./fixtures.ts";
+import {
+  eventsAfter,
+  lastSeq,
+  newTask,
+  readTask,
+  storedRows,
+} from "./task-fixtures.ts";
 
 async function createGroup(
   workspace: Workspace,
@@ -212,7 +219,7 @@ describe("labels and label groups", () => {
       `/api/v1/labels/${bug.id}`,
       { as, body: { groupId: group.id } },
     );
-    expect(moved.status).toBe(400);
+    expect(moved.body).toMatchObject({ groupId: group.id });
     const deleted = await send(
       workspace.app,
       "DELETE",
@@ -241,6 +248,7 @@ describe("labels and label groups", () => {
       ["label_group.updated", eng.id, { name: "Area" }],
       ["label.created", eng.id, null],
       ["label.updated", eng.id, { name: "bug", color: "#eb5757" }],
+      ["label.updated", eng.id, { groupId: null }],
       ["label.deleted", eng.id, null],
     ]);
   });
@@ -282,5 +290,179 @@ describe("labels and label groups", () => {
         expect([method, path, sent.status]).toEqual([method, path, expected]);
       }
     }
+  });
+});
+
+describe("labels on tasks", () => {
+  async function labelledWorkspace() {
+    const workspace = await setUpWorkspace();
+    const project = await createProject(workspace, workspace.admin, "ENG");
+    const label = (name: string, groupId?: string) =>
+      createLabel(workspace, workspace.admin, {
+        name,
+        projectId: project.id,
+        ...(groupId === undefined ? {} : { groupId }),
+      });
+    const task = (title: string, labelIds: string[]) =>
+      newTask(workspace, workspace.admin, {
+        projectId: project.id,
+        title,
+        labelIds,
+      });
+    const move = (id: string, groupId: string | null) =>
+      send(workspace.app, "PATCH", `/api/v1/labels/${id}`, {
+        as: workspace.admin,
+        body: { groupId },
+      });
+    return { workspace, project, label, task, move };
+  }
+
+  test("deleting a label removes it from every task through a task write with history and task.updated, then deletes it", async () => {
+    const { workspace, label, task } = await labelledWorkspace();
+    const bug = await label("bug");
+    const chore = await label("chore");
+    const both = await task("Both", [bug.id, chore.id]);
+    const onlyBug = await task("Only bug", [bug.id]);
+    const neither = await task("Neither", [chore.id]);
+    const from = await lastSeq(workspace);
+
+    const sent = await send(
+      workspace.app,
+      "DELETE",
+      `/api/v1/labels/${bug.id}`,
+      {
+        as: workspace.admin,
+      },
+    );
+    expect(sent.status).toBe(204);
+    expect(
+      (await readTask(workspace, workspace.admin, both.id)).labelIds,
+    ).toEqual([chore.id]);
+    expect(
+      (await readTask(workspace, workspace.admin, onlyBug.id)).labelIds,
+    ).toEqual([]);
+    expect(
+      (await readTask(workspace, workspace.admin, neither.id)).version,
+    ).toBe(1);
+    expect(await storedRows(workspace, "task_change", both.id)).toBe(2);
+    const events = await eventsAfter(workspace, from, "task.*,label.*");
+    expect(events.map((event) => [event.type, event.subject.id])).toEqual([
+      ["task.updated", both.id],
+      ["task.updated", onlyBug.id],
+      ["label.deleted", bug.id],
+    ]);
+    expect(events[0]).toMatchObject({
+      data: { previous: { labelIds: [bug.id, chore.id].sort() } },
+    });
+  });
+
+  test("moving a label into a group moves its task labels along, so the group's one-label rule covers them", async () => {
+    const { workspace, project, label, task, move } = await labelledWorkspace();
+    const size = await createGroup(workspace, workspace.admin, {
+      name: "Size",
+      projectId: project.id,
+    });
+    const small = await label("small", size.id);
+    const large = await label("large");
+    const sized = await task("Sized", [large.id]);
+    const sent = await move(large.id, size.id);
+    expect(sent.status, JSON.stringify(sent.body)).toBe(200);
+    expect(Label.parse(sent.body).groupId).toBe(size.id);
+    const refusedWrite = await send(
+      workspace.app,
+      "PATCH",
+      `/api/v1/tasks/${sized.id}`,
+      { as: workspace.admin, body: { labelIds: [large.id, small.id] } },
+    );
+    expect(refusedWrite.body).toMatchObject({
+      type: "urn:resolay:problem:labels-share-group",
+    });
+    const { rows } = await workspace.pool.query<{ group_id: string | null }>(
+      "SELECT group_id FROM task_label WHERE task_id = $1 AND label_id = $2",
+      [sized.id, large.id],
+    );
+    expect(rows).toEqual([{ group_id: size.id }]);
+
+    expect((await move(large.id, null)).status).toBe(200);
+    const { rows: ungrouped } = await workspace.pool.query<{
+      group_id: string | null;
+    }>("SELECT group_id FROM task_label WHERE label_id = $1", [large.id]);
+    expect(ungrouped).toEqual([{ group_id: null }]);
+  });
+
+  test("moving a label into a group is refused with labels-would-share-group, naming the tasks that already carry a label of the group", async () => {
+    const { workspace, project, label, task, move } = await labelledWorkspace();
+    const size = await createGroup(workspace, workspace.admin, {
+      name: "Size",
+      projectId: project.id,
+    });
+    const small = await label("small", size.id);
+    const large = await label("large");
+    const crowded = await task("Crowded", [small.id, large.id]);
+    await task("Fine", [large.id]);
+    const sent = await move(large.id, size.id);
+    expect(sent.status).toBe(409);
+    expect(sent.body).toMatchObject({
+      type: "urn:resolay:problem:labels-would-share-group",
+      tasks: [crowded.identifier],
+    });
+    const after = await send(
+      workspace.app,
+      "GET",
+      "/api/v1/labels?project=ENG",
+      {
+        as: workspace.admin,
+      },
+    );
+    expect(
+      (after.body as { data: Label[] }).data.find((row) => row.id === large.id)
+        ?.groupId,
+    ).toBeNull();
+  });
+
+  test("tasks gaining a label while it is deleted either get it first and lose it, or are refused, and nothing deadlocks", async () => {
+    const { workspace, label, task } = await labelledWorkspace();
+    for (let round = 0; round < 5; round += 1) {
+      const doomed = await label(`doomed-${round}`);
+      const keeper = await label(`keeper-${round}`);
+      const tasks = await Promise.all(
+        Array.from({ length: 8 }, (_, i) => task(`Task ${round}-${i}`, [])),
+      );
+      const answers = await Promise.all([
+        ...tasks.map((target) =>
+          send(workspace.app, "PATCH", `/api/v1/tasks/${target.id}`, {
+            as: workspace.admin,
+            body: { labelIds: [doomed.id, keeper.id] },
+          }),
+        ),
+        send(workspace.app, "DELETE", `/api/v1/labels/${doomed.id}`, {
+          as: workspace.admin,
+        }),
+      ]);
+      expect(answers.map((sent) => sent.status)).toSatisfy(
+        (statuses: number[]) =>
+          statuses.every((status) => [200, 204, 422].includes(status)),
+      );
+      const { rows } = await workspace.pool.query(
+        "SELECT 1 FROM task_label WHERE label_id = $1",
+        [doomed.id],
+      );
+      expect(rows).toEqual([]);
+    }
+  });
+
+  test("a label moves only into a group of its own scope", async () => {
+    const { workspace, label, move } = await labelledWorkspace();
+    const workspaceGroup = await createGroup(workspace, workspace.admin, {
+      name: "Everywhere",
+    });
+    const bug = await label("bug");
+    const mismatch = await move(bug.id, workspaceGroup.id);
+    expect([mismatch.status, mismatch.body]).toMatchObject([
+      422,
+      { type: "urn:resolay:problem:label-scope-mismatch" },
+    ]);
+    const unknown = await move(bug.id, "01938f7e-5d2a-7c4e-9f1a-2b3c4d5e6f70");
+    expect(unknown.status).toBe(404);
   });
 });
