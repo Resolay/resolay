@@ -16,16 +16,9 @@ import {
   transactWithEvents,
 } from "../src/events/log.ts";
 import { open, seal } from "../src/secret-box.ts";
-import { loopbackAllowed, secretKey, send } from "./client.ts";
+import { dispatcherFor, loopbackAllowed, secretKey, send } from "./client.ts";
 import { addUser, setUpWorkspace, type Workspace } from "./fixtures.ts";
 import { startReceiver } from "./receiver.ts";
-
-const deps = (workspace: Workspace) => ({
-  db: database(workspace.pool),
-  secretKey,
-  egressAllow: loopbackAllowed,
-  random: () => 0.5,
-});
 
 async function subscribe(
   workspace: Workspace,
@@ -77,7 +70,7 @@ describe("webhook hardening", () => {
       body: { deactivated: true },
     });
     await addUser(workspace, "noah");
-    await dispatchOnce(deps(workspace));
+    await dispatchOnce(dispatcherFor(workspace));
     expect(receiver.received).toHaveLength(0);
   });
 
@@ -106,6 +99,29 @@ describe("webhook hardening", () => {
     expect(Date.now() - started).toBeLessThan(2000);
   });
 
+  test("a response that dies before its body ends counts as a failed attempt instead of hanging the dispatcher", async () => {
+    const halfAnswer = createServer((socket) => {
+      sockets.push(socket);
+      socket.on("error", () => {});
+      socket.write("HTTP/1.1 200 OK\r\ncontent-length: 20\r\n\r\nhalf");
+      setTimeout(() => socket.destroy(), 20);
+    });
+    await new Promise<void>((resolve) =>
+      halfAnswer.listen(0, "127.0.0.1", resolve),
+    );
+    const { port } = halfAnswer.address() as AddressInfo;
+    const result = await postJson(
+      new URL(`http://127.0.0.1:${port}/`),
+      {},
+      "{}",
+      loopbackAllowed,
+      30_000,
+      { readBody: true },
+    );
+    halfAnswer.close();
+    expect(result.kind).toBe("failed");
+  });
+
   test("a large backlog on one subscription does not starve another", async () => {
     const workspace = await setUpWorkspace();
     const busy = await startReceiver();
@@ -115,7 +131,7 @@ describe("webhook hardening", () => {
     await subscribe(workspace, quiet.url);
     await appendEvents(workspace, 1);
     await fanOut(database(workspace.pool));
-    await sendDue(deps(workspace));
+    await sendDue(dispatcherFor(workspace));
     expect(quiet.received).toHaveLength(1);
     expect(busy.received).toHaveLength(4);
   });
@@ -152,7 +168,7 @@ describe("webhook hardening", () => {
       "UPDATE webhook_subscription SET secret_rotated_at = now() - interval '25 hours'",
     );
     await addUser(workspace, "mia");
-    await dispatchOnce(deps(workspace));
+    await dispatchOnce(dispatcherFor(workspace));
     const [delivery] = await receiver.waitFor(1);
     expect(
       String(delivery?.headers["webhook-signature"]).split(" "),
@@ -163,9 +179,11 @@ describe("webhook hardening", () => {
     const workspace = await setUpWorkspace();
     const receiver = await startReceiver();
     const hook = await subscribe(workspace, receiver.url);
-    receiver.respondWith([429], { "retry-after": "99999999999999" });
+    receiver.respondWith([
+      { status: 429, headers: { "retry-after": "99999999999999" } },
+    ]);
     await addUser(workspace, "mia");
-    await dispatchOnce(deps(workspace));
+    await dispatchOnce(dispatcherFor(workspace));
     const { rows } = await workspace.pool.query(
       "SELECT attempt, next_attempt_at < now() + interval '25 hours' AS capped FROM webhook_delivery WHERE subscription_id = $1",
       [hook.id],

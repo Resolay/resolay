@@ -6,14 +6,8 @@ import {
 } from "@resolay/schema";
 import fc from "fast-check";
 import { describe, expect, test } from "vitest";
-import { database } from "../src/db/client.ts";
 import { dispatchOnce } from "../src/events/dispatcher.ts";
-import {
-  type Credentials,
-  loopbackAllowed,
-  secretKey,
-  send,
-} from "./client.ts";
+import { type Credentials, dispatcherFor, send } from "./client.ts";
 import {
   addAgent,
   agentToken,
@@ -73,12 +67,7 @@ async function deliveredAfter(
   receiver: Receiver,
   after: number,
 ): Promise<Event[]> {
-  await dispatchOnce({
-    db: database(workspace.pool),
-    secretKey,
-    egressAllow: loopbackAllowed,
-    random: () => 0.5,
-  });
+  await dispatchOnce(dispatcherFor(workspace));
   return receiver.received
     .map((delivery) => Event.parse(JSON.parse(delivery.body)))
     .filter((event) => event.seq > after && event.type !== "webhook.ping")

@@ -4,7 +4,11 @@ import { serve } from "@hono/node-server";
 import { sessionCookieName } from "@resolay/schema";
 import { onTestFinished } from "vitest";
 import { database } from "../src/db/client.ts";
-import { parseEgressAllow } from "../src/events/egress.ts";
+import type { DispatcherDependencies } from "../src/events/dispatcher.ts";
+import {
+  type EgressAllowList,
+  parseEgressAllow,
+} from "../src/events/egress.ts";
 import { type AppDependencies, createApp } from "../src/http/app.ts";
 import { parseTrustedProxies } from "../src/http/client-address.ts";
 import { parseSecretKey, type SecretKey } from "../src/secret-box.ts";
@@ -32,6 +36,19 @@ export function appFor(
     webApp: null,
     ...overrides,
   });
+}
+
+export function dispatcherFor(
+  { pool }: Pick<TestDatabase, "pool">,
+  egressAllow: EgressAllowList = loopbackAllowed,
+): DispatcherDependencies {
+  return {
+    db: database(pool),
+    publicUrl,
+    secretKey,
+    egressAllow,
+    random: () => 0.5,
+  };
 }
 
 export async function listen(app: TestApp): Promise<string> {

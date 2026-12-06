@@ -27,7 +27,9 @@ const closings = {
 type Closing = keyof typeof closings;
 const closingNames = Object.keys(closings) as Closing[];
 
-export function closedBy({ data }: EventOf<"task.updated">): Closing | null {
+export function closedBy({
+  data,
+}: Pick<EventOf<"task.updated">, "data">): Closing | null {
   return (
     closingNames.find((closing) => {
       const { field } = closings[closing];

@@ -1,4 +1,10 @@
-import type { ContextBundle, Event, HiddenTask, TaskId } from "@resolay/schema";
+import {
+  type ContextBundle,
+  defaultChatEventTypes,
+  type Event,
+  type HiddenTask,
+  type TaskId,
+} from "@resolay/schema";
 import { and, eq, inArray, like, or, type SQL, sql } from "drizzle-orm";
 import type { PgColumn } from "drizzle-orm/pg-core";
 import { event } from "../db/schema.ts";
@@ -11,28 +17,46 @@ export type Viewer = {
   projectIds: ReadonlySet<string>;
 };
 
-export type MatchableEvent = {
+export type VisibleEvent = {
   type: string;
   subject: { type: string; id: string };
   projectId: string | null;
   removedActorId: string | null;
+};
+
+export type MatchableEvent = VisibleEvent & {
   involvedActorIds: readonly string[];
+};
+
+export type ChatMatchableEvent = VisibleEvent & {
+  notifiesChannel: boolean;
+  notifiedActorIds: readonly string[];
 };
 
 const removedActorId = sql<
   string | null
 >`CASE WHEN ${event.type} = ${"project.member_removed"} THEN ${event.data}->'object'->'actor'->>'id' END`;
 
-export const matchableColumns = {
+const visibleColumns = {
   seq: event.seq,
   type: event.type,
   subject: { type: event.subjectType, id: event.subjectId },
   projectId: event.projectId,
   removedActorId,
+};
+
+export const matchableColumns = {
+  ...visibleColumns,
   involvedActorIds: event.involvedActorIds,
 };
 
-function removesViewer(viewer: Viewer, event: MatchableEvent): boolean {
+export const chatMatchableColumns = {
+  ...visibleColumns,
+  notifiesChannel: event.notifiesChannel,
+  notifiedActorIds: event.notifiedActorIds,
+};
+
+function removesViewer(viewer: Viewer, event: VisibleEvent): boolean {
   return event.removedActorId === viewer.id;
 }
 
@@ -112,7 +136,7 @@ export function typePatternCondition(
   return or(...(exact.length > 0 ? [inArray(column, exact)] : []), ...prefixes);
 }
 
-export function visibleTo(viewer: Viewer, event: MatchableEvent): boolean {
+export function visibleTo(viewer: Viewer, event: VisibleEvent): boolean {
   return (
     viewer.active &&
     (viewer.isAdmin ||
@@ -166,5 +190,44 @@ export function subscriptionMatches(
     projectMatches(filter.projectIds, event) &&
     (!owner.isAgent || event.involvedActorIds.includes(owner.id)) &&
     visibleTo(owner, event)
+  );
+}
+
+export type MatchableChatScope = {
+  projectId: string | null;
+  types: readonly string[];
+  userId: string | null;
+  mentions: boolean | null;
+};
+
+const defaultSet: ReadonlySet<string> = new Set(defaultChatEventTypes);
+
+function chatTypeMatches(
+  types: readonly string[],
+  event: ChatMatchableEvent,
+): boolean {
+  return (
+    event.notifiesChannel &&
+    (types.length === 0
+      ? defaultSet.has(event.type)
+      : types.includes(event.type))
+  );
+}
+
+export function chatScopeMatches(
+  scope: MatchableChatScope,
+  user: Viewer | null,
+  event: ChatMatchableEvent,
+): boolean {
+  if (scope.projectId !== null) {
+    return (
+      event.projectId === scope.projectId && chatTypeMatches(scope.types, event)
+    );
+  }
+  return (
+    user !== null &&
+    event.notifiedActorIds.includes(user.id) &&
+    (scope.mentions === true || event.type !== "comment.created") &&
+    visibleTo(user, event)
   );
 }

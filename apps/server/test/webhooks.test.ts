@@ -9,7 +9,6 @@ import { Webhook } from "standardwebhooks";
 import { describe, expect, test } from "vitest";
 import { database } from "../src/db/client.ts";
 import {
-  type DispatcherDependencies,
   dispatchOnce,
   maxAttempts,
   pollIntervalMs,
@@ -22,21 +21,9 @@ import {
   systemActor,
   transactWithEvents,
 } from "../src/events/log.ts";
-import { appFor, loopbackAllowed, secretKey, send } from "./client.ts";
+import { appFor, dispatcherFor, send } from "./client.ts";
 import { addUser, setUpWorkspace, type Workspace } from "./fixtures.ts";
 import { type Received, startReceiver } from "./receiver.ts";
-
-function dispatcher(
-  workspace: Workspace,
-  egressAllow = loopbackAllowed,
-): DispatcherDependencies {
-  return {
-    db: database(workspace.pool),
-    secretKey,
-    egressAllow,
-    random: () => 0.5,
-  };
-}
 
 async function subscribe(
   workspace: Workspace,
@@ -111,7 +98,7 @@ describe("webhook delivery", () => {
     const receiver = await startReceiver();
     const hook = await subscribe(workspace, receiver.url);
     await addUser(workspace, "mia");
-    await dispatchOnce(dispatcher(workspace));
+    await dispatchOnce(dispatcherFor(workspace));
     const [delivery] = await receiver.waitFor(1);
     const event = verified(hook.secret, delivery as Received);
     expect(event.type).toBe("actor.created");
@@ -134,7 +121,7 @@ describe("webhook delivery", () => {
     await addUser(workspace, "mia");
     await appendNonActorEvent(workspace);
     await addUser(workspace, "noah");
-    await dispatchOnce(dispatcher(workspace));
+    await dispatchOnce(dispatcherFor(workspace));
     const received = await receiver.waitFor(2);
     const events = received
       .map((delivery) => verified(hook.secret, delivery))
@@ -157,9 +144,9 @@ describe("webhook delivery", () => {
     const workspace = await setUpWorkspace();
     const receiver = await startReceiver();
     const hook = await subscribe(workspace, receiver.url);
-    receiver.respondWith([500, 503]);
+    receiver.respondWith([{ status: 500 }, { status: 503 }]);
     await addUser(workspace, "mia");
-    const deps = dispatcher(workspace);
+    const deps = dispatcherFor(workspace);
     await dispatchOnce(deps);
     const [first] = await deliveries(workspace, hook.id);
     expect(first).toMatchObject({
@@ -190,9 +177,9 @@ describe("webhook delivery", () => {
     const workspace = await setUpWorkspace();
     const receiver = await startReceiver();
     const hook = await subscribe(workspace, receiver.url);
-    receiver.respondWith([429], { "retry-after": "600" });
+    receiver.respondWith([{ status: 429, headers: { "retry-after": "600" } }]);
     await addUser(workspace, "mia");
-    await dispatchOnce(dispatcher(workspace));
+    await dispatchOnce(dispatcherFor(workspace));
     const [delivery] = await deliveries(workspace, hook.id);
     const wait =
       (Date.parse(delivery?.nextAttemptAt ?? "") - Date.now()) / 1000;
@@ -203,9 +190,9 @@ describe("webhook delivery", () => {
     const workspace = await setUpWorkspace();
     const receiver = await startReceiver();
     const hook = await subscribe(workspace, receiver.url);
-    receiver.respondWith([410]);
+    receiver.respondWith([{ status: 410 }]);
     await addUser(workspace, "mia");
-    await dispatchOnce(dispatcher(workspace));
+    await dispatchOnce(dispatcherFor(workspace));
     expect((await subscription(workspace, hook.id)).disabledReason).toBe(
       "gone",
     );
@@ -226,9 +213,9 @@ describe("webhook delivery", () => {
     const workspace = await setUpWorkspace();
     const receiver = await startReceiver();
     const hook = await subscribe(workspace, receiver.url);
-    receiver.respondWith(Array(maxAttempts).fill(500));
+    receiver.respondWith(Array(maxAttempts).fill({ status: 500 }));
     await addUser(workspace, "mia");
-    const deps = dispatcher(workspace);
+    const deps = dispatcherFor(workspace);
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
       await makeDue(workspace);
       await dispatchOnce(deps);
@@ -250,13 +237,13 @@ describe("webhook delivery", () => {
       body: { disabledReason: "paused" },
     });
     await addUser(workspace, "mia");
-    await dispatchOnce(dispatcher(workspace));
+    await dispatchOnce(dispatcherFor(workspace));
     expect(receiver.received).toHaveLength(0);
     await send(workspace.app, "PATCH", `/api/v1/webhooks/${hook.id}`, {
       as: workspace.admin,
       body: { disabledReason: null },
     });
-    await dispatchOnce(dispatcher(workspace));
+    await dispatchOnce(dispatcherFor(workspace));
     const received = await receiver.waitFor(1);
     expect(verified(hook.secret, received[0] as Received).type).toBe(
       "actor.created",
@@ -280,7 +267,7 @@ describe("webhook delivery", () => {
       ).body,
     );
     await addUser(workspace, "mia");
-    await dispatchOnce(dispatcher(workspace));
+    await dispatchOnce(dispatcherFor(workspace));
     const [delivery] = await receiver.waitFor(1);
     expect(
       String(delivery?.headers["webhook-signature"]).split(" "),
@@ -308,7 +295,7 @@ describe("webhook delivery", () => {
       },
     );
     expect(sent.status).toBe(202);
-    await dispatchOnce(dispatcher(workspace));
+    await dispatchOnce(dispatcherFor(workspace));
     const [delivery] = await pinged.waitFor(1);
     expect(verified(hook.secret, delivery as Received).type).toBe(
       "webhook.ping",
@@ -321,7 +308,7 @@ describe("webhook delivery", () => {
     const receiver = await startReceiver();
     const hook = await subscribe(workspace, receiver.url);
     await addUser(workspace, "mia");
-    await dispatchOnce(dispatcher(workspace));
+    await dispatchOnce(dispatcherFor(workspace));
     const [original] = await receiver.waitFor(1);
     const seq = Number(original?.headers["resolay-event-seq"]);
     const replay = await send(
@@ -334,7 +321,7 @@ describe("webhook delivery", () => {
       },
     );
     expect(replay.body).toEqual({ queued: 1 });
-    await dispatchOnce(dispatcher(workspace));
+    await dispatchOnce(dispatcherFor(workspace));
     const [, again] = await receiver.waitFor(2);
     expect(again?.headers["webhook-id"]).toBe(original?.headers["webhook-id"]);
   });
@@ -377,7 +364,7 @@ describe("the outbound address rule", () => {
     const receiver = await startReceiver();
     const hook = await subscribe(workspace, receiver.url);
     await addUser(workspace, "mia");
-    await dispatchOnce(dispatcher(workspace, parseEgressAllow(undefined)));
+    await dispatchOnce(dispatcherFor(workspace, parseEgressAllow(undefined)));
     expect(receiver.received).toHaveLength(0);
     const [delivery] = await deliveries(workspace, hook.id);
     expect(delivery).toMatchObject({
@@ -396,10 +383,12 @@ describe("the outbound address rule", () => {
       byName,
     ]);
     await addUser(workspace, "mia");
-    await dispatchOnce(dispatcher(workspace, parseEgressAllow("10.0.0.0/8")));
+    await dispatchOnce(
+      dispatcherFor(workspace, parseEgressAllow("10.0.0.0/8")),
+    );
     expect(receiver.received).toHaveLength(0);
     await makeDue(workspace);
-    await dispatchOnce(dispatcher(workspace, parseEgressAllow("localhost")));
+    await dispatchOnce(dispatcherFor(workspace, parseEgressAllow("localhost")));
     const [delivery] = await receiver.waitFor(1);
     expect(verified(hook.secret, delivery as Received).type).toBe(
       "actor.created",
@@ -411,7 +400,7 @@ test("the running dispatcher wakes on NOTIFY instead of waiting for its 5-second
   const workspace = await setUpWorkspace();
   const receiver = await startReceiver();
   await subscribe(workspace, receiver.url);
-  const stop = await startDispatcher(workspace.pool, dispatcher(workspace));
+  const stop = await startDispatcher(workspace.pool, dispatcherFor(workspace));
   try {
     await new Promise((resolve) => setTimeout(resolve, 200));
     const started = Date.now();

@@ -10,8 +10,15 @@ import {
 } from "./egress.ts";
 
 export type PostResult =
-  | { kind: "response"; status: number; retryAfterSeconds: number | null }
+  | {
+      kind: "response";
+      status: number;
+      retryAfterSeconds: number | null;
+      body: string;
+    }
   | { kind: "failed"; error: string };
+
+export const readResponseBytes = 4096;
 
 export function retryAfterSeconds(
   header: string | undefined,
@@ -31,6 +38,7 @@ export function postJson(
   body: string,
   allow: EgressAllowList,
   timeoutMs: number,
+  { readBody }: { readBody: boolean } = { readBody: false },
 ): Promise<PostResult> {
   const host = hostOf(url);
   if (isIP(host) !== 0 && !destinationAllowed(allow, host, host)) {
@@ -38,6 +46,10 @@ export function postJson(
   }
   const transport = url.protocol === "https:" ? https : http;
   return new Promise((resolve) => {
+    const settle = (result: PostResult) => {
+      clearTimeout(deadline);
+      resolve(result);
+    };
     const request = transport.request(
       url,
       {
@@ -46,33 +58,51 @@ export function postJson(
         lookup: checkedLookup(allow),
       },
       (response) => {
-        clearTimeout(deadline);
-        response.resume();
         const header = response.headers["retry-after"];
-        resolve({
-          kind: "response",
-          status: response.statusCode ?? 0,
-          retryAfterSeconds: retryAfterSeconds(
-            Array.isArray(header) ? header[0] : header,
-            new Date(),
-          ),
+        const answered = (read: string) =>
+          settle({
+            kind: "response",
+            status: response.statusCode ?? 0,
+            retryAfterSeconds: retryAfterSeconds(
+              Array.isArray(header) ? header[0] : header,
+              new Date(),
+            ),
+            body: read,
+          });
+        if (!readBody) {
+          response.resume();
+          answered("");
+          return;
+        }
+        const read: Buffer[] = [];
+        let bytesRead = 0;
+        response.on("data", (chunk: Buffer) => {
+          if (bytesRead >= readResponseBytes) return;
+          const kept = chunk.subarray(0, readResponseBytes - bytesRead);
+          read.push(kept);
+          bytesRead += kept.length;
         });
+        response.on("end", () =>
+          answered(Buffer.concat(read).toString("utf8")),
+        );
+        response.on("close", () =>
+          settle({ kind: "failed", error: "response ended early" }),
+        );
       },
     );
-    const deadline = setTimeout(
-      () => request.destroy(new Error("timeout")),
-      timeoutMs,
-    );
-    request.on("error", (error) => {
-      clearTimeout(deadline);
-      resolve({
+    const deadline = setTimeout(() => {
+      request.destroy();
+      settle({ kind: "failed", error: "timeout" });
+    }, timeoutMs);
+    request.on("error", (error) =>
+      settle({
         kind: "failed",
         error:
           error instanceof EgressBlockedError
             ? "egress-blocked"
             : error.message || String(error),
-      });
-    });
+      }),
+    );
     request.end(body);
   });
 }

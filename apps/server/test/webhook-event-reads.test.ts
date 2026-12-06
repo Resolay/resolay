@@ -2,15 +2,13 @@ import { randomBytes } from "node:crypto";
 import { Event, WebhookDelivery } from "@resolay/schema";
 import pg from "pg";
 import { expect, onTestFinished, test } from "vitest";
-import { database } from "../src/db/client.ts";
 import {
-  type DispatcherDependencies,
   dispatchOnce,
   fanOut,
   pruneExpired,
   sendDue,
 } from "../src/events/dispatcher.ts";
-import { appFor, loopbackAllowed, secretKey, send } from "./client.ts";
+import { appFor, dispatcherFor, send } from "./client.ts";
 import {
   addAgent,
   addUser,
@@ -28,15 +26,6 @@ import {
   person,
   written,
 } from "./task-fixtures.ts";
-
-function dispatcher(pool: pg.Pool): DispatcherDependencies {
-  return {
-    db: database(pool),
-    secretKey,
-    egressAllow: loopbackAllowed,
-    random: () => 0.5,
-  };
-}
 
 async function subscribe(
   workspace: Workspace,
@@ -111,7 +100,7 @@ test("a fan-out pass over many subscriptions reads none of an event's context bu
   for (let i = 0; i < subscriptions; i++) {
     await subscribe(workspace, receiver.url, ["task.delegated"]);
   }
-  const deps = dispatcher(pool);
+  const deps = dispatcherFor({ pool });
   await dispatchOnce(deps);
   const from = await lastSeq(workspace);
   written(
@@ -156,7 +145,7 @@ test("a delivery whose event was pruned before it was sent ends dead with event-
   await addUser(workspace, "mia");
   await addUser(workspace, "noa");
   const [pruned, kept] = await eventsAfter(workspace, from, "actor.created");
-  const deps = dispatcher(workspace.pool);
+  const deps = dispatcherFor(workspace);
   expect(await fanOut(deps.db)).toBe(2);
   await workspace.pool.query(
     "UPDATE event SET occurred_at = now() - interval '91 days' WHERE seq <= $1",

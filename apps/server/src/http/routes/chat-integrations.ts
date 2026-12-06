@@ -1,0 +1,269 @@
+import type { OpenAPIHono } from "@hono/zod-openapi";
+import {
+  ChatIntegration,
+  ChatIntegrationId,
+  createMyChatIntegrationRoute,
+  createProjectChatIntegrationRoute,
+  deleteChatIntegrationRoute,
+  listMyChatIntegrationsRoute,
+  listProjectChatIntegrationsRoute,
+  updateChatIntegrationRoute,
+} from "@resolay/schema";
+import { and, asc, eq, gt, type SQL } from "drizzle-orm";
+import { one, type Queryable } from "../../db/client.ts";
+import { projectFor, projectKeyIs } from "../../db/projects.ts";
+import { chatDelivery, chatIntegration, project } from "../../db/schema.ts";
+import { headSeq } from "../../events/log.ts";
+import { type SecretKey, seal } from "../../secret-box.ts";
+import type { AppDependencies } from "../app.ts";
+import {
+  type AppEnv,
+  authorize,
+  authorizeHuman,
+  type Caller,
+} from "../caller.ts";
+import { decodeCursor, pageOf } from "../pagination.ts";
+import { problem } from "../problem.ts";
+import { urlAllowed } from "./webhooks.ts";
+
+type IntegrationRow = typeof chatIntegration.$inferSelect;
+
+function toChatIntegration(row: IntegrationRow): ChatIntegration {
+  return ChatIntegration.parse({
+    id: row.id,
+    target: row.target,
+    url: row.urlHint,
+    scope:
+      row.projectId === null
+        ? { kind: "user", userId: row.userId, mentions: row.mentions }
+        : { kind: "project", projectId: row.projectId, types: row.types },
+    createdById: row.createdById,
+    disabledReason: row.disabledReason,
+  });
+}
+
+function sealedUrl(secretKey: SecretKey, url: string) {
+  return {
+    url: seal(secretKey, url),
+    urlHint: `${new URL(url).host}…${url.slice(-4)}`,
+  };
+}
+
+function pageAfter(
+  db: Queryable,
+  scope: SQL,
+  after: string | null,
+  limit: number,
+) {
+  return db
+    .select()
+    .from(chatIntegration)
+    .where(
+      and(
+        scope,
+        after === null
+          ? undefined
+          : gt(chatIntegration.id, ChatIntegrationId.parse(after)),
+      ),
+    )
+    .orderBy(asc(chatIntegration.id))
+    .limit(limit + 1);
+}
+
+async function managedBy(
+  db: Queryable,
+  caller: Caller,
+  id: ChatIntegrationId,
+): Promise<IntegrationRow | null> {
+  const [row] = await db
+    .select()
+    .from(chatIntegration)
+    .where(eq(chatIntegration.id, id));
+  if (!row) return null;
+  if (row.projectId === null) {
+    return row.userId === caller.actor.id ? row : null;
+  }
+  const lookup = await projectFor(
+    db,
+    caller.actor,
+    eq(project.id, row.projectId),
+    "manage",
+  );
+  return "problem" in lookup ? null : row;
+}
+
+export function registerChatIntegrationRoutes(
+  app: OpenAPIHono<AppEnv>,
+  { db, secretKey, egressAllow }: AppDependencies,
+): void {
+  async function insert(
+    values: Omit<
+      typeof chatIntegration.$inferInsert,
+      "url" | "urlHint" | "fanoutSeq"
+    > & { url: string },
+  ): Promise<ChatIntegration> {
+    const row = one(
+      await db
+        .insert(chatIntegration)
+        .values({
+          ...values,
+          ...sealedUrl(secretKey, values.url),
+          fanoutSeq: await headSeq(db),
+        })
+        .returning(),
+    );
+    return toChatIntegration(row);
+  }
+
+  app.openapi(listProjectChatIntegrationsRoute, async (c) => {
+    const auth = authorize(c, "read");
+    if ("denied" in auth) return auth.denied;
+    const { limit, cursor } = c.req.valid("query");
+    const start = decodeCursor(cursor);
+    if (!start.valid) return problem(c, "validation", { errors: start.errors });
+    const lookup = await projectFor(
+      db,
+      auth.caller.actor,
+      projectKeyIs(c.req.valid("param").key),
+      "manage",
+    );
+    if ("problem" in lookup) return problem(c, lookup.problem);
+    const rows = await pageAfter(
+      db,
+      eq(chatIntegration.projectId, lookup.found.row.id),
+      start.after,
+      limit,
+    );
+    return c.json(pageOf(rows, limit, toChatIntegration), 200);
+  });
+
+  app.openapi(createProjectChatIntegrationRoute, async (c) => {
+    const auth = authorize(c, "tasks:write");
+    if ("denied" in auth) return auth.denied;
+    const { actor } = auth.caller;
+    const request = c.req.valid("json");
+    const lookup = await projectFor(
+      db,
+      actor,
+      projectKeyIs(c.req.valid("param").key),
+      "manage",
+    );
+    if ("problem" in lookup) return problem(c, lookup.problem);
+    if (!(await urlAllowed(egressAllow, request.url))) {
+      return problem(c, "egress-blocked");
+    }
+    const created = await insert({
+      target: request.target,
+      url: request.url,
+      types: request.types,
+      projectId: lookup.found.row.id,
+      createdById: actor.id,
+    });
+    return c.json(created, 201);
+  });
+
+  app.openapi(listMyChatIntegrationsRoute, async (c) => {
+    const auth = authorizeHuman(c, "read");
+    if ("denied" in auth) return auth.denied;
+    const { limit, cursor } = c.req.valid("query");
+    const start = decodeCursor(cursor);
+    if (!start.valid) return problem(c, "validation", { errors: start.errors });
+    const rows = await pageAfter(
+      db,
+      eq(chatIntegration.userId, auth.user.id),
+      start.after,
+      limit,
+    );
+    return c.json(pageOf(rows, limit, toChatIntegration), 200);
+  });
+
+  app.openapi(createMyChatIntegrationRoute, async (c) => {
+    const auth = authorizeHuman(c, "tasks:write");
+    if ("denied" in auth) return auth.denied;
+    const request = c.req.valid("json");
+    if (!(await urlAllowed(egressAllow, request.url))) {
+      return problem(c, "egress-blocked");
+    }
+    const created = await insert({
+      target: request.target,
+      url: request.url,
+      mentions: request.mentions,
+      userId: auth.user.id,
+      createdById: auth.user.id,
+    });
+    return c.json(created, 201);
+  });
+
+  app.openapi(updateChatIntegrationRoute, async (c) => {
+    const auth = authorize(c, "tasks:write");
+    if ("denied" in auth) return auth.denied;
+    const { id } = c.req.valid("param");
+    const change = c.req.valid("json");
+    const found = await managedBy(db, auth.caller, id);
+    if (!found) return problem(c, "not-found");
+    const kind = found.projectId === null ? "user" : "project";
+    const misplaced = kind === "user" ? "types" : "mentions";
+    if (change[misplaced] !== undefined) {
+      return problem(c, "validation", {
+        errors: [
+          {
+            in: "body" as const,
+            pointer: `/${misplaced}`,
+            detail: `A ${kind} chat integration has no ${misplaced}.`,
+          },
+        ],
+      });
+    }
+    if (
+      change.url !== undefined &&
+      !(await urlAllowed(egressAllow, change.url))
+    ) {
+      return problem(c, "egress-blocked");
+    }
+    if (Object.keys(change).length === 0) {
+      return c.json(toChatIntegration(found), 200);
+    }
+    const { url, ...columns } = change;
+    const updated = await db.transaction(async (tx) => {
+      const [locked] = await tx
+        .select({ disabledReason: chatIntegration.disabledReason })
+        .from(chatIntegration)
+        .where(eq(chatIntegration.id, id))
+        .for("update");
+      if (!locked) return null;
+      const resuming =
+        change.disabledReason === null && locked.disabledReason !== null;
+      if (resuming) {
+        await tx
+          .delete(chatDelivery)
+          .where(
+            and(
+              eq(chatDelivery.integrationId, id),
+              eq(chatDelivery.state, "pending"),
+            ),
+          );
+      }
+      const [row] = await tx
+        .update(chatIntegration)
+        .set({
+          ...columns,
+          ...(url === undefined ? {} : sealedUrl(secretKey, url)),
+          ...(resuming ? { fanoutSeq: await headSeq(tx) } : {}),
+        })
+        .where(eq(chatIntegration.id, id))
+        .returning();
+      return row ?? null;
+    });
+    if (!updated) return problem(c, "not-found");
+    return c.json(toChatIntegration(updated), 200);
+  });
+
+  app.openapi(deleteChatIntegrationRoute, async (c) => {
+    const auth = authorize(c, "tasks:write");
+    if ("denied" in auth) return auth.denied;
+    const { id } = c.req.valid("param");
+    if (!(await managedBy(db, auth.caller, id))) return problem(c, "not-found");
+    await db.delete(chatIntegration).where(eq(chatIntegration.id, id));
+    return c.body(null, 204);
+  });
+}

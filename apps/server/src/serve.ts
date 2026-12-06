@@ -41,6 +41,7 @@ export async function serve(config: Config): Promise<void> {
       ? async () => {}
       : await startDispatcher(pool, {
           db,
+          publicUrl: config.publicUrl,
           secretKey,
           egressAllow,
           random: Math.random,

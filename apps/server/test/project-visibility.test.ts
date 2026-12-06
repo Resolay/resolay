@@ -5,14 +5,8 @@ import {
   WebhookWithSecret,
 } from "@resolay/schema";
 import { describe, expect, test } from "vitest";
-import { database } from "../src/db/client.ts";
 import { dispatchOnce } from "../src/events/dispatcher.ts";
-import {
-  type Credentials,
-  loopbackAllowed,
-  secretKey,
-  send,
-} from "./client.ts";
+import { type Credentials, dispatcherFor, send } from "./client.ts";
 import {
   addAgent,
   addUser,
@@ -60,12 +54,7 @@ async function subscribe(
 }
 
 async function delivered(workspace: Workspace, receiver: Receiver) {
-  await dispatchOnce({
-    db: database(workspace.pool),
-    secretKey,
-    egressAllow: loopbackAllowed,
-    random: () => 0.5,
-  });
+  await dispatchOnce(dispatcherFor(workspace));
   return receiver.received
     .map((delivery) => Event.parse(JSON.parse(delivery.body)))
     .sort((a, b) => a.seq - b.seq);

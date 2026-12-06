@@ -26,6 +26,14 @@ import {
   setupRoute,
 } from "./auth.ts";
 import {
+  createMyChatIntegrationRoute,
+  createProjectChatIntegrationRoute,
+  deleteChatIntegrationRoute,
+  listMyChatIntegrationsRoute,
+  listProjectChatIntegrationsRoute,
+  updateChatIntegrationRoute,
+} from "./chat-integrations.ts";
+import {
   createCommentRoute,
   deleteCommentRoute,
   listCommentsRoute,
@@ -207,6 +215,12 @@ export const contractRoutes = [
   listDeliveriesRoute,
   replayWebhookRoute,
   pingWebhookRoute,
+  listProjectChatIntegrationsRoute,
+  createProjectChatIntegrationRoute,
+  listMyChatIntegrationsRoute,
+  createMyChatIntegrationRoute,
+  updateChatIntegrationRoute,
+  deleteChatIntegrationRoute,
   listIdentityProviderPresetsRoute,
   listIdentityProvidersRoute,
   createIdentityProviderRoute,
