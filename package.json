@@ -19,7 +19,7 @@
     "format": "biome check --write .",
     "typecheck": "tsc -b",
     "test": "vitest run",
-    "build": "tsc -b packages/schema apps/server"
+    "build": "tsc -b packages/schema packages/sdk apps/server"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.10",

@@ -1,0 +1,312 @@
+import {
+  createTaskRoute,
+  deleteDependencyRoute,
+  getTaskRoute,
+  listProjectsRoute,
+  listTasksRoute,
+  loginRoute,
+  logoutRoute,
+  meRoute,
+  type Task,
+  type User,
+  updateTaskRoute,
+} from "@resolay/schema";
+import { describe, expect, expectTypeOf, test } from "vitest";
+import { createClient, isProblem, ProblemError } from "../src/index.ts";
+
+type Sent = { url: string; method: string; headers: Headers; body: unknown };
+
+function fakeServer(...responses: Response[]) {
+  const sent: Sent[] = [];
+  const fetch: typeof globalThis.fetch = async (input, init) => {
+    sent.push({
+      url: String(input),
+      method: init?.method ?? "GET",
+      headers: new Headers(init?.headers),
+      body: typeof init?.body === "string" ? JSON.parse(init.body) : undefined,
+    });
+    const response = responses.shift();
+    if (!response) throw new Error("no response left");
+    expect(init?.credentials).toBe("include");
+    return response;
+  };
+  return { sent, fetch };
+}
+
+function json(body: unknown, status = 200) {
+  return Response.json(body, { status });
+}
+
+function problem(body: Record<string, unknown>) {
+  return new Response(JSON.stringify(body), {
+    status: Number(body.status),
+    headers: { "content-type": "application/problem+json" },
+  });
+}
+
+const ids = {
+  actor: "0190f6a0-0000-7000-8000-000000000001",
+  project: "0190f6a0-0000-7000-8000-000000000002",
+  status: "0190f6a0-0000-7000-8000-000000000003",
+  task: "0190f6a0-0000-7000-8000-000000000004",
+};
+const at = "2026-12-06T10:00:00.000Z";
+
+const user = {
+  id: ids.actor,
+  kind: "human",
+  handle: "ada",
+  displayName: "Ada",
+  email: "ada@example.test",
+  role: "admin",
+  breakGlass: true,
+  createdAt: at,
+  deactivatedAt: null,
+};
+
+function task(number: number) {
+  return {
+    id: ids.task,
+    identifier: `ENG-${number}`,
+    projectId: ids.project,
+    number,
+    title: `Task ${number}`,
+    description: "",
+    statusId: ids.status,
+    priority: 2,
+    assigneeId: null,
+    delegateId: ids.actor,
+    parentId: null,
+    labelIds: [],
+    dueOn: null,
+    holderId: ids.actor,
+    creatorId: ids.actor,
+    isBlocked: false,
+    childCounts: {
+      triage: 0,
+      backlog: 0,
+      unstarted: 0,
+      started: 0,
+      completed: 0,
+      canceled: 0,
+    },
+    version: 1,
+    createdAt: at,
+    updatedAt: at,
+    completedAt: null,
+    canceledAt: null,
+    archivedAt: null,
+  };
+}
+
+const uuid =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
+describe("request", () => {
+  test("fills path parameters and the query, and parses the body with the route's schema", async () => {
+    const server = fakeServer(json(task(7)));
+    const client = createClient({
+      baseUrl: "https://resolay.example.test",
+      fetch: server.fetch,
+    });
+
+    const found = await client.request(getTaskRoute, {
+      params: { ref: "ENG-7" },
+      query: { include: "relay,graph" },
+    });
+
+    expect(found.identifier).toBe("ENG-7");
+    expectTypeOf(found.id).toEqualTypeOf<Task["id"]>();
+    expect(server.sent).toMatchObject([
+      {
+        method: "GET",
+        url: "https://resolay.example.test/api/v1/tasks/ENG-7?include=relay%2Cgraph",
+      },
+    ]);
+    expect(server.sent[0]?.headers.has("idempotency-key")).toBe(false);
+  });
+
+  test("leaves out query values that are undefined", async () => {
+    const server = fakeServer(json({ data: [], nextCursor: null }));
+    await createClient({ fetch: server.fetch }).request(listTasksRoute, {
+      query: { holder: "me", open: "true", project: undefined },
+    });
+    expect(server.sent[0]?.url).toBe("/api/v1/tasks?holder=me&open=true");
+  });
+
+  test("sends a JSON body with a fresh Idempotency-Key on every POST", async () => {
+    const server = fakeServer(json(user), json(user));
+    const client = createClient({ fetch: server.fetch });
+    const body = { email: "ada@example.test", password: "a long password" };
+
+    const signedIn = await client.request(loginRoute, { body });
+    await client.request(loginRoute, { body });
+
+    expectTypeOf(signedIn).toEqualTypeOf<User>();
+    const [first, second] = server.sent;
+    expect(first).toMatchObject({ method: "POST", body });
+    expect(first?.headers.get("content-type")).toBe("application/json");
+    expect(first?.headers.get("idempotency-key")).toMatch(uuid);
+    expect(second?.headers.get("idempotency-key")).toMatch(uuid);
+    expect(second?.headers.get("idempotency-key")).not.toBe(
+      first?.headers.get("idempotency-key"),
+    );
+  });
+
+  test("sends an Idempotency-Key on writes whose route takes one, and lets the caller choose it", async () => {
+    const server = fakeServer(
+      json({ task: task(7), change: null }),
+      new Response(null, { status: 204 }),
+    );
+    const client = createClient({ fetch: server.fetch });
+
+    await client.request(updateTaskRoute, {
+      params: { ref: "ENG-7" },
+      headers: { "if-match": '"1"', "idempotency-key": "retry-of-one-edit" },
+      body: { title: "Renamed" },
+    });
+    await client.request(deleteDependencyRoute, {
+      params: { ref: "ENG-7", blockerRef: "ENG-3" },
+    });
+
+    const [update, removal] = server.sent;
+    expect(update?.method).toBe("PATCH");
+    expect(update?.headers.get("if-match")).toBe('"1"');
+    expect(update?.headers.get("idempotency-key")).toBe("retry-of-one-edit");
+    expect(removal?.method).toBe("DELETE");
+    expect(removal?.url).toBe("/api/v1/tasks/ENG-7/dependencies/ENG-3");
+    expect(removal?.headers.get("idempotency-key")).toMatch(uuid);
+  });
+
+  test("answers undefined for a response without content", async () => {
+    const server = fakeServer(new Response(null, { status: 204 }));
+    const ended = await createClient({ fetch: server.fetch }).request(
+      logoutRoute,
+    );
+    expect(ended).toBeUndefined();
+    expectTypeOf(ended).toEqualTypeOf<undefined>();
+  });
+
+  test("sends a bearer token when it has one", async () => {
+    const server = fakeServer(json(user));
+    await createClient({ token: "rsp_secret", fetch: server.fetch }).request(
+      meRoute,
+    );
+    expect(server.sent[0]?.headers.get("authorization")).toBe(
+      "Bearer rsp_secret",
+    );
+  });
+
+  test("rejects a body that does not match the route's schema", async () => {
+    const server = fakeServer(json({ ...user, email: "not an email" }));
+    await expect(
+      createClient({ fetch: server.fetch }).request(meRoute),
+    ).rejects.toThrow();
+  });
+
+  test("types the options from the route", () => {
+    const client = createClient({ fetch: fakeServer().fetch });
+    const callsThatDoNotCompile = () => [
+      // @ts-expect-error creating a task needs a body
+      client.request(createTaskRoute),
+      client.request(createTaskRoute, {
+        // @ts-expect-error a title is a string
+        body: { projectId: ids.project, title: 7 },
+      }),
+      // @ts-expect-error reading the caller takes no body
+      client.request(meRoute, { body: {} }),
+      // @ts-expect-error reading a task needs its reference
+      client.request(getTaskRoute, { query: {} }),
+    ];
+    expectTypeOf(callsThatDoNotCompile).toBeFunction();
+  });
+});
+
+describe("problems", () => {
+  test("a problem document becomes a ProblemError with its slug and extra fields", async () => {
+    const server = fakeServer(
+      problem({
+        type: "urn:resolay:problem:handoff-without-change",
+        title:
+          "A handoff note needs a write that changes the assignee or delegate",
+        status: 422,
+        assigneeId: null,
+        delegateId: ids.actor,
+      }),
+    );
+    const error = await createClient({ fetch: server.fetch })
+      .request(updateTaskRoute, {
+        params: { ref: "ENG-7" },
+        body: { handoffNote: "Over to you" },
+      })
+      .catch((caught: unknown) => caught);
+
+    expect(isProblem(error, "handoff-without-change")).toBe(true);
+    expect(isProblem(error, "not-found")).toBe(false);
+    expect(error).toMatchObject({
+      status: 422,
+      slug: "handoff-without-change",
+      message:
+        "A handoff note needs a write that changes the assignee or delegate",
+      problem: { delegateId: ids.actor },
+    });
+  });
+
+  test("the detail becomes the message when the problem has one", async () => {
+    const server = fakeServer(
+      problem({
+        type: "urn:resolay:problem:sso-denied",
+        title: "Single sign-on refused",
+        status: 403,
+        detail: "Ask an admin for an invite.",
+      }),
+    );
+    const error = await createClient({ fetch: server.fetch })
+      .request(meRoute)
+      .catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(ProblemError);
+    expect((error as ProblemError).message).toBe("Ask an admin for an invite.");
+  });
+
+  test("a failure without a problem document still becomes a ProblemError, without a slug", async () => {
+    const server = fakeServer(
+      new Response("<html>Bad gateway</html>", {
+        status: 502,
+        statusText: "Bad Gateway",
+        headers: { "content-type": "text/html" },
+      }),
+    );
+    const error = await createClient({ fetch: server.fetch })
+      .request(meRoute)
+      .catch((caught: unknown) => caught);
+    expect(error).toMatchObject({
+      status: 502,
+      slug: null,
+      problem: { type: "about:blank", title: "Bad Gateway", status: 502 },
+    });
+  });
+});
+
+test("requestAll follows nextCursor and collects every item", async () => {
+  const project = (key: string) => ({
+    id: ids.project,
+    key,
+    name: key,
+    agentGuidance: null,
+    createdAt: at,
+    myRole: "admin",
+  });
+  const server = fakeServer(
+    json({ data: [project("ENG"), project("OPS")], nextCursor: "c1" }),
+    json({ data: [project("WEB")], nextCursor: null }),
+  );
+  const projects = await createClient({ fetch: server.fetch }).requestAll(
+    listProjectsRoute,
+    { query: { limit: 2 } },
+  );
+  expect(projects.map((each) => each.key)).toEqual(["ENG", "OPS", "WEB"]);
+  expect(server.sent.map((each) => each.url)).toEqual([
+    "/api/v1/projects?limit=2",
+    "/api/v1/projects?limit=2&cursor=c1",
+  ]);
+});

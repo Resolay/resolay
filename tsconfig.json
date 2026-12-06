@@ -3,6 +3,8 @@
   "references": [
     { "path": "scripts" },
     { "path": "packages/schema" },
+    { "path": "packages/sdk" },
+    { "path": "packages/sdk/test" },
     { "path": "apps/server" },
     { "path": "apps/server/test" }
   ]
