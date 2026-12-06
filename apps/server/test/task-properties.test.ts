@@ -21,6 +21,7 @@ import {
   applyTaskPatch,
   departurePatch,
   type LabelPlacement,
+  noGraph,
   type StatusOption,
   type TaskContext,
   type TaskPatch,
@@ -296,6 +297,7 @@ function run(
       labels,
       actors,
       mentions: [],
+      graph: noGraph,
       at: new Date(Date.UTC(2026, 11, 1, 0, 0, serial)).toISOString(),
       ids: {
         change: TaskChangeId.parse(uuid("00000006", serial)),
@@ -444,6 +446,7 @@ describe("applyTaskPatch properties", () => {
               labels,
               actors,
               mentions: [],
+              graph: noGraph,
               at: "2026-12-01T00:00:00.000Z",
               ids: {
                 change: TaskChangeId.parse(uuid("00000006", 1)),
@@ -462,6 +465,7 @@ describe("applyTaskPatch properties", () => {
               labels,
               actors,
               mentions: [],
+              graph: noGraph,
               at: "2026-12-01T00:00:01.000Z",
               ids: {
                 change: TaskChangeId.parse(uuid("00000006", 2)),

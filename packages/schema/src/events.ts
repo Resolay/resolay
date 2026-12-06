@@ -18,6 +18,7 @@ import {
   ActorRef,
   Comment,
   HandoffComment,
+  ResolvedTask,
   Task,
   TaskChange,
   TaskId,
@@ -250,6 +251,19 @@ export const TaskRestoredEvent = z
   })
   .openapi("TaskRestoredEvent");
 
+export const TaskChildrenResolvedEvent = z
+  .object({
+    ...envelopeFields,
+    type: z.literal("task.children_resolved"),
+    data: z.object({
+      object: Task,
+      children: z.array(ResolvedTask).openapi({
+        description: "Every child of the task, each with its status type.",
+      }),
+    }),
+  })
+  .openapi("TaskChildrenResolvedEvent");
+
 export const ActorMove = z
   .object({
     previous: z.nullable(ActorRef),
@@ -324,6 +338,7 @@ export const Event = z
     TaskUpdatedEvent,
     TaskArchivedEvent,
     TaskRestoredEvent,
+    TaskChildrenResolvedEvent,
     TaskAssignedEvent,
     TaskDelegatedEvent,
     CommentCreatedEvent,

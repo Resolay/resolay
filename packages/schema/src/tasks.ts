@@ -73,6 +73,9 @@ const taskFields = {
     description:
       "The actor who holds the ball now. Null means the assignee holds it. Never equal to `assigneeId`.",
   }),
+  parentId: z.nullable(TaskId).openapi({
+    description: "The parent task, or null for a top-level task.",
+  }),
   labelIds: z.array(LabelId),
   dueOn: z.nullable(DueOn),
 };
@@ -85,6 +88,7 @@ export const TaskField = z
     "priority",
     "assigneeId",
     "delegateId",
+    "parentId",
     "labelIds",
     "dueOn",
   ])
@@ -92,6 +96,22 @@ export const TaskField = z
     description: "A field a client can write on a task.",
   });
 export type TaskField = z.infer<typeof TaskField>;
+
+const childCount = z.int().min(0);
+
+export const ChildCounts = z
+  .object({
+    triage: childCount,
+    backlog: childCount,
+    unstarted: childCount,
+    started: childCount,
+    completed: childCount,
+    canceled: childCount,
+  })
+  .openapi("ChildCounts", {
+    description: "The task's children counted by their status type.",
+  });
+export type ChildCounts = z.infer<typeof ChildCounts>;
 
 export const Task = z
   .object({
@@ -104,6 +124,7 @@ export const Task = z
       description: "`delegateId ?? assigneeId`, the actor who holds the ball.",
     }),
     creatorId: ActorId,
+    childCounts: ChildCounts,
     version: z.int().min(1).openapi({
       description: "Bumped on every write. The `ETag` carries it.",
     }),
@@ -115,6 +136,23 @@ export const Task = z
   })
   .openapi("Task");
 export type Task = z.infer<typeof Task>;
+
+export const ResolvedStatusType = StatusType.extract([
+  "completed",
+  "canceled",
+]).openapi("ResolvedStatusType");
+export type ResolvedStatusType = z.infer<typeof ResolvedStatusType>;
+
+export const ResolvedTask = z
+  .object({
+    id: TaskId,
+    identifier: TaskIdentifier,
+    statusType: ResolvedStatusType,
+  })
+  .openapi("ResolvedTask", {
+    description: "A task in a `completed` or `canceled` status.",
+  });
+export type ResolvedTask = z.infer<typeof ResolvedTask>;
 
 function fieldChange<Value extends z.ZodType>(value: Value) {
   return z.object({ from: z.nullable(value), to: value }).optional();
@@ -128,6 +166,7 @@ export const TaskChanges = z
     priority: fieldChange(taskFields.priority),
     assigneeId: fieldChange(taskFields.assigneeId),
     delegateId: fieldChange(taskFields.delegateId),
+    parentId: fieldChange(taskFields.parentId),
     labelIds: fieldChange(taskFields.labelIds),
     dueOn: fieldChange(taskFields.dueOn),
   })
@@ -224,6 +263,10 @@ const writableFields = {
     description:
       "An active member of the task's project, or null to hand the task back to its assignee. The assignee itself is stored as null.",
   }),
+  parentId: z.nullable(TaskRef).openapi({
+    description:
+      "The parent task's UUID or identifier, or null to detach the task. The parent may be in another project the caller can read, and may not be the task itself or one of its descendants.",
+  }),
   labelIds: z.array(LabelId).max(50).openapi({
     description:
       "Workspace-wide labels or labels of the task's project, at most one per group. Replaces the task's labels.",
@@ -302,6 +345,13 @@ export const TaskListQuery = PageQuery.extend({
       "An actor ID, or `me`. `holder=me&open=true` is the caller's inbox.",
   }),
   label: LabelId.optional(),
+  parent: TaskRef.optional().openapi({
+    description: "Keeps the direct children of this task.",
+  }),
+  ancestor: TaskRef.optional().openapi({
+    description:
+      "Keeps every descendant of this task: its children, their children, and so on.",
+  }),
   priority: z.coerce.number().int().min(0).max(4).optional(),
   updatedAfter: z.iso.datetime().optional(),
   q: z.string().trim().min(1).max(200).optional().openapi({
@@ -353,6 +403,9 @@ const writeForbidden = problemResponse(
 const keyStillRunning = problemResponse(
   "A request with the same `Idempotency-Key` is still running.",
 );
+const taskWriteConflict = problemResponse(
+  "`task-tree-cycle`: the parent is the task itself or one of its descendants. `idempotency-key-in-use`: a request with the same `Idempotency-Key` is still running.",
+);
 const writeRefused = problemResponse(
   "`actor-not-member`: an assignee or delegate is not an active member of the project. `handoff-without-change`: a `handoffNote` on a write that changes neither the assignee nor the delegate; the problem carries the current `assigneeId` and `delegateId`. `status-not-in-project`, `label-not-in-project`, or `labels-share-group`. `idempotency-key-reused`: the key came with a different request.",
 );
@@ -372,7 +425,9 @@ export const listTasksRoute = createRoute({
     400: validationResponse,
     401: unauthenticatedResponse,
     403: missingScopeResponse,
-    404: problemResponse("No such project is visible to the caller."),
+    404: problemResponse(
+      "No such project, or no such task named by a filter, is visible to the caller.",
+    ),
   },
 });
 
@@ -395,7 +450,9 @@ export const createTaskRoute = createRoute({
     400: validationResponse,
     401: unauthenticatedResponse,
     403: writeForbidden,
-    404: problemResponse("No such project is visible to the caller."),
+    404: problemResponse(
+      "No such project, or no such parent task, is visible to the caller.",
+    ),
     409: keyStillRunning,
     422: writeRefused,
   },
@@ -436,8 +493,10 @@ export const updateTaskRoute = createRoute({
     400: validationResponse,
     401: unauthenticatedResponse,
     403: writeForbidden,
-    404: taskNotFound,
-    409: keyStillRunning,
+    404: problemResponse(
+      "No such task, or no such parent task, is visible to the caller.",
+    ),
+    409: taskWriteConflict,
     412: problemResponse(
       "`If-Match` named another version. The problem carries the current `version`.",
     ),

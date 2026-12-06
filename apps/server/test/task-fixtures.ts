@@ -145,6 +145,35 @@ export async function eventsOf(
   );
 }
 
+export async function eventsAfter(
+  workspace: Workspace,
+  after: number,
+  types: string,
+): Promise<Event[]> {
+  const events: Event[] = [];
+  let cursor = after;
+  for (;;) {
+    const sent = await send(
+      workspace.app,
+      "GET",
+      `/api/v1/events?after=${cursor}&types=${types}&limit=500`,
+      { as: workspace.admin },
+    );
+    expect(sent.status).toBe(200);
+    const page = EventsPage.parse(sent.body);
+    if (page.data.length === 0) return events;
+    events.push(...page.data);
+    cursor = page.lastSeq;
+  }
+}
+
+export async function lastSeq(workspace: Workspace): Promise<number> {
+  const { rows } = await workspace.pool.query<{ last: number }>(
+    "SELECT coalesce(max(seq), 0)::integer AS last FROM event",
+  );
+  return rows[0]?.last ?? 0;
+}
+
 export function eventsOfType<Type extends Event["type"]>(
   events: readonly Event[],
   type: Type,

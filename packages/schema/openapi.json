@@ -1380,6 +1380,14 @@
             "format": "uuid",
             "description": "The actor who holds the ball now. Null means the assignee holds it. Never equal to `assigneeId`."
           },
+          "parentId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The parent task, or null for a top-level task."
+          },
           "labelIds": {
             "type": "array",
             "items": {
@@ -1409,6 +1417,9 @@
           },
           "creatorId": {
             "$ref": "#/components/schemas/ActorId"
+          },
+          "childCounts": {
+            "$ref": "#/components/schemas/ChildCounts"
           },
           "version": {
             "type": "integer",
@@ -1456,10 +1467,12 @@
           "priority",
           "assigneeId",
           "delegateId",
+          "parentId",
           "labelIds",
           "dueOn",
           "holderId",
           "creatorId",
+          "childCounts",
           "version",
           "createdAt",
           "updatedAt",
@@ -1478,6 +1491,55 @@
         "minimum": 0,
         "maximum": 4,
         "description": "0 none, 1 urgent, 2 high, 3 medium, 4 low."
+      },
+      "ChildCounts": {
+        "type": "object",
+        "properties": {
+          "triage": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "backlog": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "unstarted": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "started": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "completed": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "canceled": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "triage",
+          "backlog",
+          "unstarted",
+          "started",
+          "completed",
+          "canceled"
+        ],
+        "description": "The task's children counted by their status type."
+      },
+      "TaskRef": {
+        "anyOf": [
+          {
+            "$ref": "#/components/schemas/TaskId"
+          },
+          {
+            "$ref": "#/components/schemas/TaskIdentifier"
+          }
+        ],
+        "description": "Keeps the direct children of this task."
       },
       "TaskSort": {
         "type": "string",
@@ -1714,6 +1776,31 @@
               "to"
             ]
           },
+          "parentId": {
+            "type": "object",
+            "properties": {
+              "from": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "uuid",
+                "description": "The parent task, or null for a top-level task."
+              },
+              "to": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "uuid",
+                "description": "The parent task, or null for a top-level task."
+              }
+            },
+            "required": [
+              "from",
+              "to"
+            ]
+          },
           "labelIds": {
             "type": "object",
             "properties": {
@@ -1814,6 +1901,20 @@
             "format": "uuid",
             "description": "An active member of the task's project, or null to hand the task back to its assignee. The assignee itself is stored as null."
           },
+          "parentId": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TaskId"
+              },
+              {
+                "$ref": "#/components/schemas/TaskIdentifier"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The parent task's UUID or identifier, or null to detach the task. The parent may be in another project the caller can read, and may not be the task itself or one of its descendants."
+          },
           "labelIds": {
             "type": "array",
             "items": {
@@ -1849,17 +1950,6 @@
         "additionalProperties": false,
         "description": "Without `statusId`, the task gets the project's first `triage` status, or its first `backlog` status when it has no triage."
       },
-      "TaskRef": {
-        "anyOf": [
-          {
-            "$ref": "#/components/schemas/TaskId"
-          },
-          {
-            "$ref": "#/components/schemas/TaskIdentifier"
-          }
-        ],
-        "description": "A task's UUID or its identifier, such as ENG-42."
-      },
       "UpdateTask": {
         "type": "object",
         "properties": {
@@ -1894,6 +1984,20 @@
             ],
             "format": "uuid",
             "description": "An active member of the task's project, or null to hand the task back to its assignee. The assignee itself is stored as null."
+          },
+          "parentId": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TaskId"
+              },
+              {
+                "$ref": "#/components/schemas/TaskIdentifier"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The parent task's UUID or identifier, or null to detach the task. The parent may be in another project the caller can read, and may not be the task itself or one of its descendants."
           },
           "labelIds": {
             "type": "array",
@@ -2014,6 +2118,9 @@
             "$ref": "#/components/schemas/TaskRestoredEvent"
           },
           {
+            "$ref": "#/components/schemas/TaskChildrenResolvedEvent"
+          },
+          {
             "$ref": "#/components/schemas/TaskAssignedEvent"
           },
           {
@@ -2048,6 +2155,7 @@
             "task.updated": "#/components/schemas/TaskUpdatedEvent",
             "task.archived": "#/components/schemas/TaskArchivedEvent",
             "task.restored": "#/components/schemas/TaskRestoredEvent",
+            "task.children_resolved": "#/components/schemas/TaskChildrenResolvedEvent",
             "task.assigned": "#/components/schemas/TaskAssignedEvent",
             "task.delegated": "#/components/schemas/TaskDelegatedEvent",
             "comment.created": "#/components/schemas/CommentCreatedEvent"
@@ -4476,6 +4584,14 @@
                     "format": "uuid",
                     "description": "The actor who holds the ball now. Null means the assignee holds it. Never equal to `assigneeId`."
                   },
+                  "parentId": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "uuid",
+                    "description": "The parent task, or null for a top-level task."
+                  },
                   "labelIds": {
                     "type": "array",
                     "items": {
@@ -4505,6 +4621,9 @@
                   },
                   "creatorId": {
                     "$ref": "#/components/schemas/ActorId"
+                  },
+                  "childCounts": {
+                    "$ref": "#/components/schemas/ChildCounts"
                   },
                   "version": {
                     "type": "integer",
@@ -4774,6 +4893,148 @@
           "schemaVersion",
           "type",
           "data"
+        ]
+      },
+      "TaskChildrenResolvedEvent": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/EventId"
+          },
+          "seq": {
+            "$ref": "#/components/schemas/EventSeq"
+          },
+          "occurredAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "actor": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "$ref": "#/components/schemas/ActorId"
+              },
+              "kind": {
+                "$ref": "#/components/schemas/ActorKind"
+              }
+            },
+            "required": [
+              "id",
+              "kind"
+            ]
+          },
+          "subject": {
+            "type": "object",
+            "properties": {
+              "type": {
+                "$ref": "#/components/schemas/SubjectType"
+              },
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              }
+            },
+            "required": [
+              "type",
+              "id"
+            ]
+          },
+          "taskId": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TaskId"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ]
+          },
+          "projectId": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ]
+          },
+          "schemaVersion": {
+            "type": "number",
+            "enum": [
+              1
+            ]
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "task.children_resolved"
+            ]
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "object": {
+                "$ref": "#/components/schemas/Task"
+              },
+              "children": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ResolvedTask"
+                },
+                "description": "Every child of the task, each with its status type."
+              }
+            },
+            "required": [
+              "object",
+              "children"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "seq",
+          "occurredAt",
+          "actor",
+          "subject",
+          "taskId",
+          "projectId",
+          "schemaVersion",
+          "type",
+          "data"
+        ]
+      },
+      "ResolvedTask": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/TaskId"
+          },
+          "identifier": {
+            "$ref": "#/components/schemas/TaskIdentifier"
+          },
+          "statusType": {
+            "$ref": "#/components/schemas/ResolvedStatusType"
+          }
+        },
+        "required": [
+          "id",
+          "identifier",
+          "statusType"
+        ],
+        "description": "A task in a `completed` or `canceled` status."
+      },
+      "ResolvedStatusType": {
+        "type": "string",
+        "enum": [
+          "completed",
+          "canceled"
         ]
       },
       "TaskAssignedEvent": {
@@ -9432,6 +9693,31 @@
           },
           {
             "schema": {
+              "$ref": "#/components/schemas/TaskRef"
+            },
+            "required": false,
+            "description": "Keeps the direct children of this task.",
+            "name": "parent",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/TaskRef"
+                },
+                {
+                  "description": "Keeps every descendant of this task: its children, their children, and so on."
+                }
+              ]
+            },
+            "required": false,
+            "description": "Keeps every descendant of this task: its children, their children, and so on.",
+            "name": "ancestor",
+            "in": "query"
+          },
+          {
+            "schema": {
               "type": [
                 "integer",
                 "null"
@@ -9548,7 +9834,7 @@
             }
           },
           "404": {
-            "description": "No such project is visible to the caller.",
+            "description": "No such project, or no such task named by a filter, is visible to the caller.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -9643,7 +9929,7 @@
             }
           },
           "404": {
-            "description": "No such project is visible to the caller.",
+            "description": "No such project, or no such parent task, is visible to the caller.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -9689,7 +9975,14 @@
         "parameters": [
           {
             "schema": {
-              "$ref": "#/components/schemas/TaskRef"
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/TaskRef"
+                },
+                {
+                  "description": "A task's UUID or its identifier, such as ENG-42."
+                }
+              ]
             },
             "required": true,
             "description": "A task's UUID or its identifier, such as ENG-42.",
@@ -9771,7 +10064,14 @@
         "parameters": [
           {
             "schema": {
-              "$ref": "#/components/schemas/TaskRef"
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/TaskRef"
+                },
+                {
+                  "description": "A task's UUID or its identifier, such as ENG-42."
+                }
+              ]
             },
             "required": true,
             "description": "A task's UUID or its identifier, such as ENG-42.",
@@ -9862,7 +10162,7 @@
             }
           },
           "404": {
-            "description": "No such task is visible to the caller.",
+            "description": "No such task, or no such parent task, is visible to the caller.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -9872,7 +10172,7 @@
             }
           },
           "409": {
-            "description": "A request with the same `Idempotency-Key` is still running.",
+            "description": "`task-tree-cycle`: the parent is the task itself or one of its descendants. `idempotency-key-in-use`: a request with the same `Idempotency-Key` is still running.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -9918,7 +10218,14 @@
         "parameters": [
           {
             "schema": {
-              "$ref": "#/components/schemas/TaskRef"
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/TaskRef"
+                },
+                {
+                  "description": "A task's UUID or its identifier, such as ENG-42."
+                }
+              ]
             },
             "required": true,
             "description": "A task's UUID or its identifier, such as ENG-42.",
@@ -10034,7 +10341,14 @@
         "parameters": [
           {
             "schema": {
-              "$ref": "#/components/schemas/TaskRef"
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/TaskRef"
+                },
+                {
+                  "description": "A task's UUID or its identifier, such as ENG-42."
+                }
+              ]
             },
             "required": true,
             "description": "A task's UUID or its identifier, such as ENG-42.",

@@ -57,6 +57,10 @@ export const problemCatalog = {
     status: 409,
     title: "A request with this Idempotency-Key is still running",
   },
+  "task-tree-cycle": {
+    status: 409,
+    title: "A task cannot be its own ancestor",
+  },
   "last-status-of-type": {
     status: 409,
     title: "A project keeps at least one status of each type but triage",

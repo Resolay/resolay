@@ -14,11 +14,21 @@ import {
   type TaskChangeId,
   TaskChanges,
   TaskField,
+  type TaskId,
   type UpdateTask,
 } from "@resolay/schema";
 import { type NewEvent, newEvent } from "../events/log.ts";
+import {
+  childrenResolvedBy,
+  type GraphNode,
+  isResolved,
+  noChildren,
+  type ParentNode,
+} from "./graph.ts";
 
-export type TaskPatch = UpdateTask;
+export type TaskPatch = Omit<UpdateTask, "parentId"> & {
+  parentId?: TaskId | null;
+};
 export type TaskFieldValues = Pick<Task, TaskField>;
 export type Writer = { id: ActorId; kind: ActorKind };
 
@@ -38,16 +48,25 @@ export type LabelPlacement = {
   groupId: LabelGroupId | null;
 };
 
+export type TaskGraphContext = {
+  parentLine: readonly TaskId[];
+  parent: ParentNode | null;
+};
+
+export const noGraph: TaskGraphContext = { parentLine: [], parent: null };
+
 export type TaskContext = {
   statuses: readonly StatusOption[];
   labels: ReadonlyMap<LabelId, LabelPlacement>;
   actors: ReadonlyMap<ActorId, ActorRef>;
   mentions: readonly ActorId[];
+  graph: TaskGraphContext;
   at: string;
   ids: { change: TaskChangeId; comment: CommentId };
 };
 
 export type TaskRefusal =
+  | { problem: "task-tree-cycle" }
   | { problem: "actor-not-member"; actorIds: ActorId[] }
   | {
       problem: "handoff-without-change";
@@ -72,11 +91,16 @@ const blankFields: { [Field in TaskField]: Task[Field] | null } = {
   priority: 0,
   assigneeId: null,
   delegateId: null,
+  parentId: null,
   labelIds: [],
   dueOn: null,
 };
 
-const unreportedKeys: ReadonlySet<string> = new Set(["version", "updatedAt"]);
+const unreportedKeys: ReadonlySet<string> = new Set([
+  "version",
+  "updatedAt",
+  "childCounts",
+]);
 
 const handOffFields = ["assigneeId", "delegateId"] as const;
 
@@ -87,6 +111,15 @@ export function defaultStatus(
     statuses.find((status) => status.type === "triage") ??
     statuses.find((status) => status.type === "backlog")
   );
+}
+
+function statusTypeOf(
+  statuses: readonly StatusOption[],
+  id: StatusId,
+): StatusType {
+  const found = statuses.find((status) => status.id === id);
+  if (!found) throw new Error(`The status ${id} is not in the task's project`);
+  return found.type;
 }
 
 function sameValue(a: unknown, b: unknown): boolean {
@@ -177,6 +210,11 @@ export function applyTaskPatch(
     labelIds && labelRefusal(labelIds, projectId, context.labels);
   if (refusedLabels) return refusedLabels;
 
+  const taskId = target.kind === "update" ? target.task.id : target.seed.id;
+  if (requested.parentId && context.graph.parentLine.includes(taskId)) {
+    return { problem: "task-tree-cycle" };
+  }
+
   const current: TaskFieldValues = before
     ? fieldsOf(before)
     : {
@@ -186,6 +224,7 @@ export function applyTaskPatch(
         priority: 0,
         assigneeId: null,
         delegateId: null,
+        parentId: null,
         labelIds: [],
         dueOn: null,
       };
@@ -259,6 +298,7 @@ export function applyTaskPatch(
     ...applied,
     ...resolution,
     holderId: applied.delegateId ?? applied.assigneeId,
+    childCounts: before?.childCounts ?? noChildren,
     version: (before?.version ?? 0) + 1,
     updatedAt: at,
   };
@@ -354,7 +394,52 @@ export function applyTaskPatch(
       ),
     );
   }
+  if (before) {
+    events.push(
+      ...graphEvents(
+        before,
+        task,
+        statusTypeOf(context.statuses, before.statusId),
+        statusTypeOf(context.statuses, task.statusId),
+        context.graph,
+        by,
+      ),
+    );
+  }
   return { task, change, handoff, events };
+}
+
+function graphEvents(
+  before: Task,
+  after: Task,
+  typeBefore: StatusType,
+  typeAfter: StatusType,
+  graph: TaskGraphContext,
+  by: Writer,
+): NewEvent[] {
+  if (isResolved(typeBefore) || !isResolved(typeAfter)) return [];
+  const node: GraphNode = {
+    id: after.id,
+    identifier: after.identifier,
+    statusType: typeAfter,
+  };
+  if (after.parentId === null || after.parentId !== before.parentId) return [];
+  if (graph.parent?.task.id !== after.parentId) {
+    throw new Error(`The parent of ${after.identifier} was not loaded`);
+  }
+  const parent = childrenResolvedBy(node, graph.parent);
+  return parent
+    ? [
+        newEvent(
+          "task.children_resolved",
+          by,
+          { type: "task", id: parent.task.id },
+          { object: parent.task, children: parent.children },
+          parent.task.projectId,
+          parent.task.id,
+        ),
+      ]
+    : [];
 }
 
 function requireStatus(status: StatusOption | undefined): StatusOption {

@@ -1,6 +1,7 @@
 import {
   ActorId,
   ActorRef,
+  type ChildCounts,
   CommentId,
   type CreateTask,
   LabelGroupId,
@@ -16,6 +17,7 @@ import {
   type TaskRef,
   type TaskSort,
   taskIdentifierPattern,
+  type UpdateTask,
   type User,
   type ValidationIssue,
 } from "@resolay/schema";
@@ -36,12 +38,18 @@ import {
 } from "drizzle-orm";
 import { z } from "zod";
 import {
+  type GraphNode,
+  noChildren,
+  type ParentNode,
+} from "../domain/graph.ts";
+import {
   applyTaskPatch,
   archiveTask,
   type Departure,
   departurePatch,
   mentionedHandles,
   type TaskContext,
+  type TaskGraphContext,
   type TaskPatch,
   type TaskRefusal,
   type TaskTarget,
@@ -76,14 +84,19 @@ const taskColumns = {
   title: task.title,
   description: task.description,
   statusId: task.statusId,
+  statusType: status.type,
   priority: task.priority,
   assigneeId: task.assigneeId,
   delegateId: task.delegateId,
   holderId: task.holderId,
   creatorId: task.creatorId,
+  parentId: task.parentId,
   labelIds: sql<
     string[]
   >`array(select ${taskLabel.labelId} from ${taskLabel} where ${taskLabel.taskId} = ${task.id} order by ${taskLabel.labelId})`,
+  childCounts: sql<
+    Partial<ChildCounts>
+  >`(select coalesce(jsonb_object_agg(counted.type, counted.children), '{}'::jsonb) from (select child_status.type, count(*)::integer as children from ${task} as child join ${status} as child_status on child_status.id = child.status_id where child.parent_id = ${task.id} group by child_status.type) as counted)`,
   dueOn: task.dueOn,
   version: task.version,
   createdAt: task.createdAt,
@@ -97,7 +110,8 @@ function tasksQuery(db: Queryable) {
   return db
     .select(taskColumns)
     .from(task)
-    .innerJoin(project, eq(project.id, task.projectId));
+    .innerJoin(project, eq(project.id, task.projectId))
+    .innerJoin(status, eq(status.id, task.statusId));
 }
 
 type TaskRow = Awaited<ReturnType<typeof tasksQuery>>[number];
@@ -108,12 +122,39 @@ export function toTask(row: TaskRow): Task {
   return Task.parse({
     ...row,
     identifier: `${row.key}-${row.number}`,
+    childCounts: { ...noChildren, ...row.childCounts },
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
     completedAt: isoOrNull(row.completedAt),
     canceledAt: isoOrNull(row.canceledAt),
     archivedAt: isoOrNull(row.archivedAt),
   });
+}
+
+function nodesQuery(db: Queryable) {
+  return db
+    .select({
+      id: task.id,
+      key: project.key,
+      number: task.number,
+      statusType: status.type,
+    })
+    .from(task)
+    .innerJoin(project, eq(project.id, task.projectId))
+    .innerJoin(status, eq(status.id, task.statusId));
+}
+
+function toNode(row: {
+  id: TaskId;
+  key: string;
+  number: number;
+  statusType: StatusType;
+}): GraphNode {
+  return {
+    id: row.id,
+    identifier: TaskIdentifier.parse(`${row.key}-${row.number}`),
+    statusType: row.statusType,
+  };
 }
 
 function refCondition(ref: TaskRef): SQL {
@@ -142,17 +183,60 @@ export async function findTask(
   return row ? toTask(row) : null;
 }
 
-async function locateTask(
-  tx: Transaction,
+export async function locateTask(
+  db: Queryable,
   user: User,
   ref: TaskRef,
 ): Promise<{ id: TaskId; projectId: ProjectId } | null> {
-  const [row] = await tx
+  const [row] = await db
     .select({ id: task.id, projectId: task.projectId })
     .from(task)
     .innerJoin(project, eq(project.id, task.projectId))
     .where(and(refCondition(ref), visibleTo(user)));
   return row ?? null;
+}
+
+async function withParent(
+  tx: Transaction,
+  user: User,
+  { parentId, ...request }: UpdateTask,
+): Promise<TaskPatch | null> {
+  if (parentId === undefined) return request;
+  if (parentId === null) return { ...request, parentId };
+  const parent = await locateTask(tx, user, parentId);
+  return parent && { ...request, parentId: parent.id };
+}
+
+async function lineOf(tx: Transaction, parentId: TaskId): Promise<TaskId[]> {
+  const { rows } = await tx.execute<{ id: string }>(
+    sql`WITH RECURSIVE line(id, parent_id) AS (SELECT id, parent_id FROM ${task} WHERE id = ${parentId} UNION SELECT up.id, up.parent_id FROM ${task} AS up JOIN line ON up.id = line.parent_id) SELECT id FROM line`,
+  );
+  return rows.map((row) => TaskId.parse(row.id));
+}
+
+async function parentNode(
+  tx: Transaction,
+  parentId: TaskId,
+): Promise<ParentNode> {
+  const parent = toTask(one(await tasksQuery(tx).where(eq(task.id, parentId))));
+  const children = await nodesQuery(tx)
+    .where(eq(task.parentId, parentId))
+    .orderBy(asc(task.id));
+  return { task: parent, children: children.map(toNode) };
+}
+
+async function graphContext(
+  tx: Transaction,
+  before: Task | null,
+  patch: TaskPatch,
+): Promise<TaskGraphContext> {
+  return {
+    parentLine: patch.parentId ? await lineOf(tx, patch.parentId) : [],
+    parent:
+      before?.parentId && patch.statusId !== undefined
+        ? await parentNode(tx, before.parentId)
+        : null,
+  };
 }
 
 async function lockTask(tx: Transaction, id: TaskId): Promise<Task> {
@@ -316,6 +400,7 @@ async function loadContext(
     mentions: patch.handoffNote
       ? await resolveMentions(tx, patch.handoffNote)
       : [],
+    graph: await graphContext(tx, before, patch),
     at: ids.at,
     ids: { change: ids.change, comment: ids.comment },
   };
@@ -338,6 +423,7 @@ async function saveTaskWrite(
     priority: after.priority,
     assigneeId: after.assigneeId,
     delegateId: after.delegateId,
+    parentId: after.parentId,
     dueOn: after.dueOn,
     version: after.version,
     updatedAt: new Date(after.updatedAt),
@@ -401,14 +487,20 @@ async function applyAndSave(
   return { result: write, events: write.events };
 }
 
+function movesInGraph(patch: UpdateTask): boolean {
+  return patch.statusId !== undefined || patch.parentId !== undefined;
+}
+
 export async function createTask(
   tx: Transaction,
   by: User,
-  { projectId, ...patch }: CreateTask,
+  { projectId, ...request }: CreateTask,
 ): Promise<Refusable<TaskWrite, TaskWriteRefusal>> {
   const lookup = await projectFor(tx, by, eq(project.id, projectId), "read");
   if ("problem" in lookup) return { refusal: { problem: "not-found" } };
-  if (patch.statusId !== undefined) await lockTaskGraph(tx);
+  if (movesInGraph(request)) await lockTaskGraph(tx);
+  const patch = await withParent(tx, by, request);
+  if (!patch) return { refusal: { problem: "not-found" } };
   const members = await lockActiveMembers(tx, projectId, handOffTargets(patch));
   const number = await allocateNumber(tx, projectId);
   const ids = await newRowIds(tx);
@@ -433,7 +525,7 @@ export async function updateTask(
   tx: Transaction,
   by: User,
   ref: TaskRef,
-  patch: TaskPatch,
+  request: UpdateTask,
   expectedVersion: number | null,
 ): Promise<
   Refusable<
@@ -443,7 +535,9 @@ export async function updateTask(
 > {
   const located = await locateTask(tx, by, ref);
   if (!located) return { refusal: { problem: "not-found" } };
-  if (patch.statusId !== undefined) await lockTaskGraph(tx);
+  if (movesInGraph(request)) await lockTaskGraph(tx);
+  const patch = await withParent(tx, by, request);
+  if (!patch) return { refusal: { problem: "not-found" } };
   const members = await lockActiveMembers(
     tx,
     located.projectId,
@@ -598,6 +692,31 @@ function decodeTaskCursor(
 
 export type TaskPage = { data: Task[]; nextCursor: string | null };
 
+async function locateNamedTasks<Name extends string>(
+  db: Queryable,
+  user: User,
+  refs: Record<Name, TaskRef | undefined>,
+): Promise<Record<Name, TaskId | undefined> | null> {
+  const located: [Name, TaskId | undefined][] = [];
+  for (const [name, ref] of Object.entries(refs) as [
+    Name,
+    TaskRef | undefined,
+  ][]) {
+    if (ref === undefined) {
+      located.push([name, undefined]);
+      continue;
+    }
+    const found = await locateTask(db, user, ref);
+    if (!found) return null;
+    located.push([name, found.id]);
+  }
+  return Object.fromEntries(located) as Record<Name, TaskId | undefined>;
+}
+
+function descendantsOf(ancestorId: TaskId): SQL {
+  return sql`(WITH RECURSIVE subtree(id) AS (SELECT id FROM ${task} WHERE parent_id = ${ancestorId} UNION SELECT below.id FROM ${task} AS below JOIN subtree ON below.parent_id = subtree.id) SELECT id FROM subtree)`;
+}
+
 export async function listTasks(
   db: Queryable,
   user: User,
@@ -609,6 +728,11 @@ export async function listTasks(
 > {
   const start = decodeTaskCursor(query.cursor, query.sort);
   if (!start.valid) return { problem: "validation", errors: start.errors };
+  const named = await locateNamedTasks(db, user, {
+    parent: query.parent,
+    ancestor: query.ancestor,
+  });
+  if (!named) return { problem: "not-found" };
   let inProject: SQL | undefined;
   if (query.project !== undefined) {
     const lookup = await projectFor(
@@ -625,11 +749,16 @@ export async function listTasks(
   const { descending, key } = sortOf(query.sort);
   const after = start.after;
   const rows = await tasksQuery(db)
-    .innerJoin(status, eq(status.id, task.statusId))
     .where(
       and(
         visibleTo(user),
         inProject,
+        named.parent === undefined
+          ? undefined
+          : eq(task.parentId, named.parent),
+        named.ancestor === undefined
+          ? undefined
+          : inArray(task.id, descendantsOf(named.ancestor)),
         query.status === undefined
           ? undefined
           : eq(task.statusId, query.status),
