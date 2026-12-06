@@ -2,7 +2,6 @@ import { createServer } from "node:http";
 import {
   acceptInviteRoute,
   createAgentRoute,
-  createAgentTokenRoute,
   createCommentRoute,
   createDependencyRoute,
   createInviteRoute,
@@ -12,6 +11,7 @@ import {
   getTaskRoute,
   listStatusesRoute,
   meRoute,
+  OAuthTokenResponse,
   type StatusType,
   setAgentWebhookRoute,
   setProjectMemberRoute,
@@ -179,11 +179,20 @@ async function addAgent(name: string): Promise<Agent> {
     params: { key: "ENG", actorId: agent.id },
     body: { role: "member" },
   });
-  const token = await alice.request(createAgentTokenRoute, {
-    params: { id: agent.id },
-    body: { name: "e2e", scopes: ["read", "tasks:write", "comments:write"] },
+  const issued = await fetch(new URL("/oauth/token", baseUrl), {
+    method: "POST",
+    headers: {
+      authorization: `Basic ${btoa(`${agent.clientId}:${agent.clientSecret}`)}`,
+      "content-type": "application/x-www-form-urlencoded",
+    },
+    body: new URLSearchParams({
+      grant_type: "client_credentials",
+      scope: "read tasks:write comments:write",
+    }),
   });
-  check(token.secret.startsWith("rsa_"), `${name}'s token starts with rsa_`);
+  check(issued.ok, `${name} gets a token at /oauth/token`);
+  const token = OAuthTokenResponse.parse(await issued.json()).access_token;
+  check(token.startsWith("rso_"), `${name}'s token starts with rso_`);
   const webhook = await alice.request(setAgentWebhookRoute, {
     params: { id: agent.id },
     body: { url: new URL(name, receiverUrl).href },
@@ -194,7 +203,7 @@ async function addAgent(name: string): Promise<Agent> {
   return {
     name,
     id: agent.id,
-    client: createClient({ baseUrl, token: token.secret }),
+    client: createClient({ baseUrl, token }),
     inbox,
   };
 }

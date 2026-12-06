@@ -1,5 +1,4 @@
 import {
-  createAgentTokenRoute,
   createTaskRoute,
   deleteDependencyRoute,
   getTaskGraphRoute,
@@ -9,6 +8,7 @@ import {
   loginRoute,
   logoutRoute,
   meRoute,
+  rotateAgentClientSecretRoute,
   type Task,
   type User,
   updateProjectRoute,
@@ -344,6 +344,8 @@ describe("agents", () => {
         displayName: "Coder",
         description: "",
         ownerId: ids.actor,
+        clientId: "4f1c9a2be07d4c85a3e6b9d20f7c1a58",
+        clientSecretCreatedAt: at,
         createdAt: at,
         deactivatedAt: null,
         scopes: ["read", "comments:write"],
@@ -363,32 +365,29 @@ describe("agents", () => {
     ).toEqual([ids.actor, ["read", "comments:write"], ["ENG"]]);
   });
 
-  test("an agent token is created on the agent's tokens and its secret comes back", async () => {
+  test("rotating an agent's client secret posts revokeTokens to the agent's client-secret and the new secret comes back", async () => {
+    const clientId = "4f1c9a2be07d4c85a3e6b9d20f7c1a58";
     const server = fakeServer(
-      json(
-        {
-          id: ids.token,
-          name: "ci",
-          prefix: "displayed",
-          scopes: ["read"],
-          createdAt: at,
-          expiresAt: null,
-          lastUsedAt: null,
-          secret: "the-agent-token",
-        },
-        201,
-      ),
+      json({
+        clientId,
+        clientSecret: "the-client-secret",
+        clientSecretCreatedAt: at,
+      }),
     );
-    const created = await createClient({ fetch: server.fetch }).request(
-      createAgentTokenRoute,
-      { params: { id: ids.agent }, body: { name: "ci", scopes: ["read"] } },
+    const rotated = await createClient({ fetch: server.fetch }).request(
+      rotateAgentClientSecretRoute,
+      { params: { id: ids.agent }, body: { revokeTokens: false } },
     );
-    expect(created.secret).toBe("the-agent-token");
+    expect(rotated).toEqual({
+      clientId,
+      clientSecret: "the-client-secret",
+      clientSecretCreatedAt: at,
+    });
     expect(server.sent).toMatchObject([
       {
         method: "POST",
-        url: `/api/v1/agents/${ids.agent}/tokens`,
-        body: { name: "ci", scopes: ["read"] },
+        url: `/api/v1/agents/${ids.agent}/client-secret`,
+        body: { revokeTokens: false },
       },
     ]);
   });
