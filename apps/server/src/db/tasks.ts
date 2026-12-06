@@ -572,7 +572,7 @@ async function writeTask(
   );
 }
 
-async function writeTaskOnBehalf(
+async function writeTaskOrThrow(
   tx: Transaction,
   before: LoadedTask,
   patch: TaskPatch,
@@ -581,10 +581,46 @@ async function writeTaskOnBehalf(
   const written = await writeTask(tx, before, patch, by, new Set());
   if ("refusal" in written) {
     throw new Error(
-      `A write on behalf of ${by.id} to ${before.task.identifier} was refused: ${written.refusal.problem}`,
+      `The server's own write to ${before.task.identifier} was refused: ${written.refusal.problem}`,
     );
   }
   return written.events;
+}
+
+async function writeEachTask(
+  tx: Transaction,
+  where: SQL,
+  patchOf: (before: Task) => TaskPatch,
+  by: Writer,
+): Promise<NewEvent[]> {
+  const targets = await tx
+    .select({ id: task.id })
+    .from(task)
+    .where(where)
+    .orderBy(asc(task.id))
+    .for("update");
+  const events: NewEvent[] = [];
+  for (const { id } of targets) {
+    const before = await lockTask(tx, id);
+    events.push(
+      ...(await writeTaskOrThrow(tx, before, patchOf(before.task), by)),
+    );
+  }
+  return events;
+}
+
+export function moveTasksOfStatus(
+  tx: Transaction,
+  by: User,
+  from: StatusId,
+  to: StatusId,
+): Promise<NewEvent[]> {
+  return writeEachTask(
+    tx,
+    eq(task.statusId, from),
+    () => ({ statusId: to }),
+    by,
+  );
 }
 
 function movesInGraph(patch: UpdateTask): boolean {
@@ -681,24 +717,17 @@ export async function returnDelegatedTasks(
   departure: Departure,
   projectId: ProjectId | null,
 ): Promise<NewEvent[]> {
-  const rows = await tasksQuery(tx)
-    .where(
-      and(
-        eq(task.delegateId, ActorId.parse(departed.id)),
-        projectId === null ? undefined : eq(task.projectId, projectId),
-      ),
-    )
-    .orderBy(asc(task.id))
-    .for("update", { of: task });
-  if (rows.length === 0) return [];
   const system = await systemActor(tx);
-  const by: Writer = { id: ActorId.parse(system.id), kind: system.kind };
   const patch = departurePatch(departure, departed.handle);
-  const events: NewEvent[] = [];
-  for (const row of rows) {
-    events.push(...(await writeTaskOnBehalf(tx, toLoaded(row), patch, by)));
-  }
-  return events;
+  return writeEachTask(
+    tx,
+    and(
+      eq(task.delegateId, ActorId.parse(departed.id)),
+      projectId === null ? undefined : eq(task.projectId, projectId),
+    ) as SQL,
+    () => patch,
+    { id: ActorId.parse(system.id), kind: system.kind },
+  );
 }
 
 const sortKeys = {

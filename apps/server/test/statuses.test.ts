@@ -1,4 +1,4 @@
-import { EventsPage, Status } from "@resolay/schema";
+import { EventsPage, Status, type Task } from "@resolay/schema";
 import { describe, expect, test } from "vitest";
 import { type Credentials, send } from "./client.ts";
 import {
@@ -8,6 +8,14 @@ import {
   setUpWorkspace,
   type Workspace,
 } from "./fixtures.ts";
+import {
+  eventsAfter,
+  lastSeq,
+  newTask,
+  readTask,
+  storedRows,
+  taskAction,
+} from "./task-fixtures.ts";
 
 async function statuses(
   workspace: Workspace,
@@ -219,6 +227,118 @@ describe("statuses", () => {
       "3:Done",
       "4:Canceled",
     ]);
+  });
+
+  test("a delete moves every task of the status, archived ones included, through task writes with history and task.updated", async () => {
+    const workspace = await setUpWorkspace();
+    const project = await createProject(workspace, workspace.admin, "ENG");
+    const review = Status.parse(
+      (
+        await createStatus(workspace, "ENG", {
+          name: "Review",
+          type: "started",
+          color: "#f2994a",
+        })
+      ).body,
+    );
+    const todo = await named(workspace, "ENG", "Todo");
+    const tasks = [];
+    for (const title of ["First", "Second", "Elsewhere"]) {
+      tasks.push(
+        await newTask(workspace, workspace.admin, {
+          projectId: project.id,
+          title,
+          ...(title === "Elsewhere" ? {} : { statusId: review.id }),
+        }),
+      );
+    }
+    const [first, second, elsewhere] = tasks as [Task, Task, Task];
+    expect(
+      (await taskAction(workspace, workspace.admin, second.id, "archive"))
+        .status,
+    ).toBe(200);
+    const from = await lastSeq(workspace);
+
+    expect((await deleteStatus(workspace, review.id, todo.id)).status).toBe(
+      204,
+    );
+    for (const moved of [first, second]) {
+      const after = await readTask(workspace, workspace.admin, moved.id);
+      expect(after.statusId).toBe(todo.id);
+      expect(await storedRows(workspace, "task_change", moved.id)).toBe(2);
+    }
+    expect(
+      (await readTask(workspace, workspace.admin, elsewhere.id)).version,
+    ).toBe(1);
+    const events = await eventsAfter(workspace, from, "task.*,status.*");
+    expect(
+      events
+        .filter((event) => event.type !== "status.updated")
+        .map((event) => [event.type, event.subject.id]),
+    ).toEqual([
+      ["task.updated", first.id],
+      ["task.updated", second.id],
+      ["status.deleted", review.id],
+    ]);
+    expect(events[0]).toMatchObject({
+      data: { previous: { statusId: review.id } },
+    });
+  });
+
+  test("a delete that moves the last open blockers and children into a resolved status sends task.unblocked and task.children_resolved once", async () => {
+    const workspace = await setUpWorkspace();
+    const project = await createProject(workspace, workspace.admin, "ENG");
+    const review = Status.parse(
+      (
+        await createStatus(workspace, "ENG", {
+          name: "Review",
+          type: "started",
+          color: "#f2994a",
+        })
+      ).body,
+    );
+    const done = await named(workspace, "ENG", "Done");
+    const create = (title: string, fields: Record<string, unknown> = {}) =>
+      newTask(workspace, workspace.admin, {
+        projectId: project.id,
+        title,
+        ...fields,
+      });
+    const parent = await create("Parent");
+    const api = await create("API", {
+      parentId: parent.id,
+      statusId: review.id,
+    });
+    const button = await create("Button", {
+      parentId: parent.id,
+      statusId: review.id,
+    });
+    const integration = await create("Integration test");
+    for (const blocker of [api, button]) {
+      const sent = await send(
+        workspace.app,
+        "POST",
+        `/api/v1/tasks/${integration.id}/dependencies`,
+        { as: workspace.admin, body: { blockerId: blocker.id } },
+      );
+      expect(sent.status).toBe(201);
+    }
+    const from = await lastSeq(workspace);
+    expect((await deleteStatus(workspace, review.id, done.id)).status).toBe(
+      204,
+    );
+    const events = await eventsAfter(workspace, from, "task.*");
+    expect(
+      events
+        .filter((event) => event.type !== "task.updated")
+        .map((event) => [event.type, event.taskId]),
+    ).toEqual([
+      ["task.unblocked", integration.id],
+      ["task.children_resolved", parent.id],
+    ]);
+    expect(
+      (await readTask(workspace, workspace.admin, integration.id)).isBlocked,
+    ).toBe(false);
   });
 
   test("the last status of a type stays, except for triage", async () => {
