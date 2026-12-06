@@ -115,6 +115,13 @@ async function appendEvents(
   return seqs;
 }
 
+export async function headSeq(db: Queryable): Promise<number> {
+  const [head] = await db
+    .select({ lastSeq: eventLogHead.lastSeq })
+    .from(eventLogHead);
+  return head?.lastSeq ?? 0;
+}
+
 export async function notifyEvents(db: Queryable): Promise<void> {
   await db.execute(sql`SELECT pg_notify(${eventsChannel}, '')`);
 }

@@ -22,7 +22,6 @@ CREATE TABLE "chat_integration" (
 	"created_by_id" uuid NOT NULL,
 	"disabled_reason" text,
 	"fanout_seq" bigint NOT NULL,
-	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	CONSTRAINT "chat_integration_target" CHECK ("chat_integration"."target" IN ('discord', 'slack')),
 	CONSTRAINT "chat_integration_known_types" CHECK ("chat_integration"."types" <@ ARRAY['task.created', 'task.assigned', 'task.delegated', 'task.unblocked', 'task.children_resolved', 'task.updated', 'comment.created']::text[]),
 	CONSTRAINT "chat_integration_disabled_reason" CHECK ("chat_integration"."disabled_reason" IN ('paused', 'gone', 'failing')),

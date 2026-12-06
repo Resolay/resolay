@@ -474,7 +474,6 @@ export const chatIntegration = pgTable(
       .$type<ActorId>(),
     disabledReason: text().$type<DisabledReason>(),
     fanoutSeq: seq().notNull(),
-    createdAt: instant().notNull().defaultNow(),
   },
   (table) => {
     const projectScope = sql`${table.projectId} IS NOT NULL AND ${table.userId} IS NULL AND ${table.mentions} IS NULL`;

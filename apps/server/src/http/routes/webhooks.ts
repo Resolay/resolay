@@ -20,7 +20,6 @@ import type { Queryable, Transaction } from "../../db/client.ts";
 import { one } from "../../db/client.ts";
 import {
   event,
-  eventLogHead,
   webhookDelivery,
   webhookSubscription,
 } from "../../db/schema.ts";
@@ -31,6 +30,7 @@ import {
   resolveAllowed,
 } from "../../events/egress.ts";
 import {
+  headSeq,
   newEvent,
   notifyEvents,
   transactWithEvents,
@@ -109,13 +109,6 @@ async function findOwned(db: Queryable, caller: Caller, id: string) {
     .from(webhookSubscription)
     .where(and(eq(webhookSubscription.id, id), ownedBy(caller)));
   return row ?? null;
-}
-
-async function headSeq(db: Queryable): Promise<number> {
-  const [head] = await db
-    .select({ lastSeq: eventLogHead.lastSeq })
-    .from(eventLogHead);
-  return head?.lastSeq ?? 0;
 }
 
 export function registerWebhookRoutes(
