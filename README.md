@@ -2,7 +2,7 @@
 
 Resolay (resonate + relay) is a self-hosted, open-source task tracker for teams of people and AI agents. Work lives in projects with Jira-style keys such as `ENG-123`. Each task has an assignee who owns it and an optional delegate who holds it right now, and either one can be a person or an agent. Handing work over is setting the delegate, with a note that appears in the task's timeline. Agents have their own accounts and tokens, use the same API as people, and post progress as comments. Integrations receive signed, retried webhooks fed from an ordered event log. Resolay ships as a Docker image with Postgres and has no seat or item limits.
 
-**Status:** early development. The server runs, migrates its database, and handles setup, local accounts, invites, sessions, personal access tokens, single sign-on through OpenID Connect, the event log, signed webhooks, projects with members, statuses, and labels, and tasks with hand-offs, sub-tasks, dependencies, comments, and a timeline. Agents cannot sign in yet.
+**Status:** early development. The server runs, migrates its database, and handles setup, local accounts, invites, sessions, personal access tokens, single sign-on through OpenID Connect, the event log, signed webhooks, projects with members, statuses, and labels, and tasks with hand-offs, sub-tasks, dependencies, comments, and a timeline. The web app covers setup, sign-in, invites, and your inbox. Agents cannot sign in yet.
 
 **License:** [Apache-2.0](LICENSE) for the server, web app, SDK, CLI, and MCP server.
 
@@ -32,7 +32,7 @@ Until the workspace exists, the server prints one line on start:
 Setup: http://localhost:3000/setup#token=…
 ```
 
-Pass that token to `POST /api/v1/setup` to create the workspace and its first admin. A restart before setup prints a new token. For automated installs, set `RESOLAY_SETUP_TOKEN` instead. Without HTTP, create the admin from a shell in the container:
+Open that URL to create the workspace and its first admin in the web app, or pass the token to `POST /api/v1/setup`. A restart before setup prints a new token. For automated installs, set `RESOLAY_SETUP_TOKEN` instead. Without HTTP, create the admin from a shell in the container:
 
 ```sh
 docker compose exec resolay resolay-server admin create --email you@example.com --handle you
@@ -69,6 +69,17 @@ Run these with `docker compose exec resolay` in front. Each one writes an audit 
 | `RESOLAY_EGRESS_ALLOW`    | no       | Private-network destinations webhooks may reach. See below.                                                                                                                                                                                                    |
 | `RESOLAY_MIGRATE`         | no       | `on` (default) or `off`.                                                                                                                                                                                                                                       |
 | `PORT`                    | no       | HTTP port, `3000` by default.                                                                                                                                                                                                                                  |
+
+## Web app
+
+The server serves the web app at `RESOLAY_PUBLIC_URL`. Paths under `/api/` belong to the API, and an unknown API path answers `404` with a problem document. The web app has these pages:
+
+- **Setup.** `/setup#token=…` creates the workspace and its first admin, then signs the admin in. When the link has no token, or the server rejects it, the page asks for the token.
+- **Sign in.** `/sign-in` takes an email and a password. Each enabled single sign-on provider appears as a **Continue with** button.
+- **Invites.** `/invite#token=…` shows the invited email and creates the account from a name, a handle, and a password. When password sign-in is limited to admins, a member accepts the invite through single sign-on.
+- **On me.** `/` lists the open tasks you hold, grouped by status type and sorted by priority. Each row says whether you hold the task as its assignee or as its delegate. Press `j` or `k` to move between rows, and `Enter` to open one.
+
+The header shows the workspace name, a project switcher, and your account menu with **Sign out**. Task pages and project pages show the title only so far.
 
 ## API authentication
 
@@ -186,6 +197,12 @@ pnpm typecheck
 pnpm test
 pnpm --filter @resolay/schema openapi   # regenerate packages/schema/openapi.json
 pnpm --filter @resolay/server db:generate   # generate a migration after changing apps/server/src/db/schema.ts
+pnpm build   # build the packages, the server, and the web app
+pnpm e2e   # run the Playwright tests in apps/web/e2e against the build
 ```
 
 CI fails when `openapi.json` or the migrations differ from what these commands generate.
+
+`pnpm e2e` starts an embedded Postgres and the built server on port 4319. Set `RESOLAY_E2E_PORT` to use another port. Install the browser once with `pnpm --filter @resolay/web exec playwright install chromium`. To run one file, name it, as in `pnpm e2e first-run`.
+
+To work on the web app with hot reload, start the server on port 3000 with `RESOLAY_PUBLIC_URL=http://localhost:5173`, then run `pnpm --filter @resolay/web dev`. Vite serves the app on port 5173 and forwards `/api` to the server.
