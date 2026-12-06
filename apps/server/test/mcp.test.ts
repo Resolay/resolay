@@ -38,7 +38,7 @@ import {
   setUpWorkspace,
   type Workspace,
 } from "./fixtures.ts";
-import { person, postTask } from "./task-fixtures.ts";
+import { listTasks, person, postTask, readTask } from "./task-fixtures.ts";
 
 const fieldsOf = (schema: z.ZodObject) => Object.keys(schema.shape);
 
@@ -211,6 +211,12 @@ describe("the MCP server", () => {
     const { workspace, mia, asCoder, project, mcp } = await team();
     const withoutProject = await call(mcp, "save_task", { title: "Orphan" });
     expect(withoutProject.isError).toBe(true);
+    const removalOnCreate = await call(mcp, "save_task", {
+      projectId: project.id,
+      title: "Orphan",
+      removeBlocks: ["ENG-9"],
+    });
+    expect(removalOnCreate.isError).toBe(true);
     const listed = await send(workspace.app, "GET", "/api/v1/tasks", {
       as: mia.credentials,
     });
@@ -299,6 +305,101 @@ describe("the MCP server", () => {
       assigneeId: mia.id,
       delegateId: null,
     });
+  });
+
+  test("save_task adds blockedBy and blocks on create and on update, and removes them with removeBlockedBy and removeBlocks, one call each", async () => {
+    const { workspace, mia, project, mcp } = await team();
+    const neighbors = async (ref: string) => {
+      const identifiers = async (query: string) =>
+        (await listTasks(workspace, mia.credentials, query)).data
+          .map((row) => row.identifier)
+          .sort();
+      return {
+        blockers: await identifiers(`blocks=${ref}`),
+        blocking: await identifiers(`blockedBy=${ref}`),
+      };
+    };
+    for (const title of ["Export API", "Release", "Export button", "Docs"]) {
+      await postTask(workspace, mia.credentials, {
+        projectId: project.id,
+        title,
+      });
+    }
+
+    const created = TaskWriteResult.parse(
+      answered(
+        await call(mcp, "save_task", {
+          projectId: project.id,
+          title: "Integration test",
+          blockedBy: ["ENG-1"],
+          blocks: ["ENG-2"],
+        }),
+      ),
+    );
+    expect(created.task).toMatchObject({
+      identifier: "ENG-5",
+      isBlocked: true,
+    });
+    expect(await neighbors("ENG-5")).toEqual({
+      blockers: ["ENG-1"],
+      blocking: ["ENG-2"],
+    });
+
+    const button = await readTask(workspace, mia.credentials, "ENG-3");
+    const added = TaskWriteResult.parse(
+      answered(
+        await call(mcp, "save_task", {
+          id: "ENG-5",
+          blockedBy: [button.id],
+          blocks: ["ENG-4"],
+        }),
+      ),
+    );
+    expect(added.change).toBeNull();
+    expect(added.task.version).toBe(created.task.version + 2);
+    expect(await neighbors("ENG-5")).toEqual({
+      blockers: ["ENG-1", "ENG-3"],
+      blocking: ["ENG-2", "ENG-4"],
+    });
+
+    const removed = TaskWriteResult.parse(
+      answered(
+        await call(mcp, "save_task", {
+          id: created.task.id,
+          removeBlockedBy: ["ENG-1", "ENG-3"],
+          removeBlocks: ["ENG-2", "ENG-4"],
+        }),
+      ),
+    );
+    expect(removed.task.isBlocked).toBe(false);
+    expect(await neighbors("ENG-5")).toEqual({ blockers: [], blocking: [] });
+  });
+
+  test("save_task answers a dependency that closes a cycle as isError with the API's dependency-cycle problem", async () => {
+    const { workspace, mia, project, mcp } = await team();
+    for (const title of ["Export API", "Integration test"]) {
+      await postTask(workspace, mia.credentials, {
+        projectId: project.id,
+        title,
+      });
+    }
+    answered(
+      await call(mcp, "save_task", { id: "ENG-2", blockedBy: ["ENG-1"] }),
+    );
+    const refused = await call(mcp, "save_task", {
+      id: "ENG-1",
+      title: "Export the API",
+      blockedBy: ["ENG-2"],
+    });
+    expect(refused.isError).toBe(true);
+    expect(jsonOf(refused)).toMatchObject({
+      type: problemType("dependency-cycle"),
+      status: 409,
+      cycle: ["ENG-2", "ENG-1", "ENG-2"],
+    });
+    expect((await readTask(workspace, mia.credentials, "ENG-1")).title).toBe(
+      "Export API",
+    );
   });
 
   test("whoami answers the calling agent, and get_user answers the actor with that ID", async () => {
