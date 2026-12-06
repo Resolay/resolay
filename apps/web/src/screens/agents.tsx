@@ -1,10 +1,8 @@
 import {
   type Agent,
   createAgentRoute,
-  createAgentTokenRoute,
   deleteAgentWebhookRoute,
   revokeAgentTokenRoute,
-  type Scope,
   setAgentWebhookRoute,
 } from "@resolay/schema";
 import type { QueryClient, QueryKey } from "@tanstack/react-query";
@@ -26,8 +24,6 @@ import { Button } from "../ui/button.tsx";
 import { ErrorAlert } from "../ui/form-alert.tsx";
 import { row, rows, Section } from "../ui/section.tsx";
 import { TextField } from "../ui/text-field.tsx";
-
-const agentScopes: Scope[] = ["read", "tasks:write", "comments:write"];
 
 export async function loadAgents(queryClient: QueryClient): Promise<void> {
   const [agents] = await Promise.all([
@@ -118,6 +114,21 @@ function NewAgent() {
           error={errors.get("/description")}
         />
         {errors.size === 0 ? <ErrorAlert error={create.error} /> : null}
+        {create.data === undefined ? null : (
+          <div
+            role="status"
+            className="grid gap-1 rounded-md border border-line bg-hover/60 p-3 text-[13px]"
+          >
+            <p>Client ID</p>
+            <code className="break-all font-mono text-xs">
+              {create.data.clientId}
+            </code>
+            <p>Copy the client secret now. You will not see it again.</p>
+            <code className="break-all font-mono text-xs">
+              {create.data.clientSecret}
+            </code>
+          </div>
+        )}
         <div>
           <Button type="submit" variant="primary" disabled={create.isPending}>
             Create agent
@@ -164,15 +175,6 @@ function Secret({ label, value }: { label: string; value: string }) {
 function Tokens({ agent }: { agent: Agent }) {
   const { data: tokens } = useSuspenseQuery(agentTokensQuery(agent.id));
   const tokensKey = agentTokensQuery(agent.id).queryKey;
-  const issue = useAgentsWrite([tokensKey], (form: FormData) =>
-    api.request(createAgentTokenRoute, {
-      params: { id: agent.id },
-      body: {
-        name: textOf(form, "name"),
-        scopes: agentScopes.filter((scope) => form.get(scope) === "on"),
-      },
-    }),
-  );
   const revoke = useAgentsWrite(
     [tokensKey],
     (tokenId: (typeof tokens)[number]["id"]) =>
@@ -187,7 +189,6 @@ function Tokens({ agent }: { agent: Agent }) {
         <ul className={rows}>
           {tokens.map((token) => (
             <li key={token.id} className={row}>
-              <span className="font-medium">{token.name}</span>
               <code className="font-mono text-xs text-ink-muted">
                 {token.prefix}…
               </code>
@@ -196,7 +197,7 @@ function Tokens({ agent }: { agent: Agent }) {
               </span>
               <Button
                 variant="ghost"
-                aria-label={`Revoke ${token.name}`}
+                aria-label={`Revoke ${token.prefix}`}
                 disabled={revoke.isPending}
                 onClick={() => revoke.mutate(token.id)}
               >
@@ -207,34 +208,6 @@ function Tokens({ agent }: { agent: Agent }) {
         </ul>
       )}
       <ErrorAlert error={revoke.error} />
-      {issue.data === undefined ? null : (
-        <Secret label="The new token." value={issue.data.secret} />
-      )}
-      <form
-        className="flex flex-wrap items-end gap-3"
-        onSubmit={(event) => {
-          event.preventDefault();
-          const form = event.currentTarget;
-          issue.mutate(new FormData(form), { onSuccess: () => form.reset() });
-        }}
-      >
-        <div className="min-w-48 flex-1">
-          <TextField label="Token name" name="name" required />
-        </div>
-        <fieldset className="flex h-9 items-center gap-3 text-[13px]">
-          <legend className="sr-only">Scopes</legend>
-          {agentScopes.map((scope) => (
-            <label key={scope} className="flex items-center gap-1">
-              <input type="checkbox" name={scope} defaultChecked />
-              {scope}
-            </label>
-          ))}
-        </fieldset>
-        <Button type="submit" disabled={issue.isPending}>
-          Issue token
-        </Button>
-      </form>
-      <ErrorAlert error={issue.error} />
     </section>
   );
 }

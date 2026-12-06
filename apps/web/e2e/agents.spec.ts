@@ -1,7 +1,6 @@
 import { expect, test } from "@playwright/test";
 import {
   createAgentRoute,
-  createAgentTokenRoute,
   createCommentRoute,
   createTaskRoute,
   listProjectsRoute,
@@ -10,12 +9,11 @@ import {
   setProjectMemberRoute,
   updateTaskRoute,
 } from "@resolay/schema";
-import { createClient } from "@resolay/sdk";
-import { signedInApi } from "./api.ts";
-import { admin, serverUrl } from "./instance.ts";
+import { agentApi, signedInApi } from "./api.ts";
+import { admin } from "./instance.ts";
 import { signIn } from "./sign-in.ts";
 
-test("the owner creates an agent, issues and revokes its token, and sets its webhook URL, seeing each secret once", async ({
+test("the owner creates an agent and sees its client ID and secret once, revokes the token the agent got with them at /oauth/token, and sets its webhook URL, seeing its secret once", async ({
   page,
 }) => {
   await signIn(page, admin);
@@ -27,17 +25,29 @@ test("the owner creates an agent, issues and revokes its token, and sets its web
   await create.getByLabel("Handle").fill("coder");
   await create.getByRole("button", { name: "Create agent" }).click();
 
-  const coder = page.getByRole("region", { name: "Coder" });
-  await expect(coder.getByText("Owner: Ada Admin")).toBeVisible();
+  const shown = create.getByRole("status");
+  await expect(shown).toContainText(
+    "Copy the client secret now. You will not see it again.",
+  );
+  await expect(shown).toContainText(/rss_\w+/);
+  const [clientId = "", clientSecret = ""] = await shown
+    .locator("code")
+    .allTextContents();
+  await expect(
+    page.getByRole("region", { name: "Coder" }).getByText("Owner: Ada Admin"),
+  ).toBeVisible();
 
+  await agentApi({ clientId, clientSecret });
+  await page.reload();
+  await expect(
+    page.getByRole("region", { name: "New agent" }).getByRole("status"),
+  ).toHaveCount(0);
+  const coder = page.getByRole("region", { name: "Coder" });
   const tokens = coder.getByRole("region", { name: "Tokens" });
-  await tokens.getByLabel("Token name").fill("ci");
-  await tokens.getByRole("button", { name: "Issue token" }).click();
-  await expect(tokens.getByRole("status")).toContainText(/rsa_\w+/);
   await expect(
     tokens.getByText("read, tasks:write, comments:write"),
   ).toBeVisible();
-  await tokens.getByRole("button", { name: "Revoke ci" }).click();
+  await tokens.getByRole("button", { name: /^Revoke rso_/ }).click();
   await expect(tokens.getByText("No tokens.")).toBeVisible();
 
   const webhook = coder.getByRole("region", { name: "Webhook" });
@@ -69,14 +79,7 @@ test("a task shows its agent delegate with the agent's owner, and folds runs of 
     params: { key: project.key, actorId: agent.id },
     body: { role: "member" },
   });
-  const token = await api.request(createAgentTokenRoute, {
-    params: { id: agent.id },
-    body: { name: "e2e", scopes: ["read", "tasks:write", "comments:write"] },
-  });
-  const asAgent = createClient({
-    baseUrl: serverUrl.origin,
-    token: token.secret,
-  });
+  const asAgent = await agentApi(agent);
   const { task } = await api.request(createTaskRoute, {
     body: {
       projectId: project.id,
