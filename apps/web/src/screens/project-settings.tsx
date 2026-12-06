@@ -2,6 +2,7 @@ import {
   type ActorId,
   createLabelGroupRoute,
   createLabelRoute,
+  createProjectChatIntegrationRoute,
   createStatusRoute,
   deleteLabelRoute,
   deleteStatusRoute,
@@ -33,6 +34,7 @@ import {
   membersQuery,
   meQuery,
   projectById,
+  projectChatIntegrationsQuery,
   projectsQuery,
   statusesQuery,
 } from "../api.ts";
@@ -44,18 +46,23 @@ import { ErrorAlert } from "../ui/form-alert.tsx";
 import { row, rows, Section } from "../ui/section.tsx";
 import { StatusDot } from "../ui/status-dot.tsx";
 import { TextField } from "../ui/text-field.tsx";
+import { ChatChannels } from "./chat-channels.tsx";
 import { NotFound } from "./not-found.tsx";
 
 export async function loadProjectSettings(
   queryClient: QueryClient,
   project: Project,
 ): Promise<void> {
+  const me = await queryClient.ensureQueryData(meQuery);
   await Promise.all([
     queryClient.ensureQueryData(membersQuery(project.key)),
     queryClient.ensureQueryData(statusesQuery(project.key)),
     queryClient.ensureQueryData(labelGroupsQuery(project.key)),
     queryClient.ensureQueryData(labelsQuery(project.key)),
     queryClient.ensureQueryData(actorsQuery),
+    managesProject(project, me)
+      ? queryClient.ensureQueryData(projectChatIntegrationsQuery(project.key))
+      : null,
   ]);
 }
 
@@ -87,6 +94,16 @@ export function ProjectSettingsScreen({
           <Members project={project} />
           <Statuses project={project} />
           <Labels project={project} />
+          <ChatChannels
+            description="Resolay posts this project's new tasks, hand-offs, unblocked tasks, tasks whose sub-tasks are all resolved, and completed or canceled tasks to each channel."
+            query={projectChatIntegrationsQuery(project.key)}
+            create={(channel) =>
+              api.request(createProjectChatIntegrationRoute, {
+                params: { key: project.key },
+                body: channel,
+              })
+            }
+          />
         </>
       ) : (
         <p role="alert" className="text-ink-muted">

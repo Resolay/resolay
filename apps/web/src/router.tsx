@@ -9,12 +9,14 @@ import {
 import {
   findProject,
   instanceQuery,
+  myChatIntegrationsQuery,
   projectsQuery,
   signedInUser,
 } from "./api.ts";
 import { AgentsScreen, loadAgents } from "./screens/agents.tsx";
 import { InviteScreen } from "./screens/invite.tsx";
 import { NotFound } from "./screens/not-found.tsx";
+import { NotificationsScreen } from "./screens/notifications.tsx";
 import { loadOnMe, OnMeScreen } from "./screens/on-me.tsx";
 import { loadProject, ProjectScreen } from "./screens/project.tsx";
 import {
@@ -155,6 +157,14 @@ const agentsRoute = createRoute({
   component: AgentsScreen,
 });
 
+const notificationsRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/settings/notifications",
+  loader: ({ context: { queryClient } }) =>
+    queryClient.ensureQueryData(myChatIntegrationsQuery),
+  component: NotificationsScreen,
+});
+
 const taskRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "/tasks/$identifier",
@@ -182,6 +192,7 @@ const routeTree = rootRoute.addChildren([
     projectSettingsRoute,
     taskRoute,
     agentsRoute,
+    notificationsRoute,
   ]),
 ]);
 
