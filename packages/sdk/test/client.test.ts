@@ -418,6 +418,7 @@ describe("moves, key changes, and hidden tasks", () => {
     const readable = {
       id: ids.task,
       identifier: "ENG-1",
+      projectId: ids.project,
       title: "Seen",
       statusType: "started",
       assigneeId: null,

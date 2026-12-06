@@ -40,12 +40,39 @@ test("the projects migration gives every stored webhook filter an empty projectI
     [owner?.id],
   );
 
-  await migrate(db, { migrationsFolder });
+  await migrate(db, { migrationsFolder: migrationsUpTo("0004_projects") });
 
   const { rows } = await pool.query<{ filter: unknown }>(
     "SELECT filter FROM webhook_subscription",
   );
   expect(rows).toEqual([{ filter: { types: ["actor.*"], projectIds: [] } }]);
+});
+
+test("the agent events migration records each webhook owner's kind", async () => {
+  const { pool } = await createDatabase("empty");
+  const db = drizzle({ client: pool });
+  await migrate(db, { migrationsFolder: migrationsUpTo("0008_agents") });
+  const {
+    rows: [owner],
+  } = await pool.query<{ id: string }>(
+    "INSERT INTO actor (kind, handle, display_name) VALUES ('system', 'system', 'System') RETURNING id",
+  );
+  await pool.query(
+    `INSERT INTO webhook_subscription (owner_id, url, filter, signing_secret, fanout_seq)
+     VALUES ($1, 'https://hooks.example.test/', '{"types": [], "projectIds": []}', '\\x00', 0)`,
+    [owner?.id],
+  );
+
+  await migrate(db, { migrationsFolder });
+
+  const { rows } = await pool.query<{ owner_kind: string }>(
+    "SELECT owner_kind FROM webhook_subscription",
+  );
+  expect(rows).toEqual([
+    {
+      owner_kind: "system",
+    },
+  ]);
 });
 
 test("the task identity migration reserves every existing project key, registers every existing task number, and gives listed blockers and children their project", async () => {

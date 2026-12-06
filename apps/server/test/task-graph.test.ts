@@ -132,6 +132,7 @@ describe("the task graph", () => {
     expect(graph.nodes.find((node) => node.id === center.id)).toEqual({
       id: center.id,
       identifier: center.identifier,
+      projectId: center.projectId,
       title: "Center",
       statusType: "backlog",
       assigneeId: null,

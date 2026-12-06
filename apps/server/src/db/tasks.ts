@@ -198,6 +198,10 @@ export function readableBy(reader: Actor): SQL<boolean> {
   return sql<boolean>`${visibleTo(reader) ?? sql`true`}`;
 }
 
+export async function taskById(db: Queryable, id: TaskId): Promise<Task> {
+  return toTask(one(await tasksQuery(db).where(eq(task.id, id))));
+}
+
 export async function findTask(
   db: Queryable,
   reader: Actor,
@@ -213,13 +217,20 @@ export async function locateTask(
   db: Queryable,
   reader: Actor,
   ref: TaskRef,
+  lock?: "share",
 ): Promise<{ id: TaskId; projectId: ProjectId } | null> {
-  const [row] = await db
-    .select({ id: task.id, projectId: task.projectId })
-    .from(task)
-    .innerJoin(project, eq(project.id, task.projectId))
-    .where(and(refCondition(ref), visibleTo(reader)));
-  return row ?? null;
+  const locate = async () => {
+    const [row] = await db
+      .select({ id: task.id, projectId: task.projectId })
+      .from(task)
+      .innerJoin(project, eq(project.id, task.projectId))
+      .where(and(refCondition(ref), visibleTo(reader)));
+    return row ?? null;
+  };
+  const located = await locate();
+  if (!located || !lock) return located;
+  await lockTaskRow(db, located.id, lock);
+  return locate();
 }
 
 async function withParent(
@@ -244,7 +255,7 @@ async function parentNode(
   tx: Transaction,
   parentId: TaskId,
 ): Promise<ParentNode> {
-  const parent = toTask(one(await tasksQuery(tx).where(eq(task.id, parentId))));
+  const parent = await taskById(tx, parentId);
   const children = await nodesQuery(tx)
     .where(eq(task.parentId, parentId))
     .orderBy(asc(task.id));
@@ -319,12 +330,21 @@ async function graphContext(
   };
 }
 
+async function lockTaskRow(
+  tx: Queryable,
+  id: TaskId,
+  strength: "update" | "share",
+): Promise<void> {
+  await tx
+    .select({ id: task.id })
+    .from(task)
+    .where(eq(task.id, id))
+    .for(strength);
+}
+
 async function lockTask(tx: Transaction, id: TaskId): Promise<LoadedTask> {
-  return toLoaded(
-    one(
-      await tasksQuery(tx).where(eq(task.id, id)).for("update", { of: task }),
-    ),
-  );
+  await lockTaskRow(tx, id, "update");
+  return toLoaded(one(await tasksQuery(tx).where(eq(task.id, id))));
 }
 
 function handOffTargets(patch: TaskPatch): ActorId[] {

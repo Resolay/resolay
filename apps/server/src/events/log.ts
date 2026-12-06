@@ -7,7 +7,7 @@ import {
   type SubjectType,
   type TaskId,
 } from "@resolay/schema";
-import { eq, sql } from "drizzle-orm";
+import { eq, inArray, sql } from "drizzle-orm";
 import type { z } from "zod";
 import {
   type Database,
@@ -15,7 +15,9 @@ import {
   type Queryable,
   type Transaction,
 } from "../db/client.ts";
-import { actor, event, eventLogHead } from "../db/schema.ts";
+import { withContexts } from "../db/context.ts";
+import { actor, event, eventLogHead, task } from "../db/schema.ts";
+import { involvedActorIds } from "./involvement.ts";
 
 export const eventsChannel = "resolay_events";
 
@@ -45,11 +47,34 @@ export function toEvent(row: EventRow): Event {
   });
 }
 
-async function appendEvents(
+async function taskHolders(
   tx: Transaction,
   events: readonly NewEvent[],
+): Promise<ReadonlyMap<TaskId | null, ActorId | null>> {
+  const taskIds = [
+    ...new Set(
+      events.flatMap((each) =>
+        each.type === "comment.created" && each.taskId ? [each.taskId] : [],
+      ),
+    ),
+  ];
+  if (taskIds.length === 0) return new Map();
+  const rows = await tx
+    .select({ id: task.id, holderId: task.holderId })
+    .from(task)
+    .where(inArray(task.id, taskIds));
+  return new Map<TaskId | null, ActorId | null>(
+    rows.map((row) => [row.id, row.holderId]),
+  );
+}
+
+async function appendEvents(
+  tx: Transaction,
+  written: readonly NewEvent[],
 ): Promise<number[]> {
-  if (events.length === 0) return [];
+  if (written.length === 0) return [];
+  const events = await withContexts(tx, written);
+  const holders = await taskHolders(tx, events);
   const head = one(
     await tx
       .insert(eventLogHead)
@@ -73,6 +98,10 @@ async function appendEvents(
       taskId: newEvent.taskId,
       projectId: newEvent.projectId,
       data: newEvent.data,
+      involvedActorIds: involvedActorIds(
+        newEvent,
+        holders.get(newEvent.taskId) ?? null,
+      ),
     })),
   );
   await notifyEvents(tx);

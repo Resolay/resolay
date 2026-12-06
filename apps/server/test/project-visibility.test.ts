@@ -270,9 +270,17 @@ describe("webhook project visibility and filter", () => {
     const hook = await subscribe(workspace, workspace.admin, narrow.url, {
       projectIds: [eng.id],
     });
-    expect(hook.filter).toEqual({ types: [], projectIds: [eng.id] });
+    expect(hook.filter).toEqual({
+      types: [],
+      projectIds: [eng.id],
+      involvesOwner: false,
+    });
     const all = await subscribe(workspace, workspace.admin, wide.url);
-    expect(all.filter).toEqual({ types: [], projectIds: [] });
+    expect(all.filter).toEqual({
+      types: [],
+      projectIds: [],
+      involvesOwner: false,
+    });
     await addUser(workspace, "mia");
     await addStatus(workspace, "ENG", "Review");
     await addStatus(workspace, "OPS", "Review");

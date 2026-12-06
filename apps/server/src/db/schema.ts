@@ -373,6 +373,7 @@ export const event = pgTable(
     projectId: uuid(),
     data: jsonb().notNull().$type<Record<string, unknown>>(),
     schemaVersion: smallint().notNull().default(1),
+    involvedActorIds: uuid().array().notNull().default(sql`'{}'`),
   },
   (table) => [
     index("event_occurred_at").on(table.occurredAt),
@@ -389,6 +390,7 @@ export const webhookSubscription = pgTable(
     ownerId: uuid()
       .notNull()
       .references(() => actor.id),
+    ownerKind: actorKind().notNull(),
     url: text().notNull(),
     description: text().notNull().default(""),
     filter: jsonb().notNull().$type<WebhookFilter>(),
@@ -409,6 +411,14 @@ export const webhookSubscription = pgTable(
       "webhook_subscription_previous_secret_has_rotation_time",
       sql`${table.previousSecret} IS NULL OR ${table.secretRotatedAt} IS NOT NULL`,
     ),
+    foreignKey({
+      name: "webhook_subscription_owner_kind",
+      columns: [table.ownerId, table.ownerKind],
+      foreignColumns: [actor.id, actor.kind],
+    }),
+    uniqueIndex("webhook_subscription_one_per_agent")
+      .on(table.ownerId)
+      .where(sql`${table.ownerKind} = 'agent'`),
   ],
 );
 

@@ -8,7 +8,11 @@ export async function viewerOf(
   actorId: string,
 ): Promise<Viewer> {
   const [found] = await db
-    .select({ role: appUser.role, deactivatedAt: actor.deactivatedAt })
+    .select({
+      role: appUser.role,
+      kind: actor.kind,
+      deactivatedAt: actor.deactivatedAt,
+    })
     .from(actor)
     .leftJoin(appUser, eq(appUser.actorId, actor.id))
     .where(eq(actor.id, actorId));
@@ -20,6 +24,7 @@ export async function viewerOf(
     id: actorId,
     active: found !== undefined && found.deactivatedAt === null,
     isAdmin: found?.role === "admin",
+    isAgent: found?.kind === "agent",
     projectIds: new Set(memberships.map((row) => row.projectId)),
   };
 }

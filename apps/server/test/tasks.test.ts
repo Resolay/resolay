@@ -1048,6 +1048,7 @@ describe("task events", () => {
     };
     expect(eventsOfType(events, "task.assigned")[0]?.data).toEqual({
       ...handOff,
+      context: expect.any(Object),
       assignee: {
         previous: human(alice.id, "alice"),
         current: human(bob.id, "bob"),
@@ -1056,6 +1057,7 @@ describe("task events", () => {
     });
     expect(eventsOfType(events, "task.delegated")[0]?.data).toEqual({
       ...handOff,
+      context: expect.any(Object),
       delegate: { previous: null, current: agent(coder.id, "coder") },
       assignee: human(bob.id, "bob"),
     });

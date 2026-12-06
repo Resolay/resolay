@@ -16,9 +16,13 @@ import {
 import { Status } from "./statuses.ts";
 import {
   ActorRef,
+  ChangeTimelineItem,
   Comment,
   Dependency,
+  DiscussionComment,
+  GraphNode,
   HandoffComment,
+  latestCommentsShown,
   ResolvedOrHiddenTask,
   Task,
   TaskChange,
@@ -325,10 +329,58 @@ export const ActorMove = z
   })
   .openapi("ActorMove");
 
+export const contextCapBytes = 256 * 1024;
+
+export const ContextGraph = z
+  .object({
+    parent: z.nullable(GraphNode),
+    children: z.array(GraphNode),
+    blockers: z.array(GraphNode),
+    blocking: z.array(GraphNode).openapi({
+      description: "The tasks that wait for this task.",
+    }),
+  })
+  .openapi("ContextGraph", {
+    description:
+      "The task's direct neighbors. A task the reader cannot read is a `HiddenTask`.",
+  });
+export type ContextGraph = z.infer<typeof ContextGraph>;
+
+export const ContextBundle = z
+  .object({
+    task: Task,
+    relayTrail: z.array(ChangeTimelineItem).openapi({
+      description:
+        "Every hand-off of the task, oldest first, each with its note.",
+    }),
+    graph: ContextGraph,
+    comments: z.array(DiscussionComment).openapi({
+      description: `The latest ${latestCommentsShown} comments that are not hand-off notes, oldest first.`,
+    }),
+    guidance: z
+      .object({
+        workspace: z.string().nullable(),
+        project: z.string().nullable(),
+      })
+      .openapi({
+        description:
+          "The `agentGuidance` Markdown of the workspace and of the task's project.",
+      }),
+    truncated: z.boolean().openapi({
+      description: `True when parts were left out to keep the context under ${contextCapBytes / 1024} KiB: \`agent_progress\` comments first, then other comments, both oldest first, then the end of the task's description, then hand-off notes, oldest first.`,
+    }),
+  })
+  .openapi("ContextBundle", {
+    description:
+      "What an agent needs to start work on the task, as of right after the write.",
+  });
+export type ContextBundle = z.infer<typeof ContextBundle>;
+
 const handOffFields = {
   object: Task,
   change: TaskChange,
   handoff: z.nullable(HandoffComment),
+  context: ContextBundle.optional(),
 };
 
 export const TaskAssignedEvent = z
@@ -363,6 +415,9 @@ export const CommentCreatedEvent = z
       object: Comment,
       mentions: z.array(ActorId).openapi({
         description: "Actors the body mentions as `@handle`.",
+      }),
+      context: ContextBundle.optional().openapi({
+        description: "Present when `mentions` is not empty.",
       }),
     }),
   })

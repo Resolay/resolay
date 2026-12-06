@@ -12,10 +12,11 @@ import {
   updateWebhookRoute,
   WebhookDelivery,
   WebhookSubscription,
+  type WebhookWithSecret,
 } from "@resolay/schema";
 import { and, asc, desc, eq, gt, lt, lte, min, sql } from "drizzle-orm";
 import { isWorkspaceAdmin } from "../../auth/scopes.ts";
-import type { Queryable } from "../../db/client.ts";
+import type { Queryable, Transaction } from "../../db/client.ts";
 import { one } from "../../db/client.ts";
 import {
   event,
@@ -34,9 +35,9 @@ import {
   notifyEvents,
   transactWithEvents,
 } from "../../events/log.ts";
-import { subscriptionMatches } from "../../events/matching.ts";
+import { matchableOf, subscriptionMatches } from "../../events/matching.ts";
 import { viewerOf } from "../../events/viewer.ts";
-import { seal } from "../../secret-box.ts";
+import { type SecretKey, seal } from "../../secret-box.ts";
 import type { AppDependencies } from "../app.ts";
 import { type AppEnv, authorize, type Caller } from "../caller.ts";
 import { decodeCursor, pageOf } from "../pagination.ts";
@@ -44,9 +45,10 @@ import { problem } from "../problem.ts";
 
 type SubscriptionRow = typeof webhookSubscription.$inferSelect;
 
-function toSubscription(row: SubscriptionRow): WebhookSubscription {
+export function toSubscription(row: SubscriptionRow): WebhookSubscription {
   return WebhookSubscription.parse({
     ...row,
+    filter: { ...row.filter, involvesOwner: row.ownerKind === "agent" },
     createdAt: row.createdAt.toISOString(),
   });
 }
@@ -55,6 +57,29 @@ const replayBatch = 1000;
 
 function newSecret(): string {
   return `whsec_${randomBytes(32).toString("base64")}`;
+}
+
+export async function insertSubscription(
+  tx: Transaction,
+  secretKey: SecretKey,
+  values: Pick<
+    SubscriptionRow,
+    "ownerId" | "ownerKind" | "url" | "description" | "filter"
+  >,
+): Promise<WebhookWithSecret> {
+  const secret = newSecret();
+  const row = one(
+    await tx
+      .insert(webhookSubscription)
+      .values({
+        ...values,
+        signingSecret: seal(secretKey, secret),
+        fanoutSeq: await headSeq(tx),
+        lastMatchedSeq: 0,
+      })
+      .returning(),
+  );
+  return { ...toSubscription(row), secret };
 }
 
 export async function urlAllowed(
@@ -121,24 +146,15 @@ export function registerWebhookRoutes(
     if (!(await urlAllowed(egressAllow, request.url))) {
       return problem(c, "egress-blocked");
     }
-    const secret = newSecret();
-    const row = await db.transaction(async (tx) =>
-      one(
-        await tx
-          .insert(webhookSubscription)
-          .values({
-            ownerId: auth.caller.actor.id,
-            url: request.url,
-            description: request.description,
-            filter: request.filter,
-            signingSecret: seal(secretKey, secret),
-            fanoutSeq: await headSeq(tx),
-            lastMatchedSeq: 0,
-          })
-          .returning(),
-      ),
+    const { actor } = auth.caller;
+    const created = await db.transaction((tx) =>
+      insertSubscription(tx, secretKey, {
+        ...request,
+        ownerId: actor.id,
+        ownerKind: actor.kind,
+      }),
     );
-    return c.json({ ...toSubscription(row), secret }, 201);
+    return c.json(created, 201);
   });
 
   app.openapi(getWebhookRoute, async (c) => {
@@ -271,12 +287,7 @@ export function registerWebhookRoutes(
       if (!last) break;
       after = last.seq;
       const matching = events.filter((row) =>
-        subscriptionMatches(matchable, {
-          type: row.type,
-          subject: { type: row.subjectType, id: row.subjectId },
-          projectId: row.projectId,
-          data: row.data,
-        }),
+        subscriptionMatches(matchable, matchableOf(row)),
       );
       if (matching.length === 0) continue;
       await db
