@@ -795,6 +795,271 @@
           "localLogin"
         ]
       },
+      "ActorSummary": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/ActorId"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "human",
+              "agent"
+            ]
+          },
+          "handle": {
+            "$ref": "#/components/schemas/Handle"
+          },
+          "displayName": {
+            "type": "string"
+          },
+          "deactivatedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "handle",
+          "displayName",
+          "deactivatedAt"
+        ]
+      },
+      "Project": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/ProjectId"
+          },
+          "key": {
+            "$ref": "#/components/schemas/ProjectKey"
+          },
+          "name": {
+            "type": "string"
+          },
+          "agentGuidance": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "myRole": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "admin",
+              "member",
+              null
+            ],
+            "description": "The caller's role in the project. Null for a workspace admin who has not joined it."
+          }
+        },
+        "required": [
+          "id",
+          "key",
+          "name",
+          "agentGuidance",
+          "createdAt",
+          "myRole"
+        ]
+      },
+      "ProjectId": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "ProjectKey": {
+        "type": "string",
+        "pattern": "^[A-Z][A-Z0-9]{1,9}$",
+        "example": "ENG"
+      },
+      "CreateProject": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "$ref": "#/components/schemas/ProjectKey"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "agentGuidance": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 20000,
+            "default": null,
+            "description": "Markdown that agents read before working in this project."
+          }
+        },
+        "required": [
+          "key",
+          "name"
+        ]
+      },
+      "UpdateProject": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "agentGuidance": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 20000,
+            "description": "Markdown that agents read before working in this project."
+          }
+        },
+        "additionalProperties": false,
+        "description": "The key never changes, so it is not accepted here."
+      },
+      "ProjectMember": {
+        "type": "object",
+        "properties": {
+          "actor": {
+            "$ref": "#/components/schemas/ActorSummary"
+          },
+          "role": {
+            "$ref": "#/components/schemas/ProjectRole"
+          }
+        },
+        "required": [
+          "actor",
+          "role"
+        ]
+      },
+      "ProjectRole": {
+        "type": "string",
+        "enum": [
+          "admin",
+          "member"
+        ]
+      },
+      "SetProjectMember": {
+        "type": "object",
+        "properties": {
+          "role": {
+            "$ref": "#/components/schemas/ProjectRole"
+          }
+        },
+        "required": [
+          "role"
+        ]
+      },
+      "Status": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/StatusId"
+          },
+          "projectId": {
+            "$ref": "#/components/schemas/ProjectId"
+          },
+          "name": {
+            "type": "string"
+          },
+          "type": {
+            "$ref": "#/components/schemas/StatusType"
+          },
+          "color": {
+            "$ref": "#/components/schemas/Color"
+          },
+          "position": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "id",
+          "projectId",
+          "name",
+          "type",
+          "color",
+          "position"
+        ]
+      },
+      "StatusId": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "StatusType": {
+        "type": "string",
+        "enum": [
+          "triage",
+          "backlog",
+          "unstarted",
+          "started",
+          "completed",
+          "canceled"
+        ]
+      },
+      "Color": {
+        "type": "string",
+        "pattern": "^#[0-9a-f]{6}$",
+        "example": "#5e6ad2"
+      },
+      "CreateStatus": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 50
+          },
+          "type": {
+            "$ref": "#/components/schemas/StatusType"
+          },
+          "color": {
+            "$ref": "#/components/schemas/Color"
+          },
+          "position": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "The zero-based place in the project's status order. Other statuses shift to make room, and a value past the end means the end."
+          }
+        },
+        "required": [
+          "name",
+          "type",
+          "color"
+        ]
+      },
+      "UpdateStatus": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 50
+          },
+          "color": {
+            "$ref": "#/components/schemas/Color"
+          },
+          "position": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "The zero-based place in the project's status order. Other statuses shift to make room, and a value past the end means the end."
+          }
+        },
+        "additionalProperties": false,
+        "description": "The type never changes, so it is not accepted here."
+      },
       "EventsPage": {
         "type": "object",
         "properties": {
@@ -830,6 +1095,30 @@
           },
           {
             "$ref": "#/components/schemas/WebhookDisabledEvent"
+          },
+          {
+            "$ref": "#/components/schemas/ProjectCreatedEvent"
+          },
+          {
+            "$ref": "#/components/schemas/ProjectUpdatedEvent"
+          },
+          {
+            "$ref": "#/components/schemas/ProjectMemberAddedEvent"
+          },
+          {
+            "$ref": "#/components/schemas/ProjectMemberUpdatedEvent"
+          },
+          {
+            "$ref": "#/components/schemas/ProjectMemberRemovedEvent"
+          },
+          {
+            "$ref": "#/components/schemas/StatusCreatedEvent"
+          },
+          {
+            "$ref": "#/components/schemas/StatusUpdatedEvent"
+          },
+          {
+            "$ref": "#/components/schemas/StatusDeletedEvent"
           }
         ],
         "discriminator": {
@@ -839,7 +1128,15 @@
             "actor.updated": "#/components/schemas/ActorUpdatedEvent",
             "actor.deactivated": "#/components/schemas/ActorDeactivatedEvent",
             "webhook.ping": "#/components/schemas/WebhookPingEvent",
-            "webhook.disabled": "#/components/schemas/WebhookDisabledEvent"
+            "webhook.disabled": "#/components/schemas/WebhookDisabledEvent",
+            "project.created": "#/components/schemas/ProjectCreatedEvent",
+            "project.updated": "#/components/schemas/ProjectUpdatedEvent",
+            "project.member_added": "#/components/schemas/ProjectMemberAddedEvent",
+            "project.member_updated": "#/components/schemas/ProjectMemberUpdatedEvent",
+            "project.member_removed": "#/components/schemas/ProjectMemberRemovedEvent",
+            "status.created": "#/components/schemas/StatusCreatedEvent",
+            "status.updated": "#/components/schemas/StatusUpdatedEvent",
+            "status.deleted": "#/components/schemas/StatusDeletedEvent"
           }
         }
       },
@@ -895,11 +1192,17 @@
             "format": "uuid"
           },
           "projectId": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "uuid"
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ]
           },
           "schemaVersion": {
             "type": "number",
@@ -958,7 +1261,9 @@
         "type": "string",
         "enum": [
           "actor",
-          "webhook"
+          "webhook",
+          "project",
+          "status"
         ]
       },
       "ActorUpdatedEvent": {
@@ -1013,11 +1318,17 @@
             "format": "uuid"
           },
           "projectId": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "uuid"
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ]
           },
           "schemaVersion": {
             "type": "number",
@@ -1149,11 +1460,17 @@
             "format": "uuid"
           },
           "projectId": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "uuid"
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ]
           },
           "schemaVersion": {
             "type": "number",
@@ -1244,11 +1561,17 @@
             "format": "uuid"
           },
           "projectId": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "uuid"
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ]
           },
           "schemaVersion": {
             "type": "number",
@@ -1351,11 +1674,17 @@
             "format": "uuid"
           },
           "projectId": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "uuid"
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ]
           },
           "schemaVersion": {
             "type": "number",
@@ -1416,6 +1745,908 @@
           "paused",
           "gone",
           "failing"
+        ]
+      },
+      "ProjectCreatedEvent": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/EventId"
+          },
+          "seq": {
+            "$ref": "#/components/schemas/EventSeq"
+          },
+          "occurredAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "actor": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "$ref": "#/components/schemas/ActorId"
+              },
+              "kind": {
+                "$ref": "#/components/schemas/ActorKind"
+              }
+            },
+            "required": [
+              "id",
+              "kind"
+            ]
+          },
+          "subject": {
+            "type": "object",
+            "properties": {
+              "type": {
+                "$ref": "#/components/schemas/SubjectType"
+              },
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              }
+            },
+            "required": [
+              "type",
+              "id"
+            ]
+          },
+          "taskId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "projectId": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ]
+          },
+          "schemaVersion": {
+            "type": "number",
+            "enum": [
+              1
+            ]
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "project.created"
+            ]
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "object": {
+                "$ref": "#/components/schemas/ProjectSnapshot"
+              }
+            },
+            "required": [
+              "object"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "seq",
+          "occurredAt",
+          "actor",
+          "subject",
+          "taskId",
+          "projectId",
+          "schemaVersion",
+          "type",
+          "data"
+        ]
+      },
+      "ProjectSnapshot": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/ProjectId"
+          },
+          "key": {
+            "$ref": "#/components/schemas/ProjectKey"
+          },
+          "name": {
+            "type": "string"
+          },
+          "agentGuidance": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "key",
+          "name",
+          "agentGuidance",
+          "createdAt"
+        ],
+        "description": "A project as events carry it, without a caller's role."
+      },
+      "ProjectUpdatedEvent": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/EventId"
+          },
+          "seq": {
+            "$ref": "#/components/schemas/EventSeq"
+          },
+          "occurredAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "actor": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "$ref": "#/components/schemas/ActorId"
+              },
+              "kind": {
+                "$ref": "#/components/schemas/ActorKind"
+              }
+            },
+            "required": [
+              "id",
+              "kind"
+            ]
+          },
+          "subject": {
+            "type": "object",
+            "properties": {
+              "type": {
+                "$ref": "#/components/schemas/SubjectType"
+              },
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              }
+            },
+            "required": [
+              "type",
+              "id"
+            ]
+          },
+          "taskId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "projectId": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ]
+          },
+          "schemaVersion": {
+            "type": "number",
+            "enum": [
+              1
+            ]
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "project.updated"
+            ]
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "object": {
+                "$ref": "#/components/schemas/ProjectSnapshot"
+              },
+              "previous": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "$ref": "#/components/schemas/ProjectId"
+                  },
+                  "key": {
+                    "$ref": "#/components/schemas/ProjectKey"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "agentGuidance": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "createdAt": {
+                    "type": "string",
+                    "format": "date-time"
+                  }
+                }
+              }
+            },
+            "required": [
+              "object",
+              "previous"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "seq",
+          "occurredAt",
+          "actor",
+          "subject",
+          "taskId",
+          "projectId",
+          "schemaVersion",
+          "type",
+          "data"
+        ]
+      },
+      "ProjectMemberAddedEvent": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/EventId"
+          },
+          "seq": {
+            "$ref": "#/components/schemas/EventSeq"
+          },
+          "occurredAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "actor": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "$ref": "#/components/schemas/ActorId"
+              },
+              "kind": {
+                "$ref": "#/components/schemas/ActorKind"
+              }
+            },
+            "required": [
+              "id",
+              "kind"
+            ]
+          },
+          "subject": {
+            "type": "object",
+            "properties": {
+              "type": {
+                "$ref": "#/components/schemas/SubjectType"
+              },
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              }
+            },
+            "required": [
+              "type",
+              "id"
+            ]
+          },
+          "taskId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "projectId": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ]
+          },
+          "schemaVersion": {
+            "type": "number",
+            "enum": [
+              1
+            ]
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "project.member_added"
+            ]
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "object": {
+                "$ref": "#/components/schemas/ProjectMember"
+              }
+            },
+            "required": [
+              "object"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "seq",
+          "occurredAt",
+          "actor",
+          "subject",
+          "taskId",
+          "projectId",
+          "schemaVersion",
+          "type",
+          "data"
+        ]
+      },
+      "ProjectMemberUpdatedEvent": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/EventId"
+          },
+          "seq": {
+            "$ref": "#/components/schemas/EventSeq"
+          },
+          "occurredAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "actor": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "$ref": "#/components/schemas/ActorId"
+              },
+              "kind": {
+                "$ref": "#/components/schemas/ActorKind"
+              }
+            },
+            "required": [
+              "id",
+              "kind"
+            ]
+          },
+          "subject": {
+            "type": "object",
+            "properties": {
+              "type": {
+                "$ref": "#/components/schemas/SubjectType"
+              },
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              }
+            },
+            "required": [
+              "type",
+              "id"
+            ]
+          },
+          "taskId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "projectId": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ]
+          },
+          "schemaVersion": {
+            "type": "number",
+            "enum": [
+              1
+            ]
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "project.member_updated"
+            ]
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "object": {
+                "$ref": "#/components/schemas/ProjectMember"
+              },
+              "previous": {
+                "type": "object",
+                "properties": {
+                  "role": {
+                    "$ref": "#/components/schemas/ProjectRole"
+                  }
+                },
+                "required": [
+                  "role"
+                ]
+              }
+            },
+            "required": [
+              "object",
+              "previous"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "seq",
+          "occurredAt",
+          "actor",
+          "subject",
+          "taskId",
+          "projectId",
+          "schemaVersion",
+          "type",
+          "data"
+        ]
+      },
+      "ProjectMemberRemovedEvent": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/EventId"
+          },
+          "seq": {
+            "$ref": "#/components/schemas/EventSeq"
+          },
+          "occurredAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "actor": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "$ref": "#/components/schemas/ActorId"
+              },
+              "kind": {
+                "$ref": "#/components/schemas/ActorKind"
+              }
+            },
+            "required": [
+              "id",
+              "kind"
+            ]
+          },
+          "subject": {
+            "type": "object",
+            "properties": {
+              "type": {
+                "$ref": "#/components/schemas/SubjectType"
+              },
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              }
+            },
+            "required": [
+              "type",
+              "id"
+            ]
+          },
+          "taskId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "projectId": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ]
+          },
+          "schemaVersion": {
+            "type": "number",
+            "enum": [
+              1
+            ]
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "project.member_removed"
+            ]
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "object": {
+                "$ref": "#/components/schemas/ProjectMember"
+              }
+            },
+            "required": [
+              "object"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "seq",
+          "occurredAt",
+          "actor",
+          "subject",
+          "taskId",
+          "projectId",
+          "schemaVersion",
+          "type",
+          "data"
+        ]
+      },
+      "StatusCreatedEvent": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/EventId"
+          },
+          "seq": {
+            "$ref": "#/components/schemas/EventSeq"
+          },
+          "occurredAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "actor": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "$ref": "#/components/schemas/ActorId"
+              },
+              "kind": {
+                "$ref": "#/components/schemas/ActorKind"
+              }
+            },
+            "required": [
+              "id",
+              "kind"
+            ]
+          },
+          "subject": {
+            "type": "object",
+            "properties": {
+              "type": {
+                "$ref": "#/components/schemas/SubjectType"
+              },
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              }
+            },
+            "required": [
+              "type",
+              "id"
+            ]
+          },
+          "taskId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "projectId": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ]
+          },
+          "schemaVersion": {
+            "type": "number",
+            "enum": [
+              1
+            ]
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "status.created"
+            ]
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "object": {
+                "$ref": "#/components/schemas/Status"
+              }
+            },
+            "required": [
+              "object"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "seq",
+          "occurredAt",
+          "actor",
+          "subject",
+          "taskId",
+          "projectId",
+          "schemaVersion",
+          "type",
+          "data"
+        ]
+      },
+      "StatusUpdatedEvent": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/EventId"
+          },
+          "seq": {
+            "$ref": "#/components/schemas/EventSeq"
+          },
+          "occurredAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "actor": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "$ref": "#/components/schemas/ActorId"
+              },
+              "kind": {
+                "$ref": "#/components/schemas/ActorKind"
+              }
+            },
+            "required": [
+              "id",
+              "kind"
+            ]
+          },
+          "subject": {
+            "type": "object",
+            "properties": {
+              "type": {
+                "$ref": "#/components/schemas/SubjectType"
+              },
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              }
+            },
+            "required": [
+              "type",
+              "id"
+            ]
+          },
+          "taskId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "projectId": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ]
+          },
+          "schemaVersion": {
+            "type": "number",
+            "enum": [
+              1
+            ]
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "status.updated"
+            ]
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "object": {
+                "$ref": "#/components/schemas/Status"
+              },
+              "previous": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "$ref": "#/components/schemas/StatusId"
+                  },
+                  "projectId": {
+                    "$ref": "#/components/schemas/ProjectId"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "type": {
+                    "$ref": "#/components/schemas/StatusType"
+                  },
+                  "color": {
+                    "$ref": "#/components/schemas/Color"
+                  },
+                  "position": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                }
+              }
+            },
+            "required": [
+              "object",
+              "previous"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "seq",
+          "occurredAt",
+          "actor",
+          "subject",
+          "taskId",
+          "projectId",
+          "schemaVersion",
+          "type",
+          "data"
+        ]
+      },
+      "StatusDeletedEvent": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/EventId"
+          },
+          "seq": {
+            "$ref": "#/components/schemas/EventSeq"
+          },
+          "occurredAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "actor": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "$ref": "#/components/schemas/ActorId"
+              },
+              "kind": {
+                "$ref": "#/components/schemas/ActorKind"
+              }
+            },
+            "required": [
+              "id",
+              "kind"
+            ]
+          },
+          "subject": {
+            "type": "object",
+            "properties": {
+              "type": {
+                "$ref": "#/components/schemas/SubjectType"
+              },
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              }
+            },
+            "required": [
+              "type",
+              "id"
+            ]
+          },
+          "taskId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "projectId": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ]
+          },
+          "schemaVersion": {
+            "type": "number",
+            "enum": [
+              1
+            ]
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "status.deleted"
+            ]
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "object": {
+                "$ref": "#/components/schemas/Status"
+              }
+            },
+            "required": [
+              "object"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "seq",
+          "occurredAt",
+          "actor",
+          "subject",
+          "taskId",
+          "projectId",
+          "schemaVersion",
+          "type",
+          "data"
         ]
       },
       "WebhookSubscription": {
@@ -3561,6 +4792,1103 @@
           },
           "403": {
             "description": "The caller is not a workspace admin, lacks the `admin` scope, or the origin does not match.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/actors": {
+      "get": {
+        "operationId": "listActors",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": false,
+            "name": "cursor",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Active humans and agents, for pickers and mentions. The system actor is never listed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/ActorSummary"
+                      }
+                    },
+                    "nextCursor": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data",
+                    "nextCursor"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials lack the scope this needs.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects": {
+      "get": {
+        "operationId": "listProjects",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": false,
+            "name": "cursor",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The projects the caller belongs to. A workspace admin sees every project.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Project"
+                      }
+                    },
+                    "nextCursor": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data",
+                    "nextCursor"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials lack the scope this needs.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "createProject",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateProject"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The project, with the default statuses. The caller is its first project admin.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Project"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials lack the `tasks:write` scope, or the origin does not match.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Another project already uses this key.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{key}": {
+      "get": {
+        "operationId": "getProject",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "$ref": "#/components/schemas/ProjectKey"
+            },
+            "required": true,
+            "name": "key",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The project.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Project"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials lack the scope this needs.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such project is visible to the caller.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "operationId": "updateProject",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "$ref": "#/components/schemas/ProjectKey"
+            },
+            "required": true,
+            "name": "key",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateProject"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The updated project.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Project"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is a member but not an admin of the project, is not a workspace admin, lacks the `tasks:write` scope, or the origin does not match.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such project is visible to the caller.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{key}/members": {
+      "get": {
+        "operationId": "listProjectMembers",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "$ref": "#/components/schemas/ProjectKey"
+            },
+            "required": true,
+            "name": "key",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": false,
+            "name": "cursor",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The project's members, humans and agents alike.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/ProjectMember"
+                      }
+                    },
+                    "nextCursor": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data",
+                    "nextCursor"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials lack the scope this needs.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such project is visible to the caller.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{key}/members/{actorId}": {
+      "put": {
+        "operationId": "setProjectMember",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "$ref": "#/components/schemas/ProjectKey"
+            },
+            "required": true,
+            "name": "key",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "$ref": "#/components/schemas/ActorId"
+            },
+            "required": true,
+            "name": "actorId",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetProjectMember"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The member, whose role is now the requested one.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectMember"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "The actor joined the project.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectMember"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is a member but not an admin of the project, is not a workspace admin, lacks the `tasks:write` scope, or the origin does not match.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such project is visible to the caller.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The actor does not exist, is deactivated, or is the system actor.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "removeProjectMember",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "$ref": "#/components/schemas/ProjectKey"
+            },
+            "required": true,
+            "name": "key",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "$ref": "#/components/schemas/ActorId"
+            },
+            "required": true,
+            "name": "actorId",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The actor left the project. Any member may remove themself."
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is a member but not an admin of the project, is not a workspace admin, lacks the `tasks:write` scope, or the origin does not match.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such project is visible to the caller, or the actor is not a member.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{key}/statuses": {
+      "get": {
+        "operationId": "listStatuses",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "$ref": "#/components/schemas/ProjectKey"
+            },
+            "required": true,
+            "name": "key",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The project's statuses in order.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Status"
+                      }
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials lack the scope this needs.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such project is visible to the caller.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "createStatus",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "$ref": "#/components/schemas/ProjectKey"
+            },
+            "required": true,
+            "name": "key",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateStatus"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The status, placed at `position` or at the end.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is a member but not an admin of the project, is not a workspace admin, lacks the `tasks:write` scope, or the origin does not match.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such project is visible to the caller.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Another status of the project has this name.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/statuses/{id}": {
+      "patch": {
+        "operationId": "updateStatus",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "$ref": "#/components/schemas/StatusId"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateStatus"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The updated status.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is a member but not an admin of the project, is not a workspace admin, lacks the `tasks:write` scope, or the origin does not match.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such status is in a project visible to the caller.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Another status of the project has this name.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteStatus",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "$ref": "#/components/schemas/StatusId"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/StatusId"
+                },
+                {
+                  "description": "Another status of the same project, which receives this status's tasks."
+                }
+              ]
+            },
+            "required": true,
+            "description": "Another status of the same project, which receives this status's tasks.",
+            "name": "moveTo",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The status is gone."
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is a member but not an admin of the project, is not a workspace admin, lacks the `tasks:write` scope, or the origin does not match.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such status is in a project visible to the caller.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "This is the project's last status of its type. Only `triage` may run out.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`moveTo` is this status, or not a status of the same project.",
             "content": {
               "application/problem+json": {
                 "schema": {

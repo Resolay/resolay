@@ -1,0 +1,210 @@
+import {
+  ActorSummary,
+  type CreateProject,
+  type Project,
+  ProjectKey,
+  ProjectMember,
+  type ProjectRole,
+  ProjectSnapshot,
+  Status,
+  type User,
+  type WorkspaceRole,
+} from "@resolay/schema";
+import { and, asc, eq, type SQL } from "drizzle-orm";
+import { type EventActor, type NewEvent, newEvent } from "../events/log.ts";
+import { one, type Queryable, type Transaction } from "./client.ts";
+import { actor, project, projectMember, status } from "./schema.ts";
+
+export const defaultStatuses = [
+  { name: "Backlog", type: "backlog", color: "#bec2c8" },
+  { name: "Todo", type: "unstarted", color: "#e2e2e2" },
+  { name: "In Progress", type: "started", color: "#f2c94c" },
+  { name: "Done", type: "completed", color: "#5e6ad2" },
+  { name: "Canceled", type: "canceled", color: "#95a2b3" },
+] as const satisfies readonly Pick<Status, "name" | "type" | "color">[];
+
+export const fallbackProjectKey = ProjectKey.parse("TASK");
+
+export function defaultProjectKey(workspaceName: string): ProjectKey {
+  const prefix = workspaceName
+    .toUpperCase()
+    .replaceAll(/[^A-Z0-9]/g, "")
+    .slice(0, 3);
+  return ProjectKey.safeParse(prefix).data ?? fallbackProjectKey;
+}
+
+export type ProjectRow = typeof project.$inferSelect;
+export type StatusRow = typeof status.$inferSelect;
+
+export function toProjectSnapshot(row: ProjectRow): ProjectSnapshot {
+  return ProjectSnapshot.parse({
+    ...row,
+    createdAt: row.createdAt.toISOString(),
+  });
+}
+
+export function toStatus(row: StatusRow): Status {
+  return Status.parse(row);
+}
+
+const actorSummaryColumns = {
+  id: actor.id,
+  kind: actor.kind,
+  handle: actor.handle,
+  displayName: actor.displayName,
+  deactivatedAt: actor.deactivatedAt,
+};
+
+type ActorSummaryRow = {
+  id: string;
+  kind: string;
+  handle: string;
+  displayName: string;
+  deactivatedAt: Date | null;
+};
+
+export function toActorSummary(row: ActorSummaryRow): ActorSummary {
+  return ActorSummary.parse({
+    ...row,
+    deactivatedAt: row.deactivatedAt?.toISOString() ?? null,
+  });
+}
+
+export function actorSummaries(db: Queryable) {
+  return db.select(actorSummaryColumns).from(actor);
+}
+
+export function membersQuery(db: Queryable) {
+  return db
+    .select({ ...actorSummaryColumns, role: projectMember.role })
+    .from(projectMember)
+    .innerJoin(actor, eq(actor.id, projectMember.actorId));
+}
+
+export function toProjectMember(
+  row: ActorSummaryRow & { role: ProjectRole },
+): ProjectMember {
+  return ProjectMember.parse({ actor: toActorSummary(row), role: row.role });
+}
+
+export function memberKey(projectId: string, actorId: string): SQL {
+  return and(
+    eq(projectMember.projectId, projectId),
+    eq(projectMember.actorId, actorId),
+  ) as SQL;
+}
+
+export type ProjectAccess = "none" | "read" | "manage";
+
+export function projectAccess(
+  workspaceRole: WorkspaceRole,
+  projectRole: ProjectRole | null,
+): ProjectAccess {
+  if (workspaceRole === "admin" || projectRole === "admin") return "manage";
+  return projectRole === null ? "none" : "read";
+}
+
+export type VisibleProject = {
+  row: ProjectRow;
+  myRole: ProjectRole | null;
+};
+
+export type ProjectRefusal = { problem: "not-found" | "forbidden" };
+
+export type ProjectLookup = { found: VisibleProject } | ProjectRefusal;
+
+export async function projectFor(
+  db: Queryable,
+  user: User,
+  where: SQL,
+  need: Exclude<ProjectAccess, "none">,
+  options: { lock?: boolean } = {},
+): Promise<ProjectLookup> {
+  const query = db
+    .select({ row: project, myRole: projectMember.role })
+    .from(project)
+    .leftJoin(
+      projectMember,
+      and(
+        eq(projectMember.projectId, project.id),
+        eq(projectMember.actorId, user.id),
+      ),
+    )
+    .where(where);
+  const [visible] = options.lock
+    ? await query.for("no key update", { of: project })
+    : await query;
+  const access = visible
+    ? projectAccess(user.role, visible.myRole)
+    : ("none" as const);
+  if (!visible || access === "none") return { problem: "not-found" };
+  if (need === "manage" && access !== "manage") return { problem: "forbidden" };
+  return { found: visible };
+}
+
+export function toProject({ row, myRole }: VisibleProject): Project {
+  return { ...toProjectSnapshot(row), myRole };
+}
+
+export function statusesOf(db: Queryable, projectId: string) {
+  return db
+    .select()
+    .from(status)
+    .where(eq(status.projectId, projectId))
+    .orderBy(asc(status.position), asc(status.id));
+}
+
+export async function createProject(
+  tx: Transaction,
+  by: EventActor,
+  request: CreateProject,
+  adminId: string,
+): Promise<{ project: Project; events: NewEvent[] }> {
+  const row = one(await tx.insert(project).values(request).returning());
+  const snapshot = toProjectSnapshot(row);
+  await tx
+    .insert(projectMember)
+    .values({ projectId: row.id, actorId: adminId, role: "admin" });
+  const admin = one(await membersQuery(tx).where(memberKey(row.id, adminId)));
+  const statuses = await tx
+    .insert(status)
+    .values(
+      defaultStatuses.map((defaults, position) => ({
+        ...defaults,
+        projectId: row.id,
+        position,
+      })),
+    )
+    .returning();
+  const subject = { type: "project" as const, id: row.id };
+  return {
+    project: toProject({ row, myRole: "admin" }),
+    events: [
+      newEvent(
+        "project.created",
+        by,
+        subject,
+        { object: snapshot },
+        snapshot.id,
+      ),
+      newEvent(
+        "project.member_added",
+        by,
+        subject,
+        { object: toProjectMember(admin) },
+        snapshot.id,
+      ),
+      ...statuses
+        .toSorted((a, b) => a.position - b.position)
+        .map((created) =>
+          newEvent(
+            "status.created",
+            by,
+            { type: "status", id: created.id },
+            { object: toStatus(created) },
+            snapshot.id,
+          ),
+        ),
+    ],
+  };
+}

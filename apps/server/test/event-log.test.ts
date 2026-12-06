@@ -114,7 +114,7 @@ describe("GET /events", () => {
       as: workspace.admin,
       body: { deactivated: true },
     });
-    const page = await pull(workspace, "after=0");
+    const page = await pull(workspace, "after=0&types=actor.*");
     expect(page.data.map((event) => [event.type, event.subject.id])).toEqual([
       ["actor.created", expect.any(String)],
       ["actor.created", mia.id],
@@ -138,7 +138,7 @@ describe("GET /events", () => {
     });
     const page = EventsPage.parse(sent.body);
     expect(page.data.map((event) => event.subject.id)).toEqual([mia.id]);
-    expect(page.lastSeq).toBe(3);
+    expect(page.lastSeq).toBe((await pull(workspace, "after=0")).lastSeq);
   });
 
   test("types filter by exact name and by glob", async () => {
@@ -162,28 +162,36 @@ describe("GET /events", () => {
 
   test("a full page sets lastSeq to its last event, and a short page to the head", async () => {
     const workspace = await setUpWorkspace();
-    await appendPings(workspace, 5);
+    const { seqs } = await appendPings(workspace, 5);
     const first = await pull(workspace, "after=0&limit=2");
     expect(first.data.map((event) => event.seq)).toEqual([1, 2]);
     expect(first.lastSeq).toBe(2);
     const filtered = await pull(workspace, "after=0&types=actor.*");
     expect(filtered.data).toHaveLength(1);
-    expect(filtered.lastSeq).toBe(6);
+    expect(filtered.lastSeq).toBe(seqs.at(-1));
   });
 
   test("asking for pruned events answers 410 with the oldest kept seq", async () => {
     const workspace = await setUpWorkspace();
-    await appendPings(workspace, 3);
-    await workspace.pool.query("DELETE FROM event WHERE seq <= 2");
+    const {
+      seqs: [, lastPruned, oldestKept],
+    } = await appendPings(workspace, 3);
+    await workspace.pool.query("DELETE FROM event WHERE seq <= $1", [
+      lastPruned,
+    ]);
     const sent = await send(workspace.app, "GET", "/api/v1/events?after=0", {
       as: workspace.admin,
     });
     expect(sent.status).toBe(410);
     expect(sent.body).toMatchObject({
       type: "urn:resolay:problem:events-pruned",
-      oldestSeq: 3,
+      oldestSeq: oldestKept,
     });
-    expect((await pull(workspace, "after=2")).data).toHaveLength(2);
+    expect(
+      (await pull(workspace, `after=${lastPruned}`)).data.map(
+        (event) => event.seq,
+      ),
+    ).toEqual([oldestKept]);
   });
 
   test("a token needs the read scope", async () => {

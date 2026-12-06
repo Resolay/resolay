@@ -51,6 +51,12 @@ export const problemCatalog = {
     status: 409,
     title: "Linked identities depend on this identity provider",
   },
+  "project-key-taken": { status: 409, title: "Project key already in use" },
+  "name-taken": { status: 409, title: "Name already in use here" },
+  "last-status-of-type": {
+    status: 409,
+    title: "A project keeps at least one status of each type but triage",
+  },
   "events-pruned": {
     status: 410,
     title: "Retention already pruned the requested events",
@@ -58,6 +64,14 @@ export const problemCatalog = {
   "egress-blocked": {
     status: 422,
     title: "The URL is not an allowed destination",
+  },
+  "actor-not-eligible": {
+    status: 422,
+    title: "The actor does not exist, is deactivated, or is the system actor",
+  },
+  "invalid-move-target": {
+    status: 422,
+    title: "Tasks can only move to another status of the same project",
   },
   "too-many-attempts": { status: 429, title: "Too many failed sign-ins" },
   internal: { status: 500, title: "Internal server error" },

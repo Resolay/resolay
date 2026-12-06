@@ -5,6 +5,7 @@ import {
   type User,
 } from "@resolay/schema";
 import { type Database, one, type Transaction } from "../db/client.ts";
+import { createProject, defaultProjectKey } from "../db/projects.ts";
 import { actor, setupToken, workspace } from "../db/schema.ts";
 import { createUser } from "../db/users.ts";
 import { readWorkspace } from "../db/workspace.ts";
@@ -77,6 +78,16 @@ export async function bootstrapWorkspace(
           `The first user cannot conflict, got ${created.conflict}`,
         );
       }
+      const project = await createProject(
+        tx,
+        system,
+        {
+          key: defaultProjectKey(request.workspaceName),
+          name: request.workspaceName,
+          agentGuidance: null,
+        },
+        created.user.id,
+      );
       await tx.delete(setupToken);
       await audit(tx, {
         action: "setup",
@@ -86,7 +97,7 @@ export async function bootstrapWorkspace(
       });
       return {
         result: { outcome: "complete", user: created.user },
-        events: [actorCreated(system, created.user)],
+        events: [actorCreated(system, created.user), ...project.events],
       };
     },
   );

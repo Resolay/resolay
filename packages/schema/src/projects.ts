@@ -1,4 +1,12 @@
-import { z } from "@hono/zod-openapi";
+import { createRoute, z } from "@hono/zod-openapi";
+import { ActorId, ActorSummary } from "./actors.ts";
+import {
+  authenticated,
+  missingScopeResponse,
+  unauthenticatedResponse,
+} from "./auth.ts";
+import { PageQuery, page } from "./pagination.ts";
+import { problemResponse, validationResponse } from "./problem.ts";
 
 export const ProjectId = z.uuid().brand<"ProjectId">().openapi("ProjectId");
 export type ProjectId = z.infer<typeof ProjectId>;
@@ -23,3 +31,215 @@ export const Color = z
   .string()
   .regex(colorPattern, { error: "Use a lowercase hex color such as #5e6ad2." })
   .openapi("Color", { example: "#5e6ad2" });
+
+export const ProjectName = z.string().trim().min(1).max(100);
+
+export const AgentGuidance = z.string().max(20_000).openapi({
+  description: "Markdown that agents read before working in this project.",
+});
+
+const projectFields = {
+  id: ProjectId,
+  key: ProjectKey,
+  name: z.string(),
+  agentGuidance: z.string().nullable(),
+  createdAt: z.iso.datetime(),
+};
+
+export const ProjectSnapshot = z
+  .object(projectFields)
+  .openapi("ProjectSnapshot", {
+    description: "A project as events carry it, without a caller's role.",
+  });
+export type ProjectSnapshot = z.infer<typeof ProjectSnapshot>;
+
+export const Project = z
+  .object({
+    ...projectFields,
+    myRole: z.nullable(ProjectRole).openapi({
+      description:
+        "The caller's role in the project. Null for a workspace admin who has not joined it.",
+    }),
+  })
+  .openapi("Project");
+export type Project = z.infer<typeof Project>;
+
+export const CreateProject = z
+  .object({
+    key: ProjectKey,
+    name: ProjectName,
+    agentGuidance: AgentGuidance.nullable().default(null),
+  })
+  .openapi("CreateProject");
+export type CreateProject = z.infer<typeof CreateProject>;
+
+export const UpdateProject = z
+  .strictObject({ name: ProjectName, agentGuidance: AgentGuidance.nullable() })
+  .partial()
+  .openapi("UpdateProject", {
+    description: "The key never changes, so it is not accepted here.",
+  });
+export type UpdateProject = z.infer<typeof UpdateProject>;
+
+export const ProjectMember = z
+  .object({ actor: ActorSummary, role: ProjectRole })
+  .openapi("ProjectMember");
+export type ProjectMember = z.infer<typeof ProjectMember>;
+
+export const SetProjectMember = z
+  .object({ role: ProjectRole })
+  .openapi("SetProjectMember");
+export type SetProjectMember = z.infer<typeof SetProjectMember>;
+
+const json = <Schema extends z.ZodType>(schema: Schema) => ({
+  content: { "application/json": { schema } },
+});
+
+export const projectParams = z.object({ key: ProjectKey });
+const memberParams = projectParams.extend({ actorId: ActorId });
+
+export const projectNotFoundResponse = problemResponse(
+  "No such project is visible to the caller.",
+);
+
+export const settingsForbiddenResponse = problemResponse(
+  "The caller is a member but not an admin of the project, is not a workspace admin, lacks the `tasks:write` scope, or the origin does not match.",
+);
+
+export const listProjectsRoute = createRoute({
+  method: "get",
+  path: "/api/v1/projects",
+  operationId: "listProjects",
+  security: authenticated,
+  request: { query: PageQuery },
+  responses: {
+    200: {
+      description:
+        "The projects the caller belongs to. A workspace admin sees every project.",
+      ...json(page(Project)),
+    },
+    400: validationResponse,
+    401: unauthenticatedResponse,
+    403: missingScopeResponse,
+  },
+});
+
+export const createProjectRoute = createRoute({
+  method: "post",
+  path: "/api/v1/projects",
+  operationId: "createProject",
+  security: authenticated,
+  request: { body: { required: true, ...json(CreateProject) } },
+  responses: {
+    201: {
+      description:
+        "The project, with the default statuses. The caller is its first project admin.",
+      ...json(Project),
+    },
+    400: validationResponse,
+    401: unauthenticatedResponse,
+    403: problemResponse(
+      "The credentials lack the `tasks:write` scope, or the origin does not match.",
+    ),
+    409: problemResponse("Another project already uses this key."),
+  },
+});
+
+export const getProjectRoute = createRoute({
+  method: "get",
+  path: "/api/v1/projects/{key}",
+  operationId: "getProject",
+  security: authenticated,
+  request: { params: projectParams },
+  responses: {
+    200: { description: "The project.", ...json(Project) },
+    400: validationResponse,
+    401: unauthenticatedResponse,
+    403: missingScopeResponse,
+    404: projectNotFoundResponse,
+  },
+});
+
+export const updateProjectRoute = createRoute({
+  method: "patch",
+  path: "/api/v1/projects/{key}",
+  operationId: "updateProject",
+  security: authenticated,
+  request: {
+    params: projectParams,
+    body: { required: true, ...json(UpdateProject) },
+  },
+  responses: {
+    200: { description: "The updated project.", ...json(Project) },
+    400: validationResponse,
+    401: unauthenticatedResponse,
+    403: settingsForbiddenResponse,
+    404: projectNotFoundResponse,
+  },
+});
+
+export const listProjectMembersRoute = createRoute({
+  method: "get",
+  path: "/api/v1/projects/{key}/members",
+  operationId: "listProjectMembers",
+  security: authenticated,
+  request: { params: projectParams, query: PageQuery },
+  responses: {
+    200: {
+      description: "The project's members, humans and agents alike.",
+      ...json(page(ProjectMember)),
+    },
+    400: validationResponse,
+    401: unauthenticatedResponse,
+    403: missingScopeResponse,
+    404: projectNotFoundResponse,
+  },
+});
+
+export const setProjectMemberRoute = createRoute({
+  method: "put",
+  path: "/api/v1/projects/{key}/members/{actorId}",
+  operationId: "setProjectMember",
+  security: authenticated,
+  request: {
+    params: memberParams,
+    body: { required: true, ...json(SetProjectMember) },
+  },
+  responses: {
+    200: {
+      description: "The member, whose role is now the requested one.",
+      ...json(ProjectMember),
+    },
+    201: {
+      description: "The actor joined the project.",
+      ...json(ProjectMember),
+    },
+    400: validationResponse,
+    401: unauthenticatedResponse,
+    403: settingsForbiddenResponse,
+    404: projectNotFoundResponse,
+    422: problemResponse(
+      "The actor does not exist, is deactivated, or is the system actor.",
+    ),
+  },
+});
+
+export const removeProjectMemberRoute = createRoute({
+  method: "delete",
+  path: "/api/v1/projects/{key}/members/{actorId}",
+  operationId: "removeProjectMember",
+  security: authenticated,
+  request: { params: memberParams },
+  responses: {
+    204: {
+      description:
+        "The actor left the project. Any member may remove themself.",
+    },
+    400: validationResponse,
+    401: unauthenticatedResponse,
+    403: settingsForbiddenResponse,
+    404: problemResponse(
+      "No such project is visible to the caller, or the actor is not a member.",
+    ),
+  },
+});
