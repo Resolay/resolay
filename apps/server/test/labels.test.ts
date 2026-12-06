@@ -1018,6 +1018,55 @@ describe("converting project labels into a workspace-wide label", () => {
     expect(await eventsAfter(workspace, from, "task.*,label.*")).toEqual([]);
   });
 
+  test("tasks gaining a project label while a workspace label is renamed onto its name with replaceProjectLabels end with the workspace label or are refused, and nothing deadlocks", async () => {
+    const { workspace, eng, projectLabel, task } = await twoProjects();
+    for (let round = 0; round < 5; round += 1) {
+      const doomed = await projectLabel(eng.id, `bug-${round}`);
+      const keeper = await projectLabel(eng.id, `keeper-${round}`);
+      const wide = await createLabel(workspace, workspace.admin, {
+        name: `defect-${round}`,
+      });
+      const tasks = await Promise.all(
+        Array.from({ length: 8 }, (_, i) =>
+          task(eng.id, `Task ${round}-${i}`, i % 2 === 0 ? [wide.id] : []),
+        ),
+      );
+      const answers = await Promise.all([
+        ...tasks.map((target) =>
+          send(workspace.app, "PATCH", `/api/v1/tasks/${target.id}`, {
+            as: workspace.admin,
+            body: { labelIds: [doomed.id, keeper.id] },
+          }),
+        ),
+        send(workspace.app, "PATCH", `/api/v1/labels/${wide.id}`, {
+          as: workspace.admin,
+          body: { name: `bug-${round}`, replaceProjectLabels: true },
+        }),
+      ]);
+      expect(answers.map((sent) => sent.status)).toSatisfy(
+        (statuses: number[]) =>
+          statuses.every((status) => [200, 422].includes(status)),
+      );
+      expect(answers.at(-1)?.status).toBe(200);
+      const { rows } = await workspace.pool.query(
+        "SELECT 1 FROM task_label WHERE label_id = $1",
+        [doomed.id],
+      );
+      expect(rows).toEqual([]);
+      for (const [index, target] of tasks.entries()) {
+        const { labelIds } = await readTask(
+          workspace,
+          workspace.admin,
+          target.id,
+        );
+        const accepted = answers[index]?.status === 200;
+        expect(labelIds).toEqual(
+          accepted ? sorted([keeper.id, wide.id]) : target.labelIds,
+        );
+      }
+    }
+  });
+
   test("renaming a project label onto a workspace label's name stays name-taken even with replaceProjectLabels", async () => {
     const { workspace, eng, projectLabel, createWide, labelIdsOf } =
       await twoProjects();
