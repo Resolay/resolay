@@ -1,0 +1,292 @@
+import type { Event, Task } from "@resolay/schema";
+import { describe, expect, test } from "vitest";
+import { send } from "./client.ts";
+import {
+  addAgent,
+  createProject,
+  setMember,
+  setUpWorkspace,
+  type Workspace,
+} from "./fixtures.ts";
+import {
+  eventsOf,
+  newTask,
+  patchTask,
+  person,
+  readTask,
+  refused,
+  statusIdOf,
+  written,
+} from "./task-fixtures.ts";
+
+async function systemId(workspace: Workspace): Promise<string> {
+  const { rows } = await workspace.pool.query<{ id: string }>(
+    "SELECT id FROM actor WHERE kind = 'system'",
+  );
+  return rows[0]?.id ?? "";
+}
+
+async function team() {
+  const workspace = await setUpWorkspace();
+  const alice = await person(workspace, "alice");
+  const bob = await person(workspace, "bob");
+  const cara = await person(workspace, "cara");
+  const coder = await addAgent(workspace, "coder");
+  const eng = await createProject(workspace, alice.credentials, "ENG");
+  const ops = await createProject(workspace, alice.credentials, "OPS");
+  for (const key of ["ENG", "OPS"]) {
+    for (const id of [bob.id, cara.id, coder.id]) {
+      await setMember(workspace, key, id);
+    }
+  }
+  const task = (projectId: string, fields: Record<string, unknown>) =>
+    newTask(workspace, alice.credentials, {
+      projectId,
+      title: "Work",
+      ...fields,
+    });
+  return { workspace, alice, bob, cara, coder, eng, ops, task };
+}
+
+function systemEvents(events: readonly Event[]) {
+  return events.filter((event) => event.actor.kind === "system");
+}
+
+describe("leaving a project", () => {
+  test("returns every task the actor delegates in that project, open or closed, to its assignee with a system handoff note", async () => {
+    const { workspace, alice, bob, cara, eng, ops, task } = await team();
+    const open = await task(eng.id, {
+      assigneeId: alice.id,
+      delegateId: bob.id,
+    });
+    const closed = await task(eng.id, {
+      assigneeId: alice.id,
+      delegateId: bob.id,
+      statusId: await statusIdOf(workspace, "ENG", "completed"),
+    });
+    const unassigned = await task(eng.id, { delegateId: bob.id });
+    const othersBall = await task(eng.id, {
+      assigneeId: alice.id,
+      delegateId: cara.id,
+    });
+    const owned = await task(eng.id, { assigneeId: bob.id });
+    const elsewhere = await task(ops.id, {
+      assigneeId: alice.id,
+      delegateId: bob.id,
+    });
+
+    const left = await send(
+      workspace.app,
+      "DELETE",
+      `/api/v1/projects/ENG/members/${bob.id}`,
+      { as: bob.credentials },
+    );
+    expect(left.status).toBe(204);
+
+    const read = (ref: Task) => readTask(workspace, workspace.admin, ref.id);
+    expect(await read(open)).toMatchObject({
+      assigneeId: alice.id,
+      delegateId: null,
+      holderId: alice.id,
+      version: 2,
+    });
+    expect(await read(closed)).toMatchObject({
+      assigneeId: alice.id,
+      delegateId: null,
+      holderId: alice.id,
+    });
+    expect((await read(closed)).completedAt).not.toBeNull();
+    expect(await read(unassigned)).toMatchObject({
+      assigneeId: null,
+      delegateId: null,
+      holderId: null,
+    });
+    expect(await read(othersBall)).toEqual(othersBall);
+    expect(await read(owned)).toEqual(owned);
+    expect(await read(elsewhere)).toEqual(elsewhere);
+
+    const system = await systemId(workspace);
+    const returned = systemEvents(await eventsOf(workspace, open.id));
+    expect(
+      returned.map((event) => [event.type, event.actor.id, event.actor.kind]),
+    ).toEqual([
+      ["task.updated", system, "system"],
+      ["task.delegated", system, "system"],
+      ["comment.created", system, "system"],
+    ]);
+    const [, delegated, commented] = returned;
+    if (delegated?.type !== "task.delegated") throw new Error("not delegated");
+    expect(delegated.data.delegate).toEqual({
+      previous: {
+        id: bob.id,
+        kind: "human",
+        handle: "bob",
+        displayName: "bob",
+      },
+      current: null,
+    });
+    expect(delegated.data.change.changes).toEqual({
+      delegateId: { from: bob.id, to: null },
+    });
+    if (commented?.type !== "comment.created") throw new Error("no comment");
+    expect(commented.data.object).toMatchObject({
+      type: "handoff",
+      authorId: system,
+      changeId: delegated.data.change.id,
+      body: "@bob left the project, so the task returns to its assignee.",
+    });
+    expect(commented.data.mentions).toEqual([bob.id]);
+  });
+
+  test("a hand-off to an actor after they left the project is refused", async () => {
+    const { workspace, alice, coder, eng, task } = await team();
+    const target = await task(eng.id, { assigneeId: alice.id });
+    await send(
+      workspace.app,
+      "DELETE",
+      `/api/v1/projects/ENG/members/${coder.id}`,
+      { as: alice.credentials },
+    );
+    const body = refused(
+      await patchTask(workspace, alice.credentials, target.id, {
+        delegateId: coder.id,
+        handoffNote: "Please take this.",
+      }),
+      "actor-not-member",
+    );
+    expect(body.actorIds).toEqual([coder.id]);
+    expect(await readTask(workspace, alice.credentials, target.id)).toEqual(
+      target,
+    );
+  });
+});
+
+describe("deactivating a user", () => {
+  test("returns every task they delegate in any project to its assignee, and keeps their assignments", async () => {
+    const { workspace, alice, bob, eng, ops, task } = await team();
+    const inEng = await task(eng.id, {
+      assigneeId: alice.id,
+      delegateId: bob.id,
+    });
+    const closedInOps = await task(ops.id, {
+      assigneeId: alice.id,
+      delegateId: bob.id,
+      statusId: await statusIdOf(workspace, "OPS", "canceled"),
+    });
+    const owned = await task(eng.id, { assigneeId: bob.id });
+
+    const sent = await send(workspace.app, "PATCH", `/api/v1/users/${bob.id}`, {
+      as: workspace.admin,
+      body: { deactivated: true },
+    });
+    expect(sent.status).toBe(200);
+
+    for (const returned of [inEng, closedInOps]) {
+      expect(
+        await readTask(workspace, workspace.admin, returned.id),
+      ).toMatchObject({
+        assigneeId: alice.id,
+        delegateId: null,
+        holderId: alice.id,
+      });
+      const comment = (await eventsOf(workspace, returned.id)).find(
+        (event) => event.type === "comment.created",
+      );
+      expect(comment?.data.object).toMatchObject({
+        type: "handoff",
+        authorId: await systemId(workspace),
+        body: "@bob was deactivated, so the task returns to its assignee.",
+      });
+    }
+    expect(await readTask(workspace, workspace.admin, owned.id)).toEqual(owned);
+
+    const handOff = await patchTask(workspace, alice.credentials, inEng.id, {
+      delegateId: bob.id,
+    });
+    expect(refused(handOff, "actor-not-member").actorIds).toEqual([bob.id]);
+
+    const reactivated = await send(
+      workspace.app,
+      "PATCH",
+      `/api/v1/users/${bob.id}`,
+      { as: workspace.admin, body: { deactivated: false } },
+    );
+    expect(reactivated.status).toBe(200);
+    written(
+      await patchTask(workspace, alice.credentials, inEng.id, {
+        delegateId: bob.id,
+      }),
+    );
+  });
+});
+
+const rounds = 25;
+
+describe("hand-offs racing a departure", () => {
+  test("a hand-off racing the target's leave never leaves a task delegated to a non-member", async () => {
+    const { workspace, alice, bob, eng, task } = await team();
+    const outcomes = new Map<string, number>();
+    for (let round = 0; round < rounds; round++) {
+      await setMember(workspace, "ENG", bob.id);
+      const target = await task(eng.id, { assigneeId: alice.id });
+      const [handOff, leave] = await Promise.all([
+        patchTask(workspace, alice.credentials, target.id, {
+          delegateId: bob.id,
+          handoffNote: "Yours.",
+        }),
+        send(
+          workspace.app,
+          "DELETE",
+          `/api/v1/projects/ENG/members/${bob.id}`,
+          {
+            as: bob.credentials,
+          },
+        ),
+      ]);
+      expect(leave.status).toBe(204);
+      expect([200, 422]).toContain(handOff.status);
+      const outcome =
+        handOff.status === 200 ? "handed-then-returned" : "refused";
+      outcomes.set(outcome, (outcomes.get(outcome) ?? 0) + 1);
+      expect(
+        await readTask(workspace, alice.credentials, target.id),
+      ).toMatchObject({ delegateId: null, holderId: alice.id });
+    }
+    const { rows } = await workspace.pool.query(
+      `SELECT task.id FROM task
+       LEFT JOIN project_member ON project_member.project_id = task.project_id
+         AND project_member.actor_id = task.delegate_id
+       WHERE task.delegate_id IS NOT NULL AND project_member.actor_id IS NULL`,
+    );
+    expect(rows).toEqual([]);
+    expect([...outcomes.values()].reduce((a, b) => a + b, 0)).toBe(rounds);
+  });
+
+  test("a hand-off racing the target's deactivation never leaves a task delegated to a deactivated actor", async () => {
+    const { workspace, alice, cara, eng, task } = await team();
+    for (let round = 0; round < rounds; round++) {
+      const target = await task(eng.id, { assigneeId: alice.id });
+      const [handOff, deactivation] = await Promise.all([
+        patchTask(workspace, alice.credentials, target.id, {
+          delegateId: cara.id,
+        }),
+        send(workspace.app, "PATCH", `/api/v1/users/${cara.id}`, {
+          as: workspace.admin,
+          body: { deactivated: true },
+        }),
+      ]);
+      expect(deactivation.status).toBe(200);
+      expect([200, 422]).toContain(handOff.status);
+      expect(
+        await readTask(workspace, alice.credentials, target.id),
+      ).toMatchObject({ delegateId: null });
+      const back = await send(
+        workspace.app,
+        "PATCH",
+        `/api/v1/users/${cara.id}`,
+        { as: workspace.admin, body: { deactivated: false } },
+      );
+      expect(back.status).toBe(200);
+    }
+  });
+});

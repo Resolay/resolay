@@ -14,8 +14,9 @@ import {
 import { and, asc, eq, gt, isNull, sql } from "drizzle-orm";
 import { audit } from "../../auth/audit.ts";
 import { hashPassword, randomUrlToken, sha256 } from "../../auth/secrets.ts";
-import { endAccessOf, startSession } from "../../auth/sessions.ts";
+import { startSession } from "../../auth/sessions.ts";
 import { one, type Queryable } from "../../db/client.ts";
+import { deactivateActor } from "../../db/deactivation.ts";
 import { actor, appUser, invite } from "../../db/schema.ts";
 import { createUser, toUser, usersQuery } from "../../db/users.ts";
 import { readWorkspace, updateWorkspaceSettings } from "../../db/workspace.ts";
@@ -211,7 +212,7 @@ export function registerUserRoutes(
     >(db, async (tx) => {
       const [row] = await usersQuery(tx)
         .where(eq(actor.id, id))
-        .for("update", { of: actor });
+        .for("no key update", { of: actor });
       if (!row) return { result: { outcome: "not-found" }, events: [] };
       const target = toUser(row);
       if (target.breakGlass) {
@@ -223,13 +224,8 @@ export function registerUserRoutes(
           .set({ role: change.role })
           .where(eq(appUser.actorId, id));
       }
-      if (change.deactivated === true) {
-        await tx
-          .update(actor)
-          .set({ deactivatedAt: sql`coalesce(${actor.deactivatedAt}, now())` })
-          .where(eq(actor.id, id));
-        await endAccessOf(tx, id);
-      }
+      const returned =
+        change.deactivated === true ? await deactivateActor(tx, target) : [];
       if (change.deactivated === false) {
         await tx
           .update(actor)
@@ -246,7 +242,7 @@ export function registerUserRoutes(
       const after = toUser(one(await usersQuery(tx).where(eq(actor.id, id))));
       return {
         result: { outcome: "updated", user: after },
-        events: actorChanged(auth.caller.user, target, after),
+        events: [...actorChanged(auth.caller.user, target, after), ...returned],
       };
     });
     if (result.outcome !== "updated") return problem(c, result.outcome);

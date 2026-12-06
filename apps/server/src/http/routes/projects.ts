@@ -32,6 +32,7 @@ import {
   projectMember,
   uniqueConstraint,
 } from "../../db/schema.ts";
+import { returnDelegatedTasks } from "../../db/tasks.ts";
 import {
   newEvent,
   previousValues,
@@ -306,6 +307,12 @@ export function registerProjectRoutes(
         const target = one(
           await actorSummaries(tx).where(eq(actor.id, actorId)),
         );
+        const returned = await returnDelegatedTasks(
+          tx,
+          target,
+          "left",
+          projectId,
+        );
         return {
           result: null,
           events: [
@@ -316,6 +323,7 @@ export function registerProjectRoutes(
               { object: toProjectMember({ ...target, role: removed.role }) },
               projectId,
             ),
+            ...returned,
           ],
         };
       },

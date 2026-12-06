@@ -8,7 +8,7 @@ import {
   Password,
   WorkspaceName,
 } from "@resolay/schema";
-import { and, eq, isNotNull, sql } from "drizzle-orm";
+import { and, eq, isNotNull } from "drizzle-orm";
 import pg from "pg";
 import { z } from "zod";
 import { audit } from "../auth/audit.ts";
@@ -17,7 +17,8 @@ import { endAccessOf } from "../auth/sessions.ts";
 import { bootstrapWorkspace } from "../auth/setup.ts";
 import type { Config } from "../config.ts";
 import { type Database, database } from "../db/client.ts";
-import { actor, appUser, userIdentity } from "../db/schema.ts";
+import { deactivateActor } from "../db/deactivation.ts";
+import { appUser, userIdentity } from "../db/schema.ts";
 import {
   type CreateUserResult,
   createUser,
@@ -301,11 +302,7 @@ async function deactivate(db: Database, values: Values): Promise<void> {
     const [row] = await usersQuery(tx).where(eq(appUser.email, email));
     if (!row) return { result: false, events: [] };
     const before = toUser(row);
-    await tx
-      .update(actor)
-      .set({ deactivatedAt: sql`coalesce(${actor.deactivatedAt}, now())` })
-      .where(eq(actor.id, before.id));
-    await endAccessOf(tx, before.id);
+    const returned = await deactivateActor(tx, before);
     await audit(tx, {
       action: "deactivate",
       outcome: "success",
@@ -315,7 +312,10 @@ async function deactivate(db: Database, values: Values): Promise<void> {
     const after = await findUser(tx, before.id);
     return {
       result: true,
-      events: after ? actorChanged(await systemActor(tx), before, after) : [],
+      events: [
+        ...(after ? actorChanged(await systemActor(tx), before, after) : []),
+        ...returned,
+      ],
     };
   });
   if (!found) throw new UsageError(`No user has the email ${email}.`);

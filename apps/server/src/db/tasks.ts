@@ -38,6 +38,8 @@ import { z } from "zod";
 import {
   applyTaskPatch,
   archiveTask,
+  type Departure,
+  departurePatch,
   mentionedHandles,
   type TaskContext,
   type TaskPatch,
@@ -46,7 +48,7 @@ import {
   type TaskWrite,
   type Writer,
 } from "../domain/tasks.ts";
-import type { Refusable } from "../events/log.ts";
+import { type NewEvent, type Refusable, systemActor } from "../events/log.ts";
 import { one, type Queryable, type Transaction } from "./client.ts";
 import { lockTaskGraph } from "./locks.ts";
 import { projectFor, statusesOf } from "./projects.ts";
@@ -486,6 +488,47 @@ export async function setTaskArchived(
       .where(eq(task.id, after.id));
   }
   return { result: after, events };
+}
+
+export async function returnDelegatedTasks(
+  tx: Transaction,
+  departed: { id: string; handle: string },
+  departure: Departure,
+  projectId: ProjectId | null,
+): Promise<NewEvent[]> {
+  const rows = await tasksQuery(tx)
+    .where(
+      and(
+        eq(task.delegateId, ActorId.parse(departed.id)),
+        projectId === null ? undefined : eq(task.projectId, projectId),
+      ),
+    )
+    .orderBy(asc(task.id))
+    .for("update", { of: task });
+  if (rows.length === 0) return [];
+  const system = await systemActor(tx);
+  const by: Writer = { id: ActorId.parse(system.id), kind: system.kind };
+  const patch = departurePatch(departure, departed.handle);
+  const events: NewEvent[] = [];
+  for (const row of rows) {
+    const before = toTask(row);
+    const ids = await newRowIds(tx);
+    const written = await applyAndSave(
+      tx,
+      { kind: "update", task: before },
+      patch,
+      by,
+      new Set(),
+      await loadContext(tx, before.projectId, before, patch, ids),
+    );
+    if ("refusal" in written) {
+      throw new Error(
+        `Returning ${before.identifier} to its assignee was refused: ${written.refusal.problem}`,
+      );
+    }
+    events.push(...written.events);
+  }
+  return events;
 }
 
 const sortKeys = {
