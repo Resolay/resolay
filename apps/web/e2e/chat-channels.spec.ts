@@ -61,6 +61,61 @@ test("a project admin adds a Slack channel that shows only the URL's host and la
   await expect(channels.getByText("No channels.")).toBeVisible();
 });
 
+test("a project admin sends a test message, the Discord channel receives only the connected line, and a paused channel offers no test message", async ({
+  page,
+}) => {
+  const bodies: unknown[] = [];
+  const receiver = createServer((request, response) => {
+    const chunks: Buffer[] = [];
+    request.on("data", (chunk: Buffer) => chunks.push(chunk));
+    request.on("end", () => {
+      bodies.push(JSON.parse(Buffer.concat(chunks).toString("utf8")));
+      response.writeHead(204).end();
+    });
+  });
+  receiver.listen(0, "127.0.0.1");
+  await once(receiver, "listening");
+  try {
+    const { port } = receiver.address() as AddressInfo;
+    const name = `Discord channel 127.0.0.1:${port}…test`;
+    const { project } = await firstProject();
+
+    await signIn(page, admin);
+    await page.goto(`/projects/${project.key}/settings`);
+    const channels = page.getByRole("region", { name: "Chat channels" });
+    await channels.getByLabel("Service").selectOption({ label: "Discord" });
+    await channels
+      .getByLabel("Webhook URL")
+      .fill(`http://127.0.0.1:${port}/api/webhooks/1/test`);
+    await channels.getByRole("button", { name: "Add channel" }).click();
+    const listed = channels.getByRole("listitem");
+    const sendTest = listed.getByRole("button", {
+      name: `Send test message to ${name}`,
+    });
+
+    await sendTest.click();
+    await expect(listed.getByRole("status")).toHaveText("Test message queued.");
+    await expect
+      .poll(() => bodies, { timeout: 15_000 })
+      .toEqual([
+        {
+          content: "Resolay is connected to this channel.",
+          allowed_mentions: { parse: [] },
+        },
+      ]);
+
+    await listed.getByRole("button", { name: `Pause ${name}` }).click();
+    await expect(listed).toContainText("Paused");
+    await expect(sendTest).toHaveCount(0);
+    await expect(listed.getByRole("status")).toHaveCount(0);
+    await listed.getByRole("button", { name: `Delete ${name}` }).click();
+    await expect(channels.getByText("No channels.")).toBeVisible();
+  } finally {
+    receiver.closeAllConnections();
+    receiver.close();
+  }
+});
+
 test("a webhook URL on a private address that the egress allow list does not name is refused at save, and no channel is added", async ({
   page,
 }) => {

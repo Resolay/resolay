@@ -1,14 +1,15 @@
 import type { ChatTarget } from "@resolay/schema";
 import type { Outcome } from "../events/dispatcher.ts";
 import type { PostResult } from "../events/http-post.ts";
-import type { ChatNotice } from "./content.ts";
-import { discordMessage } from "./discord.ts";
-import { slackMessage } from "./slack.ts";
+import type { ChatNotice, Segment } from "./content.ts";
+import { discordLine, discordMessage } from "./discord.ts";
+import { slackLine, slackMessage } from "./slack.ts";
 
 export type ChatResponse = Extract<PostResult, { kind: "response" }>;
 
-type ChatTargetRules = {
+export type ChatTargetRules = {
   message: (notice: ChatNotice) => object;
+  lineMessage: (line: Segment[]) => object;
   outcomeOf: (response: ChatResponse) => Outcome;
 };
 
@@ -47,6 +48,7 @@ const slackBodiesThatMeanGone = new Set([
 export const chatTargets: Record<ChatTarget, ChatTargetRules> = {
   discord: {
     message: discordMessage,
+    lineMessage: discordLine,
     outcomeOf: ({ status, body, retryAfterSeconds }) => {
       if (accepted(status)) return { kind: "succeeded", status };
       if (deletedOnTheChatSide(status)) return { kind: "gone", status };
@@ -63,6 +65,7 @@ export const chatTargets: Record<ChatTarget, ChatTargetRules> = {
   },
   slack: {
     message: slackMessage,
+    lineMessage: slackLine,
     outcomeOf: ({ status, body, retryAfterSeconds }) => {
       if (
         deletedOnTheChatSide(status) ||

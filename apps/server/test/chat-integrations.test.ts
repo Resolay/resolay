@@ -1,6 +1,11 @@
+import { randomUUID } from "node:crypto";
 import { ChatIntegration, type ChatTarget } from "@resolay/schema";
 import { describe, expect, test } from "vitest";
-import { chatMaxAttempts, dispatchOnce } from "../src/events/dispatcher.ts";
+import {
+  chatMaxAttempts,
+  dispatchOnce,
+  pruneExpired,
+} from "../src/events/dispatcher.ts";
 import { parseEgressAllow } from "../src/events/egress.ts";
 import { open } from "../src/secret-box.ts";
 import {
@@ -149,24 +154,51 @@ type DeliveryRow = {
   waitsSeconds: number;
 };
 
+const deliveryColumns = `state, attempt, last_status AS "lastStatus", last_error AS "lastError",
+  extract(epoch FROM (next_attempt_at - now()))::int AS "waitsSeconds"`;
+
 async function deliveriesOf(
   workspace: Workspace,
   id: string,
 ): Promise<DeliveryRow[]> {
   const { rows } = await workspace.pool.query<DeliveryRow>(
-    `SELECT state, attempt, last_status AS "lastStatus", last_error AS "lastError",
-       extract(epoch FROM (next_attempt_at - now()))::int AS "waitsSeconds"
+    `SELECT ${deliveryColumns}
      FROM chat_delivery WHERE integration_id = $1 ORDER BY event_seq`,
     [id],
   );
   return rows;
 }
 
-async function makeDue(workspace: Workspace): Promise<void> {
-  await workspace.pool.query(
-    "UPDATE chat_delivery SET next_attempt_at = now() WHERE state = 'pending'",
+async function pingsOf(
+  workspace: Workspace,
+  id: string,
+): Promise<DeliveryRow[]> {
+  const { rows } = await workspace.pool.query<DeliveryRow>(
+    `SELECT ${deliveryColumns} FROM chat_ping WHERE integration_id = $1 ORDER BY id`,
+    [id],
   );
+  return rows;
 }
+
+async function makeDue(workspace: Workspace): Promise<void> {
+  for (const queue of ["chat_delivery", "chat_ping"]) {
+    await workspace.pool.query(
+      `UPDATE ${queue} SET next_attempt_at = now() WHERE state = 'pending'`,
+    );
+  }
+}
+
+function ping(
+  workspace: Workspace,
+  id: string,
+  as: Credentials = workspace.admin,
+) {
+  return send(workspace.app, "POST", `/api/v1/chat-integrations/${id}/ping`, {
+    as,
+  });
+}
+
+const connectedLine = "Resolay is connected to this channel.";
 
 function posted(receiver: Receiver): Record<string, unknown>[] {
   return receiver.received.map(
@@ -957,6 +989,192 @@ describe("chat delivery", () => {
     await dispatchOnce(dispatcherFor(workspace));
     expect(spoken(receiver)).toEqual([
       "ada created ENG-2 Update the changelog",
+    ]);
+  });
+});
+
+describe("pinging a chat channel", () => {
+  test("a ping posts exactly the connected line to that channel alone, with no task data, and mentions nobody on Discord or Slack", async () => {
+    const { workspace, project, ada } = await teamWithProject();
+    await newTask(workspace, ada.credentials, {
+      projectId: project.id,
+      title: "Add CSV export @everyone",
+    });
+    const discord = await startReceiver();
+    const slack = await startReceiver();
+    const unpinged = await startReceiver();
+    const projectChannel = await connectProjectChannel(
+      workspace,
+      "ENG",
+      discord.url,
+    );
+    const personalChannel = await connectMyChannel(
+      workspace,
+      ada.credentials,
+      slack.url,
+      { target: "slack" },
+    );
+    await connectProjectChannel(workspace, "ENG", unpinged.url);
+
+    const pinged = await ping(workspace, projectChannel.id);
+    expect(pinged.status).toBe(202);
+    expect(pinged.body).toBeNull();
+    expect(
+      (await ping(workspace, personalChannel.id, ada.credentials)).status,
+    ).toBe(202);
+    await dispatchOnce(dispatcherFor(workspace));
+
+    expect(posted(discord)).toEqual([
+      { content: connectedLine, allowed_mentions: { parse: [] } },
+    ]);
+    expect(posted(slack)).toEqual([
+      {
+        text: connectedLine,
+        blocks: [
+          { type: "section", text: { type: "mrkdwn", text: connectedLine } },
+        ],
+      },
+    ]);
+    expect(unpinged.received).toEqual([]);
+  });
+
+  test("only the channel's managers may ping it, and anyone else gets the not-found PATCH answers them", async () => {
+    const { workspace, ada, mia } = await teamWithProject();
+    const receiver = await startReceiver();
+    const projectChannel = await connectProjectChannel(
+      workspace,
+      "ENG",
+      receiver.url,
+    );
+    const adasChannel = await connectMyChannel(
+      workspace,
+      ada.credentials,
+      receiver.url,
+    );
+    const buildBot = await addAgent(workspace, "build-bot");
+    await setMember(workspace, "ENG", buildBot.id);
+    const asAgent = await agentToken(workspace, buildBot.id);
+
+    const outsiders: [string, Credentials][] = [
+      [projectChannel.id, mia.credentials],
+      [projectChannel.id, asAgent],
+      [adasChannel.id, mia.credentials],
+    ];
+    for (const [id, as] of outsiders) {
+      refused(await patchChannel(workspace, id, {}, as), "not-found");
+      refused(await ping(workspace, id, as), "not-found");
+    }
+    const managers: [string, Credentials][] = [
+      [projectChannel.id, ada.credentials],
+      [projectChannel.id, workspace.admin],
+      [adasChannel.id, ada.credentials],
+    ];
+    for (const [id, as] of managers) {
+      expect((await ping(workspace, id, as)).status).toBe(202);
+    }
+    await dispatchOnce(dispatcherFor(workspace));
+    expect(spoken(receiver)).toEqual(
+      Array(managers.length).fill(connectedLine),
+    );
+  });
+
+  test("a ping to an unknown chat integration is not-found", async () => {
+    const workspace = await setUpWorkspace();
+    refused(await ping(workspace, randomUUID()), "not-found");
+  });
+
+  test("a ping to a private or plain-http URL is refused at send unless RESOLAY_EGRESS_ALLOW lists it", async () => {
+    const { workspace } = await teamWithProject();
+    const receiver = await startReceiver();
+    const channel = await connectProjectChannel(workspace, "ENG", receiver.url);
+    expect((await ping(workspace, channel.id)).status).toBe(202);
+
+    await dispatchOnce(dispatcherFor(workspace, parseEgressAllow(undefined)));
+    expect(receiver.received).toEqual([]);
+    expect(await pingsOf(workspace, channel.id)).toMatchObject([
+      { state: "pending", attempt: 1, lastError: "egress-blocked" },
+    ]);
+
+    await makeDue(workspace);
+    await dispatchOnce(dispatcherFor(workspace));
+    expect(spoken(receiver)).toEqual([connectedLine]);
+  });
+
+  test("a ping to a paused channel is accepted and queues nothing", async () => {
+    const { workspace } = await teamWithProject();
+    const receiver = await startReceiver();
+    const channel = await connectProjectChannel(workspace, "ENG", receiver.url);
+    expect(
+      (await patchChannel(workspace, channel.id, { disabledReason: "paused" }))
+        .status,
+    ).toBe(200);
+    expect((await ping(workspace, channel.id)).status).toBe(202);
+    expect(await pingsOf(workspace, channel.id)).toEqual([]);
+
+    expect(
+      (await patchChannel(workspace, channel.id, { disabledReason: null }))
+        .status,
+    ).toBe(200);
+    await dispatchOnce(dispatcherFor(workspace));
+    expect(receiver.received).toEqual([]);
+  });
+
+  test("a ping queued before the channel is paused posts nothing, and resuming the channel drops it", async () => {
+    const { workspace } = await teamWithProject();
+    const receiver = await startReceiver();
+    const channel = await connectProjectChannel(workspace, "ENG", receiver.url);
+    expect((await ping(workspace, channel.id)).status).toBe(202);
+    expect(
+      (await patchChannel(workspace, channel.id, { disabledReason: "paused" }))
+        .status,
+    ).toBe(200);
+    await dispatchOnce(dispatcherFor(workspace));
+    expect(receiver.received).toEqual([]);
+
+    expect(
+      (await patchChannel(workspace, channel.id, { disabledReason: null }))
+        .status,
+    ).toBe(200);
+    await dispatchOnce(dispatcherFor(workspace));
+    expect(receiver.received).toEqual([]);
+
+    expect((await ping(workspace, channel.id)).status).toBe(202);
+    await dispatchOnce(dispatcherFor(workspace));
+    expect(spoken(receiver)).toEqual([connectedLine]);
+  });
+
+  test("a ping that Discord answers 404 disables the channel as gone, as a notification does", async () => {
+    const { workspace } = await teamWithProject();
+    const receiver = await startReceiver();
+    const channel = await connectProjectChannel(workspace, "ENG", receiver.url);
+    receiver.respondWith([discordUnknownWebhook]);
+    expect((await ping(workspace, channel.id)).status).toBe(202);
+    await dispatchOnce(dispatcherFor(workspace));
+    expect(receiver.received).toHaveLength(1);
+    expect(await reasonOf(workspace, "ENG", channel.id)).toBe("gone");
+  });
+
+  test("a finished ping is pruned at the next prune, and a ping still queued is kept", async () => {
+    const { workspace } = await teamWithProject();
+    const receiver = await startReceiver();
+    const posting = await connectProjectChannel(workspace, "ENG", receiver.url);
+    const paused = await connectProjectChannel(workspace, "ENG", receiver.url);
+    for (const channel of [posting, paused]) {
+      expect((await ping(workspace, channel.id)).status).toBe(202);
+    }
+    expect(
+      (await patchChannel(workspace, paused.id, { disabledReason: "paused" }))
+        .status,
+    ).toBe(200);
+    await dispatchOnce(dispatcherFor(workspace));
+    expect(await pingsOf(workspace, posting.id)).toMatchObject([
+      { state: "succeeded" },
+    ]);
+
+    await pruneExpired(dispatcherFor(workspace).db);
+    expect(await pingsOf(workspace, posting.id)).toEqual([]);
+    expect(await pingsOf(workspace, paused.id)).toMatchObject([
+      { state: "pending" },
     ]);
   });
 });

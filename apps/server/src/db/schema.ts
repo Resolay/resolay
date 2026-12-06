@@ -530,6 +530,31 @@ export const chatDelivery = pgTable(
   ],
 );
 
+export const chatPing = pgTable(
+  "chat_ping",
+  {
+    id: bigint({ mode: "number" }).primaryKey().generatedAlwaysAsIdentity(),
+    integrationId: uuid()
+      .notNull()
+      .references(() => chatIntegration.id, { onDelete: "cascade" }),
+    state: text().$type<DeliveryState>().notNull().default("pending"),
+    attempt: smallint().notNull().default(0),
+    nextAttemptAt: instant().notNull().defaultNow(),
+    lastStatus: smallint(),
+    lastError: text(),
+  },
+  (table) => [
+    check(
+      "chat_ping_state",
+      sql`${table.state} IN (${literalList(DeliveryState.options)})`,
+    ),
+    index("chat_ping_due")
+      .on(table.nextAttemptAt)
+      .where(sql`${table.state} = 'pending'`),
+    index("chat_ping_integration").on(table.integrationId),
+  ],
+);
+
 export const projectKey = pgTable(
   "project_key",
   {

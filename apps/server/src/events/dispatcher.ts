@@ -8,14 +8,15 @@ import { and, asc, eq, gt, inArray, isNull, type SQL, sql } from "drizzle-orm";
 import type { PgColumn, PgTable } from "drizzle-orm/pg-core";
 import type pg from "pg";
 import { Webhook } from "standardwebhooks";
-import type { ChatNotice } from "../chat/content.ts";
+import { type ChatNotice, connectedLine } from "../chat/content.ts";
 import { chatNoticeOf } from "../chat/notice.ts";
-import { chatTargets } from "../chat/targets.ts";
+import { type ChatTargetRules, chatTargets } from "../chat/targets.ts";
 import type { Database, Queryable, Transaction } from "../db/client.ts";
 import {
   actor,
   chatDelivery,
   chatIntegration,
+  chatPing,
   event,
   webhookDelivery,
   webhookSubscription,
@@ -80,7 +81,7 @@ export function nextAttemptDelaySeconds(
 
 type ClaimedDelivery = {
   owner_id: string;
-  event_seq: string;
+  key: string;
   prev_seq: string | null;
   attempt: number;
 };
@@ -111,16 +112,16 @@ type ChatSender = { target: ChatTarget; sealedUrl: Buffer };
 type Queue = {
   deliveries: PgTable;
   ownerIdColumn: PgColumn;
-  eventSeqColumn: PgColumn;
+  keyColumn: PgColumn;
   stateColumn: PgColumn;
   prevSeqColumn: SQL;
   receivers: PgTable;
   receiverIdColumn: PgColumn;
   receiverDisabledColumn: PgColumn;
   sendable: SQL;
+  prunable: SQL;
   retryDelays: readonly number[];
   retryAfterCapSeconds: number;
-  fanOutOne: (db: Database, ownerId: string) => Promise<number>;
   readBatch: (
     deps: DispatcherDependencies,
     claimed: readonly ClaimedDelivery[],
@@ -132,14 +133,25 @@ type Queue = {
   ) => Promise<NewEvent[]>;
 };
 
+type EventFedQueue = Queue & {
+  fanOutOne: (db: Database, ownerId: string) => Promise<number>;
+};
+
 function integrationIs(id: string): SQL {
   return eq(chatIntegration.id, id as ChatIntegrationId);
 }
 
-const webhookQueue: Queue = {
+function finishedWithPrunedEvent(deliveries: {
+  state: PgColumn;
+  eventSeq: PgColumn;
+}): SQL {
+  return sql`${deliveries.state} <> 'pending' AND NOT EXISTS (SELECT 1 FROM ${event} WHERE ${event.seq} = ${deliveries.eventSeq})`;
+}
+
+const webhookQueue: EventFedQueue = {
   deliveries: webhookDelivery,
   ownerIdColumn: webhookDelivery.subscriptionId,
-  eventSeqColumn: webhookDelivery.eventSeq,
+  keyColumn: webhookDelivery.eventSeq,
   stateColumn: webhookDelivery.state,
   prevSeqColumn: sql`${webhookDelivery.prevSeq}`,
   receivers: webhookSubscription,
@@ -150,13 +162,14 @@ const webhookQueue: Queue = {
       JOIN ${actor} owner ON owner.id = s.owner_id
       WHERE s.id = ${webhookDelivery.subscriptionId}
         AND s.disabled_reason IS NULL AND owner.deactivated_at IS NULL)`,
+  prunable: finishedWithPrunedEvent(webhookDelivery),
   retryDelays: retryDelaysSeconds,
   retryAfterCapSeconds: Math.max(...retryDelaysSeconds),
   fanOutOne: fanOutSubscription,
   readBatch: async (deps, claimed) => {
     const events = await eventsOf(deps.db, claimed);
     return (delivery) =>
-      sendWebhook(deps, delivery, events.get(Number(delivery.event_seq)));
+      sendWebhook(deps, delivery, events.get(Number(delivery.key)));
   },
   disable: async (tx, ownerId, reason) => {
     const [disabled] = await tx
@@ -190,23 +203,41 @@ const webhookQueue: Queue = {
   },
 };
 
-const chatQueue: Queue = {
-  deliveries: chatDelivery,
-  ownerIdColumn: chatDelivery.integrationId,
-  eventSeqColumn: chatDelivery.eventSeq,
-  stateColumn: chatDelivery.state,
+function sendableToChat(integrationId: PgColumn): SQL {
+  return sql`EXISTS (
+      SELECT 1 FROM ${chatIntegration} i
+      LEFT JOIN ${actor} recipient ON recipient.id = i.user_id
+      WHERE i.id = ${integrationId}
+        AND i.disabled_reason IS NULL
+        AND (i.user_id IS NULL OR recipient.deactivated_at IS NULL))`;
+}
+
+const chatRules = {
   prevSeqColumn: sql.raw("NULL"),
   receivers: chatIntegration,
   receiverIdColumn: chatIntegration.id,
   receiverDisabledColumn: chatIntegration.disabledReason,
-  sendable: sql`EXISTS (
-      SELECT 1 FROM ${chatIntegration} i
-      LEFT JOIN ${actor} recipient ON recipient.id = i.user_id
-      WHERE i.id = ${chatDelivery.integrationId}
-        AND i.disabled_reason IS NULL
-        AND (i.user_id IS NULL OR recipient.deactivated_at IS NULL))`,
   retryDelays: chatRetryDelaysSeconds,
   retryAfterCapSeconds: Math.max(...chatRetryDelaysSeconds),
+  disable: async (tx, ownerId, reason) => {
+    await tx
+      .update(chatIntegration)
+      .set({ disabledReason: reason })
+      .where(
+        and(integrationIs(ownerId), isNull(chatIntegration.disabledReason)),
+      );
+    return [];
+  },
+} satisfies Partial<Queue>;
+
+const chatQueue: EventFedQueue = {
+  ...chatRules,
+  deliveries: chatDelivery,
+  ownerIdColumn: chatDelivery.integrationId,
+  keyColumn: chatDelivery.eventSeq,
+  stateColumn: chatDelivery.state,
+  sendable: sendableToChat(chatDelivery.integrationId),
+  prunable: finishedWithPrunedEvent(chatDelivery),
   fanOutOne: fanOutChatIntegration,
   readBatch: async (deps, claimed) => {
     const events = await eventsOf(deps.db, claimed);
@@ -225,21 +256,33 @@ const chatQueue: Queue = {
         deps,
         delivery,
         senders.get(delivery.owner_id),
-        await noticeOf(Number(delivery.event_seq)),
+        await noticeOf(Number(delivery.key)),
       );
-  },
-  disable: async (tx, ownerId, reason) => {
-    await tx
-      .update(chatIntegration)
-      .set({ disabledReason: reason })
-      .where(
-        and(integrationIs(ownerId), isNull(chatIntegration.disabledReason)),
-      );
-    return [];
   },
 };
 
-const queues = [webhookQueue, chatQueue];
+const chatPingQueue: Queue = {
+  ...chatRules,
+  deliveries: chatPing,
+  ownerIdColumn: chatPing.integrationId,
+  keyColumn: chatPing.id,
+  stateColumn: chatPing.state,
+  sendable: sendableToChat(chatPing.integrationId),
+  prunable: sql`${chatPing.state} <> 'pending'`,
+  readBatch: async (deps, claimed) => {
+    const senders = await chatSendersOf(deps.db, claimed);
+    return async (delivery) => {
+      const sender = senders.get(delivery.owner_id);
+      if (!sender) return;
+      await postToChat(deps, chatPingQueue, delivery, sender, (target) =>
+        target.lineMessage(connectedLine),
+      );
+    };
+  },
+};
+
+const eventFedQueues = [webhookQueue, chatQueue];
+const queues: Queue[] = [...eventFedQueues, chatPingQueue];
 
 async function sendingOwnerIds(db: Database, queue: Queue): Promise<string[]> {
   const rows = await db
@@ -261,27 +304,17 @@ async function setDelivery(
     .where(
       and(
         eq(queue.ownerIdColumn, delivery.owner_id),
-        eq(queue.eventSeqColumn, Number(delivery.event_seq)),
+        eq(queue.keyColumn, Number(delivery.key)),
       ),
     );
   return rowCount === 1;
-}
-
-function pruneFinished(db: Database, queue: Queue): Promise<unknown> {
-  return db
-    .delete(queue.deliveries)
-    .where(
-      sql`${queue.stateColumn} <> 'pending' AND NOT EXISTS (SELECT 1 FROM ${event} WHERE ${event.seq} = ${queue.eventSeqColumn})`,
-    );
 }
 
 async function eventsOf(
   db: Database,
   claimed: readonly ClaimedDelivery[],
 ): Promise<Map<number, EventRow>> {
-  const seqs = [
-    ...new Set(claimed.map((delivery) => Number(delivery.event_seq))),
-  ];
+  const seqs = [...new Set(claimed.map((delivery) => Number(delivery.key)))];
   const rows = await db.select().from(event).where(inArray(event.seq, seqs));
   return new Map(rows.map((row) => [row.seq, row]));
 }
@@ -304,7 +337,7 @@ async function chatSendersOf(
 
 export async function fanOut(db: Database): Promise<number> {
   let inserted = 0;
-  for (const queue of queues) {
+  for (const queue of eventFedQueues) {
     for (const ownerId of await sendingOwnerIds(db, queue)) {
       inserted += await queue.fanOutOne(db, ownerId);
     }
@@ -432,30 +465,30 @@ async function claimDue(
   limit: number,
 ): Promise<ClaimedDelivery[]> {
   const owner = queue.ownerIdColumn;
-  const seq = queue.eventSeqColumn;
+  const key = queue.keyColumn;
   const state = queue.stateColumn;
   const result = await db.execute<ClaimedDelivery>(sql`
     WITH ranked AS (
-      SELECT ${owner} AS owner_id, ${seq} AS event_seq, next_attempt_at,
-        row_number() OVER (PARTITION BY ${owner} ORDER BY ${seq}) AS rank
+      SELECT ${owner} AS owner_id, ${key} AS key, next_attempt_at,
+        row_number() OVER (PARTITION BY ${owner} ORDER BY ${key}) AS rank
       FROM ${queue.deliveries}
       WHERE ${queue.sendable}
         AND ${state} = 'pending' AND next_attempt_at <= now()
     ), chosen AS (
-      SELECT ${owner} AS owner_id, ${seq} AS event_seq
+      SELECT ${owner} AS owner_id, ${key} AS key
       FROM ${queue.deliveries}
-      JOIN ranked r ON r.owner_id = ${owner} AND r.event_seq = ${seq}
+      JOIN ranked r ON r.owner_id = ${owner} AND r.key = ${key}
       WHERE r.rank <= ${maxInFlightPerReceiver}
-      ORDER BY r.next_attempt_at, r.event_seq
+      ORDER BY r.next_attempt_at, r.key
       LIMIT ${limit}
       FOR UPDATE OF ${queue.deliveries} SKIP LOCKED
     )
     UPDATE ${queue.deliveries}
     SET next_attempt_at = now() + make_interval(secs => ${claimLeaseSeconds})
     FROM chosen
-    WHERE ${owner} = chosen.owner_id AND ${seq} = chosen.event_seq
+    WHERE ${owner} = chosen.owner_id AND ${key} = chosen.key
       AND ${state} = 'pending' AND next_attempt_at <= now()
-    RETURNING ${owner} AS owner_id, ${seq} AS event_seq,
+    RETURNING ${owner} AS owner_id, ${key} AS key,
       ${queue.prevSeqColumn} AS prev_seq, attempt`);
   return result.rows;
 }
@@ -575,28 +608,39 @@ async function sendChatNotice(
   notice: ChatNotice | null | undefined,
 ): Promise<void> {
   if (!sender) return;
-  const attempt = delivery.attempt + 1;
   if (!notice) {
-    await record(deps, chatQueue, delivery, attempt, {
+    await record(deps, chatQueue, delivery, delivery.attempt + 1, {
       kind: "dropped",
       error: notice === undefined ? "event-pruned" : "event-not-postable",
     });
     return;
   }
+  await postToChat(deps, chatQueue, delivery, sender, (target) =>
+    target.message(notice),
+  );
+}
+
+async function postToChat(
+  deps: DispatcherDependencies,
+  queue: Queue,
+  delivery: ClaimedDelivery,
+  sender: ChatSender,
+  messageFor: (target: ChatTargetRules) => object,
+): Promise<void> {
   const target = chatTargets[sender.target];
   const result = await postJson(
     new URL(open(deps.secretKey, sender.sealedUrl)),
     { "content-type": "application/json", "user-agent": chatUserAgent },
-    JSON.stringify(target.message(notice)),
+    JSON.stringify(messageFor(target)),
     deps.egressAllow,
     deliveryTimeoutMs,
     { readBody: true },
   );
   await record(
     deps,
-    chatQueue,
+    queue,
     delivery,
-    attempt,
+    delivery.attempt + 1,
     result.kind === "failed"
       ? {
           kind: "failed",
@@ -674,7 +718,9 @@ export async function pruneExpired(db: Database): Promise<void> {
     sql`${event.seq} <= (SELECT max(${event.seq}) FROM ${event}
           WHERE ${event.occurredAt} < now() - make_interval(days => ${workspace.settings.eventRetentionDays}))`,
   );
-  for (const queue of queues) await pruneFinished(db, queue);
+  for (const queue of queues) {
+    await db.delete(queue.deliveries).where(queue.prunable);
+  }
   await db
     .update(webhookSubscription)
     .set({ previousSecret: null })

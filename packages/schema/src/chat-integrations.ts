@@ -260,3 +260,21 @@ export const deleteChatIntegrationRoute = createRoute({
     404: notFound,
   },
 });
+
+export const pingChatIntegrationRoute = createRoute({
+  method: "post",
+  path: "/api/v1/chat-integrations/{id}/ping",
+  operationId: "pingChatIntegration",
+  security: authenticated,
+  request: { params: chatIntegrationParams },
+  responses: {
+    202: {
+      description:
+        "`Resolay is connected to this channel.` is queued for this integration only, with the delivery rules of a notification. While `disabledReason` is set nothing is queued, and setting it back to `null` drops a line queued before.",
+    },
+    400: validationResponse,
+    401: unauthenticatedResponse,
+    403: missingScopeResponse,
+    404: notFound,
+  },
+});

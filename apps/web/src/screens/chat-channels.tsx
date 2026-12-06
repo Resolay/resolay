@@ -3,6 +3,7 @@ import {
   ChatTarget,
   type DisabledReason,
   deleteChatIntegrationRoute,
+  pingChatIntegrationRoute,
   updateChatIntegrationRoute,
 } from "@resolay/schema";
 import {
@@ -67,6 +68,10 @@ export function ChatChannels({
       ),
     onSuccess: refresh,
   });
+  const ping = useMutation({
+    mutationFn: (id: ChatIntegrationId) =>
+      api.request(pingChatIntegrationRoute, { params: { id } }),
+  });
   const update = useMutation({
     mutationFn: ({
       id,
@@ -79,11 +84,13 @@ export function ChatChannels({
         params: { id },
         body: { disabledReason },
       }),
+    onMutate: () => ping.reset(),
     onSuccess: refresh,
   });
   const remove = useMutation({
     mutationFn: (id: ChatIntegrationId) =>
       api.request(deleteChatIntegrationRoute, { params: { id } }),
+    onMutate: () => ping.reset(),
     onSuccess: refresh,
   });
   const urlError = fieldErrors(add.error).get("/url");
@@ -117,6 +124,18 @@ export function ChatChannels({
                     {reason === "paused" ? "Paused" : "Stopped"}
                   </span>
                 )}
+                {reason === null ? (
+                  <Button
+                    variant="ghost"
+                    aria-label={`Send test message to ${name}`}
+                    disabled={
+                      ping.isPending && ping.variables === integration.id
+                    }
+                    onClick={() => ping.mutate(integration.id)}
+                  >
+                    Send test message
+                  </Button>
+                ) : null}
                 <Button
                   variant="ghost"
                   aria-label={`${toggle.label} ${name}`}
@@ -143,12 +162,20 @@ export function ChatChannels({
                     {stopped}
                   </p>
                 )}
+                {ping.isSuccess && ping.variables === integration.id ? (
+                  <p
+                    role="status"
+                    className="basis-full text-xs text-ink-muted"
+                  >
+                    Test message queued.
+                  </p>
+                ) : null}
               </li>
             );
           })}
         </ul>
       )}
-      <ErrorAlert error={update.error ?? remove.error} />
+      <ErrorAlert error={update.error ?? remove.error ?? ping.error} />
       <form
         className="grid grid-cols-[8rem_1fr] items-start gap-x-2 gap-y-3"
         onSubmit={(event) => {

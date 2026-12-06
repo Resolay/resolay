@@ -29,11 +29,19 @@ function markdown(segments: Segment[]): string {
   });
 }
 
+export function discordLine(line: Segment[]) {
+  return {
+    content: renderWithin(line, markdown, limits.content),
+    allowed_mentions: { parse: [] },
+  };
+}
+
 export function discordMessage(notice: ChatNotice) {
   const { line, excerpt, color } = chatContent(notice);
   const { identifier, title } = notice.task;
+  const { content, allowed_mentions } = discordLine(line);
   return {
-    content: renderWithin(line, markdown, limits.content),
+    content,
     embeds: [
       {
         title: renderWithin(
@@ -48,6 +56,6 @@ export function discordMessage(notice: ChatNotice) {
         color,
       },
     ],
-    allowed_mentions: { parse: [] },
+    allowed_mentions,
   };
 }
