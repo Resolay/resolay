@@ -129,19 +129,39 @@ export function defaultStatus(
   );
 }
 
-export function statusAfterMove(
+function closestStatus(
   from: StatusOption,
-  destination: readonly StatusOption[],
+  candidates: readonly StatusOption[],
 ): StatusOption | undefined {
   const rank = (type: StatusType) => StatusType.options.indexOf(type);
   const distance = (status: StatusOption) =>
     Math.abs(rank(status.type) - rank(from.type));
   return (
-    destination.find((status) => status.name === from.name) ??
-    destination.toSorted(
+    candidates.find((status) => status.name === from.name) ??
+    candidates.toSorted(
       (a, b) => distance(a) - distance(b) || rank(a.type) - rank(b.type),
     )[0]
   );
+}
+
+export type Mover = "member" | "outsider";
+
+export function statusAfterMove(
+  from: StatusOption,
+  destination: readonly StatusOption[],
+  mover: Mover,
+): StatusOption | undefined {
+  if (isResolved(from.type)) {
+    return closestStatus(
+      from,
+      destination.filter((status) => isResolved(status.type)),
+    );
+  }
+  const triage =
+    mover === "outsider"
+      ? destination.find((status) => status.type === "triage")
+      : undefined;
+  return triage ?? closestStatus(from, destination);
 }
 
 function statusOf(
@@ -267,7 +287,11 @@ export function applyTaskPatch(
   const enteredStatus =
     requestedStatus ??
     (moved
-      ? statusAfterMove(statusOf(context.statuses, before.statusId), statuses)
+      ? statusAfterMove(
+          statusOf(context.statuses, before.statusId),
+          statuses,
+          members.has(by.id) ? "member" : "outsider",
+        )
       : before
         ? undefined
         : defaultStatus(statuses));
@@ -563,7 +587,9 @@ function keptParent(
 }
 
 function requireStatus(status: StatusOption | undefined): StatusOption {
-  if (!status) throw new Error("A project always keeps a backlog status");
+  if (!status) {
+    throw new Error("A project always keeps a status of every type but triage");
+  }
   return status;
 }
 

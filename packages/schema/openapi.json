@@ -3034,7 +3034,7 @@
                 "$ref": "#/components/schemas/ProjectId"
               },
               {
-                "description": "Moves the task to this project, which the caller must be able to read. The task gets the project's next number and a new identifier, and the old identifier keeps resolving to it. Unless the request names them, the status becomes the project's status of the same name, else its first status of the same type, else its first status of the nearest type; labels of the old project are dropped; and an assignee or delegate who is not an active member of the project is cleared. The parent, the children, and the dependencies stay."
+                "description": "Moves the task to this project, which the caller must be able to read. The task gets the project's next number and a new identifier, and the old identifier keeps resolving to it. Unless the request names them, the status becomes the project's status of the same name, else its first status of the same type, else its first status of the nearest type; labels of the old project are dropped; and an assignee or delegate who is not an active member of the project is cleared. When the request names no `statusId`, a completed or canceled task gets a completed or canceled status, and a caller who is not a member of the project moves an open task into its first `triage` status, when it has one. The parent and the dependencies stay. The sub-tasks move along when every sub-task that is not archived is in the task's project, and each moved sub-task applies the same rule to its own sub-tasks. A moved sub-task changes as if it moved alone, so the other fields of the request apply only to this task. This task takes the first new number, then its sub-tasks take the next ones, level by level in ID order. The answer is this task."
               }
             ]
           },
@@ -12896,10 +12896,10 @@
               "type": "string",
               "minLength": 1,
               "maxLength": 200,
-              "description": "Full-text search over the title and the description."
+              "description": "Full-text search over the title and the description. A task identifier such as `ENG-42` also finds the task it names, current or from before a move or a key change."
             },
             "required": false,
-            "description": "Full-text search over the title and the description.",
+            "description": "Full-text search over the title and the description. A task identifier such as `ENG-42` also finds the task it names, current or from before a move or a key change.",
             "name": "q",
             "in": "query"
           },

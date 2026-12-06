@@ -229,7 +229,7 @@ export async function locateTask(
   };
   const located = await locate();
   if (!located || !lock) return located;
-  await lockTaskRow(db, located.id, lock);
+  await lockTaskRows(db, [located.id], lock);
   return locate();
 }
 
@@ -330,21 +330,37 @@ async function graphContext(
   };
 }
 
-async function lockTaskRow(
+async function lockTaskRows(
   tx: Queryable,
-  id: TaskId,
+  ids: readonly TaskId[],
   strength: "update" | "share",
 ): Promise<void> {
   await tx
     .select({ id: task.id })
     .from(task)
-    .where(eq(task.id, id))
+    .where(inArray(task.id, [...ids]))
+    .orderBy(asc(task.id))
     .for(strength);
 }
 
-async function lockTask(tx: Transaction, id: TaskId): Promise<LoadedTask> {
-  await lockTaskRow(tx, id, "update");
+async function loadTask(tx: Transaction, id: TaskId): Promise<LoadedTask> {
   return toLoaded(one(await tasksQuery(tx).where(eq(task.id, id))));
+}
+
+async function lockTask(tx: Transaction, id: TaskId): Promise<LoadedTask> {
+  await lockTaskRows(tx, [id], "update");
+  return loadTask(tx, id);
+}
+
+async function subTasksMovingWith(
+  tx: Transaction,
+  rootId: TaskId,
+  source: ProjectId,
+): Promise<TaskId[]> {
+  const { rows } = await tx.execute<{ id: string }>(
+    sql`WITH RECURSIVE moving(id, depth) AS (SELECT ${rootId}::uuid, 0 UNION ALL SELECT child.id, moving.depth + 1 FROM ${task} AS child JOIN moving ON child.parent_id = moving.id WHERE child.archived_at IS NULL AND NOT EXISTS (SELECT 1 FROM ${task} AS sibling WHERE sibling.parent_id = child.parent_id AND sibling.archived_at IS NULL AND sibling.project_id <> ${source})) SELECT id FROM moving WHERE depth > 0 ORDER BY depth, id`,
+  );
+  return rows.map((row) => TaskId.parse(row.id));
 }
 
 function handOffTargets(patch: TaskPatch): ActorId[] {
@@ -669,14 +685,17 @@ async function writeTaskOrThrow(
   before: LoadedTask,
   patch: TaskPatch,
   by: Writer,
+  members: ReadonlySet<ActorId>,
+  destination?: TaskPlace,
 ): Promise<NewEvent[]> {
   const written = await writeTask(
     tx,
     before,
     patch,
     by,
-    new Set(),
+    members,
     await labelPlacements(tx, patch.labelIds, "read"),
+    destination,
   );
   if ("refusal" in written) {
     throw new Error(
@@ -702,7 +721,31 @@ async function writeEachTask(
   for (const { id } of targets) {
     const before = await lockTask(tx, id);
     events.push(
-      ...(await writeTaskOrThrow(tx, before, patchOf(before.task), by)),
+      ...(await writeTaskOrThrow(
+        tx,
+        before,
+        patchOf(before.task),
+        by,
+        new Set(),
+      )),
+    );
+  }
+  return events;
+}
+
+async function moveSubTasks(
+  tx: Transaction,
+  ids: readonly TaskId[],
+  by: Writer,
+  members: ReadonlySet<ActorId>,
+  destinationId: ProjectId,
+): Promise<NewEvent[]> {
+  const events: NewEvent[] = [];
+  for (const id of ids) {
+    const before = await loadTask(tx, id);
+    const place = await allocatePlace(tx, destinationId);
+    events.push(
+      ...(await writeTaskOrThrow(tx, before, {}, by, members, place)),
     );
   }
   return events;
@@ -805,15 +848,39 @@ export async function updateTask(
     ? await lockActiveMembers(tx, destinationId)
     : await lockActiveMembers(tx, located.projectId, handOffTargets(patch));
   const labels = await labelPlacements(tx, patch.labelIds, "lock");
-  const destination = moves
-    ? await allocatePlace(tx, destinationId)
-    : undefined;
-  const before = await lockTask(tx, located.id);
+  const move = moves
+    ? {
+        place: await allocatePlace(tx, destinationId),
+        subTasks: await subTasksMovingWith(tx, located.id, located.projectId),
+      }
+    : null;
+  await lockTaskRows(tx, [located.id, ...(move?.subTasks ?? [])], "update");
+  const before = await loadTask(tx, located.id);
   const { version } = before.task;
   if (expectedVersion !== null && expectedVersion !== version) {
     return { refusal: { problem: "precondition-failed", version } };
   }
-  return writeTask(tx, before, patch, by, members, labels, destination);
+  const written = await writeTask(
+    tx,
+    before,
+    patch,
+    by,
+    members,
+    labels,
+    move?.place,
+  );
+  if ("refusal" in written || !move?.subTasks.length) return written;
+  const events = await moveSubTasks(
+    tx,
+    move.subTasks,
+    by,
+    members,
+    move.place.projectId,
+  );
+  return {
+    result: { ...written.result, task: await taskById(tx, located.id) },
+    events: [...written.events, ...events],
+  };
 }
 
 export async function setTaskArchived(
@@ -824,6 +891,7 @@ export async function setTaskArchived(
 ): Promise<Refusable<Task, { problem: "not-found" }>> {
   const located = await locateTask(tx, by, ref);
   if (!located) return { refusal: { problem: "not-found" } };
+  await lockTaskGraph(tx);
   const before = await lockTask(tx, located.id);
   const { at, change: changeId } = await newRowIds(tx);
   const {
@@ -952,6 +1020,14 @@ async function locateNamedTasks<Name extends string>(
   return Object.fromEntries(located) as Record<Name, TaskId | undefined>;
 }
 
+function searchCondition(q: string): SQL {
+  const words = sql`to_tsvector('simple', ${task.title} || ' ' || ${task.description}) @@ websearch_to_tsquery('simple', ${q})`;
+  const identifier = TaskIdentifier.safeParse(q);
+  return identifier.success
+    ? sql`(${words} or ${refCondition(identifier.data)})`
+    : words;
+}
+
 function descendantsOf(ancestorId: TaskId): SQL {
   return sql`(WITH RECURSIVE subtree(id) AS (SELECT id FROM ${task} WHERE parent_id = ${ancestorId} UNION SELECT below.id FROM ${task} AS below JOIN subtree ON below.parent_id = subtree.id) SELECT id FROM subtree)`;
 }
@@ -1060,9 +1136,7 @@ export async function listTasks(
         query.updatedAfter === undefined
           ? undefined
           : gt(task.updatedAt, new Date(query.updatedAfter)),
-        query.q === undefined
-          ? undefined
-          : sql`to_tsvector('simple', ${task.title} || ' ' || ${task.description}) @@ websearch_to_tsquery('simple', ${query.q})`,
+        query.q === undefined ? undefined : searchCondition(query.q),
         query.archived ? isNotNull(task.archivedAt) : isNull(task.archivedAt),
         after === null
           ? undefined
