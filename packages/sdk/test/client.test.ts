@@ -9,16 +9,19 @@ import {
   logoutRoute,
   meRoute,
   rotateAgentSecretRoute,
+  type Scope,
   type Task,
   type User,
   updateProjectRoute,
   updateTaskRoute,
 } from "@resolay/schema";
-import { describe, expect, expectTypeOf, test } from "vitest";
+import { afterEach, describe, expect, expectTypeOf, test, vi } from "vitest";
 import {
+  type ClientOptions,
   createClient,
   isHiddenTask,
   isProblem,
+  OAuthTokenError,
   ProblemError,
 } from "../src/index.ts";
 
@@ -210,14 +213,14 @@ describe("request", () => {
     expectTypeOf(ended).toEqualTypeOf<undefined>();
   });
 
-  test("sends a bearer token when it has one", async () => {
+  test("a personal token is sent unchanged", async () => {
     const server = fakeServer(json(me));
     await createClient({ token: "rsp_secret", fetch: server.fetch }).request(
       meRoute,
     );
-    expect(server.sent[0]?.headers.get("authorization")).toBe(
-      "Bearer rsp_secret",
-    );
+    expect(
+      server.sent.map((each) => [each.url, each.headers.get("authorization")]),
+    ).toEqual([["/api/v1/me", "Bearer rsp_secret"]]);
   });
 
   test("rejects a body that does not match the route's schema", async () => {
@@ -332,6 +335,260 @@ test("requestAll follows nextCursor and collects every item", async () => {
     "/api/v1/projects?limit=2",
     "/api/v1/projects?limit=2&cursor=c1",
   ]);
+});
+
+describe("client credentials", () => {
+  const baseUrl = "https://resolay.example.test";
+  const credentials = {
+    clientId: "4f1c9a2be07d4c85a3e6b9d20f7c1a58",
+    clientSecret: "rss_8hT3kQ9mV2xC7bN4pL6wR1zY5dF0gJ",
+  };
+  const hourInSeconds = 3600;
+
+  function issued(number: number, expiresIn = hourInSeconds) {
+    return json({
+      access_token: `rso_${number}`,
+      token_type: "Bearer",
+      expires_in: expiresIn,
+      scope: "read tasks:write comments:write",
+    });
+  }
+
+  const unauthenticated = () =>
+    problem({
+      type: "urn:resolay:problem:unauthenticated",
+      title: "Authentication required",
+      status: 401,
+    });
+
+  type Exchange = { url: string; headers: Headers; body: string | undefined };
+
+  function agentServer(
+    answers: { tokens: (Response | Promise<Response>)[]; api?: Response[] },
+    options: { clientSecret?: string; scopes?: Scope[] } = {},
+  ) {
+    const tokenRequests: Exchange[] = [];
+    const apiRequests: Exchange[] = [];
+    const fetch: typeof globalThis.fetch = async (input, init) => {
+      const exchange = {
+        url: String(input),
+        headers: new Headers(init?.headers),
+        body: typeof init?.body === "string" ? init.body : undefined,
+      };
+      const isToken = exchange.url === `${baseUrl}/oauth/token`;
+      (isToken ? tokenRequests : apiRequests).push(exchange);
+      const answer = (isToken ? answers.tokens : (answers.api ?? [])).shift();
+      if (!answer) throw new Error(`no answer left for ${exchange.url}`);
+      return answer;
+    };
+    const client = createClient({ baseUrl, ...credentials, ...options, fetch });
+    const bearers = () =>
+      apiRequests.map((each) => each.headers.get("authorization"));
+    return { client, tokenRequests, apiRequests, bearers };
+  }
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  test("it posts its client ID and secret over HTTP Basic and asks for read, tasks:write, and comments:write", async () => {
+    const server = agentServer({ tokens: [issued(1)], api: [json(me)] });
+    await server.client.request(meRoute);
+    const [request] = server.tokenRequests;
+    expect(request?.headers.get("authorization")).toBe(
+      `Basic ${btoa(`${credentials.clientId}:${credentials.clientSecret}`)}`,
+    );
+    expect(request?.headers.get("content-type")).toBe(
+      "application/x-www-form-urlencoded",
+    );
+    expect(Object.fromEntries(new URLSearchParams(request?.body))).toEqual({
+      grant_type: "client_credentials",
+      scope: "read tasks:write comments:write",
+    });
+  });
+
+  test("it form-urlencodes the client ID and secret inside HTTP Basic", async () => {
+    const server = agentServer(
+      { tokens: [issued(1)], api: [json(me)] },
+      { clientSecret: "rss_a+b c:d%" },
+    );
+    await server.client.request(meRoute);
+    expect(server.tokenRequests[0]?.headers.get("authorization")).toBe(
+      `Basic ${btoa(`${credentials.clientId}:rss_a%2Bb%20c%3Ad%25`)}`,
+    );
+  });
+
+  test("it asks for the scopes it was given", async () => {
+    const server = agentServer(
+      { tokens: [issued(1)], api: [json(me)] },
+      { scopes: ["read", "comments:write"] },
+    );
+    await server.client.request(meRoute);
+    const [request] = server.tokenRequests;
+    expect(new URLSearchParams(request?.body).get("scope")).toBe(
+      "read comments:write",
+    );
+  });
+
+  test("the client reuses a token", async () => {
+    const server = agentServer({
+      tokens: [issued(1)],
+      api: [json(me), json(me)],
+    });
+    await server.client.request(meRoute);
+    await server.client.request(meRoute);
+    expect(server.tokenRequests).toHaveLength(1);
+    expect(server.bearers()).toEqual(["Bearer rso_1", "Bearer rso_1"]);
+  });
+
+  test("it fetches a new token shortly before expiry", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const issuedAt = Date.parse(at);
+    vi.setSystemTime(issuedAt);
+    const server = agentServer({
+      tokens: [issued(1), issued(2)],
+      api: [json(me), json(me), json(me)],
+    });
+    await server.client.request(meRoute);
+    vi.setSystemTime(issuedAt + (hourInSeconds - 60) * 1000);
+    await server.client.request(meRoute);
+    vi.setSystemTime(issuedAt + (hourInSeconds - 59) * 1000);
+    await server.client.request(meRoute);
+    expect(server.bearers()).toEqual([
+      "Bearer rso_1",
+      "Bearer rso_1",
+      "Bearer rso_2",
+    ]);
+  });
+
+  test("a 401 makes it fetch once and retry once", async () => {
+    const server = agentServer({
+      tokens: [issued(1), issued(2)],
+      api: [unauthenticated(), json({ task: task(7), change: null }, 201)],
+    });
+    const created = await server.client.request(createTaskRoute, {
+      body: { projectId: ids.project, title: "Task 7" },
+    });
+    expect(created.task.identifier).toBe("ENG-7");
+    expect(server.tokenRequests).toHaveLength(2);
+    expect(server.bearers()).toEqual(["Bearer rso_1", "Bearer rso_2"]);
+    const [first, retry] = server.apiRequests;
+    expect(retry?.body).toBe(first?.body);
+    expect(retry?.headers.get("idempotency-key")).toBe(
+      first?.headers.get("idempotency-key"),
+    );
+  });
+
+  test("a second 401 is not retried again", async () => {
+    const server = agentServer({
+      tokens: [issued(1), issued(2)],
+      api: [unauthenticated(), unauthenticated()],
+    });
+    const error = await server.client
+      .request(meRoute)
+      .catch((caught: unknown) => caught);
+    expect(isProblem(error, "unauthenticated")).toBe(true);
+    expect(server.bearers()).toEqual(["Bearer rso_1", "Bearer rso_2"]);
+    expect(server.tokenRequests).toHaveLength(2);
+  });
+
+  test("concurrent requests share one token fetch", async () => {
+    const token = Promise.withResolvers<Response>();
+    const server = agentServer({
+      tokens: [token.promise],
+      api: [json(me), json(me), json(me)],
+    });
+    const requests = [1, 2, 3].map(() => server.client.request(meRoute));
+    token.resolve(issued(1));
+    await Promise.all(requests);
+    expect(server.tokenRequests).toHaveLength(1);
+    expect(server.bearers()).toEqual([
+      "Bearer rso_1",
+      "Bearer rso_1",
+      "Bearer rso_1",
+    ]);
+  });
+
+  test("a token error surfaces invalid_client", async () => {
+    const server = agentServer({
+      tokens: [
+        json(
+          {
+            error: "invalid_client",
+            error_description: "Too many failed attempts",
+          },
+          429,
+        ),
+      ],
+    });
+    const error = await server.client
+      .request(meRoute)
+      .catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(OAuthTokenError);
+    expect(error).toMatchObject({
+      status: 429,
+      error: "invalid_client",
+      errorDescription: "Too many failed attempts",
+    });
+    expect(server.apiRequests).toEqual([]);
+  });
+
+  test("a failed token fetch is tried again on the next request", async () => {
+    const server = agentServer({
+      tokens: [json({ error: "invalid_client" }, 401), issued(1)],
+      api: [json(me)],
+    });
+    await expect(server.client.request(meRoute)).rejects.toThrow(
+      OAuthTokenError,
+    );
+    await server.client.request(meRoute);
+    expect(server.bearers()).toEqual(["Bearer rso_1"]);
+  });
+
+  test("takes a personal token or a client ID with its secret, never both or half a pair", () => {
+    expectTypeOf<{ token: string }>().toExtend<ClientOptions>();
+    expectTypeOf<typeof credentials>().toExtend<ClientOptions>();
+    expectTypeOf<
+      { token: string } & typeof credentials
+    >().not.toExtend<ClientOptions>();
+    expectTypeOf<{ clientId: string }>().not.toExtend<ClientOptions>();
+    expectTypeOf<{ clientSecret: string }>().not.toExtend<ClientOptions>();
+    expectTypeOf<{
+      token: string;
+      scopes: ["read"];
+    }>().not.toExtend<ClientOptions>();
+  });
+
+  test("concurrent requests that all get a 401 share one new token and each retry once", async () => {
+    const replacement = Promise.withResolvers<Response>();
+    const server = agentServer({
+      tokens: [issued(1), replacement.promise],
+      api: [
+        json(me),
+        unauthenticated(),
+        unauthenticated(),
+        unauthenticated(),
+        json(me),
+        json(me),
+        json(me),
+      ],
+    });
+    await server.client.request(meRoute);
+    const requests = [1, 2, 3].map(() => server.client.request(meRoute));
+    await vi.waitFor(() => expect(server.tokenRequests).toHaveLength(2));
+    replacement.resolve(issued(2));
+    await Promise.all(requests);
+    expect(server.tokenRequests).toHaveLength(2);
+    expect(server.bearers()).toEqual([
+      "Bearer rso_1",
+      "Bearer rso_1",
+      "Bearer rso_1",
+      "Bearer rso_1",
+      "Bearer rso_2",
+      "Bearer rso_2",
+      "Bearer rso_2",
+    ]);
+  });
 });
 
 describe("agents", () => {

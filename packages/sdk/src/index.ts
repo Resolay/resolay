@@ -8,6 +8,7 @@ export {
   type RequestOptions,
   type ResponseBody,
 } from "./client.ts";
+export { OAuthTokenError } from "./client-credentials.ts";
 export { isHiddenTask } from "./hidden-task.ts";
 export { isProblem, ProblemError } from "./problem-error.ts";
 export { verifyWebhook } from "./webhooks.ts";

@@ -1,9 +1,15 @@
 import {
   type contractRoutes,
+  oauthTokenRoute,
   Problem,
   problemMediaType,
 } from "@resolay/schema";
 import type { z } from "zod";
+import {
+  type Authorize,
+  type ClientCredentials,
+  clientCredentialsAuthorization,
+} from "./client-credentials.ts";
 import { ProblemError } from "./problem-error.ts";
 
 export type ContractRoute = (typeof contractRoutes)[number];
@@ -54,11 +60,17 @@ export type PageItem<R extends ContractRoute> =
     ? Item
     : never;
 
+type PersonalToken = {
+  token?: string;
+  clientId?: never;
+  clientSecret?: never;
+  scopes?: never;
+};
+
 export type ClientOptions = {
   baseUrl?: string;
-  token?: string;
   fetch?: typeof fetch;
-};
+} & (PersonalToken | (ClientCredentials & { token?: never }));
 
 export type Client = {
   request<R extends ContractRoute>(
@@ -150,28 +162,39 @@ async function problemOf(response: Response): Promise<ProblemError> {
 export function createClient(options: ClientOptions = {}): Client {
   const { token, fetch: send = globalThis.fetch } = options;
   const baseUrl = (options.baseUrl ?? "").replace(/\/+$/, "");
+  const bearer = token === undefined ? null : `Bearer ${token}`;
+  const authorize: Authorize =
+    options.clientId === undefined
+      ? (attempt) => attempt(bearer)
+      : clientCredentialsAuthorization(
+          `${baseUrl}${oauthTokenRoute.path}`,
+          send,
+          options,
+        );
 
   async function call(route: Route, options: Options = {}): Promise<unknown> {
     const { params, query, body, signal } = options;
     const headers = new Headers();
     if (body !== undefined) headers.set("content-type", "application/json");
-    if (token !== undefined) headers.set("authorization", `Bearer ${token}`);
     if (takesIdempotencyKey(route)) {
       headers.set(idempotencyKeyHeader, idempotencyKey());
     }
     for (const [name, value] of Object.entries(options.headers ?? {})) {
       if (value !== undefined) headers.set(name, value);
     }
-    const response = await send(
-      `${baseUrl}${pathOf(route.path, params)}${searchOf(query)}`,
-      {
+    const url = `${baseUrl}${pathOf(route.path, params)}${searchOf(query)}`;
+    const json = body === undefined ? {} : { body: JSON.stringify(body) };
+    const response = await authorize((authorization) => {
+      const sent = new Headers(headers);
+      if (authorization !== null) sent.set("authorization", authorization);
+      return send(url, {
         method: route.method.toUpperCase(),
-        headers,
+        headers: sent,
         credentials: "include",
-        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        ...json,
         ...(signal === undefined ? {} : { signal }),
-      },
-    );
+      });
+    });
     if (!response.ok) throw await problemOf(response);
     const schema =
       route.responses[response.status]?.content?.["application/json"]?.schema;
