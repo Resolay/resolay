@@ -3,13 +3,16 @@ import {
   type Agent,
   createAgentRoute,
   createAgentTokenRoute,
+  deleteAgentWebhookRoute,
   getAgentRoute,
+  getAgentWebhookRoute,
   listAgentsRoute,
   listAgentTokensRoute,
   revokeAgentTokenRoute,
+  setAgentWebhookRoute,
   updateAgentRoute,
 } from "@resolay/schema";
-import { and, asc, eq, gt } from "drizzle-orm";
+import { and, asc, eq, gt, sql } from "drizzle-orm";
 import { grantScopes, scopesHeldBy } from "../../auth/scopes.ts";
 import {
   activeTokensOf,
@@ -20,7 +23,7 @@ import {
 import { agentsQuery, createAgent, toAgent } from "../../db/agents.ts";
 import { one, type Queryable } from "../../db/client.ts";
 import { deactivateActor } from "../../db/deactivation.ts";
-import { actor, agent } from "../../db/schema.ts";
+import { actor, agent, webhookSubscription } from "../../db/schema.ts";
 import { actorChanged, actorCreated } from "../../events/actor-events.ts";
 import { transactWithEvents } from "../../events/log.ts";
 import type { AppDependencies } from "../app.ts";
@@ -32,6 +35,7 @@ import {
 } from "../caller.ts";
 import { decodeCursor, pageOf } from "../pagination.ts";
 import { problem } from "../problem.ts";
+import { insertSubscription, toSubscription, urlAllowed } from "./webhooks.ts";
 
 function managedBy(caller: Caller) {
   return caller.scopes.has("admin")
@@ -56,7 +60,7 @@ async function managedAgent(
 
 export function registerAgentRoutes(
   app: OpenAPIHono<AppEnv>,
-  { db }: AppDependencies,
+  { db, secretKey, egressAllow }: AppDependencies,
 ): void {
   app.openapi(listAgentsRoute, async (c) => {
     const auth = authorizeHuman(c, "read");
@@ -190,6 +194,79 @@ export function registerAgentRoutes(
     if (!managed || !(await revokeToken(db, managed.id, tokenId))) {
       return problem(c, "not-found");
     }
+    return c.body(null, 204);
+  });
+
+  app.openapi(getAgentWebhookRoute, async (c) => {
+    const auth = authorizeHuman(c, "read");
+    if ("denied" in auth) return auth.denied;
+    const managed = await managedAgent(
+      db,
+      auth.caller,
+      c.req.valid("param").id,
+    );
+    if (!managed) return problem(c, "not-found");
+    const [row] = await db
+      .select()
+      .from(webhookSubscription)
+      .where(eq(webhookSubscription.ownerId, managed.id));
+    if (!row) return problem(c, "not-found");
+    return c.json(toSubscription(row), 200);
+  });
+
+  app.openapi(setAgentWebhookRoute, async (c) => {
+    const auth = authorizeHuman(c, "tasks:write");
+    if ("denied" in auth) return auth.denied;
+    const { url } = c.req.valid("json");
+    if (!(await urlAllowed(egressAllow, url))) {
+      return problem(c, "egress-blocked");
+    }
+    const set = await db.transaction(async (tx) => {
+      const managed = await managedAgent(
+        tx,
+        auth.caller,
+        c.req.valid("param").id,
+        { lock: true },
+      );
+      if (!managed) return null;
+      const [changed] = await tx
+        .update(webhookSubscription)
+        .set({
+          url,
+          disabledReason: sql`CASE WHEN ${webhookSubscription.disabledReason} = 'paused' THEN 'paused' END`,
+        })
+        .where(eq(webhookSubscription.ownerId, managed.id))
+        .returning();
+      if (changed) return { changed: toSubscription(changed) };
+      const created = await insertSubscription(tx, secretKey, {
+        ownerId: managed.id,
+        ownerKind: "agent",
+        url,
+        description: "",
+        filter: { types: [], projectIds: [] },
+      });
+      return { created };
+    });
+    if (!set) return problem(c, "not-found");
+    return "created" in set
+      ? c.json(set.created, 201)
+      : c.json(set.changed, 200);
+  });
+
+  app.openapi(deleteAgentWebhookRoute, async (c) => {
+    const auth = authorizeHuman(c, "tasks:write");
+    if ("denied" in auth) return auth.denied;
+    const managed = await managedAgent(
+      db,
+      auth.caller,
+      c.req.valid("param").id,
+    );
+    if (!managed) return problem(c, "not-found");
+    const deleted = await db
+      .delete(webhookSubscription)
+      .where(eq(webhookSubscription.ownerId, managed.id))
+      .returning({ id: webhookSubscription.id });
+    if (deleted.length === 0) return problem(c, "not-found");
     return c.body(null, 204);
   });
 }

@@ -83,7 +83,7 @@ export async function addComment(
   ref: TaskRef,
   request: CreateComment,
 ): Promise<Refusable<CommentWrite, CommentRefusal | NotFound>> {
-  const located = await locateTask(tx, by, ref);
+  const located = await locateTask(tx, by, ref, "share");
   if (!located) return { refusal: { problem: "not-found" } };
   const [parent] =
     request.parentId === null

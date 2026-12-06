@@ -114,13 +114,15 @@ async function walk(
   return { reached: { ids: [...reached], hidden }, truncated };
 }
 
-async function summaries(
+export async function summaries(
   db: Queryable,
   ids: readonly TaskId[],
 ): Promise<Map<TaskId, TaskSummary>> {
+  if (ids.length === 0) return new Map();
   const rows = await db
     .select({
       id: task.id,
+      projectId: task.projectId,
       key: project.key,
       number: task.number,
       title: task.title,

@@ -474,6 +474,7 @@ export const TaskSummary = z
   .object({
     id: TaskId,
     identifier: TaskIdentifier,
+    projectId: ProjectId,
     title: z.string(),
     statusType: StatusType,
     assigneeId: z.nullable(ActorId),

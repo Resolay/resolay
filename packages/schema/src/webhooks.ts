@@ -16,7 +16,7 @@ import { problemResponse, validationResponse } from "./problem.ts";
 import { ProjectId } from "./projects.ts";
 
 export const WebhookFilter = z
-  .object({
+  .strictObject({
     types: z.array(EventTypePattern).default([]).openapi({
       description: "Event types or globs to send. Empty sends every type.",
     }),
@@ -28,14 +28,22 @@ export const WebhookFilter = z
   .openapi("WebhookFilter");
 export type WebhookFilter = z.infer<typeof WebhookFilter>;
 
+export const SubscriptionFilter = WebhookFilter.extend({
+  involvesOwner: z.boolean().openapi({
+    description:
+      "True on an agent's webhook, set with `PUT /api/v1/agents/{id}/webhook`. It sends only the events that involve the agent.",
+  }),
+}).openapi("SubscriptionFilter");
+export type SubscriptionFilter = z.infer<typeof SubscriptionFilter>;
+
 export const WebhookSubscription = z
   .object({
     id: WebhookId,
     ownerId: ActorId,
     url: z.url(),
     description: z.string(),
-    filter: WebhookFilter,
-    disabledReason: DisabledReason.nullable().openapi({
+    filter: SubscriptionFilter,
+    disabledReason: z.nullable(DisabledReason).openapi({
       description:
         "Null while the subscription sends. `paused` is set by the owner, `gone` and `failing` by the server.",
     }),
@@ -123,7 +131,7 @@ const notFound = problemResponse("No such webhook belongs to the caller.");
 const forbidden = problemResponse(
   "The credentials lack the `webhooks:manage` scope, or the origin does not match.",
 );
-const egressBlocked = problemResponse(
+export const egressBlockedResponse = problemResponse(
   "The URL is not https, or it resolves to a private address that `RESOLAY_EGRESS_ALLOW` does not list.",
 );
 
@@ -158,7 +166,7 @@ export const createWebhookRoute = createRoute({
     400: validationResponse,
     401: unauthenticatedResponse,
     403: forbidden,
-    422: egressBlocked,
+    422: egressBlockedResponse,
   },
 });
 
@@ -195,7 +203,7 @@ export const updateWebhookRoute = createRoute({
     401: unauthenticatedResponse,
     403: forbidden,
     404: notFound,
-    422: egressBlocked,
+    422: egressBlockedResponse,
   },
 });
 

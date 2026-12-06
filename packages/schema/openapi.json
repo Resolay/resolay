@@ -1055,6 +1055,44 @@
           "localLogin"
         ]
       },
+      "Workspace": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "agentGuidance": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Markdown that agents read before working in any project. Hand-off events carry it as `context.guidance.workspace`."
+          }
+        },
+        "required": [
+          "name",
+          "agentGuidance"
+        ]
+      },
+      "UpdateWorkspace": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "agentGuidance": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 20000,
+            "description": "Markdown that agents read before working in any project. Hand-off events carry it as `context.guidance.workspace`."
+          }
+        },
+        "additionalProperties": false
+      },
       "CreateAgent": {
         "type": "object",
         "properties": {
@@ -1190,6 +1228,141 @@
           "name",
           "scopes"
         ]
+      },
+      "WebhookSubscription": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/WebhookId"
+          },
+          "ownerId": {
+            "$ref": "#/components/schemas/ActorId"
+          },
+          "url": {
+            "type": "string",
+            "format": "uri"
+          },
+          "description": {
+            "type": "string"
+          },
+          "filter": {
+            "$ref": "#/components/schemas/SubscriptionFilter"
+          },
+          "disabledReason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "paused",
+              "gone",
+              "failing",
+              null
+            ],
+            "description": "Null while the subscription sends. `paused` is set by the owner, `gone` and `failing` by the server."
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "ownerId",
+          "url",
+          "description",
+          "filter",
+          "disabledReason",
+          "createdAt"
+        ]
+      },
+      "WebhookId": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "SubscriptionFilter": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/WebhookFilter"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "involvesOwner": {
+                "type": "boolean",
+                "description": "True on an agent's webhook, set with `PUT /api/v1/agents/{id}/webhook`. It sends only the events that involve the agent."
+              }
+            },
+            "required": [
+              "involvesOwner"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "EventTypePattern": {
+        "type": "string",
+        "pattern": "^(\\*|[a-z_]+\\.(\\*|[a-z_]+))$",
+        "example": "actor.*"
+      },
+      "WebhookFilter": {
+        "type": "object",
+        "properties": {
+          "types": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EventTypePattern"
+            },
+            "default": [],
+            "description": "Event types or globs to send. Empty sends every type."
+          },
+          "projectIds": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProjectId"
+            },
+            "default": [],
+            "description": "Projects whose events to send. Empty sends events of every project the owner can see, and events outside projects."
+          }
+        },
+        "additionalProperties": false
+      },
+      "WebhookWithSecret": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/WebhookSubscription"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "secret": {
+                "$ref": "#/components/schemas/WebhookSecret"
+              }
+            },
+            "required": [
+              "secret"
+            ]
+          }
+        ]
+      },
+      "WebhookSecret": {
+        "type": "string",
+        "pattern": "^whsec_[A-Za-z0-9+/]+={0,2}$",
+        "description": "The Standard Webhooks signing secret. It appears only in this response."
+      },
+      "SetAgentWebhook": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string",
+            "maxLength": 2048,
+            "format": "uri"
+          }
+        },
+        "required": [
+          "url"
+        ],
+        "additionalProperties": false
       },
       "ActorSummary": {
         "type": "object",
@@ -2593,6 +2766,9 @@
           "identifier": {
             "$ref": "#/components/schemas/TaskIdentifier"
           },
+          "projectId": {
+            "$ref": "#/components/schemas/ProjectId"
+          },
           "title": {
             "type": "string"
           },
@@ -2658,6 +2834,7 @@
         "required": [
           "id",
           "identifier",
+          "projectId",
           "title",
           "statusType",
           "assigneeId",
@@ -4042,10 +4219,6 @@
           "type",
           "data"
         ]
-      },
-      "WebhookId": {
-        "type": "string",
-        "format": "uuid"
       },
       "WebhookDisabledEvent": {
         "type": "object",
@@ -6864,6 +7037,9 @@
                   }
                 ]
               },
+              "context": {
+                "$ref": "#/components/schemas/ContextBundle"
+              },
               "assignee": {
                 "$ref": "#/components/schemas/ActorMove"
               },
@@ -6902,6 +7078,100 @@
           "type",
           "data"
         ]
+      },
+      "ContextBundle": {
+        "type": "object",
+        "properties": {
+          "task": {
+            "$ref": "#/components/schemas/Task"
+          },
+          "relayTrail": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ChangeTimelineItem"
+            },
+            "description": "Every hand-off of the task, oldest first, each with its note."
+          },
+          "graph": {
+            "$ref": "#/components/schemas/ContextGraph"
+          },
+          "comments": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DiscussionComment"
+            },
+            "description": "The latest 20 comments that are not hand-off notes, oldest first."
+          },
+          "guidance": {
+            "type": "object",
+            "properties": {
+              "workspace": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "project": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "workspace",
+              "project"
+            ],
+            "description": "The `agentGuidance` Markdown of the workspace and of the task's project."
+          },
+          "truncated": {
+            "type": "boolean",
+            "description": "True when parts were left out to keep the context under 256 KiB: `agent_progress` comments first, then other comments, both oldest first, then the end of the task's description, then hand-off notes, oldest first."
+          }
+        },
+        "required": [
+          "task",
+          "relayTrail",
+          "graph",
+          "comments",
+          "guidance",
+          "truncated"
+        ],
+        "description": "What an agent needs to start work on the task, as of right after the write."
+      },
+      "ContextGraph": {
+        "type": "object",
+        "properties": {
+          "parent": {
+            "$ref": "#/components/schemas/GraphNode"
+          },
+          "children": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GraphNode"
+            }
+          },
+          "blockers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GraphNode"
+            }
+          },
+          "blocking": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GraphNode"
+            },
+            "description": "The tasks that wait for this task."
+          }
+        },
+        "required": [
+          "parent",
+          "children",
+          "blockers",
+          "blocking"
+        ],
+        "description": "The task's direct neighbors. A task the reader cannot read is a `HiddenTask`."
       },
       "ActorMove": {
         "type": "object",
@@ -7042,6 +7312,9 @@
                   }
                 ]
               },
+              "context": {
+                "$ref": "#/components/schemas/ContextBundle"
+              },
               "delegate": {
                 "$ref": "#/components/schemas/ActorMove"
               },
@@ -7175,6 +7448,16 @@
                   "$ref": "#/components/schemas/ActorId"
                 },
                 "description": "Actors the body mentions as `@handle`."
+              },
+              "context": {
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/ContextBundle"
+                  },
+                  {
+                    "description": "Present when `mentions` is not empty."
+                  }
+                ]
               }
             },
             "required": [
@@ -7445,103 +7728,6 @@
           "type",
           "data"
         ]
-      },
-      "WebhookSubscription": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "$ref": "#/components/schemas/WebhookId"
-          },
-          "ownerId": {
-            "$ref": "#/components/schemas/ActorId"
-          },
-          "url": {
-            "type": "string",
-            "format": "uri"
-          },
-          "description": {
-            "type": "string"
-          },
-          "filter": {
-            "$ref": "#/components/schemas/WebhookFilter"
-          },
-          "disabledReason": {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/DisabledReason"
-              },
-              {
-                "type": [
-                  "string",
-                  "null"
-                ],
-                "description": "Null while the subscription sends. `paused` is set by the owner, `gone` and `failing` by the server."
-              }
-            ]
-          },
-          "createdAt": {
-            "type": "string",
-            "format": "date-time"
-          }
-        },
-        "required": [
-          "id",
-          "ownerId",
-          "url",
-          "description",
-          "filter",
-          "disabledReason",
-          "createdAt"
-        ]
-      },
-      "WebhookFilter": {
-        "type": "object",
-        "properties": {
-          "types": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/EventTypePattern"
-            },
-            "default": [],
-            "description": "Event types or globs to send. Empty sends every type."
-          },
-          "projectIds": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/ProjectId"
-            },
-            "default": [],
-            "description": "Projects whose events to send. Empty sends events of every project the owner can see, and events outside projects."
-          }
-        }
-      },
-      "EventTypePattern": {
-        "type": "string",
-        "pattern": "^(\\*|[a-z_]+\\.(\\*|[a-z_]+))$",
-        "example": "actor.*"
-      },
-      "WebhookWithSecret": {
-        "allOf": [
-          {
-            "$ref": "#/components/schemas/WebhookSubscription"
-          },
-          {
-            "type": "object",
-            "properties": {
-              "secret": {
-                "$ref": "#/components/schemas/WebhookSecret"
-              }
-            },
-            "required": [
-              "secret"
-            ]
-          }
-        ]
-      },
-      "WebhookSecret": {
-        "type": "string",
-        "pattern": "^whsec_[A-Za-z0-9+/]+={0,2}$",
-        "description": "The Standard Webhooks signing secret. It appears only in this response."
       },
       "CreateWebhook": {
         "type": "object",
@@ -9608,6 +9794,114 @@
         }
       }
     },
+    "/api/v1/workspace": {
+      "get": {
+        "operationId": "getWorkspace",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The workspace.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Workspace"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials lack the scope this needs.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "operationId": "updateWorkspace",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateWorkspace"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The updated workspace.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Workspace"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is not a workspace admin, lacks the `admin` scope, or the origin does not match.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/agents": {
       "get": {
         "operationId": "listAgents",
@@ -10189,6 +10483,250 @@
           },
           "404": {
             "description": "No such agent or active token, or the caller does not manage the agent.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/agents/{id}/webhook": {
+      "get": {
+        "operationId": "getAgentWebhook",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "$ref": "#/components/schemas/ActorId"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The agent's webhook.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookSubscription"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is an agent, or the credentials lack the scope this needs.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such agent, the caller does not manage it, or it has no webhook.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "operationId": "setAgentWebhook",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "$ref": "#/components/schemas/ActorId"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetAgentWebhook"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The agent's webhook with its new URL. A webhook the server disabled as `gone` or `failing` sends again from where it stopped.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookSubscription"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "The agent's new webhook. It receives the events that involve the agent, appended from now on. The secret appears only in this response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookWithSecret"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is an agent, the credentials lack the `tasks:write` scope, or the origin does not match.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such agent, or the caller is neither its owner nor a workspace admin with the `admin` scope.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The URL is not https, or it resolves to a private address that `RESOLAY_EGRESS_ALLOW` does not list.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteAgentWebhook",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "$ref": "#/components/schemas/ActorId"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The webhook and its deliveries are gone."
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is an agent, the credentials lack the `tasks:write` scope, or the origin does not match.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such agent, the caller does not manage it, or it has no webhook.",
             "content": {
               "application/problem+json": {
                 "schema": {

@@ -13,6 +13,12 @@ import {
   CreatedAgentToken,
   TokenId,
 } from "./tokens.ts";
+import {
+  egressBlockedResponse,
+  WebhookSubscription,
+  WebhookUrl,
+  WebhookWithSecret,
+} from "./webhooks.ts";
 
 const AgentDescription = z.string().max(500);
 
@@ -167,6 +173,79 @@ export const createAgentTokenRoute = createRoute({
       "The caller is an agent or used a token instead of a session, a requested scope is one agents never hold, or the origin does not match.",
     ),
     404: notManagedResponse,
+  },
+});
+
+export const SetAgentWebhook = z
+  .strictObject({ url: WebhookUrl })
+  .openapi("SetAgentWebhook");
+export type SetAgentWebhook = z.infer<typeof SetAgentWebhook>;
+
+const noWebhookResponse = problemResponse(
+  "No such agent, the caller does not manage it, or it has no webhook.",
+);
+
+export const setAgentWebhookRoute = createRoute({
+  method: "put",
+  path: "/api/v1/agents/{id}/webhook",
+  operationId: "setAgentWebhook",
+  security: authenticated,
+  request: {
+    params: agentParams,
+    body: {
+      required: true,
+      content: { "application/json": { schema: SetAgentWebhook } },
+    },
+  },
+  responses: {
+    200: {
+      description:
+        "The agent's webhook with its new URL. A webhook the server disabled as `gone` or `failing` sends again from where it stopped.",
+      content: { "application/json": { schema: WebhookSubscription } },
+    },
+    201: {
+      description:
+        "The agent's new webhook. It receives the events that involve the agent, appended from now on. The secret appears only in this response.",
+      content: { "application/json": { schema: WebhookWithSecret } },
+    },
+    400: validationResponse,
+    401: unauthenticatedResponse,
+    403: humanWriteResponse,
+    404: notManagedResponse,
+    422: egressBlockedResponse,
+  },
+});
+
+export const getAgentWebhookRoute = createRoute({
+  method: "get",
+  path: "/api/v1/agents/{id}/webhook",
+  operationId: "getAgentWebhook",
+  security: authenticated,
+  request: { params: agentParams },
+  responses: {
+    200: {
+      description: "The agent's webhook.",
+      content: { "application/json": { schema: WebhookSubscription } },
+    },
+    400: validationResponse,
+    401: unauthenticatedResponse,
+    403: humansOnlyResponse,
+    404: noWebhookResponse,
+  },
+});
+
+export const deleteAgentWebhookRoute = createRoute({
+  method: "delete",
+  path: "/api/v1/agents/{id}/webhook",
+  operationId: "deleteAgentWebhook",
+  security: authenticated,
+  request: { params: agentParams },
+  responses: {
+    204: { description: "The webhook and its deliveries are gone." },
+    400: validationResponse,
+    401: unauthenticatedResponse,
+    403: humanWriteResponse,
+    404: noWebhookResponse,
   },
 });
 

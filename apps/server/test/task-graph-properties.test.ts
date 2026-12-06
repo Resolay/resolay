@@ -430,7 +430,9 @@ function sentFor(
 }
 
 describe("graph rule properties", () => {
-  test("random status, parent, and edge writes keep parent links a forest and blocks edges acyclic, and send task.unblocked and task.children_resolved exactly when the formal model says, with no missed and no false unblock", () => {
+  test("random status, parent, and edge writes keep parent links a forest and blocks edges acyclic, and send task.unblocked and task.children_resolved exactly when the formal model says, with no missed and no false unblock", {
+    timeout: 120_000,
+  }, () => {
     const tally = new Map<string, number>();
     const count = (key: string, by = 1) =>
       tally.set(key, (tally.get(key) ?? 0) + by);

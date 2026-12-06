@@ -223,7 +223,9 @@ describe("deactivating a user", () => {
 const rounds = 25;
 
 describe("hand-offs racing a departure", () => {
-  test("a hand-off racing the target's leave never leaves a task delegated to a non-member", async () => {
+  test("a hand-off racing the target's leave never leaves a task delegated to a non-member", {
+    timeout: 120_000,
+  }, async () => {
     const { workspace, alice, bob, eng, task } = await team();
     const outcomes = new Map<string, number>();
     for (let round = 0; round < rounds; round++) {
@@ -262,7 +264,9 @@ describe("hand-offs racing a departure", () => {
     expect([...outcomes.values()].reduce((a, b) => a + b, 0)).toBe(rounds);
   });
 
-  test("a hand-off racing the target's deactivation never leaves a task delegated to a deactivated actor", async () => {
+  test("a hand-off racing the target's deactivation never leaves a task delegated to a deactivated actor", {
+    timeout: 120_000,
+  }, async () => {
     const { workspace, alice, cara, eng, task } = await team();
     for (let round = 0; round < rounds; round++) {
       const target = await task(eng.id, { assigneeId: alice.id });

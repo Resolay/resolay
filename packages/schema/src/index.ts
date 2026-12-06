@@ -18,3 +18,4 @@ export * from "./tasks.ts";
 export * from "./tokens.ts";
 export * from "./users.ts";
 export * from "./webhooks.ts";
+export * from "./workspace.ts";

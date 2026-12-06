@@ -1,4 +1,4 @@
-import type { Event, ResolvedOrHiddenTask } from "@resolay/schema";
+import type { ContextBundle, Event, HiddenTask, TaskId } from "@resolay/schema";
 import { and, eq, inArray, like, or, type SQL, sql } from "drizzle-orm";
 import type { PgColumn } from "drizzle-orm/pg-core";
 import { z } from "zod";
@@ -8,6 +8,7 @@ export type Viewer = {
   id: string;
   active: boolean;
   isAdmin: boolean;
+  isAgent: boolean;
   projectIds: ReadonlySet<string>;
 };
 
@@ -16,7 +17,18 @@ export type MatchableEvent = {
   subject: { type: string; id: string };
   projectId: string | null;
   data: unknown;
+  involvedActorIds: readonly string[];
 };
+
+export function matchableOf(row: typeof event.$inferSelect): MatchableEvent {
+  return {
+    type: row.type,
+    subject: { type: row.subjectType, id: row.subjectId },
+    projectId: row.projectId,
+    data: row.data,
+    involvedActorIds: row.involvedActorIds,
+  };
+}
 
 const RemovedMember = z.object({
   object: z.object({ actor: z.object({ id: z.string() }) }),
@@ -31,24 +43,46 @@ function removesViewer(viewer: Viewer, event: MatchableEvent): boolean {
 
 export function shownTo(viewer: Viewer, event: Event): Event {
   if (viewer.isAdmin) return event;
-  const hide = (tasks: readonly ResolvedOrHiddenTask[]) =>
-    tasks.map(
-      (task): ResolvedOrHiddenTask =>
-        "hidden" in task || viewer.projectIds.has(task.projectId)
-          ? task
-          : { id: task.id, hidden: true },
-    );
+  const hide = <Listed extends { id: TaskId; projectId: string } | HiddenTask>(
+    task: Listed,
+  ): Listed | HiddenTask =>
+    "hidden" in task || viewer.projectIds.has(task.projectId)
+      ? task
+      : { id: task.id, hidden: true };
+  const hideGraph = <
+    Carrier extends { data: { context?: ContextBundle | undefined } },
+  >(
+    carrier: Carrier,
+  ): Carrier => {
+    const { context } = carrier.data;
+    if (!context) return carrier;
+    const { parent, children, blockers, blocking } = context.graph;
+    const graph = {
+      parent: parent && hide(parent),
+      children: children.map(hide),
+      blockers: blockers.map(hide),
+      blocking: blocking.map(hide),
+    };
+    return {
+      ...carrier,
+      data: { ...carrier.data, context: { ...context, graph } },
+    };
+  };
   switch (event.type) {
     case "task.unblocked":
       return {
         ...event,
-        data: { ...event.data, blockers: hide(event.data.blockers) },
+        data: { ...event.data, blockers: event.data.blockers.map(hide) },
       };
     case "task.children_resolved":
       return {
         ...event,
-        data: { ...event.data, children: hide(event.data.children) },
+        data: { ...event.data, children: event.data.children.map(hide) },
       };
+    case "task.assigned":
+    case "task.delegated":
+    case "comment.created":
+      return hideGraph(event);
     default:
       return event;
   }
@@ -135,9 +169,11 @@ export function subscriptionMatches(
   if (event.type === "webhook.ping") {
     return subscription.owner.active && event.subject.id === subscription.id;
   }
+  const { filter, owner } = subscription;
   return (
-    typeMatches(subscription.filter.types, event.type) &&
-    projectMatches(subscription.filter.projectIds, event) &&
-    visibleTo(subscription.owner, event)
+    typeMatches(filter.types, event.type) &&
+    projectMatches(filter.projectIds, event) &&
+    (!owner.isAgent || event.involvedActorIds.includes(owner.id)) &&
+    visibleTo(owner, event)
   );
 }

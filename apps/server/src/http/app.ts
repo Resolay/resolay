@@ -32,6 +32,7 @@ import { registerTaskRoutes } from "./routes/tasks.ts";
 import { registerTokenRoutes } from "./routes/tokens.ts";
 import { registerUserRoutes } from "./routes/users.ts";
 import { registerWebhookRoutes } from "./routes/webhooks.ts";
+import { registerWorkspaceRoutes } from "./routes/workspace.ts";
 import { serveWebApp, type WebApp } from "./web-app.ts";
 
 export type AppDependencies = {
@@ -84,6 +85,7 @@ export function createApp(dependencies: AppDependencies) {
   registerAuthRoutes(app, dependencies);
   registerTokenRoutes(app, dependencies);
   registerUserRoutes(app, dependencies);
+  registerWorkspaceRoutes(app, dependencies);
   registerAgentRoutes(app, dependencies);
   registerProjectRoutes(app, dependencies);
   registerStatusRoutes(app, dependencies);

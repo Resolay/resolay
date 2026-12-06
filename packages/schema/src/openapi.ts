@@ -6,10 +6,13 @@ import { createRoute, z } from "@hono/zod-openapi";
 import {
   createAgentRoute,
   createAgentTokenRoute,
+  deleteAgentWebhookRoute,
   getAgentRoute,
+  getAgentWebhookRoute,
   listAgentsRoute,
   listAgentTokensRoute,
   revokeAgentTokenRoute,
+  setAgentWebhookRoute,
   updateAgentRoute,
 } from "./agents.ts";
 import {
@@ -104,6 +107,7 @@ import {
   rotateWebhookSecretRoute,
   updateWebhookRoute,
 } from "./webhooks.ts";
+import { getWorkspaceRoute, updateWorkspaceRoute } from "./workspace.ts";
 
 export const OpenApiDocument = z
   .looseObject({ openapi: z.string() })
@@ -147,6 +151,8 @@ export const contractRoutes = [
   listUsersRoute,
   updateUserRoute,
   updateAuthPolicyRoute,
+  getWorkspaceRoute,
+  updateWorkspaceRoute,
   listAgentsRoute,
   createAgentRoute,
   getAgentRoute,
@@ -154,6 +160,9 @@ export const contractRoutes = [
   listAgentTokensRoute,
   createAgentTokenRoute,
   revokeAgentTokenRoute,
+  getAgentWebhookRoute,
+  setAgentWebhookRoute,
+  deleteAgentWebhookRoute,
   listActorsRoute,
   listProjectsRoute,
   createProjectRoute,
