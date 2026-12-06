@@ -1,5 +1,6 @@
 import type { OpenAPIHono } from "@hono/zod-openapi";
 import {
+  type Actor,
   createLabelGroupRoute,
   createLabelRoute,
   deleteLabelRoute,
@@ -10,7 +11,6 @@ import {
   listLabelsRoute,
   type ProjectId,
   TaskIdentifier,
-  type User,
   updateLabelGroupRoute,
   updateLabelRoute,
 } from "@resolay/schema";
@@ -26,6 +26,7 @@ import {
   sql,
 } from "drizzle-orm";
 import { alias, type PgColumn } from "drizzle-orm/pg-core";
+import { isWorkspaceAdmin } from "../../auth/scopes.ts";
 import {
   isUniqueViolation,
   one,
@@ -73,16 +74,16 @@ function toLabel(row: LabelRow): Label {
 
 async function refusalFor(
   db: Queryable,
-  user: User,
+  actor: Actor,
   projectId: ProjectId | null,
   need: "read" | "manage",
 ): Promise<ProjectRefusal | null> {
   if (projectId === null) {
-    return need === "manage" && user.role !== "admin"
+    return need === "manage" && !isWorkspaceAdmin(actor)
       ? { problem: "forbidden" }
       : null;
   }
-  const lookup = await projectFor(db, user, eq(project.id, projectId), need);
+  const lookup = await projectFor(db, actor, eq(project.id, projectId), need);
   return "problem" in lookup ? lookup : null;
 }
 
@@ -166,12 +167,12 @@ async function nameTakenInOtherScope(
 
 async function scopeCondition(
   db: Queryable,
-  user: User,
+  actor: Actor,
   key: string | undefined,
   column: PgColumn,
 ) {
   if (key === undefined) return { where: isNull(column) };
-  const lookup = await projectFor(db, user, projectKeyIs(key), "read");
+  const lookup = await projectFor(db, actor, projectKeyIs(key), "read");
   if ("problem" in lookup) return lookup;
   return { where: or(isNull(column), eq(column, lookup.found.row.id)) };
 }
@@ -188,7 +189,7 @@ export function registerLabelRoutes(
     if (!start.valid) return problem(c, "validation", { errors: start.errors });
     const scope = await scopeCondition(
       db,
-      auth.caller.user,
+      auth.caller.actor,
       key,
       labelGroup.projectId,
     );
@@ -210,14 +211,19 @@ export function registerLabelRoutes(
   app.openapi(createLabelGroupRoute, async (c) => {
     const auth = authorize(c, "tasks:write");
     if ("denied" in auth) return auth.denied;
-    const { user } = auth.caller;
+    const { actor } = auth.caller;
     const request = c.req.valid("json");
     try {
       const { result } = await transactWithEvents<
         ProjectRefusal | NameTaken | LabelGroup
       >(db, async (tx) => {
         await lockLabelNames(tx, "labelGroup");
-        const refused = await refusalFor(tx, user, request.projectId, "manage");
+        const refused = await refusalFor(
+          tx,
+          actor,
+          request.projectId,
+          "manage",
+        );
         if (refused) return { result: refused, events: [] };
         const taken = await nameTakenInOtherScope(
           tx,
@@ -234,7 +240,7 @@ export function registerLabelRoutes(
           events: [
             newEvent(
               "label_group.created",
-              user,
+              actor,
               { type: "label_group", id: created.id },
               { object: created },
               created.projectId,
@@ -255,7 +261,7 @@ export function registerLabelRoutes(
   app.openapi(updateLabelGroupRoute, async (c) => {
     const auth = authorize(c, "tasks:write");
     if ("denied" in auth) return auth.denied;
-    const { user } = auth.caller;
+    const { actor } = auth.caller;
     const { id } = c.req.valid("param");
     const change = c.req.valid("json");
     try {
@@ -269,7 +275,7 @@ export function registerLabelRoutes(
           .where(eq(labelGroup.id, id))
           .for("no key update");
         if (!row) return { result: { problem: "not-found" }, events: [] };
-        const refused = await refusalFor(tx, user, row.projectId, "manage");
+        const refused = await refusalFor(tx, actor, row.projectId, "manage");
         if (refused) return { result: refused, events: [] };
         const taken = await nameTakenInOtherScope(
           tx,
@@ -297,7 +303,7 @@ export function registerLabelRoutes(
               : [
                   newEvent(
                     "label_group.updated",
-                    user,
+                    actor,
                     { type: "label_group", id },
                     { object: after, previous },
                     after.projectId,
@@ -323,7 +329,7 @@ export function registerLabelRoutes(
     if (!start.valid) return problem(c, "validation", { errors: start.errors });
     const scope = await scopeCondition(
       db,
-      auth.caller.user,
+      auth.caller.actor,
       key,
       label.projectId,
     );
@@ -342,14 +348,19 @@ export function registerLabelRoutes(
   app.openapi(createLabelRoute, async (c) => {
     const auth = authorize(c, "tasks:write");
     if ("denied" in auth) return auth.denied;
-    const { user } = auth.caller;
+    const { actor } = auth.caller;
     const request = c.req.valid("json");
     try {
       const { result } = await transactWithEvents<
         ProjectRefusal | NameTaken | { problem: "label-scope-mismatch" } | Label
       >(db, async (tx) => {
         await lockLabelNames(tx, "label");
-        const refused = await refusalFor(tx, user, request.projectId, "manage");
+        const refused = await refusalFor(
+          tx,
+          actor,
+          request.projectId,
+          "manage",
+        );
         if (refused) return { result: refused, events: [] };
         const taken = await nameTakenInOtherScope(
           tx,
@@ -377,7 +388,7 @@ export function registerLabelRoutes(
           events: [
             newEvent(
               "label.created",
-              user,
+              actor,
               { type: "label", id: created.id },
               { object: created },
               created.projectId,
@@ -398,7 +409,7 @@ export function registerLabelRoutes(
   app.openapi(updateLabelRoute, async (c) => {
     const auth = authorize(c, "tasks:write");
     if ("denied" in auth) return auth.denied;
-    const { user } = auth.caller;
+    const { actor } = auth.caller;
     const { id } = c.req.valid("param");
     const change = c.req.valid("json");
     try {
@@ -416,7 +427,7 @@ export function registerLabelRoutes(
           .where(eq(label.id, id))
           .for(change.groupId === undefined ? "no key update" : "update");
         if (!row) return { result: { problem: "not-found" }, events: [] };
-        const refused = await refusalFor(tx, user, row.projectId, "manage");
+        const refused = await refusalFor(tx, actor, row.projectId, "manage");
         if (refused) return { result: refused, events: [] };
         const taken = await nameTakenInOtherScope(
           tx,
@@ -461,7 +472,7 @@ export function registerLabelRoutes(
               : [
                   newEvent(
                     "label.updated",
-                    user,
+                    actor,
                     { type: "label", id },
                     { object: after, previous },
                     after.projectId,
@@ -485,7 +496,7 @@ export function registerLabelRoutes(
   app.openapi(deleteLabelRoute, async (c) => {
     const auth = authorize(c, "tasks:write");
     if ("denied" in auth) return auth.denied;
-    const { user } = auth.caller;
+    const { actor } = auth.caller;
     const { id } = c.req.valid("param");
     const { result } = await transactWithEvents<ProjectRefusal | null>(
       db,
@@ -496,9 +507,9 @@ export function registerLabelRoutes(
           .where(eq(label.id, id))
           .for("update");
         if (!row) return { result: { problem: "not-found" }, events: [] };
-        const refused = await refusalFor(tx, user, row.projectId, "manage");
+        const refused = await refusalFor(tx, actor, row.projectId, "manage");
         if (refused) return { result: refused, events: [] };
-        const removed = await removeLabelFromTasks(tx, user, id);
+        const removed = await removeLabelFromTasks(tx, actor, id);
         await tx.delete(label).where(eq(label.id, id));
         const deleted = toLabel(row);
         return {
@@ -507,7 +518,7 @@ export function registerLabelRoutes(
             ...removed,
             newEvent(
               "label.deleted",
-              user,
+              actor,
               { type: "label", id },
               { object: deleted },
               deleted.projectId,

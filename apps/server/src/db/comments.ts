@@ -1,11 +1,11 @@
 import {
+  type Actor,
   Comment,
   CommentId,
   type CommentListQuery,
   type CreateComment,
   type ProjectId,
   type TaskRef,
-  type User,
 } from "@resolay/schema";
 import { and, asc, eq, gt, sql } from "drizzle-orm";
 import { z } from "zod";
@@ -52,12 +52,12 @@ async function draftComment(tx: Transaction) {
 
 export async function commentsAfter(
   db: Queryable,
-  user: User,
+  reader: Actor,
   ref: TaskRef,
   { type, limit }: Pick<CommentListQuery, "type" | "limit">,
   after: string | null,
 ): Promise<CommentRow[] | null> {
-  const located = await locateTask(db, user, ref);
+  const located = await locateTask(db, reader, ref);
   if (!located) return null;
   return db
     .select()
@@ -79,7 +79,7 @@ export function shownRow(row: CommentRow): Comment {
 
 export async function addComment(
   tx: Transaction,
-  by: User,
+  by: Actor,
   ref: TaskRef,
   request: CreateComment,
 ): Promise<Refusable<CommentWrite, CommentRefusal | NotFound>> {
@@ -115,14 +115,14 @@ export async function addComment(
 
 async function lockVisibleComment(
   tx: Transaction,
-  user: User,
+  reader: Actor,
   id: CommentId,
 ): Promise<{ stored: Comment; projectId: ProjectId } | null> {
   const [row] = await tx
     .select({ comment, projectId: task.projectId })
     .from(comment)
     .innerJoin(task, eq(task.id, comment.taskId))
-    .where(and(eq(comment.id, id), visibleTo(user)))
+    .where(and(eq(comment.id, id), visibleTo(reader)))
     .for("update", { of: comment });
   return row
     ? { stored: toComment(row.comment), projectId: row.projectId }
@@ -131,7 +131,7 @@ async function lockVisibleComment(
 
 export async function reviseComment(
   tx: Transaction,
-  by: User,
+  by: Actor,
   id: CommentId,
   body: string,
 ): Promise<Refusable<CommentWrite, CommentChangeRefusal | NotFound>> {
@@ -154,7 +154,7 @@ export async function reviseComment(
 
 export async function retractComment(
   tx: Transaction,
-  by: User,
+  by: Actor,
   id: CommentId,
 ): Promise<Refusable<CommentWrite, { problem: "forbidden" } | NotFound>> {
   const found = await lockVisibleComment(tx, by, id);

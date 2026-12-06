@@ -14,6 +14,7 @@ import {
   send,
 } from "./client.ts";
 import {
+  addAgent,
   addUser,
   createProject,
   setMember,
@@ -129,7 +130,10 @@ describe("GET /events for project members", () => {
     expect(
       seen
         .filter((event) => event.projectId === eng.id)
-        .map((event) => [event.type, event.data.object]),
+        .map((event) => [
+          event.type,
+          "object" in event.data ? event.data.object : null,
+        ]),
     ).toEqual([
       [
         "project.member_removed",
@@ -207,6 +211,28 @@ describe("webhook payloads for a member", () => {
     expect(
       (await delivered(workspace, receiver)).map((event) => event.type),
     ).toEqual(["project.member_removed"]);
+  });
+
+  test("an agent joining a project sends agent.project_access_changed to an admin's webhook and not to a fellow member's", async () => {
+    const workspace = await setUpWorkspace();
+    const memberReceiver = await startReceiver();
+    const adminReceiver = await startReceiver();
+    const types = ["agent.project_access_changed"];
+    const mia = await memberWithWebhook(workspace, memberReceiver, types);
+    await subscribe(workspace, workspace.admin, adminReceiver.url, { types });
+    const eng = await createProject(workspace, workspace.admin, "ENG");
+    await setMember(workspace, "ENG", mia.id);
+    const coder = await addAgent(workspace, "coder");
+    await setMember(workspace, "ENG", coder.id);
+    expect(await delivered(workspace, memberReceiver)).toEqual([]);
+    expect(
+      (await delivered(workspace, adminReceiver)).map((event) => [
+        event.subject.id,
+        event.data,
+      ]),
+    ).toEqual([
+      [coder.id, { addedProjectIds: [eng.id], removedProjectIds: [] }],
+    ]);
   });
 });
 

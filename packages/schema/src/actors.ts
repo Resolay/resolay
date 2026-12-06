@@ -59,12 +59,34 @@ export const User = z
   .openapi("User");
 export type User = z.infer<typeof User>;
 
+export const Agent = z
+  .object({
+    id: ActorId,
+    kind: z.literal("agent"),
+    handle: Handle,
+    displayName: z.string(),
+    description: z.string(),
+    ownerId: ActorId,
+    createdAt: z.iso.datetime(),
+    deactivatedAt: z.iso.datetime().nullable(),
+  })
+  .openapi("Agent");
+export type Agent = z.infer<typeof Agent>;
+
+export const Actor = z
+  .discriminatedUnion("kind", [User, Agent])
+  .openapi("Actor");
+export type Actor = z.infer<typeof Actor>;
+
 export const ActorSummary = z
   .object({
     id: ActorId,
     kind: ActorKind.exclude(["system"]),
     handle: Handle,
     displayName: z.string(),
+    ownerId: z.nullable(ActorId).openapi({
+      description: "The owner of an agent. Null for a person.",
+    }),
     deactivatedAt: z.iso.datetime().nullable(),
   })
   .openapi("ActorSummary");

@@ -37,7 +37,7 @@ export function registerCommentRoutes(
     if (!start.valid) return problem(c, "validation", { errors: start.errors });
     const rows = await commentsAfter(
       db,
-      auth.caller.user,
+      auth.caller.actor,
       c.req.valid("param").ref,
       query,
       start.after,
@@ -49,18 +49,18 @@ export function registerCommentRoutes(
   app.openapi(createCommentRoute, async (c) => {
     const auth = authorize(c, "comments:write");
     if ("denied" in auth) return auth.denied;
-    const { user } = auth.caller;
+    const { actor } = auth.caller;
     const { ref } = c.req.valid("param");
     const request = c.req.valid("json");
     const run = await transactIdempotently(
       db,
       idempotencyRequest(
         c,
-        user.id,
+        actor.id,
         c.req.valid("header")["idempotency-key"],
         request,
       ),
-      (tx) => addComment(tx, user, ref, request),
+      (tx) => addComment(tx, actor, ref, request),
       ({ comment }) => ({ status: 201, body: comment }),
     );
     if (run.outcome !== "answered") return unanswered(c, run);
@@ -74,11 +74,11 @@ export function registerCommentRoutes(
   app.openapi(updateCommentRoute, async (c) => {
     const auth = authorize(c, "comments:write");
     if ("denied" in auth) return auth.denied;
-    const { user } = auth.caller;
+    const { actor } = auth.caller;
     const { id } = c.req.valid("param");
     const { body } = c.req.valid("json");
     const done = await transactRefusable(db, (tx) =>
-      reviseComment(tx, user, id, body),
+      reviseComment(tx, actor, id, body),
     );
     if ("refusal" in done) return problem(c, done.refusal.problem);
     return c.json(done.result.comment, 200);
@@ -87,10 +87,10 @@ export function registerCommentRoutes(
   app.openapi(deleteCommentRoute, async (c) => {
     const auth = authorize(c, "comments:write");
     if ("denied" in auth) return auth.denied;
-    const { user } = auth.caller;
+    const { actor } = auth.caller;
     const { id } = c.req.valid("param");
     const done = await transactRefusable(db, (tx) =>
-      retractComment(tx, user, id),
+      retractComment(tx, actor, id),
     );
     if ("refusal" in done) return problem(c, done.refusal.problem);
     return c.body(null, 204);

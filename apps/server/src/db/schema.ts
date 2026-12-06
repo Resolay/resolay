@@ -162,6 +162,27 @@ export const appUser = pgTable(
   ],
 );
 
+export const agent = pgTable(
+  "agent",
+  {
+    actorId: uuid().primaryKey(),
+    kind: actorKind().notNull().default("agent"),
+    ownerId: uuid()
+      .notNull()
+      .references(() => appUser.actorId),
+    description: text().notNull().default(""),
+  },
+  (table) => [
+    check("agent_is_agent", sql`${table.kind} = 'agent'`),
+    foreignKey({
+      name: "agent_actor",
+      columns: [table.actorId, table.kind],
+      foreignColumns: [actor.id, actor.kind],
+    }),
+    index("agent_owner").on(table.ownerId),
+  ],
+);
+
 export const webSession = pgTable(
   "web_session",
   {
@@ -184,6 +205,7 @@ export const apiToken = pgTable(
     actorId: uuid()
       .notNull()
       .references(() => actor.id),
+    kind: actorKind().notNull(),
     name: text().notNull(),
     prefix: text().notNull(),
     hash: bytea().notNull().unique("api_token_hash_unique"),
@@ -198,6 +220,11 @@ export const apiToken = pgTable(
       "api_token_known_scopes",
       sql`${table.scopes} <@ ARRAY[${literalList(Scope.options)}]::text[]`,
     ),
+    foreignKey({
+      name: "api_token_actor_kind",
+      columns: [table.actorId, table.kind],
+      foreignColumns: [actor.id, actor.kind],
+    }),
     index("api_token_actor").on(table.actorId),
   ],
 );

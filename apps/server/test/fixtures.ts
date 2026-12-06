@@ -1,4 +1,6 @@
 import {
+  Agent,
+  CreatedAgentToken,
   CreatedInvite,
   Project,
   type ProjectRole,
@@ -110,16 +112,32 @@ export async function setMember(
 }
 
 export async function addAgent(
-  { pool }: Workspace,
+  { app, admin }: Workspace,
   handle: string,
-): Promise<{ id: string }> {
-  const { rows } = await pool.query<{ id: string }>(
-    "INSERT INTO actor (kind, handle, display_name) VALUES ('agent', $1, $1) RETURNING id",
-    [handle],
-  );
-  const [agent] = rows;
-  if (!agent) throw new Error(`The agent ${handle} was not inserted`);
-  return agent;
+  as: Credentials = admin,
+): Promise<Agent> {
+  const sent = await send(app, "POST", "/api/v1/agents", {
+    as,
+    body: { handle, displayName: handle },
+  });
+  expect(sent.status).toBe(201);
+  return Agent.parse(sent.body);
+}
+
+export const agentScopes = ["read", "tasks:write", "comments:write"];
+
+export async function agentToken(
+  { app, admin }: Workspace,
+  agentId: string,
+  as: Credentials = admin,
+  scopes: string[] = agentScopes,
+): Promise<Credentials> {
+  const sent = await send(app, "POST", `/api/v1/agents/${agentId}/tokens`, {
+    as,
+    body: { name: "test", scopes },
+  });
+  expect(sent.status).toBe(201);
+  return { kind: "token", secret: CreatedAgentToken.parse(sent.body).secret };
 }
 
 export async function personalToken(

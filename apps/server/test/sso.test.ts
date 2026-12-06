@@ -375,7 +375,10 @@ describe.each(presetsUnderTest)("single sign-on with $name", (subject) => {
       created.map((event) => ({
         subject: event.subject.id,
         actor: event.actor.id,
-        email: event.type === "actor.created" ? event.data.object.email : null,
+        email:
+          event.type === "actor.created" && event.data.object.kind === "human"
+            ? event.data.object.email
+            : null,
       })),
     ).toEqual([
       { subject: noraUser.id, actor: noraUser.id, email: "nora@example.com" },

@@ -418,7 +418,9 @@ describe("statuses", () => {
     expect(
       appended.map((event) => [
         event.type,
-        "name" in event.data.object ? event.data.object.name : null,
+        "object" in event.data && "name" in event.data.object
+          ? event.data.object.name
+          : null,
         "previous" in event.data ? event.data.previous : null,
       ]),
     ).toEqual([

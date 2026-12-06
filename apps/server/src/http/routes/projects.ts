@@ -13,6 +13,7 @@ import {
   updateProjectRoute,
 } from "@resolay/schema";
 import { and, asc, eq, gt, isNotNull, isNull, ne } from "drizzle-orm";
+import { isWorkspaceAdmin } from "../../auth/scopes.ts";
 import { one } from "../../db/client.ts";
 import {
   actorSummaries,
@@ -30,13 +31,14 @@ import {
 } from "../../db/projects.ts";
 import { actor, project, projectMember } from "../../db/schema.ts";
 import { returnDelegatedTasks } from "../../db/tasks.ts";
+import { projectAccessChanged } from "../../events/actor-events.ts";
 import {
   newEvent,
   previousValues,
   transactWithEvents,
 } from "../../events/log.ts";
 import type { AppDependencies } from "../app.ts";
-import { type AppEnv, authorize } from "../caller.ts";
+import { type AppEnv, authorize, authorizeHuman } from "../caller.ts";
 import { decodeCursor, pageOf } from "../pagination.ts";
 import { problem } from "../problem.ts";
 
@@ -66,7 +68,7 @@ export function registerProjectRoutes(
   app.openapi(listProjectsRoute, async (c) => {
     const auth = authorize(c, "read");
     if ("denied" in auth) return auth.denied;
-    const { user } = auth.caller;
+    const { actor: me } = auth.caller;
     const { limit, cursor } = c.req.valid("query");
     const start = decodeCursor(cursor);
     if (!start.valid) return problem(c, "validation", { errors: start.errors });
@@ -77,12 +79,12 @@ export function registerProjectRoutes(
         projectMember,
         and(
           eq(projectMember.projectId, project.id),
-          eq(projectMember.actorId, user.id),
+          eq(projectMember.actorId, me.id),
         ),
       )
       .where(
         and(
-          user.role === "admin" ? undefined : isNotNull(projectMember.role),
+          isWorkspaceAdmin(me) ? undefined : isNotNull(projectMember.role),
           start.after
             ? gt(project.id, ProjectId.parse(start.after))
             : undefined,
@@ -94,9 +96,9 @@ export function registerProjectRoutes(
   });
 
   app.openapi(createProjectRoute, async (c) => {
-    const auth = authorize(c, "tasks:write");
+    const auth = authorizeHuman(c, "tasks:write");
     if ("denied" in auth) return auth.denied;
-    const { user } = auth.caller;
+    const { user } = auth;
     const { result } = await transactWithEvents<
       { problem: "project-key-taken" } | Project
     >(db, async (tx) => {
@@ -120,7 +122,7 @@ export function registerProjectRoutes(
     const { key } = c.req.valid("param");
     const lookup = await projectFor(
       db,
-      auth.caller.user,
+      auth.caller.actor,
       projectKeyIs(key),
       "read",
     );
@@ -131,13 +133,13 @@ export function registerProjectRoutes(
   app.openapi(updateProjectRoute, async (c) => {
     const auth = authorize(c, "tasks:write");
     if ("denied" in auth) return auth.denied;
-    const { user } = auth.caller;
+    const { actor: me } = auth.caller;
     const { key } = c.req.valid("param");
     const change = c.req.valid("json");
     const { result } = await transactWithEvents<
       ProjectRefusal | { problem: "project-key-taken" } | Project
     >(db, async (tx) => {
-      const lookup = await projectFor(tx, user, projectKeyIs(key), "manage", {
+      const lookup = await projectFor(tx, me, projectKeyIs(key), "manage", {
         lock: true,
       });
       if ("problem" in lookup) return { result: lookup, events: [] };
@@ -168,7 +170,7 @@ export function registerProjectRoutes(
             : [
                 newEvent(
                   "project.updated",
-                  user,
+                  me,
                   { type: "project", id: after.id },
                   { object: after, previous },
                   after.id,
@@ -189,7 +191,7 @@ export function registerProjectRoutes(
     if (!start.valid) return problem(c, "validation", { errors: start.errors });
     const lookup = await projectFor(
       db,
-      auth.caller.user,
+      auth.caller.actor,
       projectKeyIs(key),
       "read",
     );
@@ -209,7 +211,7 @@ export function registerProjectRoutes(
   app.openapi(setProjectMemberRoute, async (c) => {
     const auth = authorize(c, "tasks:write");
     if ("denied" in auth) return auth.denied;
-    const { user } = auth.caller;
+    const { actor: me } = auth.caller;
     const { key, actorId } = c.req.valid("param");
     const { role } = c.req.valid("json");
     const { result } = await transactWithEvents<
@@ -217,7 +219,7 @@ export function registerProjectRoutes(
       | { problem: "actor-not-eligible" }
       | { member: ProjectMember; added: boolean }
     >(db, async (tx) => {
-      const lookup = await projectFor(tx, user, projectKeyIs(key), "manage");
+      const lookup = await projectFor(tx, me, projectKeyIs(key), "manage");
       if ("problem" in lookup) return { result: lookup, events: [] };
       const projectId = lookup.found.row.id;
       const [target] = await actorSummaries(tx).where(eq(actor.id, actorId));
@@ -237,11 +239,12 @@ export function registerProjectRoutes(
           events: [
             newEvent(
               "project.member_added",
-              user,
+              me,
               subject,
               { object: member },
               projectId,
             ),
+            ...projectAccessChanged(me, target, { added: projectId }),
           ],
         };
       }
@@ -265,7 +268,7 @@ export function registerProjectRoutes(
         events: [
           newEvent(
             "project.member_updated",
-            user,
+            me,
             subject,
             { object: member, previous: { role: current.role } },
             projectId,
@@ -282,16 +285,16 @@ export function registerProjectRoutes(
   app.openapi(removeProjectMemberRoute, async (c) => {
     const auth = authorize(c, "tasks:write");
     if ("denied" in auth) return auth.denied;
-    const { user } = auth.caller;
+    const { actor: me } = auth.caller;
     const { key, actorId } = c.req.valid("param");
     const { result } = await transactWithEvents<ProjectRefusal | null>(
       db,
       async (tx) => {
         const lookup = await projectFor(
           tx,
-          user,
+          me,
           projectKeyIs(key),
-          actorId === user.id ? "read" : "manage",
+          actorId === me.id ? "read" : "manage",
         );
         if ("problem" in lookup) return { result: lookup, events: [] };
         const projectId = lookup.found.row.id;
@@ -314,11 +317,12 @@ export function registerProjectRoutes(
           events: [
             newEvent(
               "project.member_removed",
-              user,
+              me,
               { type: "project", id: projectId },
               { object: toProjectMember({ ...target, role: removed.role }) },
               projectId,
             ),
+            ...projectAccessChanged(me, target, { removed: projectId }),
             ...returned,
           ],
         };

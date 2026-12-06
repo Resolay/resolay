@@ -1,16 +1,33 @@
 import { Scope } from "@resolay/schema";
 import fc from "fast-check";
 import { describe, expect, test } from "vitest";
-import { grantScopes, scopesOfRole } from "../src/auth/scopes.ts";
+import { grantScopes, scopesHeldBy } from "../src/auth/scopes.ts";
 import { base62, base62Length } from "../src/auth/secrets.ts";
 import {
+  agentTokenPrefix,
   displayPrefix,
-  newPersonalTokenSecret,
-  parsePersonalTokenSecret,
+  newTokenSecret,
+  parseTokenSecret,
+  personalTokenPrefix,
+  type TokenKind,
 } from "../src/auth/tokens.ts";
 import { decodeCursor, pageOf } from "../src/http/pagination.ts";
 
 const scope = fc.constantFrom(...Scope.options);
+
+const prefixOf: Record<TokenKind, string> = {
+  human: personalTokenPrefix,
+  agent: agentTokenPrefix,
+};
+const tokenKind = fc.constantFrom<TokenKind>("human", "agent");
+const secretBody = new RegExp(`^[0-9A-Za-z]{${base62Length}}$`);
+
+function isSecret(value: string): boolean {
+  return Object.values(prefixOf).some(
+    (prefix) =>
+      value.startsWith(prefix) && secretBody.test(value.slice(prefix.length)),
+  );
+}
 
 describe("scope grants", () => {
   test("a grant succeeds exactly when every requested scope is held, and never exceeds the held set", () => {
@@ -35,14 +52,16 @@ describe("scope grants", () => {
     );
   });
 
-  test("members never hold the admin or webhooks:manage scope", () => {
-    expect(scopesOfRole("member").has("admin")).toBe(false);
-    expect(scopesOfRole("member").has("webhooks:manage")).toBe(false);
-    expect(new Set(scopesOfRole("admin"))).toEqual(new Set(Scope.options));
+  test("members and agents never hold the admin or webhooks:manage scope", () => {
+    for (const holder of ["member", "agent"] as const) {
+      expect(scopesHeldBy(holder).has("admin")).toBe(false);
+      expect(scopesHeldBy(holder).has("webhooks:manage")).toBe(false);
+    }
+    expect(new Set(scopesHeldBy("admin"))).toEqual(new Set(Scope.options));
   });
 });
 
-describe("personal access token secrets", () => {
+describe("token secrets", () => {
   test("every 32-byte value encodes to 43 base62 characters, and distinct values stay distinct", () => {
     fc.assert(
       fc.property(
@@ -60,31 +79,37 @@ describe("personal access token secrets", () => {
     );
   });
 
-  test("generated secrets parse, and their display prefix is rsp_ plus 8 characters", () => {
-    for (let i = 0; i < 200; i++) {
-      const secret = newPersonalTokenSecret();
-      expect(parsePersonalTokenSecret(secret)).toBe(secret);
-      expect(displayPrefix(secret)).toMatch(/^rsp_[0-9A-Za-z]{8}$/);
-    }
+  test("generated secrets parse back to their kind, and their display prefix is the kind's prefix plus 8 characters", () => {
+    fc.assert(
+      fc.property(tokenKind, (kind) => {
+        const secret = newTokenSecret(kind);
+        expect(parseTokenSecret(secret)).toEqual({ kind, secret });
+        const shown = displayPrefix({ kind, secret });
+        expect(shown.startsWith(prefixOf[kind])).toBe(true);
+        expect(shown.slice(prefixOf[kind].length)).toMatch(/^[0-9A-Za-z]{8}$/);
+      }),
+      { numRuns: 200 },
+    );
   });
 
   test("strings that are not secrets do not parse", () => {
     fc.assert(
       fc.property(fc.string(), (value) => {
-        fc.pre(!/^rsp_[0-9A-Za-z]{43}$/.test(value));
-        expect(parsePersonalTokenSecret(value)).toBeNull();
+        fc.pre(!isSecret(value));
+        expect(parseTokenSecret(value)).toBeNull();
       }),
     );
   });
 
-  test("a valid secret body behind any prefix other than rsp_ does not parse", () => {
+  test("a valid secret body behind any prefix other than a token kind's does not parse", () => {
     fc.assert(
       fc.property(
         fc.stringMatching(/^[a-z]{1,4}_([a-z]{1,4}_)?$/),
-        (prefix) => {
-          fc.pre(prefix !== "rsp_");
-          const body = newPersonalTokenSecret().slice("rsp_".length);
-          expect(parsePersonalTokenSecret(`${prefix}${body}`)).toBeNull();
+        tokenKind,
+        (prefix, kind) => {
+          fc.pre(!Object.values(prefixOf).includes(prefix));
+          const body = newTokenSecret(kind).slice(prefixOf[kind].length);
+          expect(parseTokenSecret(`${prefix}${body}`)).toBeNull();
         },
       ),
     );

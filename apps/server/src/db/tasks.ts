@@ -1,4 +1,5 @@
 import {
+  type Actor,
   ActorId,
   ActorRef,
   type ChildCounts,
@@ -19,7 +20,6 @@ import {
   type TaskSort,
   taskIdentifierPattern,
   type UpdateTask,
-  type User,
   type ValidationIssue,
 } from "@resolay/schema";
 import {
@@ -38,6 +38,7 @@ import {
   sql,
 } from "drizzle-orm";
 import { z } from "zod";
+import { isWorkspaceAdmin } from "../auth/scopes.ts";
 import {
   blockedState,
   type Dependent,
@@ -185,50 +186,50 @@ function refCondition(ref: TaskRef): SQL {
   );
 }
 
-export function visibleTo(user: User): SQL | undefined {
-  if (user.role === "admin") return undefined;
+export function visibleTo(reader: Actor): SQL | undefined {
+  if (isWorkspaceAdmin(reader)) return undefined;
   return inArray(
     task.projectId,
-    sql`(select ${projectMember.projectId} from ${projectMember} where ${projectMember.actorId} = ${user.id})`,
+    sql`(select ${projectMember.projectId} from ${projectMember} where ${projectMember.actorId} = ${reader.id})`,
   );
 }
 
-export function readableBy(user: User): SQL<boolean> {
-  return sql<boolean>`${visibleTo(user) ?? sql`true`}`;
+export function readableBy(reader: Actor): SQL<boolean> {
+  return sql<boolean>`${visibleTo(reader) ?? sql`true`}`;
 }
 
 export async function findTask(
   db: Queryable,
-  user: User,
+  reader: Actor,
   ref: TaskRef,
 ): Promise<Task | null> {
   const [row] = await tasksQuery(db).where(
-    and(refCondition(ref), visibleTo(user)),
+    and(refCondition(ref), visibleTo(reader)),
   );
   return row ? toTask(row) : null;
 }
 
 export async function locateTask(
   db: Queryable,
-  user: User,
+  reader: Actor,
   ref: TaskRef,
 ): Promise<{ id: TaskId; projectId: ProjectId } | null> {
   const [row] = await db
     .select({ id: task.id, projectId: task.projectId })
     .from(task)
     .innerJoin(project, eq(project.id, task.projectId))
-    .where(and(refCondition(ref), visibleTo(user)));
+    .where(and(refCondition(ref), visibleTo(reader)));
   return row ?? null;
 }
 
 async function withParent(
   tx: Transaction,
-  user: User,
+  reader: Actor,
   { parentId, ...request }: UpdateTask,
 ): Promise<TaskPatch | null> {
   if (parentId === undefined) return request;
   if (parentId === null) return { ...request, parentId };
-  const parent = await locateTask(tx, user, parentId);
+  const parent = await locateTask(tx, reader, parentId);
   return parent && { ...request, parentId: parent.id };
 }
 
@@ -689,7 +690,7 @@ async function writeEachTask(
 
 export function moveTasksOfStatus(
   tx: Transaction,
-  by: User,
+  by: Actor,
   from: StatusId,
   to: StatusId,
 ): Promise<NewEvent[]> {
@@ -703,7 +704,7 @@ export function moveTasksOfStatus(
 
 export function removeLabelFromTasks(
   tx: Transaction,
-  by: User,
+  by: Actor,
   labelId: LabelId,
 ): Promise<NewEvent[]> {
   return writeEachTask(
@@ -728,7 +729,7 @@ function movesInGraph(patch: UpdateTask): boolean {
 
 export async function createTask(
   tx: Transaction,
-  by: User,
+  by: Actor,
   { projectId, ...request }: CreateTask,
 ): Promise<Refusable<TaskWrite, TaskWriteRefusal>> {
   const lookup = await projectFor(tx, by, eq(project.id, projectId), "read");
@@ -753,7 +754,7 @@ export async function createTask(
 
 export async function updateTask(
   tx: Transaction,
-  by: User,
+  by: Actor,
   ref: TaskRef,
   request: UpdateTask,
   expectedVersion: number | null,
@@ -797,7 +798,7 @@ export async function updateTask(
 
 export async function setTaskArchived(
   tx: Transaction,
-  by: User,
+  by: Actor,
   ref: TaskRef,
   archived: boolean,
 ): Promise<Refusable<Task, { problem: "not-found" }>> {
@@ -912,7 +913,7 @@ export type TaskPage = { data: Task[]; nextCursor: string | null };
 
 async function locateNamedTasks<Name extends string>(
   db: Queryable,
-  user: User,
+  reader: Actor,
   refs: Record<Name, TaskRef | undefined>,
 ): Promise<Record<Name, TaskId | undefined> | null> {
   const located: [Name, TaskId | undefined][] = [];
@@ -924,7 +925,7 @@ async function locateNamedTasks<Name extends string>(
       located.push([name, undefined]);
       continue;
     }
-    const found = await locateTask(db, user, ref);
+    const found = await locateTask(db, reader, ref);
     if (!found) return null;
     located.push([name, found.id]);
   }
@@ -937,7 +938,7 @@ function descendantsOf(ancestorId: TaskId): SQL {
 
 export async function listTasks(
   db: Queryable,
-  user: User,
+  reader: Actor,
   query: TaskListQuery,
 ): Promise<
   | TaskPage
@@ -946,7 +947,7 @@ export async function listTasks(
 > {
   const start = decodeTaskCursor(query.cursor, query.sort);
   if (!start.valid) return { problem: "validation", errors: start.errors };
-  const named = await locateNamedTasks(db, user, {
+  const named = await locateNamedTasks(db, reader, {
     parent: query.parent,
     ancestor: query.ancestor,
     blocks: query.blocks,
@@ -957,7 +958,7 @@ export async function listTasks(
   if (query.project !== undefined) {
     const lookup = await projectFor(
       db,
-      user,
+      reader,
       projectKeyIs(query.project),
       "read",
     );
@@ -965,13 +966,13 @@ export async function listTasks(
     inProject = eq(task.projectId, lookup.found.row.id);
   }
   const actorOf = (filter: ActorId | "me") =>
-    filter === "me" ? user.id : filter;
+    filter === "me" ? reader.id : filter;
   const { descending, key } = sortOf(query.sort);
   const after = start.after;
   const rows = await tasksQuery(db)
     .where(
       and(
-        visibleTo(user),
+        visibleTo(reader),
         inProject,
         named.parent === undefined
           ? undefined

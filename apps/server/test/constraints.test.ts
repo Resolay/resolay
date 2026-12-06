@@ -106,10 +106,21 @@ describe("database constraints", () => {
     const { rows } = await pool.query("SELECT actor_id FROM app_user");
     await expect(
       pool.query(
-        "INSERT INTO api_token (actor_id, name, prefix, hash, scopes) VALUES ($1, 'x', 'x', '\\x00', ARRAY['root'])",
+        "INSERT INTO api_token (actor_id, kind, name, prefix, hash, scopes) VALUES ($1, 'human', 'x', 'x', '\\x00', ARRAY['root'])",
         [rows[0].actor_id],
       ),
     ).rejects.toThrow(/api_token_known_scopes/);
+  });
+
+  test("a token's kind is its actor's kind, so a person's token cannot be presented as an agent's", async () => {
+    const { pool } = await setUpWorkspace();
+    const { rows } = await pool.query("SELECT actor_id FROM app_user");
+    await expect(
+      pool.query(
+        "INSERT INTO api_token (actor_id, kind, name, prefix, hash, scopes) VALUES ($1, 'agent', 'x', 'x', '\\x00', ARRAY['read'])",
+        [rows[0].actor_id],
+      ),
+    ).rejects.toThrow(/api_token_actor_kind/);
   });
 
   test("an SSO identity can never belong to the break-glass admin, though a member's can", async () => {

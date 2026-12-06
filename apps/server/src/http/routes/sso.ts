@@ -39,7 +39,7 @@ import { open, type SecretKey, seal } from "../../secret-box.ts";
 import type { AppDependencies } from "../app.ts";
 import {
   type AppEnv,
-  authorize,
+  authorizeHuman,
   authorizeSession,
   clientInfo,
   setSessionCookie,
@@ -194,7 +194,7 @@ export function registerSsoRoutes(
     const { slug } = c.req.valid("param");
     const provider = await findEnabledProvider(db, slug);
     if (!provider) return problem(c, "not-found");
-    const { user } = auth.caller;
+    const { user } = auth;
     if (user.breakGlass) {
       await audit(db, {
         action: "sso-link",
@@ -223,7 +223,7 @@ export function registerSsoRoutes(
     const intent: FlowIntent = flow.linkUserId
       ? { kind: "link", userId: flow.linkUserId }
       : { kind: "sign-in" };
-    if (intent.kind === "link" && c.get("caller")?.user.id !== intent.userId) {
+    if (intent.kind === "link" && c.get("caller")?.actor.id !== intent.userId) {
       return problem(c, "unauthenticated");
     }
     const provider = await findEnabledProvider(db, slug);
@@ -269,7 +269,7 @@ export function registerSsoRoutes(
   });
 
   app.openapi(listIdentitiesRoute, async (c) => {
-    const auth = authorize(c, "read");
+    const auth = authorizeHuman(c, "read");
     if ("denied" in auth) return auth.denied;
     const { limit, cursor } = c.req.valid("query");
     const start = decodeCursor(cursor);
@@ -292,7 +292,7 @@ export function registerSsoRoutes(
       )
       .where(
         and(
-          eq(userIdentity.userId, auth.caller.user.id),
+          eq(userIdentity.userId, auth.user.id),
           start.after ? gt(userIdentity.id, start.after) : undefined,
         ),
       )
@@ -305,7 +305,7 @@ export function registerSsoRoutes(
     const auth = authorizeSession(c, "read");
     if ("denied" in auth) return auth.denied;
     const { id } = c.req.valid("param");
-    const userId = auth.caller.user.id;
+    const userId = auth.user.id;
     const outcome = await db.transaction(async (tx) => {
       const paths = (await lockSignInPaths(tx, [userId])).get(userId);
       const target = paths?.identities.find((identity) => identity.id === id);

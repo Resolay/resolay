@@ -5,6 +5,7 @@ import {
   loginRoute,
   logoutRoute,
   meRoute,
+  Scope,
   setupRoute,
   type User,
 } from "@resolay/schema";
@@ -18,6 +19,7 @@ import {
   loginAttemptDetail,
   loginBlockedForSeconds,
 } from "../../auth/throttle.ts";
+import { joinedProjects } from "../../db/projects.ts";
 import { actor, appUser, identityProvider } from "../../db/schema.ts";
 import { toUser, userColumns } from "../../db/users.ts";
 import { defaultWorkspaceSettings, readWorkspace } from "../../db/workspace.ts";
@@ -150,9 +152,17 @@ export function registerAuthRoutes(
     return c.body(null, 204);
   });
 
-  app.openapi(meRoute, (c) => {
+  app.openapi(meRoute, async (c) => {
     const auth = authorize(c, "read");
     if ("denied" in auth) return auth.denied;
-    return c.json(auth.caller.user, 200);
+    const { actor: me, scopes } = auth.caller;
+    return c.json(
+      {
+        ...me,
+        scopes: Scope.options.filter((scope) => scopes.has(scope)),
+        projects: await joinedProjects(db, me.id),
+      },
+      200,
+    );
   });
 }

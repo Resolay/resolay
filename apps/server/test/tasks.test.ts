@@ -1182,7 +1182,12 @@ describe("archive and restore", () => {
     );
 
     const events = await eventsOf(workspace, created.id);
-    expect(events.map((event) => [event.type, event.data.object])).toEqual([
+    expect(
+      events.map((event) => [
+        event.type,
+        "object" in event.data ? event.data.object : null,
+      ]),
+    ).toEqual([
       ["task.created", created],
       ["task.archived", archived],
       ["task.restored", restored],

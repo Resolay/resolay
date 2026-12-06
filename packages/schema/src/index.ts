@@ -1,4 +1,5 @@
 export * from "./actors.ts";
+export * from "./agents.ts";
 export * from "./auth.ts";
 export * from "./comments.ts";
 export * from "./directory.ts";
@@ -6,6 +7,7 @@ export * from "./events.ts";
 export * from "./health.ts";
 export * from "./identity-providers.ts";
 export * from "./labels.ts";
+export * from "./me.ts";
 export * from "./openapi.ts";
 export * from "./pagination.ts";
 export * from "./problem.ts";
