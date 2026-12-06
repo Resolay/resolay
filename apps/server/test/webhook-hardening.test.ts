@@ -116,6 +116,7 @@ describe("webhook hardening", () => {
       "{}",
       loopbackAllowed,
       30_000,
+      { readBody: true },
     );
     halfAnswer.close();
     expect(result.kind).toBe("failed");
@@ -178,7 +179,9 @@ describe("webhook hardening", () => {
     const workspace = await setUpWorkspace();
     const receiver = await startReceiver();
     const hook = await subscribe(workspace, receiver.url);
-    receiver.respondWith([429], { "retry-after": "99999999999999" });
+    receiver.respondWith([
+      { status: 429, headers: { "retry-after": "99999999999999" } },
+    ]);
     await addUser(workspace, "mia");
     await dispatchOnce(dispatcherFor(workspace));
     const { rows } = await workspace.pool.query(

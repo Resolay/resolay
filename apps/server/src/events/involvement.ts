@@ -1,4 +1,4 @@
-import type { ActorId, EventType } from "@resolay/schema";
+import type { ActorId, ChatEventType, EventType } from "@resolay/schema";
 import { closedBy } from "../chat/content.ts";
 import type { NewEvent } from "./log.ts";
 
@@ -54,7 +54,7 @@ type PostedToChannel<Type extends EventType> = (
   event: EventOf<Type>,
 ) => boolean;
 
-const channelPosts: { [Type in EventType]?: PostedToChannel<Type> } = {
+const channelPosts: { [Type in ChatEventType]: PostedToChannel<Type> } = {
   "task.created": () => true,
   "task.assigned": () => true,
   "task.delegated": () => true,
@@ -65,10 +65,10 @@ const channelPosts: { [Type in EventType]?: PostedToChannel<Type> } = {
 };
 
 export function notifiesChannel(event: NewEvent): boolean {
-  const rule = channelPosts[event.type] as
-    | PostedToChannel<EventType>
-    | undefined;
-  return rule?.(event as never) ?? false;
+  const posts = channelPosts as Partial<
+    Record<EventType, PostedToChannel<EventType>>
+  >;
+  return posts[event.type]?.(event as never) ?? false;
 }
 
 type NotifiedBy<Type extends EventType> = (

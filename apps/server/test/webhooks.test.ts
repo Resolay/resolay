@@ -144,7 +144,7 @@ describe("webhook delivery", () => {
     const workspace = await setUpWorkspace();
     const receiver = await startReceiver();
     const hook = await subscribe(workspace, receiver.url);
-    receiver.respondWith([500, 503]);
+    receiver.respondWith([{ status: 500 }, { status: 503 }]);
     await addUser(workspace, "mia");
     const deps = dispatcherFor(workspace);
     await dispatchOnce(deps);
@@ -177,7 +177,7 @@ describe("webhook delivery", () => {
     const workspace = await setUpWorkspace();
     const receiver = await startReceiver();
     const hook = await subscribe(workspace, receiver.url);
-    receiver.respondWith([429], { "retry-after": "600" });
+    receiver.respondWith([{ status: 429, headers: { "retry-after": "600" } }]);
     await addUser(workspace, "mia");
     await dispatchOnce(dispatcherFor(workspace));
     const [delivery] = await deliveries(workspace, hook.id);
@@ -190,7 +190,7 @@ describe("webhook delivery", () => {
     const workspace = await setUpWorkspace();
     const receiver = await startReceiver();
     const hook = await subscribe(workspace, receiver.url);
-    receiver.respondWith([410]);
+    receiver.respondWith([{ status: 410 }]);
     await addUser(workspace, "mia");
     await dispatchOnce(dispatcherFor(workspace));
     expect((await subscription(workspace, hook.id)).disabledReason).toBe(
@@ -213,7 +213,7 @@ describe("webhook delivery", () => {
     const workspace = await setUpWorkspace();
     const receiver = await startReceiver();
     const hook = await subscribe(workspace, receiver.url);
-    receiver.respondWith(Array(maxAttempts).fill(500));
+    receiver.respondWith(Array(maxAttempts).fill({ status: 500 }));
     await addUser(workspace, "mia");
     const deps = dispatcherFor(workspace);
     for (let attempt = 0; attempt < maxAttempts; attempt++) {

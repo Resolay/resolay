@@ -4,16 +4,6 @@ import { chatMaxAttempts, dispatchOnce } from "../src/events/dispatcher.ts";
 import { parseEgressAllow } from "../src/events/egress.ts";
 import { open } from "../src/secret-box.ts";
 import {
-  type ChatReceiver,
-  discordRateLimitedInBody,
-  discordUnknownWebhook,
-  rateLimitedByHeader,
-  serviceBroken,
-  slackAccepted,
-  slackSays,
-  startChatReceiver,
-} from "./chat-receiver.ts";
-import {
   appFor,
   type Credentials,
   dispatcherFor,
@@ -28,6 +18,7 @@ import {
   setUpWorkspace,
   type Workspace,
 } from "./fixtures.ts";
+import { type Receiver, type Reply, startReceiver } from "./receiver.ts";
 import {
   link,
   newTask,
@@ -38,6 +29,31 @@ import {
   type TestProject,
   written,
 } from "./task-fixtures.ts";
+
+const slackAccepted: Reply = { status: 200, body: "ok" };
+
+const discordUnknownWebhook: Reply = {
+  status: 404,
+  body: JSON.stringify({ code: 10015, message: "Unknown Webhook" }),
+};
+
+const slackSays = (text: string, status = 200): Reply => ({
+  status,
+  body: text,
+});
+
+const discordRateLimitedInBody = (seconds: number): Reply => ({
+  status: 429,
+  body: JSON.stringify({ retry_after: seconds }),
+});
+
+const rateLimitedByHeader = (seconds: number): Reply => ({
+  status: 429,
+  body: "rate_limited",
+  headers: { "retry-after": String(seconds) },
+});
+
+const serviceBroken: Reply = { status: 500 };
 
 async function connectProjectChannel(
   workspace: Workspace,
@@ -152,11 +168,17 @@ async function makeDue(workspace: Workspace): Promise<void> {
   );
 }
 
-function spoken(receiver: ChatReceiver): string[] {
-  return receiver.posted
-    .map(({ body }) => {
-      const message = body as { content?: string; text?: string };
-      return message.content ?? message.text ?? "";
+function posted(receiver: Receiver): Record<string, unknown>[] {
+  return receiver.received.map(
+    ({ body }) => JSON.parse(body) as Record<string, unknown>,
+  );
+}
+
+function spoken(receiver: Receiver): string[] {
+  return posted(receiver)
+    .map((message) => {
+      const { content, text } = message as { content?: string; text?: string };
+      return content ?? text ?? "";
     })
     .map((line) => line.replaceAll(/\[([^\]]+)\]\([^)]+\)/g, "$1"))
     .toSorted();
@@ -197,25 +219,26 @@ describe("managing chat integrations", () => {
   test("a chat integration answers with the URL's host and last four characters, and stores the URL encrypted", async () => {
     const workspace = await setUpWorkspace();
     await createProject(workspace, workspace.admin, "ENG");
-    const receiver = await startChatReceiver();
+    const receiver = await startReceiver();
     const channel = await connectProjectChannel(workspace, "ENG", receiver.url);
-    expect(channel.url).toBe(`${new URL(receiver.url).host}…tok3`);
+    const { host, pathname } = new URL(receiver.url);
+    expect(channel.url).toBe(`${host}…${receiver.url.slice(-4)}`);
     expect(
       JSON.stringify(await listedProjectChannels(workspace, "ENG")),
-    ).not.toContain("/webhooks/channel/");
+    ).not.toContain(pathname);
     const { rows } = await workspace.pool.query<{ url: Buffer }>(
       "SELECT url FROM chat_integration WHERE id = $1",
       [channel.id],
     );
     const sealed = rows[0]?.url as Buffer;
-    expect(sealed.toString("utf8")).not.toContain("tok3");
+    expect(sealed.toString("utf8")).not.toContain(pathname);
     expect(open(secretKey, sealed)).toBe(receiver.url);
   });
 
   test("saving a private or plain-http URL is refused unless RESOLAY_EGRESS_ALLOW lists it", async () => {
     const workspace = await setUpWorkspace();
     await createProject(workspace, workspace.admin, "ENG");
-    const receiver = await startChatReceiver();
+    const receiver = await startReceiver();
     const strict = appFor(workspace, {
       egressAllow: parseEgressAllow(undefined),
     });
@@ -250,7 +273,7 @@ describe("managing chat integrations", () => {
 
   test("a project channel is managed by project admins and workspace admins, and a plain member is refused", async () => {
     const { workspace, ada, mia } = await teamWithProject();
-    const receiver = await startChatReceiver();
+    const receiver = await startReceiver();
     refused(
       await send(
         workspace.app,
@@ -305,7 +328,7 @@ describe("managing chat integrations", () => {
 
   test("a personal channel is for people, so an agent is refused with humans-only", async () => {
     const workspace = await setUpWorkspace();
-    const receiver = await startChatReceiver();
+    const receiver = await startReceiver();
     const buildBot = await addAgent(workspace, "build-bot");
     const asAgent = await agentToken(workspace, buildBot.id);
     refused(
@@ -325,7 +348,7 @@ describe("managing chat integrations", () => {
 
   test("another person's personal channel answers not-found, and its owner may pause it", async () => {
     const { workspace, ada, mia } = await teamWithProject();
-    const receiver = await startChatReceiver();
+    const receiver = await startReceiver();
     const mine = await connectMyChannel(
       workspace,
       ada.credentials,
@@ -363,7 +386,7 @@ describe("managing chat integrations", () => {
 
   test("an empty PATCH answers the integration unchanged", async () => {
     const { workspace } = await teamWithProject();
-    const receiver = await startChatReceiver();
+    const receiver = await startReceiver();
     const channel = await connectProjectChannel(workspace, "ENG", receiver.url);
     const sent = await patchChannel(workspace, channel.id, {});
     expect(sent.status).toBe(200);
@@ -372,7 +395,7 @@ describe("managing chat integrations", () => {
 
   test("types belong to a project channel and mentions to a personal one", async () => {
     const { workspace, ada } = await teamWithProject();
-    const receiver = await startChatReceiver();
+    const receiver = await startReceiver();
     const channel = await connectProjectChannel(workspace, "ENG", receiver.url);
     const mine = await connectMyChannel(
       workspace,
@@ -398,7 +421,7 @@ describe("managing chat integrations", () => {
 describe("what a project channel posts", () => {
   test("a project channel posts the default set: created, assigned, delegated, unblocked, children_resolved, completed, and canceled", async () => {
     const { workspace, project, ada, mia } = await teamWithProject();
-    const receiver = await startChatReceiver();
+    const receiver = await startReceiver();
     await connectProjectChannel(workspace, "ENG", receiver.url);
     const exporter = await newTask(workspace, ada.credentials, {
       projectId: project.id,
@@ -438,7 +461,6 @@ describe("what a project channel posts", () => {
       await patchTask(workspace, ada.credentials, exporter.id, { priority: 2 }),
     );
     await dispatchOnce(dispatcherFor(workspace));
-    await receiver.waitFor(9);
     expect(spoken(receiver)).toEqual(
       [
         "ada created ENG-1 Add CSV export",
@@ -456,9 +478,9 @@ describe("what a project channel posts", () => {
 
   test("the posted message links the task identifier to the public URL, for Discord and for Slack", async () => {
     const { workspace, project, ada } = await teamWithProject();
-    const discord = await startChatReceiver();
-    const slack = await startChatReceiver();
-    slack.answerWith([slackAccepted]);
+    const discord = await startReceiver();
+    const slack = await startReceiver();
+    slack.respondWith([slackAccepted]);
     await connectProjectChannel(workspace, "ENG", discord.url);
     await connectProjectChannel(workspace, "ENG", slack.url, {
       target: "slack",
@@ -468,15 +490,13 @@ describe("what a project channel posts", () => {
       title: "Add CSV export",
     });
     await dispatchOnce(dispatcherFor(workspace));
-    await discord.waitFor(1);
-    await slack.waitFor(1);
-    expect(discord.posted[0]?.body).toMatchObject({
+    expect(posted(discord)[0]).toMatchObject({
       content:
         "ada created [ENG-1](https://resolay.test/tasks/ENG-1) Add CSV export",
       embeds: [{ url: "https://resolay.test/tasks/ENG-1" }],
       allowed_mentions: { parse: [] },
     });
-    expect(slack.posted[0]?.body).toMatchObject({
+    expect(posted(slack)[0]).toMatchObject({
       text: "ada created ENG-1 Add CSV export",
       blocks: [
         {
@@ -490,7 +510,7 @@ describe("what a project channel posts", () => {
 
   test("a posted message names the task by the title it carries when the message is sent", async () => {
     const { workspace, project, ada } = await teamWithProject();
-    const receiver = await startChatReceiver();
+    const receiver = await startReceiver();
     await connectProjectChannel(workspace, "ENG", receiver.url);
     const task = await newTask(workspace, ada.credentials, {
       projectId: project.id,
@@ -502,7 +522,6 @@ describe("what a project channel posts", () => {
       }),
     );
     await dispatchOnce(dispatcherFor(workspace));
-    await receiver.waitFor(1);
     expect(spoken(receiver)).toEqual([
       "ada created ENG-1 Add CSV and JSON export",
     ]);
@@ -510,8 +529,8 @@ describe("what a project channel posts", () => {
 
   test("a task move and a label change post nothing to a default-set channel", async () => {
     const { workspace, project, ada } = await teamWithProject();
-    const engineering = await startChatReceiver();
-    const operations = await startChatReceiver();
+    const engineering = await startReceiver();
+    const operations = await startReceiver();
     const other = await projectWithStatuses(workspace, ada.credentials, "OPS");
     const task = await newTask(workspace, ada.credentials, {
       projectId: project.id,
@@ -536,12 +555,12 @@ describe("what a project channel posts", () => {
       }),
     );
     await dispatchOnce(dispatcherFor(workspace));
-    expect([engineering.posted, operations.posted]).toEqual([[], []]);
+    expect([engineering.received, operations.received]).toEqual([[], []]);
   });
 
   test("a project channel that chose comment.created posts ordinary comments, not progress notes or hand-off notes", async () => {
     const { workspace, project, ada, mia } = await teamWithProject();
-    const receiver = await startChatReceiver();
+    const receiver = await startReceiver();
     const buildBot = await addAgent(workspace, "build-bot");
     await setMember(workspace, "ENG", buildBot.id);
     const asAgent = await agentToken(workspace, buildBot.id);
@@ -572,13 +591,12 @@ describe("what a project channel posts", () => {
       }),
     );
     await dispatchOnce(dispatcherFor(workspace));
-    await receiver.waitFor(1);
     expect(spoken(receiver)).toEqual(["ada commented on ENG-1 Add CSV export"]);
   });
 
   test("a project channel with chosen types posts only those", async () => {
     const { workspace, project, ada } = await teamWithProject();
-    const receiver = await startChatReceiver();
+    const receiver = await startReceiver();
     await connectProjectChannel(workspace, "ENG", receiver.url, {
       types: ["task.created"],
     });
@@ -593,7 +611,6 @@ describe("what a project channel posts", () => {
       }),
     );
     await dispatchOnce(dispatcherFor(workspace));
-    await receiver.waitFor(1);
     expect(spoken(receiver)).toEqual(["ada created ENG-1 Add CSV export"]);
   });
 });
@@ -601,7 +618,7 @@ describe("what a project channel posts", () => {
 describe("what a personal channel posts", () => {
   test("a personal channel posts when someone else makes the user the holder, and not when the user does it themself", async () => {
     const { workspace, project, ada, mia } = await teamWithProject();
-    const receiver = await startChatReceiver();
+    const receiver = await startReceiver();
     await connectMyChannel(workspace, mia.credentials, receiver.url);
     await newTask(workspace, mia.credentials, {
       projectId: project.id,
@@ -614,7 +631,6 @@ describe("what a personal channel posts", () => {
       assigneeId: mia.id,
     });
     await dispatchOnce(dispatcherFor(workspace));
-    await receiver.waitFor(1);
     expect(spoken(receiver)).toEqual([
       "ada assigned ENG-2 Fix the importer to mia",
     ]);
@@ -622,7 +638,7 @@ describe("what a personal channel posts", () => {
 
   test("a write that changes the assignee and the delegate together posts one message", async () => {
     const { workspace, project, ada, mia } = await teamWithProject();
-    const receiver = await startChatReceiver();
+    const receiver = await startReceiver();
     const noa = await person(workspace, "noa");
     await setMember(workspace, "ENG", noa.id);
     const channel = await connectMyChannel(
@@ -643,7 +659,6 @@ describe("what a personal channel posts", () => {
       }),
     );
     await dispatchOnce(dispatcherFor(workspace));
-    await receiver.waitFor(1);
     expect(spoken(receiver)).toHaveLength(1);
     expect(spoken(receiver)[0]).toContain("ENG-1 Ship the CLI");
     expect(await deliveriesOf(workspace, channel.id)).toMatchObject([
@@ -653,8 +668,8 @@ describe("what a personal channel posts", () => {
 
   test("a personal channel posts a mention only when mentions is true", async () => {
     const { workspace, project, ada, mia } = await teamWithProject();
-    const mentioning = await startChatReceiver();
-    const quiet = await startChatReceiver();
+    const mentioning = await startReceiver();
+    const quiet = await startReceiver();
     await connectMyChannel(workspace, mia.credentials, mentioning.url, {
       mentions: true,
     });
@@ -672,16 +687,15 @@ describe("what a personal channel posts", () => {
       "@mia @ada the format is settled.",
     );
     await dispatchOnce(dispatcherFor(workspace));
-    await mentioning.waitFor(1);
     expect(spoken(mentioning)).toEqual([
       "ada commented on ENG-1 Add CSV export",
     ]);
-    expect(quiet.posted).toEqual([]);
+    expect(quiet.received).toEqual([]);
   });
 
   test("a personal channel posts nothing about an event the user may not read", async () => {
     const { workspace, project, ada } = await teamWithProject();
-    const receiver = await startChatReceiver();
+    const receiver = await startReceiver();
     const outsider = await person(workspace, "noa");
     const channel = await connectMyChannel(
       workspace,
@@ -695,7 +709,7 @@ describe("what a personal channel posts", () => {
     });
     await comment(workspace, ada.credentials, task.id, "@noa any thoughts?");
     await dispatchOnce(dispatcherFor(workspace));
-    expect(receiver.posted).toEqual([]);
+    expect(receiver.received).toEqual([]);
     expect(await deliveriesOf(workspace, channel.id)).toEqual([]);
   });
 });
@@ -703,9 +717,9 @@ describe("what a personal channel posts", () => {
 describe("chat delivery", () => {
   async function channelWithOneEvent(
     target: ChatTarget = "discord",
-  ): Promise<{ team: Team; receiver: ChatReceiver; channel: ChatIntegration }> {
+  ): Promise<{ team: Team; receiver: Receiver; channel: ChatIntegration }> {
     const team = await teamWithProject();
-    const receiver = await startChatReceiver();
+    const receiver = await startReceiver();
     const channel = await connectProjectChannel(
       team.workspace,
       "ENG",
@@ -721,9 +735,9 @@ describe("chat delivery", () => {
 
   test("a Discord 404 disables the integration as gone after one attempt", async () => {
     const { team, receiver, channel } = await channelWithOneEvent();
-    receiver.answerWith([discordUnknownWebhook]);
+    receiver.respondWith([discordUnknownWebhook]);
     await dispatchOnce(dispatcherFor(team.workspace));
-    expect(receiver.posted).toHaveLength(1);
+    expect(receiver.received).toHaveLength(1);
     expect(await reasonOf(team.workspace, "ENG", channel.id)).toBe("gone");
     expect(await deliveriesOf(team.workspace, channel.id)).toMatchObject([
       { state: "dead", attempt: 1, lastStatus: 404 },
@@ -732,7 +746,7 @@ describe("chat delivery", () => {
 
   test("a Slack no_service body disables the integration as gone, whatever the status", async () => {
     const { team, receiver, channel } = await channelWithOneEvent("slack");
-    receiver.answerWith([slackSays("no_service")]);
+    receiver.respondWith([slackSays("no_service")]);
     await dispatchOnce(dispatcherFor(team.workspace));
     expect(await reasonOf(team.workspace, "ENG", channel.id)).toBe("gone");
     expect(await deliveriesOf(team.workspace, channel.id)).toMatchObject([
@@ -742,7 +756,7 @@ describe("chat delivery", () => {
 
   test("a Slack 403 action_prohibited is retried without disabling the integration", async () => {
     const { team, receiver, channel } = await channelWithOneEvent("slack");
-    receiver.answerWith([slackSays("action_prohibited", 403), slackAccepted]);
+    receiver.respondWith([slackSays("action_prohibited", 403), slackAccepted]);
     await dispatchOnce(dispatcherFor(team.workspace));
     expect(await reasonOf(team.workspace, "ENG", channel.id)).toBeNull();
     expect(await deliveriesOf(team.workspace, channel.id)).toMatchObject([
@@ -757,7 +771,7 @@ describe("chat delivery", () => {
 
   test("a 429 waits for Retry-After, from the header and from Discord's retry_after body", async () => {
     const header = await channelWithOneEvent("slack");
-    header.receiver.answerWith([rateLimitedByHeader(900)]);
+    header.receiver.respondWith([rateLimitedByHeader(900)]);
     await dispatchOnce(dispatcherFor(header.team.workspace));
     const [waited] = await deliveriesOf(
       header.team.workspace,
@@ -766,7 +780,7 @@ describe("chat delivery", () => {
     expect(waited?.waitsSeconds).toBeGreaterThan(800);
 
     const body = await channelWithOneEvent();
-    body.receiver.answerWith([discordRateLimitedInBody(900)]);
+    body.receiver.respondWith([discordRateLimitedInBody(900)]);
     await dispatchOnce(dispatcherFor(body.team.workspace));
     const [told] = await deliveriesOf(body.team.workspace, body.channel.id);
     expect(told?.waitsSeconds).toBeGreaterThan(800);
@@ -774,12 +788,12 @@ describe("chat delivery", () => {
 
   test("a chat delivery stops after four attempts and disables the integration as failing", async () => {
     const { team, receiver, channel } = await channelWithOneEvent();
-    receiver.answerWith(Array(chatMaxAttempts).fill(serviceBroken));
+    receiver.respondWith(Array(chatMaxAttempts).fill(serviceBroken));
     for (let attempt = 0; attempt < chatMaxAttempts; attempt++) {
       await makeDue(team.workspace);
       await dispatchOnce(dispatcherFor(team.workspace));
     }
-    expect(receiver.posted).toHaveLength(chatMaxAttempts);
+    expect(receiver.received).toHaveLength(chatMaxAttempts);
     expect(await deliveriesOf(team.workspace, channel.id)).toMatchObject([
       { state: "dead", attempt: chatMaxAttempts, lastStatus: 500 },
     ]);
@@ -791,7 +805,7 @@ describe("chat delivery", () => {
     await dispatchOnce(
       dispatcherFor(team.workspace, parseEgressAllow(undefined)),
     );
-    expect(receiver.posted).toEqual([]);
+    expect(receiver.received).toEqual([]);
     expect(await deliveriesOf(team.workspace, channel.id)).toMatchObject([
       { state: "pending", attempt: 1, lastError: "egress-blocked" },
     ]);
@@ -799,7 +813,7 @@ describe("chat delivery", () => {
 
   test("a paused integration posts nothing, and resuming it skips what happened while it was paused", async () => {
     const { workspace, project, ada } = await teamWithProject();
-    const receiver = await startChatReceiver();
+    const receiver = await startReceiver();
     const channel = await connectProjectChannel(workspace, "ENG", receiver.url);
     expect(
       (await patchChannel(workspace, channel.id, { disabledReason: "paused" }))
@@ -810,7 +824,7 @@ describe("chat delivery", () => {
       title: "Add CSV export",
     });
     await dispatchOnce(dispatcherFor(workspace));
-    expect(receiver.posted).toEqual([]);
+    expect(receiver.received).toEqual([]);
     expect(
       (await patchChannel(workspace, channel.id, { disabledReason: null }))
         .status,
@@ -820,7 +834,6 @@ describe("chat delivery", () => {
       title: "Update the changelog",
     });
     await dispatchOnce(dispatcherFor(workspace));
-    await receiver.waitFor(1);
     expect(spoken(receiver)).toEqual([
       "ada created ENG-2 Update the changelog",
     ]);

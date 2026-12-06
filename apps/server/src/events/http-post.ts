@@ -38,6 +38,7 @@ export function postJson(
   body: string,
   allow: EgressAllowList,
   timeoutMs: number,
+  { readBody }: { readBody: boolean } = { readBody: false },
 ): Promise<PostResult> {
   const host = hostOf(url);
   if (isIP(host) !== 0 && !destinationAllowed(allow, host, host)) {
@@ -57,6 +58,22 @@ export function postJson(
         lookup: checkedLookup(allow),
       },
       (response) => {
+        const header = response.headers["retry-after"];
+        const answered = (read: string) =>
+          settle({
+            kind: "response",
+            status: response.statusCode ?? 0,
+            retryAfterSeconds: retryAfterSeconds(
+              Array.isArray(header) ? header[0] : header,
+              new Date(),
+            ),
+            body: read,
+          });
+        if (!readBody) {
+          response.resume();
+          answered("");
+          return;
+        }
         const read: Buffer[] = [];
         let bytesRead = 0;
         response.on("data", (chunk: Buffer) => {
@@ -65,18 +82,9 @@ export function postJson(
           read.push(kept);
           bytesRead += kept.length;
         });
-        response.on("end", () => {
-          const header = response.headers["retry-after"];
-          settle({
-            kind: "response",
-            status: response.statusCode ?? 0,
-            retryAfterSeconds: retryAfterSeconds(
-              Array.isArray(header) ? header[0] : header,
-              new Date(),
-            ),
-            body: Buffer.concat(read).toString("utf8"),
-          });
-        });
+        response.on("end", () =>
+          answered(Buffer.concat(read).toString("utf8")),
+        );
         response.on("close", () =>
           settle({ kind: "failed", error: "response ended early" }),
         );

@@ -1,22 +1,15 @@
 import type { ChatTarget } from "@resolay/schema";
+import type { Outcome } from "../events/dispatcher.ts";
+import type { PostResult } from "../events/http-post.ts";
 import type { ChatNotice } from "./content.ts";
 import { discordMessage } from "./discord.ts";
 import { slackMessage } from "./slack.ts";
 
-export type ChatResponse = {
-  status: number;
-  body: string;
-  retryAfterSeconds: number | null;
-};
-
-export type ChatOutcome =
-  | { kind: "delivered" }
-  | { kind: "gone" }
-  | { kind: "failed"; retryAfterSeconds: number | null };
+export type ChatResponse = Extract<PostResult, { kind: "response" }>;
 
 type ChatTargetRules = {
   message: (notice: ChatNotice) => object;
-  outcomeOf: (response: ChatResponse) => ChatOutcome;
+  outcomeOf: (response: ChatResponse) => Outcome;
 };
 
 function accepted(status: number): boolean {
@@ -55,10 +48,12 @@ export const chatTargets: Record<ChatTarget, ChatTargetRules> = {
   discord: {
     message: discordMessage,
     outcomeOf: ({ status, body, retryAfterSeconds }) => {
-      if (accepted(status)) return { kind: "delivered" };
-      if (deletedOnTheChatSide(status)) return { kind: "gone" };
+      if (accepted(status)) return { kind: "succeeded", status };
+      if (deletedOnTheChatSide(status)) return { kind: "gone", status };
       return {
         kind: "failed",
+        status,
+        error: null,
         retryAfterSeconds:
           status === rateLimited
             ? (retryAfterSeconds ?? discordBodyRetryAfterSeconds(body))
@@ -73,11 +68,13 @@ export const chatTargets: Record<ChatTarget, ChatTargetRules> = {
         deletedOnTheChatSide(status) ||
         slackBodiesThatMeanGone.has(body.trim())
       ) {
-        return { kind: "gone" };
+        return { kind: "gone", status };
       }
-      if (accepted(status)) return { kind: "delivered" };
+      if (accepted(status)) return { kind: "succeeded", status };
       return {
         kind: "failed",
+        status,
+        error: null,
         retryAfterSeconds: status === rateLimited ? retryAfterSeconds : null,
       };
     },

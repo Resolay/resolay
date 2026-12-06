@@ -2,14 +2,22 @@ import { createServer, type IncomingHttpHeaders } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterAll } from "vitest";
 
+export type Reply = {
+  status: number;
+  body?: string;
+  headers?: Record<string, string>;
+};
+
 export type Received = { headers: IncomingHttpHeaders; body: string };
 
 export type Receiver = {
   url: string;
   received: Received[];
-  respondWith: (statuses: number[], headers?: Record<string, string>) => void;
+  respondWith: (replies: readonly Reply[]) => void;
   waitFor: (count: number, timeoutMs?: number) => Promise<Received[]>;
 };
+
+const accepted: Reply = { status: 204 };
 
 const servers: { close: () => void }[] = [];
 afterAll(() => {
@@ -18,8 +26,7 @@ afterAll(() => {
 
 export async function startReceiver(): Promise<Receiver> {
   const received: Received[] = [];
-  let statuses: number[] = [];
-  let extraHeaders: Record<string, string> = {};
+  let replies: Reply[] = [];
   const server = createServer((request, response) => {
     const chunks: Buffer[] = [];
     request.on("data", (chunk: Buffer) => chunks.push(chunk));
@@ -28,8 +35,9 @@ export async function startReceiver(): Promise<Receiver> {
         headers: request.headers,
         body: Buffer.concat(chunks).toString("utf8"),
       });
-      response.writeHead(statuses.shift() ?? 204, extraHeaders);
-      response.end();
+      const reply = replies.shift() ?? accepted;
+      response.writeHead(reply.status, reply.headers ?? {});
+      response.end(reply.body ?? "");
     });
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -38,9 +46,8 @@ export async function startReceiver(): Promise<Receiver> {
   return {
     url: `http://127.0.0.1:${port}/hook`,
     received,
-    respondWith(next, headers = {}) {
-      statuses = [...next];
-      extraHeaders = headers;
+    respondWith(next) {
+      replies = [...next];
     },
     async waitFor(count, timeoutMs = 5000) {
       const deadline = Date.now() + timeoutMs;

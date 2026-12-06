@@ -223,6 +223,7 @@ export function registerChatIntegrationRoutes(
     if (Object.keys(change).length === 0) {
       return c.json(toChatIntegration(found), 200);
     }
+    const { url, ...columns } = change;
     const updated = await db.transaction(async (tx) => {
       const [locked] = await tx
         .select({ disabledReason: chatIntegration.disabledReason })
@@ -245,14 +246,8 @@ export function registerChatIntegrationRoutes(
       const [row] = await tx
         .update(chatIntegration)
         .set({
-          ...(change.url === undefined ? {} : sealedUrl(secretKey, change.url)),
-          ...(change.types === undefined ? {} : { types: change.types }),
-          ...(change.mentions === undefined
-            ? {}
-            : { mentions: change.mentions }),
-          ...(change.disabledReason === undefined
-            ? {}
-            : { disabledReason: change.disabledReason }),
+          ...columns,
+          ...(url === undefined ? {} : sealedUrl(secretKey, url)),
           ...(resuming ? { fanoutSeq: await headSeq(tx) } : {}),
         })
         .where(eq(chatIntegration.id, id))
