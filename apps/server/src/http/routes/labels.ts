@@ -189,29 +189,27 @@ async function nameTakenInOtherScope(
   return taken ? { problem: "name-taken" } : null;
 }
 
-async function deleteLabel(
+async function deleteLabels(
   tx: Transaction,
   actor: Actor,
-  doomed: Label,
+  doomed: readonly Label[],
   replacement: LabelId | null,
-): Promise<{ relabeled: NewEvent[]; deleted: NewEvent }> {
-  const relabeled = await replaceLabelOnTasks(
-    tx,
-    actor,
-    doomed.id,
-    replacement,
-  );
-  await tx.delete(label).where(eq(label.id, doomed.id));
-  return {
-    relabeled,
-    deleted: newEvent(
-      "label.deleted",
-      actor,
-      { type: "label", id: doomed.id },
-      { object: doomed },
-      doomed.projectId,
+): Promise<NewEvent[]> {
+  const ids = doomed.map(({ id }) => id);
+  const relabeled = await replaceLabelOnTasks(tx, actor, ids, replacement);
+  await tx.delete(label).where(inArray(label.id, ids));
+  return [
+    ...relabeled,
+    ...doomed.map((deleted) =>
+      newEvent(
+        "label.deleted",
+        actor,
+        { type: "label", id: deleted.id },
+        { object: deleted },
+        deleted.projectId,
+      ),
     ),
-  };
+  ];
 }
 
 async function scopeCondition(
@@ -456,10 +454,10 @@ export function registerLabelRoutes(
         const created = toLabel(
           one(await tx.insert(label).values(request).returning()),
         );
-        const replaced = [];
-        for (const namesake of namesakes) {
-          replaced.push(await deleteLabel(tx, actor, namesake, created.id));
-        }
+        const replaced =
+          namesakes.length === 0
+            ? []
+            : await deleteLabels(tx, actor, namesakes, created.id);
         return {
           result: created,
           events: [
@@ -470,8 +468,7 @@ export function registerLabelRoutes(
               { object: created },
               created.projectId,
             ),
-            ...replaced.flatMap(({ relabeled }) => relabeled),
-            ...replaced.map(({ deleted }) => deleted),
+            ...replaced,
           ],
         };
       });
@@ -589,13 +586,10 @@ export function registerLabelRoutes(
         if (!row) return { result: { problem: "not-found" }, events: [] };
         const refused = await refusalFor(tx, actor, row.projectId, "manage");
         if (refused) return { result: refused, events: [] };
-        const { relabeled, deleted } = await deleteLabel(
-          tx,
-          actor,
-          toLabel(row),
-          null,
-        );
-        return { result: null, events: [...relabeled, deleted] };
+        return {
+          result: null,
+          events: await deleteLabels(tx, actor, [toLabel(row)], null),
+        };
       },
     );
     if (result) return problem(c, result.problem);

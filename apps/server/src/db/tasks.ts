@@ -768,7 +768,7 @@ export function moveTasksOfStatus(
 export function replaceLabelOnTasks(
   tx: Transaction,
   by: Actor,
-  from: LabelId,
+  from: readonly LabelId[],
   to: LabelId | null,
 ): Promise<NewEvent[]> {
   return writeEachTask(
@@ -778,11 +778,11 @@ export function replaceLabelOnTasks(
       tx
         .select({ id: taskLabel.taskId })
         .from(taskLabel)
-        .where(eq(taskLabel.labelId, from)),
+        .where(inArray(taskLabel.labelId, [...from])),
     ),
     (before) => ({
       labelIds: [
-        ...before.labelIds.filter((id) => id !== from),
+        ...before.labelIds.filter((id) => !from.includes(id)),
         ...(to === null ? [] : [to]),
       ],
     }),
