@@ -26,6 +26,7 @@ import { registerCommentRoutes } from "./routes/comments.ts";
 import { registerEventRoutes } from "./routes/events.ts";
 import { registerIdentityProviderRoutes } from "./routes/identity-providers.ts";
 import { registerLabelRoutes } from "./routes/labels.ts";
+import { registerOAuthRoutes } from "./routes/oauth.ts";
 import { registerProjectRoutes } from "./routes/projects.ts";
 import { registerSsoRoutes } from "./routes/sso.ts";
 import { registerStatusRoutes } from "./routes/statuses.ts";
@@ -76,6 +77,8 @@ export function createApp(dependencies: AppDependencies) {
 
   const document = openApiDocument();
   app.openapi(openApiDocumentRoute, (c) => c.json(document, 200));
+
+  registerOAuthRoutes(app, dependencies);
 
   app.use(
     "/api/v1/*",

@@ -1,7 +1,8 @@
 import {
   Agent,
+  AgentClientSecret,
   AgentToken,
-  CreatedAgentToken,
+  CreatedAgent,
   EventsPage,
   Me,
   Project,
@@ -9,7 +10,12 @@ import {
   Scope,
 } from "@resolay/schema";
 import { describe, expect, test } from "vitest";
-import { agentTokenPrefix, personalTokenPrefix } from "../src/auth/tokens.ts";
+import {
+  accessTokenLifetimeDays,
+  accessTokenPrefix,
+  clientSecretPrefix,
+  personalTokenPrefix,
+} from "../src/auth/tokens.ts";
 import { type Credentials, send } from "./client.ts";
 import {
   addAgent,
@@ -18,7 +24,9 @@ import {
   createProject,
   invite,
   memberPassword,
+  oauthRefused,
   personalToken,
+  requestToken,
   setMember,
   setUpWorkspace,
   type Workspace,
@@ -43,6 +51,31 @@ async function me(workspace: Workspace, as: Credentials) {
   return send(workspace.app, "GET", "/api/v1/me", { as });
 }
 
+async function tokensOf(workspace: Workspace, agentId: string) {
+  const sent = await send(
+    workspace.app,
+    "GET",
+    `/api/v1/agents/${agentId}/tokens`,
+    { as: workspace.admin },
+  );
+  expect(sent.status).toBe(200);
+  return page(AgentToken).parse(sent.body).data;
+}
+
+async function rotate(
+  workspace: Workspace,
+  agentId: string,
+  body: Record<string, unknown>,
+  as: Credentials = workspace.admin,
+) {
+  return send(
+    workspace.app,
+    "POST",
+    `/api/v1/agents/${agentId}/client-secret`,
+    { as, body },
+  );
+}
+
 async function accessEvents(workspace: Workspace, as: Credentials) {
   const sent = await send(
     workspace.app,
@@ -58,7 +91,7 @@ async function accessEvents(workspace: Workspace, as: Credentials) {
 }
 
 describe("agents", () => {
-  test("a member creates an agent and owns it", async () => {
+  test("a member creates an agent and owns it, and its client secret appears only in the answer to the create", async () => {
     const workspace = await setUpWorkspace();
     const mia = await addUser(workspace, "mia");
     const sent = await send(workspace.app, "POST", "/api/v1/agents", {
@@ -66,7 +99,7 @@ describe("agents", () => {
       body: { handle: "coder", displayName: "Coder", description: "Writes" },
     });
     expect(sent.status).toBe(201);
-    const coder = Agent.parse(sent.body);
+    const { clientSecret, ...coder } = CreatedAgent.parse(sent.body);
     expect(coder).toMatchObject({
       kind: "agent",
       handle: "coder",
@@ -75,10 +108,21 @@ describe("agents", () => {
       ownerId: mia.id,
       deactivatedAt: null,
     });
+    expect(coder.clientId).toMatch(/^[0-9a-f]{32}$/);
+    expect(coder.clientId).not.toBe(coder.id.replaceAll("-", ""));
+    expect(clientSecret.startsWith(clientSecretPrefix)).toBe(true);
     const listed = await send(workspace.app, "GET", "/api/v1/agents", {
       as: mia.credentials,
     });
     expect(page(Agent).parse(listed.body).data).toEqual([coder]);
+    const read = await send(
+      workspace.app,
+      "GET",
+      `/api/v1/agents/${coder.id}`,
+      {
+        as: mia.credentials,
+      },
+    );
     const created = await send(
       workspace.app,
       "GET",
@@ -90,11 +134,14 @@ describe("agents", () => {
         .data.filter((event) => event.subject.id === coder.id)
         .map((event) => [event.actor.id, event.data]),
     ).toEqual([[mia.id, { object: coder }]]);
+    for (const answer of [listed, read, created]) {
+      expect(JSON.stringify(answer.body)).not.toContain(clientSecret);
+    }
   });
 
   test("an agent cannot create an agent", async () => {
     const { workspace, coder } = await team();
-    const token = await agentToken(workspace, coder.id);
+    const token = await agentToken(workspace, coder);
     refused(
       await send(workspace.app, "POST", "/api/v1/agents", {
         as: token,
@@ -160,12 +207,10 @@ describe("agents", () => {
       expect(page(Agent).parse(listed.body).data).toEqual([]);
     }
     refused(
-      await send(workspace.app, "POST", `${path}/tokens`, {
-        as: noah.credentials,
-        body: { name: "stolen", scopes: ["read"] },
-      }),
+      await rotate(workspace, coder.id, {}, noah.credentials),
       "not-found",
     );
+    await agentToken(workspace, coder);
     const renamed = await send(workspace.app, "PATCH", path, {
       as: workspace.admin,
       body: { displayName: "Coder Prime", description: "Writes code" },
@@ -193,7 +238,7 @@ describe("agents", () => {
     const { workspace, mia, coder } = await team();
     const eng = await createProject(workspace, mia.credentials, "ENG");
     await setMember(workspace, "ENG", coder.id, "member", mia.credentials);
-    const token = await agentToken(workspace, coder.id, mia.credentials);
+    const token = await agentToken(workspace, coder);
     const task = await newTask(workspace, mia.credentials, {
       projectId: eng.id,
       title: "Port the parser",
@@ -256,55 +301,185 @@ describe("agents", () => {
   });
 });
 
-describe("agent tokens", () => {
-  test("an agent token authenticates as the agent and its secret is shown once", async () => {
+describe("agent client secrets", () => {
+  test("rotating the client secret with revokeTokens, the default, revokes every token the agent holds", async () => {
+    const { workspace, coder } = await team();
+    const read = await agentToken(workspace, coder, ["read"]);
+    const readAgain = await agentToken(workspace, coder, ["read"]);
+    const rotated = await rotate(workspace, coder.id, {});
+    expect(rotated.status).toBe(200);
+    for (const token of [read, readAgain]) {
+      expect((await me(workspace, token)).status).toBe(401);
+    }
+    expect(await tokensOf(workspace, coder.id)).toEqual([]);
+    const fresh = await agentToken(workspace, {
+      clientId: coder.clientId,
+      clientSecret: AgentClientSecret.parse(rotated.body).clientSecret,
+    });
+    expect((await me(workspace, fresh)).status).toBe(200);
+  });
+
+  test("rotating the client secret with revokeTokens false keeps the agent's tokens working", async () => {
+    const { workspace, coder } = await team();
+    const token = await agentToken(workspace, coder);
+    const rotated = await rotate(workspace, coder.id, { revokeTokens: false });
+    expect(rotated.status).toBe(200);
+    expect((await me(workspace, token)).status).toBe(200);
+    expect(await tokensOf(workspace, coder.id)).toHaveLength(1);
+  });
+
+  test("after rotation the old client secret gets invalid_client, and the new secret, shown once, gets a token", async () => {
     const { workspace, mia, coder } = await team();
-    const sent = await send(
+    const rotated = await rotate(workspace, coder.id, {}, mia.credentials);
+    const secret = AgentClientSecret.parse(rotated.body);
+    expect(secret.clientId).toBe(coder.clientId);
+    expect(secret.clientSecret.startsWith(clientSecretPrefix)).toBe(true);
+    expect(secret.clientSecret).not.toBe(coder.clientSecret);
+    expect(Date.parse(secret.clientSecretCreatedAt)).toBeGreaterThan(
+      Date.parse(coder.clientSecretCreatedAt),
+    );
+    oauthRefused(
+      await requestToken(workspace, coder, {
+        grant_type: "client_credentials",
+        scope: "read",
+      }),
+      401,
+      "invalid_client",
+    );
+    await agentToken(workspace, secret);
+    const read = await send(
       workspace.app,
-      "POST",
-      `/api/v1/agents/${coder.id}/tokens`,
-      { as: mia.credentials, body: { name: "ci", scopes: ["read"] } },
+      "GET",
+      `/api/v1/agents/${coder.id}`,
+      { as: mia.credentials },
     );
-    expect(sent.status).toBe(201);
-    const created = CreatedAgentToken.parse(sent.body);
-    expect(created.secret.startsWith(agentTokenPrefix)).toBe(true);
-    expect(created.prefix).toBe(
-      created.secret.slice(0, agentTokenPrefix.length + 8),
+    expect(Agent.parse(read.body).clientSecretCreatedAt).toBe(
+      secret.clientSecretCreatedAt,
     );
-    expect(created.expiresAt).toBeNull();
+    expect(JSON.stringify(read.body)).not.toContain(secret.clientSecret);
+  });
+
+  test("only a signed-in session rotates a client secret or revokes an agent token", async () => {
+    const { workspace, mia, coder } = await team();
+    const personal = await personalToken(workspace, mia.credentials, [
+      "read",
+      "tasks:write",
+    ]);
+    const token = await agentToken(workspace, coder);
+    const [listed] = await tokensOf(workspace, coder.id);
+    for (const as of [personal, token]) {
+      const rotated = await rotate(workspace, coder.id, {}, as);
+      const revoked = await send(
+        workspace.app,
+        "DELETE",
+        `/api/v1/agents/${coder.id}/tokens/${listed?.id}`,
+        { as },
+      );
+      expect([rotated.status, revoked.status]).toEqual([403, 403]);
+    }
+    expect((await me(workspace, token)).status).toBe(200);
+    await agentToken(workspace, coder);
+  });
+});
+
+describe("agent tokens", () => {
+  test("an access token authenticates as the agent, and the agent's token list shows its prefix, scopes, and 30-day expiry but never the secret", async () => {
+    const { workspace, mia, coder } = await team();
+    const token = await agentToken(workspace, coder, ["read"]);
+    expect(token.secret.startsWith(accessTokenPrefix)).toBe(true);
     const listed = await send(
       workspace.app,
       "GET",
       `/api/v1/agents/${coder.id}/tokens`,
       { as: mia.credentials },
     );
-    expect(page(AgentToken).parse(listed.body).data).toEqual([
-      AgentToken.parse(created),
-    ]);
-    expect(JSON.stringify(listed.body)).not.toContain(created.secret);
-    const caller = await me(workspace, {
-      kind: "token",
-      secret: created.secret,
+    const [only, ...others] = page(AgentToken).parse(listed.body).data;
+    expect(others).toEqual([]);
+    expect(only).toMatchObject({
+      prefix: token.secret.slice(0, accessTokenPrefix.length + 8),
+      scopes: ["read"],
+      lastUsedAt: null,
     });
-    expect(Me.parse(caller.body)).toMatchObject({
+    expect(listed.body).not.toHaveProperty("data.0.name");
+    expect(
+      Date.parse(only?.expiresAt ?? "") - Date.parse(only?.createdAt ?? ""),
+    ).toBe(accessTokenLifetimeDays * 24 * 60 * 60 * 1000);
+    expect(JSON.stringify(listed.body)).not.toContain(token.secret);
+    expect(Me.parse((await me(workspace, token)).body)).toMatchObject({
       id: coder.id,
       kind: "agent",
       ownerId: mia.id,
     });
   });
 
-  test("an agent token never holds admin or webhooks:manage", async () => {
+  test("revoking through DELETE /agents/{id}/tokens/{tokenId} stops that token and leaves the agent's other tokens working; revoking it again answers 404", async () => {
+    const { workspace, mia, coder } = await team();
+    const old = await agentToken(workspace, coder);
+    const replacement = await agentToken(workspace, coder);
+    const path = `/api/v1/agents/${coder.id}/tokens`;
+    const first = (await tokensOf(workspace, coder.id)).find((listed) =>
+      old.secret.startsWith(listed.prefix),
+    );
+    const revoked = await send(
+      workspace.app,
+      "DELETE",
+      `${path}/${first?.id}`,
+      { as: mia.credentials },
+    );
+    expect(revoked.status).toBe(204);
+    expect((await me(workspace, old)).status).toBe(401);
+    expect((await me(workspace, replacement)).status).toBe(200);
+    const again = await send(workspace.app, "DELETE", `${path}/${first?.id}`, {
+      as: mia.credentials,
+    });
+    refused(again, "not-found");
+  });
+
+  test("a personal token string with the access token prefix does not authenticate, nor an access token with the personal prefix", async () => {
+    const { workspace, mia, coder } = await team();
+    const personal = await personalToken(workspace, mia.credentials, ["read"]);
+    const agent = await agentToken(workspace, coder);
+    if (personal.kind !== "token") throw new Error("token expected");
+    const swapped = [
+      accessTokenPrefix + personal.secret.slice(personalTokenPrefix.length),
+      personalTokenPrefix + agent.secret.slice(accessTokenPrefix.length),
+    ];
+    for (const secret of swapped) {
+      expect((await me(workspace, { kind: "token", secret })).status).toBe(401);
+    }
+    expect((await me(workspace, personal)).status).toBe(200);
+    expect((await me(workspace, agent)).status).toBe(200);
+  });
+
+  test("an access token is refused by the endpoints only people use", async () => {
+    const { workspace, coder } = await team();
+    const token = await agentToken(workspace, coder);
+    for (const [method, path, body] of [
+      ["GET", "/api/v1/me/tokens", undefined],
+      ["GET", "/api/v1/me/identities", undefined],
+      ["GET", "/api/v1/agents", undefined],
+      ["POST", "/api/v1/projects", { key: "BOT", name: "Bot" }],
+    ] as const) {
+      refused(
+        await send(workspace.app, method, path, { as: token, body }),
+        "humans-only",
+      );
+    }
+  });
+
+  test("an access token never acts with a scope agents never hold: asking for admin or webhooks:manage gets invalid_scope, and a stored token with every scope acts with the agent's scopes only", async () => {
     const { workspace, coder } = await team();
     for (const scope of ["admin", "webhooks:manage"]) {
-      const sent = await send(
-        workspace.app,
-        "POST",
-        `/api/v1/agents/${coder.id}/tokens`,
-        { as: workspace.admin, body: { name: "x", scopes: ["read", scope] } },
+      oauthRefused(
+        await requestToken(workspace, coder, {
+          grant_type: "client_credentials",
+          scope: `read ${scope}`,
+        }),
+        400,
+        "invalid_scope",
       );
-      expect(refused(sent, "scope-exceeds-agent").missing).toEqual([scope]);
     }
-    const token = await agentToken(workspace, coder.id);
+    const token = await agentToken(workspace, coder);
     await workspace.pool.query("UPDATE api_token SET scopes = $1", [
       Scope.options,
     ]);
@@ -324,92 +499,6 @@ describe("agent tokens", () => {
       ).status,
     ).toBe(403);
   });
-
-  test("only a signed-in session creates or revokes an agent token", async () => {
-    const { workspace, mia, coder } = await team();
-    const personal = await personalToken(workspace, mia.credentials, [
-      "read",
-      "tasks:write",
-    ]);
-    const token = await agentToken(workspace, coder.id, mia.credentials);
-    const path = `/api/v1/agents/${coder.id}/tokens`;
-    const [listed] = page(AgentToken).parse(
-      (await send(workspace.app, "GET", path, { as: personal })).body,
-    ).data;
-    for (const as of [personal, token]) {
-      const minted = await send(workspace.app, "POST", path, {
-        as,
-        body: { name: "x", scopes: ["read"] },
-      });
-      const revoked = await send(
-        workspace.app,
-        "DELETE",
-        `${path}/${listed?.id}`,
-        { as },
-      );
-      expect([minted.status, revoked.status]).toEqual([403, 403]);
-    }
-    expect((await me(workspace, token)).status).toBe(200);
-  });
-
-  test("a revoked agent token gets 401, and the token issued to replace it keeps working", async () => {
-    const { workspace, mia, coder } = await team();
-    const old = await agentToken(workspace, coder.id, mia.credentials);
-    const replacement = await agentToken(workspace, coder.id, mia.credentials);
-    const path = `/api/v1/agents/${coder.id}/tokens`;
-    const [first] = page(AgentToken).parse(
-      (await send(workspace.app, "GET", path, { as: mia.credentials })).body,
-    ).data;
-    const revoked = await send(
-      workspace.app,
-      "DELETE",
-      `${path}/${first?.id}`,
-      {
-        as: mia.credentials,
-      },
-    );
-    expect(revoked.status).toBe(204);
-    expect((await me(workspace, old)).status).toBe(401);
-    expect((await me(workspace, replacement)).status).toBe(200);
-    const again = await send(workspace.app, "DELETE", `${path}/${first?.id}`, {
-      as: mia.credentials,
-    });
-    refused(again, "not-found");
-  });
-
-  test("a personal token string with the agent prefix does not authenticate, nor an agent token with the personal prefix", async () => {
-    const { workspace, mia, coder } = await team();
-    const personal = await personalToken(workspace, mia.credentials, ["read"]);
-    const agent = await agentToken(workspace, coder.id, mia.credentials);
-    if (personal.kind !== "token" || agent.kind !== "token") {
-      throw new Error("tokens expected");
-    }
-    const swapped = [
-      agentTokenPrefix + personal.secret.slice(personalTokenPrefix.length),
-      personalTokenPrefix + agent.secret.slice(agentTokenPrefix.length),
-    ];
-    for (const secret of swapped) {
-      expect((await me(workspace, { kind: "token", secret })).status).toBe(401);
-    }
-    expect((await me(workspace, personal)).status).toBe(200);
-    expect((await me(workspace, agent)).status).toBe(200);
-  });
-
-  test("an agent token is refused by the endpoints only people use", async () => {
-    const { workspace, coder } = await team();
-    const token = await agentToken(workspace, coder.id);
-    for (const [method, path, body] of [
-      ["GET", "/api/v1/me/tokens", undefined],
-      ["GET", "/api/v1/me/identities", undefined],
-      ["GET", "/api/v1/agents", undefined],
-      ["POST", "/api/v1/projects", { key: "BOT", name: "Bot" }],
-    ] as const) {
-      refused(
-        await send(workspace.app, method, path, { as: token, body }),
-        "humans-only",
-      );
-    }
-  });
 });
 
 describe("agents in projects", () => {
@@ -426,7 +515,7 @@ describe("agents in projects", () => {
       projectId: eng.id,
       title: "Eng work",
     });
-    const token = await agentToken(workspace, coder.id, mia.credentials);
+    const token = await agentToken(workspace, coder);
     const projects = await send(workspace.app, "GET", "/api/v1/projects", {
       as: token,
     });
@@ -459,7 +548,7 @@ describe("agents in projects", () => {
     const eng = await createProject(workspace, mia.credentials, "ENG");
     await setMember(workspace, "ENG", noah.id, "member", mia.credentials);
     await setMember(workspace, "ENG", coder.id, "member", mia.credentials);
-    const token = await agentToken(workspace, coder.id, mia.credentials);
+    const token = await agentToken(workspace, coder);
     const left = await send(
       workspace.app,
       "DELETE",
@@ -482,12 +571,12 @@ describe("agents in projects", () => {
     const eng = await createProject(workspace, mia.credentials, "ENG");
     await createProject(workspace, mia.credentials, "OPS");
     await setMember(workspace, "ENG", coder.id, "member", mia.credentials);
-    const token = await agentToken(workspace, coder.id, mia.credentials, [
+    const token = await agentToken(workspace, coder, [
       "read",
       "comments:write",
     ]);
     expect(Me.parse((await me(workspace, token)).body)).toEqual({
-      ...coder,
+      ...Agent.parse(coder),
       scopes: ["read", "comments:write"],
       projects: [
         { id: eng.id, key: "ENG", name: "ENG project", role: "member" },
@@ -501,11 +590,11 @@ describe("agents in projects", () => {
     ]);
   });
 
-  test("an agent token posts agent_progress, and a person cannot", async () => {
+  test("an access token posts agent_progress, and a person cannot", async () => {
     const { workspace, mia, coder } = await team();
     const eng = await createProject(workspace, mia.credentials, "ENG");
     await setMember(workspace, "ENG", coder.id, "member", mia.credentials);
-    const token = await agentToken(workspace, coder.id, mia.credentials);
+    const token = await agentToken(workspace, coder);
     const task = written(
       await send(workspace.app, "POST", "/api/v1/tasks", {
         as: token,

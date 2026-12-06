@@ -2,25 +2,28 @@ import type { OpenAPIHono } from "@hono/zod-openapi";
 import {
   type Agent,
   createAgentRoute,
-  createAgentTokenRoute,
   deleteAgentWebhookRoute,
   getAgentRoute,
   getAgentWebhookRoute,
   listAgentsRoute,
   listAgentTokensRoute,
   revokeAgentTokenRoute,
+  rotateAgentClientSecretRoute,
   setAgentWebhookRoute,
   updateAgentRoute,
 } from "@resolay/schema";
 import { and, asc, eq, gt, sql } from "drizzle-orm";
-import { grantScopes, scopesHeldBy } from "../../auth/scopes.ts";
 import {
   activeTokensOf,
-  createToken,
   revokeToken,
-  toAccessToken,
+  toAgentToken,
 } from "../../auth/tokens.ts";
-import { agentsQuery, createAgent, toAgent } from "../../db/agents.ts";
+import {
+  agentsQuery,
+  createAgent,
+  rotateClientSecret,
+  toAgent,
+} from "../../db/agents.ts";
 import { one, type Queryable } from "../../db/client.ts";
 import { deactivateActor } from "../../db/deactivation.ts";
 import { actor, agent, webhookSubscription } from "../../db/schema.ts";
@@ -85,17 +88,16 @@ export function registerAgentRoutes(
     if ("denied" in auth) return auth.denied;
     const { user } = auth;
     const request = c.req.valid("json");
-    const { result } = await transactWithEvents<Agent | "handle-taken">(
-      db,
-      async (tx) => {
-        const created = await createAgent(tx, user.id, request);
-        return created === "handle-taken"
-          ? { result: created, events: [] }
-          : { result: created, events: [actorCreated(user, created)] };
-      },
-    );
+    const { result } = await transactWithEvents<
+      Awaited<ReturnType<typeof createAgent>>
+    >(db, async (tx) => {
+      const created = await createAgent(tx, user.id, request);
+      return created === "handle-taken"
+        ? { result: created, events: [] }
+        : { result: created, events: [actorCreated(user, created.agent)] };
+    });
     if (result === "handle-taken") return problem(c, "handle-taken");
-    return c.json(result, 201);
+    return c.json({ ...result.agent, clientSecret: result.clientSecret }, 201);
   });
 
   app.openapi(getAgentRoute, async (c) => {
@@ -162,28 +164,25 @@ export function registerAgentRoutes(
       after: start.after,
       limit,
     });
-    return c.json(pageOf(rows, limit, toAccessToken), 200);
+    return c.json(pageOf(rows, limit, toAgentToken), 200);
   });
 
-  app.openapi(createAgentTokenRoute, async (c) => {
+  app.openapi(rotateAgentClientSecretRoute, async (c) => {
     const auth = authorizeSession(c, "read");
     if ("denied" in auth) return auth.denied;
-    const managed = await managedAgent(
-      db,
-      auth.caller,
-      c.req.valid("param").id,
-    );
-    if (!managed) return problem(c, "not-found");
-    const request = c.req.valid("json");
-    const grant = grantScopes(scopesHeldBy("agent"), request.scopes);
-    if (!grant.granted) {
-      return problem(c, "scope-exceeds-agent", { missing: grant.missing });
-    }
-    const created = await createToken(db, managed, {
-      ...request,
-      scopes: grant.scopes,
+    const rotated = await db.transaction(async (tx) => {
+      const managed = await managedAgent(
+        tx,
+        auth.caller,
+        c.req.valid("param").id,
+        { lock: true },
+      );
+      return managed
+        ? rotateClientSecret(tx, managed.id, c.req.valid("json"))
+        : null;
     });
-    return c.json(created, 201);
+    if (!rotated) return problem(c, "not-found");
+    return c.json(rotated, 200);
   });
 
   app.openapi(revokeAgentTokenRoute, async (c) => {

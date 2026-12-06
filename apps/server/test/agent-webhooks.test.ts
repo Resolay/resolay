@@ -57,7 +57,7 @@ async function agentWithWebhook(
   return {
     id: agent.id,
     handle,
-    credentials: await agentToken(workspace, agent.id),
+    credentials: await agentToken(workspace, agent),
     receiver,
   };
 }
@@ -188,7 +188,7 @@ describe("an agent's webhook", () => {
     const alice = await person(workspace, "alice");
     const bob = await person(workspace, "bob");
     const agent = await addAgent(workspace, "coder", alice.credentials);
-    const token = await agentToken(workspace, agent.id, alice.credentials);
+    const token = await agentToken(workspace, agent);
     const url = "http://127.0.0.1/coder";
 
     expect(

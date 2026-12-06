@@ -1,7 +1,7 @@
 import { User } from "@resolay/schema";
 import { describe, expect, test } from "vitest";
 import { passwordHashOptions } from "../src/auth/secrets.ts";
-import { loginFailureLimit } from "../src/auth/throttle.ts";
+import { failureLimit } from "../src/auth/throttle.ts";
 import { send, session } from "./client.ts";
 import {
   addUser,
@@ -69,10 +69,10 @@ describe("password sign-in", () => {
     expect(wrong.body).toEqual(unknown.body);
   });
 
-  test(`a parallel burst of wrong passwords records at most ${loginFailureLimit} failures and blocks the rest`, async () => {
+  test(`a parallel burst of wrong passwords records at most ${failureLimit} failures and blocks the rest`, async () => {
     const { app, pool } = await setUpWorkspace();
     const burst = await Promise.all(
-      Array.from({ length: loginFailureLimit + 6 }, () =>
+      Array.from({ length: failureLimit + 6 }, () =>
         send(
           app,
           "POST",
@@ -83,18 +83,18 @@ describe("password sign-in", () => {
     );
     const statuses = burst.map((sent) => sent.status);
     expect(statuses.filter((status) => status === 401)).toHaveLength(
-      loginFailureLimit,
+      failureLimit,
     );
     expect(statuses.filter((status) => status === 429)).toHaveLength(6);
     const { rows } = await pool.query(
       "SELECT count(*)::int AS n FROM auth_audit WHERE action = 'login' AND outcome = 'failure'",
     );
-    expect(rows[0].n).toBe(loginFailureLimit);
+    expect(rows[0].n).toBe(failureLimit);
   });
 
-  test(`after ${loginFailureLimit} failures in 15 minutes even the right password is refused with Retry-After`, async () => {
+  test(`after ${failureLimit} failures in 15 minutes even the right password is refused with Retry-After`, async () => {
     const { app } = await setUpWorkspace();
-    for (let attempt = 0; attempt < loginFailureLimit; attempt++) {
+    for (let attempt = 0; attempt < failureLimit; attempt++) {
       const sent = await send(
         app,
         "POST",
@@ -117,7 +117,7 @@ describe("password sign-in", () => {
 
   test("failures older than 15 minutes no longer block", async () => {
     const { app, pool } = await setUpWorkspace();
-    for (let attempt = 0; attempt < loginFailureLimit; attempt++) {
+    for (let attempt = 0; attempt < failureLimit; attempt++) {
       await send(
         app,
         "POST",

@@ -362,7 +362,7 @@ describe("managing chat integrations", () => {
     const workspace = await setUpWorkspace();
     const receiver = await startReceiver();
     const buildBot = await addAgent(workspace, "build-bot");
-    const asAgent = await agentToken(workspace, buildBot.id);
+    const asAgent = await agentToken(workspace, buildBot);
     refused(
       await send(workspace.app, "POST", "/api/v1/me/chat-integrations", {
         as: asAgent,
@@ -663,7 +663,7 @@ describe("what a project channel posts", () => {
     const receiver = await startReceiver();
     const buildBot = await addAgent(workspace, "build-bot");
     await setMember(workspace, "ENG", buildBot.id);
-    const asAgent = await agentToken(workspace, buildBot.id);
+    const asAgent = await agentToken(workspace, buildBot);
     await connectProjectChannel(workspace, "ENG", receiver.url, {
       types: ["comment.created"],
     });
@@ -1053,7 +1053,7 @@ describe("pinging a chat channel", () => {
     );
     const buildBot = await addAgent(workspace, "build-bot");
     await setMember(workspace, "ENG", buildBot.id);
-    const asAgent = await agentToken(workspace, buildBot.id);
+    const asAgent = await agentToken(workspace, buildBot);
 
     const outsiders: [string, Credentials][] = [
       [projectChannel.id, mia.credentials],

@@ -54,8 +54,7 @@ describe("the resolay CLI", () => {
       projectId: project.id,
       title: "Parse the fixtures",
     });
-    const asCoder = await agentToken(workspace, coder.id);
-    if (asCoder.kind !== "token") throw new Error(asCoder.kind);
+    const asCoder = await agentToken(workspace, coder);
 
     const transport = new StdioClientTransport({
       command: process.execPath,

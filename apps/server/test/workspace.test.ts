@@ -14,7 +14,7 @@ describe("workspace settings", () => {
     const { app, admin } = workspace;
     const mia = await addUser(workspace, "mia");
     const coder = await addAgent(workspace, "coder");
-    const coderToken = await agentToken(workspace, coder.id);
+    const coderToken = await agentToken(workspace, coder);
 
     expect(
       (await send(app, "GET", "/api/v1/workspace", { as: mia.credentials }))
@@ -47,7 +47,7 @@ describe("workspace settings", () => {
     const coder = await addAgent(workspace, "coder");
     const callers = [
       mia.credentials,
-      await agentToken(workspace, coder.id),
+      await agentToken(workspace, coder),
       await personalToken(workspace, admin, ["read", "tasks:write"]),
     ];
     for (const as of callers) {

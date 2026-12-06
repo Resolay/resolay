@@ -1,6 +1,22 @@
-import { Agent, type CreateAgent } from "@resolay/schema";
-import { eq } from "drizzle-orm";
-import { isUniqueViolation, one, type Queryable } from "./client.ts";
+import { randomBytes } from "node:crypto";
+import {
+  Agent,
+  type AgentClientSecret,
+  type CreateAgent,
+  type RotateAgentClientSecret,
+} from "@resolay/schema";
+import { eq, sql } from "drizzle-orm";
+import {
+  type ClientSecret,
+  newClientSecret,
+  revokeAccessTokensOf,
+} from "../auth/tokens.ts";
+import {
+  isUniqueViolation,
+  one,
+  type Queryable,
+  type Transaction,
+} from "./client.ts";
 import { actor, agent, uniqueConstraint } from "./schema.ts";
 
 const agentColumns = {
@@ -9,6 +25,8 @@ const agentColumns = {
   displayName: actor.displayName,
   description: agent.description,
   ownerId: agent.ownerId,
+  clientId: agent.clientId,
+  clientSecretCreatedAt: agent.clientSecretCreatedAt,
   createdAt: actor.createdAt,
   deactivatedAt: actor.deactivatedAt,
 };
@@ -19,6 +37,8 @@ type AgentRow = {
   displayName: string;
   description: string;
   ownerId: string;
+  clientId: string;
+  clientSecretCreatedAt: Date;
   createdAt: Date;
   deactivatedAt: Date | null;
 };
@@ -27,6 +47,7 @@ export function toAgent(row: AgentRow): Agent {
   return Agent.parse({
     ...row,
     kind: "agent",
+    clientSecretCreatedAt: row.clientSecretCreatedAt.toISOString(),
     createdAt: row.createdAt.toISOString(),
     deactivatedAt: row.deactivatedAt?.toISOString() ?? null,
   });
@@ -51,7 +72,8 @@ export async function createAgent(
   db: Queryable,
   ownerId: string,
   request: CreateAgent,
-): Promise<Agent | "handle-taken"> {
+): Promise<{ agent: Agent; clientSecret: ClientSecret } | "handle-taken"> {
+  const clientSecret = newClientSecret();
   try {
     return await db.transaction(async (tx) => {
       const { id } = one(
@@ -64,10 +86,17 @@ export async function createAgent(
           })
           .returning({ id: actor.id }),
       );
-      await tx
-        .insert(agent)
-        .values({ actorId: id, ownerId, description: request.description });
-      return toAgent(one(await agentsQuery(tx).where(eq(actor.id, id))));
+      await tx.insert(agent).values({
+        actorId: id,
+        ownerId,
+        description: request.description,
+        clientId: randomBytes(16).toString("hex"),
+        clientSecretHash: clientSecret.hash,
+      });
+      return {
+        agent: toAgent(one(await agentsQuery(tx).where(eq(actor.id, id)))),
+        clientSecret: clientSecret.secret,
+      };
     });
   } catch (error) {
     if (isUniqueViolation(error, uniqueConstraint.actorHandle)) {
@@ -75,4 +104,31 @@ export async function createAgent(
     }
     throw error;
   }
+}
+
+export async function rotateClientSecret(
+  tx: Transaction,
+  agentId: string,
+  { revokeTokens }: RotateAgentClientSecret,
+): Promise<AgentClientSecret> {
+  const clientSecret = newClientSecret();
+  const rotated = one(
+    await tx
+      .update(agent)
+      .set({
+        clientSecretHash: clientSecret.hash,
+        clientSecretCreatedAt: sql`now()`,
+      })
+      .where(eq(agent.actorId, agentId))
+      .returning({
+        clientId: agent.clientId,
+        clientSecretCreatedAt: agent.clientSecretCreatedAt,
+      }),
+  );
+  if (revokeTokens) await revokeAccessTokensOf(tx, agentId);
+  return {
+    clientId: rotated.clientId,
+    clientSecret: clientSecret.secret,
+    clientSecretCreatedAt: rotated.clientSecretCreatedAt.toISOString(),
+  };
 }

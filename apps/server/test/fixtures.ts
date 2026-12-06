@@ -1,7 +1,8 @@
 import {
-  Agent,
-  CreatedAgentToken,
+  CreatedAgent,
   CreatedInvite,
+  OAuthError,
+  OAuthTokenResponse,
   Project,
   type ProjectRole,
   type WorkspaceRole,
@@ -12,7 +13,9 @@ import { database } from "../src/db/client.ts";
 import {
   appFor,
   type Credentials,
+  type Sent,
   send,
+  sendForm,
   session,
   type TestApp,
 } from "./client.ts";
@@ -115,29 +118,62 @@ export async function addAgent(
   { app, admin }: Workspace,
   handle: string,
   as: Credentials = admin,
-): Promise<Agent> {
+): Promise<CreatedAgent> {
   const sent = await send(app, "POST", "/api/v1/agents", {
     as,
     body: { handle, displayName: handle },
   });
   expect(sent.status).toBe(201);
-  return Agent.parse(sent.body);
+  return CreatedAgent.parse(sent.body);
 }
 
 export const agentScopes = ["read", "tasks:write", "comments:write"];
 
-export async function agentToken(
-  { app, admin }: Workspace,
-  agentId: string,
-  as: Credentials = admin,
-  scopes: string[] = agentScopes,
-): Promise<Credentials> {
-  const sent = await send(app, "POST", `/api/v1/agents/${agentId}/tokens`, {
-    as,
-    body: { name: "test", scopes },
+export type ClientCredentials = Pick<CreatedAgent, "clientId" | "clientSecret">;
+
+export function basicAuthorization({
+  clientId,
+  clientSecret,
+}: ClientCredentials): string {
+  const pair = `${encodeURIComponent(clientId)}:${encodeURIComponent(clientSecret)}`;
+  return `Basic ${Buffer.from(pair).toString("base64")}`;
+}
+
+export function requestToken(
+  { app }: Pick<Workspace, "app">,
+  client: ClientCredentials,
+  fields: Record<string, string>,
+): Promise<Sent> {
+  return sendForm(app, "/oauth/token", fields, {
+    authorization: basicAuthorization(client),
   });
-  expect(sent.status).toBe(201);
-  return { kind: "token", secret: CreatedAgentToken.parse(sent.body).secret };
+}
+
+export async function agentToken(
+  workspace: Pick<Workspace, "app">,
+  client: ClientCredentials,
+  scopes: string[] = agentScopes,
+): Promise<Credentials & { kind: "token" }> {
+  const sent = await requestToken(workspace, client, {
+    grant_type: "client_credentials",
+    scope: scopes.join(" "),
+  });
+  expect(sent.status, JSON.stringify(sent.body)).toBe(200);
+  return {
+    kind: "token",
+    secret: OAuthTokenResponse.parse(sent.body).access_token,
+  };
+}
+
+export function oauthRefused(
+  sent: Sent,
+  status: 400 | 401 | 429,
+  error: OAuthError["error"],
+): void {
+  expect(
+    [sent.status, OAuthError.parse(sent.body).error],
+    JSON.stringify(sent.body),
+  ).toEqual([status, error]);
 }
 
 export async function personalToken(

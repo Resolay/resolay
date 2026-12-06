@@ -484,7 +484,7 @@ describe("the actor directory", () => {
     const mia = await addUser(workspace, "mia");
     const noah = await addUser(workspace, "noah");
     const coder = await addAgent(workspace, "coder", mia.credentials);
-    const asCoder = await agentToken(workspace, coder.id);
+    const asCoder = await agentToken(workspace, coder);
     await send(workspace.app, "PATCH", `/api/v1/users/${noah.id}`, {
       as: workspace.admin,
       body: { deactivated: true },
