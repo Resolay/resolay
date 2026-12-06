@@ -85,6 +85,13 @@
       "when": 1796589703952,
       "tag": "0011_chat_ping",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1796592699418,
+      "tag": "0012_client_credentials",
+      "breakpoints": true
     }
   ]
 }
