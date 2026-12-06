@@ -4,6 +4,7 @@ import {
   createAgentRoute,
   deleteAgentWebhookRoute,
   revokeAgentTokenRoute,
+  rotateAgentSecretRoute,
   setAgentWebhookRoute,
 } from "@resolay/schema";
 import type { QueryClient, QueryKey } from "@tanstack/react-query";
@@ -12,6 +13,7 @@ import {
   useQueryClient,
   useSuspenseQuery,
 } from "@tanstack/react-query";
+import { useState } from "react";
 import {
   actorsQuery,
   agentsQuery,
@@ -23,6 +25,7 @@ import { fieldErrors, textOf } from "../forms.ts";
 import { ActorName } from "../ui/actor-name.tsx";
 import { Button } from "../ui/button.tsx";
 import { CopyButton } from "../ui/copy-button.tsx";
+import { Dialog, DialogContent, DialogTrigger } from "../ui/dialog.tsx";
 import { ErrorAlert } from "../ui/form-alert.tsx";
 import { row, rows, Section } from "../ui/section.tsx";
 import { TextField } from "../ui/text-field.tsx";
@@ -144,8 +147,71 @@ function AgentSection({ agent }: { agent: Agent }) {
           Owner: <ActorName id={agent.ownerId} />
         </p>
       </header>
+      <ClientId agent={agent} />
       <Tokens agent={agent} />
       <Webhook agent={agent} />
+    </section>
+  );
+}
+
+function ClientId({ agent }: { agent: Agent }) {
+  const [confirming, setConfirming] = useState(false);
+  const rotate = useAgentsWrite(
+    [agentTokensQuery(agent.id).queryKey],
+    (revokeTokens: boolean) =>
+      api.request(rotateAgentSecretRoute, {
+        params: { id: agent.id },
+        body: { revokeTokens },
+      }),
+  );
+  return (
+    <section aria-label="Client ID" className="grid gap-3">
+      <div className="flex flex-wrap items-center gap-3">
+        <div className="grid min-w-0 flex-1 gap-1">
+          <h3 className="text-[13px] font-medium">Client ID</h3>
+          <code className="break-all font-mono text-xs text-ink-muted">
+            {agent.clientId}
+          </code>
+        </div>
+        <Dialog open={confirming} onOpenChange={setConfirming}>
+          <DialogTrigger asChild>
+            <Button>Rotate secret</Button>
+          </DialogTrigger>
+          {confirming ? (
+            <DialogContent
+              title="Rotate secret"
+              description="The current secret stops working at once."
+            >
+              <form
+                className="grid gap-4"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  const form = new FormData(event.currentTarget);
+                  rotate.mutate(form.get("revokeTokens") === "on", {
+                    onSuccess: () => setConfirming(false),
+                  });
+                }}
+              >
+                <label className="flex items-center gap-2 text-[13px]">
+                  <input type="checkbox" name="revokeTokens" defaultChecked />
+                  Revoke issued tokens
+                </label>
+                <ErrorAlert error={rotate.error} />
+                <Button
+                  type="submit"
+                  variant="primary"
+                  disabled={rotate.isPending}
+                >
+                  Rotate secret
+                </Button>
+              </form>
+            </DialogContent>
+          ) : null}
+        </Dialog>
+      </div>
+      {rotate.data === undefined ? null : (
+        <ShownOnce credentials={rotate.data} />
+      )}
     </section>
   );
 }
