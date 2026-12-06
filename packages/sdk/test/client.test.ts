@@ -1,6 +1,7 @@
 import {
   createTaskRoute,
   deleteDependencyRoute,
+  getTaskGraphRoute,
   getTaskRoute,
   listProjectsRoute,
   listTasksRoute,
@@ -9,10 +10,16 @@ import {
   meRoute,
   type Task,
   type User,
+  updateProjectRoute,
   updateTaskRoute,
 } from "@resolay/schema";
 import { describe, expect, expectTypeOf, test } from "vitest";
-import { createClient, isProblem, ProblemError } from "../src/index.ts";
+import {
+  createClient,
+  isHiddenTask,
+  isProblem,
+  ProblemError,
+} from "../src/index.ts";
 
 type Sent = { url: string; method: string; headers: Headers; body: unknown };
 
@@ -309,4 +316,63 @@ test("requestAll follows nextCursor and collects every item", async () => {
     "/api/v1/projects?limit=2",
     "/api/v1/projects?limit=2&cursor=c1",
   ]);
+});
+
+describe("moves, key changes, and hidden tasks", () => {
+  test("a move is a task update with projectId, and a key change is a project update with key", async () => {
+    const server = fakeServer(
+      json({ task: { ...task(3), identifier: "OPS-3" }, change: null }),
+      json({
+        id: ids.project,
+        key: "CORE",
+        name: "Core",
+        agentGuidance: null,
+        createdAt: at,
+        myRole: "admin",
+      }),
+    );
+    const client = createClient({ fetch: server.fetch });
+    const moved = await client.request(updateTaskRoute, {
+      params: { ref: "ENG-3" },
+      body: { projectId: ids.project },
+    });
+    const project = await client.request(updateProjectRoute, {
+      params: { key: "ENG" },
+      body: { key: "CORE", name: "Core" },
+    });
+    expect([moved.task.identifier, project.key]).toEqual(["OPS-3", "CORE"]);
+    expect(
+      server.sent.map((each) => [each.method, each.url, each.body]),
+    ).toEqual([
+      ["PATCH", "/api/v1/tasks/ENG-3", { projectId: ids.project }],
+      ["PATCH", "/api/v1/projects/ENG", { key: "CORE", name: "Core" }],
+    ]);
+  });
+
+  test("isHiddenTask tells a hidden placeholder from a task the caller can read", async () => {
+    const readable = {
+      id: ids.task,
+      identifier: "ENG-1",
+      title: "Seen",
+      statusType: "started",
+      assigneeId: null,
+      delegateId: null,
+      holderId: null,
+      isBlocked: false,
+      parentId: null,
+    };
+    const hidden = { id: "0190f6a0-0000-7000-8000-000000000009", hidden: true };
+    const server = fakeServer(
+      json({ nodes: [readable, hidden], edges: [], truncated: false }),
+    );
+    const graph = await createClient({ fetch: server.fetch }).request(
+      getTaskGraphRoute,
+      { params: { ref: "ENG-1" } },
+    );
+    expect(
+      graph.nodes.map((node) =>
+        isHiddenTask(node) ? `hidden ${node.id}` : node.title,
+      ),
+    ).toEqual(["Seen", `hidden ${hidden.id}`]);
+  });
 });

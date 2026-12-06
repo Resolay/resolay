@@ -4,18 +4,21 @@ import {
   createCommentRoute,
   type Label,
   type Project,
+  type ProjectId,
   type TaskDetail,
   type TimelineItem,
   type UpdateTask,
   updateTaskRoute,
 } from "@resolay/schema";
+import { isHiddenTask } from "@resolay/sdk";
 import type { QueryClient } from "@tanstack/react-query";
 import {
   useMutation,
   useQueryClient,
+  useSuspenseQueries,
   useSuspenseQuery,
 } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { type ReactNode, useState } from "react";
 import {
   actorsQuery,
@@ -43,20 +46,23 @@ import { NotFound } from "./not-found.tsx";
 export async function loadTask(
   queryClient: QueryClient,
   identifier: string,
-): Promise<void> {
-  const [task, projects] = await Promise.all([
+): Promise<TaskDetail> {
+  const [task, projects, timeline] = await Promise.all([
     queryClient.ensureQueryData(taskQuery(identifier)),
     queryClient.ensureQueryData(projectsQuery),
     queryClient.ensureQueryData(timelineQuery(identifier)),
     queryClient.ensureQueryData(actorsQuery),
   ]);
   const project = projectById(projects, task.projectId);
-  if (!project) return;
+  if (!project) return task;
   await Promise.all([
-    queryClient.ensureQueryData(statusesQuery(project.key)),
     queryClient.ensureQueryData(membersQuery(project.key)),
-    queryClient.ensureQueryData(labelsQuery(project.key)),
+    ...projectsOfHistory(task, timeline, projects).flatMap(({ key }) => [
+      queryClient.ensureQueryData(statusesQuery(key)),
+      queryClient.ensureQueryData(labelsQuery(key)),
+    ]),
   ]);
+  return task;
 }
 
 export function TaskScreen({ identifier }: { identifier: string }) {
@@ -67,16 +73,51 @@ export function TaskScreen({ identifier }: { identifier: string }) {
   return <TaskDetailView task={task} project={project} />;
 }
 
-function useNames(project: Project): Names {
+function projectsOfHistory(
+  task: TaskDetail,
+  timeline: readonly TimelineItem[],
+  projects: readonly Project[],
+): Project[] {
+  const ids = new Set<ProjectId>([task.projectId]);
+  for (const item of timeline) {
+    const earlier =
+      item.kind === "change" ? item.change.changes.projectId?.from : null;
+    if (earlier) ids.add(earlier);
+  }
+  return projects.filter((project) => ids.has(project.id));
+}
+
+function useNames(task: TaskDetail): Names {
   const actor = useActorNames();
-  const { data: statuses } = useSuspenseQuery(statusesQuery(project.key));
-  const { data: labels } = useSuspenseQuery(labelsQuery(project.key));
-  const statusNames = new Map(statuses.map((each) => [each.id, each.name]));
-  const labelNames = new Map(labels.map((each) => [each.id, each.name]));
+  const { data: projects } = useSuspenseQuery(projectsQuery);
+  const { data: timeline } = useSuspenseQuery(timelineQuery(task.identifier));
+  const homes = projectsOfHistory(task, timeline, projects);
+  const statuses = useSuspenseQueries({
+    queries: homes.map(({ key }) => statusesQuery(key)),
+  });
+  const labels = useSuspenseQueries({
+    queries: homes.map(({ key }) => labelsQuery(key)),
+  });
+  const statusNames = new Map(
+    statuses.flatMap(({ data }) =>
+      data.map((each) => [each.id, each.name] as const),
+    ),
+  );
+  const labelNames = new Map(
+    labels.flatMap(({ data }) =>
+      data.map((each) => [each.id, each.name] as const),
+    ),
+  );
+  const taskNames = new Map(
+    (task.graph?.nodes ?? []).flatMap((node) =>
+      isHiddenTask(node) ? [] : [[node.id, node.identifier] as const],
+    ),
+  );
   return {
     actor,
     status: (id) => statusNames.get(id) ?? "a deleted status",
     label: (id) => labelNames.get(id) ?? "a deleted label",
+    task: (id) => taskNames.get(id),
   };
 }
 
@@ -99,7 +140,7 @@ function TaskDetailView({
   task: TaskDetail;
   project: Project;
 }) {
-  const names = useNames(project);
+  const names = useNames(task);
   const write = useTaskWrite(task);
   return (
     <div className="mx-auto grid max-w-6xl gap-8 px-6 py-8 lg:grid-cols-[1fr_18rem]">
@@ -249,7 +290,7 @@ function Properties({
       <Property label="Labels">
         <LabelPicker task={task} project={project} write={write} />
       </Property>
-      <div className="mt-2">
+      <div className="mt-2 flex flex-wrap gap-2">
         <Handoff
           task={task}
           title="Delegate to…"
@@ -260,8 +301,96 @@ function Properties({
                 actor.id !== task.assigneeId && actor.id !== task.delegateId,
             )}
         />
+        <MoveTask task={task} project={project} />
       </div>
     </section>
+  );
+}
+
+function MoveTask({ task, project }: { task: TaskDetail; project: Project }) {
+  const [open, setOpen] = useState(false);
+  const { data: projects } = useSuspenseQuery(projectsQuery);
+  const targets = projects.filter((each) => each.id !== project.id);
+  if (targets.length === 0) return null;
+  return (
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogTrigger asChild>
+        <Button>Move to project…</Button>
+      </DialogTrigger>
+      {open ? (
+        <MoveTaskForm
+          task={task}
+          project={project}
+          targets={targets}
+          onDone={() => setOpen(false)}
+        />
+      ) : null}
+    </Dialog>
+  );
+}
+
+function MoveTaskForm({
+  task,
+  project,
+  targets,
+  onDone,
+}: {
+  task: TaskDetail;
+  project: Project;
+  targets: Project[];
+  onDone: () => void;
+}) {
+  const queryClient = useQueryClient();
+  const navigate = useNavigate();
+  const move = useMutation({
+    mutationFn: (form: FormData) => {
+      const target = targets.find(
+        (each) => each.id === textOf(form, "projectId"),
+      );
+      if (target === undefined) throw new Error("Choose a project.");
+      return api.request(updateTaskRoute, {
+        params: { ref: task.identifier },
+        body: { projectId: target.id },
+      });
+    },
+    onSuccess: async ({ task: moved }) => {
+      await navigate({
+        to: "/tasks/$identifier",
+        params: { identifier: moved.identifier },
+        replace: true,
+      });
+      queryClient.removeQueries({ queryKey: ["tasks", task.identifier] });
+      await queryClient.invalidateQueries({ queryKey: ["tasks"] });
+    },
+  });
+  return (
+    <DialogContent
+      title={`Move ${task.identifier}`}
+      description={`The task takes the next number of the project you choose, and ${task.identifier} keeps opening it. Labels of ${project.name} come off, and an assignee or delegate who is not a member there is cleared.`}
+    >
+      <form
+        className="grid gap-4"
+        onSubmit={(event) => {
+          event.preventDefault();
+          move.mutate(new FormData(event.currentTarget), { onSuccess: onDone });
+        }}
+      >
+        <SelectField label="Project" name="projectId" required defaultValue="">
+          <option value="" disabled>
+            Choose a project
+          </option>
+          {targets.map((each) => (
+            <option key={each.id} value={each.id}>
+              {each.name} ({each.key})
+            </option>
+          ))}
+        </SelectField>
+        <ErrorAlert error={move.error} />
+        <Button type="submit" variant="primary" disabled={move.isPending}>
+          Move
+        </Button>
+      </form>
+    </DialogContent>
   );
 }
 

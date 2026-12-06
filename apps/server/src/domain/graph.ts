@@ -1,5 +1,6 @@
 import type {
   ChildCounts,
+  ProjectId,
   ResolvedStatusType,
   ResolvedTask,
   StatusType,
@@ -11,6 +12,7 @@ import type {
 export type GraphNode = {
   id: TaskId;
   identifier: TaskIdentifier;
+  projectId: ProjectId;
   statusType: StatusType;
 };
 
@@ -64,8 +66,8 @@ export function replaceNode(
 export function everyResolved(
   nodes: readonly GraphNode[],
 ): ResolvedTask[] | null {
-  const resolved = nodes.flatMap(({ id, identifier, statusType }) =>
-    isResolved(statusType) ? [{ id, identifier, statusType }] : [],
+  const resolved = nodes.flatMap(({ id, identifier, projectId, statusType }) =>
+    isResolved(statusType) ? [{ id, identifier, projectId, statusType }] : [],
   );
   return resolved.length === nodes.length ? resolved : null;
 }

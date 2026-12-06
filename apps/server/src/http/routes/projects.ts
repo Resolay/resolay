@@ -13,7 +13,7 @@ import {
   updateProjectRoute,
 } from "@resolay/schema";
 import { and, asc, eq, gt, isNotNull, isNull, ne } from "drizzle-orm";
-import { isUniqueViolation, one } from "../../db/client.ts";
+import { one } from "../../db/client.ts";
 import {
   actorSummaries,
   createProject,
@@ -21,17 +21,14 @@ import {
   membersQuery,
   type ProjectRefusal,
   projectFor,
+  projectKeyIs,
+  reserveProjectKey,
   toActorSummary,
   toProject,
   toProjectMember,
   toProjectSnapshot,
 } from "../../db/projects.ts";
-import {
-  actor,
-  project,
-  projectMember,
-  uniqueConstraint,
-} from "../../db/schema.ts";
+import { actor, project, projectMember } from "../../db/schema.ts";
 import { returnDelegatedTasks } from "../../db/tasks.ts";
 import {
   newEvent,
@@ -100,23 +97,21 @@ export function registerProjectRoutes(
     const auth = authorize(c, "tasks:write");
     if ("denied" in auth) return auth.denied;
     const { user } = auth.caller;
-    try {
-      const { result } = await transactWithEvents(db, async (tx) => {
-        const created = await createProject(
-          tx,
-          user,
-          c.req.valid("json"),
-          user.id,
-        );
-        return { result: created.project, events: created.events };
-      });
-      return c.json(result, 201);
-    } catch (error) {
-      if (isUniqueViolation(error, uniqueConstraint.projectKey)) {
-        return problem(c, "project-key-taken");
-      }
-      throw error;
-    }
+    const { result } = await transactWithEvents<
+      { problem: "project-key-taken" } | Project
+    >(db, async (tx) => {
+      const created = await createProject(
+        tx,
+        user,
+        c.req.valid("json"),
+        user.id,
+      );
+      return "problem" in created
+        ? { result: created, events: [] }
+        : { result: created.project, events: created.events };
+    });
+    if ("problem" in result) return problem(c, result.problem);
+    return c.json(result, 201);
   });
 
   app.openapi(getProjectRoute, async (c) => {
@@ -126,7 +121,7 @@ export function registerProjectRoutes(
     const lookup = await projectFor(
       db,
       auth.caller.user,
-      eq(project.key, key),
+      projectKeyIs(key),
       "read",
     );
     if ("problem" in lookup) return problem(c, lookup.problem);
@@ -139,47 +134,48 @@ export function registerProjectRoutes(
     const { user } = auth.caller;
     const { key } = c.req.valid("param");
     const change = c.req.valid("json");
-    const { result } = await transactWithEvents<ProjectRefusal | Project>(
-      db,
-      async (tx) => {
-        const lookup = await projectFor(
-          tx,
-          user,
-          eq(project.key, key),
-          "manage",
-          { lock: true },
-        );
-        if ("problem" in lookup) return { result: lookup, events: [] };
-        const { row: before, myRole } = lookup.found;
-        const row =
-          Object.keys(change).length === 0
-            ? before
-            : one(
-                await tx
-                  .update(project)
-                  .set(change)
-                  .where(eq(project.id, before.id))
-                  .returning(),
-              );
-        const after = toProjectSnapshot(row);
-        const previous = previousValues(toProjectSnapshot(before), after);
-        return {
-          result: toProject({ row, myRole }),
-          events:
-            Object.keys(previous).length === 0
-              ? []
-              : [
-                  newEvent(
-                    "project.updated",
-                    user,
-                    { type: "project", id: after.id },
-                    { object: after, previous },
-                    after.id,
-                  ),
-                ],
-        };
-      },
-    );
+    const { result } = await transactWithEvents<
+      ProjectRefusal | { problem: "project-key-taken" } | Project
+    >(db, async (tx) => {
+      const lookup = await projectFor(tx, user, projectKeyIs(key), "manage", {
+        lock: true,
+      });
+      if ("problem" in lookup) return { result: lookup, events: [] };
+      const { row: before, myRole } = lookup.found;
+      if (
+        change.key !== undefined &&
+        !(await reserveProjectKey(tx, change.key, before.id))
+      ) {
+        return { result: { problem: "project-key-taken" }, events: [] };
+      }
+      const row =
+        Object.keys(change).length === 0
+          ? before
+          : one(
+              await tx
+                .update(project)
+                .set(change)
+                .where(eq(project.id, before.id))
+                .returning(),
+            );
+      const after = toProjectSnapshot(row);
+      const previous = previousValues(toProjectSnapshot(before), after);
+      return {
+        result: toProject({ row, myRole }),
+        events:
+          Object.keys(previous).length === 0
+            ? []
+            : [
+                newEvent(
+                  "project.updated",
+                  user,
+                  { type: "project", id: after.id },
+                  { object: after, previous },
+                  after.id,
+                ),
+              ],
+      };
+    });
     if ("problem" in result) return problem(c, result.problem);
     return c.json(result, 200);
   });
@@ -194,7 +190,7 @@ export function registerProjectRoutes(
     const lookup = await projectFor(
       db,
       auth.caller.user,
-      eq(project.key, key),
+      projectKeyIs(key),
       "read",
     );
     if ("problem" in lookup) return problem(c, lookup.problem);
@@ -221,7 +217,7 @@ export function registerProjectRoutes(
       | { problem: "actor-not-eligible" }
       | { member: ProjectMember; added: boolean }
     >(db, async (tx) => {
-      const lookup = await projectFor(tx, user, eq(project.key, key), "manage");
+      const lookup = await projectFor(tx, user, projectKeyIs(key), "manage");
       if ("problem" in lookup) return { result: lookup, events: [] };
       const projectId = lookup.found.row.id;
       const [target] = await actorSummaries(tx).where(eq(actor.id, actorId));
@@ -294,7 +290,7 @@ export function registerProjectRoutes(
         const lookup = await projectFor(
           tx,
           user,
-          eq(project.key, key),
+          projectKeyIs(key),
           actorId === user.id ? "read" : "manage",
         );
         if ("problem" in lookup) return { result: lookup, events: [] };

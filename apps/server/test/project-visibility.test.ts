@@ -21,6 +21,13 @@ import {
   type Workspace,
 } from "./fixtures.ts";
 import { type Receiver, startReceiver } from "./receiver.ts";
+import {
+  link,
+  newTask,
+  patchTask,
+  statusIdOf,
+  written,
+} from "./task-fixtures.ts";
 
 async function pull(workspace: Workspace, as: Credentials) {
   const sent = await send(workspace.app, "GET", "/api/v1/events?limit=500", {
@@ -102,21 +109,104 @@ describe("GET /events for project members", () => {
     ]);
   });
 
-  test("a member who leaves stops seeing the project's events", async () => {
+  test("a removed member sees the event about their own removal and nothing else of the project", async () => {
     const workspace = await setUpWorkspace();
     const mia = await addUser(workspace, "mia");
+    const noah = await addUser(workspace, "noah");
     const eng = await createProject(workspace, workspace.admin, "ENG");
+    await setMember(workspace, "ENG", mia.id);
+    await setMember(workspace, "ENG", noah.id);
+    for (const leaver of [mia, noah]) {
+      await send(
+        workspace.app,
+        "DELETE",
+        `/api/v1/projects/ENG/members/${leaver.id}`,
+        { as: workspace.admin },
+      );
+    }
+    await addStatus(workspace, "ENG", "Review");
+    const seen = await pull(workspace, mia.credentials);
+    expect(
+      seen
+        .filter((event) => event.projectId === eng.id)
+        .map((event) => [event.type, event.data.object]),
+    ).toEqual([
+      [
+        "project.member_removed",
+        expect.objectContaining({
+          actor: expect.objectContaining({ id: mia.id }),
+        }),
+      ],
+    ]);
+  });
+});
+
+async function memberWithWebhook(
+  workspace: Workspace,
+  receiver: Receiver,
+  types: string[],
+) {
+  const member = await addUser(workspace, "mia", "admin");
+  await subscribe(workspace, member.credentials, receiver.url, { types });
+  await send(workspace.app, "PATCH", `/api/v1/users/${member.id}`, {
+    as: workspace.admin,
+    body: { role: "member" },
+  });
+  return member;
+}
+
+describe("webhook payloads for a member", () => {
+  test("a webhook's task.unblocked names a blocker its owner cannot read only as a hidden placeholder", async () => {
+    const workspace = await setUpWorkspace();
+    const receiver = await startReceiver();
+    const mia = await memberWithWebhook(workspace, receiver, [
+      "task.unblocked",
+    ]);
+    const eng = await createProject(workspace, workspace.admin, "ENG");
+    const sec = await createProject(workspace, workspace.admin, "SEC");
+    await setMember(workspace, "ENG", mia.id);
+    const waiting = await newTask(workspace, workspace.admin, {
+      projectId: eng.id,
+      title: "Waiting",
+    });
+    const blocker = await newTask(workspace, workspace.admin, {
+      projectId: sec.id,
+      title: "Secret blocker",
+    });
+    await link(workspace, workspace.admin, waiting.id, blocker.id);
+    written(
+      await patchTask(workspace, workspace.admin, blocker.id, {
+        statusId: await statusIdOf(workspace, "SEC", "completed"),
+      }),
+    );
+    const events = await delivered(workspace, receiver);
+    expect(
+      events.map((event) =>
+        event.type === "task.unblocked" ? event.data.blockers : null,
+      ),
+    ).toEqual([[{ id: blocker.id, hidden: true }]]);
+    expect(
+      receiver.received.map((delivery) => delivery.body).join(),
+    ).not.toMatch(/Secret|SEC-/);
+  });
+
+  test("a removed member's webhook receives the event about their own removal", async () => {
+    const workspace = await setUpWorkspace();
+    const receiver = await startReceiver();
+    const mia = await memberWithWebhook(workspace, receiver, [
+      "project.member_removed",
+    ]);
+    await createProject(workspace, workspace.admin, "ENG");
     await setMember(workspace, "ENG", mia.id);
     await send(
       workspace.app,
       "DELETE",
       `/api/v1/projects/ENG/members/${mia.id}`,
-      {
-        as: mia.credentials,
-      },
+      { as: workspace.admin },
     );
-    const seen = await pull(workspace, mia.credentials);
-    expect(seen.filter((event) => event.projectId === eng.id)).toEqual([]);
+    expect(
+      (await delivered(workspace, receiver)).map((event) => event.type),
+    ).toEqual(["project.member_removed"]);
   });
 });
 

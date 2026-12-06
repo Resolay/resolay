@@ -71,6 +71,8 @@ const statusTypes: StatusType[] = [
 ];
 const statuses: StatusOption[] = statusTypes.map((type, i) => ({
   id: StatusId.parse(uuid("00000003", i)),
+  projectId,
+  name: `${type} ${i}`,
   type,
 }));
 const foreignStatus = StatusId.parse(uuid("00000003", 99));

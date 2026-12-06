@@ -1,5 +1,6 @@
 import {
   getInviteRoute,
+  getProjectRoute,
   getTaskRoute,
   getTaskTimelineRoute,
   instanceRoute,
@@ -13,7 +14,7 @@ import {
   meRoute,
   type Project,
   type ProjectId,
-  type ProjectKey,
+  ProjectKey,
   type User,
 } from "@resolay/schema";
 import { createClient, isProblem, ProblemError } from "@resolay/sdk";
@@ -71,7 +72,7 @@ export function taskQuery(identifier: string) {
     queryFn: ({ signal }) =>
       api.request(getTaskRoute, {
         params: { ref: identifier },
-        query: { include: "relay" },
+        query: { include: "relay,graph" },
         signal,
       }),
   });
@@ -142,6 +143,27 @@ export function projectById(
   id: ProjectId,
 ): Project | undefined {
   return projects.find((project) => project.id === id);
+}
+
+export async function findProject(
+  queryClient: QueryClient,
+  key: string,
+): Promise<Project | undefined> {
+  const listed = projectByKey(
+    await queryClient.ensureQueryData(projectsQuery),
+    key,
+  );
+  if (listed !== undefined) return listed;
+  const earlierKey = ProjectKey.safeParse(key);
+  if (!earlierKey.success) return undefined;
+  try {
+    return await api.request(getProjectRoute, {
+      params: { key: earlierKey.data },
+    });
+  } catch (error) {
+    if (isProblem(error, "not-found")) return undefined;
+    throw error;
+  }
 }
 
 export function managesProject(project: Project, me: User): boolean {

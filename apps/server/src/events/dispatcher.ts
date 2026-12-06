@@ -20,7 +20,7 @@ import {
   toEvent,
   transactWithEvents,
 } from "./log.ts";
-import { subscriptionMatches } from "./matching.ts";
+import { shownTo, subscriptionMatches } from "./matching.ts";
 import { viewerOf } from "./viewer.ts";
 
 export const retryDelaysSeconds = [
@@ -112,6 +112,7 @@ async function fanOutOne(
         type: row.type,
         subject: { type: row.subjectType, id: row.subjectId },
         projectId: row.projectId,
+        data: row.data,
       };
       if (subscriptionMatches(matchable, candidate)) {
         deliveries.push({ eventSeq: row.seq, prevSeq: lastMatched });
@@ -218,7 +219,9 @@ async function sendOne(
     await record(deps, delivery, attempt, { kind: "pruned" });
     return;
   }
-  const body = JSON.stringify(toEvent(row));
+  const body = JSON.stringify(
+    shownTo(await viewerOf(db, subscription.ownerId), toEvent(row)),
+  );
   const sentAt = new Date();
   const previousStillSigns =
     subscription.secretRotatedAt !== null &&

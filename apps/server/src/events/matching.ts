@@ -1,5 +1,7 @@
-import { and, eq, inArray, like, or, type SQL } from "drizzle-orm";
+import type { Event, ResolvedOrHiddenTask } from "@resolay/schema";
+import { and, eq, inArray, like, or, type SQL, sql } from "drizzle-orm";
 import type { PgColumn } from "drizzle-orm/pg-core";
+import { z } from "zod";
 import { event } from "../db/schema.ts";
 
 export type Viewer = {
@@ -13,7 +15,44 @@ export type MatchableEvent = {
   type: string;
   subject: { type: string; id: string };
   projectId: string | null;
+  data: unknown;
 };
+
+const RemovedMember = z.object({
+  object: z.object({ actor: z.object({ id: z.string() }) }),
+});
+
+function removesViewer(viewer: Viewer, event: MatchableEvent): boolean {
+  return (
+    event.type === "project.member_removed" &&
+    RemovedMember.safeParse(event.data).data?.object.actor.id === viewer.id
+  );
+}
+
+export function shownTo(viewer: Viewer, event: Event): Event {
+  if (viewer.isAdmin) return event;
+  const hide = (tasks: readonly ResolvedOrHiddenTask[]) =>
+    tasks.map(
+      (task): ResolvedOrHiddenTask =>
+        "hidden" in task || viewer.projectIds.has(task.projectId)
+          ? task
+          : { id: task.id, hidden: true },
+    );
+  switch (event.type) {
+    case "task.unblocked":
+      return {
+        ...event,
+        data: { ...event.data, blockers: hide(event.data.blockers) },
+      };
+    case "task.children_resolved":
+      return {
+        ...event,
+        data: { ...event.data, children: hide(event.data.children) },
+      };
+    default:
+      return event;
+  }
+}
 
 export function typeMatches(
   patterns: readonly string[],
@@ -49,6 +88,7 @@ export function visibleTo(viewer: Viewer, event: MatchableEvent): boolean {
     viewer.active &&
     (viewer.isAdmin ||
       (event.subject.type === "actor" && event.subject.id === viewer.id) ||
+      removesViewer(viewer, event) ||
       (event.projectId !== null && viewer.projectIds.has(event.projectId)))
   );
 }
@@ -59,9 +99,17 @@ export function visibleCondition(viewer: Viewer): SQL | undefined {
     eq(event.subjectType, "actor"),
     eq(event.subjectId, viewer.id),
   );
-  return viewer.projectIds.size === 0
-    ? ownSubject
-    : or(ownSubject, inArray(event.projectId, [...viewer.projectIds]));
+  const ownRemoval = and(
+    eq(event.type, "project.member_removed"),
+    sql`${event.data}->'object'->'actor'->>'id' = ${viewer.id}`,
+  );
+  return or(
+    ownSubject,
+    ownRemoval,
+    viewer.projectIds.size === 0
+      ? undefined
+      : inArray(event.projectId, [...viewer.projectIds]),
+  );
 }
 
 export function projectMatches(

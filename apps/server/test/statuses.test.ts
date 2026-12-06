@@ -262,10 +262,15 @@ describe("statuses", () => {
     expect((await deleteStatus(workspace, review.id, todo.id)).status).toBe(
       204,
     );
-    for (const moved of [first, second]) {
+    for (const [moved, earlierWrites] of [
+      [first, 1],
+      [second, 2],
+    ] as const) {
       const after = await readTask(workspace, workspace.admin, moved.id);
       expect(after.statusId).toBe(todo.id);
-      expect(await storedRows(workspace, "task_change", moved.id)).toBe(2);
+      expect(await storedRows(workspace, "task_change", moved.id)).toBe(
+        earlierWrites + 1,
+      );
     }
     expect(
       (await readTask(workspace, workspace.admin, elsewhere.id)).version,

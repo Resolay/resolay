@@ -19,7 +19,7 @@ import {
   Comment,
   Dependency,
   HandoffComment,
-  ResolvedTask,
+  ResolvedOrHiddenTask,
   Task,
   TaskChange,
   TaskId,
@@ -155,7 +155,10 @@ export const ProjectMemberRemovedEvent = z
     type: z.literal("project.member_removed"),
     data: z.object({ object: ProjectMember }),
   })
-  .openapi("ProjectMemberRemovedEvent");
+  .openapi("ProjectMemberRemovedEvent", {
+    description:
+      "Reaches the project's members and the removed actor, who sees no later event of the project.",
+  });
 
 export const StatusCreatedEvent = z
   .object({
@@ -259,8 +262,9 @@ export const TaskUnblockedEvent = z
     type: z.literal("task.unblocked"),
     data: z.object({
       object: Task,
-      blockers: z.array(ResolvedTask).openapi({
-        description: "Every blocker of the task, each with its status type.",
+      blockers: z.array(ResolvedOrHiddenTask).openapi({
+        description:
+          "Every blocker of the task, each with its status type. A blocker the reader cannot read is a `HiddenTask`.",
       }),
     }),
   })
@@ -288,8 +292,9 @@ export const TaskChildrenResolvedEvent = z
     type: z.literal("task.children_resolved"),
     data: z.object({
       object: Task,
-      children: z.array(ResolvedTask).openapi({
-        description: "Every child of the task, each with its status type.",
+      children: z.array(ResolvedOrHiddenTask).openapi({
+        description:
+          "Every child of the task, each with its status type. A child the reader cannot read is a `HiddenTask`.",
       }),
     }),
   })

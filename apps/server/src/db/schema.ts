@@ -411,6 +411,18 @@ export const webhookDelivery = pgTable(
   ],
 );
 
+export const projectKey = pgTable(
+  "project_key",
+  {
+    key: text().primaryKey(),
+    projectId: uuid().notNull().$type<ProjectId>(),
+  },
+  (table) => [
+    unique("project_key_held_by_project").on(table.key, table.projectId),
+    index("project_key_project").on(table.projectId),
+  ],
+);
+
 export const project = pgTable(
   "project",
   {
@@ -424,6 +436,11 @@ export const project = pgTable(
   (table) => [
     check("project_key_format", matches(table.key, projectKeyPattern)),
     check("project_next_number_positive", sql`${table.nextNumber} >= 1`),
+    foreignKey({
+      name: "project_current_key_reserved",
+      columns: [table.key, table.id],
+      foreignColumns: [projectKey.key, projectKey.projectId],
+    }),
   ],
 );
 
@@ -508,6 +525,30 @@ export const label = pgTable(
   ],
 );
 
+export const taskAlias = pgTable(
+  "task_alias",
+  {
+    projectId: uuid()
+      .notNull()
+      .references(() => project.id)
+      .$type<ProjectId>(),
+    number: integer().notNull(),
+    taskId: uuid().notNull().$type<TaskId>(),
+  },
+  (table) => [
+    primaryKey({
+      name: "task_alias_number_held_once",
+      columns: [table.projectId, table.number],
+    }),
+    unique("task_alias_task_place").on(
+      table.taskId,
+      table.projectId,
+      table.number,
+    ),
+    check("task_alias_number_positive", sql`${table.number} >= 1`),
+  ],
+);
+
 export const task = pgTable(
   "task",
   {
@@ -547,6 +588,11 @@ export const task = pgTable(
   },
   (table) => [
     unique("task_project_number").on(table.projectId, table.number),
+    foreignKey({
+      name: "task_place_in_alias",
+      columns: [table.id, table.projectId, table.number],
+      foreignColumns: [taskAlias.taskId, taskAlias.projectId, taskAlias.number],
+    }),
     foreignKey({
       name: "task_status_in_project",
       columns: [table.statusId, table.projectId],

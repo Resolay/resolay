@@ -6,7 +6,12 @@ import {
   Outlet,
   redirect,
 } from "@tanstack/react-router";
-import { instanceQuery, projectsQuery, signedInUser } from "./api.ts";
+import {
+  findProject,
+  instanceQuery,
+  projectsQuery,
+  signedInUser,
+} from "./api.ts";
 import { InviteScreen } from "./screens/invite.tsx";
 import { NotFound } from "./screens/not-found.tsx";
 import { loadOnMe, OnMeScreen } from "./screens/on-me.tsx";
@@ -91,12 +96,26 @@ const projectRoute = createRoute({
   path: "/projects/$key",
   validateSearch: (search: Record<string, unknown>): { view?: "board" } =>
     search.view === "board" ? { view: "board" } : {},
-  loader: ({ context: { queryClient }, params }) =>
-    loadProject(queryClient, params.key),
+  beforeLoad: async ({ context: { queryClient }, params, search }) => {
+    const project = await findProject(queryClient, params.key);
+    if (project !== undefined && project.key !== params.key) {
+      throw redirect({
+        to: "/projects/$key",
+        params: { key: project.key },
+        search,
+      });
+    }
+    return { project };
+  },
+  loader: async ({ context: { queryClient, project } }) => {
+    if (project === undefined) return null;
+    await loadProject(queryClient, project);
+    return project.id;
+  },
   component: function ProjectRoute() {
     return (
       <ProjectScreen
-        projectKey={projectRoute.useParams().key}
+        projectId={projectRoute.useLoaderData()}
         view={projectRoute.useSearch().view ?? "list"}
       />
     );
@@ -106,13 +125,24 @@ const projectRoute = createRoute({
 const projectSettingsRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "/projects/$key/settings",
-  loader: ({ context: { queryClient }, params }) =>
-    loadProjectSettings(queryClient, params.key),
+  beforeLoad: async ({ context: { queryClient }, params }) => {
+    const project = await findProject(queryClient, params.key);
+    if (project !== undefined && project.key !== params.key) {
+      throw redirect({
+        to: "/projects/$key/settings",
+        params: { key: project.key },
+      });
+    }
+    return { project };
+  },
+  loader: async ({ context: { queryClient, project } }) => {
+    if (project === undefined) return null;
+    await loadProjectSettings(queryClient, project);
+    return project.id;
+  },
   component: function ProjectSettingsRoute() {
     return (
-      <ProjectSettingsScreen
-        projectKey={projectSettingsRoute.useParams().key}
-      />
+      <ProjectSettingsScreen projectId={projectSettingsRoute.useLoaderData()} />
     );
   },
 });
@@ -120,8 +150,15 @@ const projectSettingsRoute = createRoute({
 const taskRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "/tasks/$identifier",
-  loader: ({ context: { queryClient }, params }) =>
-    loadTask(queryClient, params.identifier),
+  loader: async ({ context: { queryClient }, params }) => {
+    const task = await loadTask(queryClient, params.identifier);
+    if (task.identifier !== params.identifier) {
+      throw redirect({
+        to: "/tasks/$identifier",
+        params: { identifier: task.identifier },
+      });
+    }
+  },
   component: function TaskRoute() {
     return <TaskScreen identifier={taskRoute.useParams().identifier} />;
   },

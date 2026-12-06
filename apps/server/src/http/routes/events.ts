@@ -4,6 +4,7 @@ import { and, asc, gt, min } from "drizzle-orm";
 import { event, eventLogHead } from "../../db/schema.ts";
 import { toEvent } from "../../events/log.ts";
 import {
+  shownTo,
   typePatternCondition,
   visibleCondition,
 } from "../../events/matching.ts";
@@ -31,9 +32,8 @@ export function registerEventRoutes(
     const { after, types, limit } = c.req.valid("query");
     const page = await db.transaction(
       async (tx) => {
-        const visible = visibleCondition(
-          await viewerOf(tx, auth.caller.user.id),
-        );
+        const viewer = await viewerOf(tx, auth.caller.user.id);
+        const visible = visibleCondition(viewer);
         const [head] = await tx
           .select({ lastSeq: eventLogHead.lastSeq })
           .from(eventLogHead);
@@ -51,6 +51,7 @@ export function registerEventRoutes(
           .orderBy(asc(event.seq))
           .limit(limit);
         return {
+          viewer,
           rows,
           headSeq: head?.lastSeq ?? 0,
           oldestSeq: oldest?.seq ?? null,
@@ -66,6 +67,12 @@ export function registerEventRoutes(
       lastRow && page.rows.length === limit
         ? lastRow.seq
         : Math.max(after, page.headSeq);
-    return c.json({ data: page.rows.map(toEvent), lastSeq }, 200);
+    return c.json(
+      {
+        data: page.rows.map((row) => shownTo(page.viewer, toEvent(row))),
+        lastSeq,
+      },
+      200,
+    );
   });
 }

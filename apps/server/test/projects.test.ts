@@ -259,7 +259,7 @@ describe("projects", () => {
     ).not.toContain(root.id);
   });
 
-  test("PATCH changes the name and agent guidance, refuses the key, and appends project.updated with the previous values", async () => {
+  test("PATCH changes the name and agent guidance, and appends project.updated with the previous values", async () => {
     const workspace = await setUpWorkspace();
     const created = await createProject(workspace, workspace.admin, "ENG");
     const patch = (body: unknown) =>
@@ -277,7 +277,6 @@ describe("projects", () => {
     expect((await patch({ agentGuidance: null })).body).toMatchObject({
       agentGuidance: null,
     });
-    expect((await patch({ key: "NEW" })).status).toBe(400);
     expect((await patch({ name: "Engineering" })).status).toBe(200);
     const updates = await events(workspace, "project.updated");
     expect(

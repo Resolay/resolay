@@ -312,9 +312,11 @@ describe("reading a task with include", () => {
     expect(full.relay?.map((item) => item.handoff?.body ?? null)).toEqual([
       "Yours.",
     ]);
-    expect(full.graph?.nodes.map((node) => node.title).sort()).toEqual(
-      ["Blocker", "Center", "Child", "Parent"].sort(),
-    );
+    expect(
+      full.graph?.nodes
+        .map((node) => ("hidden" in node ? "hidden" : node.title))
+        .sort(),
+    ).toEqual(["Blocker", "Center", "Child", "Parent"].sort());
     expect(full.graph?.nodes.map((node) => node.id)).not.toContain(
       grandchild.id,
     );

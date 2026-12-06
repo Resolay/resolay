@@ -486,22 +486,23 @@ describe("updating tasks", () => {
     );
   });
 
-  test("a projectId in a PATCH body is a 400 and the task stays in its project", async () => {
+  test("naming the task's own project in a PATCH is not a move and changes nothing", async () => {
     const { workspace, alice, eng } = await teamWorkspace();
-    const ops = await createProject(workspace, alice.credentials, "OPS");
     await newTask(workspace, alice.credentials, {
       projectId: eng.id,
       title: "Stays",
     });
-    refused(
+    const result = written(
       await patchTask(workspace, alice.credentials, "ENG-1", {
-        projectId: ops.id,
+        projectId: eng.id,
       }),
-      "validation",
     );
-    expect(await readTask(workspace, alice.credentials, "ENG-1")).toMatchObject(
-      { projectId: eng.id, version: 1 },
-    );
+    expect(result.change).toBeNull();
+    expect(result.task).toMatchObject({
+      identifier: "ENG-1",
+      projectId: eng.id,
+      version: 1,
+    });
   });
 
   test("concurrent hand-offs without If-Match both commit, and the relay trail keeps both", async () => {
@@ -1129,7 +1130,7 @@ describe("task events", () => {
 });
 
 describe("archive and restore", () => {
-  test("archiving hides a task from the list, bumps its version, emits task.archived, and writes no history", async () => {
+  test("archiving hides a task from the list, bumps its version, emits task.archived, and records the archive and the restore in history", async () => {
     const { workspace, alice, eng } = await teamWorkspace();
     const created = await newTask(workspace, alice.credentials, {
       projectId: eng.id,
@@ -1186,7 +1187,7 @@ describe("archive and restore", () => {
       ["task.archived", archived],
       ["task.restored", restored],
     ]);
-    expect(await storedRows(workspace, "task_change", created.id)).toBe(1);
+    expect(await storedRows(workspace, "task_change", created.id)).toBe(3);
   });
 
   test("repeating an archive or a restore is a no-op without an event", async () => {

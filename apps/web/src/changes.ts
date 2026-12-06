@@ -1,15 +1,42 @@
-import type { ActorId, LabelId, StatusId, TaskChanges } from "@resolay/schema";
+import type {
+  ActorId,
+  LabelId,
+  StatusId,
+  TaskChanges,
+  TaskId,
+} from "@resolay/schema";
 import { priorityOf } from "./ui/priority.tsx";
 
 export type Names = {
   actor: (id: ActorId) => string;
   status: (id: StatusId) => string;
   label: (id: LabelId) => string;
+  task: (id: TaskId) => string | undefined;
 };
+
+type ListChange<Id> = { from: Id[] | null; to: Id[] } | undefined;
+
+function listDifference<Id>(change: ListChange<Id>) {
+  const before = new Set(change?.from ?? []);
+  const after = new Set(change?.to ?? []);
+  return {
+    added: [...after].filter((id) => !before.has(id)),
+    removed: [...before].filter((id) => !after.has(id)),
+  };
+}
 
 export function describeChange(changes: TaskChanges, names: Names): string[] {
   const created = changes.title !== undefined && changes.title.from === null;
   const sentences: string[] = created ? ["created the task"] : [];
+  const taskName = (id: TaskId) => names.task(id) ?? "a task";
+  if (changes.identifier) {
+    const { from, to } = changes.identifier;
+    sentences.push(
+      from === null
+        ? `moved the task to ${to}`
+        : `moved the task from ${from} to ${to}`,
+    );
+  }
   if (changes.title && !created) {
     sentences.push(`renamed the task to “${changes.title.to}”`);
   }
@@ -18,11 +45,13 @@ export function describeChange(changes: TaskChanges, names: Names): string[] {
   }
   if (changes.statusId && !created) {
     const { from, to } = changes.statusId;
-    sentences.push(
-      from === null
-        ? `moved the task to ${names.status(to)}`
-        : `moved the task from ${names.status(from)} to ${names.status(to)}`,
-    );
+    if (from === null) {
+      sentences.push(`moved the task to ${names.status(to)}`);
+    } else if (names.status(from) !== names.status(to)) {
+      sentences.push(
+        `moved the task from ${names.status(from)} to ${names.status(to)}`,
+      );
+    }
   }
   if (changes.priority && !created) {
     const { to } = changes.priority;
@@ -56,15 +85,12 @@ export function describeChange(changes: TaskChanges, names: Names): string[] {
     );
   }
   if (changes.labelIds && !created) {
-    const before = new Set(changes.labelIds.from ?? []);
-    const after = new Set(changes.labelIds.to);
-    for (const id of changes.labelIds.to) {
-      if (!before.has(id)) sentences.push(`added the label ${names.label(id)}`);
+    const { added, removed } = listDifference(changes.labelIds);
+    for (const id of added) {
+      sentences.push(`added the label ${names.label(id)}`);
     }
-    for (const id of before) {
-      if (!after.has(id)) {
-        sentences.push(`removed the label ${names.label(id)}`);
-      }
+    for (const id of removed) {
+      sentences.push(`removed the label ${names.label(id)}`);
     }
   }
   if (changes.dueOn && !created) {
@@ -72,6 +98,27 @@ export function describeChange(changes: TaskChanges, names: Names): string[] {
     sentences.push(
       to === null ? "removed the due date" : `set the due date to ${to}`,
     );
+  }
+  if (changes.archivedAt) {
+    sentences.push(
+      changes.archivedAt.to === null
+        ? "restored the task"
+        : "archived the task",
+    );
+  }
+  const blockers = listDifference(changes.blockerIds);
+  for (const id of blockers.added) {
+    sentences.push(`made the task wait for ${taskName(id)}`);
+  }
+  for (const id of blockers.removed) {
+    sentences.push(`stopped the task from waiting for ${taskName(id)}`);
+  }
+  const blocking = listDifference(changes.blockingIds);
+  for (const id of blocking.added) {
+    sentences.push(`made ${taskName(id)} wait for the task`);
+  }
+  for (const id of blocking.removed) {
+    sentences.push(`stopped ${taskName(id)} from waiting for the task`);
   }
   return sentences;
 }

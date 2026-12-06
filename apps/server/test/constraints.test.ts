@@ -156,11 +156,17 @@ describe("database constraints", () => {
 });
 
 async function insertProject(pool: Pool, key: string): Promise<string> {
-  const { rows } = await pool.query(
-    "INSERT INTO project (key, name) VALUES ($1, $1) RETURNING id",
-    [key],
+  const { rows } = await pool.query("SELECT uuidv7() AS id");
+  const id = rows[0].id;
+  await pool.query(
+    "INSERT INTO project_key (key, project_id) VALUES ($1, $2) ON CONFLICT DO NOTHING",
+    [key, id],
   );
-  return rows[0].id;
+  await pool.query("INSERT INTO project (id, key, name) VALUES ($1, $2, $2)", [
+    id,
+    key,
+  ]);
+  return id;
 }
 
 describe("project constraints", () => {
@@ -174,12 +180,52 @@ describe("project constraints", () => {
     },
   );
 
-  test("project keys are unique", async () => {
+  test("a project's key is reserved for that project, and no other project can hold it", async () => {
     const { pool } = await setUpWorkspace();
-    await insertProject(pool, "ENG");
+    const eng = await insertProject(pool, "ENG");
     await expect(insertProject(pool, "ENG")).rejects.toThrow(
       /project_key_unique/,
     );
+    await expect(
+      pool.query("INSERT INTO project (key, name) VALUES ('OPS', 'Ops')"),
+    ).rejects.toThrow(/project_current_key_reserved/);
+    await pool.query(
+      "INSERT INTO project_key (key, project_id) VALUES ('CORE', $1)",
+      [eng],
+    );
+    await pool.query("UPDATE project SET key = 'CORE' WHERE id = $1", [eng]);
+    await insertProject(pool, "WEB");
+    await expect(
+      pool.query("UPDATE project SET key = 'ENG' WHERE key = 'WEB'"),
+    ).rejects.toThrow(/project_current_key_reserved/);
+  });
+
+  test("a task's place is registered in task_alias, and a place belongs to one task for good", async () => {
+    const { pool } = await setUpWorkspace();
+    const eng = await insertProject(pool, "ENG");
+    const { rows } = await pool.query(
+      "INSERT INTO status (project_id, name, type, color, position) VALUES ($1, 'Backlog', 'backlog', '#bec2c8', 0) RETURNING id",
+      [eng],
+    );
+    const creator = await pool.query(
+      "SELECT actor_id FROM app_user WHERE break_glass",
+    );
+    await expect(
+      pool.query(
+        "INSERT INTO task (project_id, number, title, status_id, creator_id) VALUES ($1, 1, 'Unregistered', $2, $3)",
+        [eng, rows[0].id, creator.rows[0].actor_id],
+      ),
+    ).rejects.toThrow(/task_place_in_alias/);
+    await pool.query(
+      "INSERT INTO task_alias (project_id, number, task_id) VALUES ($1, 7, uuidv7())",
+      [eng],
+    );
+    await expect(
+      pool.query(
+        "INSERT INTO task_alias (project_id, number, task_id) VALUES ($1, 7, uuidv7())",
+        [eng],
+      ),
+    ).rejects.toThrow(/task_alias_number_held_once/);
   });
 
   test("a project member is an admin or a member", async () => {

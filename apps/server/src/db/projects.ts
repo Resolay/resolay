@@ -2,7 +2,7 @@ import {
   ActorSummary,
   type CreateProject,
   type Project,
-  type ProjectId,
+  ProjectId,
   ProjectKey,
   ProjectMember,
   type ProjectRole,
@@ -11,10 +11,10 @@ import {
   type User,
   type WorkspaceRole,
 } from "@resolay/schema";
-import { and, asc, eq, type SQL } from "drizzle-orm";
+import { and, asc, eq, inArray, type SQL, sql } from "drizzle-orm";
 import { type EventActor, type NewEvent, newEvent } from "../events/log.ts";
 import { one, type Queryable, type Transaction } from "./client.ts";
-import { actor, project, projectMember, status } from "./schema.ts";
+import { actor, project, projectKey, projectMember, status } from "./schema.ts";
 
 export const defaultStatuses = [
   { name: "Backlog", type: "backlog", color: "#bec2c8" },
@@ -155,13 +155,47 @@ export function statusesOf(db: Queryable, projectId: ProjectId) {
     .orderBy(asc(status.position), asc(status.id));
 }
 
+export function projectKeyIs(key: string): SQL {
+  return inArray(
+    project.id,
+    sql`(select ${projectKey.projectId} from ${projectKey} where ${projectKey.key} = ${key})`,
+  );
+}
+
+export async function reserveProjectKey(
+  tx: Transaction,
+  key: ProjectKey,
+  projectId: ProjectId,
+): Promise<boolean> {
+  await tx.insert(projectKey).values({ key, projectId }).onConflictDoNothing();
+  const holder = one(
+    await tx
+      .select({ projectId: projectKey.projectId })
+      .from(projectKey)
+      .where(eq(projectKey.key, key)),
+  );
+  return holder.projectId === projectId;
+}
+
 export async function createProject(
   tx: Transaction,
   by: EventActor,
   request: CreateProject,
   adminId: string,
-): Promise<{ project: Project; events: NewEvent[] }> {
-  const row = one(await tx.insert(project).values(request).returning());
+): Promise<
+  { project: Project; events: NewEvent[] } | { problem: "project-key-taken" }
+> {
+  const { rows } = await tx.execute<{ id: string }>(sql`SELECT uuidv7() AS id`);
+  const id = ProjectId.parse(one(rows).id);
+  if (!(await reserveProjectKey(tx, request.key, id))) {
+    return { problem: "project-key-taken" };
+  }
+  const row = one(
+    await tx
+      .insert(project)
+      .values({ ...request, id })
+      .returning(),
+  );
   const snapshot = toProjectSnapshot(row);
   await tx
     .insert(projectMember)
