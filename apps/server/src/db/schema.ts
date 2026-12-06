@@ -4,6 +4,7 @@ import {
   CommentType,
   colorPattern,
   DeliveryState,
+  type DependencyId,
   DisabledReason,
   type Email,
   type LabelGroupId,
@@ -533,6 +534,9 @@ export const task = pgTable(
       .notNull()
       .references(() => actor.id)
       .$type<ActorId>(),
+    parentId: uuid()
+      .references((): AnyPgColumn => task.id)
+      .$type<TaskId>(),
     dueOn: date({ mode: "string" }),
     version: integer().notNull().default(1),
     createdAt: instant().notNull().defaultNow(),
@@ -556,12 +560,44 @@ export const task = pgTable(
     check("task_priority_range", sql`${table.priority} BETWEEN 0 AND 4`),
     check("task_number_positive", sql`${table.number} >= 1`),
     check("task_version_positive", sql`${table.version} >= 1`),
+    check("task_parent_is_not_self", sql`${table.parentId} <> ${table.id}`),
     index("task_holder")
       .on(table.holderId)
       .where(sql`${table.holderId} IS NOT NULL`),
     index("task_delegate")
       .on(table.delegateId)
       .where(sql`${table.delegateId} IS NOT NULL`),
+    index("task_parent")
+      .on(table.parentId)
+      .where(sql`${table.parentId} IS NOT NULL`),
+  ],
+);
+
+export const dependency = pgTable(
+  "dependency",
+  {
+    id: uuidv7().notNull().unique("dependency_id").$type<DependencyId>(),
+    blockerId: uuid()
+      .notNull()
+      .references(() => task.id)
+      .$type<TaskId>(),
+    blockedId: uuid()
+      .notNull()
+      .references(() => task.id)
+      .$type<TaskId>(),
+    createdById: uuid()
+      .notNull()
+      .references(() => actor.id)
+      .$type<ActorId>(),
+    createdAt: instant().notNull().defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.blockerId, table.blockedId] }),
+    check(
+      "dependency_not_on_itself",
+      sql`${table.blockerId} <> ${table.blockedId}`,
+    ),
+    index("dependency_blocked").on(table.blockedId),
   ],
 );
 

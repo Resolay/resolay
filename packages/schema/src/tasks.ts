@@ -40,6 +40,12 @@ export type TaskChangeId = z.infer<typeof TaskChangeId>;
 export const CommentId = z.uuid().brand<"CommentId">().openapi("CommentId");
 export type CommentId = z.infer<typeof CommentId>;
 
+export const DependencyId = z
+  .uuid()
+  .brand<"DependencyId">()
+  .openapi("DependencyId");
+export type DependencyId = z.infer<typeof DependencyId>;
+
 export const Priority = z.int().min(0).max(4).openapi("Priority", {
   description: "0 none, 1 urgent, 2 high, 3 medium, 4 low.",
 });

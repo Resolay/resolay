@@ -362,6 +362,38 @@ describe("task constraints", () => {
     ).rejects.toThrow(/task_project_number/);
   });
 
+  test("a task is never its own parent", async () => {
+    const { pool, task, second } = await taskSetup();
+    await expect(
+      pool.query("UPDATE task SET parent_id = id WHERE id = $1", [task.id]),
+    ).rejects.toThrow(/task_parent_is_not_self/);
+    await expect(
+      pool.query("UPDATE task SET parent_id = $1 WHERE id = $2", [
+        second.id,
+        task.id,
+      ]),
+    ).resolves.toMatchObject({ rowCount: 1 });
+  });
+
+  test("a dependency joins two different tasks, at most once per direction", async () => {
+    const { pool, task, second, mia } = await taskSetup();
+    const link = (blockerId: string, blockedId: string) =>
+      pool.query(
+        "INSERT INTO dependency (blocker_id, blocked_id, created_by_id) VALUES ($1, $2, $3)",
+        [blockerId, blockedId, mia.id],
+      );
+    await expect(link(task.id, task.id)).rejects.toThrow(
+      /dependency_not_on_itself/,
+    );
+    await link(task.id, second.id);
+    await expect(link(task.id, second.id)).rejects.toThrow(
+      /dependency_blocker_id_blocked_id_pk/,
+    );
+    await expect(link(second.id, task.id)).resolves.toMatchObject({
+      rowCount: 1,
+    });
+  });
+
   test("a history entry names at least one change, and relay marks the assignee and delegate changes", async () => {
     const { pool, task, mia } = await taskSetup();
     const relayOf = async (changes: unknown) => {
