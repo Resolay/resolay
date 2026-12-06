@@ -5,8 +5,27 @@ import { actor, project, task } from "../db/schema.ts";
 import { type EventRow, toEvent } from "../events/log.ts";
 import type { ChatEvent, ChatNotice } from "./content.ts";
 
+type NamedTask = { projectId: string; identifier: string; title: string };
+
 function isChatEvent(event: Event): event is ChatEvent {
   return ChatEventType.safeParse(event.type).success;
+}
+
+function snapshotOf(event: ChatEvent): NamedTask | null {
+  return event.type === "comment.created"
+    ? (event.data.context?.task ?? null)
+    : event.data.object;
+}
+
+function nameInEventProject(
+  event: ChatEvent,
+  current: NamedTask,
+): NamedTask | null {
+  return (
+    [current, snapshotOf(event)].find(
+      (named) => named !== null && named.projectId === event.projectId,
+    ) ?? null
+  );
 }
 
 export async function chatNoticeOf(
@@ -18,6 +37,7 @@ export async function chatNoticeOf(
   if (!isChatEvent(event) || event.taskId === null) return null;
   const [subject] = await db
     .select({
+      projectId: task.projectId,
       key: project.key,
       number: task.number,
       title: task.title,
@@ -28,11 +48,16 @@ export async function chatNoticeOf(
     .innerJoin(actor, eq(actor.id, event.actor.id))
     .where(eq(task.id, event.taskId));
   if (!subject) return null;
-  const identifier = `${subject.key}-${subject.number}`;
+  const named = nameInEventProject(event, {
+    projectId: subject.projectId,
+    identifier: `${subject.key}-${subject.number}`,
+    title: subject.title,
+  });
+  if (!named) return null;
   return {
     event,
     writer: subject.writer,
-    task: { identifier, title: subject.title },
-    taskUrl: new URL(`/tasks/${identifier}`, publicUrl).toString(),
+    task: { identifier: named.identifier, title: named.title },
+    taskUrl: new URL(`/tasks/${named.identifier}`, publicUrl).toString(),
   };
 }

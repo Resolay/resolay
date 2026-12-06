@@ -558,6 +558,74 @@ describe("what a project channel posts", () => {
     expect([engineering.received, operations.received]).toEqual([[], []]);
   });
 
+  test("a task moved before the send is named as the event carried it, never by its identifier or title in the new project", async () => {
+    const { workspace, project, ada, mia } = await teamWithProject();
+    const channel = await startReceiver();
+    const personal = await startReceiver();
+    const other = await projectWithStatuses(workspace, ada.credentials, "OPS");
+    await connectProjectChannel(workspace, "ENG", channel.url);
+    await connectMyChannel(workspace, mia.credentials, personal.url);
+    const task = await newTask(workspace, ada.credentials, {
+      projectId: project.id,
+      title: "Add CSV export",
+      assigneeId: mia.id,
+    });
+    written(
+      await patchTask(workspace, ada.credentials, task.id, {
+        projectId: other.id,
+      }),
+    );
+    written(
+      await patchTask(workspace, ada.credentials, task.id, {
+        title: "Plan the reorg",
+      }),
+    );
+    await dispatchOnce(dispatcherFor(workspace));
+    expect(spoken(channel)).toEqual([
+      "ada assigned ENG-1 Add CSV export to mia",
+      "ada created ENG-1 Add CSV export",
+    ]);
+    expect(spoken(personal)).toEqual([
+      "ada assigned ENG-1 Add CSV export to mia",
+    ]);
+    const bodies = [...channel.received, ...personal.received].map(
+      ({ body }) => body,
+    );
+    expect(bodies.filter((body) => /OPS|reorg/.test(body))).toEqual([]);
+  });
+
+  test("an event about a task moved before the send that carries no snapshot of it is dropped", async () => {
+    const { workspace, project, ada } = await teamWithProject();
+    const receiver = await startReceiver();
+    const other = await projectWithStatuses(workspace, ada.credentials, "OPS");
+    const channel = await connectProjectChannel(
+      workspace,
+      "ENG",
+      receiver.url,
+      { types: ["comment.created"] },
+    );
+    const task = await newTask(workspace, ada.credentials, {
+      projectId: project.id,
+      title: "Add CSV export",
+    });
+    await comment(
+      workspace,
+      ada.credentials,
+      task.id,
+      "The format is settled.",
+    );
+    written(
+      await patchTask(workspace, ada.credentials, task.id, {
+        projectId: other.id,
+      }),
+    );
+    await dispatchOnce(dispatcherFor(workspace));
+    expect(receiver.received).toEqual([]);
+    expect(await deliveriesOf(workspace, channel.id)).toMatchObject([
+      { state: "dead", lastError: "event-not-postable" },
+    ]);
+  });
+
   test("a project channel that chose comment.created posts ordinary comments, not progress notes or hand-off notes", async () => {
     const { workspace, project, ada, mia } = await teamWithProject();
     const receiver = await startReceiver();
