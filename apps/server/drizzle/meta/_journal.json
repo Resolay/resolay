@@ -78,6 +78,13 @@
       "when": 1796579197198,
       "tag": "0010_chat_integrations",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1796588215432,
+      "tag": "0011_chat_ping",
+      "breakpoints": true
     }
   ]
 }

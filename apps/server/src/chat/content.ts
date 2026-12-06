@@ -12,6 +12,10 @@ export type ChatNotice = {
 
 export type Segment = { text: string } | { text: string; href: string };
 
+export const connectedLine: Segment[] = [
+  { text: "Resolay is connected to this channel." },
+];
+
 type ChatContent = {
   line: Segment[];
   excerpt: Segment[] | null;

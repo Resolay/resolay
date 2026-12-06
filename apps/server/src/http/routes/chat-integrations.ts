@@ -7,13 +7,19 @@ import {
   deleteChatIntegrationRoute,
   listMyChatIntegrationsRoute,
   listProjectChatIntegrationsRoute,
+  pingChatIntegrationRoute,
   updateChatIntegrationRoute,
 } from "@resolay/schema";
 import { and, asc, eq, gt, type SQL } from "drizzle-orm";
 import { one, type Queryable } from "../../db/client.ts";
 import { projectFor, projectKeyIs } from "../../db/projects.ts";
-import { chatDelivery, chatIntegration, project } from "../../db/schema.ts";
-import { headSeq } from "../../events/log.ts";
+import {
+  chatDelivery,
+  chatIntegration,
+  chatPing,
+  project,
+} from "../../db/schema.ts";
+import { headSeq, notifyEvents } from "../../events/log.ts";
 import { type SecretKey, seal } from "../../secret-box.ts";
 import type { AppDependencies } from "../app.ts";
 import {
@@ -242,6 +248,11 @@ export function registerChatIntegrationRoutes(
               eq(chatDelivery.state, "pending"),
             ),
           );
+        await tx
+          .delete(chatPing)
+          .where(
+            and(eq(chatPing.integrationId, id), eq(chatPing.state, "pending")),
+          );
       }
       const [row] = await tx
         .update(chatIntegration)
@@ -265,5 +276,15 @@ export function registerChatIntegrationRoutes(
     if (!(await managedBy(db, auth.caller, id))) return problem(c, "not-found");
     await db.delete(chatIntegration).where(eq(chatIntegration.id, id));
     return c.body(null, 204);
+  });
+
+  app.openapi(pingChatIntegrationRoute, async (c) => {
+    const auth = authorize(c, "tasks:write");
+    if ("denied" in auth) return auth.denied;
+    const { id } = c.req.valid("param");
+    if (!(await managedBy(db, auth.caller, id))) return problem(c, "not-found");
+    await db.insert(chatPing).values({ integrationId: id });
+    await notifyEvents(db);
+    return c.body(null, 202);
   });
 }

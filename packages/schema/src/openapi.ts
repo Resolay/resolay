@@ -31,6 +31,7 @@ import {
   deleteChatIntegrationRoute,
   listMyChatIntegrationsRoute,
   listProjectChatIntegrationsRoute,
+  pingChatIntegrationRoute,
   updateChatIntegrationRoute,
 } from "./chat-integrations.ts";
 import {
@@ -221,6 +222,7 @@ export const contractRoutes = [
   createMyChatIntegrationRoute,
   updateChatIntegrationRoute,
   deleteChatIntegrationRoute,
+  pingChatIntegrationRoute,
   listIdentityProviderPresetsRoute,
   listIdentityProvidersRoute,
   createIdentityProviderRoute,

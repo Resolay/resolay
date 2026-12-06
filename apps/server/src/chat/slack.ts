@@ -36,10 +36,18 @@ function section(segments: Segment[]) {
   };
 }
 
-export function slackMessage(notice: ChatNotice) {
-  const { line, excerpt } = chatContent(notice);
+export function slackLine(line: Segment[]) {
   return {
     text: renderWithin(line, plain, limits.text),
-    blocks: [section(line), ...(excerpt ? [section(excerpt)] : [])],
+    blocks: [section(line)],
+  };
+}
+
+export function slackMessage(notice: ChatNotice) {
+  const { line, excerpt } = chatContent(notice);
+  const { text, blocks } = slackLine(line);
+  return {
+    text,
+    blocks: [...blocks, ...(excerpt ? [section(excerpt)] : [])],
   };
 }
