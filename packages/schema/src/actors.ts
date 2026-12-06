@@ -62,7 +62,7 @@ export type User = z.infer<typeof User>;
 export const ActorSummary = z
   .object({
     id: ActorId,
-    kind: z.enum(["human", "agent"]),
+    kind: ActorKind.exclude(["system"]),
     handle: Handle,
     displayName: z.string(),
     deactivatedAt: z.iso.datetime().nullable(),
