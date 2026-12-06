@@ -2,16 +2,22 @@
 import { readFileSync } from "node:fs";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { createMcpServer } from "@resolay/mcp";
-import { createClient } from "@resolay/sdk";
+import {
+  clientOptionsFromEnv,
+  createClient,
+  EnvironmentError,
+} from "@resolay/sdk";
 
 const usage = `Usage:
   resolay mcp        Serve the Resolay MCP tools over stdio.
   resolay --help     Show this help.
   resolay --version  Show the version.
 
-resolay mcp reads:
-  RESOLAY_URL        The server's URL, such as https://resolay.example.com.
-  RESOLAY_TOKEN      An agent token or a personal access token.
+resolay mcp reads RESOLAY_URL, and RESOLAY_TOKEN or the agent's client pair:
+  RESOLAY_URL            The server's URL, such as https://resolay.example.test.
+  RESOLAY_TOKEN          A person's personal access token, rsp_…
+  RESOLAY_CLIENT_ID      An agent's client ID.
+  RESOLAY_CLIENT_SECRET  The agent's client secret, rss_…
 `;
 
 class UsageError extends Error {}
@@ -24,13 +30,7 @@ function version(): string {
 }
 
 async function serveMcp(env: NodeJS.ProcessEnv): Promise<void> {
-  const { RESOLAY_URL: url, RESOLAY_TOKEN: token } = env;
-  if (!url || !token) {
-    throw new UsageError(
-      "resolay mcp needs RESOLAY_URL and RESOLAY_TOKEN in the environment.",
-    );
-  }
-  const client = createClient({ baseUrl: url, token });
+  const client = createClient(clientOptionsFromEnv(env));
   await createMcpServer(client).connect(new StdioServerTransport());
 }
 
@@ -52,7 +52,9 @@ async function main(argv: readonly string[]): Promise<void> {
 try {
   await main(process.argv.slice(2));
 } catch (error) {
-  if (!(error instanceof UsageError)) throw error;
+  if (!(error instanceof UsageError || error instanceof EnvironmentError)) {
+    throw error;
+  }
   process.stderr.write(`${error.message}\n`);
   process.exitCode = 2;
 }

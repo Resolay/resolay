@@ -44,7 +44,7 @@ function jsonOf(result: CallToolResult): unknown {
 }
 
 describe("the resolay CLI", () => {
-  test("resolay mcp serves the tools over stdio with RESOLAY_URL and RESOLAY_TOKEN", async () => {
+  test("resolay mcp serves the tools over stdio with RESOLAY_URL and an agent's RESOLAY_CLIENT_ID and RESOLAY_CLIENT_SECRET", async () => {
     const workspace = await setUpWorkspace();
     const mia = await person(workspace, "mia");
     const coder = await addAgent(workspace, "coder", mia.credentials);
@@ -61,7 +61,8 @@ describe("the resolay CLI", () => {
       args: [...resolay, "mcp"],
       env: {
         RESOLAY_URL: `${await listen(workspace.app)}/`,
-        RESOLAY_TOKEN: asCoder.secret,
+        RESOLAY_CLIENT_ID: coder.clientId,
+        RESOLAY_CLIENT_SECRET: coder.clientSecret,
       },
       stderr: "pipe",
     });
@@ -159,6 +160,8 @@ describe("the resolay CLI", () => {
       "--version",
       "RESOLAY_URL",
       "RESOLAY_TOKEN",
+      "RESOLAY_CLIENT_ID",
+      "RESOLAY_CLIENT_SECRET",
     ]) {
       expect(ran.stdout).toContain(word);
     }
@@ -174,18 +177,34 @@ describe("the resolay CLI", () => {
     expect(ran.stdout).toBe(`${version}\n`);
   });
 
-  test("resolay mcp without RESOLAY_URL or RESOLAY_TOKEN exits non-zero with one line on stderr", () => {
-    for (const env of [
-      {},
-      { RESOLAY_URL: "http://127.0.0.1:1" },
-      { RESOLAY_TOKEN: "secret" },
-    ]) {
+  const url = "http://127.0.0.1:1";
+  test.each([
+    ["no variables", {}, "RESOLAY_URL"],
+    [
+      "a client ID without its secret",
+      { RESOLAY_URL: url, RESOLAY_CLIENT_ID: "id" },
+      "RESOLAY_CLIENT_SECRET",
+    ],
+    [
+      "a token and a client pair",
+      {
+        RESOLAY_URL: url,
+        RESOLAY_TOKEN: "rsp_secret",
+        RESOLAY_CLIENT_ID: "id",
+        RESOLAY_CLIENT_SECRET: "secret",
+      },
+      "not both",
+    ],
+  ])(
+    "resolay mcp with %s exits 2 with one line on stderr that names what to set",
+    (_, env, named) => {
       const ran = run(["mcp"], env);
-      expect(ran.status).not.toBe(0);
+      expect(ran.status).toBe(2);
       expect(ran.stdout).toBe("");
       expect(ran.stderr.trimEnd().split("\n")).toHaveLength(1);
-    }
-  });
+      expect(ran.stderr).toContain(named);
+    },
+  );
 
   test("an unknown command prints the usage on stderr and exits non-zero", () => {
     const ran = run(["serve"]);
