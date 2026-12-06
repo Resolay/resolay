@@ -377,7 +377,7 @@ function MoveTaskForm({
   return (
     <DialogContent
       title={`Move ${task.identifier}`}
-      description={`The task takes the next number of the project you choose, and ${task.identifier} keeps opening it. Labels of ${project.name} come off, and an assignee or delegate who is not a member there is cleared.`}
+      description={`The task takes the next number of the project you choose, and ${task.identifier} keeps opening it. Labels of ${project.name} come off, and an assignee or delegate who is not a member there is cleared. Its sub-tasks move with it when all of them are in ${project.name}.`}
     >
       <form
         className="grid gap-4"
