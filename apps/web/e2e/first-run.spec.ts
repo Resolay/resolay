@@ -1,0 +1,54 @@
+import { expect, test } from "@playwright/test";
+import { createTaskRoute, listProjectsRoute, meRoute } from "@resolay/schema";
+import { signedInApi } from "./api.ts";
+import { admin, setupToken, workspaceName } from "./instance.ts";
+
+test("set up the workspace, sign out and back in, and find a task handed to you on me", async ({
+  page,
+}) => {
+  await page.goto(`/setup#token=${setupToken}`);
+  await page.getByLabel("Workspace name").fill(workspaceName);
+  await page.getByLabel("Your name").fill(admin.displayName);
+  await page.getByLabel("Handle").fill(admin.handle);
+  await page.getByLabel("Email").fill(admin.email);
+  await page.getByLabel("Password").fill(admin.password);
+  await page.getByRole("button", { name: "Create workspace" }).click();
+
+  await expect(page).toHaveURL("/");
+  await expect(page.getByRole("banner")).toContainText(workspaceName);
+  await expect(page.getByRole("heading", { name: "On me" })).toBeVisible();
+  await expect(page.getByText("Nothing on you")).toBeVisible();
+
+  await page.getByRole("button", { name: admin.displayName }).click();
+  await page.getByRole("menuitem", { name: "Sign out" }).click();
+  await expect(page).toHaveURL("/sign-in");
+
+  const api = await signedInApi(admin);
+  const me = await api.request(meRoute);
+  const [project] = await api.requestAll(listProjectsRoute);
+  if (!project) throw new Error("Setup creates a first project");
+  const { task } = await api.request(createTaskRoute, {
+    body: {
+      projectId: project.id,
+      title: "Review the relay handbook",
+      priority: 2,
+      delegateId: me.id,
+    },
+  });
+
+  await page.getByLabel("Email").fill(admin.email);
+  await page.getByLabel("Password").fill(admin.password);
+  await page.getByRole("button", { name: "Sign in" }).click();
+
+  await expect(page).toHaveURL("/");
+  const row = page.getByRole("link", { name: task.identifier });
+  await expect(row).toContainText("Review the relay handbook");
+  await expect(row).toContainText("Delegate");
+  await expect(row.getByRole("img", { name: "High" })).toBeVisible();
+
+  await row.click();
+  await expect(page).toHaveURL(`/tasks/${task.identifier}`);
+  await expect(
+    page.getByRole("heading", { name: "Review the relay handbook" }),
+  ).toBeVisible();
+});

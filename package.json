@@ -19,7 +19,8 @@
     "format": "biome check --write .",
     "typecheck": "tsc -b",
     "test": "vitest run",
-    "build": "tsc -b packages/schema packages/sdk apps/server && pnpm --filter @resolay/web build"
+    "build": "tsc -b packages/schema packages/sdk apps/server && pnpm --filter @resolay/web build",
+    "e2e": "pnpm --filter @resolay/web e2e"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.10",
