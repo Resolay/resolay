@@ -11,6 +11,8 @@ import {
   listAgentTokensRoute,
   listLabelGroupsRoute,
   listLabelsRoute,
+  listMyChatIntegrationsRoute,
+  listProjectChatIntegrationsRoute,
   listProjectMembersRoute,
   listProjectsRoute,
   listStatusesRoute,
@@ -134,6 +136,27 @@ export function labelsQuery(key: ProjectKey) {
       }),
   });
 }
+
+export function projectChatIntegrationsQuery(key: ProjectKey) {
+  return queryOptions({
+    queryKey: ["projects", key, "chat-integrations"],
+    queryFn: ({ signal }) =>
+      api.requestAll(listProjectChatIntegrationsRoute, {
+        params: { key },
+        query: { limit: 200 },
+        signal,
+      }),
+  });
+}
+
+export const myChatIntegrationsQuery = queryOptions({
+  queryKey: ["me", "chat-integrations"],
+  queryFn: ({ signal }) =>
+    api.requestAll(listMyChatIntegrationsRoute, {
+      query: { limit: 200 },
+      signal,
+    }),
+});
 
 export const actorsQuery = queryOptions({
   queryKey: ["actors"],

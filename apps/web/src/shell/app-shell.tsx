@@ -116,6 +116,9 @@ function UserMenu({ user }: { user: User }) {
       <MenuContent align="end">
         <MenuLabel>{user.email}</MenuLabel>
         <MenuSeparator />
+        <MenuItem asChild>
+          <Link to="/settings/notifications">Notifications</Link>
+        </MenuItem>
         <MenuItem onSelect={() => signOut.mutate()}>Sign out</MenuItem>
       </MenuContent>
     </Menu>
