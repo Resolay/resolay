@@ -5,6 +5,7 @@ import {
   missingScopeResponse,
   unauthenticatedResponse,
 } from "./auth.ts";
+import { Label, LabelGroup } from "./labels.ts";
 import { problemResponse, validationResponse } from "./problem.ts";
 import {
   ProjectId,
@@ -21,7 +22,7 @@ export const EventId = z.uuid().brand<"EventId">().openapi("EventId");
 export type EventId = z.infer<typeof EventId>;
 
 export const SubjectType = z
-  .enum(["actor", "webhook", "project", "status"])
+  .enum(["actor", "webhook", "project", "status", "label_group", "label"])
   .openapi("SubjectType");
 export type SubjectType = z.infer<typeof SubjectType>;
 
@@ -160,6 +161,46 @@ export const StatusDeletedEvent = z
   })
   .openapi("StatusDeletedEvent");
 
+export const LabelGroupCreatedEvent = z
+  .object({
+    ...envelopeFields,
+    type: z.literal("label_group.created"),
+    data: z.object({ object: LabelGroup }),
+  })
+  .openapi("LabelGroupCreatedEvent");
+
+export const LabelGroupUpdatedEvent = z
+  .object({
+    ...envelopeFields,
+    type: z.literal("label_group.updated"),
+    data: z.object({ object: LabelGroup, previous: LabelGroup.partial() }),
+  })
+  .openapi("LabelGroupUpdatedEvent");
+
+export const LabelCreatedEvent = z
+  .object({
+    ...envelopeFields,
+    type: z.literal("label.created"),
+    data: z.object({ object: Label }),
+  })
+  .openapi("LabelCreatedEvent");
+
+export const LabelUpdatedEvent = z
+  .object({
+    ...envelopeFields,
+    type: z.literal("label.updated"),
+    data: z.object({ object: Label, previous: Label.partial() }),
+  })
+  .openapi("LabelUpdatedEvent");
+
+export const LabelDeletedEvent = z
+  .object({
+    ...envelopeFields,
+    type: z.literal("label.deleted"),
+    data: z.object({ object: Label }),
+  })
+  .openapi("LabelDeletedEvent");
+
 export const Event = z
   .discriminatedUnion("type", [
     ActorCreatedEvent,
@@ -175,6 +216,11 @@ export const Event = z
     StatusCreatedEvent,
     StatusUpdatedEvent,
     StatusDeletedEvent,
+    LabelGroupCreatedEvent,
+    LabelGroupUpdatedEvent,
+    LabelCreatedEvent,
+    LabelUpdatedEvent,
+    LabelDeletedEvent,
   ])
   .openapi("Event");
 export type Event = z.infer<typeof Event>;

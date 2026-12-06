@@ -22,6 +22,7 @@ import { problem, validationHook } from "./problem.ts";
 import { registerAuthRoutes } from "./routes/auth.ts";
 import { registerEventRoutes } from "./routes/events.ts";
 import { registerIdentityProviderRoutes } from "./routes/identity-providers.ts";
+import { registerLabelRoutes } from "./routes/labels.ts";
 import { registerProjectRoutes } from "./routes/projects.ts";
 import { registerSsoRoutes } from "./routes/sso.ts";
 import { registerStatusRoutes } from "./routes/statuses.ts";
@@ -80,6 +81,7 @@ export function createApp(dependencies: AppDependencies) {
   registerUserRoutes(app, dependencies);
   registerProjectRoutes(app, dependencies);
   registerStatusRoutes(app, dependencies);
+  registerLabelRoutes(app, dependencies);
   registerEventRoutes(app, dependencies);
   registerWebhookRoutes(app, dependencies);
   registerSsoRoutes(app, dependencies);

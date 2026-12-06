@@ -18,6 +18,15 @@ import { listActorsRoute } from "./directory.ts";
 import { listEventsRoute } from "./events.ts";
 import { healthzRoute, readyzRoute } from "./health.ts";
 import {
+  createLabelGroupRoute,
+  createLabelRoute,
+  deleteLabelRoute,
+  listLabelGroupsRoute,
+  listLabelsRoute,
+  updateLabelGroupRoute,
+  updateLabelRoute,
+} from "./labels.ts";
+import {
   createProjectRoute,
   getProjectRoute,
   listProjectMembersRoute,
@@ -120,6 +129,13 @@ export const contractRoutes = [
   createStatusRoute,
   updateStatusRoute,
   deleteStatusRoute,
+  listLabelGroupsRoute,
+  createLabelGroupRoute,
+  updateLabelGroupRoute,
+  listLabelsRoute,
+  createLabelRoute,
+  updateLabelRoute,
+  deleteLabelRoute,
   listEventsRoute,
   listWebhooksRoute,
   createWebhookRoute,

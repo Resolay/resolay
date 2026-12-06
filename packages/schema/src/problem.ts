@@ -73,6 +73,10 @@ export const problemCatalog = {
     status: 422,
     title: "Tasks can only move to another status of the same project",
   },
+  "label-scope-mismatch": {
+    status: 422,
+    title: "A label belongs to the same project as its group",
+  },
   "too-many-attempts": { status: 429, title: "Too many failed sign-ins" },
   internal: { status: 500, title: "Internal server error" },
   "sso-provider-unavailable": {
