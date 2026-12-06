@@ -122,7 +122,6 @@ type Queue = {
   prunable: SQL;
   retryDelays: readonly number[];
   retryAfterCapSeconds: number;
-  fanOutOne: (db: Database, ownerId: string) => Promise<number>;
   readBatch: (
     deps: DispatcherDependencies,
     claimed: readonly ClaimedDelivery[],
@@ -132,6 +131,10 @@ type Queue = {
     ownerId: string,
     reason: DisabledReason,
   ) => Promise<NewEvent[]>;
+};
+
+type EventFedQueue = Queue & {
+  fanOutOne: (db: Database, ownerId: string) => Promise<number>;
 };
 
 function integrationIs(id: string): SQL {
@@ -145,7 +148,7 @@ function finishedWithPrunedEvent(deliveries: {
   return sql`${deliveries.state} <> 'pending' AND NOT EXISTS (SELECT 1 FROM ${event} WHERE ${event.seq} = ${deliveries.eventSeq})`;
 }
 
-const webhookQueue: Queue = {
+const webhookQueue: EventFedQueue = {
   deliveries: webhookDelivery,
   ownerIdColumn: webhookDelivery.subscriptionId,
   keyColumn: webhookDelivery.eventSeq,
@@ -227,7 +230,7 @@ const chatRules = {
   },
 } satisfies Partial<Queue>;
 
-const chatQueue: Queue = {
+const chatQueue: EventFedQueue = {
   ...chatRules,
   deliveries: chatDelivery,
   ownerIdColumn: chatDelivery.integrationId,
@@ -266,7 +269,6 @@ const chatPingQueue: Queue = {
   stateColumn: chatPing.state,
   sendable: sendableToChat(chatPing.integrationId),
   prunable: sql`${chatPing.state} <> 'pending'`,
-  fanOutOne: async () => 0,
   readBatch: async (deps, claimed) => {
     const senders = await chatSendersOf(deps.db, claimed);
     return async (delivery) => {
@@ -279,7 +281,8 @@ const chatPingQueue: Queue = {
   },
 };
 
-const queues = [webhookQueue, chatQueue, chatPingQueue];
+const eventFedQueues = [webhookQueue, chatQueue];
+const queues: Queue[] = [...eventFedQueues, chatPingQueue];
 
 async function sendingOwnerIds(db: Database, queue: Queue): Promise<string[]> {
   const rows = await db
@@ -334,7 +337,7 @@ async function chatSendersOf(
 
 export async function fanOut(db: Database): Promise<number> {
   let inserted = 0;
-  for (const queue of queues) {
+  for (const queue of eventFedQueues) {
     for (const ownerId of await sendingOwnerIds(db, queue)) {
       inserted += await queue.fanOutOne(db, ownerId);
     }
