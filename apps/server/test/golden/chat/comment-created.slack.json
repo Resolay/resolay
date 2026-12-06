@@ -1,0 +1,19 @@
+{
+  "text": "Alice commented on ENG-42 Add CSV export",
+  "blocks": [
+    {
+      "type": "section",
+      "text": {
+        "type": "mrkdwn",
+        "text": "Alice commented on <https://resolay.example.test/tasks/ENG-42|ENG-42> Add CSV export"
+      }
+    },
+    {
+      "type": "section",
+      "text": {
+        "type": "mrkdwn",
+        "text": "Should archived tasks be exported too?"
+      }
+    }
+  ]
+}

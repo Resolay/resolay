@@ -1,0 +1,19 @@
+{
+  "text": "Alice assigned ENG-42 Add CSV export to Ada",
+  "blocks": [
+    {
+      "type": "section",
+      "text": {
+        "type": "mrkdwn",
+        "text": "Alice assigned <https://resolay.example.test/tasks/ENG-42|ENG-42> Add CSV export to Ada"
+      }
+    },
+    {
+      "type": "section",
+      "text": {
+        "type": "mrkdwn",
+        "text": "Start from the task list view."
+      }
+    }
+  ]
+}
