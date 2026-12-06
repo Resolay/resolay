@@ -1,0 +1,14 @@
+{
+  "content": "Alice delegated [ENG-42](https://resolay.example.test/tasks/ENG-42) Add CSV export to Ada",
+  "embeds": [
+    {
+      "title": "ENG-42 Add CSV export",
+      "url": "https://resolay.example.test/tasks/ENG-42",
+      "description": "Export the visible columns only.",
+      "color": 4288745
+    }
+  ],
+  "allowed_mentions": {
+    "parse": []
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "text": "Alice created ENG-42 Add CSV export",
+  "blocks": [
+    {
+      "type": "section",
+      "text": {
+        "type": "mrkdwn",
+        "text": "Alice created <https://resolay.example.test/tasks/ENG-42|ENG-42> Add CSV export"
+      }
+    }
+  ]
+}

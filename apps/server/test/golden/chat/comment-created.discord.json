@@ -1,0 +1,14 @@
+{
+  "content": "Alice commented on [ENG-42](https://resolay.example.test/tasks/ENG-42) Add CSV export",
+  "embeds": [
+    {
+      "title": "ENG-42 Add CSV export",
+      "url": "https://resolay.example.test/tasks/ENG-42",
+      "description": "Should archived tasks be exported too?",
+      "color": 6118757
+    }
+  ],
+  "allowed_mentions": {
+    "parse": []
+  }
+}

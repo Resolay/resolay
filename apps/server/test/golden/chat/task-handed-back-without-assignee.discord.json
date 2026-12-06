@@ -1,0 +1,14 @@
+{
+  "content": "Ada handed [ENG-42](https://resolay.example.test/tasks/ENG-42) Add CSV export back",
+  "embeds": [
+    {
+      "title": "ENG-42 Add CSV export",
+      "url": "https://resolay.example.test/tasks/ENG-42",
+      "description": "The export streams rows as it reads them.",
+      "color": 4288745
+    }
+  ],
+  "allowed_mentions": {
+    "parse": []
+  }
+}

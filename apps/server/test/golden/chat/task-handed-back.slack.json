@@ -1,0 +1,19 @@
+{
+  "text": "Ada handed ENG-42 Add CSV export back to Alice",
+  "blocks": [
+    {
+      "type": "section",
+      "text": {
+        "type": "mrkdwn",
+        "text": "Ada handed <https://resolay.example.test/tasks/ENG-42|ENG-42> Add CSV export back to Alice"
+      }
+    },
+    {
+      "type": "section",
+      "text": {
+        "type": "mrkdwn",
+        "text": "The export streams rows as it reads them."
+      }
+    }
+  ]
+}

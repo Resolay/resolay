@@ -1,0 +1,12 @@
+{
+  "text": "ENG-42 Add CSV export is unblocked",
+  "blocks": [
+    {
+      "type": "section",
+      "text": {
+        "type": "mrkdwn",
+        "text": "<https://resolay.example.test/tasks/ENG-42|ENG-42> Add CSV export is unblocked"
+      }
+    }
+  ]
+}

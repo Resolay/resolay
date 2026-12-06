@@ -1,0 +1,12 @@
+{
+  "text": "All sub-tasks of ENG-42 Add CSV export are resolved",
+  "blocks": [
+    {
+      "type": "section",
+      "text": {
+        "type": "mrkdwn",
+        "text": "All sub-tasks of <https://resolay.example.test/tasks/ENG-42|ENG-42> Add CSV export are resolved"
+      }
+    }
+  ]
+}

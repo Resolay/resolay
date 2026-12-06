@@ -1,0 +1,13 @@
+{
+  "content": "Alice canceled [ENG-42](https://resolay.example.test/tasks/ENG-42) Add CSV export",
+  "embeds": [
+    {
+      "title": "ENG-42 Add CSV export",
+      "url": "https://resolay.example.test/tasks/ENG-42",
+      "color": 9539995
+    }
+  ],
+  "allowed_mentions": {
+    "parse": []
+  }
+}
