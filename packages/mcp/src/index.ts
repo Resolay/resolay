@@ -286,7 +286,7 @@ export function createMcpServer(client: Client): McpServer {
       inputSchema: z
         .strictObject({
           id: updateLabelRoute.request.params.shape.id,
-          ...UpdateLabel.shape,
+          ...UpdateLabel.omit({ replaceProjectLabels: true }).shape,
           projectId: CreateLabel.shape.projectId.unwrap(),
         })
         .partial(),
