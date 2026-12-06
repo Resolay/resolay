@@ -1,0 +1,59 @@
+import type { Priority } from "@resolay/schema";
+
+export const priorities = [
+  { value: 1, label: "Urgent", bars: 3 },
+  { value: 2, label: "High", bars: 3 },
+  { value: 3, label: "Medium", bars: 2 },
+  { value: 4, label: "Low", bars: 1 },
+  { value: 0, label: "No priority", bars: 0 },
+] as const;
+
+const noPriority = priorities[4];
+
+export function priorityOf(priority: Priority) {
+  return priorities.find((each) => each.value === priority) ?? noPriority;
+}
+
+export function PriorityIcon({ priority }: { priority: Priority }) {
+  const { value, label, bars } = priorityOf(priority);
+  return (
+    <svg
+      viewBox="0 0 16 16"
+      className="size-4 shrink-0 text-ink-muted"
+      role="img"
+      aria-label={label}
+    >
+      <title>{label}</title>
+      {value === 1 ? (
+        <>
+          <rect
+            width="14"
+            height="14"
+            x="1"
+            y="1"
+            rx="3"
+            fill="var(--danger)"
+          />
+          <path
+            d="M8 4.5v4M8 11.5v.01"
+            stroke="var(--surface)"
+            strokeWidth="2"
+            strokeLinecap="round"
+          />
+        </>
+      ) : (
+        [0, 1, 2].map((bar) => (
+          <rect
+            key={bar}
+            x={2 + bar * 5}
+            y={10 - bar * 3}
+            width="3"
+            height={4 + bar * 3}
+            rx="1"
+            fill={bar < bars ? "currentColor" : "var(--line)"}
+          />
+        ))
+      )}
+    </svg>
+  );
+}

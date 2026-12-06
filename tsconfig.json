@@ -6,6 +6,8 @@
     { "path": "packages/sdk" },
     { "path": "packages/sdk/test" },
     { "path": "apps/server" },
-    { "path": "apps/server/test" }
+    { "path": "apps/server/test" },
+    { "path": "apps/web" },
+    { "path": "apps/web/tsconfig.node.json" }
   ]
 }
