@@ -1,6 +1,7 @@
 import {
   createTaskRoute,
   type Project,
+  type ProjectId,
   type Status,
   type Task,
 } from "@resolay/schema";
@@ -18,7 +19,7 @@ import {
   managesProject,
   membersQuery,
   meQuery,
-  projectByKey,
+  projectById,
   projectsQuery,
   projectTasksQuery,
   statusesQuery,
@@ -39,11 +40,8 @@ export type ProjectView = "list" | "board";
 
 export async function loadProject(
   queryClient: QueryClient,
-  key: string,
+  project: Project,
 ): Promise<void> {
-  const projects = await queryClient.ensureQueryData(projectsQuery);
-  const project = projectByKey(projects, key);
-  if (!project) return;
   await Promise.all([
     queryClient.ensureQueryData(projectTasksQuery(project.key)),
     queryClient.ensureQueryData(statusesQuery(project.key)),
@@ -67,14 +65,15 @@ function groupByStatus(
 }
 
 export function ProjectScreen({
-  projectKey,
+  projectId,
   view,
 }: {
-  projectKey: string;
+  projectId: ProjectId | null;
   view: ProjectView;
 }) {
   const { data: projects } = useSuspenseQuery(projectsQuery);
-  const project = projectByKey(projects, projectKey);
+  const project =
+    projectId === null ? undefined : projectById(projects, projectId);
   if (!project) return <NotFound />;
   return <ProjectTasks project={project} view={view} />;
 }

@@ -1,7 +1,8 @@
-import { expect, type Page, test } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 import { createInviteRoute, listProjectsRoute } from "@resolay/schema";
 import { signedInApi } from "./api.ts";
 import { admin } from "./instance.ts";
+import { signIn } from "./sign-in.ts";
 
 const member = {
   displayName: "Bob Builder",
@@ -9,14 +10,6 @@ const member = {
   email: "bob@example.test",
   password: "another correct horse battery",
 };
-
-async function signIn(page: Page, credentials: typeof admin) {
-  await page.goto("/sign-in");
-  await page.getByLabel("Email").fill(credentials.email);
-  await page.getByLabel("Password").fill(credentials.password);
-  await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page.getByRole("heading", { name: "On me" })).toBeVisible();
-}
 
 test("an admin sets up a project, delegates a task with a note, and closes it after the member hands it back", async ({
   browser,

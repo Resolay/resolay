@@ -6,20 +6,23 @@ import {
   deleteLabelRoute,
   deleteStatusRoute,
   type Project,
+  type ProjectId,
   type ProjectRole,
   removeProjectMemberRoute,
   type Status,
   StatusType,
   setProjectMemberRoute,
+  updateProjectRoute,
   updateStatusRoute,
 } from "@resolay/schema";
+import { isProblem } from "@resolay/sdk";
 import type { QueryClient } from "@tanstack/react-query";
 import {
   useMutation,
   useQueryClient,
   useSuspenseQuery,
 } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { type ReactNode, useState } from "react";
 import {
   actorsQuery,
@@ -29,7 +32,7 @@ import {
   managesProject,
   membersQuery,
   meQuery,
-  projectByKey,
+  projectById,
   projectsQuery,
   statusesQuery,
 } from "../api.ts";
@@ -44,11 +47,8 @@ import { NotFound } from "./not-found.tsx";
 
 export async function loadProjectSettings(
   queryClient: QueryClient,
-  key: string,
+  project: Project,
 ): Promise<void> {
-  const projects = await queryClient.ensureQueryData(projectsQuery);
-  const project = projectByKey(projects, key);
-  if (!project) return;
   await Promise.all([
     queryClient.ensureQueryData(membersQuery(project.key)),
     queryClient.ensureQueryData(statusesQuery(project.key)),
@@ -58,10 +58,15 @@ export async function loadProjectSettings(
   ]);
 }
 
-export function ProjectSettingsScreen({ projectKey }: { projectKey: string }) {
+export function ProjectSettingsScreen({
+  projectId,
+}: {
+  projectId: ProjectId | null;
+}) {
   const { data: projects } = useSuspenseQuery(projectsQuery);
   const { data: me } = useSuspenseQuery(meQuery);
-  const project = projectByKey(projects, projectKey);
+  const project =
+    projectId === null ? undefined : projectById(projects, projectId);
   if (!project) return <NotFound />;
   return (
     <div className="mx-auto grid max-w-3xl gap-10 px-6 py-8">
@@ -77,6 +82,7 @@ export function ProjectSettingsScreen({ projectKey }: { projectKey: string }) {
       </header>
       {managesProject(project, me) ? (
         <>
+          <NameAndKey key={project.key} project={project} />
           <Members project={project} />
           <Statuses project={project} />
           <Labels project={project} />
@@ -117,6 +123,81 @@ function useSettingsWrite<Input>(
         queryClient.invalidateQueries({ queryKey: ["tasks"] }),
       ]),
   });
+}
+
+function NameAndKey({ project }: { project: Project }) {
+  const queryClient = useQueryClient();
+  const navigate = useNavigate();
+  const update = useMutation({
+    mutationFn: (form: FormData) =>
+      api.request(updateProjectRoute, {
+        params: { key: project.key },
+        body: { name: textOf(form, "name"), key: textOf(form, "key") },
+      }),
+    onSuccess: async (updated) => {
+      if (updated.key !== project.key) {
+        await navigate({
+          to: "/projects/$key/settings",
+          params: { key: updated.key },
+          replace: true,
+        });
+        queryClient.removeQueries({ queryKey: ["tasks"] });
+      }
+      await queryClient.invalidateQueries({ queryKey: ["projects"] });
+    },
+  });
+  const errors = fieldErrors(update.error);
+  const keyTaken = isProblem(update.error, "project-key-taken");
+  return (
+    <Section title="Name and key">
+      <p className="-mt-2 text-[13px] text-ink-muted">
+        Changing the key changes the identifier of every task in this project,
+        such as {project.key}-12 to NEW-12. Old identifiers and links keep
+        working.
+      </p>
+      <form
+        className="grid grid-cols-[1fr_12rem] items-start gap-x-2 gap-y-3"
+        onSubmit={(event) => {
+          event.preventDefault();
+          update.mutate(new FormData(event.currentTarget));
+        }}
+      >
+        <TextField
+          label="Name"
+          name="name"
+          required
+          maxLength={100}
+          autoComplete="off"
+          defaultValue={project.name}
+          error={errors.get("/name")}
+        />
+        <TextField
+          label="Key"
+          name="key"
+          required
+          maxLength={10}
+          size={10}
+          autoComplete="off"
+          autoCapitalize="characters"
+          spellCheck={false}
+          defaultValue={project.key}
+          error={
+            keyTaken
+              ? "Another project uses this key or used it before."
+              : errors.get("/key")
+          }
+        />
+        <div className="col-span-2">
+          <Button type="submit" variant="primary" disabled={update.isPending}>
+            Save
+          </Button>
+        </div>
+        <div className="col-span-2">
+          <ErrorAlert error={keyTaken ? null : update.error} />
+        </div>
+      </form>
+    </Section>
+  );
 }
 
 const roleLabels: Record<ProjectRole, string> = {

@@ -1,4 +1,11 @@
-import { ActorId, LabelId, StatusId, TaskChanges } from "@resolay/schema";
+import {
+  ActorId,
+  LabelId,
+  ProjectId,
+  StatusId,
+  TaskChanges,
+  TaskId,
+} from "@resolay/schema";
 import { expect, test } from "vitest";
 import { describeChange, type Names } from "./changes.ts";
 
@@ -6,19 +13,31 @@ const ada = ActorId.parse("0190f6a0-0000-7000-8000-00000000000a");
 const bob = ActorId.parse("0190f6a0-0000-7000-8000-00000000000b");
 const todo = StatusId.parse("0190f6a0-0000-7000-8000-000000000501");
 const done = StatusId.parse("0190f6a0-0000-7000-8000-000000000502");
+const todoElsewhere = StatusId.parse("0190f6a0-0000-7000-8000-000000000503");
 const api = LabelId.parse("0190f6a0-0000-7000-8000-000000000601");
 const web = LabelId.parse("0190f6a0-0000-7000-8000-000000000602");
+const eng = ProjectId.parse("0190f6a0-0000-7000-8000-000000000701");
+const ops = ProjectId.parse("0190f6a0-0000-7000-8000-000000000702");
+const visibleTask = TaskId.parse("0190f6a0-0000-7000-8000-000000000801");
+const unknownTask = TaskId.parse("0190f6a0-0000-7000-8000-000000000802");
 
 const display = new Map<string, string>([
   [ada, "Ada"],
   [bob, "Bob"],
   [todo, "Todo"],
   [done, "Done"],
+  [todoElsewhere, "Todo"],
   [api, "API"],
   [web, "Web"],
 ]);
 const name = (id: string) => display.get(id) ?? "?";
-const names: Names = { actor: name, status: name, label: name };
+const knownTasks = new Map<string, string>([[visibleTask, "ENG-7"]]);
+const names: Names = {
+  actor: name,
+  status: name,
+  label: name,
+  task: (id) => knownTasks.get(id),
+};
 
 function describe(changes: unknown) {
   return describeChange(TaskChanges.parse(changes), names);
@@ -79,5 +98,57 @@ test("one write that changes several fields reads as several sentences", () => {
     "renamed the task to “New”",
     "set the priority to High",
     "removed the due date",
+  ]);
+});
+
+test("a move to another project names the old and the new identifier", () => {
+  expect(
+    describe({
+      projectId: { from: eng, to: ops },
+      identifier: { from: "ENG-1", to: "OPS-3" },
+      statusId: { from: todo, to: done },
+      labelIds: { from: [api], to: [] },
+    }),
+  ).toEqual([
+    "moved the task from ENG-1 to OPS-3",
+    "moved the task from Todo to Done",
+    "removed the label API",
+  ]);
+});
+
+test("a move into the status of the same name reads as the move only", () => {
+  expect(
+    describe({
+      projectId: { from: eng, to: ops },
+      identifier: { from: "ENG-1", to: "OPS-3" },
+      statusId: { from: todo, to: todoElsewhere },
+    }),
+  ).toEqual(["moved the task from ENG-1 to OPS-3"]);
+});
+
+test("archive and restore read as such", () => {
+  expect(
+    describe({ archivedAt: { from: null, to: "2026-12-06T09:00:00Z" } }),
+  ).toEqual(["archived the task"]);
+  expect(
+    describe({ archivedAt: { from: "2026-12-06T09:00:00Z", to: null } }),
+  ).toEqual(["restored the task"]);
+});
+
+test("a dependency names a task the page knows by its identifier, and any other as a task", () => {
+  expect(
+    describe({ blockerIds: { from: [], to: [visibleTask, unknownTask] } }),
+  ).toEqual(["made the task wait for ENG-7", "made the task wait for a task"]);
+  expect(
+    describe({ blockerIds: { from: [visibleTask, unknownTask], to: [] } }),
+  ).toEqual([
+    "stopped the task from waiting for ENG-7",
+    "stopped the task from waiting for a task",
+  ]);
+  expect(
+    describe({ blockingIds: { from: [unknownTask], to: [visibleTask] } }),
+  ).toEqual([
+    "made ENG-7 wait for the task",
+    "stopped a task from waiting for the task",
   ]);
 });
