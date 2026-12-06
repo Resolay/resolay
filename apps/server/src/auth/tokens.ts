@@ -4,7 +4,7 @@ import type { Queryable } from "../db/client.ts";
 import { actor, apiToken } from "../db/schema.ts";
 import { base62Length, randomBase62, sha256 } from "./secrets.ts";
 
-export const personalTokenPrefix = "rsl_pat_";
+export const personalTokenPrefix = "rsp_";
 const displayedSecretCharacters = 8;
 const lastUsedResolutionMinutes = 1;
 const personalTokenPattern = new RegExp(

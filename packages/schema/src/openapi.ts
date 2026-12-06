@@ -121,7 +121,7 @@ export function openApiDocument(): ReturnType<
   registry.registerComponent("securitySchemes", "bearerAuth", {
     type: "http",
     scheme: "bearer",
-    description: "A personal access token, `rsl_pat_…`.",
+    description: "A personal access token, `rsp_…`.",
   });
   registry.registerComponent("securitySchemes", "sessionCookie", {
     type: "apiKey",

@@ -60,20 +60,33 @@ describe("personal access token secrets", () => {
     );
   });
 
-  test("generated secrets parse, and their display prefix is the type prefix plus 8 characters", () => {
+  test("generated secrets parse, and their display prefix is rsp_ plus 8 characters", () => {
     for (let i = 0; i < 200; i++) {
       const secret = newPersonalTokenSecret();
       expect(parsePersonalTokenSecret(secret)).toBe(secret);
-      expect(displayPrefix(secret)).toHaveLength("rsl_pat_".length + 8);
+      expect(displayPrefix(secret)).toMatch(/^rsp_[0-9A-Za-z]{8}$/);
     }
   });
 
   test("strings that are not secrets do not parse", () => {
     fc.assert(
       fc.property(fc.string(), (value) => {
-        fc.pre(!/^rsl_pat_[0-9A-Za-z]{43}$/.test(value));
+        fc.pre(!/^rsp_[0-9A-Za-z]{43}$/.test(value));
         expect(parsePersonalTokenSecret(value)).toBeNull();
       }),
+    );
+  });
+
+  test("a valid secret body behind any prefix other than rsp_ does not parse", () => {
+    fc.assert(
+      fc.property(
+        fc.stringMatching(/^[a-z]{1,4}_([a-z]{1,4}_)?$/),
+        (prefix) => {
+          fc.pre(prefix !== "rsp_");
+          const body = newPersonalTokenSecret().slice("rsp_".length);
+          expect(parsePersonalTokenSecret(`${prefix}${body}`)).toBeNull();
+        },
+      ),
     );
   });
 });
