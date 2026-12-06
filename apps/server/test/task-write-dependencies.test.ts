@@ -16,6 +16,7 @@ import {
   newTask,
   patchTask,
   person,
+  postTask,
   readTask,
   refused,
   written,
@@ -44,6 +45,16 @@ function task(
   fields: Record<string, unknown> = {},
 ): Promise<Task> {
   return newTask(workspace, alice, { projectId, title, ...fields });
+}
+
+async function secretTask(title: string): Promise<Task> {
+  projects += 1;
+  const { id } = await createProject(
+    workspace,
+    bob.credentials,
+    `WS${projects}`,
+  );
+  return newTask(workspace, bob.credentials, { projectId: id, title });
 }
 
 async function linked(blocked: Task, blocker: Task): Promise<void> {
@@ -353,18 +364,9 @@ describe("dependencies in PATCH /tasks/{ref}", () => {
   test("a task the caller cannot read answers 404 and writes nothing, and a cycle through one shows it as a hidden placeholder", async () => {
     const { id, key } = await project();
     await setMember(workspace, key, bob.id);
-    const secretKey = `WS${projects}`;
-    const secretProject = await createProject(
-      workspace,
-      bob.credentials,
-      secretKey,
-    );
     const first = await task(id, "First");
     const second = await task(id, "Second");
-    const middle = await newTask(workspace, bob.credentials, {
-      projectId: secretProject.id,
-      title: "Middle",
-    });
+    const middle = await secretTask("Middle");
     for (const dependencies of [
       { blockedBy: [middle.id] },
       { blocks: [middle.identifier] },
@@ -402,9 +404,7 @@ describe("dependencies in PATCH /tasks/{ref}", () => {
       { id: middle.id, hidden: true },
       second.identifier,
     ]);
-    expect(JSON.stringify(problem)).not.toMatch(
-      new RegExp(`Middle|${secretKey}-`),
-    );
+    expect(JSON.stringify(problem)).not.toMatch(/Middle|WS\d+-/);
   });
 
   test("If-Match at an old version answers 412 to a dependency PATCH and writes nothing, and the current version passes with an ETag that counts the entries", async () => {
@@ -497,5 +497,129 @@ describe("dependencies in PATCH /tasks/{ref}", () => {
         );
       }
     }
+  });
+});
+
+describe("dependencies in POST /tasks", () => {
+  test("blocks and blockedBy create the task with its dependencies, their events after task.created, history on both tasks, and a version and ETag that count the entries", async () => {
+    const { id } = await project();
+    const api = await task(id, "Export API");
+    const release = await task(id, "Release");
+    const from = await lastSeq(workspace);
+    const sent = await postTask(workspace, alice, {
+      projectId: id,
+      title: "Integration test",
+      blockedBy: [api.identifier],
+      blocks: [release.id],
+    });
+    const created = written(sent, 201);
+    expect(created.change?.change.changes.title).toEqual({
+      from: null,
+      to: "Integration test",
+    });
+    expect(created.task.isBlocked).toBe(true);
+    expect(created.task.version).toBe(3);
+    expect(sent.headers.get("etag")).toBe('"3"');
+    expect(await readTask(workspace, alice, created.task.id)).toEqual(
+      created.task,
+    );
+    expect(await neighbors(created.task)).toEqual({
+      blockers: [api.identifier],
+      blocking: [release.identifier],
+    });
+
+    const events = await since(from);
+    expect(events.map((event) => event.type)).toEqual([
+      "task.created",
+      "dependency.created",
+      "dependency.created",
+    ]);
+    expect(
+      eventsOfType(events, "dependency.created").map(({ data }) => [
+        data.object.blockerId,
+        data.object.blockedId,
+      ]),
+    ).toEqual([
+      [created.task.id, release.id],
+      [api.id, created.task.id],
+    ]);
+    expect(await dependencyHistory(created.task)).toEqual([
+      { blockingIds: { from: [], to: [release.id] } },
+      { blockerIds: { from: [], to: [api.id] } },
+    ]);
+    expect(await dependencyHistory(api)).toEqual([
+      { blockingIds: { from: [], to: [created.task.id] } },
+    ]);
+    expect(await dependencyHistory(release)).toEqual([
+      { blockerIds: { from: [], to: [created.task.id] } },
+    ]);
+  });
+
+  test("removeBlocks or removeBlockedBy on POST /tasks is a 400 and creates nothing", async () => {
+    const { id, key } = await project();
+    const other = await task(id, "Other");
+    for (const field of ["removeBlocks", "removeBlockedBy"]) {
+      refused(
+        await writesNothing([other], () =>
+          postTask(workspace, alice, {
+            projectId: id,
+            title: "New",
+            [field]: [other.id],
+          }),
+        ),
+        "validation",
+      );
+    }
+    expect(
+      (await listTasks(workspace, alice, `project=${key}`)).data.map(
+        (row) => row.id,
+      ),
+    ).toEqual([other.id]);
+  });
+
+  test("a refused POST creates nothing: a cycle between blocks and blockedBy answers 409 dependency-cycle, and a task the caller cannot read 404", async () => {
+    const { id, key } = await project();
+    const a = await task(id, "A");
+    const b = await task(id, "B");
+    await linked(b, a);
+    const hidden = await secretTask("Hidden");
+    const problem = refused(
+      await writesNothing([a, b], () =>
+        postTask(workspace, alice, {
+          projectId: id,
+          title: "New",
+          blocks: [a.id],
+          blockedBy: [b.identifier],
+        }),
+      ),
+      "dependency-cycle",
+    );
+    expect(problem.cycle).toEqual([
+      b.identifier,
+      `${key}-3`,
+      a.identifier,
+      b.identifier,
+    ]);
+    for (const dependencies of [
+      { blocks: [hidden.id] },
+      { blockedBy: [hidden.identifier] },
+    ]) {
+      refused(
+        await writesNothing([a, b], () =>
+          postTask(workspace, alice, {
+            projectId: id,
+            title: "New",
+            ...dependencies,
+          }),
+        ),
+        "not-found",
+      );
+    }
+    expect(
+      (await listTasks(workspace, alice, `project=${key}`)).data
+        .map((row) => row.identifier)
+        .sort(),
+    ).toEqual([a.identifier, b.identifier].sort());
+    expect((await task(id, "Next")).identifier).toBe(`${key}-3`);
   });
 });

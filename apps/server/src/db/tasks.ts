@@ -821,19 +821,25 @@ function movesInGraph(patch: UpdateTask): boolean {
 export async function createTask(
   tx: Transaction,
   by: Actor,
-  { projectId, ...request }: CreateTask,
+  { projectId, blocks, blockedBy, ...request }: CreateTask,
 ): Promise<Refusable<TaskWrite, TaskWriteRefusal>> {
   const lookup = await projectFor(tx, by, eq(project.id, projectId), "read");
   if ("problem" in lookup) return { refusal: { problem: "not-found" } };
-  if (movesInGraph(request)) await lockTaskGraph(tx);
+  const dependencies = { blocks, blockedBy };
+  const counterparts = await locateCounterparts(tx, by, dependencies);
+  if (!counterparts) return { refusal: { problem: "not-found" } };
+  if (movesInGraph(request) || counterparts.length > 0) {
+    await lockTaskGraph(tx);
+  }
   const patch = await withParent(tx, by, request);
   if (!patch) return { refusal: { problem: "not-found" } };
   const members = await lockActiveMembers(tx, projectId, handOffTargets(patch));
   const labels = await labelPlacements(tx, patch.labelIds, "lock");
   const place = await allocatePlace(tx, projectId);
+  if (counterparts.length > 0) await lockTaskRows(tx, counterparts, "update");
   const ids = await newRowIds(tx);
   const seed = { ...place, id: ids.task, creatorId: by.id };
-  return applyAndSave(
+  const written = await applyAndSave(
     tx,
     { kind: "create", seed },
     patch,
@@ -841,6 +847,15 @@ export async function createTask(
     members,
     await loadContext(tx, projectId, null, patch, labels, ids),
   );
+  if ("refusal" in written) return written;
+  const edits = edgeEdits(ids.task, dependencies);
+  const edited = await editDependencies(tx, by, edits);
+  if ("refusal" in edited) return edited;
+  if (edits.length === 0) return written;
+  return {
+    result: { ...written.result, task: await taskById(tx, ids.task) },
+    events: [...written.events, ...edited.events],
+  };
 }
 
 export async function updateTask(

@@ -402,7 +402,11 @@ export const UpdateTask = z
 export type UpdateTask = z.infer<typeof UpdateTask>;
 
 export const CreateTask = z
-  .strictObject({ projectId: ProjectId, ...writableFields })
+  .strictObject({
+    projectId: ProjectId,
+    ...writableFields,
+    ...dependencyAdditions,
+  })
   .partial()
   .required({ projectId: true, title: true })
   .openapi("CreateTask", {
@@ -725,9 +729,11 @@ export const createTaskRoute = createRoute({
     401: unauthenticatedResponse,
     403: writeForbidden,
     404: problemResponse(
-      "No such project, or no such parent task, is visible to the caller.",
+      "No such project, parent task, blocker, or blocked task is visible to the caller.",
     ),
-    409: keyStillRunning,
+    409: problemResponse(
+      `${dependencyCycle} \`idempotency-key-in-use\`: a request with the same \`Idempotency-Key\` is still running.`,
+    ),
     422: writeRefused,
   },
 });

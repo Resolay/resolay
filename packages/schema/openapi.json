@@ -2602,6 +2602,36 @@
             "minLength": 1,
             "maxLength": 20000,
             "description": "Markdown, stored as a `handoff` comment linked to this write's change. Only a write that changes `assigneeId` or `delegateId` may carry one."
+          },
+          "blocks": {
+            "type": "array",
+            "items": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/TaskRef"
+                },
+                {
+                  "description": "A task's UUID or its identifier, such as ENG-42. Every identifier the task had before a move or a project key change keeps resolving to it, and responses carry the current one."
+                }
+              ]
+            },
+            "maxItems": 50,
+            "description": "Tasks this task blocks, by UUID or identifier, in any project the caller can read. Append-only: existing dependencies are never removed."
+          },
+          "blockedBy": {
+            "type": "array",
+            "items": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/TaskRef"
+                },
+                {
+                  "description": "A task's UUID or its identifier, such as ENG-42. Every identifier the task had before a move or a project key change keeps resolving to it, and responses carry the current one."
+                }
+              ]
+            },
+            "maxItems": 50,
+            "description": "Tasks that block this task, by UUID or identifier, in any project the caller can read. Append-only: existing dependencies are never removed."
           }
         },
         "required": [
@@ -13152,7 +13182,7 @@
             }
           },
           "404": {
-            "description": "No such project, or no such parent task, is visible to the caller.",
+            "description": "No such project, parent task, blocker, or blocked task is visible to the caller.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -13162,7 +13192,7 @@
             }
           },
           "409": {
-            "description": "A request with the same `Idempotency-Key` is still running.",
+            "description": "`dependency-cycle`: the blocker of a dependency named in `blocks` or `blockedBy` already waits on the task it would block, directly or through other tasks. The problem's `cycle` lists the tasks around the cycle, starting and ending with that blocker: an identifier for each task the caller can read, and a `HiddenTask` for each other one. `idempotency-key-in-use`: a request with the same `Idempotency-Key` is still running.",
             "content": {
               "application/problem+json": {
                 "schema": {
