@@ -1,14 +1,19 @@
 import {
+  colorPattern,
   DeliveryState,
   DisabledReason,
   type Email,
+  ProjectRole,
+  projectKeyPattern,
   Scope,
+  StatusType,
   type SubjectType,
   type WebhookFilter,
   WorkspaceRole,
 } from "@resolay/schema";
 import { type SQL, sql } from "drizzle-orm";
 import {
+  type AnyPgColumn,
   bigint,
   boolean,
   check,
@@ -16,6 +21,7 @@ import {
   foreignKey,
   index,
   inet,
+  integer,
   jsonb,
   pgEnum,
   pgTable,
@@ -43,6 +49,13 @@ function literalList(values: readonly string[]): SQL {
   return sql.raw(values.map((value) => `'${value}'`).join(", "));
 }
 
+function matches(column: AnyPgColumn, pattern: RegExp): SQL {
+  if (pattern.flags !== "" || pattern.source.includes("'")) {
+    throw new Error(`Not a plain pattern: ${pattern}`);
+  }
+  return sql`${column} ~ ${sql.raw(`'${pattern.source}'`)}`;
+}
+
 export const workspace = pgTable(
   "workspace",
   {
@@ -68,6 +81,10 @@ export const uniqueConstraint = {
   userEmail: "app_user_email_unique",
   identityProviderSlug: "identity_provider_slug_unique",
   identitySubject: "user_identity_provider_subject",
+  projectKey: "project_key_unique",
+  statusName: "status_project_name",
+  labelGroupName: "label_group_scope_name",
+  labelName: "label_scope_name",
 } as const;
 
 export const actorKind = pgEnum("actor_kind", ["human", "agent", "system"]);
@@ -379,5 +396,96 @@ export const webhookDelivery = pgTable(
     index("webhook_delivery_due")
       .on(table.nextAttemptAt)
       .where(sql`${table.state} = 'pending'`),
+  ],
+);
+
+export const project = pgTable(
+  "project",
+  {
+    id: uuidv7().primaryKey(),
+    key: text().notNull().unique(uniqueConstraint.projectKey),
+    name: text().notNull(),
+    nextNumber: integer().notNull().default(1),
+    agentGuidance: text(),
+    createdAt: instant().notNull().defaultNow(),
+  },
+  (table) => [
+    check("project_key_format", matches(table.key, projectKeyPattern)),
+    check("project_next_number_positive", sql`${table.nextNumber} >= 1`),
+  ],
+);
+
+export const projectMember = pgTable(
+  "project_member",
+  {
+    projectId: uuid()
+      .notNull()
+      .references(() => project.id),
+    actorId: uuid()
+      .notNull()
+      .references(() => actor.id),
+    role: text().notNull().default("member").$type<ProjectRole>(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.projectId, table.actorId] }),
+    check(
+      "project_member_role",
+      sql`${table.role} IN (${literalList(ProjectRole.options)})`,
+    ),
+    index("project_member_actor").on(table.actorId),
+  ],
+);
+
+export const statusType = pgEnum("status_type", StatusType.enum);
+
+export const status = pgTable(
+  "status",
+  {
+    id: uuidv7().primaryKey(),
+    projectId: uuid()
+      .notNull()
+      .references(() => project.id),
+    name: text().notNull(),
+    type: statusType().notNull(),
+    color: text().notNull(),
+    position: integer().notNull(),
+  },
+  (table) => [
+    unique("status_id_project").on(table.id, table.projectId),
+    unique(uniqueConstraint.statusName).on(table.projectId, table.name),
+    check("status_color_format", matches(table.color, colorPattern)),
+    check("status_position_nonnegative", sql`${table.position} >= 0`),
+  ],
+);
+
+export const labelGroup = pgTable(
+  "label_group",
+  {
+    id: uuidv7().primaryKey(),
+    projectId: uuid().references(() => project.id),
+    name: text().notNull(),
+  },
+  (table) => [
+    unique(uniqueConstraint.labelGroupName)
+      .on(table.projectId, table.name)
+      .nullsNotDistinct(),
+  ],
+);
+
+export const label = pgTable(
+  "label",
+  {
+    id: uuidv7().primaryKey(),
+    groupId: uuid().references(() => labelGroup.id),
+    projectId: uuid().references(() => project.id),
+    name: text().notNull(),
+    color: text().notNull(),
+  },
+  (table) => [
+    unique(uniqueConstraint.labelName)
+      .on(table.projectId, table.name)
+      .nullsNotDistinct(),
+    check("label_color_format", matches(table.color, colorPattern)),
+    index("label_by_group").on(table.groupId),
   ],
 );

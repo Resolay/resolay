@@ -1,5 +1,5 @@
 import { createRoute, z } from "@hono/zod-openapi";
-import { ActorId, User } from "./actors.ts";
+import { ActorId, ActorKind, User } from "./actors.ts";
 import {
   authenticated,
   missingScopeResponse,
@@ -12,11 +12,6 @@ export type EventSeq = z.infer<typeof EventSeq>;
 
 export const EventId = z.uuid().brand<"EventId">().openapi("EventId");
 export type EventId = z.infer<typeof EventId>;
-
-export const ActorKind = z
-  .enum(["human", "agent", "system"])
-  .openapi("ActorKind");
-export type ActorKind = z.infer<typeof ActorKind>;
 
 export const SubjectType = z.enum(["actor", "webhook"]).openapi("SubjectType");
 export type SubjectType = z.infer<typeof SubjectType>;
