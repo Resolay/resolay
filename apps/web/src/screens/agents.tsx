@@ -1,5 +1,6 @@
 import {
   type Agent,
+  type AgentClientSecret,
   createAgentRoute,
   deleteAgentWebhookRoute,
   revokeAgentTokenRoute,
@@ -21,6 +22,7 @@ import {
 import { fieldErrors, textOf } from "../forms.ts";
 import { ActorName } from "../ui/actor-name.tsx";
 import { Button } from "../ui/button.tsx";
+import { CopyButton } from "../ui/copy-button.tsx";
 import { ErrorAlert } from "../ui/form-alert.tsx";
 import { row, rows, Section } from "../ui/section.tsx";
 import { TextField } from "../ui/text-field.tsx";
@@ -45,8 +47,8 @@ export function AgentsScreen() {
       <header>
         <h1 className="text-xl font-semibold tracking-tight">Agents</h1>
         <p className="mt-1 text-[13px] text-ink-muted">
-          Each agent signs in with its own token and works only in the projects
-          it joins. You answer for the agents you own.
+          Each agent signs in with its own client ID and secret and works only
+          in the projects it joins. You answer for the agents you own.
         </p>
       </header>
       <NewAgent />
@@ -115,19 +117,7 @@ function NewAgent() {
         />
         {errors.size === 0 ? <ErrorAlert error={create.error} /> : null}
         {create.data === undefined ? null : (
-          <div
-            role="status"
-            className="grid gap-1 rounded-md border border-line bg-hover/60 p-3 text-[13px]"
-          >
-            <p>Client ID</p>
-            <code className="break-all font-mono text-xs">
-              {create.data.clientId}
-            </code>
-            <p>Copy the client secret now. You will not see it again.</p>
-            <code className="break-all font-mono text-xs">
-              {create.data.clientSecret}
-            </code>
-          </div>
+          <ShownOnce credentials={create.data} />
         )}
         <div>
           <Button type="submit" variant="primary" disabled={create.isPending}>
@@ -157,6 +147,44 @@ function AgentSection({ agent }: { agent: Agent }) {
       <Tokens agent={agent} />
       <Webhook agent={agent} />
     </section>
+  );
+}
+
+function ShownOnce({
+  credentials,
+}: {
+  credentials: Pick<AgentClientSecret, "clientId" | "clientSecret">;
+}) {
+  return (
+    <div
+      role="status"
+      className="grid gap-2 rounded-md border border-line bg-hover/60 p-3 text-[13px]"
+    >
+      <p>Copy the client secret now. You will not see it again.</p>
+      <dl className="grid grid-cols-[auto_1fr_auto] items-center gap-x-3 gap-y-1">
+        <dt className="text-ink-muted">Client ID</dt>
+        <dd>
+          <code className="break-all font-mono text-xs">
+            {credentials.clientId}
+          </code>
+        </dd>
+        <dd>
+          <CopyButton label="Copy client ID" value={credentials.clientId} />
+        </dd>
+        <dt className="text-ink-muted">Client secret</dt>
+        <dd>
+          <code className="break-all font-mono text-xs">
+            {credentials.clientSecret}
+          </code>
+        </dd>
+        <dd>
+          <CopyButton
+            label="Copy client secret"
+            value={credentials.clientSecret}
+          />
+        </dd>
+      </dl>
+    </div>
   );
 }
 

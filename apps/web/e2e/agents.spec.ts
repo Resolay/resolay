@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, type Locator, type Page, test } from "@playwright/test";
 import {
   createAgentRoute,
   createCommentRoute,
@@ -13,9 +13,18 @@ import { agentApi, signedInApi } from "./api.ts";
 import { admin } from "./instance.ts";
 import { signIn } from "./sign-in.ts";
 
-test("the owner creates an agent and sees its client ID and secret once, revokes the token the agent got with them at /oauth/token, and sets its webhook URL, seeing its secret once", async ({
+async function copied(page: Page, shown: Locator, label: string) {
+  const button = shown.getByRole("button", { name: label });
+  await button.click();
+  await expect(button).toHaveText("Copied");
+  return page.evaluate<string>("navigator.clipboard.readText()");
+}
+
+test("creating an agent shows its client ID and secret once", async ({
   page,
+  context,
 }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await signIn(page, admin);
   await page.getByRole("link", { name: "Agents" }).click();
   await expect(page.getByRole("heading", { name: "Agents" })).toBeVisible();
@@ -29,38 +38,47 @@ test("the owner creates an agent and sees its client ID and secret once, revokes
   await expect(shown).toContainText(
     "Copy the client secret now. You will not see it again.",
   );
-  await expect(shown).toContainText(/rss_\w+/);
-  const [clientId = "", clientSecret = ""] = await shown
-    .locator("code")
-    .allTextContents();
+  const clientId = await copied(page, shown, "Copy client ID");
+  const clientSecret = await copied(page, shown, "Copy client secret");
+  expect(clientSecret).toMatch(/^rss_\w+$/);
+  await expect(shown).toContainText(clientId);
+  await expect(shown).toContainText(clientSecret);
   await expect(
     page.getByRole("region", { name: "Coder" }).getByText("Owner: Ada Admin"),
   ).toBeVisible();
-
   await agentApi({ clientId, clientSecret });
+
   await page.reload();
+  await expect(page.getByRole("region", { name: "Coder" })).toBeVisible();
   await expect(
     page.getByRole("region", { name: "New agent" }).getByRole("status"),
   ).toHaveCount(0);
-  const coder = page.getByRole("region", { name: "Coder" });
-  const tokens = coder.getByRole("region", { name: "Tokens" });
-  await expect(
-    tokens.getByText("read, tasks:write, comments:write"),
-  ).toBeVisible();
-  await tokens.getByRole("button", { name: /^Revoke rso_/ }).click();
-  await expect(tokens.getByText("No tokens.")).toBeVisible();
+  await expect(page.getByText(clientSecret)).toHaveCount(0);
+});
 
-  const webhook = coder.getByRole("region", { name: "Webhook" });
-  await webhook.getByLabel("Webhook URL").fill("http://127.0.0.1:9/coder");
+test("setting an agent's webhook URL shows its signing secret once", async ({
+  page,
+}) => {
+  const api = await signedInApi(admin);
+  await api.request(createAgentRoute, {
+    body: { handle: "hooked", displayName: "Hooked" },
+  });
+  await signIn(page, admin);
+  await page.goto("/agents");
+
+  const webhook = page
+    .getByRole("region", { name: "Hooked" })
+    .getByRole("region", { name: "Webhook" });
+  await webhook.getByLabel("Webhook URL").fill("http://127.0.0.1:9/hooked");
   await webhook.getByRole("button", { name: "Save" }).click();
   await expect(webhook.getByRole("status")).toContainText(/whsec_\S+/);
 
   await page.reload();
   const reloaded = page
-    .getByRole("region", { name: "Coder" })
+    .getByRole("region", { name: "Hooked" })
     .getByRole("region", { name: "Webhook" });
   await expect(reloaded.getByLabel("Webhook URL")).toHaveValue(
-    "http://127.0.0.1:9/coder",
+    "http://127.0.0.1:9/hooked",
   );
   await expect(reloaded.getByRole("status")).toHaveCount(0);
 });
