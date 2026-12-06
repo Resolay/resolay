@@ -3,6 +3,7 @@ import {
   createAgentRoute,
   createCommentRoute,
   createTaskRoute,
+  listAgentTokensRoute,
   listProjectsRoute,
   listStatusesRoute,
   meRoute,
@@ -13,6 +14,12 @@ import { agentApi, signedInApi } from "./api.ts";
 import { admin } from "./instance.ts";
 import { signIn } from "./sign-in.ts";
 
+test.use({
+  locale: "en-US",
+  timezoneId: "UTC",
+  permissions: ["clipboard-read", "clipboard-write"],
+});
+
 async function copied(page: Page, shown: Locator, label: string) {
   const button = shown.getByRole("button", { name: label });
   await button.click();
@@ -22,9 +29,7 @@ async function copied(page: Page, shown: Locator, label: string) {
 
 test("creating an agent shows its client ID and secret once", async ({
   page,
-  context,
 }) => {
-  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await signIn(page, admin);
   await page.getByRole("link", { name: "Agents" }).click();
   await expect(page.getByRole("heading", { name: "Agents" })).toBeVisible();
@@ -49,11 +54,166 @@ test("creating an agent shows its client ID and secret once", async ({
   await agentApi({ clientId, clientSecret });
 
   await page.reload();
-  await expect(page.getByRole("region", { name: "Coder" })).toBeVisible();
+  await expect(
+    page
+      .getByRole("region", { name: "Coder" })
+      .getByRole("region", { name: "Client ID" }),
+  ).toContainText(clientId);
   await expect(
     page.getByRole("region", { name: "New agent" }).getByRole("status"),
   ).toHaveCount(0);
   await expect(page.getByText(clientSecret)).toHaveCount(0);
+});
+
+async function agentWithToken(displayName: string) {
+  const api = await signedInApi(admin);
+  const agent = await api.request(createAgentRoute, {
+    body: { handle: displayName.toLowerCase(), displayName },
+  });
+  return { api, agent, asAgent: await agentApi(agent) };
+}
+
+async function rotate(page: Page, section: Locator, revokeTokens: boolean) {
+  await section.getByRole("button", { name: "Rotate secret" }).click();
+  const dialog = page.getByRole("dialog", { name: "Rotate secret" });
+  const revoke = dialog.getByLabel("Revoke issued tokens");
+  await expect(revoke).toBeChecked();
+  await revoke.setChecked(revokeTokens);
+  await dialog.getByRole("button", { name: "Rotate secret" }).click();
+  await expect(dialog).toBeHidden();
+  const shown = section.getByRole("status");
+  await expect(shown).toContainText(
+    "Copy the client secret now. You will not see it again.",
+  );
+  return {
+    clientId: await copied(page, shown, "Copy client ID"),
+    clientSecret: await copied(page, shown, "Copy client secret"),
+  };
+}
+
+const revokeButtons = { name: /^Revoke rso_/ };
+
+test("rotating the secret revokes the listed tokens by default and the old secret stops working", async ({
+  page,
+}) => {
+  const { agent, asAgent } = await agentWithToken("Rotor");
+  await signIn(page, admin);
+  await page.goto("/agents");
+  const rotor = page.getByRole("region", { name: "Rotor" });
+  const tokens = rotor.getByRole("region", { name: "Access tokens" });
+  await expect(tokens.getByRole("button", revokeButtons)).toHaveCount(1);
+
+  const rotated = await rotate(page, rotor, true);
+  expect(rotated.clientId).toBe(agent.clientId);
+  expect(rotated.clientSecret).toMatch(/^rss_\w+$/);
+  expect(rotated.clientSecret).not.toBe(agent.clientSecret);
+  await expect(tokens.getByText("No access tokens.")).toBeVisible();
+  await expect(asAgent.request(meRoute)).rejects.toMatchObject({
+    status: 401,
+  });
+  await expect(agentApi(agent)).rejects.toThrow("answered 401");
+  await agentApi(rotated);
+});
+
+test('rotating with "Revoke issued tokens" unchecked keeps the tokens', async ({
+  page,
+}) => {
+  const { agent, asAgent } = await agentWithToken("Keeper");
+  await signIn(page, admin);
+  await page.goto("/agents");
+  const keeper = page.getByRole("region", { name: "Keeper" });
+
+  const rotated = await rotate(page, keeper, false);
+  expect(rotated.clientSecret).not.toBe(agent.clientSecret);
+  await page.reload();
+  await expect(
+    page
+      .getByRole("region", { name: "Keeper" })
+      .getByRole("region", { name: "Access tokens" })
+      .getByRole("button", revokeButtons),
+  ).toHaveCount(1);
+  await asAgent.request(meRoute);
+  await expect(agentApi(agent)).rejects.toThrow("answered 401");
+});
+
+test("revoking a token removes it from the list and the token stops authenticating", async ({
+  page,
+}) => {
+  const { api, agent, asAgent: first } = await agentWithToken("Revoker");
+  const [issued] = await api.requestAll(listAgentTokensRoute, {
+    params: { id: agent.id },
+  });
+  if (!issued) throw new Error("The agent got a token");
+  const second = await agentApi(agent);
+  await signIn(page, admin);
+  await page.goto("/agents");
+  const tokens = page
+    .getByRole("region", { name: "Revoker" })
+    .getByRole("region", { name: "Access tokens" });
+  await expect(tokens.getByRole("button", revokeButtons)).toHaveCount(2);
+
+  await tokens
+    .getByRole("button", { name: `Revoke ${issued.prefix}`, exact: true })
+    .click();
+  await expect(tokens.getByRole("button", revokeButtons)).toHaveCount(1);
+  await expect(tokens.getByText(issued.prefix)).toHaveCount(0);
+  await expect(first.request(meRoute)).rejects.toMatchObject({ status: 401 });
+  await second.request(meRoute);
+});
+
+const time = new Intl.DateTimeFormat("en-US", {
+  dateStyle: "medium",
+  timeStyle: "short",
+  timeZone: "UTC",
+});
+
+test("an agent's access token list shows prefix, scopes, created, expires and last used", async ({
+  page,
+}) => {
+  const api = await signedInApi(admin);
+  const agent = await api.request(createAgentRoute, {
+    body: { handle: "lister", displayName: "Lister" },
+  });
+  await (await agentApi(agent, "read")).request(meRoute);
+  await agentApi(agent, "read");
+  const listed = await api.requestAll(listAgentTokensRoute, {
+    params: { id: agent.id },
+  });
+  expect(listed.map((token) => token.lastUsedAt === null).sort()).toEqual([
+    false,
+    true,
+  ]);
+
+  await signIn(page, admin);
+  await page.goto("/agents");
+  const table = page
+    .getByRole("region", { name: "Lister" })
+    .getByRole("region", { name: "Access tokens" })
+    .getByRole("table");
+  await expect(table.getByRole("columnheader")).toHaveText([
+    "Prefix",
+    "Scopes",
+    "Created",
+    "Expires",
+    "Last used",
+    "Actions",
+  ]);
+  const shown = (at: string) => time.format(new Date(at));
+  for (const token of listed) {
+    await expect(
+      table
+        .getByRole("row")
+        .filter({ hasText: token.prefix })
+        .getByRole("cell"),
+    ).toHaveText([
+      `${token.prefix}…`,
+      "read",
+      shown(token.createdAt),
+      shown(token.expiresAt),
+      token.lastUsedAt === null ? "Not yet" : shown(token.lastUsedAt),
+      "Revoke",
+    ]);
+  }
 });
 
 test("setting an agent's webhook URL shows its signing secret once", async ({
