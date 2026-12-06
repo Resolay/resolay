@@ -9,6 +9,7 @@ import {
 import { describe, expect, test } from "vitest";
 import { type Credentials, send } from "./client.ts";
 import {
+  addAgent,
   addUser,
   createProject,
   personalToken,
@@ -99,12 +100,14 @@ describe("projects", () => {
       ["project.member_added", mia.id],
       ...Array(5).fill(["status.created", mia.id]),
     ]);
-    expect(appended[0]?.data.object).toEqual({
-      id: created.id,
-      key: "ENG",
-      name: "ENG project",
-      agentGuidance: null,
-      createdAt: created.createdAt,
+    expect(appended[0]?.data).toEqual({
+      object: {
+        id: created.id,
+        key: "ENG",
+        name: "ENG project",
+        agentGuidance: null,
+        createdAt: created.createdAt,
+      },
     });
   });
 
@@ -330,6 +333,7 @@ describe("project members", () => {
         kind: "human",
         handle: "mia",
         displayName: "mia",
+        ownerId: null,
         deactivatedAt: null,
       },
       role: "member",
@@ -348,7 +352,7 @@ describe("project members", () => {
       memberEvents.map((event) => [
         event.type,
         event.subject,
-        event.data.object,
+        "object" in event.data ? event.data.object : null,
         "previous" in event.data ? event.data.previous : null,
       ]),
     ).toEqual([
@@ -443,12 +447,18 @@ describe("project members", () => {
 });
 
 describe("the actor directory", () => {
-  test("lists active humans and never the system actor or a deactivated user", async () => {
+  test("lists active humans and agents, each agent with its owner, and never the system actor or a deactivated actor", async () => {
     const workspace = await setUpWorkspace();
     const mia = await addUser(workspace, "mia");
     const noah = await addUser(workspace, "noah");
+    const coder = await addAgent(workspace, "coder", mia.credentials);
+    const retired = await addAgent(workspace, "retired", mia.credentials);
     await send(workspace.app, "PATCH", `/api/v1/users/${noah.id}`, {
       as: workspace.admin,
+      body: { deactivated: true },
+    });
+    await send(workspace.app, "PATCH", `/api/v1/agents/${retired.id}`, {
+      as: mia.credentials,
       body: { deactivated: true },
     });
     const sent = await send(workspace.app, "GET", "/api/v1/actors", {
@@ -458,10 +468,14 @@ describe("the actor directory", () => {
     const listed = (sent.body as { data: unknown[] }).data.map((row) =>
       ActorSummary.parse(row),
     );
-    expect(listed.map((actor) => [actor.handle, actor.kind])).toEqual([
-      ["root", "human"],
-      ["mia", "human"],
+    expect(
+      listed.map((actor) => [actor.handle, actor.kind, actor.ownerId]),
+    ).toEqual([
+      ["root", "human", null],
+      ["mia", "human", null],
+      ["coder", "agent", mia.id],
     ]);
+    expect(coder.ownerId).toBe(mia.id);
   });
 
   test("pages with a cursor", async () => {

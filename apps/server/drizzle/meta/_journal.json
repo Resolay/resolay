@@ -57,6 +57,13 @@
       "when": 1796545738580,
       "tag": "0007_task_identity",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1796551470511,
+      "tag": "0008_agents",
+      "breakpoints": true
     }
   ]
 }

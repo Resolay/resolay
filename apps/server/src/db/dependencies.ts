@@ -1,4 +1,5 @@
 import {
+  type Actor,
   Dependency,
   DependencyId,
   type TaskChange,
@@ -6,7 +7,6 @@ import {
   TaskId,
   TaskIdentifier,
   type TaskRef,
-  type User,
 } from "@resolay/schema";
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
@@ -54,12 +54,12 @@ async function draftDependency(tx: Transaction) {
 
 async function locatePair(
   tx: Transaction,
-  user: User,
+  reader: Actor,
   ref: TaskRef,
   blockerRef: TaskRef,
 ): Promise<{ blockedId: TaskId; blockerId: TaskId } | null> {
-  const blocked = await locateTask(tx, user, ref);
-  const blocker = blocked && (await locateTask(tx, user, blockerRef));
+  const blocked = await locateTask(tx, reader, ref);
+  const blocker = blocked && (await locateTask(tx, reader, blockerRef));
   return blocked && blocker
     ? { blockedId: blocked.id, blockerId: blocker.id }
     : null;
@@ -109,7 +109,7 @@ function nodeOf({
 
 async function cycleThrough(
   tx: Transaction,
-  user: User,
+  reader: Actor,
   blocker: Dependent,
   blocked: Dependent,
 ): Promise<CycleStep[] | null> {
@@ -127,7 +127,7 @@ async function cycleThrough(
       id: task.id,
       key: project.key,
       number: task.number,
-      readable: readableBy(user),
+      readable: readableBy(reader),
     })
     .from(task)
     .innerJoin(project, eq(project.id, task.projectId))
@@ -182,7 +182,7 @@ async function recordHistory(
 
 export async function linkTasks(
   tx: Transaction,
-  by: User,
+  by: Actor,
   ref: TaskRef,
   blockerRef: TaskRef,
 ): Promise<
@@ -228,7 +228,7 @@ export async function linkTasks(
 
 export async function unlinkTasks(
   tx: Transaction,
-  by: User,
+  by: Actor,
   ref: TaskRef,
   blockerRef: TaskRef,
 ): Promise<Refusable<null, NotFound>> {

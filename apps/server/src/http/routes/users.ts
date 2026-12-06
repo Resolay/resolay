@@ -25,7 +25,7 @@ import { transactWithEvents } from "../../events/log.ts";
 import type { AppDependencies } from "../app.ts";
 import {
   type AppEnv,
-  authorize,
+  authorizeHuman,
   clientInfo,
   setSessionCookie,
 } from "../caller.ts";
@@ -73,7 +73,7 @@ export function registerUserRoutes(
   { db, publicUrl }: AppDependencies,
 ): void {
   app.openapi(listInvitesRoute, async (c) => {
-    const auth = authorize(c, "admin");
+    const auth = authorizeHuman(c, "admin");
     if ("denied" in auth) return auth.denied;
     const { limit, cursor } = c.req.valid("query");
     const start = decodeCursor(cursor);
@@ -93,7 +93,7 @@ export function registerUserRoutes(
   });
 
   app.openapi(createInviteRoute, async (c) => {
-    const auth = authorize(c, "admin");
+    const auth = authorizeHuman(c, "admin");
     if ("denied" in auth) return auth.denied;
     const { email, role } = c.req.valid("json");
     const [existing] = await db
@@ -109,7 +109,7 @@ export function registerUserRoutes(
           email,
           role,
           tokenHash: sha256(token),
-          createdBy: auth.caller.user.id,
+          createdBy: auth.user.id,
           expiresAt: inviteLifetime,
         })
         .returning(),
@@ -119,7 +119,7 @@ export function registerUserRoutes(
   });
 
   app.openapi(deleteInviteRoute, async (c) => {
-    const auth = authorize(c, "admin");
+    const auth = authorizeHuman(c, "admin");
     if ("denied" in auth) return auth.denied;
     const { id } = c.req.valid("param");
     const deleted = await db
@@ -189,7 +189,7 @@ export function registerUserRoutes(
   });
 
   app.openapi(listUsersRoute, async (c) => {
-    const auth = authorize(c, "admin");
+    const auth = authorizeHuman(c, "admin");
     if ("denied" in auth) return auth.denied;
     const { limit, cursor } = c.req.valid("query");
     const start = decodeCursor(cursor);
@@ -202,7 +202,7 @@ export function registerUserRoutes(
   });
 
   app.openapi(updateUserRoute, async (c) => {
-    const auth = authorize(c, "admin");
+    const auth = authorizeHuman(c, "admin");
     if ("denied" in auth) return auth.denied;
     const { id } = c.req.valid("param");
     const change = c.req.valid("json");
@@ -237,12 +237,12 @@ export function registerUserRoutes(
         outcome: "success",
         userId: id,
         ip: clientInfo(c).ip,
-        detail: { by: auth.caller.user.id, ...change },
+        detail: { by: auth.user.id, ...change },
       });
       const after = toUser(one(await usersQuery(tx).where(eq(actor.id, id))));
       return {
         result: { outcome: "updated", user: after },
-        events: [...actorChanged(auth.caller.user, target, after), ...returned],
+        events: [...actorChanged(auth.user, target, after), ...returned],
       };
     });
     if (result.outcome !== "updated") return problem(c, result.outcome);
@@ -250,7 +250,7 @@ export function registerUserRoutes(
   });
 
   app.openapi(updateAuthPolicyRoute, async (c) => {
-    const auth = authorize(c, "admin");
+    const auth = authorizeHuman(c, "admin");
     if ("denied" in auth) return auth.denied;
     const { localLogin } = c.req.valid("json");
     const settings = await db.transaction(async (tx) => {
@@ -258,7 +258,7 @@ export function registerUserRoutes(
       await audit(tx, {
         action: "set-policy",
         outcome: "success",
-        userId: auth.caller.user.id,
+        userId: auth.user.id,
         ip: clientInfo(c).ip,
         detail: { localLogin },
       });

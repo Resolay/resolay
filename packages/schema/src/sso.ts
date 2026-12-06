@@ -1,7 +1,7 @@
 import { createRoute, z } from "@hono/zod-openapi";
 import {
   authenticated,
-  missingScopeResponse,
+  humansOnlyResponse,
   unauthenticatedResponse,
 } from "./auth.ts";
 import {
@@ -133,7 +133,7 @@ export const listIdentitiesRoute = createRoute({
     },
     400: validationResponse,
     401: unauthenticatedResponse,
-    403: missingScopeResponse,
+    403: humansOnlyResponse,
   },
 });
 

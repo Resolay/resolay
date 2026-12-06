@@ -4,12 +4,20 @@ import {
 } from "@asteasolutions/zod-to-openapi";
 import { createRoute, z } from "@hono/zod-openapi";
 import {
+  createAgentRoute,
+  createAgentTokenRoute,
+  getAgentRoute,
+  listAgentsRoute,
+  listAgentTokensRoute,
+  revokeAgentTokenRoute,
+  updateAgentRoute,
+} from "./agents.ts";
+import {
   createTokenRoute,
   instanceRoute,
   listTokensRoute,
   loginRoute,
   logoutRoute,
-  meRoute,
   revokeTokenRoute,
   sessionCookieName,
   setupRoute,
@@ -32,6 +40,7 @@ import {
   updateLabelGroupRoute,
   updateLabelRoute,
 } from "./labels.ts";
+import { meRoute } from "./me.ts";
 import {
   createProjectRoute,
   getProjectRoute,
@@ -138,6 +147,13 @@ export const contractRoutes = [
   listUsersRoute,
   updateUserRoute,
   updateAuthPolicyRoute,
+  listAgentsRoute,
+  createAgentRoute,
+  getAgentRoute,
+  updateAgentRoute,
+  listAgentTokensRoute,
+  createAgentTokenRoute,
+  revokeAgentTokenRoute,
   listActorsRoute,
   listProjectsRoute,
   createProjectRoute,
@@ -202,7 +218,7 @@ export function openApiDocument(): ReturnType<
   registry.registerComponent("securitySchemes", "bearerAuth", {
     type: "http",
     scheme: "bearer",
-    description: "A personal access token, `rsp_…`.",
+    description: "A personal access token, `rsp_…`, or an agent token.",
   });
   registry.registerComponent("securitySchemes", "sessionCookie", {
     type: "apiKey",

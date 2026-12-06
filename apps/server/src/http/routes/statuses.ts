@@ -1,11 +1,11 @@
 import type { OpenAPIHono } from "@hono/zod-openapi";
 import {
+  type Actor,
   createStatusRoute,
   deleteStatusRoute,
   listStatusesRoute,
   type Status,
   type StatusType,
-  type User,
   updateStatusRoute,
 } from "@resolay/schema";
 import { eq } from "drizzle-orm";
@@ -104,7 +104,7 @@ async function moveOthers(
 
 async function lockedStatuses(
   tx: Transaction,
-  user: User,
+  actor: Actor,
   id: string,
 ): Promise<ProjectRefusal | { target: StatusRow; all: StatusRow[] }> {
   const [found] = await tx
@@ -114,7 +114,7 @@ async function lockedStatuses(
   if (!found) return { problem: "not-found" };
   const lookup = await projectFor(
     tx,
-    user,
+    actor,
     eq(project.id, found.projectId),
     "manage",
     { lock: true },
@@ -136,7 +136,7 @@ export function registerStatusRoutes(
     const { key } = c.req.valid("param");
     const lookup = await projectFor(
       db,
-      auth.caller.user,
+      auth.caller.actor,
       projectKeyIs(key),
       "read",
     );
@@ -148,7 +148,7 @@ export function registerStatusRoutes(
   app.openapi(createStatusRoute, async (c) => {
     const auth = authorize(c, "tasks:write");
     if ("denied" in auth) return auth.denied;
-    const { user } = auth.caller;
+    const { actor } = auth.caller;
     const { key } = c.req.valid("param");
     const { position, ...fields } = c.req.valid("json");
     try {
@@ -157,7 +157,7 @@ export function registerStatusRoutes(
         async (tx) => {
           const lookup = await projectFor(
             tx,
-            user,
+            actor,
             projectKeyIs(key),
             "manage",
             { lock: true },
@@ -166,7 +166,7 @@ export function registerStatusRoutes(
           const projectId = lookup.found.row.id;
           const others = await statusesOf(tx, projectId);
           const placed = placeAmong(others, position ?? others.length);
-          const shifted = await moveOthers(tx, user, placed.positions);
+          const shifted = await moveOthers(tx, actor, placed.positions);
           const created = one(
             await tx
               .insert(status)
@@ -175,7 +175,7 @@ export function registerStatusRoutes(
           );
           return {
             result: toStatus(created),
-            events: [statusEvent("status.created", user, created), ...shifted],
+            events: [statusEvent("status.created", actor, created), ...shifted],
           };
         },
       );
@@ -192,19 +192,19 @@ export function registerStatusRoutes(
   app.openapi(updateStatusRoute, async (c) => {
     const auth = authorize(c, "tasks:write");
     if ("denied" in auth) return auth.denied;
-    const { user } = auth.caller;
+    const { actor } = auth.caller;
     const { id } = c.req.valid("param");
     const { position, ...fields } = c.req.valid("json");
     try {
       const { result } = await transactWithEvents<ProjectRefusal | Status>(
         db,
         async (tx) => {
-          const found = await lockedStatuses(tx, user, id);
+          const found = await lockedStatuses(tx, actor, id);
           if ("problem" in found) return { result: found, events: [] };
           const { target, all } = found;
           const others = all.filter((row) => row.id !== id);
           const placed = placeAmong(others, position ?? all.indexOf(target));
-          const shifted = await moveOthers(tx, user, placed.positions);
+          const shifted = await moveOthers(tx, actor, placed.positions);
           const updated = one(
             await tx
               .update(status)
@@ -214,7 +214,7 @@ export function registerStatusRoutes(
           );
           return {
             result: toStatus(updated),
-            events: [...statusUpdated(user, target, updated), ...shifted],
+            events: [...statusUpdated(actor, target, updated), ...shifted],
           };
         },
       );
@@ -231,7 +231,7 @@ export function registerStatusRoutes(
   app.openapi(deleteStatusRoute, async (c) => {
     const auth = authorize(c, "tasks:write");
     if ("denied" in auth) return auth.denied;
-    const { user } = auth.caller;
+    const { actor } = auth.caller;
     const { id } = c.req.valid("param");
     const { moveTo } = c.req.valid("query");
     const { result } = await transactWithEvents<
@@ -240,7 +240,7 @@ export function registerStatusRoutes(
       | null
     >(db, async (tx) => {
       await lockTaskGraph(tx);
-      const found = await lockedStatuses(tx, user, id);
+      const found = await lockedStatuses(tx, actor, id);
       if ("problem" in found) return { result: found, events: [] };
       const { target, all } = found;
       const others = all.filter((row) => row.id !== id);
@@ -253,15 +253,15 @@ export function registerStatusRoutes(
       ) {
         return { result: { problem: "last-status-of-type" }, events: [] };
       }
-      const moved = await moveTasksOfStatus(tx, user, id, moveTo);
+      const moved = await moveTasksOfStatus(tx, actor, id, moveTo);
       await tx.delete(status).where(eq(status.id, id));
       const placed = placeAmong(others, others.length);
-      const shifted = await moveOthers(tx, user, placed.positions);
+      const shifted = await moveOthers(tx, actor, placed.positions);
       return {
         result: null,
         events: [
           ...moved,
-          statusEvent("status.deleted", user, target),
+          statusEvent("status.deleted", actor, target),
           ...shifted,
         ],
       };

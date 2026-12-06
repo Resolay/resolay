@@ -9,7 +9,7 @@
       "bearerAuth": {
         "type": "http",
         "scheme": "bearer",
-        "description": "A personal access token, `rsp_…`."
+        "description": "A personal access token, `rsp_…`, or an agent token."
       },
       "sessionCookie": {
         "type": "apiKey",
@@ -577,6 +577,166 @@
           "identity-in-use"
         ]
       },
+      "Me": {
+        "oneOf": [
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/User"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "scopes": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/Scope"
+                    },
+                    "description": "The scopes this request's credentials hold."
+                  },
+                  "projects": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/JoinedProject"
+                    },
+                    "description": "The projects the caller has joined."
+                  }
+                },
+                "required": [
+                  "scopes",
+                  "projects"
+                ]
+              }
+            ]
+          },
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Agent"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "scopes": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/Scope"
+                    },
+                    "description": "The scopes this request's credentials hold."
+                  },
+                  "projects": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/JoinedProject"
+                    },
+                    "description": "The projects the caller has joined."
+                  }
+                },
+                "required": [
+                  "scopes",
+                  "projects"
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "Scope": {
+        "type": "string",
+        "enum": [
+          "read",
+          "tasks:write",
+          "comments:write",
+          "webhooks:manage",
+          "admin"
+        ]
+      },
+      "JoinedProject": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/ProjectId"
+          },
+          "key": {
+            "$ref": "#/components/schemas/ProjectKey"
+          },
+          "name": {
+            "type": "string"
+          },
+          "role": {
+            "$ref": "#/components/schemas/ProjectRole"
+          }
+        },
+        "required": [
+          "id",
+          "key",
+          "name",
+          "role"
+        ]
+      },
+      "ProjectId": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "ProjectKey": {
+        "type": "string",
+        "pattern": "^[A-Z][A-Z0-9]{1,9}$",
+        "example": "ENG"
+      },
+      "ProjectRole": {
+        "type": "string",
+        "enum": [
+          "admin",
+          "member"
+        ]
+      },
+      "Agent": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/ActorId"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "agent"
+            ]
+          },
+          "handle": {
+            "$ref": "#/components/schemas/Handle"
+          },
+          "displayName": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "ownerId": {
+            "$ref": "#/components/schemas/ActorId"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "deactivatedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "handle",
+          "displayName",
+          "description",
+          "ownerId",
+          "createdAt",
+          "deactivatedAt"
+        ]
+      },
       "PersonalAccessToken": {
         "type": "object",
         "properties": {
@@ -628,16 +788,6 @@
       "TokenId": {
         "type": "string",
         "format": "uuid"
-      },
-      "Scope": {
-        "type": "string",
-        "enum": [
-          "read",
-          "tasks:write",
-          "comments:write",
-          "webhooks:manage",
-          "admin"
-        ]
       },
       "CreatedPersonalAccessToken": {
         "allOf": [
@@ -905,6 +1055,142 @@
           "localLogin"
         ]
       },
+      "CreateAgent": {
+        "type": "object",
+        "properties": {
+          "handle": {
+            "$ref": "#/components/schemas/Handle"
+          },
+          "displayName": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 500,
+            "default": ""
+          }
+        },
+        "required": [
+          "handle",
+          "displayName"
+        ]
+      },
+      "UpdateAgent": {
+        "type": "object",
+        "properties": {
+          "displayName": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 500
+          },
+          "deactivated": {
+            "type": "boolean"
+          }
+        }
+      },
+      "AgentToken": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/TokenId"
+          },
+          "name": {
+            "type": "string"
+          },
+          "prefix": {
+            "type": "string"
+          },
+          "scopes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Scope"
+            }
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "expiresAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "lastUsedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "prefix",
+          "scopes",
+          "createdAt",
+          "expiresAt",
+          "lastUsedAt"
+        ]
+      },
+      "CreatedAgentToken": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/AgentToken"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "secret": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "secret"
+            ]
+          }
+        ]
+      },
+      "CreateAgentToken": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "scopes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Scope"
+            },
+            "minItems": 1,
+            "description": "At most `read`, `tasks:write`, and `comments:write`."
+          },
+          "expiresInDays": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1,
+            "maximum": 3650,
+            "default": null,
+            "description": "Null, the default, never expires."
+          }
+        },
+        "required": [
+          "name",
+          "scopes"
+        ]
+      },
       "ActorSummary": {
         "type": "object",
         "properties": {
@@ -924,6 +1210,14 @@
           "displayName": {
             "type": "string"
           },
+          "ownerId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The owner of an agent. Null for a person."
+          },
           "deactivatedAt": {
             "type": [
               "string",
@@ -937,6 +1231,7 @@
           "kind",
           "handle",
           "displayName",
+          "ownerId",
           "deactivatedAt"
         ]
       },
@@ -983,15 +1278,6 @@
           "createdAt",
           "myRole"
         ]
-      },
-      "ProjectId": {
-        "type": "string",
-        "format": "uuid"
-      },
-      "ProjectKey": {
-        "type": "string",
-        "pattern": "^[A-Z][A-Z0-9]{1,9}$",
-        "example": "ENG"
       },
       "CreateProject": {
         "type": "object",
@@ -1061,13 +1347,6 @@
         "required": [
           "actor",
           "role"
-        ]
-      },
-      "ProjectRole": {
-        "type": "string",
-        "enum": [
-          "admin",
-          "member"
         ]
       },
       "SetProjectMember": {
@@ -2997,6 +3276,9 @@
             "$ref": "#/components/schemas/ActorDeactivatedEvent"
           },
           {
+            "$ref": "#/components/schemas/AgentProjectAccessChangedEvent"
+          },
+          {
             "$ref": "#/components/schemas/WebhookPingEvent"
           },
           {
@@ -3087,6 +3369,7 @@
             "actor.created": "#/components/schemas/ActorCreatedEvent",
             "actor.updated": "#/components/schemas/ActorUpdatedEvent",
             "actor.deactivated": "#/components/schemas/ActorDeactivatedEvent",
+            "agent.project_access_changed": "#/components/schemas/AgentProjectAccessChangedEvent",
             "webhook.ping": "#/components/schemas/WebhookPingEvent",
             "webhook.disabled": "#/components/schemas/WebhookDisabledEvent",
             "project.created": "#/components/schemas/ProjectCreatedEvent",
@@ -3204,7 +3487,7 @@
             "type": "object",
             "properties": {
               "object": {
-                "$ref": "#/components/schemas/User"
+                "$ref": "#/components/schemas/Actor"
               }
             },
             "required": [
@@ -3254,6 +3537,23 @@
           "comment",
           "dependency"
         ]
+      },
+      "Actor": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/User"
+          },
+          {
+            "$ref": "#/components/schemas/Agent"
+          }
+        ],
+        "discriminator": {
+          "propertyName": "kind",
+          "mapping": {
+            "human": "#/components/schemas/User",
+            "agent": "#/components/schemas/Agent"
+          }
+        }
       },
       "ActorUpdatedEvent": {
         "type": "object",
@@ -3341,19 +3641,13 @@
             "type": "object",
             "properties": {
               "object": {
-                "$ref": "#/components/schemas/User"
+                "$ref": "#/components/schemas/Actor"
               },
               "previous": {
                 "type": "object",
                 "properties": {
                   "id": {
                     "$ref": "#/components/schemas/ActorId"
-                  },
-                  "kind": {
-                    "type": "string",
-                    "enum": [
-                      "human"
-                    ]
                   },
                   "handle": {
                     "$ref": "#/components/schemas/Handle"
@@ -3380,6 +3674,12 @@
                       "null"
                     ],
                     "format": "date-time"
+                  },
+                  "description": {
+                    "type": "string"
+                  },
+                  "ownerId": {
+                    "$ref": "#/components/schemas/ActorId"
                   }
                 }
               }
@@ -3489,7 +3789,7 @@
             "type": "object",
             "properties": {
               "object": {
-                "$ref": "#/components/schemas/User"
+                "$ref": "#/components/schemas/Actor"
               }
             },
             "required": [
@@ -3509,6 +3809,124 @@
           "type",
           "data"
         ]
+      },
+      "AgentProjectAccessChangedEvent": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/EventId"
+          },
+          "seq": {
+            "$ref": "#/components/schemas/EventSeq"
+          },
+          "occurredAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "actor": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "$ref": "#/components/schemas/ActorId"
+              },
+              "kind": {
+                "$ref": "#/components/schemas/ActorKind"
+              }
+            },
+            "required": [
+              "id",
+              "kind"
+            ]
+          },
+          "subject": {
+            "type": "object",
+            "properties": {
+              "type": {
+                "$ref": "#/components/schemas/SubjectType"
+              },
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              }
+            },
+            "required": [
+              "type",
+              "id"
+            ]
+          },
+          "taskId": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TaskId"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ]
+          },
+          "projectId": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ]
+          },
+          "schemaVersion": {
+            "type": "number",
+            "enum": [
+              1
+            ]
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "agent.project_access_changed"
+            ]
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "addedProjectIds": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ProjectId"
+                }
+              },
+              "removedProjectIds": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ProjectId"
+                }
+              }
+            },
+            "required": [
+              "addedProjectIds",
+              "removedProjectIds"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "seq",
+          "occurredAt",
+          "actor",
+          "subject",
+          "taskId",
+          "projectId",
+          "schemaVersion",
+          "type",
+          "data"
+        ],
+        "description": "An agent joined or left projects. Reaches the agent and workspace admins."
       },
       "WebhookPingEvent": {
         "type": "object",
@@ -8083,11 +8501,11 @@
         ],
         "responses": {
           "200": {
-            "description": "The calling user.",
+            "description": "The calling person or agent.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/User"
+                  "$ref": "#/components/schemas/Me"
                 }
               }
             }
@@ -8198,7 +8616,7 @@
             }
           },
           "403": {
-            "description": "The credentials lack the scope this needs.",
+            "description": "The caller is an agent, or the credentials lack the scope this needs.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -8258,7 +8676,7 @@
             }
           },
           "403": {
-            "description": "The caller used a token instead of a session, a requested scope exceeds the caller's own, or the origin does not match.",
+            "description": "The caller is an agent or used a token instead of a session, a requested scope exceeds the caller's own, or the origin does not match.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -8313,7 +8731,7 @@
             }
           },
           "403": {
-            "description": "The caller used a token instead of a session, or the origin does not match.",
+            "description": "The caller is an agent or used a token instead of a session, or the origin does not match.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -8418,7 +8836,7 @@
             }
           },
           "403": {
-            "description": "The credentials lack the scope this needs.",
+            "description": "The caller is an agent, or the credentials lack the scope this needs.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -9190,6 +9608,598 @@
         }
       }
     },
+    "/api/v1/agents": {
+      "get": {
+        "operationId": "listAgents",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": false,
+            "name": "cursor",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The caller's agents. A workspace admin with the `admin` scope sees every agent.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Agent"
+                      }
+                    },
+                    "nextCursor": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data",
+                    "nextCursor"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is an agent, or the credentials lack the scope this needs.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "createAgent",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateAgent"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The agent. The caller is its owner.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Agent"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is an agent, the credentials lack the `tasks:write` scope, or the origin does not match.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A person or an agent already has the handle.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/agents/{id}": {
+      "get": {
+        "operationId": "getAgent",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "$ref": "#/components/schemas/ActorId"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The agent.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Agent"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is an agent, or the credentials lack the scope this needs.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such agent, or the caller is neither its owner nor a workspace admin with the `admin` scope.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "operationId": "updateAgent",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "$ref": "#/components/schemas/ActorId"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateAgent"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The updated agent. Deactivating returns the tasks it holds as delegate to their assignees, and its tokens stop authenticating until it is reactivated.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Agent"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is an agent, the credentials lack the `tasks:write` scope, or the origin does not match.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such agent, or the caller is neither its owner nor a workspace admin with the `admin` scope.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/agents/{id}/tokens": {
+      "get": {
+        "operationId": "listAgentTokens",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "$ref": "#/components/schemas/ActorId"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": false,
+            "name": "cursor",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The agent's active tokens.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/AgentToken"
+                      }
+                    },
+                    "nextCursor": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data",
+                    "nextCursor"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is an agent, or the credentials lack the scope this needs.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such agent, or the caller is neither its owner nor a workspace admin with the `admin` scope.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "createAgentToken",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "$ref": "#/components/schemas/ActorId"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateAgentToken"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The agent token. Its secret appears only in this response. To rotate, create a new token, then revoke the old one.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreatedAgentToken"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is an agent or used a token instead of a session, a requested scope is one agents never hold, or the origin does not match.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such agent, or the caller is neither its owner nor a workspace admin with the `admin` scope.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/agents/{id}/tokens/{tokenId}": {
+      "delete": {
+        "operationId": "revokeAgentToken",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "$ref": "#/components/schemas/ActorId"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "$ref": "#/components/schemas/TokenId"
+            },
+            "required": true,
+            "name": "tokenId",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The token is revoked."
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is an agent or used a token instead of a session, or the origin does not match.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such agent or active token, or the caller does not manage the agent.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/actors": {
       "get": {
         "operationId": "listActors",
@@ -9431,7 +10441,7 @@
             }
           },
           "403": {
-            "description": "The credentials lack the `tasks:write` scope, or the origin does not match.",
+            "description": "The caller is an agent, the credentials lack the `tasks:write` scope, or the origin does not match.",
             "content": {
               "application/problem+json": {
                 "schema": {

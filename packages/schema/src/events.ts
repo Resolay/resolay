@@ -1,5 +1,5 @@
 import { createRoute, z } from "@hono/zod-openapi";
-import { ActorId, ActorKind, User } from "./actors.ts";
+import { Actor, ActorId, ActorKind, Agent, User } from "./actors.ts";
 import {
   authenticated,
   missingScopeResponse,
@@ -69,15 +69,19 @@ export const ActorCreatedEvent = z
   .object({
     ...envelopeFields,
     type: z.literal("actor.created"),
-    data: z.object({ object: User }),
+    data: z.object({ object: Actor }),
   })
   .openapi("ActorCreatedEvent");
+
+const ActorPrevious = User.omit({ kind: true })
+  .extend(Agent.omit({ kind: true }).shape)
+  .partial();
 
 export const ActorUpdatedEvent = z
   .object({
     ...envelopeFields,
     type: z.literal("actor.updated"),
-    data: z.object({ object: User, previous: User.partial() }),
+    data: z.object({ object: Actor, previous: ActorPrevious }),
   })
   .openapi("ActorUpdatedEvent");
 
@@ -85,9 +89,23 @@ export const ActorDeactivatedEvent = z
   .object({
     ...envelopeFields,
     type: z.literal("actor.deactivated"),
-    data: z.object({ object: User }),
+    data: z.object({ object: Actor }),
   })
   .openapi("ActorDeactivatedEvent");
+
+export const AgentProjectAccessChangedEvent = z
+  .object({
+    ...envelopeFields,
+    type: z.literal("agent.project_access_changed"),
+    data: z.object({
+      addedProjectIds: z.array(ProjectId),
+      removedProjectIds: z.array(ProjectId),
+    }),
+  })
+  .openapi("AgentProjectAccessChangedEvent", {
+    description:
+      "An agent joined or left projects. Reaches the agent and workspace admins.",
+  });
 
 export const WebhookPingEvent = z
   .object({
@@ -382,6 +400,7 @@ export const Event = z
     ActorCreatedEvent,
     ActorUpdatedEvent,
     ActorDeactivatedEvent,
+    AgentProjectAccessChangedEvent,
     WebhookPingEvent,
     WebhookDisabledEvent,
     ProjectCreatedEvent,

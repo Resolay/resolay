@@ -38,10 +38,15 @@ export const problemCatalog = {
     status: 403,
     title: "A token cannot have scopes its creator lacks",
   },
+  "scope-exceeds-agent": {
+    status: 403,
+    title: "An agent token cannot have scopes agents never hold",
+  },
   "session-required": {
     status: 403,
     title: "This needs a signed-in browser session, not a token",
   },
+  "humans-only": { status: 403, title: "Only a person can do this" },
   "sso-denied": { status: 403, title: "Single sign-on refused" },
   "not-found": { status: 404, title: "Not found" },
   "handle-taken": { status: 409, title: "Handle already in use" },

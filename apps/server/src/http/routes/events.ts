@@ -32,7 +32,7 @@ export function registerEventRoutes(
     const { after, types, limit } = c.req.valid("query");
     const page = await db.transaction(
       async (tx) => {
-        const viewer = await viewerOf(tx, auth.caller.user.id);
+        const viewer = await viewerOf(tx, auth.caller.actor.id);
         const visible = visibleCondition(viewer);
         const [head] = await tx
           .select({ lastSeq: eventLogHead.lastSeq })

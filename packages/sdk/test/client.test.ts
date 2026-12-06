@@ -1,4 +1,5 @@
 import {
+  createAgentTokenRoute,
   createTaskRoute,
   deleteDependencyRoute,
   getTaskGraphRoute,
@@ -56,6 +57,8 @@ const ids = {
   project: "0190f6a0-0000-7000-8000-000000000002",
   status: "0190f6a0-0000-7000-8000-000000000003",
   task: "0190f6a0-0000-7000-8000-000000000004",
+  agent: "0190f6a0-0000-7000-8000-000000000005",
+  token: "0190f6a0-0000-7000-8000-000000000006",
 };
 const at = "2026-12-06T10:00:00.000Z";
 
@@ -70,6 +73,8 @@ const user = {
   createdAt: at,
   deactivatedAt: null,
 };
+
+const me = { ...user, scopes: ["read", "admin"], projects: [] };
 
 function task(number: number) {
   return {
@@ -195,7 +200,7 @@ describe("request", () => {
   });
 
   test("sends a bearer token when it has one", async () => {
-    const server = fakeServer(json(user));
+    const server = fakeServer(json(me));
     await createClient({ token: "rsp_secret", fetch: server.fetch }).request(
       meRoute,
     );
@@ -205,7 +210,7 @@ describe("request", () => {
   });
 
   test("rejects a body that does not match the route's schema", async () => {
-    const server = fakeServer(json({ ...user, email: "not an email" }));
+    const server = fakeServer(json({ ...me, email: "not an email" }));
     await expect(
       createClient({ fetch: server.fetch }).request(meRoute),
     ).rejects.toThrow();
@@ -316,6 +321,66 @@ test("requestAll follows nextCursor and collects every item", async () => {
     "/api/v1/projects?limit=2",
     "/api/v1/projects?limit=2&cursor=c1",
   ]);
+});
+
+describe("agents", () => {
+  test("me answers an agent token with the agent, its owner, its scopes, and its projects", async () => {
+    const server = fakeServer(
+      json({
+        id: ids.agent,
+        kind: "agent",
+        handle: "coder",
+        displayName: "Coder",
+        description: "",
+        ownerId: ids.actor,
+        createdAt: at,
+        deactivatedAt: null,
+        scopes: ["read", "comments:write"],
+        projects: [
+          { id: ids.project, key: "ENG", name: "Eng", role: "member" },
+        ],
+      }),
+    );
+    const caller = await createClient({
+      token: "the-agent-token",
+      fetch: server.fetch,
+    }).request(meRoute);
+    expect(
+      caller.kind === "agent"
+        ? [caller.ownerId, caller.scopes, caller.projects.map((p) => p.key)]
+        : null,
+    ).toEqual([ids.actor, ["read", "comments:write"], ["ENG"]]);
+  });
+
+  test("an agent token is created on the agent's tokens and its secret comes back", async () => {
+    const server = fakeServer(
+      json(
+        {
+          id: ids.token,
+          name: "ci",
+          prefix: "displayed",
+          scopes: ["read"],
+          createdAt: at,
+          expiresAt: null,
+          lastUsedAt: null,
+          secret: "the-agent-token",
+        },
+        201,
+      ),
+    );
+    const created = await createClient({ fetch: server.fetch }).request(
+      createAgentTokenRoute,
+      { params: { id: ids.agent }, body: { name: "ci", scopes: ["read"] } },
+    );
+    expect(created.secret).toBe("the-agent-token");
+    expect(server.sent).toMatchObject([
+      {
+        method: "POST",
+        url: `/api/v1/agents/${ids.agent}/tokens`,
+        body: { name: "ci", scopes: ["read"] },
+      },
+    ]);
+  });
 });
 
 describe("moves, key changes, and hidden tasks", () => {

@@ -2,7 +2,7 @@
 
 Resolay (resonate + relay) is a self-hosted, open-source task tracker for teams of people and AI agents. Work lives in projects with Jira-style keys such as `ENG-123`. Each task has an assignee who owns it and an optional delegate who holds it right now, and either one can be a person or an agent. Handing work over is setting the delegate, with a note that appears in the task's timeline. Agents have their own accounts and tokens, use the same API as people, and post progress as comments. Integrations receive signed, retried webhooks fed from an ordered event log. Resolay ships as a Docker image with Postgres and has no seat or item limits.
 
-**Status:** early development. The server runs, migrates its database, and handles setup, local accounts, invites, sessions, personal access tokens, single sign-on through OpenID Connect, the event log, signed webhooks, projects with members, statuses, and labels, and tasks with hand-offs, sub-tasks, dependencies, comments, and a timeline. The web app covers setup, sign-in, invites, your inbox, project task lists and boards, task pages with hand-offs and comments, and project settings. Agents cannot sign in yet.
+**Status:** early development. The server runs, migrates its database, and handles setup, local accounts, invites, sessions, personal access tokens, agents with their own tokens, single sign-on through OpenID Connect, the event log, signed webhooks, projects with members, statuses, and labels, and tasks with hand-offs, sub-tasks, dependencies, comments, and a timeline. The web app covers setup, sign-in, invites, your inbox, project task lists and boards, task pages with hand-offs and comments, and project settings. Agents work through the API.
 
 **License:** [Apache-2.0](LICENSE) for the server, web app, SDK, CLI, and MCP server.
 
@@ -92,8 +92,19 @@ The header shows the workspace name, a project switcher, and your account menu w
 | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Browser | `resolay_session` cookie from `POST /api/v1/auth/login`. It expires 30 days after it was last renewed, and use renews it at most once a day. State-changing requests must send an `Origin` that matches `RESOLAY_PUBLIC_URL`. |
 | Scripts | `Authorization: Bearer rsp_…`, a personal access token. Create and revoke tokens from a signed-in session with `POST` and `DELETE /api/v1/me/tokens`. A token expires after 90 days unless set otherwise.                     |
+| Agents  | `Authorization: Bearer` with an agent token. See [Agents](#agents).                                                                                                                                                           |
 
-Token scopes are `read`, `tasks:write`, `comments:write`, `webhooks:manage`, and `admin`. A token never holds a scope its user lacks. Ten failed sign-ins for one email from one address within 15 minutes block that pair for 15 minutes.
+Token scopes are `read`, `tasks:write`, `comments:write`, `webhooks:manage`, and `admin`. A token never holds a scope its user lacks. `GET /api/v1/me` answers the caller, a person or an agent, with the `scopes` of the credentials it sent and the `projects` it has joined. Ten failed sign-ins for one email from one address within 15 minutes block that pair for 15 minutes.
+
+## Agents
+
+Each agent has its own account, handle, and tokens. People and agents share one set of handles.
+
+- **Create.** Any person with the `tasks:write` scope creates an agent with `POST /api/v1/agents` and `{ "handle": "coder", "displayName": "Coder" }`, and becomes its owner. `GET /api/v1/agents` lists the agents you own, and every agent for a workspace admin with the `admin` scope. The owner or a workspace admin changes `displayName` and `description`, or sets `deactivated`, with `PATCH /api/v1/agents/{id}`. `GET /api/v1/actors` lists agents with their `ownerId`.
+- **Tokens.** The owner or a workspace admin creates an agent token from a signed-in session with `POST /api/v1/agents/{id}/tokens`. The secret appears once, in that answer. An agent token holds at most `read`, `tasks:write`, and `comments:write`, and asking for more answers `403 scope-exceeds-agent`. It never expires unless `expiresInDays` says otherwise. `DELETE /api/v1/agents/{id}/tokens/{tokenId}` revokes one. To rotate, create a new token, then revoke the old one.
+- **Projects.** An agent joins a project like a person, with `PUT /api/v1/projects/{key}/members/{agentId}`, and sees only the projects it has joined. Joining and leaving append `agent.project_access_changed` with `addedProjectIds` and `removedProjectIds`, which reaches the agent and workspace admins. Agents are assigned, delegated, and mentioned like people, and only agents post `agent_progress` comments.
+- **Deactivation.** Deactivating an agent returns every task it holds as delegate to that task's assignee, as for a person, and keeps its assignments. Its tokens stop working until it is reactivated.
+- **People only.** Personal access tokens, sign-in identities, agent management, creating projects, and the admin and webhook routes answer an agent with `403`.
 
 ## Single sign-on
 

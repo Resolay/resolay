@@ -112,3 +112,66 @@ test("the task identity migration reserves every existing project key, registers
     { number: 2, task_id: tasks[1]?.id },
   ]);
 });
+
+test("the agents migration makes every existing token a personal token and gives the actor of every stored member event a null ownerId", async () => {
+  const { pool } = await createDatabase("empty");
+  const db = drizzle({ client: pool });
+  await migrate(db, { migrationsFolder: migrationsUpTo("0007_task_identity") });
+  const {
+    rows: [person],
+  } = await pool.query<{ id: string }>(
+    "INSERT INTO actor (kind, handle, display_name) VALUES ('human', 'ada', 'Ada') RETURNING id",
+  );
+  await pool.query(
+    "INSERT INTO app_user (actor_id, email, role) VALUES ($1, 'ada@example.test', 'admin')",
+    [person?.id],
+  );
+  await pool.query(
+    "INSERT INTO api_token (actor_id, name, prefix, hash, scopes) VALUES ($1, 'cli', 'shown', '\\x01', '{read}')",
+    [person?.id],
+  );
+  const {
+    rows: [project],
+  } = await pool.query<{ id: string }>(
+    "INSERT INTO project_key (key, project_id) VALUES ('ENG', uuidv7()) RETURNING project_id AS id",
+  );
+  await pool.query(
+    "INSERT INTO project (id, key, name, next_number) VALUES ($1, 'ENG', 'Eng', 1)",
+    [project?.id],
+  );
+  const member = {
+    id: person?.id,
+    kind: "human",
+    handle: "ada",
+    displayName: "Ada",
+    deactivatedAt: null,
+  };
+  await pool.query(
+    `INSERT INTO event (seq, type, actor_id, actor_kind, subject_type, subject_id, project_id, data) VALUES
+     (1, 'project.member_added', $1, 'human', 'project', $2, $2, $3),
+     (2, 'project.member_updated', $1, 'human', 'project', $2, $2, $4)`,
+    [
+      person?.id,
+      project?.id,
+      JSON.stringify({ object: { actor: member, role: "member" } }),
+      JSON.stringify({
+        object: { actor: member, role: "admin" },
+        previous: { role: "member" },
+      }),
+    ],
+  );
+
+  await migrate(db, { migrationsFolder });
+
+  const tokens = await pool.query("SELECT kind FROM api_token");
+  expect(tokens.rows).toEqual([{ kind: "human" }]);
+  const events = await pool.query("SELECT data FROM event ORDER BY seq");
+  const withOwner = { ...member, ownerId: null };
+  expect(events.rows.map((row) => row.data)).toEqual([
+    { object: { actor: withOwner, role: "member" } },
+    {
+      object: { actor: withOwner, role: "admin" },
+      previous: { role: "member" },
+    },
+  ]);
+});

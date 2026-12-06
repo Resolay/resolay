@@ -153,7 +153,7 @@ export const createProjectRoute = createRoute({
     400: validationResponse,
     401: unauthenticatedResponse,
     403: problemResponse(
-      "The credentials lack the `tasks:write` scope, or the origin does not match.",
+      "The caller is an agent, the credentials lack the `tasks:write` scope, or the origin does not match.",
     ),
     409: keyTaken,
   },

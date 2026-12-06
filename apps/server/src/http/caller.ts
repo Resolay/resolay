@@ -1,24 +1,34 @@
 import type { HttpBindings } from "@hono/node-server";
-import { type Scope, sessionCookieName, type User } from "@resolay/schema";
+import { type Actor, type Scope, sessionCookieName } from "@resolay/schema";
 import type { Context, MiddlewareHandler } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
-import { scopesOfRole } from "../auth/scopes.ts";
+import { holderOf, scopesHeldBy } from "../auth/scopes.ts";
 import {
   type ClientInfo,
   sessionLifetimeDays,
   userOfSession,
 } from "../auth/sessions.ts";
-import { actorOfToken, parsePersonalTokenSecret } from "../auth/tokens.ts";
-import type { Database } from "../db/client.ts";
+import {
+  actorOfToken,
+  parseTokenSecret,
+  type TokenKind,
+} from "../auth/tokens.ts";
+import { findAgent } from "../db/agents.ts";
+import type { Database, Queryable } from "../db/client.ts";
 import { findUser } from "../db/users.ts";
 import { clientAddress, type TrustedProxies } from "./client-address.ts";
 import { problem } from "./problem.ts";
 
 export type Caller = {
-  user: User;
+  actor: Actor;
   scopes: ReadonlySet<Scope>;
   credential: { kind: "session"; sessionId: string } | { kind: "token" };
 };
+
+const findActorOfKind: Record<
+  TokenKind,
+  (db: Queryable, id: string) => Promise<Actor | null>
+> = { human: findUser, agent: findAgent };
 
 export type AppEnv = {
   Bindings: Partial<HttpBindings>;
@@ -84,13 +94,16 @@ async function callerOfBearer(
   authorization: string,
 ): Promise<Caller | null> {
   const [, credential = ""] = /^Bearer (\S+)$/.exec(authorization) ?? [];
-  const secret = parsePersonalTokenSecret(credential);
-  const token = secret ? await actorOfToken(db, secret) : null;
-  const user = token ? await findUser(db, token.actorId) : null;
-  if (!token || !user) return null;
-  const roleScopes = scopesOfRole(user.role);
-  const scopes = token.scopes.filter((scope) => roleScopes.has(scope));
-  return { user, scopes: new Set(scopes), credential: { kind: "token" } };
+  const presented = parseTokenSecret(credential);
+  const token = presented ? await actorOfToken(db, presented) : null;
+  const actor =
+    presented && token
+      ? await findActorOfKind[presented.kind](db, token.actorId)
+      : null;
+  if (!token || !actor) return null;
+  const held = scopesHeldBy(holderOf(actor));
+  const scopes = token.scopes.filter((scope) => held.has(scope));
+  return { actor, scopes: new Set(scopes), credential: { kind: "token" } };
 }
 
 async function callerOfSession(
@@ -102,8 +115,8 @@ async function callerOfSession(
   if (!session || !user) return null;
   return {
     caller: {
-      user,
-      scopes: scopesOfRole(user.role),
+      actor: user,
+      scopes: scopesHeldBy(user.role),
       credential: { kind: "session", sessionId },
     },
     renewed: session.renewed,
@@ -118,13 +131,23 @@ export function authorize(c: Context<AppEnv>, scope: Scope) {
   return { caller } as const;
 }
 
+export function authorizeHuman(c: Context<AppEnv>, scope: Scope) {
+  const auth = authorize(c, scope);
+  if (!auth.caller) return auth;
+  const { actor } = auth.caller;
+  if (actor.kind !== "human") {
+    return { denied: problem(c, "humans-only") } as const;
+  }
+  return { caller: auth.caller, user: actor } as const;
+}
+
 export function clientInfo(c: Context<AppEnv>): ClientInfo {
   return c.get("client");
 }
 
 export function authorizeSession(c: Context<AppEnv>, scope: Scope) {
-  const auth = authorize(c, scope);
-  if ("denied" in auth) return auth;
+  const auth = authorizeHuman(c, scope);
+  if (!auth.caller) return auth;
   if (auth.caller.credential.kind !== "session") {
     return { denied: problem(c, "session-required") } as const;
   }

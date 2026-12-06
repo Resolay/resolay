@@ -1,4 +1,5 @@
 import {
+  type Actor,
   type GraphEdge,
   type GraphEdgeKind,
   type GraphNode,
@@ -8,7 +9,6 @@ import {
   type TaskId,
   TaskIdentifier,
   type TaskSummary,
-  type User,
 } from "@resolay/schema";
 import { and, asc, eq, inArray, isNotNull } from "drizzle-orm";
 import { topologicalOrder } from "../domain/graph.ts";
@@ -51,7 +51,7 @@ type Neighbor = { id: TaskId; readable: boolean };
 
 async function neighbors(
   db: Queryable,
-  user: User,
+  reader: Actor,
   way: Way,
   kinds: readonly GraphEdgeKind[],
   from: readonly TaskId[],
@@ -67,7 +67,7 @@ async function neighbors(
   return db
     .select({
       id: task.id,
-      readable: readableBy(user),
+      readable: readableBy(reader),
     })
     .from(task)
     .where(inArray(task.id, [...found]))
@@ -78,7 +78,7 @@ type Reached = { ids: TaskId[]; hidden: ReadonlySet<TaskId> };
 
 async function walk(
   db: Queryable,
-  user: User,
+  reader: Actor,
   rootId: TaskId,
   { direction, depth, edges }: TaskGraphQuery,
 ): Promise<{ reached: Reached; truncated: boolean }> {
@@ -98,7 +98,7 @@ async function walk(
   ) {
     for (const way of ["up", "down"] as const) {
       for (const id of frontier[way]) seen[way].add(id);
-      const next = await neighbors(db, user, way, edges, frontier[way]);
+      const next = await neighbors(db, reader, way, edges, frontier[way]);
       frontier[way] = next.flatMap(({ id, readable }) => {
         if (seen[way].has(id)) return [];
         if (!reached.has(id) && reached.size >= graphNodeCap) {
@@ -179,11 +179,11 @@ async function edgesAmong(
 
 export async function graphAround(
   db: Queryable,
-  user: User,
+  reader: Actor,
   rootId: TaskId,
   options: TaskGraphQuery,
 ): Promise<TaskGraph> {
-  const { reached, truncated } = await walk(db, user, rootId, options);
+  const { reached, truncated } = await walk(db, reader, rootId, options);
   const { hidden } = reached;
   const nodes = await summaries(
     db,

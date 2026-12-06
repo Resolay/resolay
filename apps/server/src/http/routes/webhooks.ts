@@ -14,6 +14,7 @@ import {
   WebhookSubscription,
 } from "@resolay/schema";
 import { and, asc, desc, eq, gt, lt, lte, min, sql } from "drizzle-orm";
+import { isWorkspaceAdmin } from "../../auth/scopes.ts";
 import type { Queryable } from "../../db/client.ts";
 import { one } from "../../db/client.ts";
 import {
@@ -69,9 +70,9 @@ export async function urlAllowed(
 }
 
 function ownedBy(caller: Caller) {
-  return caller.user.role === "admin"
+  return isWorkspaceAdmin(caller.actor)
     ? undefined
-    : eq(webhookSubscription.ownerId, caller.user.id);
+    : eq(webhookSubscription.ownerId, caller.actor.id);
 }
 
 async function findOwned(db: Queryable, caller: Caller, id: string) {
@@ -126,7 +127,7 @@ export function registerWebhookRoutes(
         await tx
           .insert(webhookSubscription)
           .values({
-            ownerId: auth.caller.user.id,
+            ownerId: auth.caller.actor.id,
             url: request.url,
             description: request.description,
             filter: request.filter,
@@ -315,7 +316,7 @@ export function registerWebhookRoutes(
         events: [
           newEvent(
             "webhook.ping",
-            auth.caller.user,
+            auth.caller.actor,
             { type: "webhook", id },
             { object: { id } },
           ),

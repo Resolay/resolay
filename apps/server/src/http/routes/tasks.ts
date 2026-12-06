@@ -64,7 +64,7 @@ export function registerTaskRoutes(
   app.openapi(listTasksRoute, async (c) => {
     const auth = authorize(c, "read");
     if ("denied" in auth) return auth.denied;
-    const page = await listTasks(db, auth.caller.user, c.req.valid("query"));
+    const page = await listTasks(db, auth.caller.actor, c.req.valid("query"));
     if ("problem" in page) {
       return page.problem === "validation"
         ? problem(c, "validation", { errors: page.errors })
@@ -76,8 +76,8 @@ export function registerTaskRoutes(
   app.openapi(getTaskRoute, async (c) => {
     const auth = authorize(c, "read");
     if ("denied" in auth) return auth.denied;
-    const { user } = auth.caller;
-    const found = await findTask(db, user, c.req.valid("param").ref);
+    const { actor } = auth.caller;
+    const found = await findTask(db, actor, c.req.valid("param").ref);
     if (!found) return problem(c, "not-found");
     const include = new Set(c.req.valid("query").include);
     const detail: TaskDetail = {
@@ -87,7 +87,7 @@ export function registerTaskRoutes(
         : {}),
       ...(include.has("graph")
         ? {
-            graph: await graphAround(db, user, found.id, {
+            graph: await graphAround(db, actor, found.id, {
               direction: "both",
               depth: 1,
               edges: GraphEdgeKind.options,
@@ -106,7 +106,7 @@ export function registerTaskRoutes(
     if ("denied" in auth) return auth.denied;
     const located = await locateTask(
       db,
-      auth.caller.user,
+      auth.caller.actor,
       c.req.valid("param").ref,
     );
     if (!located) return problem(c, "not-found");
@@ -119,17 +119,17 @@ export function registerTaskRoutes(
   app.openapi(createTaskRoute, async (c) => {
     const auth = authorize(c, "tasks:write");
     if ("denied" in auth) return auth.denied;
-    const { user } = auth.caller;
+    const { actor } = auth.caller;
     const request = c.req.valid("json");
     const run = await transactIdempotently(
       db,
       idempotencyRequest(
         c,
-        user.id,
+        actor.id,
         c.req.valid("header")["idempotency-key"],
         request,
       ),
-      (tx) => createTask(tx, user, request),
+      (tx) => createTask(tx, actor, request),
       (write) => ({ status: 201, body: writeResult(write) }),
     );
     if (run.outcome !== "answered") return unanswered(c, run);
@@ -140,15 +140,15 @@ export function registerTaskRoutes(
   app.openapi(updateTaskRoute, async (c) => {
     const auth = authorize(c, "tasks:write");
     if ("denied" in auth) return auth.denied;
-    const { user } = auth.caller;
+    const { actor } = auth.caller;
     const { ref } = c.req.valid("param");
     const headers = c.req.valid("header");
     const patch = c.req.valid("json");
     const run = await transactIdempotently(
       db,
-      idempotencyRequest(c, user.id, headers["idempotency-key"], patch),
+      idempotencyRequest(c, actor.id, headers["idempotency-key"], patch),
       (tx) =>
-        updateTask(tx, user, ref, patch, expectedVersion(headers["if-match"])),
+        updateTask(tx, actor, ref, patch, expectedVersion(headers["if-match"])),
       (write) => ({ status: 200, body: writeResult(write) }),
     );
     if (run.outcome !== "answered") return unanswered(c, run);
@@ -163,17 +163,17 @@ export function registerTaskRoutes(
     app.openapi(route, async (c) => {
       const auth = authorize(c, "tasks:write");
       if ("denied" in auth) return auth.denied;
-      const { user } = auth.caller;
+      const { actor } = auth.caller;
       const { ref } = c.req.valid("param");
       const run = await transactIdempotently(
         db,
         idempotencyRequest(
           c,
-          user.id,
+          actor.id,
           c.req.valid("header")["idempotency-key"],
           null,
         ),
-        (tx) => setTaskArchived(tx, user, ref, archived),
+        (tx) => setTaskArchived(tx, actor, ref, archived),
         (task) => ({ status: 200, body: task }),
       );
       if (run.outcome !== "answered") return unanswered(c, run);
@@ -185,11 +185,11 @@ export function registerTaskRoutes(
   app.openapi(getTaskGraphRoute, async (c) => {
     const auth = authorize(c, "read");
     if ("denied" in auth) return auth.denied;
-    const { user } = auth.caller;
-    const root = await locateTask(db, user, c.req.valid("param").ref);
+    const { actor } = auth.caller;
+    const root = await locateTask(db, actor, c.req.valid("param").ref);
     if (!root) return problem(c, "not-found");
     return c.json(
-      await graphAround(db, user, root.id, c.req.valid("query")),
+      await graphAround(db, actor, root.id, c.req.valid("query")),
       200,
     );
   });
@@ -197,18 +197,18 @@ export function registerTaskRoutes(
   app.openapi(createDependencyRoute, async (c) => {
     const auth = authorize(c, "tasks:write");
     if ("denied" in auth) return auth.denied;
-    const { user } = auth.caller;
+    const { actor } = auth.caller;
     const { ref } = c.req.valid("param");
     const request = c.req.valid("json");
     const run = await transactIdempotently(
       db,
       idempotencyRequest(
         c,
-        user.id,
+        actor.id,
         c.req.valid("header")["idempotency-key"],
         request,
       ),
-      (tx) => linkTasks(tx, user, ref, request.blockerId),
+      (tx) => linkTasks(tx, actor, ref, request.blockerId),
       ({ dependency, created }) => ({
         status: created ? 201 : 200,
         body: dependency,
@@ -226,17 +226,17 @@ export function registerTaskRoutes(
   app.openapi(deleteDependencyRoute, async (c) => {
     const auth = authorize(c, "tasks:write");
     if ("denied" in auth) return auth.denied;
-    const { user } = auth.caller;
+    const { actor } = auth.caller;
     const { ref, blockerRef } = c.req.valid("param");
     const run = await transactIdempotently(
       db,
       idempotencyRequest(
         c,
-        user.id,
+        actor.id,
         c.req.valid("header")["idempotency-key"],
         null,
       ),
-      (tx) => unlinkTasks(tx, user, ref, blockerRef),
+      (tx) => unlinkTasks(tx, actor, ref, blockerRef),
       () => ({ status: 204, body: null }),
     );
     if (run.outcome !== "answered") return unanswered(c, run);

@@ -134,17 +134,9 @@ export const logoutRoute = createRoute({
   },
 });
 
-export const meRoute = createRoute({
-  method: "get",
-  path: "/api/v1/me",
-  operationId: "getMe",
-  security: authenticated,
-  responses: {
-    200: { description: "The calling user.", ...userBody },
-    401: unauthenticatedResponse,
-    403: missingScopeResponse,
-  },
-});
+export const humansOnlyResponse = problemResponse(
+  "The caller is an agent, or the credentials lack the scope this needs.",
+);
 
 export const listTokensRoute = createRoute({
   method: "get",
@@ -161,7 +153,7 @@ export const listTokensRoute = createRoute({
     },
     400: validationResponse,
     401: unauthenticatedResponse,
-    403: missingScopeResponse,
+    403: humansOnlyResponse,
   },
 });
 
@@ -184,7 +176,7 @@ export const createTokenRoute = createRoute({
     400: validationResponse,
     401: unauthenticatedResponse,
     403: problemResponse(
-      "The caller used a token instead of a session, a requested scope exceeds the caller's own, or the origin does not match.",
+      "The caller is an agent or used a token instead of a session, a requested scope exceeds the caller's own, or the origin does not match.",
     ),
   },
 });
@@ -200,7 +192,7 @@ export const revokeTokenRoute = createRoute({
     400: validationResponse,
     401: unauthenticatedResponse,
     403: problemResponse(
-      "The caller used a token instead of a session, or the origin does not match.",
+      "The caller is an agent or used a token instead of a session, or the origin does not match.",
     ),
     404: problemResponse("No such active token belongs to the caller."),
   },

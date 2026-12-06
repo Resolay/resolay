@@ -1,6 +1,8 @@
 import {
+  type Actor,
   ActorSummary,
   type CreateProject,
+  JoinedProject,
   type Project,
   ProjectId,
   ProjectKey,
@@ -8,13 +10,19 @@ import {
   type ProjectRole,
   ProjectSnapshot,
   Status,
-  type User,
-  type WorkspaceRole,
 } from "@resolay/schema";
 import { and, asc, eq, inArray, type SQL, sql } from "drizzle-orm";
+import { isWorkspaceAdmin } from "../auth/scopes.ts";
 import { type EventActor, type NewEvent, newEvent } from "../events/log.ts";
 import { one, type Queryable, type Transaction } from "./client.ts";
-import { actor, project, projectKey, projectMember, status } from "./schema.ts";
+import {
+  actor,
+  agent,
+  project,
+  projectKey,
+  projectMember,
+  status,
+} from "./schema.ts";
 
 export const defaultStatuses = [
   { name: "Backlog", type: "backlog", color: "#bec2c8" },
@@ -53,6 +61,7 @@ const actorSummaryColumns = {
   kind: actor.kind,
   handle: actor.handle,
   displayName: actor.displayName,
+  ownerId: agent.ownerId,
   deactivatedAt: actor.deactivatedAt,
 };
 
@@ -61,6 +70,7 @@ type ActorSummaryRow = {
   kind: string;
   handle: string;
   displayName: string;
+  ownerId: string | null;
   deactivatedAt: Date | null;
 };
 
@@ -72,14 +82,18 @@ export function toActorSummary(row: ActorSummaryRow): ActorSummary {
 }
 
 export function actorSummaries(db: Queryable) {
-  return db.select(actorSummaryColumns).from(actor);
+  return db
+    .select(actorSummaryColumns)
+    .from(actor)
+    .leftJoin(agent, eq(agent.actorId, actor.id));
 }
 
 export function membersQuery(db: Queryable) {
   return db
     .select({ ...actorSummaryColumns, role: projectMember.role })
     .from(projectMember)
-    .innerJoin(actor, eq(actor.id, projectMember.actorId));
+    .innerJoin(actor, eq(actor.id, projectMember.actorId))
+    .leftJoin(agent, eq(agent.actorId, actor.id));
 }
 
 export function toProjectMember(
@@ -98,10 +112,10 @@ export function memberKey(projectId: ProjectId, actorId: string): SQL {
 export type ProjectAccess = "none" | "read" | "manage";
 
 export function projectAccess(
-  workspaceRole: WorkspaceRole,
+  reader: Actor,
   projectRole: ProjectRole | null,
 ): ProjectAccess {
-  if (workspaceRole === "admin" || projectRole === "admin") return "manage";
+  if (isWorkspaceAdmin(reader) || projectRole === "admin") return "manage";
   return projectRole === null ? "none" : "read";
 }
 
@@ -116,7 +130,7 @@ export type ProjectLookup = { found: VisibleProject } | ProjectRefusal;
 
 export async function projectFor(
   db: Queryable,
-  user: User,
+  reader: Actor,
   where: SQL,
   need: Exclude<ProjectAccess, "none">,
   options: { lock?: boolean } = {},
@@ -128,7 +142,7 @@ export async function projectFor(
       projectMember,
       and(
         eq(projectMember.projectId, project.id),
-        eq(projectMember.actorId, user.id),
+        eq(projectMember.actorId, reader.id),
       ),
     )
     .where(where);
@@ -136,11 +150,29 @@ export async function projectFor(
     ? await query.for("no key update", { of: project })
     : await query;
   const access = visible
-    ? projectAccess(user.role, visible.myRole)
+    ? projectAccess(reader, visible.myRole)
     : ("none" as const);
   if (!visible || access === "none") return { problem: "not-found" };
   if (need === "manage" && access !== "manage") return { problem: "forbidden" };
   return { found: visible };
+}
+
+export async function joinedProjects(
+  db: Queryable,
+  actorId: string,
+): Promise<JoinedProject[]> {
+  const rows = await db
+    .select({
+      id: project.id,
+      key: project.key,
+      name: project.name,
+      role: projectMember.role,
+    })
+    .from(projectMember)
+    .innerJoin(project, eq(project.id, projectMember.projectId))
+    .where(eq(projectMember.actorId, actorId))
+    .orderBy(asc(project.id));
+  return rows.map((row) => JoinedProject.parse(row));
 }
 
 export function toProject({ row, myRole }: VisibleProject): Project {

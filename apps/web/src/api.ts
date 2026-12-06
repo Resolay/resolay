@@ -29,7 +29,13 @@ export const instanceQuery = queryOptions({
 
 export const meQuery = queryOptions({
   queryKey: ["me"],
-  queryFn: ({ signal }) => api.request(meRoute, { signal }),
+  queryFn: async ({ signal }): Promise<User> => {
+    const me = await api.request(meRoute, { signal });
+    if (me.kind !== "human") {
+      throw new Error("The web app signs in people, not agents.");
+    }
+    return me;
+  },
 });
 
 export const projectsQuery = queryOptions({
