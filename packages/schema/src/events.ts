@@ -17,6 +17,7 @@ import { Status } from "./statuses.ts";
 import {
   ActorRef,
   Comment,
+  Dependency,
   HandoffComment,
   ResolvedTask,
   Task,
@@ -40,6 +41,7 @@ export const SubjectType = z
     "label",
     "task",
     "comment",
+    "dependency",
   ])
   .openapi("SubjectType");
 export type SubjectType = z.infer<typeof SubjectType>;
@@ -251,6 +253,35 @@ export const TaskRestoredEvent = z
   })
   .openapi("TaskRestoredEvent");
 
+export const TaskUnblockedEvent = z
+  .object({
+    ...envelopeFields,
+    type: z.literal("task.unblocked"),
+    data: z.object({
+      object: Task,
+      blockers: z.array(ResolvedTask).openapi({
+        description: "Every blocker of the task, each with its status type.",
+      }),
+    }),
+  })
+  .openapi("TaskUnblockedEvent");
+
+export const DependencyCreatedEvent = z
+  .object({
+    ...envelopeFields,
+    type: z.literal("dependency.created"),
+    data: z.object({ object: Dependency }),
+  })
+  .openapi("DependencyCreatedEvent");
+
+export const DependencyDeletedEvent = z
+  .object({
+    ...envelopeFields,
+    type: z.literal("dependency.deleted"),
+    data: z.object({ object: Dependency }),
+  })
+  .openapi("DependencyDeletedEvent");
+
 export const TaskChildrenResolvedEvent = z
   .object({
     ...envelopeFields,
@@ -338,7 +369,10 @@ export const Event = z
     TaskUpdatedEvent,
     TaskArchivedEvent,
     TaskRestoredEvent,
+    TaskUnblockedEvent,
     TaskChildrenResolvedEvent,
+    DependencyCreatedEvent,
+    DependencyDeletedEvent,
     TaskAssignedEvent,
     TaskDelegatedEvent,
     CommentCreatedEvent,

@@ -124,6 +124,10 @@ export const Task = z
       description: "`delegateId ?? assigneeId`, the actor who holds the ball.",
     }),
     creatorId: ActorId,
+    isBlocked: z.boolean().openapi({
+      description:
+        "True while the task is open and one of its blockers is neither `completed` nor `canceled`.",
+    }),
     childCounts: ChildCounts,
     version: z.int().min(1).openapi({
       description: "Bumped on every write. The `ETag` carries it.",
@@ -153,6 +157,30 @@ export const ResolvedTask = z
     description: "A task in a `completed` or `canceled` status.",
   });
 export type ResolvedTask = z.infer<typeof ResolvedTask>;
+
+export const Dependency = z
+  .object({
+    id: DependencyId,
+    blockerId: TaskId,
+    blockedId: TaskId,
+    createdById: ActorId,
+    createdAt: z.iso.datetime(),
+  })
+  .openapi("Dependency", {
+    description:
+      "A `blocks` edge: the task `blockedId` waits for the task `blockerId`.",
+  });
+export type Dependency = z.infer<typeof Dependency>;
+
+export const CreateDependency = z
+  .strictObject({
+    blockerId: TaskRef.openapi({
+      description:
+        "The UUID or identifier of the task that blocks this one. It may be in another project the caller can read.",
+    }),
+  })
+  .openapi("CreateDependency");
+export type CreateDependency = z.infer<typeof CreateDependency>;
 
 function fieldChange<Value extends z.ZodType>(value: Value) {
   return z.object({ from: z.nullable(value), to: value }).optional();
@@ -352,6 +380,17 @@ export const TaskListQuery = PageQuery.extend({
     description:
       "Keeps every descendant of this task: its children, their children, and so on.",
   }),
+  blocks: TaskRef.optional().openapi({
+    description: "Keeps the tasks that block this task.",
+  }),
+  blockedBy: TaskRef.optional().openapi({
+    description: "Keeps the tasks that this task blocks.",
+  }),
+  blocked: BooleanQuery.optional().openapi({
+    type: "string",
+    enum: ["true", "false"],
+    description: "Keeps the tasks whose `isBlocked` matches.",
+  }),
   priority: z.coerce.number().int().min(0).max(4).optional(),
   updatedAfter: z.iso.datetime().optional(),
   q: z.string().trim().min(1).max(200).optional().openapi({
@@ -534,3 +573,67 @@ function archiveRoute(action: "archive" | "restore") {
 
 export const archiveTaskRoute = archiveRoute("archive");
 export const restoreTaskRoute = archiveRoute("restore");
+
+const keyReused = problemResponse(
+  "`idempotency-key-reused`: the key came with a different request.",
+);
+
+export const createDependencyRoute = createRoute({
+  method: "post",
+  path: "/api/v1/tasks/{ref}/dependencies",
+  operationId: "createDependency",
+  security: authenticated,
+  request: {
+    params: taskParams,
+    headers: writeHeaders,
+    body: { required: true, ...json(CreateDependency) },
+  },
+  responses: {
+    200: {
+      description: "The edge already existed. Nothing was written.",
+      ...json(Dependency),
+    },
+    201: {
+      description:
+        "The new edge. The task now waits for the blocker, and `dependency.created` is appended.",
+      ...json(Dependency),
+    },
+    400: validationResponse,
+    401: unauthenticatedResponse,
+    403: writeForbidden,
+    404: problemResponse(
+      "No such task, or no such blocker, is visible to the caller.",
+    ),
+    409: problemResponse(
+      "`dependency-cycle`: the blocker already waits on this task, directly or through other tasks. The problem's `cycle` lists the identifiers around the cycle, starting and ending with the blocker. `idempotency-key-in-use`: a request with the same `Idempotency-Key` is still running.",
+    ),
+    422: problemResponse(
+      "`dependency-on-itself`: the blocker is the task itself. `idempotency-key-reused`: the key came with a different request.",
+    ),
+  },
+});
+
+export const deleteDependencyRoute = createRoute({
+  method: "delete",
+  path: "/api/v1/tasks/{ref}/dependencies/{blockerRef}",
+  operationId: "deleteDependency",
+  security: authenticated,
+  request: {
+    params: taskParams.extend({ blockerRef: TaskRef }),
+    headers: writeHeaders,
+  },
+  responses: {
+    204: {
+      description:
+        "The task no longer waits for the blocker, whether or not it did before.",
+    },
+    400: validationResponse,
+    401: unauthenticatedResponse,
+    403: writeForbidden,
+    404: problemResponse(
+      "No such task, or no such blocker, is visible to the caller.",
+    ),
+    409: keyStillRunning,
+    422: keyReused,
+  },
+});

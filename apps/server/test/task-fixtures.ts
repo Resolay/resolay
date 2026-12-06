@@ -12,7 +12,7 @@ import {
 } from "@resolay/schema";
 import { expect } from "vitest";
 import { type Credentials, type Sent, send } from "./client.ts";
-import { addUser, type Workspace } from "./fixtures.ts";
+import { addUser, createProject, type Workspace } from "./fixtures.ts";
 
 export async function person(
   workspace: Workspace,
@@ -55,6 +55,34 @@ export function taskAction(
     as,
     headers,
   });
+}
+
+export function link(
+  workspace: Workspace,
+  as: Credentials,
+  blocked: string,
+  blocker: string,
+  headers: Record<string, string> = {},
+): Promise<Sent> {
+  return send(workspace.app, "POST", `/api/v1/tasks/${blocked}/dependencies`, {
+    as,
+    body: { blockerId: blocker },
+    headers,
+  });
+}
+
+export function unlink(
+  workspace: Workspace,
+  as: Credentials,
+  blocked: string,
+  blocker: string,
+): Promise<Sent> {
+  return send(
+    workspace.app,
+    "DELETE",
+    `/api/v1/tasks/${blocked}/dependencies/${blocker}`,
+    { as },
+  );
 }
 
 export function written(sent: Sent, status = 200): TaskWriteResult {
@@ -127,6 +155,38 @@ export async function statusIdOf(
   const found = statuses.find((status) => status.type === type);
   if (!found) throw new Error(`${key} has no ${type} status`);
   return found.id;
+}
+
+export const noChildren = {
+  triage: 0,
+  backlog: 0,
+  unstarted: 0,
+  started: 0,
+  completed: 0,
+  canceled: 0,
+};
+
+export type TestProject = {
+  id: string;
+  key: string;
+  statuses: { started: string; done: string; canceled: string };
+};
+
+export async function projectWithStatuses(
+  workspace: Workspace,
+  as: Credentials,
+  key: string,
+): Promise<TestProject> {
+  const created = await createProject(workspace, as, key);
+  return {
+    id: created.id,
+    key,
+    statuses: {
+      started: await statusIdOf(workspace, key, "started"),
+      done: await statusIdOf(workspace, key, "completed"),
+      canceled: await statusIdOf(workspace, key, "canceled"),
+    },
+  };
 }
 
 export async function eventsOf(

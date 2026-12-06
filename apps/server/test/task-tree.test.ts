@@ -8,12 +8,14 @@ import {
   lastSeq,
   listTasks,
   newTask,
+  noChildren,
   patchTask,
   person,
   postTask,
+  projectWithStatuses,
   readTask,
   refused,
-  statusIdOf,
+  type TestProject,
   taskAction,
   written,
 } from "./task-fixtures.ts";
@@ -29,23 +31,9 @@ beforeAll(async () => {
   bob = await person(workspace, "bob");
 });
 
-async function project(): Promise<{
-  id: string;
-  key: string;
-  statuses: { started: string; done: string; canceled: string };
-}> {
+function project(): Promise<TestProject> {
   projects += 1;
-  const key = `T${projects}`;
-  const created = await createProject(workspace, alice, key);
-  return {
-    id: created.id,
-    key,
-    statuses: {
-      started: await statusIdOf(workspace, key, "started"),
-      done: await statusIdOf(workspace, key, "completed"),
-      canceled: await statusIdOf(workspace, key, "canceled"),
-    },
-  };
+  return projectWithStatuses(workspace, alice, `T${projects}`);
 }
 
 function task(
@@ -55,15 +43,6 @@ function task(
 ): Promise<Task> {
   return newTask(workspace, alice, { projectId, title, ...fields });
 }
-
-const noChildren = {
-  triage: 0,
-  backlog: 0,
-  unstarted: 0,
-  started: 0,
-  completed: 0,
-  canceled: 0,
-};
 
 describe("the task tree", () => {
   test("a parent is set on create or by PATCH, by UUID or identifier, and the change records the parent's id", async () => {

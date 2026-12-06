@@ -1418,6 +1418,10 @@
           "creatorId": {
             "$ref": "#/components/schemas/ActorId"
           },
+          "isBlocked": {
+            "type": "boolean",
+            "description": "True while the task is open and one of its blockers is neither `completed` nor `canceled`."
+          },
           "childCounts": {
             "$ref": "#/components/schemas/ChildCounts"
           },
@@ -1472,6 +1476,7 @@
           "dueOn",
           "holderId",
           "creatorId",
+          "isBlocked",
           "childCounts",
           "version",
           "createdAt",
@@ -2030,6 +2035,58 @@
         "additionalProperties": false,
         "description": "The fields to change. A task never moves to another project, so `projectId` is not accepted."
       },
+      "Dependency": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/DependencyId"
+          },
+          "blockerId": {
+            "$ref": "#/components/schemas/TaskId"
+          },
+          "blockedId": {
+            "$ref": "#/components/schemas/TaskId"
+          },
+          "createdById": {
+            "$ref": "#/components/schemas/ActorId"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "blockerId",
+          "blockedId",
+          "createdById",
+          "createdAt"
+        ],
+        "description": "A `blocks` edge: the task `blockedId` waits for the task `blockerId`."
+      },
+      "DependencyId": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "CreateDependency": {
+        "type": "object",
+        "properties": {
+          "blockerId": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TaskRef"
+              },
+              {
+                "description": "The UUID or identifier of the task that blocks this one. It may be in another project the caller can read."
+              }
+            ]
+          }
+        },
+        "required": [
+          "blockerId"
+        ],
+        "additionalProperties": false
+      },
       "EventsPage": {
         "type": "object",
         "properties": {
@@ -2118,7 +2175,16 @@
             "$ref": "#/components/schemas/TaskRestoredEvent"
           },
           {
+            "$ref": "#/components/schemas/TaskUnblockedEvent"
+          },
+          {
             "$ref": "#/components/schemas/TaskChildrenResolvedEvent"
+          },
+          {
+            "$ref": "#/components/schemas/DependencyCreatedEvent"
+          },
+          {
+            "$ref": "#/components/schemas/DependencyDeletedEvent"
           },
           {
             "$ref": "#/components/schemas/TaskAssignedEvent"
@@ -2155,7 +2221,10 @@
             "task.updated": "#/components/schemas/TaskUpdatedEvent",
             "task.archived": "#/components/schemas/TaskArchivedEvent",
             "task.restored": "#/components/schemas/TaskRestoredEvent",
+            "task.unblocked": "#/components/schemas/TaskUnblockedEvent",
             "task.children_resolved": "#/components/schemas/TaskChildrenResolvedEvent",
+            "dependency.created": "#/components/schemas/DependencyCreatedEvent",
+            "dependency.deleted": "#/components/schemas/DependencyDeletedEvent",
             "task.assigned": "#/components/schemas/TaskAssignedEvent",
             "task.delegated": "#/components/schemas/TaskDelegatedEvent",
             "comment.created": "#/components/schemas/CommentCreatedEvent"
@@ -2295,7 +2364,8 @@
           "label_group",
           "label",
           "task",
-          "comment"
+          "comment",
+          "dependency"
         ]
       },
       "ActorUpdatedEvent": {
@@ -4622,6 +4692,10 @@
                   "creatorId": {
                     "$ref": "#/components/schemas/ActorId"
                   },
+                  "isBlocked": {
+                    "type": "boolean",
+                    "description": "True while the task is open and one of its blockers is neither `completed` nor `canceled`."
+                  },
                   "childCounts": {
                     "$ref": "#/components/schemas/ChildCounts"
                   },
@@ -4895,6 +4969,148 @@
           "data"
         ]
       },
+      "TaskUnblockedEvent": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/EventId"
+          },
+          "seq": {
+            "$ref": "#/components/schemas/EventSeq"
+          },
+          "occurredAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "actor": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "$ref": "#/components/schemas/ActorId"
+              },
+              "kind": {
+                "$ref": "#/components/schemas/ActorKind"
+              }
+            },
+            "required": [
+              "id",
+              "kind"
+            ]
+          },
+          "subject": {
+            "type": "object",
+            "properties": {
+              "type": {
+                "$ref": "#/components/schemas/SubjectType"
+              },
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              }
+            },
+            "required": [
+              "type",
+              "id"
+            ]
+          },
+          "taskId": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TaskId"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ]
+          },
+          "projectId": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ]
+          },
+          "schemaVersion": {
+            "type": "number",
+            "enum": [
+              1
+            ]
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "task.unblocked"
+            ]
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "object": {
+                "$ref": "#/components/schemas/Task"
+              },
+              "blockers": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ResolvedTask"
+                },
+                "description": "Every blocker of the task, each with its status type."
+              }
+            },
+            "required": [
+              "object",
+              "blockers"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "seq",
+          "occurredAt",
+          "actor",
+          "subject",
+          "taskId",
+          "projectId",
+          "schemaVersion",
+          "type",
+          "data"
+        ]
+      },
+      "ResolvedTask": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/TaskId"
+          },
+          "identifier": {
+            "$ref": "#/components/schemas/TaskIdentifier"
+          },
+          "statusType": {
+            "$ref": "#/components/schemas/ResolvedStatusType"
+          }
+        },
+        "required": [
+          "id",
+          "identifier",
+          "statusType"
+        ],
+        "description": "A task in a `completed` or `canceled` status."
+      },
+      "ResolvedStatusType": {
+        "type": "string",
+        "enum": [
+          "completed",
+          "canceled"
+        ]
+      },
       "TaskChildrenResolvedEvent": {
         "type": "object",
         "properties": {
@@ -5010,31 +5226,218 @@
           "data"
         ]
       },
-      "ResolvedTask": {
+      "DependencyCreatedEvent": {
         "type": "object",
         "properties": {
           "id": {
-            "$ref": "#/components/schemas/TaskId"
+            "$ref": "#/components/schemas/EventId"
           },
-          "identifier": {
-            "$ref": "#/components/schemas/TaskIdentifier"
+          "seq": {
+            "$ref": "#/components/schemas/EventSeq"
           },
-          "statusType": {
-            "$ref": "#/components/schemas/ResolvedStatusType"
+          "occurredAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "actor": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "$ref": "#/components/schemas/ActorId"
+              },
+              "kind": {
+                "$ref": "#/components/schemas/ActorKind"
+              }
+            },
+            "required": [
+              "id",
+              "kind"
+            ]
+          },
+          "subject": {
+            "type": "object",
+            "properties": {
+              "type": {
+                "$ref": "#/components/schemas/SubjectType"
+              },
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              }
+            },
+            "required": [
+              "type",
+              "id"
+            ]
+          },
+          "taskId": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TaskId"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ]
+          },
+          "projectId": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ]
+          },
+          "schemaVersion": {
+            "type": "number",
+            "enum": [
+              1
+            ]
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "dependency.created"
+            ]
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "object": {
+                "$ref": "#/components/schemas/Dependency"
+              }
+            },
+            "required": [
+              "object"
+            ]
           }
         },
         "required": [
           "id",
-          "identifier",
-          "statusType"
-        ],
-        "description": "A task in a `completed` or `canceled` status."
+          "seq",
+          "occurredAt",
+          "actor",
+          "subject",
+          "taskId",
+          "projectId",
+          "schemaVersion",
+          "type",
+          "data"
+        ]
       },
-      "ResolvedStatusType": {
-        "type": "string",
-        "enum": [
-          "completed",
-          "canceled"
+      "DependencyDeletedEvent": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/EventId"
+          },
+          "seq": {
+            "$ref": "#/components/schemas/EventSeq"
+          },
+          "occurredAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "actor": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "$ref": "#/components/schemas/ActorId"
+              },
+              "kind": {
+                "$ref": "#/components/schemas/ActorKind"
+              }
+            },
+            "required": [
+              "id",
+              "kind"
+            ]
+          },
+          "subject": {
+            "type": "object",
+            "properties": {
+              "type": {
+                "$ref": "#/components/schemas/SubjectType"
+              },
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              }
+            },
+            "required": [
+              "type",
+              "id"
+            ]
+          },
+          "taskId": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TaskId"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ]
+          },
+          "projectId": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            ]
+          },
+          "schemaVersion": {
+            "type": "number",
+            "enum": [
+              1
+            ]
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "dependency.deleted"
+            ]
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "object": {
+                "$ref": "#/components/schemas/Dependency"
+              }
+            },
+            "required": [
+              "object"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "seq",
+          "occurredAt",
+          "actor",
+          "subject",
+          "taskId",
+          "projectId",
+          "schemaVersion",
+          "type",
+          "data"
         ]
       },
       "TaskAssignedEvent": {
@@ -9718,6 +10121,52 @@
           },
           {
             "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/TaskRef"
+                },
+                {
+                  "description": "Keeps the tasks that block this task."
+                }
+              ]
+            },
+            "required": false,
+            "description": "Keeps the tasks that block this task.",
+            "name": "blocks",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/TaskRef"
+                },
+                {
+                  "description": "Keeps the tasks that this task blocks."
+                }
+              ]
+            },
+            "required": false,
+            "description": "Keeps the tasks that this task blocks.",
+            "name": "blockedBy",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ],
+              "description": "Keeps the tasks whose `isBlocked` matches."
+            },
+            "required": false,
+            "description": "Keeps the tasks whose `isBlocked` matches.",
+            "name": "blocked",
+            "in": "query"
+          },
+          {
+            "schema": {
               "type": [
                 "integer",
                 "null"
@@ -10419,6 +10868,265 @@
           },
           "404": {
             "description": "No such task is visible to the caller.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A request with the same `Idempotency-Key` is still running.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`idempotency-key-reused`: the key came with a different request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/tasks/{ref}/dependencies": {
+      "post": {
+        "operationId": "createDependency",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/TaskRef"
+                },
+                {
+                  "description": "A task's UUID or its identifier, such as ENG-42."
+                }
+              ]
+            },
+            "required": true,
+            "description": "A task's UUID or its identifier, such as ENG-42.",
+            "name": "ref",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 255,
+              "description": "Makes a retry safe for 24 hours. The same key with the same request replays the stored answer with `Idempotency-Replayed: true`."
+            },
+            "required": false,
+            "description": "Makes a retry safe for 24 hours. The same key with the same request replays the stored answer with `Idempotency-Replayed: true`.",
+            "name": "idempotency-key",
+            "in": "header"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateDependency"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The edge already existed. Nothing was written.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Dependency"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "The new edge. The task now waits for the blocker, and `dependency.created` is appended.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Dependency"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials lack the `tasks:write` scope, or the origin does not match.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such task, or no such blocker, is visible to the caller.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`dependency-cycle`: the blocker already waits on this task, directly or through other tasks. The problem's `cycle` lists the identifiers around the cycle, starting and ending with the blocker. `idempotency-key-in-use`: a request with the same `Idempotency-Key` is still running.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`dependency-on-itself`: the blocker is the task itself. `idempotency-key-reused`: the key came with a different request.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/tasks/{ref}/dependencies/{blockerRef}": {
+      "delete": {
+        "operationId": "deleteDependency",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/TaskRef"
+                },
+                {
+                  "description": "A task's UUID or its identifier, such as ENG-42."
+                }
+              ]
+            },
+            "required": true,
+            "description": "A task's UUID or its identifier, such as ENG-42.",
+            "name": "ref",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/TaskRef"
+                },
+                {
+                  "description": "A task's UUID or its identifier, such as ENG-42."
+                }
+              ]
+            },
+            "required": true,
+            "description": "A task's UUID or its identifier, such as ENG-42.",
+            "name": "blockerRef",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 255,
+              "description": "Makes a retry safe for 24 hours. The same key with the same request replays the stored answer with `Idempotency-Replayed: true`."
+            },
+            "required": false,
+            "description": "Makes a retry safe for 24 hours. The same key with the same request replays the stored answer with `Idempotency-Replayed: true`.",
+            "name": "idempotency-key",
+            "in": "header"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The task no longer waits for the blocker, whether or not it did before."
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The credentials lack the `tasks:write` scope, or the origin does not match.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such task, or no such blocker, is visible to the caller.",
             "content": {
               "application/problem+json": {
                 "schema": {

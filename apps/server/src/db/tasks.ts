@@ -38,6 +38,8 @@ import {
 } from "drizzle-orm";
 import { z } from "zod";
 import {
+  blockedState,
+  type Dependent,
   type GraphNode,
   noChildren,
   type ParentNode,
@@ -63,6 +65,7 @@ import { projectFor, statusesOf } from "./projects.ts";
 import {
   actor,
   comment,
+  dependency,
   label,
   project,
   projectMember,
@@ -75,6 +78,10 @@ import {
 export type TaskWriteRefusal = TaskRefusal | { problem: "not-found" };
 
 const resolvedTypes: StatusType[] = ["completed", "canceled"];
+
+const waitsOnBlocker = sql<boolean>`exists(select 1 from ${dependency} as edge join ${task} as blocker on blocker.id = edge.blocker_id join ${status} as blocker_status on blocker_status.id = blocker.status_id where edge.blocked_id = ${task.id} and blocker_status.type not in ('completed', 'canceled'))`;
+
+export const isBlockedColumn = sql<boolean>`(${status.type} not in ('completed', 'canceled') and ${waitsOnBlocker})`;
 
 const taskColumns = {
   id: task.id,
@@ -91,6 +98,7 @@ const taskColumns = {
   holderId: task.holderId,
   creatorId: task.creatorId,
   parentId: task.parentId,
+  waitsOnBlocker,
   labelIds: sql<
     string[]
   >`array(select ${taskLabel.labelId} from ${taskLabel} where ${taskLabel.taskId} = ${task.id} order by ${taskLabel.labelId})`,
@@ -122,6 +130,7 @@ export function toTask(row: TaskRow): Task {
   return Task.parse({
     ...row,
     identifier: `${row.key}-${row.number}`,
+    isBlocked: blockedState(row.statusType, row.waitsOnBlocker),
     childCounts: { ...noChildren, ...row.childCounts },
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
@@ -225,22 +234,80 @@ async function parentNode(
   return { task: parent, children: children.map(toNode) };
 }
 
+export async function dependentsWhere(
+  db: Queryable,
+  condition: SQL,
+): Promise<Dependent[]> {
+  const rows = await tasksQuery(db).where(condition).orderBy(asc(task.id));
+  if (rows.length === 0) return [];
+  const blockers = await db
+    .select({
+      blockedId: dependency.blockedId,
+      id: task.id,
+      key: project.key,
+      number: task.number,
+      statusType: status.type,
+    })
+    .from(dependency)
+    .innerJoin(task, eq(task.id, dependency.blockerId))
+    .innerJoin(project, eq(project.id, task.projectId))
+    .innerJoin(status, eq(status.id, task.statusId))
+    .where(
+      inArray(
+        dependency.blockedId,
+        rows.map((row) => row.id),
+      ),
+    )
+    .orderBy(asc(dependency.blockerId));
+  const byBlocked = Map.groupBy(blockers, (row) => row.blockedId);
+  return rows.map((row) => ({
+    task: toTask(row),
+    statusType: row.statusType,
+    blockers: (byBlocked.get(row.id) ?? []).map(toNode),
+  }));
+}
+
+function dependentsOf(
+  tx: Transaction,
+  blockerId: TaskId,
+): Promise<Dependent[]> {
+  return dependentsWhere(
+    tx,
+    inArray(
+      task.id,
+      tx
+        .select({ id: dependency.blockedId })
+        .from(dependency)
+        .where(eq(dependency.blockerId, blockerId)),
+    ),
+  );
+}
+
+type LoadedTask = { task: Task; waitsOnBlocker: boolean };
+
+function toLoaded(row: TaskRow): LoadedTask {
+  return { task: toTask(row), waitsOnBlocker: row.waitsOnBlocker };
+}
+
 async function graphContext(
   tx: Transaction,
-  before: Task | null,
+  before: LoadedTask | null,
   patch: TaskPatch,
 ): Promise<TaskGraphContext> {
+  const statusMoves = before !== null && patch.statusId !== undefined;
   return {
+    waitsOnBlocker: before?.waitsOnBlocker ?? false,
     parentLine: patch.parentId ? await lineOf(tx, patch.parentId) : [],
     parent:
-      before?.parentId && patch.statusId !== undefined
-        ? await parentNode(tx, before.parentId)
+      statusMoves && before.task.parentId
+        ? await parentNode(tx, before.task.parentId)
         : null,
+    dependents: statusMoves ? await dependentsOf(tx, before.task.id) : [],
   };
 }
 
-async function lockTask(tx: Transaction, id: TaskId): Promise<Task> {
-  return toTask(
+async function lockTask(tx: Transaction, id: TaskId): Promise<LoadedTask> {
+  return toLoaded(
     one(
       await tasksQuery(tx).where(eq(task.id, id)).for("update", { of: task }),
     ),
@@ -380,7 +447,7 @@ async function labelPlacements(
 async function loadContext(
   tx: Transaction,
   projectId: ProjectId,
-  before: Task | null,
+  before: LoadedTask | null,
   patch: TaskPatch,
   ids: NewRowIds,
 ): Promise<TaskContext> {
@@ -392,8 +459,8 @@ async function loadContext(
     })),
     labels: await labelPlacements(tx, patch.labelIds),
     actors: await actorRefs(tx, [
-      before?.assigneeId,
-      before?.delegateId,
+      before?.task.assigneeId,
+      before?.task.delegateId,
       patch.assigneeId,
       patch.delegateId,
     ]),
@@ -487,6 +554,39 @@ async function applyAndSave(
   return { result: write, events: write.events };
 }
 
+async function writeTask(
+  tx: Transaction,
+  before: LoadedTask,
+  patch: TaskPatch,
+  by: Writer,
+  members: ReadonlySet<ActorId>,
+): Promise<Refusable<TaskWrite, TaskRefusal>> {
+  const ids = await newRowIds(tx);
+  return applyAndSave(
+    tx,
+    { kind: "update", task: before.task },
+    patch,
+    by,
+    members,
+    await loadContext(tx, before.task.projectId, before, patch, ids),
+  );
+}
+
+async function writeTaskOnBehalf(
+  tx: Transaction,
+  before: LoadedTask,
+  patch: TaskPatch,
+  by: Writer,
+): Promise<NewEvent[]> {
+  const written = await writeTask(tx, before, patch, by, new Set());
+  if ("refusal" in written) {
+    throw new Error(
+      `A write on behalf of ${by.id} to ${before.task.identifier} was refused: ${written.refusal.problem}`,
+    );
+  }
+  return written.events;
+}
+
 function movesInGraph(patch: UpdateTask): boolean {
   return patch.statusId !== undefined || patch.parentId !== undefined;
 }
@@ -544,20 +644,11 @@ export async function updateTask(
     handOffTargets(patch),
   );
   const before = await lockTask(tx, located.id);
-  if (expectedVersion !== null && expectedVersion !== before.version) {
-    return {
-      refusal: { problem: "precondition-failed", version: before.version },
-    };
+  const { version } = before.task;
+  if (expectedVersion !== null && expectedVersion !== version) {
+    return { refusal: { problem: "precondition-failed", version } };
   }
-  const ids = await newRowIds(tx);
-  return applyAndSave(
-    tx,
-    { kind: "update", task: before },
-    patch,
-    by,
-    members,
-    await loadContext(tx, before.projectId, before, patch, ids),
-  );
+  return writeTask(tx, before, patch, by, members);
 }
 
 export async function setTaskArchived(
@@ -570,7 +661,7 @@ export async function setTaskArchived(
   if (!located) return { refusal: { problem: "not-found" } };
   const before = await lockTask(tx, located.id);
   const { at } = await newRowIds(tx);
-  const { task: after, events } = archiveTask(before, archived, by, at);
+  const { task: after, events } = archiveTask(before.task, archived, by, at);
   if (events.length > 0) {
     await tx
       .update(task)
@@ -605,22 +696,7 @@ export async function returnDelegatedTasks(
   const patch = departurePatch(departure, departed.handle);
   const events: NewEvent[] = [];
   for (const row of rows) {
-    const before = toTask(row);
-    const ids = await newRowIds(tx);
-    const written = await applyAndSave(
-      tx,
-      { kind: "update", task: before },
-      patch,
-      by,
-      new Set(),
-      await loadContext(tx, before.projectId, before, patch, ids),
-    );
-    if ("refusal" in written) {
-      throw new Error(
-        `Returning ${before.identifier} to its assignee was refused: ${written.refusal.problem}`,
-      );
-    }
-    events.push(...written.events);
+    events.push(...(await writeTaskOnBehalf(tx, toLoaded(row), patch, by)));
   }
   return events;
 }
@@ -731,6 +807,8 @@ export async function listTasks(
   const named = await locateNamedTasks(db, user, {
     parent: query.parent,
     ancestor: query.ancestor,
+    blocks: query.blocks,
+    blockedBy: query.blockedBy,
   });
   if (!named) return { problem: "not-found" };
   let inProject: SQL | undefined;
@@ -759,6 +837,27 @@ export async function listTasks(
         named.ancestor === undefined
           ? undefined
           : inArray(task.id, descendantsOf(named.ancestor)),
+        named.blocks === undefined
+          ? undefined
+          : inArray(
+              task.id,
+              db
+                .select({ id: dependency.blockerId })
+                .from(dependency)
+                .where(eq(dependency.blockedId, named.blocks)),
+            ),
+        named.blockedBy === undefined
+          ? undefined
+          : inArray(
+              task.id,
+              db
+                .select({ id: dependency.blockedId })
+                .from(dependency)
+                .where(eq(dependency.blockerId, named.blockedBy)),
+            ),
+        query.blocked === undefined
+          ? undefined
+          : sql`${isBlockedColumn} = ${query.blocked}`,
         query.status === undefined
           ? undefined
           : eq(task.statusId, query.status),

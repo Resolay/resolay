@@ -1,16 +1,18 @@
 import type { OpenAPIHono } from "@hono/zod-openapi";
 import {
   archiveTaskRoute,
+  createDependencyRoute,
   createTaskRoute,
+  Dependency,
+  deleteDependencyRoute,
   getTaskRoute,
   listTasksRoute,
-  type ProblemSlug,
   restoreTaskRoute,
   Task,
   TaskWriteResult,
   updateTaskRoute,
 } from "@resolay/schema";
-import type { Context } from "hono";
+import { linkTasks, unlinkTasks } from "../../db/dependencies.ts";
 import {
   createTask,
   findTask,
@@ -22,9 +24,10 @@ import type { TaskWrite } from "../../domain/tasks.ts";
 import type { AppDependencies } from "../app.ts";
 import { type AppEnv, authorize } from "../caller.ts";
 import {
-  type IdempotentRun,
   idempotencyRequest,
+  replayHeaders,
   transactIdempotently,
+  unanswered,
 } from "../idempotency.ts";
 import { problem } from "../problem.ts";
 
@@ -40,26 +43,7 @@ function writeResult({ task, change, handoff }: TaskWrite): TaskWriteResult {
 }
 
 function answerHeaders(version: number, replayed: boolean) {
-  return {
-    ETag: etag(version),
-    ...(replayed ? { "Idempotency-Replayed": "true" } : {}),
-  };
-}
-
-function unanswered<Slug extends ProblemSlug>(
-  c: Context<AppEnv>,
-  run: Exclude<IdempotentRun<{ problem: Slug }>, { outcome: "answered" }>,
-) {
-  switch (run.outcome) {
-    case "running":
-      return problem(c, "idempotency-key-in-use");
-    case "reused":
-      return problem(c, "idempotency-key-reused");
-    case "refused": {
-      const { problem: slug, ...details } = run.refusal;
-      return problem(c, slug, details);
-    }
-  }
+  return { ETag: etag(version), ...replayHeaders(replayed) };
 }
 
 export function registerTaskRoutes(
@@ -155,4 +139,53 @@ export function registerTaskRoutes(
       return c.json(body, 200, answerHeaders(body.version, run.replayed));
     });
   }
+
+  app.openapi(createDependencyRoute, async (c) => {
+    const auth = authorize(c, "tasks:write");
+    if ("denied" in auth) return auth.denied;
+    const { user } = auth.caller;
+    const { ref } = c.req.valid("param");
+    const request = c.req.valid("json");
+    const run = await transactIdempotently(
+      db,
+      idempotencyRequest(
+        c,
+        user.id,
+        c.req.valid("header")["idempotency-key"],
+        request,
+      ),
+      (tx) => linkTasks(tx, user, ref, request.blockerId),
+      ({ dependency, created }) => ({
+        status: created ? 201 : 200,
+        body: dependency,
+      }),
+    );
+    if (run.outcome !== "answered") return unanswered(c, run);
+    const body = Dependency.parse(run.response.body);
+    return c.json(
+      body,
+      run.response.status === 201 ? 201 : 200,
+      replayHeaders(run.replayed),
+    );
+  });
+
+  app.openapi(deleteDependencyRoute, async (c) => {
+    const auth = authorize(c, "tasks:write");
+    if ("denied" in auth) return auth.denied;
+    const { user } = auth.caller;
+    const { ref, blockerRef } = c.req.valid("param");
+    const run = await transactIdempotently(
+      db,
+      idempotencyRequest(
+        c,
+        user.id,
+        c.req.valid("header")["idempotency-key"],
+        null,
+      ),
+      (tx) => unlinkTasks(tx, user, ref, blockerRef),
+      () => ({ status: 204, body: null }),
+    );
+    if (run.outcome !== "answered") return unanswered(c, run);
+    return c.body(null, 204, replayHeaders(run.replayed));
+  });
 }

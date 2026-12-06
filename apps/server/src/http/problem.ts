@@ -23,7 +23,7 @@ type ProblemBody<Slug extends ProblemSlug> = {
   status: ProblemStatus<Slug>;
 };
 
-type ProblemResponse<Slug extends ProblemSlug, Extra> = Response &
+export type ProblemResponse<Slug extends ProblemSlug, Extra> = Response &
   TypedResponse<
     JSONParsed<ProblemBody<Slug> & Extra>,
     ProblemStatus<Slug>,

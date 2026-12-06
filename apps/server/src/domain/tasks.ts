@@ -19,11 +19,16 @@ import {
 } from "@resolay/schema";
 import { type NewEvent, newEvent } from "../events/log.ts";
 import {
-  childrenResolvedBy,
+  blockedState,
+  countChildren,
+  type Dependent,
+  everyResolved,
   type GraphNode,
   isResolved,
   noChildren,
   type ParentNode,
+  replaceNode,
+  unblockedByResolving,
 } from "./graph.ts";
 
 export type TaskPatch = Omit<UpdateTask, "parentId"> & {
@@ -49,11 +54,18 @@ export type LabelPlacement = {
 };
 
 export type TaskGraphContext = {
+  waitsOnBlocker: boolean;
   parentLine: readonly TaskId[];
   parent: ParentNode | null;
+  dependents: readonly Dependent[];
 };
 
-export const noGraph: TaskGraphContext = { parentLine: [], parent: null };
+export const noGraph: TaskGraphContext = {
+  waitsOnBlocker: false,
+  parentLine: [],
+  parent: null,
+  dependents: [],
+};
 
 export type TaskContext = {
   statuses: readonly StatusOption[];
@@ -298,6 +310,10 @@ export function applyTaskPatch(
     ...applied,
     ...resolution,
     holderId: applied.delegateId ?? applied.assigneeId,
+    isBlocked: blockedState(
+      statusTypeOf(context.statuses, applied.statusId),
+      context.graph.waitsOnBlocker,
+    ),
     childCounts: before?.childCounts ?? noChildren,
     version: (before?.version ?? 0) + 1,
     updatedAt: at,
@@ -423,23 +439,57 @@ function graphEvents(
     identifier: after.identifier,
     statusType: typeAfter,
   };
-  if (after.parentId === null || after.parentId !== before.parentId) return [];
+  const unblocked = unblockedByResolving(node, graph.dependents);
+  const parent = keptParent(before, after, graph);
+  const siblings = parent && replaceNode(parent.children, node);
+  const refreshed = (task: Task): Task => ({
+    ...task,
+    isBlocked: unblocked.some((entry) => entry.task.id === task.id)
+      ? false
+      : task.isBlocked,
+    childCounts:
+      parent && siblings && parent.task.id === task.id
+        ? countChildren(siblings)
+        : task.childCounts,
+  });
+  const events = unblocked.map(({ task, blockers }) =>
+    newEvent(
+      "task.unblocked",
+      by,
+      { type: "task", id: task.id },
+      { object: refreshed(task), blockers },
+      task.projectId,
+      task.id,
+    ),
+  );
+  const children = siblings && everyResolved(siblings);
+  if (parent && children) {
+    events.push(
+      newEvent(
+        "task.children_resolved",
+        by,
+        { type: "task", id: parent.task.id },
+        { object: refreshed(parent.task), children },
+        parent.task.projectId,
+        parent.task.id,
+      ),
+    );
+  }
+  return events;
+}
+
+function keptParent(
+  before: Task,
+  after: Task,
+  graph: TaskGraphContext,
+): ParentNode | null {
+  if (after.parentId === null || after.parentId !== before.parentId) {
+    return null;
+  }
   if (graph.parent?.task.id !== after.parentId) {
     throw new Error(`The parent of ${after.identifier} was not loaded`);
   }
-  const parent = childrenResolvedBy(node, graph.parent);
-  return parent
-    ? [
-        newEvent(
-          "task.children_resolved",
-          by,
-          { type: "task", id: parent.task.id },
-          { object: parent.task, children: parent.children },
-          parent.task.projectId,
-          parent.task.id,
-        ),
-      ]
-    : [];
+  return graph.parent;
 }
 
 function requireStatus(status: StatusOption | undefined): StatusOption {

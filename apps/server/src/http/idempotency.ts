@@ -1,3 +1,4 @@
+import type { ProblemSlug } from "@resolay/schema";
 import { and, eq, gt, sql } from "drizzle-orm";
 import type { Context } from "hono";
 import { sha256 } from "../auth/secrets.ts";
@@ -5,6 +6,8 @@ import type { Database, Transaction } from "../db/client.ts";
 import { tryLockIdempotencyKey } from "../db/locks.ts";
 import { idempotencyKey } from "../db/schema.ts";
 import { type Refusable, transactWithEvents } from "../events/log.ts";
+import type { AppEnv } from "./caller.ts";
+import { type ProblemResponse, problem } from "./problem.ts";
 
 export type IdempotencyRequest = {
   actorId: string;
@@ -92,6 +95,32 @@ async function remember(
       target: [idempotencyKey.actorId, idempotencyKey.key],
       set: row,
     });
+}
+
+export function replayHeaders(
+  replayed: boolean,
+): Record<string, string> | Record<never, never> {
+  return replayed ? { "Idempotency-Replayed": "true" } : {};
+}
+
+export function unanswered<Slug extends ProblemSlug>(
+  c: Context<AppEnv>,
+  run: Exclude<IdempotentRun<{ problem: Slug }>, { outcome: "answered" }>,
+):
+  | ProblemResponse<"idempotency-key-in-use", Record<never, never>>
+  | ProblemResponse<"idempotency-key-reused", Record<never, never>>
+  | ProblemResponse<Slug, Record<string, unknown>> {
+  switch (run.outcome) {
+    case "running":
+      return problem(c, "idempotency-key-in-use");
+    case "reused":
+      return problem(c, "idempotency-key-reused");
+    case "refused": {
+      const { problem: slug, ...details } = run.refusal;
+      const extra: Record<string, unknown> = details;
+      return problem(c, slug, extra);
+    }
+  }
 }
 
 export async function transactIdempotently<Result, Refusal>(

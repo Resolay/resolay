@@ -61,6 +61,10 @@ export const problemCatalog = {
     status: 409,
     title: "A task cannot be its own ancestor",
   },
+  "dependency-cycle": {
+    status: 409,
+    title: "The edge would close a cycle of blocks edges",
+  },
   "last-status-of-type": {
     status: 409,
     title: "A project keeps at least one status of each type but triage",
@@ -108,6 +112,10 @@ export const problemCatalog = {
   "labels-share-group": {
     status: 422,
     title: "A task carries at most one label from each group",
+  },
+  "dependency-on-itself": {
+    status: 422,
+    title: "A task cannot block itself",
   },
   "idempotency-key-reused": {
     status: 422,
