@@ -1,0 +1,471 @@
+import { createRoute, z } from "@hono/zod-openapi";
+import { ActorId, ActorSummary } from "./actors.ts";
+import {
+  authenticated,
+  missingScopeResponse,
+  unauthenticatedResponse,
+} from "./auth.ts";
+import { LabelId } from "./labels.ts";
+import { PageQuery, page } from "./pagination.ts";
+import { problemResponse, validationResponse } from "./problem.ts";
+import { ProjectId, ProjectKey } from "./projects.ts";
+import { StatusId, StatusType } from "./statuses.ts";
+
+export const TaskId = z.uuid().brand<"TaskId">().openapi("TaskId");
+export type TaskId = z.infer<typeof TaskId>;
+
+export const taskIdentifierPattern = /^([A-Z][A-Z0-9]{1,9})-([1-9][0-9]{0,8})$/;
+
+export const TaskIdentifier = z
+  .string()
+  .regex(taskIdentifierPattern, {
+    error:
+      "Use the project key, a hyphen, and the task number, such as ENG-42.",
+  })
+  .brand<"TaskIdentifier">()
+  .openapi("TaskIdentifier", { example: "ENG-42" });
+export type TaskIdentifier = z.infer<typeof TaskIdentifier>;
+
+export const TaskRef = z.union([TaskId, TaskIdentifier]).openapi("TaskRef", {
+  description: "A task's UUID or its identifier, such as ENG-42.",
+});
+export type TaskRef = z.infer<typeof TaskRef>;
+
+export const TaskChangeId = z
+  .uuid()
+  .brand<"TaskChangeId">()
+  .openapi("TaskChangeId");
+export type TaskChangeId = z.infer<typeof TaskChangeId>;
+
+export const CommentId = z.uuid().brand<"CommentId">().openapi("CommentId");
+export type CommentId = z.infer<typeof CommentId>;
+
+export const Priority = z.int().min(0).max(4).openapi("Priority", {
+  description: "0 none, 1 urgent, 2 high, 3 medium, 4 low.",
+});
+export type Priority = z.infer<typeof Priority>;
+
+export const DueOn = z.iso.date().openapi("DueOn", { example: "2026-12-31" });
+
+export const ActorRef = ActorSummary.pick({
+  id: true,
+  kind: true,
+  handle: true,
+  displayName: true,
+}).openapi("ActorRef");
+export type ActorRef = z.infer<typeof ActorRef>;
+
+const taskFields = {
+  title: z.string(),
+  description: z.string().openapi({ description: "Markdown." }),
+  statusId: StatusId,
+  priority: Priority,
+  assigneeId: z.nullable(ActorId).openapi({
+    description: "The accountable actor, human or agent.",
+  }),
+  delegateId: z.nullable(ActorId).openapi({
+    description:
+      "The actor who holds the ball now. Null means the assignee holds it. Never equal to `assigneeId`.",
+  }),
+  labelIds: z.array(LabelId),
+  dueOn: z.nullable(DueOn),
+};
+
+export const TaskField = z
+  .enum([
+    "title",
+    "description",
+    "statusId",
+    "priority",
+    "assigneeId",
+    "delegateId",
+    "labelIds",
+    "dueOn",
+  ])
+  .openapi("TaskField", {
+    description: "A field a client can write on a task.",
+  });
+export type TaskField = z.infer<typeof TaskField>;
+
+export const Task = z
+  .object({
+    id: TaskId,
+    identifier: TaskIdentifier,
+    projectId: ProjectId,
+    number: z.int().min(1),
+    ...taskFields,
+    holderId: z.nullable(ActorId).openapi({
+      description: "`delegateId ?? assigneeId`, the actor who holds the ball.",
+    }),
+    creatorId: ActorId,
+    version: z.int().min(1).openapi({
+      description: "Bumped on every write. The `ETag` carries it.",
+    }),
+    createdAt: z.iso.datetime(),
+    updatedAt: z.iso.datetime(),
+    completedAt: z.iso.datetime().nullable(),
+    canceledAt: z.iso.datetime().nullable(),
+    archivedAt: z.iso.datetime().nullable(),
+  })
+  .openapi("Task");
+export type Task = z.infer<typeof Task>;
+
+function fieldChange<Value extends z.ZodType>(value: Value) {
+  return z.object({ from: z.nullable(value), to: value }).optional();
+}
+
+export const TaskChanges = z
+  .object({
+    title: fieldChange(taskFields.title),
+    description: fieldChange(taskFields.description),
+    statusId: fieldChange(taskFields.statusId),
+    priority: fieldChange(taskFields.priority),
+    assigneeId: fieldChange(taskFields.assigneeId),
+    delegateId: fieldChange(taskFields.delegateId),
+    labelIds: fieldChange(taskFields.labelIds),
+    dueOn: fieldChange(taskFields.dueOn),
+  })
+  .openapi("TaskChanges", {
+    description:
+      "The changed fields only. `from` is null for every field of a new task.",
+  });
+export type TaskChanges = z.infer<typeof TaskChanges>;
+
+export const TaskChange = z
+  .object({
+    id: TaskChangeId,
+    taskId: TaskId,
+    actorId: ActorId,
+    createdAt: z.iso.datetime(),
+    changes: TaskChanges,
+    relay: z.boolean().openapi({
+      description:
+        "True when the write changed `assigneeId` or `delegateId`, which makes it an entry of the relay trail.",
+    }),
+  })
+  .openapi("TaskChange");
+export type TaskChange = z.infer<typeof TaskChange>;
+
+export const CommentType = z
+  .enum(["comment", "handoff", "agent_progress"])
+  .openapi("CommentType");
+export type CommentType = z.infer<typeof CommentType>;
+
+const commentFields = {
+  id: CommentId,
+  taskId: TaskId,
+  authorId: ActorId,
+  parentId: z.nullable(CommentId),
+  body: z.string().openapi({ description: "Markdown." }),
+  createdAt: z.iso.datetime(),
+  editedAt: z.iso.datetime().nullable(),
+  deletedAt: z.iso.datetime().nullable(),
+};
+
+export const HandoffComment = z
+  .object({
+    ...commentFields,
+    type: z.literal("handoff"),
+    changeId: TaskChangeId,
+  })
+  .openapi("HandoffComment", {
+    description: "The note on one hand-off, linked to its change.",
+  });
+export type HandoffComment = z.infer<typeof HandoffComment>;
+
+export const Comment = z
+  .discriminatedUnion("type", [
+    z.object({
+      ...commentFields,
+      type: z.literal("comment"),
+      changeId: z.null(),
+    }),
+    HandoffComment,
+    z.object({
+      ...commentFields,
+      type: z.literal("agent_progress"),
+      changeId: z.null(),
+    }),
+  ])
+  .openapi("Comment");
+export type Comment = z.infer<typeof Comment>;
+
+export const ChangeTimelineItem = z
+  .object({
+    kind: z.literal("change"),
+    change: TaskChange,
+    handoff: z.nullable(HandoffComment),
+  })
+  .openapi("ChangeTimelineItem");
+export type ChangeTimelineItem = z.infer<typeof ChangeTimelineItem>;
+
+export const TaskTitle = z.string().trim().min(1).max(500);
+
+export const HandoffNote = z.string().trim().min(1).max(20_000).openapi({
+  description:
+    "Markdown, stored as a `handoff` comment linked to this write's change. Only a write that changes `assigneeId` or `delegateId` may carry one.",
+});
+
+const writableFields = {
+  title: TaskTitle,
+  description: z.string().max(100_000).openapi({ description: "Markdown." }),
+  statusId: StatusId,
+  priority: Priority,
+  assigneeId: z.nullable(ActorId).openapi({
+    description: "An active member of the task's project, or null.",
+  }),
+  delegateId: z.nullable(ActorId).openapi({
+    description:
+      "An active member of the task's project, or null to hand the task back to its assignee. The assignee itself is stored as null.",
+  }),
+  labelIds: z.array(LabelId).max(50).openapi({
+    description:
+      "Workspace-wide labels or labels of the task's project, at most one per group. Replaces the task's labels.",
+  }),
+  dueOn: z.nullable(DueOn),
+  handoffNote: HandoffNote,
+};
+
+export const UpdateTask = z
+  .strictObject(writableFields)
+  .partial()
+  .openapi("UpdateTask", {
+    description:
+      "The fields to change. A task never moves to another project, so `projectId` is not accepted.",
+  });
+export type UpdateTask = z.infer<typeof UpdateTask>;
+
+export const CreateTask = z
+  .strictObject({ projectId: ProjectId, ...writableFields })
+  .partial()
+  .required({ projectId: true, title: true })
+  .openapi("CreateTask", {
+    description:
+      "Without `statusId`, the task gets the project's first `triage` status, or its first `backlog` status when it has no triage.",
+  });
+export type CreateTask = z.infer<typeof CreateTask>;
+
+export const TaskWriteResult = z
+  .object({
+    task: Task,
+    change: z.nullable(ChangeTimelineItem).openapi({
+      description:
+        "The write's history entry with its handoff comment, or null when the write changed nothing.",
+    }),
+  })
+  .openapi("TaskWriteResult");
+export type TaskWriteResult = z.infer<typeof TaskWriteResult>;
+
+const BooleanQuery = z
+  .enum(["true", "false"])
+  .transform((value) => value === "true");
+
+const ActorFilter = z.union([z.literal("me"), ActorId]).openapi({
+  description: "An actor ID, or `me` for the caller.",
+});
+
+export const taskSorts = [
+  "updatedAt",
+  "-updatedAt",
+  "createdAt",
+  "-createdAt",
+  "priority",
+  "-priority",
+] as const;
+
+export const TaskSort = z.enum(taskSorts).openapi("TaskSort", {
+  description:
+    "A leading `-` sorts descending. `priority` puts urgent first and no priority last.",
+});
+export type TaskSort = z.infer<typeof TaskSort>;
+
+export const TaskListQuery = PageQuery.extend({
+  project: ProjectKey.optional(),
+  status: StatusId.optional(),
+  statusType: StatusType.optional(),
+  open: BooleanQuery.optional().openapi({
+    type: "string",
+    enum: ["true", "false"],
+    description:
+      "`true` keeps tasks whose status type is neither `completed` nor `canceled`, and `false` keeps the others.",
+  }),
+  assignee: ActorFilter.optional(),
+  delegate: ActorFilter.optional(),
+  holder: ActorFilter.optional().openapi({
+    description:
+      "An actor ID, or `me`. `holder=me&open=true` is the caller's inbox.",
+  }),
+  label: LabelId.optional(),
+  priority: z.coerce.number().int().min(0).max(4).optional(),
+  updatedAfter: z.iso.datetime().optional(),
+  q: z.string().trim().min(1).max(200).optional().openapi({
+    description: "Full-text search over the title and the description.",
+  }),
+  archived: BooleanQuery.default(false).openapi({
+    type: "string",
+    enum: ["true", "false"],
+    description:
+      "`true` lists archived tasks only. Archived tasks are hidden otherwise.",
+  }),
+  sort: TaskSort.default("-updatedAt"),
+});
+export type TaskListQuery = z.infer<typeof TaskListQuery>;
+
+export const IfMatch = z
+  .string()
+  .regex(/^(\*|"[0-9]+")$/, {
+    error: 'Use the task\'s ETag, such as "3", or *.',
+  })
+  .openapi({
+    description:
+      "The `ETag` the client last saw. A task whose version moved answers 412.",
+  });
+
+export const IdempotencyKey = z.string().min(1).max(255).openapi({
+  description:
+    "Makes a retry safe for 24 hours. The same key with the same request replays the stored answer with `Idempotency-Replayed: true`.",
+});
+
+const json = <Schema extends z.ZodType>(schema: Schema) => ({
+  content: { "application/json": { schema } },
+});
+
+const etagHeader = {
+  ETag: {
+    description: 'The task\'s version, such as "3".',
+    schema: { type: "string" as const },
+  },
+};
+
+const taskParams = z.object({ ref: TaskRef });
+const writeHeaders = z.object({ "idempotency-key": IdempotencyKey.optional() });
+
+const taskNotFound = problemResponse("No such task is visible to the caller.");
+const writeForbidden = problemResponse(
+  "The credentials lack the `tasks:write` scope, or the origin does not match.",
+);
+const keyStillRunning = problemResponse(
+  "A request with the same `Idempotency-Key` is still running.",
+);
+const writeRefused = problemResponse(
+  "`actor-not-member`: an assignee or delegate is not an active member of the project. `handoff-without-change`: a `handoffNote` on a write that changes neither the assignee nor the delegate; the problem carries the current `assigneeId` and `delegateId`. `status-not-in-project`, `label-not-in-project`, or `labels-share-group`. `idempotency-key-reused`: the key came with a different request.",
+);
+
+export const listTasksRoute = createRoute({
+  method: "get",
+  path: "/api/v1/tasks",
+  operationId: "listTasks",
+  security: authenticated,
+  request: { query: TaskListQuery },
+  responses: {
+    200: {
+      description:
+        "Tasks in the projects the caller belongs to, or in every project for a workspace admin, filtered and sorted.",
+      ...json(page(Task)),
+    },
+    400: validationResponse,
+    401: unauthenticatedResponse,
+    403: missingScopeResponse,
+    404: problemResponse("No such project is visible to the caller."),
+  },
+});
+
+export const createTaskRoute = createRoute({
+  method: "post",
+  path: "/api/v1/tasks",
+  operationId: "createTask",
+  security: authenticated,
+  request: {
+    headers: writeHeaders,
+    body: { required: true, ...json(CreateTask) },
+  },
+  responses: {
+    201: {
+      description:
+        "The task and its first history entry. Setting `assigneeId` or `delegateId` here is a hand-off.",
+      headers: etagHeader,
+      ...json(TaskWriteResult),
+    },
+    400: validationResponse,
+    401: unauthenticatedResponse,
+    403: writeForbidden,
+    404: problemResponse("No such project is visible to the caller."),
+    409: keyStillRunning,
+    422: writeRefused,
+  },
+});
+
+export const getTaskRoute = createRoute({
+  method: "get",
+  path: "/api/v1/tasks/{ref}",
+  operationId: "getTask",
+  security: authenticated,
+  request: { params: taskParams },
+  responses: {
+    200: { description: "The task.", headers: etagHeader, ...json(Task) },
+    400: validationResponse,
+    401: unauthenticatedResponse,
+    403: missingScopeResponse,
+    404: taskNotFound,
+  },
+});
+
+export const updateTaskRoute = createRoute({
+  method: "patch",
+  path: "/api/v1/tasks/{ref}",
+  operationId: "updateTask",
+  security: authenticated,
+  request: {
+    params: taskParams,
+    headers: writeHeaders.extend({ "if-match": IfMatch.optional() }),
+    body: { required: true, ...json(UpdateTask) },
+  },
+  responses: {
+    200: {
+      description:
+        "The task and the write's history entry, or `change: null` when nothing changed. Changing `assigneeId` or `delegateId` is a hand-off.",
+      headers: etagHeader,
+      ...json(TaskWriteResult),
+    },
+    400: validationResponse,
+    401: unauthenticatedResponse,
+    403: writeForbidden,
+    404: taskNotFound,
+    409: keyStillRunning,
+    412: problemResponse(
+      "`If-Match` named another version. The problem carries the current `version`.",
+    ),
+    422: writeRefused,
+  },
+});
+
+function archiveRoute(action: "archive" | "restore") {
+  return createRoute({
+    method: "post",
+    path: `/api/v1/tasks/{ref}/${action}`,
+    operationId: `${action}Task`,
+    security: authenticated,
+    request: { params: taskParams, headers: writeHeaders },
+    responses: {
+      200: {
+        description:
+          action === "archive"
+            ? "The archived task. `GET /api/v1/tasks` hides it unless `archived=true`."
+            : "The restored task.",
+        headers: etagHeader,
+        ...json(Task),
+      },
+      400: validationResponse,
+      401: unauthenticatedResponse,
+      403: writeForbidden,
+      404: taskNotFound,
+      409: keyStillRunning,
+      422: problemResponse(
+        "`idempotency-key-reused`: the key came with a different request.",
+      ),
+    },
+  });
+}
+
+export const archiveTaskRoute = archiveRoute("archive");
+export const restoreTaskRoute = archiveRoute("restore");

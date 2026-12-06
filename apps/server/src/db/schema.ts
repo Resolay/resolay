@@ -1,14 +1,23 @@
 import {
+  type ActorId,
+  type CommentId,
+  CommentType,
   colorPattern,
   DeliveryState,
   DisabledReason,
   type Email,
+  type LabelGroupId,
+  type LabelId,
   type ProjectId,
   ProjectRole,
   projectKeyPattern,
   Scope,
+  type StatusId,
   StatusType,
   type SubjectType,
+  type TaskChangeId,
+  type TaskChanges,
+  type TaskId,
   type WebhookFilter,
   WorkspaceRole,
 } from "@resolay/schema";
@@ -19,6 +28,7 @@ import {
   boolean,
   check,
   customType,
+  date,
   foreignKey,
   index,
   inet,
@@ -495,4 +505,178 @@ export const label = pgTable(
     check("label_color_format", matches(table.color, colorPattern)),
     index("label_by_group").on(table.groupId),
   ],
+);
+
+export const task = pgTable(
+  "task",
+  {
+    id: uuidv7().primaryKey().$type<TaskId>(),
+    projectId: uuid()
+      .notNull()
+      .references(() => project.id)
+      .$type<ProjectId>(),
+    number: integer().notNull(),
+    title: text().notNull(),
+    description: text().notNull().default(""),
+    statusId: uuid().notNull().$type<StatusId>(),
+    priority: smallint().notNull().default(0),
+    assigneeId: uuid()
+      .references(() => actor.id)
+      .$type<ActorId>(),
+    delegateId: uuid()
+      .references(() => actor.id)
+      .$type<ActorId>(),
+    holderId: uuid()
+      .$type<ActorId>()
+      .generatedAlwaysAs(sql`coalesce(delegate_id, assignee_id)`),
+    creatorId: uuid()
+      .notNull()
+      .references(() => actor.id)
+      .$type<ActorId>(),
+    dueOn: date({ mode: "string" }),
+    version: integer().notNull().default(1),
+    createdAt: instant().notNull().defaultNow(),
+    updatedAt: instant().notNull().defaultNow(),
+    completedAt: instant(),
+    canceledAt: instant(),
+    archivedAt: instant(),
+  },
+  (table) => [
+    unique("task_project_number").on(table.projectId, table.number),
+    foreignKey({
+      name: "task_status_in_project",
+      columns: [table.statusId, table.projectId],
+      foreignColumns: [status.id, status.projectId],
+    }),
+    check(
+      "task_delegate_is_not_assignee",
+      sql`${table.delegateId} <> ${table.assigneeId}`,
+    ),
+    check("task_title_length", sql`length(${table.title}) BETWEEN 1 AND 500`),
+    check("task_priority_range", sql`${table.priority} BETWEEN 0 AND 4`),
+    check("task_number_positive", sql`${table.number} >= 1`),
+    check("task_version_positive", sql`${table.version} >= 1`),
+    index("task_holder")
+      .on(table.holderId)
+      .where(sql`${table.holderId} IS NOT NULL`),
+    index("task_delegate")
+      .on(table.delegateId)
+      .where(sql`${table.delegateId} IS NOT NULL`),
+  ],
+);
+
+export const taskLabel = pgTable(
+  "task_label",
+  {
+    taskId: uuid()
+      .notNull()
+      .references(() => task.id)
+      .$type<TaskId>(),
+    labelId: uuid()
+      .notNull()
+      .references(() => label.id)
+      .$type<LabelId>(),
+    groupId: uuid()
+      .references(() => labelGroup.id)
+      .$type<LabelGroupId>(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.taskId, table.labelId] }),
+    unique("task_label_one_per_group").on(table.taskId, table.groupId),
+    index("task_label_label").on(table.labelId),
+  ],
+);
+
+export const taskChange = pgTable(
+  "task_change",
+  {
+    id: uuidv7().primaryKey().$type<TaskChangeId>(),
+    taskId: uuid()
+      .notNull()
+      .references(() => task.id)
+      .$type<TaskId>(),
+    actorId: uuid()
+      .notNull()
+      .references(() => actor.id)
+      .$type<ActorId>(),
+    changes: jsonb().notNull().$type<TaskChanges>(),
+    relay: boolean()
+      .notNull()
+      .generatedAlwaysAs(sql`changes ? 'assigneeId' OR changes ? 'delegateId'`),
+    createdAt: instant().notNull().defaultNow(),
+  },
+  (table) => [
+    unique("task_change_id_task").on(table.id, table.taskId),
+    check(
+      "task_change_not_empty",
+      sql`jsonb_typeof(${table.changes}) = 'object' AND ${table.changes} <> '{}'::jsonb`,
+    ),
+    index("task_change_task").on(table.taskId, table.id),
+    index("task_change_relay")
+      .on(table.taskId, table.id)
+      .where(sql`${table.relay}`),
+  ],
+);
+
+export const commentType = pgEnum("comment_type", CommentType.enum);
+
+export const comment = pgTable(
+  "comment",
+  {
+    id: uuidv7().primaryKey().$type<CommentId>(),
+    taskId: uuid()
+      .notNull()
+      .references(() => task.id)
+      .$type<TaskId>(),
+    authorId: uuid().notNull().$type<ActorId>(),
+    authorKind: actorKind().notNull(),
+    type: commentType().notNull(),
+    changeId: uuid().unique("comment_change_unique").$type<TaskChangeId>(),
+    parentId: uuid().$type<CommentId>(),
+    body: text().notNull(),
+    createdAt: instant().notNull().defaultNow(),
+    editedAt: instant(),
+    deletedAt: instant(),
+  },
+  (table) => [
+    unique("comment_id_task").on(table.id, table.taskId),
+    foreignKey({
+      name: "comment_author",
+      columns: [table.authorId, table.authorKind],
+      foreignColumns: [actor.id, actor.kind],
+    }),
+    foreignKey({
+      name: "comment_change_same_task",
+      columns: [table.changeId, table.taskId],
+      foreignColumns: [taskChange.id, taskChange.taskId],
+    }),
+    foreignKey({
+      name: "comment_parent_same_task",
+      columns: [table.parentId, table.taskId],
+      foreignColumns: [table.id, table.taskId],
+    }),
+    check(
+      "comment_handoff_has_change",
+      sql`(${table.type} = 'handoff') = (${table.changeId} IS NOT NULL)`,
+    ),
+    check(
+      "comment_agent_progress_by_agent",
+      sql`${table.type} <> 'agent_progress' OR ${table.authorKind} = 'agent'`,
+    ),
+    check("comment_body_not_empty", sql`length(${table.body}) > 0`),
+    index("comment_task").on(table.taskId, table.id),
+  ],
+);
+
+export const idempotencyKey = pgTable(
+  "idempotency_key",
+  {
+    actorId: uuid().notNull(),
+    key: text().notNull(),
+    fingerprint: bytea().notNull(),
+    responseStatus: smallint().notNull(),
+    responseBody: jsonb().$type<unknown>(),
+    createdAt: instant().notNull().defaultNow(),
+  },
+  (table) => [primaryKey({ columns: [table.actorId, table.key] })],
 );

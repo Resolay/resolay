@@ -1,0 +1,158 @@
+import type { OpenAPIHono } from "@hono/zod-openapi";
+import {
+  archiveTaskRoute,
+  createTaskRoute,
+  getTaskRoute,
+  listTasksRoute,
+  type ProblemSlug,
+  restoreTaskRoute,
+  Task,
+  TaskWriteResult,
+  updateTaskRoute,
+} from "@resolay/schema";
+import type { Context } from "hono";
+import {
+  createTask,
+  findTask,
+  listTasks,
+  setTaskArchived,
+  updateTask,
+} from "../../db/tasks.ts";
+import type { TaskWrite } from "../../domain/tasks.ts";
+import type { AppDependencies } from "../app.ts";
+import { type AppEnv, authorize } from "../caller.ts";
+import {
+  type IdempotentRun,
+  idempotencyRequest,
+  transactIdempotently,
+} from "../idempotency.ts";
+import { problem } from "../problem.ts";
+
+const etag = (version: number) => `"${version}"`;
+
+function expectedVersion(ifMatch: string | undefined): number | null {
+  if (ifMatch === undefined || ifMatch === "*") return null;
+  return Number(ifMatch.slice(1, -1));
+}
+
+function writeResult({ task, change, handoff }: TaskWrite): TaskWriteResult {
+  return { task, change: change && { kind: "change", change, handoff } };
+}
+
+function answerHeaders(version: number, replayed: boolean) {
+  return {
+    ETag: etag(version),
+    ...(replayed ? { "Idempotency-Replayed": "true" } : {}),
+  };
+}
+
+function unanswered<Slug extends ProblemSlug>(
+  c: Context<AppEnv>,
+  run: Exclude<IdempotentRun<{ problem: Slug }>, { outcome: "answered" }>,
+) {
+  switch (run.outcome) {
+    case "running":
+      return problem(c, "idempotency-key-in-use");
+    case "reused":
+      return problem(c, "idempotency-key-reused");
+    case "refused": {
+      const { problem: slug, ...details } = run.refusal;
+      return problem(c, slug, details);
+    }
+  }
+}
+
+export function registerTaskRoutes(
+  app: OpenAPIHono<AppEnv>,
+  { db }: AppDependencies,
+): void {
+  app.openapi(listTasksRoute, async (c) => {
+    const auth = authorize(c, "read");
+    if ("denied" in auth) return auth.denied;
+    const page = await listTasks(db, auth.caller.user, c.req.valid("query"));
+    if ("problem" in page) {
+      return page.problem === "validation"
+        ? problem(c, "validation", { errors: page.errors })
+        : problem(c, page.problem);
+    }
+    return c.json(page, 200);
+  });
+
+  app.openapi(getTaskRoute, async (c) => {
+    const auth = authorize(c, "read");
+    if ("denied" in auth) return auth.denied;
+    const found = await findTask(
+      db,
+      auth.caller.user,
+      c.req.valid("param").ref,
+    );
+    if (!found) return problem(c, "not-found");
+    return c.json(found, 200, { ETag: etag(found.version) });
+  });
+
+  app.openapi(createTaskRoute, async (c) => {
+    const auth = authorize(c, "tasks:write");
+    if ("denied" in auth) return auth.denied;
+    const { user } = auth.caller;
+    const request = c.req.valid("json");
+    const run = await transactIdempotently(
+      db,
+      idempotencyRequest(
+        c,
+        user.id,
+        c.req.valid("header")["idempotency-key"],
+        request,
+      ),
+      (tx) => createTask(tx, user, request),
+      (write) => ({ status: 201, body: writeResult(write) }),
+    );
+    if (run.outcome !== "answered") return unanswered(c, run);
+    const body = TaskWriteResult.parse(run.response.body);
+    return c.json(body, 201, answerHeaders(body.task.version, run.replayed));
+  });
+
+  app.openapi(updateTaskRoute, async (c) => {
+    const auth = authorize(c, "tasks:write");
+    if ("denied" in auth) return auth.denied;
+    const { user } = auth.caller;
+    const { ref } = c.req.valid("param");
+    const headers = c.req.valid("header");
+    const patch = c.req.valid("json");
+    const run = await transactIdempotently(
+      db,
+      idempotencyRequest(c, user.id, headers["idempotency-key"], patch),
+      (tx) =>
+        updateTask(tx, user, ref, patch, expectedVersion(headers["if-match"])),
+      (write) => ({ status: 200, body: writeResult(write) }),
+    );
+    if (run.outcome !== "answered") return unanswered(c, run);
+    const body = TaskWriteResult.parse(run.response.body);
+    return c.json(body, 200, answerHeaders(body.task.version, run.replayed));
+  });
+
+  for (const [route, archived] of [
+    [archiveTaskRoute, true],
+    [restoreTaskRoute, false],
+  ] as const) {
+    app.openapi(route, async (c) => {
+      const auth = authorize(c, "tasks:write");
+      if ("denied" in auth) return auth.denied;
+      const { user } = auth.caller;
+      const { ref } = c.req.valid("param");
+      const run = await transactIdempotently(
+        db,
+        idempotencyRequest(
+          c,
+          user.id,
+          c.req.valid("header")["idempotency-key"],
+          null,
+        ),
+        (tx) => setTaskArchived(tx, user, ref, archived),
+        (task) => ({ status: 200, body: task }),
+      );
+      if (run.outcome !== "answered") return unanswered(c, run);
+      const body = Task.parse(run.response.body);
+      return c.json(body, 200, answerHeaders(body.version, run.replayed));
+    });
+  }
+}

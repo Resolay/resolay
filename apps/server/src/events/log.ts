@@ -5,6 +5,7 @@ import {
   type EventType,
   type ProjectId,
   type SubjectType,
+  type TaskId,
 } from "@resolay/schema";
 import { eq, sql } from "drizzle-orm";
 import type { z } from "zod";
@@ -84,6 +85,10 @@ export async function notifyEvents(db: Queryable): Promise<void> {
 
 export type WriteWithEvents<Result> = { result: Result; events: NewEvent[] };
 
+export type Refusable<Result, Refusal> =
+  | WriteWithEvents<Result>
+  | { refusal: Refusal };
+
 export async function transactWithEvents<Result>(
   db: Database | Transaction,
   work: (tx: Transaction) => Promise<WriteWithEvents<Result>>,
@@ -119,6 +124,7 @@ export function newEvent<Type extends EventType>(
   subject: { type: SubjectType; id: string },
   data: DataInput<Type>,
   projectId: ProjectId | null = null,
+  taskId: TaskId | null = null,
 ): NewEvent {
   const schema = Event.options.find(
     (option) => option.shape.type.value === type,
@@ -128,7 +134,7 @@ export function newEvent<Type extends EventType>(
     type,
     actor: { id: ActorId.parse(by.id), kind: by.kind },
     subject,
-    taskId: null,
+    taskId,
     projectId,
     data: schema.shape.data.parse(data),
   } as NewEvent;

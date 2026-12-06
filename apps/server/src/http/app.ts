@@ -26,6 +26,7 @@ import { registerLabelRoutes } from "./routes/labels.ts";
 import { registerProjectRoutes } from "./routes/projects.ts";
 import { registerSsoRoutes } from "./routes/sso.ts";
 import { registerStatusRoutes } from "./routes/statuses.ts";
+import { registerTaskRoutes } from "./routes/tasks.ts";
 import { registerTokenRoutes } from "./routes/tokens.ts";
 import { registerUserRoutes } from "./routes/users.ts";
 import { registerWebhookRoutes } from "./routes/webhooks.ts";
@@ -82,6 +83,7 @@ export function createApp(dependencies: AppDependencies) {
   registerProjectRoutes(app, dependencies);
   registerStatusRoutes(app, dependencies);
   registerLabelRoutes(app, dependencies);
+  registerTaskRoutes(app, dependencies);
   registerEventRoutes(app, dependencies);
   registerWebhookRoutes(app, dependencies);
   registerSsoRoutes(app, dependencies);

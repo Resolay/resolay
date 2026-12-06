@@ -1,6 +1,12 @@
 import type { Pool } from "pg";
 import { describe, expect, test } from "vitest";
-import { addUser, setUpWorkspace } from "./fixtures.ts";
+import {
+  addAgent,
+  addUser,
+  createProject,
+  setUpWorkspace,
+} from "./fixtures.ts";
+import { newTask } from "./task-fixtures.ts";
 
 async function insertHuman(
   pool: Pool,
@@ -239,5 +245,257 @@ describe("project constraints", () => {
     await expect(group(eng)).resolves.toMatchObject({ rowCount: 1 });
     await expect(label(eng)).rejects.toThrow(/label_scope_name/);
     await expect(group(eng)).rejects.toThrow(/label_group_scope_name/);
+  });
+});
+
+async function taskSetup() {
+  const workspace = await setUpWorkspace();
+  const { pool } = workspace;
+  const mia = await addUser(workspace, "mia", "member", "mia@example.test");
+  const noah = await addUser(workspace, "noah", "member", "noah@example.test");
+  const coder = await addAgent(workspace, "coder");
+  const project = await createProject(workspace, mia.credentials, "ENG");
+  const other = await createProject(workspace, mia.credentials, "OPS");
+  const task = await newTask(workspace, mia.credentials, {
+    projectId: project.id,
+    title: "Ship it",
+  });
+  const second = await newTask(workspace, mia.credentials, {
+    projectId: project.id,
+    title: "Ship it again",
+  });
+  const changeOf = async (taskId: string) => {
+    const { rows } = await pool.query<{ id: string }>(
+      "SELECT id FROM task_change WHERE task_id = $1",
+      [taskId],
+    );
+    return rows[0]?.id;
+  };
+  const insertComment = async (values: {
+    taskId?: string;
+    authorId?: string;
+    authorKind?: string;
+    type: string;
+    changeId?: string | undefined;
+  }) => {
+    const { rows } = await pool.query<{ id: string }>(
+      "INSERT INTO comment (task_id, author_id, author_kind, type, change_id, body) VALUES ($1, $2, $3, $4, $5, 'note') RETURNING id",
+      [
+        values.taskId ?? task.id,
+        values.authorId ?? mia.id,
+        values.authorKind ?? "human",
+        values.type,
+        values.changeId ?? null,
+      ],
+    );
+    return rows[0]?.id;
+  };
+  return {
+    pool,
+    mia,
+    noah,
+    coder,
+    other,
+    task,
+    second,
+    changeOf,
+    insertComment,
+  };
+}
+
+describe("task constraints", () => {
+  test("A1: a task's delegate is never its assignee", async () => {
+    const { pool, task, mia } = await taskSetup();
+    await expect(
+      pool.query(
+        "UPDATE task SET assignee_id = $1, delegate_id = $1 WHERE id = $2",
+        [mia.id, task.id],
+      ),
+    ).rejects.toThrow(/task_delegate_is_not_assignee/);
+  });
+
+  test("A3: the holder is the delegate, or else the assignee, and cannot be written", async () => {
+    const { pool, task, mia, noah } = await taskSetup();
+    const holder = async () => {
+      const { rows } = await pool.query<{ holder_id: string | null }>(
+        "SELECT holder_id FROM task WHERE id = $1",
+        [task.id],
+      );
+      return rows[0]?.holder_id;
+    };
+    expect(await holder()).toBeNull();
+    await pool.query("UPDATE task SET assignee_id = $1 WHERE id = $2", [
+      mia.id,
+      task.id,
+    ]);
+    expect(await holder()).toBe(mia.id);
+    await pool.query("UPDATE task SET delegate_id = $1 WHERE id = $2", [
+      noah.id,
+      task.id,
+    ]);
+    expect(await holder()).toBe(noah.id);
+    await expect(
+      pool.query("UPDATE task SET holder_id = $1 WHERE id = $2", [
+        mia.id,
+        task.id,
+      ]),
+    ).rejects.toThrow(/holder_id/);
+  });
+
+  test("a task's status belongs to the task's project", async () => {
+    const { pool, task, other } = await taskSetup();
+    await expect(
+      pool.query(
+        "UPDATE task SET status_id = (SELECT id FROM status WHERE project_id = $1 LIMIT 1) WHERE id = $2",
+        [other.id, task.id],
+      ),
+    ).rejects.toThrow(/task_status_in_project/);
+  });
+
+  test("task numbers are unique within a project", async () => {
+    const { pool, task, second } = await taskSetup();
+    await expect(
+      pool.query("UPDATE task SET number = $1 WHERE id = $2", [
+        task.number,
+        second.id,
+      ]),
+    ).rejects.toThrow(/task_project_number/);
+  });
+
+  test("a history entry names at least one change, and relay marks the assignee and delegate changes", async () => {
+    const { pool, task, mia } = await taskSetup();
+    const relayOf = async (changes: unknown) => {
+      const { rows } = await pool.query<{ relay: boolean }>(
+        "INSERT INTO task_change (task_id, actor_id, changes) VALUES ($1, $2, $3) RETURNING relay",
+        [task.id, mia.id, JSON.stringify(changes)],
+      );
+      return rows[0]?.relay;
+    };
+    await expect(relayOf({})).rejects.toThrow(/task_change_not_empty/);
+    await expect(relayOf([])).rejects.toThrow(/task_change_not_empty/);
+    expect(await relayOf({ title: { from: "a", to: "b" } })).toBe(false);
+    expect(await relayOf({ delegateId: { from: null, to: mia.id } })).toBe(
+      true,
+    );
+    expect(await relayOf({ assigneeId: { from: null, to: mia.id } })).toBe(
+      true,
+    );
+  });
+
+  test("C1: a comment is a handoff exactly when it links a change of its own task, once per change", async () => {
+    const { task, second, changeOf, insertComment } = await taskSetup();
+    const change = await changeOf(task.id);
+    const otherChange = await changeOf(second.id);
+    await expect(insertComment({ type: "handoff" })).rejects.toThrow(
+      /comment_handoff_has_change/,
+    );
+    await expect(
+      insertComment({ type: "comment", changeId: change }),
+    ).rejects.toThrow(/comment_handoff_has_change/);
+    await expect(
+      insertComment({ type: "handoff", changeId: otherChange }),
+    ).rejects.toThrow(/comment_change_same_task/);
+    await insertComment({ type: "handoff", changeId: change });
+    await expect(
+      insertComment({ type: "handoff", changeId: change }),
+    ).rejects.toThrow(/comment_change_unique/);
+    await expect(insertComment({ type: "comment" })).resolves.toBeDefined();
+  });
+
+  test("C2: only agents author agent_progress comments, and the author kind matches the actor", async () => {
+    const { coder, mia, insertComment } = await taskSetup();
+    await expect(insertComment({ type: "agent_progress" })).rejects.toThrow(
+      /comment_agent_progress_by_agent/,
+    );
+    await expect(
+      insertComment({
+        type: "agent_progress",
+        authorId: mia.id,
+        authorKind: "agent",
+      }),
+    ).rejects.toThrow(/comment_author/);
+    await expect(
+      insertComment({
+        type: "agent_progress",
+        authorId: coder.id,
+        authorKind: "agent",
+      }),
+    ).resolves.toBeDefined();
+  });
+
+  test("C3: a comment's type and change never change, while its body may", async () => {
+    const { pool, task, changeOf, insertComment } = await taskSetup();
+    const change = await changeOf(task.id);
+    const plain = await insertComment({ type: "comment" });
+    const handoff = await insertComment({ type: "handoff", changeId: change });
+    await expect(
+      pool.query("UPDATE comment SET type = 'agent_progress' WHERE id = $1", [
+        plain,
+      ]),
+    ).rejects.toThrow(/comment_type_and_change_fixed/);
+    await expect(
+      pool.query(
+        "UPDATE comment SET type = 'comment', change_id = NULL WHERE id = $1",
+        [handoff],
+      ),
+    ).rejects.toThrow(/comment_type_and_change_fixed/);
+    await expect(
+      pool.query(
+        "UPDATE comment SET body = 'edited', edited_at = now() WHERE id = $1",
+        [handoff],
+      ),
+    ).resolves.toMatchObject({ rowCount: 1 });
+  });
+
+  test("a reply belongs to the same task as its parent comment", async () => {
+    const { pool, mia, second, insertComment } = await taskSetup();
+    const parent = await insertComment({ type: "comment" });
+    await expect(
+      pool.query(
+        "INSERT INTO comment (task_id, author_id, author_kind, type, parent_id, body) VALUES ($1, $2, 'human', 'comment', $3, 'reply')",
+        [second.id, mia.id, parent],
+      ),
+    ).rejects.toThrow(/comment_parent_same_task/);
+  });
+
+  test("L1: a task carries at most one label per group whatever group_id the insert claims, and ungrouped labels have no limit", async () => {
+    const { pool, task } = await taskSetup();
+    const { rows: groups } = await pool.query<{ id: string }>(
+      "INSERT INTO label_group (name) VALUES ('Size') RETURNING id",
+    );
+    const groupId = groups[0]?.id ?? null;
+    const label = async (name: string, inGroup: boolean) => {
+      const { rows } = await pool.query<{ id: string }>(
+        "INSERT INTO label (name, color, group_id) VALUES ($1, '#eb5757', $2) RETURNING id",
+        [name, inGroup ? groupId : null],
+      );
+      return rows[0]?.id;
+    };
+    const small = await label("small", true);
+    const large = await label("large", true);
+    const bug = await label("bug", false);
+    const chore = await label("chore", false);
+    const attach = (labelId: string | undefined, claimedGroup: string | null) =>
+      pool.query(
+        "INSERT INTO task_label (task_id, label_id, group_id) VALUES ($1, $2, $3)",
+        [task.id, labelId, claimedGroup],
+      );
+    await attach(small, null);
+    await expect(attach(large, null)).rejects.toThrow(
+      /task_label_one_per_group/,
+    );
+    await attach(bug, null);
+    await attach(chore, groupId);
+    const { rows } = await pool.query<{ label_id: string; group_id: string }>(
+      "SELECT label_id, group_id FROM task_label WHERE task_id = $1",
+      [task.id],
+    );
+    expect(new Map(rows.map((row) => [row.label_id, row.group_id]))).toEqual(
+      new Map([
+        [small, groupId],
+        [bug, null],
+        [chore, null],
+      ]),
+    );
   });
 });

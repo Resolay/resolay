@@ -62,8 +62,9 @@ export async function addUser(
   workspace: Workspace,
   handle: string,
   role: WorkspaceRole = "member",
+  email = `${handle}@example.com`,
 ): Promise<{ credentials: Credentials; id: string }> {
-  const token = await invite(workspace, `${handle}@example.com`, role);
+  const token = await invite(workspace, email, role);
   const sent = await send(
     workspace.app,
     "POST",
@@ -106,6 +107,19 @@ export async function setMember(
     { as, body: { role } },
   );
   expect([200, 201]).toContain(sent.status);
+}
+
+export async function addAgent(
+  { pool }: Workspace,
+  handle: string,
+): Promise<{ id: string }> {
+  const { rows } = await pool.query<{ id: string }>(
+    "INSERT INTO actor (kind, handle, display_name) VALUES ('agent', $1, $1) RETURNING id",
+    [handle],
+  );
+  const [agent] = rows;
+  if (!agent) throw new Error(`The agent ${handle} was not inserted`);
+  return agent;
 }
 
 export async function personalToken(

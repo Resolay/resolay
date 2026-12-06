@@ -14,6 +14,14 @@ import {
   ProjectSnapshot,
 } from "./projects.ts";
 import { Status } from "./statuses.ts";
+import {
+  ActorRef,
+  Comment,
+  HandoffComment,
+  Task,
+  TaskChange,
+  TaskId,
+} from "./tasks.ts";
 
 export const EventSeq = z.number().int().min(1).openapi("EventSeq");
 export type EventSeq = z.infer<typeof EventSeq>;
@@ -22,7 +30,16 @@ export const EventId = z.uuid().brand<"EventId">().openapi("EventId");
 export type EventId = z.infer<typeof EventId>;
 
 export const SubjectType = z
-  .enum(["actor", "webhook", "project", "status", "label_group", "label"])
+  .enum([
+    "actor",
+    "webhook",
+    "project",
+    "status",
+    "label_group",
+    "label",
+    "task",
+    "comment",
+  ])
   .openapi("SubjectType");
 export type SubjectType = z.infer<typeof SubjectType>;
 
@@ -32,7 +49,7 @@ const envelopeFields = {
   occurredAt: z.iso.datetime(),
   actor: z.object({ id: ActorId, kind: ActorKind }),
   subject: z.object({ type: SubjectType, id: z.uuid() }),
-  taskId: z.uuid().nullable(),
+  taskId: z.nullable(TaskId),
   projectId: z.nullable(ProjectId),
   schemaVersion: z.literal(1),
 };
@@ -201,6 +218,88 @@ export const LabelDeletedEvent = z
   })
   .openapi("LabelDeletedEvent");
 
+export const TaskCreatedEvent = z
+  .object({
+    ...envelopeFields,
+    type: z.literal("task.created"),
+    data: z.object({ object: Task }),
+  })
+  .openapi("TaskCreatedEvent");
+
+export const TaskUpdatedEvent = z
+  .object({
+    ...envelopeFields,
+    type: z.literal("task.updated"),
+    data: z.object({ object: Task, previous: Task.partial() }),
+  })
+  .openapi("TaskUpdatedEvent");
+
+export const TaskArchivedEvent = z
+  .object({
+    ...envelopeFields,
+    type: z.literal("task.archived"),
+    data: z.object({ object: Task }),
+  })
+  .openapi("TaskArchivedEvent");
+
+export const TaskRestoredEvent = z
+  .object({
+    ...envelopeFields,
+    type: z.literal("task.restored"),
+    data: z.object({ object: Task }),
+  })
+  .openapi("TaskRestoredEvent");
+
+export const ActorMove = z
+  .object({
+    previous: z.nullable(ActorRef),
+    current: z.nullable(ActorRef),
+  })
+  .openapi("ActorMove");
+
+const handOffFields = {
+  object: Task,
+  change: TaskChange,
+  handoff: z.nullable(HandoffComment),
+};
+
+export const TaskAssignedEvent = z
+  .object({
+    ...envelopeFields,
+    type: z.literal("task.assigned"),
+    data: z.object({
+      ...handOffFields,
+      assignee: ActorMove,
+      delegate: z.nullable(ActorRef),
+    }),
+  })
+  .openapi("TaskAssignedEvent");
+
+export const TaskDelegatedEvent = z
+  .object({
+    ...envelopeFields,
+    type: z.literal("task.delegated"),
+    data: z.object({
+      ...handOffFields,
+      delegate: ActorMove,
+      assignee: z.nullable(ActorRef),
+    }),
+  })
+  .openapi("TaskDelegatedEvent");
+
+export const CommentCreatedEvent = z
+  .object({
+    ...envelopeFields,
+    type: z.literal("comment.created"),
+    data: z.object({
+      object: Comment,
+      mentions: z.array(ActorId).openapi({
+        description: "Actors the body mentions as `@handle`.",
+      }),
+    }),
+  })
+  .openapi("CommentCreatedEvent");
+
 export const Event = z
   .discriminatedUnion("type", [
     ActorCreatedEvent,
@@ -221,6 +320,13 @@ export const Event = z
     LabelCreatedEvent,
     LabelUpdatedEvent,
     LabelDeletedEvent,
+    TaskCreatedEvent,
+    TaskUpdatedEvent,
+    TaskArchivedEvent,
+    TaskRestoredEvent,
+    TaskAssignedEvent,
+    TaskDelegatedEvent,
+    CommentCreatedEvent,
   ])
   .openapi("Event");
 export type Event = z.infer<typeof Event>;

@@ -54,6 +54,17 @@ import {
   updateStatusRoute,
 } from "./statuses.ts";
 import {
+  ActorRef,
+  archiveTaskRoute,
+  createTaskRoute,
+  DueOn,
+  getTaskRoute,
+  HandoffComment,
+  listTasksRoute,
+  restoreTaskRoute,
+  updateTaskRoute,
+} from "./tasks.ts";
+import {
   acceptInviteRoute,
   createInviteRoute,
   deleteInviteRoute,
@@ -136,6 +147,12 @@ export const contractRoutes = [
   createLabelRoute,
   updateLabelRoute,
   deleteLabelRoute,
+  listTasksRoute,
+  createTaskRoute,
+  getTaskRoute,
+  updateTaskRoute,
+  archiveTaskRoute,
+  restoreTaskRoute,
   listEventsRoute,
   listWebhooksRoute,
   createWebhookRoute,
@@ -152,6 +169,8 @@ export const contractRoutes = [
   updateIdentityProviderRoute,
   deleteIdentityProviderRoute,
 ] as const;
+
+const componentsSeenNullableFirst = { ActorRef, DueOn, HandoffComment };
 
 export const openApiDocumentConfig = {
   openapi: "3.1.0",
@@ -172,6 +191,9 @@ export function openApiDocument(): ReturnType<
     in: "cookie",
     name: sessionCookieName,
   });
+  for (const [name, schema] of Object.entries(componentsSeenNullableFirst)) {
+    registry.register(name, schema);
+  }
   for (const route of contractRoutes) registry.registerPath(route);
   return new OpenApiGeneratorV31(registry.definitions).generateDocument(
     openApiDocumentConfig,

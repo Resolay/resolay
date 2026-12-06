@@ -36,6 +36,13 @@
       "when": 1796527025141,
       "tag": "0004_projects",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796529563386,
+      "tag": "0005_tasks",
+      "breakpoints": true
     }
   ]
 }

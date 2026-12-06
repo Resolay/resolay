@@ -1,0 +1,202 @@
+import {
+  type Event,
+  EventsPage,
+  type ProblemSlug,
+  problemStatus,
+  problemType,
+  Status,
+  type StatusType,
+  Task,
+  type TaskChange,
+  TaskWriteResult,
+} from "@resolay/schema";
+import { expect } from "vitest";
+import { type Credentials, type Sent, send } from "./client.ts";
+import { addUser, type Workspace } from "./fixtures.ts";
+
+export async function person(
+  workspace: Workspace,
+  handle: string,
+): Promise<{ credentials: Credentials; id: string }> {
+  return addUser(workspace, handle, "member", `${handle}@example.test`);
+}
+
+export function postTask(
+  workspace: Workspace,
+  as: Credentials,
+  body: Record<string, unknown>,
+  headers: Record<string, string> = {},
+): Promise<Sent> {
+  return send(workspace.app, "POST", "/api/v1/tasks", { as, body, headers });
+}
+
+export function patchTask(
+  workspace: Workspace,
+  as: Credentials,
+  ref: string,
+  body: Record<string, unknown>,
+  headers: Record<string, string> = {},
+): Promise<Sent> {
+  return send(workspace.app, "PATCH", `/api/v1/tasks/${ref}`, {
+    as,
+    body,
+    headers,
+  });
+}
+
+export function taskAction(
+  workspace: Workspace,
+  as: Credentials,
+  ref: string,
+  action: "archive" | "restore",
+  headers: Record<string, string> = {},
+): Promise<Sent> {
+  return send(workspace.app, "POST", `/api/v1/tasks/${ref}/${action}`, {
+    as,
+    headers,
+  });
+}
+
+export function written(sent: Sent, status = 200): TaskWriteResult {
+  expect(sent.status, JSON.stringify(sent.body)).toBe(status);
+  return TaskWriteResult.parse(sent.body);
+}
+
+export function refused(
+  sent: Sent,
+  slug: ProblemSlug,
+): Record<string, unknown> {
+  expect(
+    [sent.status, (sent.body as { type?: unknown } | null)?.type],
+    JSON.stringify(sent.body),
+  ).toEqual([problemStatus(slug), problemType(slug)]);
+  return sent.body as Record<string, unknown>;
+}
+
+export async function newTask(
+  workspace: Workspace,
+  as: Credentials,
+  body: Record<string, unknown>,
+): Promise<Task> {
+  return written(await postTask(workspace, as, body), 201).task;
+}
+
+export async function readTask(
+  workspace: Workspace,
+  as: Credentials,
+  ref: string,
+): Promise<Task> {
+  const sent = await send(workspace.app, "GET", `/api/v1/tasks/${ref}`, {
+    as,
+  });
+  expect(sent.status, JSON.stringify(sent.body)).toBe(200);
+  return Task.parse(sent.body);
+}
+
+export async function listTasks(
+  workspace: Workspace,
+  as: Credentials,
+  query = "",
+): Promise<{ data: Task[]; nextCursor: string | null }> {
+  const sent = await send(workspace.app, "GET", `/api/v1/tasks?${query}`, {
+    as,
+  });
+  expect(sent.status, JSON.stringify(sent.body)).toBe(200);
+  const body = sent.body as { data: unknown[]; nextCursor: string | null };
+  return {
+    data: body.data.map((row) => Task.parse(row)),
+    nextCursor: body.nextCursor,
+  };
+}
+
+export async function statusIdOf(
+  workspace: Workspace,
+  key: string,
+  type: StatusType,
+): Promise<string> {
+  const sent = await send(
+    workspace.app,
+    "GET",
+    `/api/v1/projects/${key}/statuses`,
+    { as: workspace.admin },
+  );
+  expect(sent.status).toBe(200);
+  const statuses = (sent.body as { data: unknown[] }).data
+    .map((row) => Status.parse(row))
+    .sort((a, b) => a.position - b.position);
+  const found = statuses.find((status) => status.type === type);
+  if (!found) throw new Error(`${key} has no ${type} status`);
+  return found.id;
+}
+
+export async function eventsOf(
+  workspace: Workspace,
+  taskId: string,
+): Promise<Event[]> {
+  const sent = await send(
+    workspace.app,
+    "GET",
+    "/api/v1/events?types=task.*,comment.*&limit=500",
+    { as: workspace.admin },
+  );
+  expect(sent.status).toBe(200);
+  return EventsPage.parse(sent.body).data.filter(
+    (event) => event.taskId === taskId,
+  );
+}
+
+export function eventsOfType<Type extends Event["type"]>(
+  events: readonly Event[],
+  type: Type,
+): Extract<Event, { type: Type }>[] {
+  return events.filter(
+    (event): event is Extract<Event, { type: Type }> => event.type === type,
+  );
+}
+
+export function relayOf(results: readonly TaskWriteResult[]): TaskChange[] {
+  return results.flatMap(({ change }) =>
+    change?.change.relay ? [change.change] : [],
+  );
+}
+
+export function relayFromEvents(events: readonly Event[]): TaskChange[] {
+  const trail = new Map<string, TaskChange>();
+  for (const event of events) {
+    if (event.type === "task.assigned" || event.type === "task.delegated") {
+      if (!trail.has(event.data.change.id)) {
+        trail.set(event.data.change.id, event.data.change);
+      }
+    }
+  }
+  return [...trail.values()];
+}
+
+export function replayRelay(trail: readonly TaskChange[]): {
+  assigneeId: string | null;
+  delegateId: string | null;
+} {
+  let held: { assigneeId: string | null; delegateId: string | null } = {
+    assigneeId: null,
+    delegateId: null,
+  };
+  for (const { changes } of trail) {
+    held = {
+      assigneeId: changes.assigneeId ? changes.assigneeId.to : held.assigneeId,
+      delegateId: changes.delegateId ? changes.delegateId.to : held.delegateId,
+    };
+  }
+  return held;
+}
+
+export async function storedRows(
+  workspace: Workspace,
+  table: "task_change" | "comment",
+  taskId: string,
+): Promise<number> {
+  const { rows } = await workspace.pool.query<{ count: number }>(
+    `SELECT count(*)::integer AS count FROM ${table} WHERE task_id = $1`,
+    [taskId],
+  );
+  return rows[0]?.count ?? 0;
+}
