@@ -270,7 +270,7 @@ export const pingChatIntegrationRoute = createRoute({
   responses: {
     202: {
       description:
-        "`Resolay is connected to this channel.` is queued for this integration only, with the delivery rules of a notification. Nothing posts while `disabledReason` is set, and setting it back to `null` drops the queued line.",
+        "`Resolay is connected to this channel.` is queued for this integration only, with the delivery rules of a notification. While `disabledReason` is set nothing is queued, and setting it back to `null` drops a line queued before.",
     },
     400: validationResponse,
     401: unauthenticatedResponse,

@@ -1,5 +1,5 @@
 {
-  "id": "94fc8057-c21e-4aa1-b2c6-a41d00f455b3",
+  "id": "5cc2e98d-8acc-446d-8ef6-05cd160381d5",
   "prevId": "95cfe916-605b-4abe-a577-626a3914aa40",
   "version": "7",
   "dialect": "postgresql",
@@ -881,6 +881,21 @@
           ],
           "isUnique": false,
           "where": "\"chat_ping\".\"state\" = 'pending'",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "chat_ping_integration": {
+          "name": "chat_ping_integration",
+          "columns": [
+            {
+              "expression": "integration_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
           "concurrently": false,
           "method": "btree",
           "with": {}

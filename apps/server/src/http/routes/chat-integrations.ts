@@ -282,9 +282,12 @@ export function registerChatIntegrationRoutes(
     const auth = authorize(c, "tasks:write");
     if ("denied" in auth) return auth.denied;
     const { id } = c.req.valid("param");
-    if (!(await managedBy(db, auth.caller, id))) return problem(c, "not-found");
-    await db.insert(chatPing).values({ integrationId: id });
-    await notifyEvents(db);
+    const integration = await managedBy(db, auth.caller, id);
+    if (!integration) return problem(c, "not-found");
+    if (integration.disabledReason === null) {
+      await db.insert(chatPing).values({ integrationId: id });
+      await notifyEvents(db);
+    }
     return c.body(null, 202);
   });
 }

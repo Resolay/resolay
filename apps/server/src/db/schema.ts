@@ -551,6 +551,7 @@ export const chatPing = pgTable(
     index("chat_ping_due")
       .on(table.nextAttemptAt)
       .where(sql`${table.state} = 'pending'`),
+    index("chat_ping_integration").on(table.integrationId),
   ],
 );
 

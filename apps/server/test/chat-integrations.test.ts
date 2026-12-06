@@ -1100,7 +1100,7 @@ describe("pinging a chat channel", () => {
     expect(spoken(receiver)).toEqual([connectedLine]);
   });
 
-  test("a ping to a paused channel posts nothing, and resuming the channel drops it", async () => {
+  test("a ping to a paused channel is accepted and queues nothing", async () => {
     const { workspace } = await teamWithProject();
     const receiver = await startReceiver();
     const channel = await connectProjectChannel(workspace, "ENG", receiver.url);
@@ -1109,6 +1109,25 @@ describe("pinging a chat channel", () => {
         .status,
     ).toBe(200);
     expect((await ping(workspace, channel.id)).status).toBe(202);
+    expect(await pingsOf(workspace, channel.id)).toEqual([]);
+
+    expect(
+      (await patchChannel(workspace, channel.id, { disabledReason: null }))
+        .status,
+    ).toBe(200);
+    await dispatchOnce(dispatcherFor(workspace));
+    expect(receiver.received).toEqual([]);
+  });
+
+  test("a ping queued before the channel is paused posts nothing, and resuming the channel drops it", async () => {
+    const { workspace } = await teamWithProject();
+    const receiver = await startReceiver();
+    const channel = await connectProjectChannel(workspace, "ENG", receiver.url);
+    expect((await ping(workspace, channel.id)).status).toBe(202);
+    expect(
+      (await patchChannel(workspace, channel.id, { disabledReason: "paused" }))
+        .status,
+    ).toBe(200);
     await dispatchOnce(dispatcherFor(workspace));
     expect(receiver.received).toEqual([]);
 
@@ -1140,13 +1159,13 @@ describe("pinging a chat channel", () => {
     const receiver = await startReceiver();
     const posting = await connectProjectChannel(workspace, "ENG", receiver.url);
     const paused = await connectProjectChannel(workspace, "ENG", receiver.url);
+    for (const channel of [posting, paused]) {
+      expect((await ping(workspace, channel.id)).status).toBe(202);
+    }
     expect(
       (await patchChannel(workspace, paused.id, { disabledReason: "paused" }))
         .status,
     ).toBe(200);
-    for (const channel of [posting, paused]) {
-      expect((await ping(workspace, channel.id)).status).toBe(202);
-    }
     await dispatchOnce(dispatcherFor(workspace));
     expect(await pingsOf(workspace, posting.id)).toMatchObject([
       { state: "succeeded" },

@@ -10,4 +10,5 @@ CREATE TABLE "chat_ping" (
 );
 --> statement-breakpoint
 ALTER TABLE "chat_ping" ADD CONSTRAINT "chat_ping_integration_id_chat_integration_id_fk" FOREIGN KEY ("integration_id") REFERENCES "public"."chat_integration"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-CREATE INDEX "chat_ping_due" ON "chat_ping" USING btree ("next_attempt_at") WHERE "chat_ping"."state" = 'pending';
+CREATE INDEX "chat_ping_due" ON "chat_ping" USING btree ("next_attempt_at") WHERE "chat_ping"."state" = 'pending';--> statement-breakpoint
+CREATE INDEX "chat_ping_integration" ON "chat_ping" USING btree ("integration_id");
