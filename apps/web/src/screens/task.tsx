@@ -2,6 +2,7 @@ import {
   type ActorId,
   type ChangeTimelineItem,
   createCommentRoute,
+  type DiscussionComment,
   type Label,
   type Project,
   type ProjectId,
@@ -34,6 +35,8 @@ import {
 import { describeChange, type Names } from "../changes.ts";
 import { textOf } from "../forms.ts";
 import { useActorNames } from "../names.ts";
+import { rowsOf, type TimelineRow } from "../timeline.ts";
+import { ActorName } from "../ui/actor-name.tsx";
 import { Button } from "../ui/button.tsx";
 import { Dialog, DialogContent, DialogTrigger } from "../ui/dialog.tsx";
 import { SelectField, TextAreaField } from "../ui/fields.tsx";
@@ -253,9 +256,13 @@ function Properties({
       <Property label="Assignee">
         <Menu>
           <MenuTrigger className={pickerTrigger} aria-label="Assignee">
-            {task.assigneeId === null
-              ? "No assignee"
-              : actorName(task.assigneeId)}
+            {task.assigneeId === null ? (
+              "No assignee"
+            ) : (
+              <span className="truncate">
+                <ActorName id={task.assigneeId} />
+              </span>
+            )}
           </MenuTrigger>
           <MenuContent align="start">
             <MenuItem onSelect={() => write.mutate({ assigneeId: null })}>
@@ -275,7 +282,11 @@ function Properties({
       <Property label="Delegate">
         <div className="flex items-center gap-1">
           <span className="min-w-0 flex-1 truncate px-2 text-[13px]">
-            {task.delegateId === null ? "None" : actorName(task.delegateId)}
+            {task.delegateId === null ? (
+              "None"
+            ) : (
+              <ActorName id={task.delegateId} />
+            )}
           </span>
           {task.delegateId === null ? null : (
             <Handoff
@@ -616,31 +627,17 @@ function Timeline({ identifier, names }: { identifier: string; names: Names }) {
     <section aria-label="Timeline" className="mt-10">
       <h2 className="text-[13px] font-medium text-ink-muted">Activity</h2>
       <ol className="mt-3 grid gap-3">
-        {items.map((item) => (
-          <li key={keyOf(item)} className="text-[13px]">
-            {item.kind === "change" ? (
+        {rowsOf(items).map((row) => (
+          <li key={keyOf(row)} className="text-[13px]">
+            {row.kind === "change" ? (
               <>
-                <ChangeLine item={item} names={names} />
-                <HandoffNote item={item} />
+                <ChangeLine item={row} names={names} />
+                <HandoffNote item={row} />
               </>
+            ) : row.kind === "comment" ? (
+              <CommentCard comment={row.comment} names={names} />
             ) : (
-              <div className="rounded-lg border border-line bg-surface px-3 py-2.5">
-                <p className="flex items-baseline gap-2">
-                  <span className="font-medium">
-                    {names.actor(item.comment.authorId)}
-                  </span>
-                  <When at={item.comment.createdAt} />
-                </p>
-                {item.comment.deletedAt === null ? (
-                  <p className="mt-1 whitespace-pre-wrap">
-                    {item.comment.body}
-                  </p>
-                ) : (
-                  <p className="mt-1 text-ink-faint">
-                    The comment was deleted.
-                  </p>
-                )}
-              </div>
+              <ProgressRun comments={row.comments} names={names} />
             )}
           </li>
         ))}
@@ -649,8 +646,66 @@ function Timeline({ identifier, names }: { identifier: string; names: Names }) {
   );
 }
 
-function keyOf(item: TimelineItem): string {
-  return item.kind === "change" ? item.change.id : item.comment.id;
+function CommentCard({
+  comment,
+  names,
+}: {
+  comment: DiscussionComment;
+  names: Names;
+}) {
+  return (
+    <div className="rounded-lg border border-line bg-surface px-3 py-2.5">
+      <p className="flex items-baseline gap-2">
+        <span className="font-medium">{names.actor(comment.authorId)}</span>
+        <When at={comment.createdAt} />
+      </p>
+      {comment.deletedAt === null ? (
+        <p className="mt-1 whitespace-pre-wrap">{comment.body}</p>
+      ) : (
+        <p className="mt-1 text-ink-faint">The comment was deleted.</p>
+      )}
+    </div>
+  );
+}
+
+function ProgressRun({
+  comments,
+  names,
+}: {
+  comments: [DiscussionComment, ...DiscussionComment[]];
+  names: Names;
+}) {
+  const authors = [
+    ...new Set(comments.map((comment) => names.actor(comment.authorId))),
+  ];
+  const latest = comments[comments.length - 1] ?? comments[0];
+  return (
+    <details className="group rounded-lg border border-line border-dashed px-3 py-2">
+      <summary className="flex cursor-pointer items-baseline gap-2 text-ink-muted">
+        <span>
+          <span className="font-medium text-ink">{authors.join(", ")}</span>{" "}
+          posted{" "}
+          {comments.length === 1
+            ? "a progress update"
+            : `${comments.length} progress updates`}
+        </span>
+        <When at={latest.createdAt} />
+      </summary>
+      <ol className="mt-2 grid gap-2">
+        {comments.map((comment) => (
+          <li key={comment.id}>
+            <CommentCard comment={comment} names={names} />
+          </li>
+        ))}
+      </ol>
+    </details>
+  );
+}
+
+function keyOf(row: TimelineRow): string {
+  if (row.kind === "change") return row.change.id;
+  if (row.kind === "comment") return row.comment.id;
+  return `progress-${row.comments[0].id}`;
 }
 
 function CommentForm({ identifier }: { identifier: string }) {

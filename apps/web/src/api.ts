@@ -1,10 +1,14 @@
 import {
+  type ActorId,
+  getAgentWebhookRoute,
   getInviteRoute,
   getProjectRoute,
   getTaskRoute,
   getTaskTimelineRoute,
   instanceRoute,
   listActorsRoute,
+  listAgentsRoute,
+  listAgentTokensRoute,
   listLabelGroupsRoute,
   listLabelsRoute,
   listProjectMembersRoute,
@@ -136,6 +140,41 @@ export const actorsQuery = queryOptions({
   queryFn: ({ signal }) =>
     api.requestAll(listActorsRoute, { query: { limit: 200 }, signal }),
 });
+
+export const agentsQuery = queryOptions({
+  queryKey: ["agents"],
+  queryFn: ({ signal }) =>
+    api.requestAll(listAgentsRoute, { query: { limit: 200 }, signal }),
+});
+
+export function agentTokensQuery(id: ActorId) {
+  return queryOptions({
+    queryKey: ["agents", id, "tokens"],
+    queryFn: ({ signal }) =>
+      api.requestAll(listAgentTokensRoute, {
+        params: { id },
+        query: { limit: 200 },
+        signal,
+      }),
+  });
+}
+
+export function agentWebhookQuery(id: ActorId) {
+  return queryOptions({
+    queryKey: ["agents", id, "webhook"],
+    queryFn: async ({ signal }) => {
+      try {
+        return await api.request(getAgentWebhookRoute, {
+          params: { id },
+          signal,
+        });
+      } catch (error) {
+        if (isProblem(error, "not-found")) return null;
+        throw error;
+      }
+    },
+  });
+}
 
 export function projectByKey(
   projects: readonly Project[],
