@@ -123,33 +123,45 @@ export function unanswered<Slug extends ProblemSlug>(
   }
 }
 
+export async function transactRefusable<Result, Refusal>(
+  db: Database,
+  work: (tx: Transaction) => Promise<Refusable<Result, Refusal>>,
+): Promise<{ result: Result } | { refusal: Refusal }> {
+  try {
+    const { result } = await transactWithEvents<Result>(db, async (tx) => {
+      const outcome = await work(tx);
+      if ("refusal" in outcome) throw new RolledBack(outcome.refusal);
+      return outcome;
+    });
+    return { result };
+  } catch (error) {
+    if (error instanceof RolledBack) return { refusal: error.refusal };
+    throw error;
+  }
+}
+
 export async function transactIdempotently<Result, Refusal>(
   db: Database,
   request: IdempotencyRequest | null,
   work: (tx: Transaction) => Promise<Refusable<Result, Refusal>>,
   respond: (result: Result) => StoredResponse,
 ): Promise<IdempotentRun<Refusal>> {
-  try {
-    const { result } = await transactWithEvents<IdempotentRun<Refusal>>(
-      db,
-      async (tx) => {
-        const prior = request ? await claim(tx, request) : null;
-        if (prior) return { result: prior, events: [] };
-        const outcome = await work(tx);
-        if ("refusal" in outcome) throw new RolledBack(outcome.refusal);
-        const response = respond(outcome.result);
-        if (request) await remember(tx, request, response);
-        return {
-          result: { outcome: "answered", response, replayed: false },
-          events: outcome.events,
-        };
-      },
-    );
-    return result;
-  } catch (error) {
-    if (error instanceof RolledBack) {
-      return { outcome: "refused", refusal: error.refusal };
-    }
-    throw error;
-  }
+  const run = await transactRefusable<IdempotentRun<Refusal>, Refusal>(
+    db,
+    async (tx) => {
+      const prior = request ? await claim(tx, request) : null;
+      if (prior) return { result: prior, events: [] };
+      const outcome = await work(tx);
+      if ("refusal" in outcome) return outcome;
+      const response = respond(outcome.result);
+      if (request) await remember(tx, request, response);
+      return {
+        result: { outcome: "answered", response, replayed: false },
+        events: outcome.events,
+      };
+    },
+  );
+  return "refusal" in run
+    ? { outcome: "refused", refusal: run.refusal }
+    : run.result;
 }

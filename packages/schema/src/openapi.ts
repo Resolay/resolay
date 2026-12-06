@@ -14,6 +14,12 @@ import {
   sessionCookieName,
   setupRoute,
 } from "./auth.ts";
+import {
+  createCommentRoute,
+  deleteCommentRoute,
+  listCommentsRoute,
+  updateCommentRoute,
+} from "./comments.ts";
 import { listActorsRoute } from "./directory.ts";
 import { listEventsRoute } from "./events.ts";
 import { healthzRoute, readyzRoute } from "./health.ts";
@@ -159,6 +165,10 @@ export const contractRoutes = [
   createDependencyRoute,
   deleteDependencyRoute,
   getTaskGraphRoute,
+  listCommentsRoute,
+  createCommentRoute,
+  updateCommentRoute,
+  deleteCommentRoute,
   listEventsRoute,
   listWebhooksRoute,
   createWebhookRoute,

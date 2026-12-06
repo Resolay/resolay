@@ -20,6 +20,7 @@ import {
 import type { TrustedProxies } from "./client-address.ts";
 import { problem, validationHook } from "./problem.ts";
 import { registerAuthRoutes } from "./routes/auth.ts";
+import { registerCommentRoutes } from "./routes/comments.ts";
 import { registerEventRoutes } from "./routes/events.ts";
 import { registerIdentityProviderRoutes } from "./routes/identity-providers.ts";
 import { registerLabelRoutes } from "./routes/labels.ts";
@@ -84,6 +85,7 @@ export function createApp(dependencies: AppDependencies) {
   registerStatusRoutes(app, dependencies);
   registerLabelRoutes(app, dependencies);
   registerTaskRoutes(app, dependencies);
+  registerCommentRoutes(app, dependencies);
   registerEventRoutes(app, dependencies);
   registerWebhookRoutes(app, dependencies);
   registerSsoRoutes(app, dependencies);

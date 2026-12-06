@@ -17,6 +17,10 @@ export const problemCatalog = {
     title: "The identity provider's answer was rejected",
   },
   forbidden: { status: 403, title: "Not allowed" },
+  "agent-progress-agents-only": {
+    status: 403,
+    title: "Only agents post agent_progress comments",
+  },
   "origin-mismatch": {
     status: 403,
     title: "Origin does not match the public URL",
@@ -65,6 +69,7 @@ export const problemCatalog = {
     status: 409,
     title: "The edge would close a cycle of blocks edges",
   },
+  "comment-deleted": { status: 409, title: "The comment was deleted" },
   "last-status-of-type": {
     status: 409,
     title: "A project keeps at least one status of each type but triage",
@@ -116,6 +121,14 @@ export const problemCatalog = {
   "dependency-on-itself": {
     status: 422,
     title: "A task cannot block itself",
+  },
+  "handoff-needs-change": {
+    status: 422,
+    title: "A handoff note is written with its hand-off, as handoffNote",
+  },
+  "comment-parent-not-on-task": {
+    status: 422,
+    title: "A reply answers a comment of the same task",
   },
   "idempotency-key-reused": {
     status: 422,

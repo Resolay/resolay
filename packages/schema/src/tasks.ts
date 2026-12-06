@@ -228,8 +228,12 @@ const commentFields = {
   id: CommentId,
   taskId: TaskId,
   authorId: ActorId,
-  parentId: z.nullable(CommentId),
-  body: z.string().openapi({ description: "Markdown." }),
+  parentId: z.nullable(CommentId).openapi({
+    description: "The comment this one answers, on the same task.",
+  }),
+  body: z.string().openapi({
+    description: "Markdown. Empty once the comment is deleted.",
+  }),
   createdAt: z.iso.datetime(),
   editedAt: z.iso.datetime().nullable(),
   deletedAt: z.iso.datetime().nullable(),

@@ -345,6 +345,33 @@ export const CommentCreatedEvent = z
   })
   .openapi("CommentCreatedEvent");
 
+const mentions = z.array(ActorId).openapi({
+  description: "Actors the body mentions as `@handle`.",
+});
+
+export const CommentUpdatedEvent = z
+  .object({
+    ...envelopeFields,
+    type: z.literal("comment.updated"),
+    data: z.object({
+      object: Comment,
+      previous: z.object({
+        body: z.string(),
+        editedAt: z.iso.datetime().nullable(),
+      }),
+      mentions,
+    }),
+  })
+  .openapi("CommentUpdatedEvent");
+
+export const CommentDeletedEvent = z
+  .object({
+    ...envelopeFields,
+    type: z.literal("comment.deleted"),
+    data: z.object({ object: Comment, mentions }),
+  })
+  .openapi("CommentDeletedEvent");
+
 export const Event = z
   .discriminatedUnion("type", [
     ActorCreatedEvent,
@@ -376,6 +403,8 @@ export const Event = z
     TaskAssignedEvent,
     TaskDelegatedEvent,
     CommentCreatedEvent,
+    CommentUpdatedEvent,
+    CommentDeletedEvent,
   ])
   .openapi("Event");
 export type Event = z.infer<typeof Event>;

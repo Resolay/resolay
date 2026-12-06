@@ -1,5 +1,6 @@
 export * from "./actors.ts";
 export * from "./auth.ts";
+export * from "./comments.ts";
 export * from "./directory.ts";
 export * from "./events.ts";
 export * from "./health.ts";
