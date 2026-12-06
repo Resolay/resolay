@@ -20,7 +20,7 @@ import {
   toEvent,
   transactWithEvents,
 } from "./log.ts";
-import { matchableOf, shownTo, subscriptionMatches } from "./matching.ts";
+import { matchableColumns, shownTo, subscriptionMatches } from "./matching.ts";
 import { viewerOf } from "./viewer.ts";
 
 export const retryDelaysSeconds = [
@@ -90,7 +90,7 @@ async function fanOutOne(
       .for("update", { skipLocked: true });
     if (!subscription) return 0;
     const events = await tx
-      .select()
+      .select({ seq: event.seq, ...matchableColumns })
       .from(event)
       .where(gt(event.seq, subscription.fanoutSeq))
       .orderBy(asc(event.seq))
@@ -108,7 +108,7 @@ async function fanOutOne(
     const deliveries: { eventSeq: number; prevSeq: number | null }[] = [];
     for (const row of events) {
       lastRead = row.seq;
-      if (subscriptionMatches(matchable, matchableOf(row))) {
+      if (subscriptionMatches(matchable, row)) {
         deliveries.push({ eventSeq: row.seq, prevSeq: lastMatched });
         lastMatched = row.seq;
       }
