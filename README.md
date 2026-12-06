@@ -270,20 +270,24 @@ if (
 
 Each tool makes one API call. Its input is the call's path parameters, query, and body in one object, with the route's own schemas. A tool answers with the JSON of the API's response. A problem from the API comes back as a tool error that carries the problem document. Input that the route's schema refuses comes back as a tool error, and the tool makes no call.
 
-| Tool                 | API call                                                                                                                                             |
-| -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `get_task`           | `GET /api/v1/tasks/{ref}`. `id` is the task's identifier, such as `ENG-42`, or its UUID. `include` is the query parameter.                           |
-| `list_tasks`         | `GET /api/v1/tasks`, with the same filters.                                                                                                          |
-| `save_task`          | `POST /api/v1/tasks` without `id`. `PATCH /api/v1/tasks/{ref}` with `id`.                                                                            |
-| `list_comments`      | `GET /api/v1/tasks/{ref}/comments`, with the task in `taskId`.                                                                                       |
-| `save_comment`       | `POST /api/v1/tasks/{ref}/comments` without `id`, with `taskId`, `body`, `type`, and `parentId`. `PATCH /api/v1/comments/{id}` with `id` and `body`. |
-| `delete_comment`     | `DELETE /api/v1/comments/{id}`.                                                                                                                      |
-| `list_projects`      | `GET /api/v1/projects`.                                                                                                                              |
-| `get_project`        | `GET /api/v1/projects/{key}`, with the key in `query`.                                                                                               |
-| `list_task_statuses` | `GET /api/v1/projects/{key}/statuses`, with the key in `project`.                                                                                    |
-| `list_task_labels`   | `GET /api/v1/labels`.                                                                                                                                |
-| `list_users`         | `GET /api/v1/actors`.                                                                                                                                |
-| `get_user`           | `GET /api/v1/me` when `query` is `me`. `GET /api/v1/actors/{id}` when `query` is an actor ID.                                                        |
+| Tool                 | API call                                                                                                                                                          |
+| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `get_task`           | `GET /api/v1/tasks/{ref}`. `id` is the task's identifier, such as `ENG-42`, or its UUID. `include` is the query parameter.                                        |
+| `list_tasks`         | `GET /api/v1/tasks`, with the same filters.                                                                                                                       |
+| `save_task`          | `POST /api/v1/tasks` without `id`. `PATCH /api/v1/tasks/{ref}` with `id`.                                                                                         |
+| `list_comments`      | `GET /api/v1/tasks/{ref}/comments`, with the task in `taskId`.                                                                                                    |
+| `save_comment`       | `POST /api/v1/tasks/{ref}/comments` without `id`, with `taskId`, `body`, `type`, and `parentId`. `PATCH /api/v1/comments/{id}` with `id` and `body`.              |
+| `delete_comment`     | `DELETE /api/v1/comments/{id}`.                                                                                                                                   |
+| `list_projects`      | `GET /api/v1/projects`.                                                                                                                                           |
+| `get_project`        | `GET /api/v1/projects/{key}`, with the key in `query`.                                                                                                            |
+| `list_task_statuses` | `GET /api/v1/projects/{key}/statuses`, with the key in `project`.                                                                                                 |
+| `get_task_status`    | `GET /api/v1/projects/{key}/statuses`, with the key in `project`. Answers the status whose ID is `id` or whose name is `name`, or a tool error when none matches. |
+| `list_task_labels`   | `GET /api/v1/labels`.                                                                                                                                             |
+| `save_task_label`    | `POST /api/v1/labels` without `id`. `PATCH /api/v1/labels/{id}` with `id`.                                                                                        |
+| `list_users`         | `GET /api/v1/actors`.                                                                                                                                             |
+| `get_user`           | `GET /api/v1/actors/{id}`, with the ID in `query`.                                                                                                                |
+| `whoami`             | `GET /api/v1/me`.                                                                                                                                                 |
+| `get_workspace`      | `GET /api/v1/workspace`.                                                                                                                                          |
 
 To add Resolay to an MCP client, run `pnpm build` and point the client at the built binary:
 

@@ -4,7 +4,14 @@ import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
-import { ActorSummary, Comment, Me, page } from "@resolay/schema";
+import {
+  ActorSummary,
+  Comment,
+  Me,
+  page,
+  Status,
+  Workspace,
+} from "@resolay/schema";
 import { describe, expect, onTestFinished, test } from "vitest";
 import { listen, send } from "./client.ts";
 import {
@@ -66,17 +73,47 @@ describe("the resolay CLI", () => {
     onTestFinished(() => mcp.close());
 
     const { tools } = await mcp.listTools();
-    expect(tools).toHaveLength(12);
+    expect(tools).toHaveLength(16);
 
     const me = Me.parse(
       jsonOf(
         (await mcp.callTool({
-          name: "get_user",
-          arguments: { query: "me" },
+          name: "whoami",
+          arguments: {},
         })) as CallToolResult,
       ),
     );
     expect(me).toMatchObject({ id: coder.id, kind: "agent" });
+    expect(
+      Workspace.parse(
+        jsonOf(
+          (await mcp.callTool({
+            name: "get_workspace",
+            arguments: {},
+          })) as CallToolResult,
+        ),
+      ),
+    ).toEqual(
+      Workspace.parse(
+        (await send(workspace.app, "GET", "/api/v1/workspace", { as: asCoder }))
+          .body,
+      ),
+    );
+    const [backlog] = (
+      (
+        await send(workspace.app, "GET", "/api/v1/projects/ENG/statuses", {
+          as: asCoder,
+        })
+      ).body as { data: unknown[] }
+    ).data.map((status) => Status.parse(status));
+    expect(
+      jsonOf(
+        (await mcp.callTool({
+          name: "get_task_status",
+          arguments: { project: "ENG", name: backlog?.name },
+        })) as CallToolResult,
+      ),
+    ).toEqual(backlog);
 
     const posted = Comment.parse(
       jsonOf(

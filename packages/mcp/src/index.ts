@@ -3,13 +3,16 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import {
   CreateComment,
+  CreateLabel,
   CreateTask,
   createCommentRoute,
+  createLabelRoute,
   createTaskRoute,
   deleteCommentRoute,
   getActorRoute,
   getProjectRoute,
   getTaskRoute,
+  getWorkspaceRoute,
   listActorsRoute,
   listCommentsRoute,
   listLabelsRoute,
@@ -17,9 +20,12 @@ import {
   listStatusesRoute,
   listTasksRoute,
   meRoute,
+  StatusId,
   UpdateComment,
+  UpdateLabel,
   UpdateTask,
   updateCommentRoute,
+  updateLabelRoute,
   updateTaskRoute,
 } from "@resolay/schema";
 import { type Client, ProblemError } from "@resolay/sdk";
@@ -40,14 +46,23 @@ function resultOf(body: Answer): CallToolResult {
       };
 }
 
+function refused(error: unknown): CallToolResult {
+  if (!(error instanceof ProblemError)) throw error;
+  return { ...resultOf(error.problem), isError: true };
+}
+
 async function answer(call: () => Promise<Answer>): Promise<CallToolResult> {
   try {
     return resultOf(await call());
   } catch (error) {
-    if (!(error instanceof ProblemError)) throw error;
-    return { ...resultOf(error.problem), isError: true };
+    return refused(error);
   }
 }
+
+const noMatchingStatus: CallToolResult = {
+  content: [{ type: "text", text: "No status of the project matches." }],
+  isError: true,
+};
 
 function invalid(error: z.ZodError): CallToolResult {
   return {
@@ -230,6 +245,31 @@ export function createMcpServer(client: Client): McpServer {
   );
 
   server.registerTool(
+    "get_task_status",
+    {
+      description: "Get a project's task status by its ID or name.",
+      inputSchema: z.object({
+        project: listStatusesRoute.request.params.shape.key,
+        id: StatusId.optional(),
+        name: z.string().optional(),
+      }),
+    },
+    async ({ project, id, name }) => {
+      try {
+        const { data } = await client.request(listStatusesRoute, {
+          params: { key: project },
+        });
+        const status = data.find(
+          (each) => each.id === id || each.name === name,
+        );
+        return status === undefined ? noMatchingStatus : resultOf(status);
+      } catch (error) {
+        return refused(error);
+      }
+    },
+  );
+
+  server.registerTool(
     "list_task_labels",
     {
       description:
@@ -237,6 +277,34 @@ export function createMcpServer(client: Client): McpServer {
       inputSchema: listLabelsRoute.request.query,
     },
     (query) => answer(() => client.request(listLabelsRoute, { query })),
+  );
+
+  server.registerTool(
+    "save_task_label",
+    {
+      description: "Create a label, or update the label named by `id`.",
+      inputSchema: z
+        .strictObject({
+          id: updateLabelRoute.request.params.shape.id,
+          ...UpdateLabel.shape,
+          projectId: CreateLabel.shape.projectId.unwrap(),
+        })
+        .partial(),
+    },
+    ({ id, ...fields }) => {
+      if (id === undefined) {
+        const body = CreateLabel.safeParse(fields);
+        if (!body.success) return invalid(body.error);
+        return answer(() =>
+          client.request(createLabelRoute, { body: body.data }),
+        );
+      }
+      const body = UpdateLabel.safeParse(fields);
+      if (!body.success) return invalid(body.error);
+      return answer(() =>
+        client.request(updateLabelRoute, { params: { id }, body: body.data }),
+      );
+    },
   );
 
   server.registerTool(
@@ -251,20 +319,23 @@ export function createMcpServer(client: Client): McpServer {
   server.registerTool(
     "get_user",
     {
-      description: "Get yourself with `me`, or a person or agent by ID.",
-      inputSchema: z.object({
-        query: z.union([
-          z.literal("me"),
-          getActorRoute.request.params.shape.id,
-        ]),
-      }),
+      description: "Get a person or agent by ID.",
+      inputSchema: z.object({ query: getActorRoute.request.params.shape.id }),
     },
     ({ query }) =>
-      answer(() =>
-        query === "me"
-          ? client.request(meRoute)
-          : client.request(getActorRoute, { params: { id: query } }),
-      ),
+      answer(() => client.request(getActorRoute, { params: { id: query } })),
+  );
+
+  server.registerTool(
+    "whoami",
+    { description: "Get the calling person or agent." },
+    () => answer(() => client.request(meRoute)),
+  );
+
+  server.registerTool(
+    "get_workspace",
+    { description: "Get the workspace." },
+    () => answer(() => client.request(getWorkspaceRoute)),
   );
 
   return server;

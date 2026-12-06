@@ -6,9 +6,11 @@ import {
   ActorSummary,
   Comment,
   CreateComment,
+  CreateLabel,
   CreateTask,
   deleteCommentRoute,
   getTaskRoute,
+  Label,
   listActorsRoute,
   listCommentsRoute,
   listLabelsRoute,
@@ -17,9 +19,11 @@ import {
   Me,
   page,
   problemType,
+  Status,
   TaskDetail,
   TaskWriteResult,
   UpdateComment,
+  UpdateLabel,
   UpdateTask,
 } from "@resolay/schema";
 import { createClient } from "@resolay/sdk";
@@ -53,9 +57,13 @@ const toolFields = {
   list_projects: fieldsOf(listProjectsRoute.request.query),
   get_project: ["query"],
   list_task_statuses: ["project"],
+  get_task_status: ["project", "id", "name"],
   list_task_labels: fieldsOf(listLabelsRoute.request.query),
+  save_task_label: ["id", ...fieldsOf(CreateLabel), ...fieldsOf(UpdateLabel)],
   list_users: fieldsOf(listActorsRoute.request.query),
   get_user: ["query"],
+  whoami: [],
+  get_workspace: [],
 };
 
 async function connect(url: string, as: Credentials): Promise<Client> {
@@ -113,7 +121,7 @@ async function commentsOf(
 }
 
 describe("the MCP server", () => {
-  test("lists exactly the twelve tools", async () => {
+  test("lists exactly the sixteen tools", async () => {
     const { mcp } = await team();
     const { tools } = await mcp.listTools();
     expect(tools.map((tool) => tool.name).sort()).toEqual(
@@ -127,9 +135,13 @@ describe("the MCP server", () => {
         "list_projects",
         "get_project",
         "list_task_statuses",
+        "get_task_status",
         "list_task_labels",
+        "save_task_label",
         "list_users",
         "get_user",
+        "whoami",
+        "get_workspace",
       ].sort(),
     );
   });
@@ -285,9 +297,9 @@ describe("the MCP server", () => {
     });
   });
 
-  test("get_user answers me with the calling agent, and an ID with that actor", async () => {
+  test("whoami answers the calling agent, and get_user answers the actor with that ID", async () => {
     const { mia, coder, mcp } = await team();
-    const me = Me.parse(answered(await call(mcp, "get_user", { query: "me" })));
+    const me = Me.parse(answered(await call(mcp, "whoami", {})));
     expect(me).toMatchObject({
       id: coder.id,
       kind: "agent",
@@ -299,6 +311,72 @@ describe("the MCP server", () => {
         answered(await call(mcp, "get_user", { query: mia.id })),
       ),
     ).toMatchObject({ id: mia.id, kind: "human", handle: "mia" });
+    expect((await call(mcp, "get_user", { query: "me" })).isError).toBe(true);
+  });
+
+  test("get_task_status finds a project's status by ID or by name, and answers isError when none matches", async () => {
+    const { workspace, asCoder, mcp } = await team();
+    const listed = await send(
+      workspace.app,
+      "GET",
+      "/api/v1/projects/ENG/statuses",
+      { as: asCoder },
+    );
+    const [first, second] = (listed.body as { data: unknown[] }).data.map(
+      (status) => Status.parse(status),
+    );
+    if (first === undefined || second === undefined) {
+      throw new Error("The project has fewer than two statuses");
+    }
+    expect(
+      answered(
+        await call(mcp, "get_task_status", { project: "ENG", id: first.id }),
+      ),
+    ).toEqual(first);
+    expect(
+      answered(
+        await call(mcp, "get_task_status", {
+          project: "ENG",
+          name: second.name,
+        }),
+      ),
+    ).toEqual(second);
+    const unmatched = await call(mcp, "get_task_status", {
+      project: "ENG",
+      name: "No such status",
+    });
+    expect(unmatched.isError).toBe(true);
+    const missingProject = await call(mcp, "get_task_status", {
+      project: "NOPE",
+      name: first.name,
+    });
+    expect(missingProject.isError).toBe(true);
+    expect(jsonOf(missingProject)).toMatchObject({ status: 404 });
+  });
+
+  test("save_task_label creates a project label as a project admin, then renames it", async () => {
+    const { workspace, coder, project, mcp } = await team();
+    await setMember(workspace, "ENG", coder.id, "admin");
+    const created = Label.parse(
+      answered(
+        await call(mcp, "save_task_label", {
+          name: "Parser",
+          color: "#00aa55",
+          projectId: project.id,
+        }),
+      ),
+    );
+    expect(created).toMatchObject({
+      name: "Parser",
+      projectId: project.id,
+      groupId: null,
+    });
+    const renamed = Label.parse(
+      answered(
+        await call(mcp, "save_task_label", { id: created.id, name: "Lexer" }),
+      ),
+    );
+    expect(renamed).toEqual({ ...created, name: "Lexer" });
   });
 
   test("the read tools answer what the API answers for the same request", async () => {
@@ -354,6 +432,9 @@ describe("the MCP server", () => {
       ],
       ["list_task_labels", { project: "ENG" }, "/api/v1/labels?project=ENG"],
       ["list_users", { limit: 1 }, "/api/v1/actors?limit=1"],
+      ["get_user", { query: mia.id }, `/api/v1/actors/${mia.id}`],
+      ["whoami", {}, "/api/v1/me"],
+      ["get_workspace", {}, "/api/v1/workspace"],
     ];
     for (const [name, args, path] of reads) {
       const sent = await send(workspace.app, "GET", path, { as: asCoder });
