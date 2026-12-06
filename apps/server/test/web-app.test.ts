@@ -1,0 +1,98 @@
+import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { problemMediaType } from "@resolay/schema";
+import pg from "pg";
+import { beforeAll, describe, expect, test } from "vitest";
+import { loadWebApp, type WebApp } from "../src/http/web-app.ts";
+import { appFor, type TestApp } from "./client.ts";
+
+const indexHtml =
+  '<!doctype html><title>Resolay</title><div id="root"></div><script type="module" src="/assets/index-3f2a1b.js"></script>';
+const script = 'document.title = "Resolay";\n'.repeat(100);
+
+let app: TestApp;
+
+beforeAll(async () => {
+  const directory = await mkdtemp(join(tmpdir(), "resolay-web-"));
+  const root = join(directory, "dist");
+  await mkdir(join(root, "assets"), { recursive: true });
+  await writeFile(join(root, "index.html"), indexHtml);
+  await writeFile(join(root, "assets", "index-3f2a1b.js"), script);
+  await writeFile(join(root, "favicon.svg"), "<svg/>");
+  await writeFile(join(directory, "secret.txt"), "outside the web app");
+  const webApp = (await loadWebApp(join(root, "index.html"))) as WebApp;
+  const unreachable = new pg.Pool({
+    connectionString: "postgres://nobody@127.0.0.1:1/none",
+  });
+  app = appFor({ pool: unreachable }, { webApp });
+});
+
+describe("the web app", () => {
+  test.each(["/", "/setup", "/tasks/ENG-1", "/sign-in?redirect=%2F"])(
+    "GET %s answers the app's index.html, revalidated on every load",
+    async (path) => {
+      const response = await app.request(path);
+      expect(response.status).toBe(200);
+      expect(response.headers.get("content-type")).toMatch(/^text\/html/);
+      expect(response.headers.get("cache-control")).toBe("no-cache");
+      expect(await response.text()).toBe(indexHtml);
+    },
+  );
+
+  test("a hashed asset is served with a year-long immutable cache", async () => {
+    const response = await app.request("/assets/index-3f2a1b.js");
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toMatch(/^text\/javascript/);
+    expect(response.headers.get("cache-control")).toBe(
+      "public, max-age=31536000, immutable",
+    );
+    expect(await response.text()).toBe(script);
+  });
+
+  test("the index and the assets are gzipped for clients that accept it", async () => {
+    for (const [path, content] of [
+      ["/tasks/ENG-1", indexHtml],
+      ["/assets/index-3f2a1b.js", script],
+    ] as const) {
+      const response = await app.request(path, {
+        headers: { "accept-encoding": "gzip, deflate, br" },
+      });
+      expect(response.headers.get("content-encoding")).toBe("gzip");
+      const body = response.body?.pipeThrough(new DecompressionStream("gzip"));
+      expect(await new Response(body).text()).toBe(content);
+    }
+  });
+
+  test("a file outside assets is served but revalidated", async () => {
+    const response = await app.request("/favicon.svg");
+    expect(response.status).toBe(200);
+    expect(response.headers.get("cache-control")).toBe("no-cache");
+  });
+
+  test("a path that climbs out of the build gets the index, not the file", async () => {
+    const response = await app.request("/..%2fsecret.txt");
+    expect(await response.text()).toBe(indexHtml);
+  });
+
+  test("an unknown API path answers a 404 problem, not the app", async () => {
+    for (const path of ["/api/v1/nothing-here", "/api/v2/tasks"]) {
+      const response = await app.request(path);
+      expect(response.status).toBe(404);
+      expect(response.headers.get("content-type")).toBe(problemMediaType);
+      expect(await response.json()).toMatchObject({
+        type: "urn:resolay:problem:not-found",
+      });
+    }
+  });
+
+  test("health checks keep answering JSON", async () => {
+    const response = await app.request("/healthz");
+    expect(await response.json()).toEqual({ status: "ok" });
+  });
+});
+
+test("a missing build loads as no web app", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "resolay-web-"));
+  expect(await loadWebApp(join(directory, "index.html"))).toBeNull();
+});

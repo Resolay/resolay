@@ -1,10 +1,7 @@
 import { sessionCookieName } from "@resolay/schema";
 import { database } from "../src/db/client.ts";
-import {
-  type EgressAllowList,
-  parseEgressAllow,
-} from "../src/events/egress.ts";
-import { createApp } from "../src/http/app.ts";
+import { parseEgressAllow } from "../src/events/egress.ts";
+import { type AppDependencies, createApp } from "../src/http/app.ts";
 import { parseTrustedProxies } from "../src/http/client-address.ts";
 import { parseSecretKey, type SecretKey } from "../src/secret-box.ts";
 import type { TestDatabase } from "./database.ts";
@@ -19,7 +16,7 @@ export type TestApp = ReturnType<typeof createApp>;
 
 export function appFor(
   { pool }: Pick<TestDatabase, "pool">,
-  egressAllow: EgressAllowList = loopbackAllowed,
+  overrides: Partial<Pick<AppDependencies, "egressAllow" | "webApp">> = {},
 ): TestApp {
   return createApp({
     pool,
@@ -27,7 +24,9 @@ export function appFor(
     publicUrl,
     trustedProxies: parseTrustedProxies(undefined),
     secretKey,
-    egressAllow,
+    egressAllow: loopbackAllowed,
+    webApp: null,
+    ...overrides,
   });
 }
 
