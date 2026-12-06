@@ -90,6 +90,7 @@ export function ChatChannels({
   const remove = useMutation({
     mutationFn: (id: ChatIntegrationId) =>
       api.request(deleteChatIntegrationRoute, { params: { id } }),
+    onMutate: () => ping.reset(),
     onSuccess: refresh,
   });
   const urlError = fieldErrors(add.error).get("/url");
@@ -127,7 +128,9 @@ export function ChatChannels({
                   <Button
                     variant="ghost"
                     aria-label={`Send test message to ${name}`}
-                    disabled={ping.isPending}
+                    disabled={
+                      ping.isPending && ping.variables === integration.id
+                    }
                     onClick={() => ping.mutate(integration.id)}
                   >
                     Send test message
