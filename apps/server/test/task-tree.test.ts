@@ -214,7 +214,9 @@ describe("the task tree", () => {
     });
     expect(
       event?.data.children
-        .map((child) => [child.identifier, child.statusType])
+        .map((child) =>
+          "hidden" in child ? ["hidden"] : [child.identifier, child.statusType],
+        )
         .sort(),
     ).toEqual(
       [

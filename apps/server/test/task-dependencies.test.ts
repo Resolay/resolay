@@ -266,7 +266,11 @@ describe("dependencies", () => {
     });
     expect(
       unblocked?.data.blockers
-        .map((blocker) => [blocker.identifier, blocker.statusType])
+        .map((blocker) =>
+          "hidden" in blocker
+            ? ["hidden"]
+            : [blocker.identifier, blocker.statusType],
+        )
         .sort(),
     ).toEqual(
       [
@@ -312,6 +316,7 @@ describe("dependencies", () => {
       {
         id: blocker.id,
         identifier: blocker.identifier,
+        projectId: id,
         statusType: "canceled",
       },
     ]);
@@ -340,7 +345,12 @@ describe("dependencies", () => {
     const [unblocked, ...more] = unblockedOf(await since(from), blocked);
     expect(more).toEqual([]);
     expect(unblocked?.data.blockers).toEqual([
-      { id: done.id, identifier: done.identifier, statusType: "completed" },
+      {
+        id: done.id,
+        identifier: done.identifier,
+        projectId: done.projectId,
+        statusType: "completed",
+      },
     ]);
     expect(unblocked?.data.object.isBlocked).toBe(false);
     expect((await readTask(workspace, alice, blocked.id)).isBlocked).toBe(

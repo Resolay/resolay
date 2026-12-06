@@ -49,6 +49,8 @@ const statusTypes: StatusType[] = [
 ];
 const statuses: StatusOption[] = statusTypes.map((type, i) => ({
   id: StatusId.parse(uuid("00000003", i)),
+  projectId,
+  name: type,
   type,
 }));
 
@@ -193,6 +195,7 @@ class Model {
     return {
       id,
       identifier: this.task(id).identifier,
+      projectId,
       statusType: this.type(id),
     };
   }

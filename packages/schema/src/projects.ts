@@ -74,11 +74,16 @@ export const CreateProject = z
 export type CreateProject = z.infer<typeof CreateProject>;
 
 export const UpdateProject = z
-  .strictObject({ name: ProjectName, agentGuidance: AgentGuidance.nullable() })
+  .strictObject({
+    key: ProjectKey.openapi({
+      description:
+        "A new key. Every task identifier of the project changes to it, such as NEW-12, and every earlier identifier keeps resolving to the same task. A key stays reserved for the project that used it, so the project can switch back to one of its earlier keys, and no other project can take it.",
+    }),
+    name: ProjectName,
+    agentGuidance: AgentGuidance.nullable(),
+  })
   .partial()
-  .openapi("UpdateProject", {
-    description: "The key never changes, so it is not accepted here.",
-  });
+  .openapi("UpdateProject");
 export type UpdateProject = z.infer<typeof UpdateProject>;
 
 export const ProjectMember = z
@@ -95,7 +100,12 @@ const json = <Schema extends z.ZodType>(schema: Schema) => ({
   content: { "application/json": { schema } },
 });
 
-export const projectParams = z.object({ key: ProjectKey });
+export const projectParams = z.object({
+  key: ProjectKey.openapi({
+    description:
+      "The project's key, or any key it used before. Responses carry the current key.",
+  }),
+});
 const memberParams = projectParams.extend({ actorId: ActorId });
 
 export const projectNotFoundResponse = problemResponse(
@@ -104,6 +114,10 @@ export const projectNotFoundResponse = problemResponse(
 
 export const settingsForbiddenResponse = problemResponse(
   "The caller is a member but not an admin of the project, is not a workspace admin, lacks the `tasks:write` scope, or the origin does not match.",
+);
+
+const keyTaken = problemResponse(
+  "`project-key-taken`: another project uses this key now or used it before.",
 );
 
 export const listProjectsRoute = createRoute({
@@ -141,7 +155,7 @@ export const createProjectRoute = createRoute({
     403: problemResponse(
       "The credentials lack the `tasks:write` scope, or the origin does not match.",
     ),
-    409: problemResponse("Another project already uses this key."),
+    409: keyTaken,
   },
 });
 
@@ -175,6 +189,7 @@ export const updateProjectRoute = createRoute({
     401: unauthenticatedResponse,
     403: settingsForbiddenResponse,
     404: projectNotFoundResponse,
+    409: keyTaken,
   },
 });
 

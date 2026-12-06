@@ -88,6 +88,9 @@ export async function bootstrapWorkspace(
         },
         created.user.id,
       );
+      if ("problem" in project) {
+        throw new Error("The first project's key cannot be taken yet");
+      }
       await tx.delete(setupToken);
       await audit(tx, {
         action: "setup",

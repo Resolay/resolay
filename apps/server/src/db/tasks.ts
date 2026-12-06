@@ -53,6 +53,7 @@ import {
   type TaskContext,
   type TaskGraphContext,
   type TaskPatch,
+  type TaskPlace,
   type TaskRefusal,
   type TaskTarget,
   type TaskWrite,
@@ -61,16 +62,18 @@ import {
 import { type NewEvent, type Refusable, systemActor } from "../events/log.ts";
 import { one, type Queryable, type Transaction } from "./client.ts";
 import { lockTaskGraph } from "./locks.ts";
-import { projectFor, statusesOf } from "./projects.ts";
+import { projectFor, projectKeyIs, statusesOf } from "./projects.ts";
 import {
   actor,
   comment,
   dependency,
   label,
   project,
+  projectKey,
   projectMember,
   status,
   task,
+  taskAlias,
   taskChange,
   taskLabel,
 } from "./schema.ts";
@@ -140,14 +143,17 @@ export function toTask(row: TaskRow): Task {
   });
 }
 
+const nodeColumns = {
+  id: task.id,
+  projectId: task.projectId,
+  key: project.key,
+  number: task.number,
+  statusType: status.type,
+};
+
 function nodesQuery(db: Queryable) {
   return db
-    .select({
-      id: task.id,
-      key: project.key,
-      number: task.number,
-      statusType: status.type,
-    })
+    .select(nodeColumns)
     .from(task)
     .innerJoin(project, eq(project.id, task.projectId))
     .innerJoin(status, eq(status.id, task.statusId));
@@ -155,6 +161,7 @@ function nodesQuery(db: Queryable) {
 
 function toNode(row: {
   id: TaskId;
+  projectId: ProjectId;
   key: string;
   number: number;
   statusType: StatusType;
@@ -162,6 +169,7 @@ function toNode(row: {
   return {
     id: row.id,
     identifier: TaskIdentifier.parse(`${row.key}-${row.number}`),
+    projectId: row.projectId,
     statusType: row.statusType,
   };
 }
@@ -170,7 +178,10 @@ function refCondition(ref: TaskRef): SQL {
   const identifier = taskIdentifierPattern.exec(ref);
   if (!identifier) return eq(task.id, TaskId.parse(ref));
   const [, key = "", number = ""] = identifier;
-  return and(eq(project.key, key), eq(task.number, Number(number))) as SQL;
+  return inArray(
+    task.id,
+    sql`(select ${taskAlias.taskId} from ${taskAlias} join ${projectKey} on ${projectKey.projectId} = ${taskAlias.projectId} where ${projectKey.key} = ${key} and ${taskAlias.number} = ${Number(number)})`,
+  );
 }
 
 export function visibleTo(user: User): SQL | undefined {
@@ -241,13 +252,7 @@ export async function dependentsWhere(
   const rows = await tasksQuery(db).where(condition).orderBy(asc(task.id));
   if (rows.length === 0) return [];
   const blockers = await db
-    .select({
-      blockedId: dependency.blockedId,
-      id: task.id,
-      key: project.key,
-      number: task.number,
-      statusType: status.type,
-    })
+    .select({ blockedId: dependency.blockedId, ...nodeColumns })
     .from(dependency)
     .innerJoin(task, eq(task.id, dependency.blockerId))
     .innerJoin(project, eq(project.id, task.projectId))
@@ -293,8 +298,10 @@ async function graphContext(
   tx: Transaction,
   before: LoadedTask | null,
   patch: TaskPatch,
+  moved: boolean,
 ): Promise<TaskGraphContext> {
-  const statusMoves = before !== null && patch.statusId !== undefined;
+  const statusMoves =
+    before !== null && (moved || patch.statusId !== undefined);
   return {
     waitsOnBlocker: before?.waitsOnBlocker ?? false,
     parentLine: patch.parentId ? await lineOf(tx, patch.parentId) : [],
@@ -323,17 +330,19 @@ function handOffTargets(patch: TaskPatch): ActorId[] {
 async function lockActiveMembers(
   tx: Transaction,
   projectId: ProjectId,
-  actorIds: readonly ActorId[],
+  actorIds: readonly ActorId[] | "everyone",
 ): Promise<Set<ActorId>> {
-  const ids = [...new Set(actorIds)].sort();
-  if (ids.length === 0) return new Set();
+  const ids = actorIds === "everyone" ? [] : [...new Set(actorIds)].sort();
+  if (actorIds !== "everyone" && ids.length === 0) return new Set();
   const held = await tx
     .select({ actorId: projectMember.actorId })
     .from(projectMember)
     .where(
       and(
         eq(projectMember.projectId, projectId),
-        inArray(projectMember.actorId, ids),
+        actorIds === "everyone"
+          ? undefined
+          : inArray(projectMember.actorId, ids),
       ),
     )
     .orderBy(asc(projectMember.actorId))
@@ -354,18 +363,25 @@ async function lockActiveMembers(
   return new Set(active.map((row) => ActorId.parse(row.id)));
 }
 
-async function allocateNumber(
+async function allocatePlace(
   tx: Transaction,
   projectId: ProjectId,
-): Promise<number> {
-  const { number } = one(
+): Promise<TaskPlace> {
+  const { key, number } = one(
     await tx
       .update(project)
       .set({ nextNumber: sql`${project.nextNumber} + 1` })
       .where(eq(project.id, projectId))
-      .returning({ number: sql<number>`${project.nextNumber} - 1` }),
+      .returning({
+        key: project.key,
+        number: sql<number>`${project.nextNumber} - 1`,
+      }),
   );
-  return number;
+  return {
+    projectId,
+    number,
+    identifier: TaskIdentifier.parse(`${key}-${number}`),
+  };
 }
 
 const NewRowIds = z.object({
@@ -457,13 +473,26 @@ async function loadContext(
   labels: Placements,
   ids: NewRowIds,
 ): Promise<TaskContext> {
-  const statuses = await statusesOf(tx, projectId);
+  const source = before?.task.projectId ?? projectId;
+  const moved = source !== projectId;
+  const statuses = [
+    ...(await statusesOf(tx, projectId)),
+    ...(moved ? await statusesOf(tx, source) : []),
+  ];
   return {
     statuses: statuses.map((row) => ({
       id: StatusId.parse(row.id),
+      projectId: row.projectId,
+      name: row.name,
       type: row.type,
     })),
-    labels,
+    labels:
+      moved && before
+        ? new Map([
+            ...(await labelPlacements(tx, before.task.labelIds, "read")),
+            ...labels,
+          ])
+        : labels,
     actors: await actorRefs(tx, [
       before?.task.assigneeId,
       before?.task.delegateId,
@@ -473,7 +502,7 @@ async function loadContext(
     mentions: patch.handoffNote
       ? await resolveMentions(tx, patch.handoffNote)
       : [],
-    graph: await graphContext(tx, before, patch),
+    graph: await graphContext(tx, before, patch, moved),
     at: ids.at,
     ids: { change: ids.change, comment: ids.comment },
   };
@@ -503,17 +532,26 @@ async function saveTaskWrite(
     completedAt: dateOrNull(after.completedAt),
     canceledAt: dateOrNull(after.canceledAt),
   };
+  const place = {
+    projectId: after.projectId,
+    number: after.number,
+  };
+  if (target === "create" || change.changes.projectId) {
+    await tx.insert(taskAlias).values({ ...place, taskId: after.id });
+  }
   if (target === "create") {
     await tx.insert(task).values({
       ...fields,
+      ...place,
       id: after.id,
-      projectId: after.projectId,
-      number: after.number,
       creatorId: after.creatorId,
       createdAt: new Date(after.createdAt),
     });
   } else {
-    await tx.update(task).set(fields).where(eq(task.id, after.id));
+    await tx
+      .update(task)
+      .set({ ...fields, ...place })
+      .where(eq(task.id, after.id));
   }
   const labels = change.changes.labelIds;
   if (labels) {
@@ -578,15 +616,19 @@ async function writeTask(
   by: Writer,
   members: ReadonlySet<ActorId>,
   labels: Placements,
+  destination?: TaskPlace,
 ): Promise<Refusable<TaskWrite, TaskRefusal>> {
   const ids = await newRowIds(tx);
+  const projectId = destination?.projectId ?? before.task.projectId;
   return applyAndSave(
     tx,
-    { kind: "update", task: before.task },
+    destination
+      ? { kind: "update", task: before.task, destination }
+      : { kind: "update", task: before.task },
     patch,
     by,
     members,
-    await loadContext(tx, before.task.projectId, before, patch, labels, ids),
+    await loadContext(tx, projectId, before, patch, labels, ids),
   );
 }
 
@@ -685,15 +727,9 @@ export async function createTask(
   if (!patch) return { refusal: { problem: "not-found" } };
   const members = await lockActiveMembers(tx, projectId, handOffTargets(patch));
   const labels = await labelPlacements(tx, patch.labelIds, "lock");
-  const number = await allocateNumber(tx, projectId);
+  const place = await allocatePlace(tx, projectId);
   const ids = await newRowIds(tx);
-  const seed = {
-    id: ids.task,
-    identifier: TaskIdentifier.parse(`${lookup.found.row.key}-${number}`),
-    projectId,
-    number,
-    creatorId: by.id,
-  };
+  const seed = { ...place, id: ids.task, creatorId: by.id };
   return applyAndSave(
     tx,
     { kind: "create", seed },
@@ -718,21 +754,34 @@ export async function updateTask(
 > {
   const located = await locateTask(tx, by, ref);
   if (!located) return { refusal: { problem: "not-found" } };
-  if (movesInGraph(request)) await lockTaskGraph(tx);
-  const patch = await withParent(tx, by, request);
+  const { projectId: destinationId, ...fields } = request;
+  const moves =
+    destinationId !== undefined && destinationId !== located.projectId;
+  if (moves) {
+    const lookup = await projectFor(
+      tx,
+      by,
+      eq(project.id, destinationId),
+      "read",
+    );
+    if ("problem" in lookup) return { refusal: { problem: "not-found" } };
+  }
+  if (moves || movesInGraph(fields)) await lockTaskGraph(tx);
+  const patch = await withParent(tx, by, fields);
   if (!patch) return { refusal: { problem: "not-found" } };
-  const members = await lockActiveMembers(
-    tx,
-    located.projectId,
-    handOffTargets(patch),
-  );
+  const members = moves
+    ? await lockActiveMembers(tx, destinationId, "everyone")
+    : await lockActiveMembers(tx, located.projectId, handOffTargets(patch));
   const labels = await labelPlacements(tx, patch.labelIds, "lock");
+  const destination = moves
+    ? await allocatePlace(tx, destinationId)
+    : undefined;
   const before = await lockTask(tx, located.id);
   const { version } = before.task;
   if (expectedVersion !== null && expectedVersion !== version) {
     return { refusal: { problem: "precondition-failed", version } };
   }
-  return writeTask(tx, before, patch, by, members, labels);
+  return writeTask(tx, before, patch, by, members, labels, destination);
 }
 
 export async function setTaskArchived(
@@ -744,9 +793,13 @@ export async function setTaskArchived(
   const located = await locateTask(tx, by, ref);
   if (!located) return { refusal: { problem: "not-found" } };
   const before = await lockTask(tx, located.id);
-  const { at } = await newRowIds(tx);
-  const { task: after, events } = archiveTask(before.task, archived, by, at);
-  if (events.length > 0) {
+  const { at, change: changeId } = await newRowIds(tx);
+  const {
+    task: after,
+    change,
+    events,
+  } = archiveTask(before.task, archived, by, { at, changeId });
+  if (change) {
     await tx
       .update(task)
       .set({
@@ -755,6 +808,10 @@ export async function setTaskArchived(
         updatedAt: new Date(after.updatedAt),
       })
       .where(eq(task.id, after.id));
+    await tx.insert(taskChange).values({
+      ...change,
+      createdAt: new Date(change.createdAt),
+    });
   }
   return { result: after, events };
 }
@@ -893,7 +950,7 @@ export async function listTasks(
     const lookup = await projectFor(
       db,
       user,
-      eq(project.key, query.project),
+      projectKeyIs(query.project),
       "read",
     );
     if ("problem" in lookup) return { problem: "not-found" };

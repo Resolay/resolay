@@ -27,7 +27,8 @@ export const TaskIdentifier = z
 export type TaskIdentifier = z.infer<typeof TaskIdentifier>;
 
 export const TaskRef = z.union([TaskId, TaskIdentifier]).openapi("TaskRef", {
-  description: "A task's UUID or its identifier, such as ENG-42.",
+  description:
+    "A task's UUID or its identifier, such as ENG-42. Every identifier the task had before a move or a project key change keeps resolving to it, and responses carry the current one.",
 });
 export type TaskRef = z.infer<typeof TaskRef>;
 
@@ -147,16 +148,30 @@ export const ResolvedStatusType = StatusType.extract([
 ]).openapi("ResolvedStatusType");
 export type ResolvedStatusType = z.infer<typeof ResolvedStatusType>;
 
+export const HiddenTask = z
+  .object({ id: TaskId, hidden: z.literal(true) })
+  .openapi("HiddenTask", {
+    description:
+      "A task the caller cannot read, named by its ID only: no identifier, title, or status. It stands wherever a readable task would be named: graph nodes, the `blockers` and `children` of events, and the path of a `dependency-cycle` problem.",
+  });
+export type HiddenTask = z.infer<typeof HiddenTask>;
+
 export const ResolvedTask = z
   .object({
     id: TaskId,
     identifier: TaskIdentifier,
+    projectId: ProjectId,
     statusType: ResolvedStatusType,
   })
   .openapi("ResolvedTask", {
     description: "A task in a `completed` or `canceled` status.",
   });
 export type ResolvedTask = z.infer<typeof ResolvedTask>;
+
+export const ResolvedOrHiddenTask = z
+  .union([ResolvedTask, HiddenTask])
+  .openapi("ResolvedOrHiddenTask");
+export type ResolvedOrHiddenTask = z.infer<typeof ResolvedOrHiddenTask>;
 
 export const Dependency = z
   .object({
@@ -197,10 +212,28 @@ export const TaskChanges = z
     parentId: fieldChange(taskFields.parentId),
     labelIds: fieldChange(taskFields.labelIds),
     dueOn: fieldChange(taskFields.dueOn),
+    projectId: fieldChange(ProjectId).openapi({
+      description: "Set when the task moved to another project.",
+    }),
+    identifier: fieldChange(TaskIdentifier).openapi({
+      description:
+        "Set when the task moved to another project. The earlier identifier keeps resolving to the task.",
+    }),
+    archivedAt: fieldChange(z.iso.datetime().nullable()).openapi({
+      description: "Set by an archive, and cleared by a restore.",
+    }),
+    blockerIds: fieldChange(z.array(TaskId)).openapi({
+      description:
+        "The tasks this task waits for, before and after a dependency was added or removed.",
+    }),
+    blockingIds: fieldChange(z.array(TaskId)).openapi({
+      description:
+        "The tasks that wait for this task, before and after a dependency was added or removed.",
+    }),
   })
   .openapi("TaskChanges", {
     description:
-      "The changed fields only. `from` is null for every field of a new task.",
+      "The changed fields only. `from` is null for every field of a new task. A task another reader cannot read is named by its ID only.",
   });
 export type TaskChanges = z.infer<typeof TaskChanges>;
 
@@ -332,12 +365,15 @@ const writableFields = {
 };
 
 export const UpdateTask = z
-  .strictObject(writableFields)
+  .strictObject({
+    projectId: ProjectId.openapi({
+      description:
+        "Moves the task to this project, which the caller must be able to read. The task gets the project's next number and a new identifier, and the old identifier keeps resolving to it. Unless the request names them, the status becomes the project's status of the same name, else its first status of the same type, else its first status of the nearest type; labels of the old project are dropped; and an assignee or delegate who is not an active member of the project is cleared. The parent, the children, and the dependencies stay.",
+    }),
+    ...writableFields,
+  })
   .partial()
-  .openapi("UpdateTask", {
-    description:
-      "The fields to change. A task never moves to another project, so `projectId` is not accepted.",
-  });
+  .openapi("UpdateTask", { description: "The fields to change." });
 export type UpdateTask = z.infer<typeof UpdateTask>;
 
 export const CreateTask = z
@@ -464,9 +500,17 @@ export type GraphEdge = z.infer<typeof GraphEdge>;
 
 export const graphNodeCap = 500;
 
+export const GraphNode = z
+  .union([TaskSummary, HiddenTask])
+  .openapi("GraphNode");
+export type GraphNode = z.infer<typeof GraphNode>;
+
 export const TaskGraph = z
   .object({
-    nodes: z.array(TaskSummary),
+    nodes: z.array(GraphNode).openapi({
+      description:
+        "The tasks the walk reached. A neighbor the caller cannot read is a `HiddenTask`, and the walk does not go past it.",
+    }),
     edges: z.array(GraphEdge).openapi({
       description: "Every edge of the requested kinds between two nodes.",
     }),
@@ -694,7 +738,7 @@ export const updateTaskRoute = createRoute({
     401: unauthenticatedResponse,
     403: writeForbidden,
     404: problemResponse(
-      "No such task, or no such parent task, is visible to the caller.",
+      "No such task, parent task, or target project is visible to the caller.",
     ),
     409: taskWriteConflict,
     412: problemResponse(
@@ -767,7 +811,7 @@ export const getTaskGraphRoute = createRoute({
   responses: {
     200: {
       description:
-        "The tasks around this one that the caller can read, with the edges between them. The walk does not pass through tasks the caller cannot read.",
+        "The tasks around this one, with the edges between them. A neighbor the caller cannot read appears as a `HiddenTask`, and the walk does not pass through it.",
       ...json(TaskGraph),
     },
     400: validationResponse,
@@ -804,7 +848,7 @@ export const createDependencyRoute = createRoute({
       "No such task, or no such blocker, is visible to the caller.",
     ),
     409: problemResponse(
-      "`dependency-cycle`: the blocker already waits on this task, directly or through other tasks. The problem's `cycle` lists the identifiers around the cycle, starting and ending with the blocker. `idempotency-key-in-use`: a request with the same `Idempotency-Key` is still running.",
+      "`dependency-cycle`: the blocker already waits on this task, directly or through other tasks. The problem's `cycle` lists the tasks around the cycle, starting and ending with the blocker: an identifier for each task the caller can read, and a `HiddenTask` for each other one. `idempotency-key-in-use`: a request with the same `Idempotency-Key` is still running.",
     ),
     422: problemResponse(
       "`dependency-on-itself`: the blocker is the task itself. `idempotency-key-reused`: the key came with a different request.",

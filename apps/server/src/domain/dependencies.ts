@@ -1,15 +1,27 @@
-import type { Dependency, DependencyId, TaskIdentifier } from "@resolay/schema";
+import type {
+  Dependency,
+  DependencyId,
+  HiddenTask,
+  TaskChange,
+  TaskChangeId,
+  TaskChanges,
+  TaskId,
+  TaskIdentifier,
+} from "@resolay/schema";
 import { type NewEvent, newEvent } from "../events/log.ts";
 import {
   type Dependent,
+  type Edge,
   type GraphNode,
   unblockedByUnlinking,
 } from "./graph.ts";
 import type { Writer } from "./tasks.ts";
 
+export type CycleStep = TaskIdentifier | HiddenTask;
+
 export type DependencyRefusal =
   | { problem: "dependency-on-itself" }
-  | { problem: "dependency-cycle"; cycle: TaskIdentifier[] };
+  | { problem: "dependency-cycle"; cycle: CycleStep[] };
 
 export type DependencyWrite = {
   dependency: Dependency;
@@ -21,7 +33,7 @@ export function addDependency(
   blocker: GraphNode,
   blocked: Dependent,
   existing: Dependency | null,
-  cycle: readonly TaskIdentifier[] | null,
+  cycle: readonly CycleStep[] | null,
   draft: { id: DependencyId; at: string },
   by: Writer,
 ): DependencyWrite | DependencyRefusal {
@@ -51,6 +63,51 @@ export function addDependency(
       ),
     ],
   };
+}
+
+export type EdgeNeighbors = {
+  blockersOfBlocked: readonly TaskId[];
+  blockedByBlocker: readonly TaskId[];
+};
+
+export function dependencyHistory(
+  edge: Edge,
+  neighbors: EdgeNeighbors,
+  linked: boolean,
+  by: Writer,
+  draft: {
+    at: string;
+    blockedChange: TaskChangeId;
+    blockerChange: TaskChangeId;
+  },
+): TaskChange[] {
+  const edit = (ids: readonly TaskId[], id: TaskId) => {
+    const from = [...ids].sort();
+    const to = linked
+      ? [...new Set([...from, id])].sort()
+      : from.filter((other) => other !== id);
+    return { from, to };
+  };
+  const entry = (
+    id: TaskChangeId,
+    taskId: TaskId,
+    changes: TaskChanges,
+  ): TaskChange => ({
+    id,
+    taskId,
+    actorId: by.id,
+    createdAt: draft.at,
+    changes,
+    relay: false,
+  });
+  return [
+    entry(draft.blockedChange, edge.blockedId, {
+      blockerIds: edit(neighbors.blockersOfBlocked, edge.blockerId),
+    }),
+    entry(draft.blockerChange, edge.blockerId, {
+      blockingIds: edit(neighbors.blockedByBlocker, edge.blockedId),
+    }),
+  ];
 }
 
 export function removeDependency(

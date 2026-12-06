@@ -1,36 +1,48 @@
 import {
   Dependency,
   DependencyId,
+  type TaskChange,
+  TaskChangeId,
   TaskId,
   TaskIdentifier,
   type TaskRef,
   type User,
 } from "@resolay/schema";
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import {
   addDependency,
+  type CycleStep,
   type DependencyRefusal,
   type DependencyWrite,
+  dependencyHistory,
+  type EdgeNeighbors,
   removeDependency,
 } from "../domain/dependencies.ts";
-import { type Dependent, type Edge, pathAlong } from "../domain/graph.ts";
+import {
+  type Dependent,
+  type Edge,
+  type GraphNode,
+  pathAlong,
+} from "../domain/graph.ts";
 import type { Refusable } from "../events/log.ts";
 import type { Transaction } from "./client.ts";
 import { lockTaskGraph } from "./locks.ts";
-import { dependency, project, task } from "./schema.ts";
-import { dependentsWhere, locateTask } from "./tasks.ts";
+import { dependency, project, task, taskChange } from "./schema.ts";
+import { dependentsWhere, locateTask, visibleTo } from "./tasks.ts";
 
 type NotFound = { problem: "not-found" };
 
 const DependencyDraft = z.object({
   id: DependencyId,
+  blockedChange: TaskChangeId,
+  blockerChange: TaskChangeId,
   at: z.coerce.number().transform((ms) => new Date(ms).toISOString()),
 });
 
 async function draftDependency(tx: Transaction) {
   const { rows } = await tx.execute(
-    sql`SELECT uuidv7() AS id, (extract(epoch from date_trunc('milliseconds', clock_timestamp())) * 1000)::bigint AS at`,
+    sql`SELECT uuidv7() AS id, uuidv7() AS "blockedChange", uuidv7() AS "blockerChange", (extract(epoch from date_trunc('milliseconds', clock_timestamp())) * 1000)::bigint AS at`,
   );
   return DependencyDraft.parse(rows[0]);
 }
@@ -83,15 +95,19 @@ async function loadPair(
   };
 }
 
-function nodeOf({ task: { id, identifier }, statusType }: Dependent) {
-  return { id, identifier, statusType };
+function nodeOf({
+  task: { id, identifier, projectId },
+  statusType,
+}: Dependent): GraphNode {
+  return { id, identifier, projectId, statusType };
 }
 
 async function cycleThrough(
   tx: Transaction,
+  user: User,
   blocker: Dependent,
   blocked: Dependent,
-): Promise<TaskIdentifier[] | null> {
+): Promise<CycleStep[] | null> {
   const { rows } = await tx.execute<{ blocker_id: string; blocked_id: string }>(
     sql`WITH RECURSIVE reach(blocker_id, blocked_id) AS (SELECT blocker_id, blocked_id FROM ${dependency} WHERE blocker_id = ${blocked.task.id} UNION SELECT next.blocker_id, next.blocked_id FROM ${dependency} AS next JOIN reach ON next.blocker_id = reach.blocked_id) SELECT blocker_id, blocked_id FROM reach`,
   );
@@ -101,16 +117,74 @@ async function cycleThrough(
   }));
   const path = pathAlong(edges, blocked.task.id, blocker.task.id);
   if (!path) return null;
+  const readable = visibleTo(user) ?? sql`true`;
   const named = await tx
-    .select({ id: task.id, key: project.key, number: task.number })
+    .select({
+      id: task.id,
+      key: project.key,
+      number: task.number,
+      readable: sql<boolean>`${readable}`,
+    })
     .from(task)
     .innerJoin(project, eq(project.id, task.projectId))
     .where(inArray(task.id, path));
-  const identifiers = new Map(
-    named.map((row) => [row.id, `${row.key}-${row.number}`]),
+  const steps = new Map(
+    named.map((row): [TaskId, CycleStep] => [
+      row.id,
+      row.readable
+        ? TaskIdentifier.parse(`${row.key}-${row.number}`)
+        : { id: row.id, hidden: true },
+    ]),
   );
-  return [blocker.task.id, ...path].map((id) =>
-    TaskIdentifier.parse(identifiers.get(id)),
+  return [blocker.task.id, ...path].map((id) => {
+    const step = steps.get(id);
+    if (!step) throw new Error(`The task ${id} vanished under the graph lock`);
+    return step;
+  });
+}
+
+async function neighborsOf(
+  tx: Transaction,
+  { blocked, blocker }: { blocked: Dependent; blocker: Dependent },
+): Promise<EdgeNeighbors> {
+  const blocking = await tx
+    .select({ id: dependency.blockedId })
+    .from(dependency)
+    .where(eq(dependency.blockerId, blocker.task.id));
+  return {
+    blockersOfBlocked: blocked.blockers.map((node) => node.id),
+    blockedByBlocker: blocking.map((row) => row.id),
+  };
+}
+
+async function recordHistory(
+  tx: Transaction,
+  changes: readonly TaskChange[],
+): Promise<void> {
+  const ids = changes.map((change) => change.taskId).sort();
+  await tx
+    .select({ id: task.id })
+    .from(task)
+    .where(inArray(task.id, ids))
+    .orderBy(asc(task.id))
+    .for("update");
+  for (const { taskId, createdAt } of changes) {
+    await tx
+      .update(task)
+      .set({
+        version: sql`${task.version} + 1`,
+        updatedAt: new Date(createdAt),
+      })
+      .where(eq(task.id, taskId));
+  }
+  await tx.insert(taskChange).values(
+    changes.map((change) => ({
+      id: change.id,
+      taskId: change.taskId,
+      actorId: change.actorId,
+      changes: change.changes,
+      createdAt: new Date(change.createdAt),
+    })),
   );
 }
 
@@ -128,26 +202,33 @@ export async function linkTasks(
   const pair = await locatePair(tx, by, ref, blockerRef);
   if (!pair) return { refusal: { problem: "not-found" } };
   await lockTaskGraph(tx);
-  const { blocked, blocker, existing } = await loadPair(tx, pair);
+  const loaded = await loadPair(tx, pair);
+  const { blocked, blocker, existing } = loaded;
   const cycle =
     existing || pair.blockerId === pair.blockedId
       ? null
-      : await cycleThrough(tx, blocker, blocked);
+      : await cycleThrough(tx, by, blocker, blocked);
+  const draft = await draftDependency(tx);
   const outcome = addDependency(
     nodeOf(blocker),
     blocked,
     existing,
     cycle,
-    await draftDependency(tx),
+    draft,
     by,
   );
   if ("problem" in outcome) return { refusal: outcome };
   if (outcome.created) {
     const { dependency: created } = outcome;
+    const neighbors = await neighborsOf(tx, loaded);
     await tx.insert(dependency).values({
       ...created,
       createdAt: new Date(created.createdAt),
     });
+    await recordHistory(
+      tx,
+      dependencyHistory(pair, neighbors, true, by, draft),
+    );
   }
   return { result: outcome, events: outcome.events };
 }
@@ -161,9 +242,20 @@ export async function unlinkTasks(
   const pair = await locatePair(tx, by, ref, blockerRef);
   if (!pair) return { refusal: { problem: "not-found" } };
   await lockTaskGraph(tx);
-  const { blocked, blocker, existing } = await loadPair(tx, pair);
+  const loaded = await loadPair(tx, pair);
+  const { blocked, blocker, existing } = loaded;
   const events = removeDependency(existing, nodeOf(blocker), blocked, by);
   if (existing) {
+    await recordHistory(
+      tx,
+      dependencyHistory(
+        pair,
+        await neighborsOf(tx, loaded),
+        false,
+        by,
+        await draftDependency(tx),
+      ),
+    );
     await tx
       .delete(dependency)
       .where(

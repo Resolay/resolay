@@ -57,7 +57,7 @@ async function graphOf(
 }
 
 function titles(graph: TaskGraph): string[] {
-  return graph.nodes.map((node) => node.title);
+  return graph.nodes.map((node) => ("hidden" in node ? "hidden" : node.title));
 }
 
 async function aroundTask() {
@@ -140,9 +140,9 @@ describe("the task graph", () => {
       isBlocked: true,
       parentId: parent.id,
     });
-    expect(graph.nodes.find((node) => node.id === blocker.id)?.isBlocked).toBe(
-      false,
-    );
+    expect(graph.nodes.find((node) => node.id === blocker.id)).toMatchObject({
+      isBlocked: false,
+    });
   });
 
   test("order=topological puts every blocker before the tasks it blocks", async () => {
@@ -169,7 +169,7 @@ describe("the task graph", () => {
     expect(at(button)).toBeLessThan(at(integration));
   });
 
-  test("tasks the caller cannot read never appear, and the walk does not pass through them", async () => {
+  test("a neighbor the caller cannot read appears as a hidden placeholder with its edge, and the walk does not pass through it", async () => {
     const { id } = await project();
     const hiddenProject = await createProject(workspace, bob, "GHID");
     const visible = await task(id, "Visible");
@@ -186,7 +186,15 @@ describe("the task graph", () => {
         (await link(workspace, workspace.admin, blocked.id, blocker.id)).status,
       ).toBe(201);
     }
-    expect(titles(await graphOf(visible.id))).toEqual(["Visible"]);
+    const seenByAlice = await graphOf(visible.id);
+    expect(seenByAlice.nodes).toEqual([
+      expect.objectContaining({ id: visible.id, title: "Visible" }),
+      { id: hidden.id, hidden: true },
+    ]);
+    expect(seenByAlice.edges).toEqual([
+      { from: hidden.id, to: visible.id, kind: "blocks" },
+    ]);
+    expect(JSON.stringify(seenByAlice)).not.toMatch(/Hidden|Beyond|GHID-/);
     expect(titles(await graphOf(visible.id, "", workspace.admin))).toEqual([
       "Visible",
       "Hidden",
@@ -208,8 +216,13 @@ describe("the task graph", () => {
       [root.id],
     );
     await workspace.pool.query(
-      `INSERT INTO task (project_id, number, title, status_id, creator_id, parent_id)
-       SELECT $1, n, 'Child ' || n, $2, $3, $4 FROM generate_series(100, 600) AS n`,
+      `INSERT INTO task_alias (project_id, number, task_id)
+       SELECT $1, n, uuidv7() FROM generate_series(100, 600) AS n`,
+      [id],
+    );
+    await workspace.pool.query(
+      `INSERT INTO task (id, project_id, number, title, status_id, creator_id, parent_id)
+       SELECT task_id, project_id, number, 'Child ' || number, $2, $3, $4 FROM task_alias WHERE project_id = $1 AND number >= 100`,
       [id, rows[0]?.status_id, root.creatorId, root.id],
     );
     const graph = await graphOf(`${key}-1`, "direction=down");

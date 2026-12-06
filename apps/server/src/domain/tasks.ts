@@ -8,7 +8,7 @@ import {
   type LabelId,
   type ProjectId,
   type StatusId,
-  type StatusType,
+  StatusType,
   type Task,
   type TaskChange,
   type TaskChangeId,
@@ -31,22 +31,26 @@ import {
   unblockedByResolving,
 } from "./graph.ts";
 
-export type TaskPatch = Omit<UpdateTask, "parentId"> & {
+export type TaskPatch = Omit<UpdateTask, "parentId" | "projectId"> & {
   parentId?: TaskId | null;
 };
 export type TaskFieldValues = Pick<Task, TaskField>;
 export type Writer = { id: ActorId; kind: ActorKind };
 
-export type TaskSeed = Pick<
-  Task,
-  "id" | "identifier" | "projectId" | "number" | "creatorId"
->;
+export type TaskPlace = Pick<Task, "identifier" | "projectId" | "number">;
+
+export type TaskSeed = TaskPlace & Pick<Task, "id" | "creatorId">;
 
 export type TaskTarget =
   | { kind: "create"; seed: TaskSeed }
-  | { kind: "update"; task: Task };
+  | { kind: "update"; task: Task; destination?: TaskPlace };
 
-export type StatusOption = { id: StatusId; type: StatusType };
+export type StatusOption = {
+  id: StatusId;
+  projectId: ProjectId;
+  name: string;
+  type: StatusType;
+};
 
 export type LabelPlacement = {
   projectId: ProjectId | null;
@@ -125,13 +129,53 @@ export function defaultStatus(
   );
 }
 
+export function statusAfterMove(
+  from: StatusOption,
+  destination: readonly StatusOption[],
+): StatusOption | undefined {
+  const rank = (type: StatusType) => StatusType.options.indexOf(type);
+  const distance = (status: StatusOption) =>
+    Math.abs(rank(status.type) - rank(from.type));
+  return (
+    destination.find((status) => status.name === from.name) ??
+    destination.toSorted(
+      (a, b) => distance(a) - distance(b) || rank(a.type) - rank(b.type),
+    )[0]
+  );
+}
+
+function statusOf(
+  statuses: readonly StatusOption[],
+  id: StatusId,
+): StatusOption {
+  const found = statuses.find((status) => status.id === id);
+  if (!found) throw new Error(`The status ${id} was not loaded`);
+  return found;
+}
+
 function statusTypeOf(
   statuses: readonly StatusOption[],
   id: StatusId,
 ): StatusType {
-  const found = statuses.find((status) => status.id === id);
-  if (!found) throw new Error(`The status ${id} is not in the task's project`);
-  return found.type;
+  return statusOf(statuses, id).type;
+}
+
+function carriedInto(
+  current: TaskFieldValues,
+  status: StatusOption,
+  members: ReadonlySet<ActorId>,
+  labels: ReadonlyMap<LabelId, LabelPlacement>,
+): TaskFieldValues {
+  const stays = (id: ActorId | null) => (id && members.has(id) ? id : null);
+  return {
+    ...current,
+    statusId: status.id,
+    assigneeId: stays(current.assigneeId),
+    delegateId: stays(current.delegateId),
+    labelIds: current.labelIds.filter(
+      (id) => labels.get(id)?.projectId === null,
+    ),
+  };
 }
 
 function sameValue(a: unknown, b: unknown): boolean {
@@ -201,20 +245,32 @@ export function applyTaskPatch(
   context: TaskContext,
 ): TaskWrite | TaskRefusal {
   const before = target.kind === "update" ? target.task : null;
-  const projectId =
-    target.kind === "update" ? target.task.projectId : target.seed.projectId;
+  const place =
+    target.kind === "create"
+      ? target.seed
+      : (target.destination ?? target.task);
+  const moved = before !== null && place.projectId !== before.projectId;
+  const { projectId } = place;
   const { handoffNote, ...requested } = patch;
   const { at } = context;
+  const statuses = context.statuses.filter(
+    (status) => status.projectId === projectId,
+  );
 
   const requestedStatus =
     requested.statusId === undefined
       ? undefined
-      : context.statuses.find((status) => status.id === requested.statusId);
+      : statuses.find((status) => status.id === requested.statusId);
   if (requested.statusId !== undefined && !requestedStatus) {
     return { problem: "status-not-in-project" };
   }
   const enteredStatus =
-    requestedStatus ?? (before ? undefined : defaultStatus(context.statuses));
+    requestedStatus ??
+    (before
+      ? moved
+        ? statusAfterMove(statusOf(context.statuses, before.statusId), statuses)
+        : undefined
+      : defaultStatus(statuses));
 
   const labelIds =
     requested.labelIds && [...new Set(requested.labelIds)].sort();
@@ -240,15 +296,23 @@ export function applyTaskPatch(
         labelIds: [],
         dueOn: null,
       };
+  const carried = moved
+    ? carriedInto(
+        current,
+        requireStatus(enteredStatus),
+        members,
+        context.labels,
+      )
+    : current;
   const applied = withRequested(
-    current,
+    carried,
     labelIds ? { ...requested, labelIds } : requested,
   );
   if (applied.delegateId === applied.assigneeId) applied.delegateId = null;
 
   const arrivals = handOffFields.flatMap((field) => {
     const id = applied[field];
-    return id !== null && id !== current[field] ? [id] : [];
+    return id !== null && id !== carried[field] ? [id] : [];
   });
   const outsiders = [...new Set(arrivals)].filter((id) => !members.has(id));
   if (outsiders.length > 0) {
@@ -259,14 +323,18 @@ export function applyTaskPatch(
     (field) =>
       !sameValue(before ? before[field] : blankFields[field], applied[field]),
   );
-  const changes = TaskChanges.parse(
-    Object.fromEntries(
+  const changes = TaskChanges.parse({
+    ...Object.fromEntries(
       changed.map((field) => [
         field,
         { from: before ? before[field] : null, to: applied[field] },
       ]),
     ),
-  );
+    ...(moved && {
+      projectId: { from: before.projectId, to: place.projectId },
+      identifier: { from: before.identifier, to: place.identifier },
+    }),
+  });
   const relay = handOffFields.some((field) => changes[field] !== undefined);
   if (handoffNote !== undefined && !relay) {
     return {
@@ -275,7 +343,7 @@ export function applyTaskPatch(
       delegateId: before?.delegateId ?? null,
     };
   }
-  if (before && changed.length === 0) {
+  if (before && !moved && changed.length === 0) {
     return { task: before, change: null, handoff: null, events: [] };
   }
 
@@ -301,9 +369,9 @@ export function applyTaskPatch(
       : { ...target.seed, createdAt: at, archivedAt: null };
   const task: Task = {
     id: origin.id,
-    identifier: origin.identifier,
-    projectId: origin.projectId,
-    number: origin.number,
+    identifier: place.identifier,
+    projectId: place.projectId,
+    number: place.number,
     creatorId: origin.creatorId,
     createdAt: origin.createdAt,
     archivedAt: origin.archivedAt,
@@ -437,6 +505,7 @@ function graphEvents(
   const node: GraphNode = {
     id: after.id,
     identifier: after.identifier,
+    projectId: after.projectId,
     statusType: typeAfter,
   };
   const unblocked = unblockedByResolving(node, graph.dependents);
@@ -502,9 +571,11 @@ export function archiveTask(
   task: Task,
   archived: boolean,
   by: Writer,
-  at: string,
-): { task: Task; events: NewEvent[] } {
-  if ((task.archivedAt !== null) === archived) return { task, events: [] };
+  { at, changeId }: { at: string; changeId: TaskChangeId },
+): { task: Task; change: TaskChange | null; events: NewEvent[] } {
+  if ((task.archivedAt !== null) === archived) {
+    return { task, change: null, events: [] };
+  }
   const after: Task = {
     ...task,
     archivedAt: archived ? at : null,
@@ -513,6 +584,14 @@ export function archiveTask(
   };
   return {
     task: after,
+    change: {
+      id: changeId,
+      taskId: task.id,
+      actorId: by.id,
+      createdAt: at,
+      changes: { archivedAt: { from: task.archivedAt, to: after.archivedAt } },
+      relay: false,
+    },
     events: [
       newEvent(
         archived ? "task.archived" : "task.restored",

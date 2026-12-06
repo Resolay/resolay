@@ -47,3 +47,41 @@ test("the projects migration gives every stored webhook filter an empty projectI
   );
   expect(rows).toEqual([{ filter: { types: ["actor.*"], projectIds: [] } }]);
 });
+
+test("the task identity migration reserves every existing project key and registers every existing task number", async () => {
+  const { pool } = await createDatabase("empty");
+  const db = drizzle({ client: pool });
+  await migrate(db, { migrationsFolder: migrationsUpTo("0006_task_graph") });
+  const {
+    rows: [creator],
+  } = await pool.query<{ id: string }>(
+    "INSERT INTO actor (kind, handle, display_name) VALUES ('system', 'system', 'System') RETURNING id",
+  );
+  const {
+    rows: [project],
+  } = await pool.query<{ id: string }>(
+    "INSERT INTO project (key, name, next_number) VALUES ('ENG', 'Eng', 3) RETURNING id",
+  );
+  const {
+    rows: [status],
+  } = await pool.query<{ id: string }>(
+    "INSERT INTO status (project_id, name, type, color, position) VALUES ($1, 'Backlog', 'backlog', '#bec2c8', 0) RETURNING id",
+    [project?.id],
+  );
+  const { rows: tasks } = await pool.query<{ id: string }>(
+    "INSERT INTO task (project_id, number, title, status_id, creator_id) VALUES ($1, 1, 'One', $2, $3), ($1, 2, 'Two', $2, $3) RETURNING id",
+    [project?.id, status?.id, creator?.id],
+  );
+
+  await migrate(db, { migrationsFolder });
+
+  const keys = await pool.query("SELECT key, project_id FROM project_key");
+  expect(keys.rows).toEqual([{ key: "ENG", project_id: project?.id }]);
+  const places = await pool.query(
+    "SELECT number, task_id FROM task_alias ORDER BY number",
+  );
+  expect(places.rows).toEqual([
+    { number: 1, task_id: tasks[0]?.id },
+    { number: 2, task_id: tasks[1]?.id },
+  ]);
+});

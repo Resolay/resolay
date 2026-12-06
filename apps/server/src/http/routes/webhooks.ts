@@ -274,6 +274,7 @@ export function registerWebhookRoutes(
           type: row.type,
           subject: { type: row.subjectType, id: row.subjectId },
           projectId: row.projectId,
+          data: row.data,
         }),
       );
       if (matching.length === 0) continue;

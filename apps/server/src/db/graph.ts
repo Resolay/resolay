@@ -1,6 +1,7 @@
 import {
   type GraphEdge,
   type GraphEdgeKind,
+  type GraphNode,
   graphNodeCap,
   type TaskGraph,
   type TaskGraphQuery,
@@ -9,7 +10,7 @@ import {
   type TaskSummary,
   type User,
 } from "@resolay/schema";
-import { and, asc, eq, inArray, isNotNull } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import { topologicalOrder } from "../domain/graph.ts";
 import type { Queryable } from "./client.ts";
 import { dependency, project, status, task } from "./schema.ts";
@@ -46,13 +47,15 @@ function stepsOf(
         .where(inArray(dependency.blockerId, ids));
 }
 
-async function visibleNeighbors(
+type Neighbor = { id: TaskId; readable: boolean };
+
+async function neighbors(
   db: Queryable,
   user: User,
   way: Way,
   kinds: readonly GraphEdgeKind[],
   from: readonly TaskId[],
-): Promise<TaskId[]> {
+): Promise<Neighbor[]> {
   if (from.length === 0) return [];
   const found = new Set<TaskId>();
   for (const kind of kinds) {
@@ -61,21 +64,26 @@ async function visibleNeighbors(
     }
   }
   if (found.size === 0) return [];
-  const visible = await db
-    .select({ id: task.id })
+  return db
+    .select({
+      id: task.id,
+      readable: sql<boolean>`${visibleTo(user) ?? sql`true`}`,
+    })
     .from(task)
-    .where(and(inArray(task.id, [...found]), visibleTo(user)))
+    .where(inArray(task.id, [...found]))
     .orderBy(asc(task.id));
-  return visible.map((row) => row.id);
 }
+
+type Reached = { ids: TaskId[]; hidden: ReadonlySet<TaskId> };
 
 async function walk(
   db: Queryable,
   user: User,
   rootId: TaskId,
   { direction, depth, edges }: TaskGraphQuery,
-): Promise<{ reached: TaskId[]; truncated: boolean }> {
+): Promise<{ reached: Reached; truncated: boolean }> {
   const reached = new Set<TaskId>([rootId]);
+  const hidden = new Set<TaskId>();
   const seen = { up: new Set<TaskId>(), down: new Set<TaskId>() };
   const frontier: Record<Way, TaskId[]> = {
     up: direction === "down" ? [] : [rootId],
@@ -90,19 +98,20 @@ async function walk(
   ) {
     for (const way of ["up", "down"] as const) {
       for (const id of frontier[way]) seen[way].add(id);
-      const next = await visibleNeighbors(db, user, way, edges, frontier[way]);
-      frontier[way] = next.filter((id) => {
-        if (seen[way].has(id)) return false;
+      const next = await neighbors(db, user, way, edges, frontier[way]);
+      frontier[way] = next.flatMap(({ id, readable }) => {
+        if (seen[way].has(id)) return [];
         if (!reached.has(id) && reached.size >= graphNodeCap) {
           truncated = true;
-          return false;
+          return [];
         }
         reached.add(id);
-        return true;
+        if (!readable) hidden.add(id);
+        return readable ? [id] : [];
       });
     }
   }
-  return { reached: [...reached], truncated };
+  return { reached: { ids: [...reached], hidden }, truncated };
 }
 
 async function summaries(
@@ -175,21 +184,28 @@ export async function graphAround(
   options: TaskGraphQuery,
 ): Promise<TaskGraph> {
   const { reached, truncated } = await walk(db, user, rootId, options);
-  const nodes = await summaries(db, reached);
-  const edges = await edgesAmong(db, reached, options.edges);
+  const { hidden } = reached;
+  const nodes = await summaries(
+    db,
+    reached.ids.filter((id) => !hidden.has(id)),
+  );
+  const edges = (await edgesAmong(db, reached.ids, options.edges)).filter(
+    (edge) => !(hidden.has(edge.from) && hidden.has(edge.to)),
+  );
   const ordered =
     options.order === "topological"
       ? topologicalOrder(
-          reached,
+          reached.ids,
           edges.flatMap((edge) =>
             edge.kind === "blocks"
               ? [{ blockerId: edge.from, blockedId: edge.to }]
               : [],
           ),
         )
-      : reached;
+      : reached.ids;
   return {
-    nodes: ordered.flatMap((id) => {
+    nodes: ordered.flatMap((id): GraphNode[] => {
+      if (hidden.has(id)) return [{ id, hidden: true }];
       const node = nodes.get(id);
       return node ? [node] : [];
     }),

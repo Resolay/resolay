@@ -14,6 +14,7 @@ import { lockTaskGraph } from "../../db/locks.ts";
 import {
   type ProjectRefusal,
   projectFor,
+  projectKeyIs,
   type StatusRow,
   statusesOf,
   toStatus,
@@ -136,7 +137,7 @@ export function registerStatusRoutes(
     const lookup = await projectFor(
       db,
       auth.caller.user,
-      eq(project.key, key),
+      projectKeyIs(key),
       "read",
     );
     if ("problem" in lookup) return problem(c, lookup.problem);
@@ -157,7 +158,7 @@ export function registerStatusRoutes(
           const lookup = await projectFor(
             tx,
             user,
-            eq(project.key, key),
+            projectKeyIs(key),
             "manage",
             { lock: true },
           );
