@@ -91,7 +91,7 @@ async function fanOutOne(
       .for("update", { skipLocked: true });
     if (!subscription) return 0;
     const events = await tx
-      .select({ seq: event.seq, ...matchableColumns })
+      .select(matchableColumns)
       .from(event)
       .where(gt(event.seq, subscription.fanoutSeq))
       .orderBy(asc(event.seq))

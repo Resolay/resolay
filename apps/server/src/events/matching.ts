@@ -24,6 +24,7 @@ const removedActorId = sql<
 >`CASE WHEN ${event.type} = ${"project.member_removed"} THEN ${event.data}->'object'->'actor'->>'id' END`;
 
 export const matchableColumns = {
+  seq: event.seq,
   type: event.type,
   subject: { type: event.subjectType, id: event.subjectId },
   projectId: event.projectId,

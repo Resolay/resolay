@@ -276,7 +276,7 @@ export function registerWebhookRoutes(
     let after = fromSeq - 1;
     for (;;) {
       const events = await db
-        .select({ seq: event.seq, ...matchableColumns })
+        .select(matchableColumns)
         .from(event)
         .where(
           and(
