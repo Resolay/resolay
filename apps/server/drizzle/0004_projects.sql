@@ -56,4 +56,5 @@ ALTER TABLE "project_member" ADD CONSTRAINT "project_member_project_id_project_i
 ALTER TABLE "project_member" ADD CONSTRAINT "project_member_actor_id_actor_id_fk" FOREIGN KEY ("actor_id") REFERENCES "public"."actor"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "status" ADD CONSTRAINT "status_project_id_project_id_fk" FOREIGN KEY ("project_id") REFERENCES "public"."project"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 CREATE INDEX "label_by_group" ON "label" USING btree ("group_id");--> statement-breakpoint
-CREATE INDEX "project_member_actor" ON "project_member" USING btree ("actor_id");
+CREATE INDEX "project_member_actor" ON "project_member" USING btree ("actor_id");--> statement-breakpoint
+UPDATE "webhook_subscription" SET "filter" = jsonb_set("filter", '{projectIds}', '[]') WHERE NOT "filter" ? 'projectIds';

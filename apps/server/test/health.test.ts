@@ -101,7 +101,7 @@ test("GET /api/v1/openapi.json serves the contract", async () => {
   );
 });
 
-test("no shared schema component accepts null, so one nullable field cannot loosen every use", () => {
+test("no shared schema component accepts null", () => {
   const components = openApiDocument().components?.schemas ?? {};
   const nullable = Object.entries(components)
     .filter(([, schema]) => {

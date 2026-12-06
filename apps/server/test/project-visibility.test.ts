@@ -171,29 +171,4 @@ describe("webhook project visibility and filter", () => {
       ["status.created", ops.id],
     ]);
   });
-
-  test("a filter stored before projectIds existed still sends every project", async () => {
-    const workspace = await setUpWorkspace();
-    const eng = await createProject(workspace, workspace.admin, "ENG");
-    const receiver = await startReceiver();
-    const hook = await subscribe(workspace, workspace.admin, receiver.url);
-    await workspace.pool.query(
-      `UPDATE webhook_subscription SET filter = '{"types": []}' WHERE id = $1`,
-      [hook.id],
-    );
-    await addStatus(workspace, "ENG", "Review");
-    const events = await delivered(workspace, receiver);
-    expect(events.map((event) => [event.type, event.projectId])).toEqual([
-      ["status.created", eng.id],
-    ]);
-    const read = await send(
-      workspace.app,
-      "GET",
-      `/api/v1/webhooks/${hook.id}`,
-      {
-        as: workspace.admin,
-      },
-    );
-    expect(read.body).toMatchObject({ filter: { types: [], projectIds: [] } });
-  });
 });

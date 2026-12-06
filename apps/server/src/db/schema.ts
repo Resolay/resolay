@@ -3,12 +3,13 @@ import {
   DeliveryState,
   DisabledReason,
   type Email,
+  type ProjectId,
   ProjectRole,
   projectKeyPattern,
   Scope,
   StatusType,
-  type StoredWebhookFilter,
   type SubjectType,
+  type WebhookFilter,
   WorkspaceRole,
 } from "@resolay/schema";
 import { type SQL, sql } from "drizzle-orm";
@@ -352,7 +353,7 @@ export const webhookSubscription = pgTable(
       .references(() => actor.id),
     url: text().notNull(),
     description: text().notNull().default(""),
-    filter: jsonb().notNull().$type<StoredWebhookFilter>(),
+    filter: jsonb().notNull().$type<WebhookFilter>(),
     signingSecret: bytea().notNull(),
     previousSecret: bytea(),
     secretRotatedAt: instant(),
@@ -402,7 +403,7 @@ export const webhookDelivery = pgTable(
 export const project = pgTable(
   "project",
   {
-    id: uuidv7().primaryKey(),
+    id: uuidv7().primaryKey().$type<ProjectId>(),
     key: text().notNull().unique(uniqueConstraint.projectKey),
     name: text().notNull(),
     nextNumber: integer().notNull().default(1),
@@ -420,7 +421,8 @@ export const projectMember = pgTable(
   {
     projectId: uuid()
       .notNull()
-      .references(() => project.id),
+      .references(() => project.id)
+      .$type<ProjectId>(),
     actorId: uuid()
       .notNull()
       .references(() => actor.id),
@@ -444,7 +446,8 @@ export const status = pgTable(
     id: uuidv7().primaryKey(),
     projectId: uuid()
       .notNull()
-      .references(() => project.id),
+      .references(() => project.id)
+      .$type<ProjectId>(),
     name: text().notNull(),
     type: statusType().notNull(),
     color: text().notNull(),
@@ -462,7 +465,9 @@ export const labelGroup = pgTable(
   "label_group",
   {
     id: uuidv7().primaryKey(),
-    projectId: uuid().references(() => project.id),
+    projectId: uuid()
+      .references(() => project.id)
+      .$type<ProjectId>(),
     name: text().notNull(),
   },
   (table) => [
@@ -477,7 +482,9 @@ export const label = pgTable(
   {
     id: uuidv7().primaryKey(),
     groupId: uuid().references(() => labelGroup.id),
-    projectId: uuid().references(() => project.id),
+    projectId: uuid()
+      .references(() => project.id)
+      .$type<ProjectId>(),
     name: text().notNull(),
     color: text().notNull(),
   },

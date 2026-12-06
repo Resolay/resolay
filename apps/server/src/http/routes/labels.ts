@@ -7,6 +7,7 @@ import {
   LabelGroup,
   listLabelGroupsRoute,
   listLabelsRoute,
+  type ProjectId,
   type User,
   updateLabelGroupRoute,
   updateLabelRoute,
@@ -45,7 +46,7 @@ function toLabel(row: LabelRow): Label {
 async function refusalFor(
   db: Queryable,
   user: User,
-  projectId: string | null,
+  projectId: ProjectId | null,
   need: "read" | "manage",
 ): Promise<ProjectRefusal | null> {
   if (projectId === null) {

@@ -2,6 +2,7 @@ import {
   ActorSummary,
   type CreateProject,
   type Project,
+  type ProjectId,
   ProjectKey,
   ProjectMember,
   type ProjectRole,
@@ -87,7 +88,7 @@ export function toProjectMember(
   return ProjectMember.parse({ actor: toActorSummary(row), role: row.role });
 }
 
-export function memberKey(projectId: string, actorId: string): SQL {
+export function memberKey(projectId: ProjectId, actorId: string): SQL {
   return and(
     eq(projectMember.projectId, projectId),
     eq(projectMember.actorId, actorId),
@@ -146,7 +147,7 @@ export function toProject({ row, myRole }: VisibleProject): Project {
   return { ...toProjectSnapshot(row), myRole };
 }
 
-export function statusesOf(db: Queryable, projectId: string) {
+export function statusesOf(db: Queryable, projectId: ProjectId) {
   return db
     .select()
     .from(status)

@@ -3,7 +3,6 @@ import {
   createStatusRoute,
   deleteStatusRoute,
   listStatusesRoute,
-  type ProjectId,
   type Status,
   type StatusType,
   type User,
@@ -16,7 +15,6 @@ import {
   projectFor,
   type StatusRow,
   statusesOf,
-  toProjectSnapshot,
   toStatus,
 } from "../../db/projects.ts";
 import { project, status, uniqueConstraint } from "../../db/schema.ts";
@@ -162,7 +160,7 @@ export function registerStatusRoutes(
             { lock: true },
           );
           if ("problem" in lookup) return { result: lookup, events: [] };
-          const projectId: ProjectId = toProjectSnapshot(lookup.found.row).id;
+          const projectId = lookup.found.row.id;
           const others = await statusesOf(tx, projectId);
           const placed = placeAmong(others, position ?? others.length);
           const shifted = await moveOthers(tx, user, placed.positions);

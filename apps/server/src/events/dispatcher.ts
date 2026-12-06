@@ -1,4 +1,4 @@
-import { type DisabledReason, WebhookFilter } from "@resolay/schema";
+import type { DisabledReason } from "@resolay/schema";
 import { and, asc, eq, gt, isNull, sql } from "drizzle-orm";
 import type pg from "pg";
 import { Webhook } from "standardwebhooks";
@@ -99,7 +99,7 @@ async function fanOutOne(
     if (!first) return 0;
     const matchable = {
       id: subscription.id,
-      filter: WebhookFilter.parse(subscription.filter),
+      filter: subscription.filter,
       owner: await viewerOf(tx, subscription.ownerId),
     };
     const skippedPrunedEvents = first.seq > subscription.fanoutSeq + 1;

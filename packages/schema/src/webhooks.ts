@@ -27,7 +27,6 @@ export const WebhookFilter = z
   })
   .openapi("WebhookFilter");
 export type WebhookFilter = z.infer<typeof WebhookFilter>;
-export type StoredWebhookFilter = z.input<typeof WebhookFilter>;
 
 export const WebhookSubscription = z
   .object({

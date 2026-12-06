@@ -11,7 +11,6 @@ import {
   rotateWebhookSecretRoute,
   updateWebhookRoute,
   WebhookDelivery,
-  WebhookFilter,
   WebhookSubscription,
 } from "@resolay/schema";
 import { and, asc, desc, eq, gt, lt, lte, min, sql } from "drizzle-orm";
@@ -250,7 +249,7 @@ export function registerWebhookRoutes(
     }
     const matchable = {
       id,
-      filter: WebhookFilter.parse(subscription.filter),
+      filter: subscription.filter,
       owner: await viewerOf(db, subscription.ownerId),
     };
     let queued = 0;

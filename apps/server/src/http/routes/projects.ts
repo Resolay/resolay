@@ -6,6 +6,7 @@ import {
   listProjectMembersRoute,
   listProjectsRoute,
   type Project,
+  ProjectId,
   type ProjectMember,
   removeProjectMemberRoute,
   setProjectMemberRoute,
@@ -84,7 +85,9 @@ export function registerProjectRoutes(
       .where(
         and(
           user.role === "admin" ? undefined : isNotNull(projectMember.role),
-          start.after ? gt(project.id, start.after) : undefined,
+          start.after
+            ? gt(project.id, ProjectId.parse(start.after))
+            : undefined,
         ),
       )
       .orderBy(asc(project.id))
@@ -219,7 +222,7 @@ export function registerProjectRoutes(
     >(db, async (tx) => {
       const lookup = await projectFor(tx, user, eq(project.key, key), "manage");
       if ("problem" in lookup) return { result: lookup, events: [] };
-      const projectId = toProjectSnapshot(lookup.found.row).id;
+      const projectId = lookup.found.row.id;
       const [target] = await actorSummaries(tx).where(eq(actor.id, actorId));
       if (!target || target.kind === "system" || target.deactivatedAt) {
         return { result: { problem: "actor-not-eligible" }, events: [] };
@@ -294,7 +297,7 @@ export function registerProjectRoutes(
           actorId === user.id ? "read" : "manage",
         );
         if ("problem" in lookup) return { result: lookup, events: [] };
-        const projectId = toProjectSnapshot(lookup.found.row).id;
+        const projectId = lookup.found.row.id;
         const [removed] = await tx
           .delete(projectMember)
           .where(memberKey(projectId, actorId))
