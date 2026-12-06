@@ -1,0 +1,237 @@
+import { type Task, TaskGraph } from "@resolay/schema";
+import { beforeAll, describe, expect, test } from "vitest";
+import { type Credentials, send } from "./client.ts";
+import { createProject, setUpWorkspace, type Workspace } from "./fixtures.ts";
+import {
+  link,
+  newTask,
+  person,
+  projectWithStatuses,
+  refused,
+  type TestProject,
+} from "./task-fixtures.ts";
+
+let workspace: Workspace;
+let alice: Credentials;
+let bob: Credentials;
+let projects = 0;
+
+beforeAll(async () => {
+  workspace = await setUpWorkspace();
+  alice = (await person(workspace, "alice")).credentials;
+  bob = (await person(workspace, "bob")).credentials;
+});
+
+function project(): Promise<TestProject> {
+  projects += 1;
+  return projectWithStatuses(workspace, alice, `G${projects}`);
+}
+
+function task(
+  projectId: string,
+  title: string,
+  fields: Record<string, unknown> = {},
+): Promise<Task> {
+  return newTask(workspace, alice, { projectId, title, ...fields });
+}
+
+async function linked(blocked: Task, blocker: Task): Promise<void> {
+  expect((await link(workspace, alice, blocked.id, blocker.id)).status).toBe(
+    201,
+  );
+}
+
+async function graphOf(
+  ref: string,
+  query = "",
+  as: Credentials = alice,
+): Promise<TaskGraph> {
+  const sent = await send(
+    workspace.app,
+    "GET",
+    `/api/v1/tasks/${ref}/graph?${query}`,
+    { as },
+  );
+  expect(sent.status, JSON.stringify(sent.body)).toBe(200);
+  return TaskGraph.parse(sent.body);
+}
+
+function titles(graph: TaskGraph): string[] {
+  return graph.nodes.map((node) => node.title);
+}
+
+async function aroundTask() {
+  const { id } = await project();
+  const grandparent = await task(id, "Grandparent");
+  const parent = await task(id, "Parent", { parentId: grandparent.id });
+  const center = await task(id, "Center", { parentId: parent.id });
+  const child = await task(id, "Child", { parentId: center.id });
+  const grandchild = await task(id, "Grandchild", { parentId: child.id });
+  const blocker = await task(id, "Blocker");
+  const blocked = await task(id, "Blocked");
+  await linked(center, blocker);
+  await linked(blocked, center);
+  return { grandparent, parent, center, child, grandchild, blocker, blocked };
+}
+
+describe("the task graph", () => {
+  test("the walk follows parent and blocks edges up, down, or both, to the given depth, with the task first", async () => {
+    const around = await aroundTask();
+    const { center } = around;
+
+    const up = await graphOf(center.identifier, "direction=up&depth=1");
+    expect(titles(up)[0]).toBe("Center");
+    expect(titles(up).sort()).toEqual(["Blocker", "Center", "Parent"]);
+    expect(
+      titles(await graphOf(center.id, "direction=up&depth=2")).sort(),
+    ).toEqual(["Blocker", "Center", "Grandparent", "Parent"]);
+    expect(
+      titles(await graphOf(center.id, "direction=down&depth=1")).sort(),
+    ).toEqual(["Blocked", "Center", "Child"]);
+    expect(
+      titles(await graphOf(center.id, "direction=down&edges=parent")).sort(),
+    ).toEqual(["Center", "Child", "Grandchild"]);
+
+    const whole = await graphOf(center.id);
+    expect(titles(whole).sort()).toEqual(
+      [
+        "Blocked",
+        "Blocker",
+        "Center",
+        "Child",
+        "Grandchild",
+        "Grandparent",
+        "Parent",
+      ].sort(),
+    );
+    expect(whole.truncated).toBe(false);
+    const edge = (from: Task, to: Task, kind: "parent" | "blocks") => ({
+      from: from.id,
+      to: to.id,
+      kind,
+    });
+    expect(whole.edges).toHaveLength(6);
+    expect(whole.edges).toEqual(
+      expect.arrayContaining([
+        edge(around.grandparent, around.parent, "parent"),
+        edge(around.parent, center, "parent"),
+        edge(center, around.child, "parent"),
+        edge(around.child, around.grandchild, "parent"),
+        edge(around.blocker, center, "blocks"),
+        edge(center, around.blocked, "blocks"),
+      ]),
+    );
+    expect(
+      (await graphOf(center.id, "edges=blocks")).edges.map((e) => e.kind),
+    ).toEqual(["blocks", "blocks"]);
+  });
+
+  test("each node is a TaskSummary with its status type, holder, blocked state, and parent", async () => {
+    const { center, blocker, parent } = await aroundTask();
+    const graph = await graphOf(center.id, "depth=1");
+    expect(graph.nodes.find((node) => node.id === center.id)).toEqual({
+      id: center.id,
+      identifier: center.identifier,
+      title: "Center",
+      statusType: "backlog",
+      assigneeId: null,
+      delegateId: null,
+      holderId: null,
+      isBlocked: true,
+      parentId: parent.id,
+    });
+    expect(graph.nodes.find((node) => node.id === blocker.id)?.isBlocked).toBe(
+      false,
+    );
+  });
+
+  test("order=topological puts every blocker before the tasks it blocks", async () => {
+    const { id } = await project();
+    const ship = await task(id, "Ship");
+    const child = (title: string) => task(id, title, { parentId: ship.id });
+    const integration = await child("Integration test");
+    const api = await child("Export API");
+    const button = await child("Export button");
+    const schema = await child("Schema");
+    await linked(integration, api);
+    await linked(integration, button);
+    await linked(api, schema);
+
+    const graph = await graphOf(
+      ship.id,
+      "direction=down&edges=parent,blocks&order=topological",
+    );
+    const at = (target: Task) =>
+      graph.nodes.findIndex((node) => node.id === target.id);
+    expect(graph.nodes).toHaveLength(5);
+    expect(at(schema)).toBeLessThan(at(api));
+    expect(at(api)).toBeLessThan(at(integration));
+    expect(at(button)).toBeLessThan(at(integration));
+  });
+
+  test("tasks the caller cannot read never appear, and the walk does not pass through them", async () => {
+    const { id } = await project();
+    const hiddenProject = await createProject(workspace, bob, "GHID");
+    const visible = await task(id, "Visible");
+    const hidden = await newTask(workspace, bob, {
+      projectId: hiddenProject.id,
+      title: "Hidden",
+    });
+    const beyond = await task(id, "Beyond");
+    for (const [blocked, blocker] of [
+      [visible, hidden],
+      [hidden, beyond],
+    ] as const) {
+      expect(
+        (await link(workspace, workspace.admin, blocked.id, blocker.id)).status,
+      ).toBe(201);
+    }
+    expect(titles(await graphOf(visible.id))).toEqual(["Visible"]);
+    expect(titles(await graphOf(visible.id, "", workspace.admin))).toEqual([
+      "Visible",
+      "Hidden",
+      "Beyond",
+    ]);
+    refused(
+      await send(workspace.app, "GET", `/api/v1/tasks/${hidden.id}/graph`, {
+        as: alice,
+      }),
+      "not-found",
+    );
+  });
+
+  test("a walk that reaches more than 500 tasks stops at 500 and says it was truncated", async () => {
+    const { id, key } = await project();
+    const root = await task(id, "Root");
+    const { rows } = await workspace.pool.query<{ status_id: string }>(
+      "SELECT status_id FROM task WHERE id = $1",
+      [root.id],
+    );
+    await workspace.pool.query(
+      `INSERT INTO task (project_id, number, title, status_id, creator_id, parent_id)
+       SELECT $1, n, 'Child ' || n, $2, $3, $4 FROM generate_series(100, 600) AS n`,
+      [id, rows[0]?.status_id, root.creatorId, root.id],
+    );
+    const graph = await graphOf(`${key}-1`, "direction=down");
+    expect(graph.nodes).toHaveLength(500);
+    expect(graph.truncated).toBe(true);
+    expect(graph.nodes[0]?.id).toBe(root.id);
+    expect((await graphOf(root.id, "direction=up")).truncated).toBe(false);
+  });
+
+  test("a malformed direction, depth, or edge kind is a 400", async () => {
+    const { id } = await project();
+    const lone = await task(id, "Lone");
+    for (const query of ["direction=sideways", "depth=0", "edges=friends"]) {
+      refused(
+        await send(
+          workspace.app,
+          "GET",
+          `/api/v1/tasks/${lone.id}/graph?${query}`,
+          { as: alice },
+        ),
+        "validation",
+      );
+    }
+  });
+});

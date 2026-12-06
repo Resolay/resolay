@@ -5,6 +5,7 @@ import {
   createTaskRoute,
   Dependency,
   deleteDependencyRoute,
+  getTaskGraphRoute,
   getTaskRoute,
   listTasksRoute,
   restoreTaskRoute,
@@ -13,10 +14,12 @@ import {
   updateTaskRoute,
 } from "@resolay/schema";
 import { linkTasks, unlinkTasks } from "../../db/dependencies.ts";
+import { graphAround } from "../../db/graph.ts";
 import {
   createTask,
   findTask,
   listTasks,
+  locateTask,
   setTaskArchived,
   updateTask,
 } from "../../db/tasks.ts";
@@ -139,6 +142,18 @@ export function registerTaskRoutes(
       return c.json(body, 200, answerHeaders(body.version, run.replayed));
     });
   }
+
+  app.openapi(getTaskGraphRoute, async (c) => {
+    const auth = authorize(c, "read");
+    if ("denied" in auth) return auth.denied;
+    const { user } = auth.caller;
+    const root = await locateTask(db, user, c.req.valid("param").ref);
+    if (!root) return problem(c, "not-found");
+    return c.json(
+      await graphAround(db, user, root.id, c.req.valid("query")),
+      200,
+    );
+  });
 
   app.openapi(createDependencyRoute, async (c) => {
     const auth = authorize(c, "tasks:write");

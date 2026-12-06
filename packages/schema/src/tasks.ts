@@ -406,6 +406,82 @@ export const TaskListQuery = PageQuery.extend({
 });
 export type TaskListQuery = z.infer<typeof TaskListQuery>;
 
+export const TaskSummary = z
+  .object({
+    id: TaskId,
+    identifier: TaskIdentifier,
+    title: z.string(),
+    statusType: StatusType,
+    assigneeId: z.nullable(ActorId),
+    delegateId: z.nullable(ActorId),
+    holderId: z.nullable(ActorId),
+    isBlocked: z.boolean(),
+    parentId: z.nullable(TaskId),
+  })
+  .openapi("TaskSummary");
+export type TaskSummary = z.infer<typeof TaskSummary>;
+
+export const GraphEdgeKind = z
+  .enum(["parent", "blocks"])
+  .openapi("GraphEdgeKind");
+export type GraphEdgeKind = z.infer<typeof GraphEdgeKind>;
+
+export const GraphEdge = z
+  .object({ from: TaskId, to: TaskId, kind: GraphEdgeKind })
+  .openapi("GraphEdge", {
+    description:
+      "A `parent` edge runs from a parent to its child. A `blocks` edge runs from a blocker to the task that waits for it.",
+  });
+export type GraphEdge = z.infer<typeof GraphEdge>;
+
+export const graphNodeCap = 500;
+
+export const TaskGraph = z
+  .object({
+    nodes: z.array(TaskSummary),
+    edges: z.array(GraphEdge).openapi({
+      description: "Every edge of the requested kinds between two nodes.",
+    }),
+    truncated: z.boolean().openapi({
+      description: `True when the ${graphNodeCap}-node cap left out tasks the walk reached.`,
+    }),
+  })
+  .openapi("TaskGraph");
+export type TaskGraph = z.infer<typeof TaskGraph>;
+
+export const GraphDirection = z
+  .enum(["up", "down", "both"])
+  .openapi("GraphDirection");
+export type GraphDirection = z.infer<typeof GraphDirection>;
+
+export const TaskGraphQuery = z.object({
+  direction: GraphDirection.default("both").openapi({
+    description:
+      "`up` walks to parents and blockers, `down` to children and the tasks it blocks, and `both` does each walk.",
+  }),
+  depth: z.coerce.number().int().min(1).max(graphNodeCap).optional().openapi({
+    description:
+      "How many edges away from the task the walk goes. Without it, the walk goes as far as the node cap allows.",
+  }),
+  edges: z
+    .string()
+    .optional()
+    .transform((value) =>
+      value ? [...new Set(value.split(","))] : GraphEdgeKind.options,
+    )
+    .pipe(z.array(GraphEdgeKind).min(1))
+    .openapi({
+      type: "string",
+      description: "Comma-separated edge kinds to follow. Both by default.",
+      example: "parent,blocks",
+    }),
+  order: z.literal("topological").optional().openapi({
+    description:
+      "Sorts the nodes so that every blocker comes before the tasks it blocks. Without it, nodes come in the order the walk reached them, the task first.",
+  }),
+});
+export type TaskGraphQuery = z.infer<typeof TaskGraphQuery>;
+
 export const IfMatch = z
   .string()
   .regex(/^(\*|"[0-9]+")$/, {
@@ -577,6 +653,25 @@ export const restoreTaskRoute = archiveRoute("restore");
 const keyReused = problemResponse(
   "`idempotency-key-reused`: the key came with a different request.",
 );
+
+export const getTaskGraphRoute = createRoute({
+  method: "get",
+  path: "/api/v1/tasks/{ref}/graph",
+  operationId: "getTaskGraph",
+  security: authenticated,
+  request: { params: taskParams, query: TaskGraphQuery },
+  responses: {
+    200: {
+      description:
+        "The tasks around this one that the caller can read, with the edges between them. The walk does not pass through tasks the caller cannot read.",
+      ...json(TaskGraph),
+    },
+    400: validationResponse,
+    401: unauthenticatedResponse,
+    403: missingScopeResponse,
+    404: taskNotFound,
+  },
+});
 
 export const createDependencyRoute = createRoute({
   method: "post",

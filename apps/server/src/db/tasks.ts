@@ -173,7 +173,7 @@ function refCondition(ref: TaskRef): SQL {
   return and(eq(project.key, key), eq(task.number, Number(number))) as SQL;
 }
 
-function visibleTo(user: User): SQL | undefined {
+export function visibleTo(user: User): SQL | undefined {
   if (user.role === "admin") return undefined;
   return inArray(
     task.projectId,

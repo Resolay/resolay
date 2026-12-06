@@ -89,6 +89,36 @@ export function unblockedByUnlinking(
   );
 }
 
+export function topologicalOrder(
+  ids: readonly TaskId[],
+  edges: readonly Edge[],
+): TaskId[] {
+  const rank = new Map(ids.map((id, index) => [id, index]));
+  const inside = edges.filter(
+    (edge) => rank.has(edge.blockerId) && rank.has(edge.blockedId),
+  );
+  const waitingOn = new Map(ids.map((id) => [id, 0]));
+  for (const { blockedId } of inside) {
+    waitingOn.set(blockedId, (waitingOn.get(blockedId) ?? 0) + 1);
+  }
+  const dependents = Map.groupBy(inside, (edge) => edge.blockerId);
+  const byRank = (a: TaskId, b: TaskId) =>
+    (rank.get(a) ?? 0) - (rank.get(b) ?? 0);
+  const ready = ids.filter((id) => waitingOn.get(id) === 0);
+  const sorted: TaskId[] = [];
+  for (;;) {
+    ready.sort(byRank);
+    const next = ready.shift();
+    if (next === undefined) return sorted;
+    sorted.push(next);
+    for (const { blockedId } of dependents.get(next) ?? []) {
+      const left = (waitingOn.get(blockedId) ?? 0) - 1;
+      waitingOn.set(blockedId, left);
+      if (left === 0) ready.push(blockedId);
+    }
+  }
+}
+
 export function pathAlong(
   edges: readonly Edge[],
   from: TaskId,
