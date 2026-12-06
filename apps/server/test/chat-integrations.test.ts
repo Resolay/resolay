@@ -800,6 +800,59 @@ describe("chat delivery", () => {
     expect(await reasonOf(team.workspace, "ENG", channel.id)).toBe("failing");
   });
 
+  test("a last attempt still in flight when the integration is resumed does not disable it again", async () => {
+    const { team, receiver, channel } = await channelWithOneEvent();
+    const pauseAndResume = async () => {
+      for (const disabledReason of ["paused", null]) {
+        const sent = await patchChannel(team.workspace, channel.id, {
+          disabledReason,
+        });
+        expect(sent.status, JSON.stringify(sent.body)).toBe(200);
+      }
+    };
+    receiver.respondWith([
+      ...Array(chatMaxAttempts - 1).fill(serviceBroken),
+      { ...serviceBroken, beforeReplying: pauseAndResume },
+    ]);
+    for (let attempt = 0; attempt < chatMaxAttempts; attempt++) {
+      await makeDue(team.workspace);
+      await dispatchOnce(dispatcherFor(team.workspace));
+    }
+    expect(receiver.received).toHaveLength(chatMaxAttempts);
+    expect(await reasonOf(team.workspace, "ENG", channel.id)).toBeNull();
+  });
+
+  test("an integration whose URL cannot be opened fails alone, and the others in the batch still post", async () => {
+    const { team, receiver, channel } = await channelWithOneEvent();
+    const unreadable = await startReceiver();
+    const broken = await connectProjectChannel(
+      team.workspace,
+      "ENG",
+      unreadable.url,
+    );
+    await team.workspace.pool.query(
+      "UPDATE chat_integration SET url = '\\x00'::bytea WHERE id = $1",
+      [broken.id],
+    );
+    await newTask(team.workspace, team.ada.credentials, {
+      projectId: team.project.id,
+      title: "Update the changelog",
+    });
+    await dispatchOnce(dispatcherFor(team.workspace));
+    expect(spoken(receiver)).toEqual([
+      "ada created ENG-1 Add CSV export",
+      "ada created ENG-2 Update the changelog",
+    ]);
+    expect(await deliveriesOf(team.workspace, channel.id)).toMatchObject([
+      { state: "succeeded" },
+      { state: "succeeded" },
+    ]);
+    expect(unreadable.received).toEqual([]);
+    expect(await deliveriesOf(team.workspace, broken.id)).toMatchObject([
+      { state: "pending", attempt: 1 },
+    ]);
+  });
+
   test("a send to a URL that became blocked records egress-blocked and stays pending", async () => {
     const { team, receiver, channel } = await channelWithOneEvent();
     await dispatchOnce(

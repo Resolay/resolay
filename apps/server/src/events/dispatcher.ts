@@ -106,7 +106,7 @@ type DeliveryColumns = {
 
 type SendOne = (delivery: ClaimedDelivery) => Promise<void>;
 
-type ChatSender = { target: ChatTarget; url: string };
+type ChatSender = { target: ChatTarget; sealedUrl: Buffer };
 
 type Queue = {
   deliveries: PgTable;
@@ -210,21 +210,22 @@ const chatQueue: Queue = {
   fanOutOne: fanOutChatIntegration,
   readBatch: async (deps, claimed) => {
     const events = await eventsOf(deps.db, claimed);
-    const notices = new Map(
-      await Promise.all(
-        [...events].map(
-          async ([seq, row]) =>
-            [seq, await chatNoticeOf(deps.db, deps.publicUrl, row)] as const,
-        ),
-      ),
-    );
-    const senders = await chatSendersOf(deps, claimed);
-    return (delivery) =>
+    const senders = await chatSendersOf(deps.db, claimed);
+    const notices = new Map<number, Promise<ChatNotice | null>>();
+    const noticeOf = (seq: number): Promise<ChatNotice | null> | undefined => {
+      const row = events.get(seq);
+      if (!row) return undefined;
+      const notice =
+        notices.get(seq) ?? chatNoticeOf(deps.db, deps.publicUrl, row);
+      notices.set(seq, notice);
+      return notice;
+    };
+    return async (delivery) =>
       sendChatNotice(
         deps,
         delivery,
         senders.get(delivery.owner_id),
-        notices.get(Number(delivery.event_seq)),
+        await noticeOf(Number(delivery.event_seq)),
       );
   },
   disable: async (tx, ownerId, reason) => {
@@ -248,13 +249,13 @@ async function sendingOwnerIds(db: Database, queue: Queue): Promise<string[]> {
   return rows.map(({ id }) => String(id));
 }
 
-function setDelivery(
+async function setDelivery(
   db: Queryable,
   queue: Queue,
   delivery: ClaimedDelivery,
   values: DeliveryColumns,
-): Promise<unknown> {
-  return db
+): Promise<boolean> {
+  const { rowCount } = await db
     .update(queue.deliveries)
     .set(values)
     .where(
@@ -263,6 +264,7 @@ function setDelivery(
         eq(queue.eventSeqColumn, Number(delivery.event_seq)),
       ),
     );
+  return rowCount === 1;
 }
 
 function pruneFinished(db: Database, queue: Queue): Promise<unknown> {
@@ -285,24 +287,19 @@ async function eventsOf(
 }
 
 async function chatSendersOf(
-  deps: DispatcherDependencies,
+  db: Database,
   claimed: readonly ClaimedDelivery[],
 ): Promise<Map<string, ChatSender>> {
   const ids = [...new Set(claimed.map((delivery) => delivery.owner_id))];
-  const rows = await deps.db
+  const rows = await db
     .select({
       id: chatIntegration.id,
       target: chatIntegration.target,
-      url: chatIntegration.url,
+      sealedUrl: chatIntegration.url,
     })
     .from(chatIntegration)
     .where(inArray(chatIntegration.id, ids as ChatIntegrationId[]));
-  return new Map(
-    rows.map(({ id, target, url }) => [
-      id,
-      { target, url: open(deps.secretKey, url) },
-    ]),
-  );
+  return new Map(rows.map(({ id, ...sender }) => [id, sender]));
 }
 
 export async function fanOut(db: Database): Promise<number> {
@@ -588,7 +585,7 @@ async function sendChatNotice(
   }
   const target = chatTargets[sender.target];
   const result = await postJson(
-    new URL(sender.url),
+    new URL(open(deps.secretKey, sender.sealedUrl)),
     { "content-type": "application/json", "user-agent": chatUserAgent },
     JSON.stringify(target.message(notice)),
     deps.egressAllow,
@@ -654,13 +651,15 @@ async function record(
   };
   const reason = reasonByOutcome[outcome.kind];
   await transactWithEvents(deps.db, async (tx) => {
-    await setDelivery(tx, queue, delivery, {
+    const deliveryStillExists = await setDelivery(tx, queue, delivery, {
       state: "dead",
       attempt,
       lastStatus: "status" in outcome ? outcome.status : null,
       lastError: "error" in outcome ? outcome.error : null,
     });
-    if (reason === null) return { result: undefined, events: [] };
+    if (reason === null || !deliveryStillExists) {
+      return { result: undefined, events: [] };
+    }
     return {
       result: undefined,
       events: await queue.disable(tx, delivery.owner_id, reason),

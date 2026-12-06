@@ -6,6 +6,7 @@ export type Reply = {
   status: number;
   body?: string;
   headers?: Record<string, string>;
+  beforeReplying?: () => Promise<void>;
 };
 
 export type Received = { headers: IncomingHttpHeaders; body: string };
@@ -30,12 +31,13 @@ export async function startReceiver(): Promise<Receiver> {
   const server = createServer((request, response) => {
     const chunks: Buffer[] = [];
     request.on("data", (chunk: Buffer) => chunks.push(chunk));
-    request.on("end", () => {
+    request.on("end", async () => {
       received.push({
         headers: request.headers,
         body: Buffer.concat(chunks).toString("utf8"),
       });
       const reply = replies.shift() ?? accepted;
+      await reply.beforeReplying?.();
       response.writeHead(reply.status, reply.headers ?? {});
       response.end(reply.body ?? "");
     });
