@@ -31,6 +31,7 @@ import { registerTaskRoutes } from "./routes/tasks.ts";
 import { registerTokenRoutes } from "./routes/tokens.ts";
 import { registerUserRoutes } from "./routes/users.ts";
 import { registerWebhookRoutes } from "./routes/webhooks.ts";
+import { serveWebApp, type WebApp } from "./web-app.ts";
 
 export type AppDependencies = {
   pool: pg.Pool;
@@ -39,6 +40,7 @@ export type AppDependencies = {
   trustedProxies: TrustedProxies;
   secretKey: SecretKey;
   egressAllow: EgressAllowList;
+  webApp: WebApp | null;
 };
 
 export function createApp(dependencies: AppDependencies) {
@@ -90,6 +92,9 @@ export function createApp(dependencies: AppDependencies) {
   registerWebhookRoutes(app, dependencies);
   registerSsoRoutes(app, dependencies);
   registerIdentityProviderRoutes(app, dependencies);
+  app.all("/api/*", (c) => problem(c, "not-found"));
+
+  if (dependencies.webApp) serveWebApp(app, dependencies.webApp);
 
   return app;
 }

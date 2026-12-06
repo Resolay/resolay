@@ -354,7 +354,9 @@ describe("the outbound address rule", () => {
   test("saving a private URL is refused unless RESOLAY_EGRESS_ALLOW lists it", async () => {
     const workspace = await setUpWorkspace();
     const receiver = await startReceiver();
-    const strict = appFor(workspace, parseEgressAllow(undefined));
+    const strict = appFor(workspace, {
+      egressAllow: parseEgressAllow(undefined),
+    });
     const refused = await send(strict, "POST", "/api/v1/webhooks", {
       as: workspace.admin,
       body: { url: receiver.url },

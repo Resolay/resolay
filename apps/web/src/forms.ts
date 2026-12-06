@@ -1,0 +1,26 @@
+import { ValidationProblem } from "@resolay/schema";
+import { isProblem } from "@resolay/sdk";
+
+export function textOf(form: FormData, name: string): string {
+  const value = form.get(name);
+  return typeof value === "string" ? value : "";
+}
+
+export function fieldErrors(error: unknown): Map<string, string> {
+  if (!isProblem(error, "validation")) return new Map();
+  const parsed = ValidationProblem.safeParse(error.problem);
+  if (!parsed.success) return new Map();
+  return new Map(
+    parsed.data.errors
+      .filter((issue) => issue.in === "body")
+      .map((issue) => [issue.pointer, issue.detail]),
+  );
+}
+
+export function tokenInHash(hash: string): string | null {
+  return new URLSearchParams(hash.replace(/^#/, "")).get("token") || null;
+}
+
+export function localPath(target: string | undefined): string | null {
+  return target !== undefined && /^\/(?![/\\])/.test(target) ? target : null;
+}

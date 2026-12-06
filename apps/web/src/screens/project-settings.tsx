@@ -1,0 +1,537 @@
+import {
+  type ActorId,
+  createLabelGroupRoute,
+  createLabelRoute,
+  createStatusRoute,
+  deleteLabelRoute,
+  deleteStatusRoute,
+  type Project,
+  type ProjectRole,
+  removeProjectMemberRoute,
+  type Status,
+  StatusType,
+  setProjectMemberRoute,
+  updateStatusRoute,
+} from "@resolay/schema";
+import type { QueryClient } from "@tanstack/react-query";
+import {
+  useMutation,
+  useQueryClient,
+  useSuspenseQuery,
+} from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
+import { type ReactNode, useState } from "react";
+import {
+  actorsQuery,
+  api,
+  labelGroupsQuery,
+  labelsQuery,
+  managesProject,
+  membersQuery,
+  meQuery,
+  projectByKey,
+  projectsQuery,
+  statusesQuery,
+} from "../api.ts";
+import { fieldErrors, textOf } from "../forms.ts";
+import { Button } from "../ui/button.tsx";
+import { Dialog, DialogContent, DialogTrigger } from "../ui/dialog.tsx";
+import { SelectField } from "../ui/fields.tsx";
+import { ErrorAlert } from "../ui/form-alert.tsx";
+import { StatusDot } from "../ui/status-dot.tsx";
+import { TextField } from "../ui/text-field.tsx";
+import { NotFound } from "./not-found.tsx";
+
+export async function loadProjectSettings(
+  queryClient: QueryClient,
+  key: string,
+): Promise<void> {
+  const projects = await queryClient.ensureQueryData(projectsQuery);
+  const project = projectByKey(projects, key);
+  if (!project) return;
+  await Promise.all([
+    queryClient.ensureQueryData(membersQuery(project.key)),
+    queryClient.ensureQueryData(statusesQuery(project.key)),
+    queryClient.ensureQueryData(labelGroupsQuery(project.key)),
+    queryClient.ensureQueryData(labelsQuery(project.key)),
+    queryClient.ensureQueryData(actorsQuery),
+  ]);
+}
+
+export function ProjectSettingsScreen({ projectKey }: { projectKey: string }) {
+  const { data: projects } = useSuspenseQuery(projectsQuery);
+  const { data: me } = useSuspenseQuery(meQuery);
+  const project = projectByKey(projects, projectKey);
+  if (!project) return <NotFound />;
+  return (
+    <div className="mx-auto grid max-w-3xl gap-10 px-6 py-8">
+      <header>
+        <Link
+          to="/projects/$key"
+          params={{ key: project.key }}
+          className="font-mono text-xs text-ink-muted hover:text-ink"
+        >
+          {project.key} · {project.name}
+        </Link>
+        <h1 className="mt-1 text-xl font-semibold tracking-tight">Settings</h1>
+      </header>
+      {managesProject(project, me) ? (
+        <>
+          <Members project={project} />
+          <Statuses project={project} />
+          <Labels project={project} />
+        </>
+      ) : (
+        <p role="alert" className="text-ink-muted">
+          Only project admins and workspace admins manage this project's
+          settings.
+        </p>
+      )}
+    </div>
+  );
+}
+
+function Section({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section aria-label={title} className="grid gap-3">
+      <h2 className="text-base font-semibold">{title}</h2>
+      {children}
+    </section>
+  );
+}
+
+const rows = "overflow-hidden rounded-lg border border-line bg-surface";
+const row =
+  "flex min-h-11 items-center gap-3 border-line border-b px-3 py-1.5 text-[13px] last:border-b-0";
+
+function useSettingsWrite<Input>(
+  project: Project,
+  write: (input: Input) => Promise<unknown>,
+) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: write,
+    onSuccess: () =>
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["projects", project.key] }),
+        queryClient.invalidateQueries({ queryKey: ["tasks"] }),
+      ]),
+  });
+}
+
+const roleLabels: Record<ProjectRole, string> = {
+  admin: "Project admin",
+  member: "Member",
+};
+
+function Members({ project }: { project: Project }) {
+  const { data: members } = useSuspenseQuery(membersQuery(project.key));
+  const { data: actors } = useSuspenseQuery(actorsQuery);
+  const key = project.key;
+  const setRole = useSettingsWrite(
+    project,
+    ({ actorId, role }: { actorId: ActorId; role: ProjectRole }) =>
+      api.request(setProjectMemberRoute, {
+        params: { key, actorId },
+        body: { role },
+      }),
+  );
+  const remove = useSettingsWrite(project, (actorId: ActorId) =>
+    api.request(removeProjectMemberRoute, { params: { key, actorId } }),
+  );
+  const memberIds = new Set(members.map(({ actor }) => actor.id));
+  const candidates = actors.filter((actor) => !memberIds.has(actor.id));
+  return (
+    <Section title="Members">
+      <ul className={rows}>
+        {members.map(({ actor, role }) => (
+          <li key={actor.id} className={row}>
+            <span className="min-w-0 flex-1 truncate">
+              {actor.displayName}{" "}
+              <span className="text-ink-muted">@{actor.handle}</span>
+            </span>
+            <select
+              aria-label={`Role of ${actor.displayName}`}
+              value={role}
+              onChange={(event) =>
+                setRole.mutate({
+                  actorId: actor.id,
+                  role: event.currentTarget.value as ProjectRole,
+                })
+              }
+              className="h-8 rounded-md border border-line bg-surface px-2"
+            >
+              {Object.entries(roleLabels).map(([value, label]) => (
+                <option key={value} value={value}>
+                  {label}
+                </option>
+              ))}
+            </select>
+            <Button
+              variant="ghost"
+              aria-label={`Remove ${actor.displayName}`}
+              onClick={() => remove.mutate(actor.id)}
+            >
+              Remove
+            </Button>
+          </li>
+        ))}
+      </ul>
+      <ErrorAlert error={setRole.error ?? remove.error} />
+      <AddMember project={project} candidates={candidates} />
+    </Section>
+  );
+}
+
+function AddMember({
+  project,
+  candidates,
+}: {
+  project: Project;
+  candidates: { id: ActorId; displayName: string; handle: string }[];
+}) {
+  const add = useSettingsWrite(project, (form: FormData) => {
+    const actorId = candidates.find(
+      (actor) => actor.id === textOf(form, "actorId"),
+    )?.id;
+    if (actorId === undefined) throw new Error("Choose someone to add.");
+    return api.request(setProjectMemberRoute, {
+      params: { key: project.key, actorId },
+      body: { role: textOf(form, "role") === "admin" ? "admin" : "member" },
+    });
+  });
+  if (candidates.length === 0) {
+    return (
+      <p className="text-[13px] text-ink-muted">
+        Everyone in the workspace is a member.
+      </p>
+    );
+  }
+  return (
+    <form
+      className="grid grid-cols-[1fr_10rem_auto] items-end gap-2"
+      onSubmit={(event) => {
+        event.preventDefault();
+        add.mutate(new FormData(event.currentTarget));
+      }}
+    >
+      <SelectField label="Add member" name="actorId" required defaultValue="">
+        <option value="" disabled>
+          Choose someone
+        </option>
+        {candidates.map((actor) => (
+          <option key={actor.id} value={actor.id}>
+            {actor.displayName} (@{actor.handle})
+          </option>
+        ))}
+      </SelectField>
+      <SelectField label="Role" name="role" defaultValue="member">
+        {Object.entries(roleLabels).map(([value, label]) => (
+          <option key={value} value={value}>
+            {label}
+          </option>
+        ))}
+      </SelectField>
+      <Button type="submit" variant="primary" disabled={add.isPending}>
+        Add
+      </Button>
+      <div className="col-span-3">
+        <ErrorAlert error={add.error} />
+      </div>
+    </form>
+  );
+}
+
+const statusTypeLabels: Record<StatusType, string> = {
+  triage: "Triage",
+  backlog: "Backlog",
+  unstarted: "Unstarted",
+  started: "Started",
+  completed: "Completed",
+  canceled: "Canceled",
+};
+
+function Statuses({ project }: { project: Project }) {
+  const { data: unsorted } = useSuspenseQuery(statusesQuery(project.key));
+  const statuses = [...unsorted].sort((a, b) => a.position - b.position);
+  const move = useSettingsWrite(
+    project,
+    ({ status, position }: { status: Status; position: number }) =>
+      api.request(updateStatusRoute, {
+        params: { id: status.id },
+        body: { position },
+      }),
+  );
+  const create = useSettingsWrite(project, (form: FormData) =>
+    api.request(createStatusRoute, {
+      params: { key: project.key },
+      body: {
+        name: textOf(form, "name"),
+        type: StatusType.parse(textOf(form, "type")),
+        color: textOf(form, "color"),
+      },
+    }),
+  );
+  const errors = fieldErrors(create.error);
+  return (
+    <Section title="Statuses">
+      <ul className={rows}>
+        {statuses.map((status, index) => (
+          <li key={status.id} className={row}>
+            <StatusDot status={status} />
+            <span className="flex-1">{status.name}</span>
+            <span className="text-xs text-ink-muted">
+              {statusTypeLabels[status.type]}
+            </span>
+            <Button
+              variant="ghost"
+              aria-label={`Move ${status.name} up`}
+              disabled={index === 0}
+              onClick={() => move.mutate({ status, position: index - 1 })}
+            >
+              ↑
+            </Button>
+            <Button
+              variant="ghost"
+              aria-label={`Move ${status.name} down`}
+              disabled={index === statuses.length - 1}
+              onClick={() => move.mutate({ status, position: index + 1 })}
+            >
+              ↓
+            </Button>
+            <DeleteStatus project={project} status={status} others={statuses} />
+          </li>
+        ))}
+      </ul>
+      <ErrorAlert error={move.error} />
+      <form
+        className="grid grid-cols-[1fr_9rem_4rem_auto] items-end gap-2"
+        onSubmit={(event) => {
+          event.preventDefault();
+          const form = event.currentTarget;
+          create.mutate(new FormData(form), { onSuccess: () => form.reset() });
+        }}
+      >
+        <TextField
+          label="New status"
+          name="name"
+          required
+          maxLength={50}
+          autoComplete="off"
+          error={errors.get("/name")}
+        />
+        <SelectField label="Type" name="type" defaultValue="started">
+          {StatusType.options.map((type) => (
+            <option key={type} value={type}>
+              {statusTypeLabels[type]}
+            </option>
+          ))}
+        </SelectField>
+        <TextField
+          label="Color"
+          name="color"
+          type="color"
+          defaultValue="#5e6ad2"
+          className="h-9 w-full rounded-md border border-line bg-surface px-1"
+        />
+        <Button type="submit" variant="primary" disabled={create.isPending}>
+          Add
+        </Button>
+        <div className="col-span-4">
+          <ErrorAlert error={create.error} />
+        </div>
+      </form>
+    </Section>
+  );
+}
+
+function DeleteStatus({
+  project,
+  status,
+  others,
+}: {
+  project: Project;
+  status: Status;
+  others: Status[];
+}) {
+  const [open, setOpen] = useState(false);
+  const remove = useSettingsWrite(project, (form: FormData) => {
+    const moveTo = others.find((each) => each.id === textOf(form, "moveTo"));
+    if (moveTo === undefined) throw new Error("Choose a status for its tasks.");
+    return api.request(deleteStatusRoute, {
+      params: { id: status.id },
+      query: { moveTo: moveTo.id },
+    });
+  });
+  return (
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogTrigger asChild>
+        <Button variant="ghost" aria-label={`Delete ${status.name}`}>
+          Delete
+        </Button>
+      </DialogTrigger>
+      {open ? (
+        <DialogContent
+          title={`Delete ${status.name}`}
+          description="Its tasks move to the status you choose."
+        >
+          <form
+            className="grid gap-4"
+            onSubmit={(event) => {
+              event.preventDefault();
+              remove.mutate(new FormData(event.currentTarget), {
+                onSuccess: () => setOpen(false),
+              });
+            }}
+          >
+            <SelectField label="Move tasks to" name="moveTo" required>
+              {others
+                .filter((each) => each.id !== status.id)
+                .map((each) => (
+                  <option key={each.id} value={each.id}>
+                    {each.name}
+                  </option>
+                ))}
+            </SelectField>
+            <ErrorAlert error={remove.error} />
+            <Button type="submit" variant="primary" disabled={remove.isPending}>
+              Delete status
+            </Button>
+          </form>
+        </DialogContent>
+      ) : null}
+    </Dialog>
+  );
+}
+
+function Labels({ project }: { project: Project }) {
+  const { data: groups } = useSuspenseQuery(labelGroupsQuery(project.key));
+  const { data: labels } = useSuspenseQuery(labelsQuery(project.key));
+  const groupName = new Map(groups.map((group) => [group.id, group.name]));
+  const createGroup = useSettingsWrite(project, (form: FormData) =>
+    api.request(createLabelGroupRoute, {
+      body: { name: textOf(form, "name"), projectId: project.id },
+    }),
+  );
+  const createLabel = useSettingsWrite(project, (form: FormData) => {
+    const groupId = groups.find(
+      (group) => group.id === textOf(form, "groupId"),
+    )?.id;
+    return api.request(createLabelRoute, {
+      body: {
+        name: textOf(form, "name"),
+        color: textOf(form, "color"),
+        groupId: groupId ?? null,
+        projectId: project.id,
+      },
+    });
+  });
+  const remove = useSettingsWrite(project, (label: (typeof labels)[number]) =>
+    api.request(deleteLabelRoute, { params: { id: label.id } }),
+  );
+  return (
+    <Section title="Labels">
+      <p className="-mt-2 text-[13px] text-ink-muted">
+        A task carries at most one label from each group.
+      </p>
+      {labels.length === 0 ? null : (
+        <ul className={rows}>
+          {labels.map((label) => (
+            <li key={label.id} className={row}>
+              <span
+                aria-hidden
+                className="size-2.5 rounded-full"
+                style={{ backgroundColor: label.color }}
+              />
+              <span className="flex-1">{label.name}</span>
+              <span className="text-xs text-ink-muted">
+                {label.groupId === null
+                  ? "No group"
+                  : groupName.get(label.groupId)}
+              </span>
+              {label.projectId === null ? (
+                <span className="text-xs text-ink-faint">Workspace</span>
+              ) : (
+                <Button
+                  variant="ghost"
+                  aria-label={`Delete label ${label.name}`}
+                  onClick={() => remove.mutate(label)}
+                >
+                  Delete
+                </Button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      <ErrorAlert error={remove.error} />
+      <form
+        className="grid grid-cols-[1fr_9rem_4rem_auto] items-end gap-2"
+        onSubmit={(event) => {
+          event.preventDefault();
+          const form = event.currentTarget;
+          createLabel.mutate(new FormData(form), {
+            onSuccess: () => form.reset(),
+          });
+        }}
+      >
+        <TextField
+          label="New label"
+          name="name"
+          required
+          maxLength={50}
+          autoComplete="off"
+        />
+        <SelectField label="Group" name="groupId" defaultValue="">
+          <option value="">No group</option>
+          {groups.map((group) => (
+            <option key={group.id} value={group.id}>
+              {group.name}
+            </option>
+          ))}
+        </SelectField>
+        <TextField
+          label="Label color"
+          name="color"
+          type="color"
+          defaultValue="#5e6ad2"
+          className="h-9 w-full rounded-md border border-line bg-surface px-1"
+        />
+        <Button
+          type="submit"
+          variant="primary"
+          disabled={createLabel.isPending}
+        >
+          Add
+        </Button>
+        <div className="col-span-4">
+          <ErrorAlert error={createLabel.error} />
+        </div>
+      </form>
+      <form
+        className="grid grid-cols-[1fr_auto] items-end gap-2"
+        onSubmit={(event) => {
+          event.preventDefault();
+          const form = event.currentTarget;
+          createGroup.mutate(new FormData(form), {
+            onSuccess: () => form.reset(),
+          });
+        }}
+      >
+        <TextField
+          label="New label group"
+          name="name"
+          required
+          maxLength={50}
+          autoComplete="off"
+        />
+        <Button type="submit" disabled={createGroup.isPending}>
+          Add group
+        </Button>
+        <div className="col-span-2">
+          <ErrorAlert error={createGroup.error} />
+        </div>
+      </form>
+    </Section>
+  );
+}

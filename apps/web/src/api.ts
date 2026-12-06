@@ -1,0 +1,178 @@
+import {
+  getInviteRoute,
+  getTaskRoute,
+  getTaskTimelineRoute,
+  instanceRoute,
+  listActorsRoute,
+  listLabelGroupsRoute,
+  listLabelsRoute,
+  listProjectMembersRoute,
+  listProjectsRoute,
+  listStatusesRoute,
+  listTasksRoute,
+  meRoute,
+  type Project,
+  type ProjectId,
+  type ProjectKey,
+  type User,
+} from "@resolay/schema";
+import { createClient, isProblem, ProblemError } from "@resolay/sdk";
+import { type QueryClient, queryOptions } from "@tanstack/react-query";
+
+export const api = createClient();
+
+export const instanceQuery = queryOptions({
+  queryKey: ["instance"],
+  queryFn: ({ signal }) => api.request(instanceRoute, { signal }),
+});
+
+export const meQuery = queryOptions({
+  queryKey: ["me"],
+  queryFn: ({ signal }) => api.request(meRoute, { signal }),
+});
+
+export const projectsQuery = queryOptions({
+  queryKey: ["projects"],
+  queryFn: ({ signal }) =>
+    api.requestAll(listProjectsRoute, { query: { limit: 200 }, signal }),
+});
+
+export function statusesQuery(key: ProjectKey) {
+  return queryOptions({
+    queryKey: ["projects", key, "statuses"],
+    queryFn: async ({ signal }) =>
+      (await api.request(listStatusesRoute, { params: { key }, signal })).data,
+  });
+}
+
+export const onMeQuery = queryOptions({
+  queryKey: ["tasks", "on-me"],
+  queryFn: ({ signal }) =>
+    api.requestAll(listTasksRoute, {
+      query: { holder: "me", open: "true", sort: "priority", limit: 200 },
+      signal,
+    }),
+});
+
+export function projectTasksQuery(key: ProjectKey) {
+  return queryOptions({
+    queryKey: ["tasks", "project", key],
+    queryFn: ({ signal }) =>
+      api.requestAll(listTasksRoute, {
+        query: { project: key, sort: "priority", limit: 200 },
+        signal,
+      }),
+  });
+}
+
+export function taskQuery(identifier: string) {
+  return queryOptions({
+    queryKey: ["tasks", identifier],
+    queryFn: ({ signal }) =>
+      api.request(getTaskRoute, {
+        params: { ref: identifier },
+        query: { include: "relay" },
+        signal,
+      }),
+  });
+}
+
+export function timelineQuery(identifier: string) {
+  return queryOptions({
+    queryKey: ["tasks", identifier, "timeline"],
+    queryFn: async ({ signal }) =>
+      (
+        await api.request(getTaskTimelineRoute, {
+          params: { ref: identifier },
+          signal,
+        })
+      ).data,
+  });
+}
+
+export function membersQuery(key: ProjectKey) {
+  return queryOptions({
+    queryKey: ["projects", key, "members"],
+    queryFn: ({ signal }) =>
+      api.requestAll(listProjectMembersRoute, {
+        params: { key },
+        query: { limit: 200 },
+        signal,
+      }),
+  });
+}
+
+export function labelGroupsQuery(key: ProjectKey) {
+  return queryOptions({
+    queryKey: ["projects", key, "label-groups"],
+    queryFn: ({ signal }) =>
+      api.requestAll(listLabelGroupsRoute, {
+        query: { project: key, limit: 200 },
+        signal,
+      }),
+  });
+}
+
+export function labelsQuery(key: ProjectKey) {
+  return queryOptions({
+    queryKey: ["projects", key, "labels"],
+    queryFn: ({ signal }) =>
+      api.requestAll(listLabelsRoute, {
+        query: { project: key, limit: 200 },
+        signal,
+      }),
+  });
+}
+
+export const actorsQuery = queryOptions({
+  queryKey: ["actors"],
+  queryFn: ({ signal }) =>
+    api.requestAll(listActorsRoute, { query: { limit: 200 }, signal }),
+});
+
+export function projectByKey(
+  projects: readonly Project[],
+  key: string,
+): Project | undefined {
+  return projects.find((project) => project.key === key);
+}
+
+export function projectById(
+  projects: readonly Project[],
+  id: ProjectId,
+): Project | undefined {
+  return projects.find((project) => project.id === id);
+}
+
+export function managesProject(project: Project, me: User): boolean {
+  return project.myRole === "admin" || me.role === "admin";
+}
+
+export function inviteQuery(token: string) {
+  return queryOptions({
+    queryKey: ["invite-tokens", token],
+    queryFn: ({ signal }) =>
+      api.request(getInviteRoute, { params: { token }, signal }),
+  });
+}
+
+export async function signedInUser(
+  queryClient: QueryClient,
+): Promise<User | null> {
+  try {
+    return await queryClient.ensureQueryData(meQuery);
+  } catch (error) {
+    if (isProblem(error, "unauthenticated")) return null;
+    throw error;
+  }
+}
+
+export function startSession(queryClient: QueryClient, user: User): void {
+  queryClient.clear();
+  queryClient.setQueryData(meQuery.queryKey, user);
+}
+
+export function shouldRetry(failureCount: number, error: unknown): boolean {
+  const clientError = error instanceof ProblemError && error.status < 500;
+  return !clientError && failureCount < 2;
+}

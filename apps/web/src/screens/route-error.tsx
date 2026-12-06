@@ -1,0 +1,27 @@
+import { isProblem } from "@resolay/sdk";
+import { type ErrorComponentProps, useRouter } from "@tanstack/react-router";
+import { Button } from "../ui/button.tsx";
+import { NotFound } from "./not-found.tsx";
+
+export function RouteError({ error }: ErrorComponentProps) {
+  const router = useRouter();
+  if (isProblem(error, "not-found")) return <NotFound />;
+  return (
+    <div
+      role="alert"
+      className="grid place-items-center px-6 py-24 text-center"
+    >
+      <h1 className="text-base font-semibold">Something went wrong</h1>
+      <p className="mt-1 text-ink-muted">
+        {error instanceof Error ? error.message : "The page could not load."}
+      </p>
+      <Button className="mt-4" onClick={() => router.invalidate()}>
+        Try again
+      </Button>
+    </div>
+  );
+}
+
+export function Pending() {
+  return <div className="px-6 py-24 text-center text-ink-muted">Loading…</div>;
+}

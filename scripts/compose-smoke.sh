@@ -22,6 +22,12 @@ readiness=$(curl --silent --show-error --fail "$base/readyz")
 echo "readyz: $readiness"
 test "$readiness" = '{"status":"ready"}'
 
+home=$(curl --silent --show-error --fail "$base/")
+grep --quiet '<div id="root"></div>' <<<"$home"
+setup_page=$(curl --silent --show-error --fail "$base/setup")
+grep --quiet '<div id="root"></div>' <<<"$setup_page"
+echo "web app: / and /setup serve the app"
+
 server_logs=$("${compose[@]}" logs --no-log-prefix resolay)
 setup_url=$(grep --only-matching --max-count=1 'Setup: .*' <<<"$server_logs" | cut -d' ' -f2)
 echo "printed setup URL: ${setup_url%%#*}#token=…"

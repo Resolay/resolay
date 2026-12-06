@@ -6,6 +6,7 @@ import { database } from "./db/client.ts";
 import { migrateUnderLock } from "./db/migrations.ts";
 import { startDispatcher } from "./events/dispatcher.ts";
 import { createApp } from "./http/app.ts";
+import { builtWebAppIndex, loadWebApp } from "./http/web-app.ts";
 
 export function setupUrl(publicUrl: URL, token: string): string {
   return new URL(`/setup#token=${token}`, publicUrl).toString();
@@ -27,6 +28,11 @@ export async function serve(config: Config): Promise<void> {
       ? `${new URL("/setup", config.publicUrl)} with the token from RESOLAY_SETUP_TOKEN`
       : setupUrl(config.publicUrl, token);
     process.stdout.write(`Setup: ${shown}\n`);
+  }
+
+  const webApp = await loadWebApp(builtWebAppIndex());
+  if (!webApp) {
+    process.stdout.write("Web app not built, serving the API only\n");
   }
 
   const { secretKey, egressAllow, trustedProxies } = config;
@@ -51,6 +57,7 @@ export async function serve(config: Config): Promise<void> {
             trustedProxies,
             secretKey,
             egressAllow,
+            webApp,
           }).fetch,
           port: config.port,
         });
