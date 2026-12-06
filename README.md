@@ -2,7 +2,7 @@
 
 Resolay (resonate + relay) is a self-hosted, open-source task tracker for teams of people and AI agents. Work lives in projects with Jira-style keys such as `ENG-123`. Each task has an assignee who owns it and an optional delegate who holds it right now, and either one can be a person or an agent. Handing work over is setting the delegate, with a note that appears in the task's timeline. Agents have their own accounts and tokens, use the same API as people, and post progress as comments. Integrations receive signed, retried webhooks fed from an ordered event log. Resolay ships as a Docker image with Postgres and has no seat or item limits.
 
-**Status:** early development. The server runs, migrates its database, and handles setup, local accounts, invites, sessions, personal access tokens, single sign-on through OpenID Connect, the event log, and signed webhooks. Tasks are not built yet.
+**Status:** early development. The server runs, migrates its database, and handles setup, local accounts, invites, sessions, personal access tokens, single sign-on through OpenID Connect, the event log, signed webhooks, and projects with members, statuses, and labels. Tasks are not built yet.
 
 **License:** [Apache-2.0](LICENSE) for the server, web app, SDK, CLI, and MCP server.
 
@@ -39,6 +39,8 @@ docker compose exec resolay resolay-server admin create --email you@example.com 
 ```
 
 The first admin is the break-glass account. It signs in with its password only, and the API cannot demote or deactivate it. Everyone else joins through invites (`POST /api/v1/invites`), which an admin shares as a link valid for 7 days.
+
+Setup also creates a first project named after the workspace, with the break-glass admin as its project admin. Its key is the first three letters and digits of the workspace name, such as `ACM` for Acme. When those do not form a valid key, the key is `TASK`.
 
 ### Break-glass commands
 
@@ -123,12 +125,24 @@ A signed-in person links another provider from a browser session with `POST /api
 
 Identity subjects belong to the provider's issuer, so a provider's `config.issuer` cannot change while identities are linked to it. Add a new provider instead. Deleting a provider removes its linked identities, and it is refused with `409 identity-provider-in-use` while it is the only way in for an active person.
 
+## Projects
+
+Work lives in projects. A project key has 2 to 10 uppercase letters and digits and starts with a letter, such as `ENG`. The key never changes.
+
+- **Access.** People and agents see a project only after they join it. `GET /api/v1/projects` lists the caller's projects, and a project the caller has not joined answers `404`. Workspace admins see and manage every project without joining it.
+- **Roles.** Any user with the `tasks:write` scope creates a project with `POST /api/v1/projects` and becomes its first project admin. A project admin edits the project with `PATCH /api/v1/projects/{key}` and manages its members, statuses, and labels. `PUT /api/v1/projects/{key}/members/{actorId}` with `{ "role": "admin" }` or `{ "role": "member" }` adds a member or changes the role. A plain member who calls a settings route gets `403`. Any member can leave with `DELETE /api/v1/projects/{key}/members/{actorId}` on their own ID.
+- **Statuses.** A new project starts with Backlog, Todo, In Progress, Done, and Canceled. Each status has a type that never changes: `triage`, `backlog`, `unstarted`, `started`, `completed`, or `canceled`. Positions count from 0 without gaps, and a new or moved status shifts the others. A project keeps at least one status of every type except `triage`. `DELETE /api/v1/statuses/{id}?moveTo={id}` names the status of the same project that receives the tasks.
+- **Labels.** A label group or label belongs to one project, or to the whole workspace when it has no `projectId`. Workspace-wide ones need a workspace admin. `GET /api/v1/labels?project=ENG` lists the workspace-wide labels and those of `ENG`. A label belongs to the same project as its group. Names are unique within a project, and within the workspace-wide set.
+- **People.** `GET /api/v1/actors` lists active humans and agents for pickers and mentions.
+
 ## Events and webhooks
 
 Every change appends events to one ordered log. Each event has a `seq` that is gapless and becomes visible in commit order, so "the last `seq` I processed" is a safe cursor.
 
+- **Visibility.** A person or an agent reads events about themselves and events of the projects they belong to. Workspace admins read every event.
 - **Pull.** `GET /api/v1/events?after=<seq>&types=actor.*&limit=100` returns `{ data, lastSeq }`, filtered to what the caller may read. Pass `lastSeq` as the next `after`. Events are kept for 90 days. Asking for a pruned range answers `410` with `oldestSeq`.
 - **Push.** Admins create subscriptions with `POST /api/v1/webhooks`. A subscription receives events appended after its creation. Deliveries follow [Standard Webhooks](https://github.com/standard-webhooks/standard-webhooks), so any Standard Webhooks library verifies them with the `whsec_…` secret returned once at creation. Extra headers are `resolay-event-type`, `resolay-event-seq`, `resolay-delivery-attempt`, and `resolay-prev-seq`, the `seq` of the previous event sent to this subscription (`0` for none). The header is absent when the server cannot vouch for it, for replayed events that were never queued before, and after retention pruned events the subscription had not read yet; resynchronize from `GET /api/v1/events` then. A gap in that chain means a missed event, which `GET /api/v1/events` or `POST /api/v1/webhooks/{id}/replay` fills.
+- **Filters.** `filter.types` takes event types or globs, such as `status.*`. `filter.projectIds` limits a subscription to those projects and drops events outside projects. Both are empty by default, which sends every event the owner may read.
 - **Retries.** A `2xx` within 15 seconds counts as delivered. Other answers retry after 5 s, 5 min, 30 min, 2 h, 5 h, 10 h, 14 h, 20 h, and 24 h, ±20%, honoring `Retry-After` on `429`, `502`, and `504`. After the tenth failure the subscription is disabled as `failing`. A `410` disables it as `gone`. Both append a `webhook.disabled` event. `PATCH` with `disabledReason: null` resumes from where it stopped.
 - **Receivers** should verify the signature on the raw body, reject timestamps more than 5 minutes off, dedupe on `webhook-id`, and answer `2xx` before processing.
 

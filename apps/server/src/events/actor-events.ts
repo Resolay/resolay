@@ -1,5 +1,10 @@
 import type { User } from "@resolay/schema";
-import { type EventActor, type NewEvent, newEvent } from "./log.ts";
+import {
+  type EventActor,
+  type NewEvent,
+  newEvent,
+  previousValues,
+} from "./log.ts";
 
 const subjectOf = (user: User) => ({ type: "actor" as const, id: user.id });
 
@@ -12,11 +17,7 @@ export function actorChanged(
   before: User,
   after: User,
 ): NewEvent[] {
-  const previous = Object.fromEntries(
-    Object.entries(before).filter(
-      ([key, value]) => after[key as keyof User] !== value,
-    ),
-  );
+  const previous = previousValues(before, after);
   if (Object.keys(previous).length === 0) return [];
   const updated = newEvent("actor.updated", by, subjectOf(after), {
     object: after,

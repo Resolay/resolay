@@ -1,0 +1,487 @@
+import {
+  ActorSummary,
+  EventsPage,
+  Project,
+  ProjectMember,
+  Status,
+  User,
+} from "@resolay/schema";
+import { describe, expect, test } from "vitest";
+import { type Credentials, send } from "./client.ts";
+import {
+  addUser,
+  createProject,
+  personalToken,
+  setMember,
+  setUpWorkspace,
+  type Workspace,
+} from "./fixtures.ts";
+
+async function me(workspace: Workspace, as: Credentials) {
+  const sent = await send(workspace.app, "GET", "/api/v1/me", { as });
+  return User.parse(sent.body);
+}
+
+async function members(workspace: Workspace, key: string) {
+  const sent = await send(
+    workspace.app,
+    "GET",
+    `/api/v1/projects/${key}/members`,
+    { as: workspace.admin },
+  );
+  expect(sent.status).toBe(200);
+  return (sent.body as { data: unknown[] }).data.map((row) =>
+    ProjectMember.parse(row),
+  );
+}
+
+async function events(workspace: Workspace, types: string) {
+  const sent = await send(
+    workspace.app,
+    "GET",
+    `/api/v1/events?types=${types}`,
+    { as: workspace.admin },
+  );
+  return EventsPage.parse(sent.body).data;
+}
+
+describe("projects", () => {
+  test("any user creates a project, becomes its admin, and gets the default statuses", async () => {
+    const workspace = await setUpWorkspace();
+    const mia = await addUser(workspace, "mia");
+    const sent = await send(workspace.app, "POST", "/api/v1/projects", {
+      as: mia.credentials,
+      body: { key: "ENG", name: "Engineering", agentGuidance: "Run tests." },
+    });
+    expect(sent.status).toBe(201);
+    expect(Project.parse(sent.body)).toMatchObject({
+      key: "ENG",
+      name: "Engineering",
+      agentGuidance: "Run tests.",
+      myRole: "admin",
+    });
+    expect(
+      (await members(workspace, "ENG")).map((m) => [m.actor.id, m.role]),
+    ).toEqual([[mia.id, "admin"]]);
+    const statuses = await send(
+      workspace.app,
+      "GET",
+      "/api/v1/projects/ENG/statuses",
+      { as: mia.credentials },
+    );
+    expect(
+      (statuses.body as { data: unknown[] }).data
+        .map((row) => Status.parse(row))
+        .map(({ name, type, color, position }) => ({
+          name,
+          type,
+          color,
+          position,
+        })),
+    ).toEqual([
+      { name: "Backlog", type: "backlog", color: "#bec2c8", position: 0 },
+      { name: "Todo", type: "unstarted", color: "#e2e2e2", position: 1 },
+      { name: "In Progress", type: "started", color: "#f2c94c", position: 2 },
+      { name: "Done", type: "completed", color: "#5e6ad2", position: 3 },
+      { name: "Canceled", type: "canceled", color: "#95a2b3", position: 4 },
+    ]);
+  });
+
+  test("creating a project appends its creation, its first admin, and its statuses", async () => {
+    const workspace = await setUpWorkspace();
+    const mia = await addUser(workspace, "mia");
+    const created = await createProject(workspace, mia.credentials, "ENG");
+    const appended = (await events(workspace, "project.*,status.*")).filter(
+      (event) => event.projectId === created.id,
+    );
+    expect(appended.map((event) => [event.type, event.actor.id])).toEqual([
+      ["project.created", mia.id],
+      ["project.member_added", mia.id],
+      ...Array(5).fill(["status.created", mia.id]),
+    ]);
+    expect(appended[0]?.data.object).toEqual({
+      id: created.id,
+      key: "ENG",
+      name: "ENG project",
+      agentGuidance: null,
+      createdAt: created.createdAt,
+    });
+  });
+
+  test("a taken key answers 409 and a malformed key 400", async () => {
+    const workspace = await setUpWorkspace();
+    await createProject(workspace, workspace.admin, "ENG");
+    const taken = await send(workspace.app, "POST", "/api/v1/projects", {
+      as: workspace.admin,
+      body: { key: "ENG", name: "Again" },
+    });
+    expect(taken.status).toBe(409);
+    expect(taken.body).toMatchObject({
+      type: "urn:resolay:problem:project-key-taken",
+    });
+    const malformed = await send(workspace.app, "POST", "/api/v1/projects", {
+      as: workspace.admin,
+      body: { key: "eng", name: "Lowercase" },
+    });
+    expect(malformed.status).toBe(400);
+  });
+
+  test("a user lists the projects they joined, and a workspace admin lists every project", async () => {
+    const workspace = await setUpWorkspace();
+    const mia = await addUser(workspace, "mia");
+    const noah = await addUser(workspace, "noah");
+    await createProject(workspace, mia.credentials, "ENG");
+    await createProject(workspace, noah.credentials, "OPS");
+    const list = async (as: Credentials) => {
+      const sent = await send(workspace.app, "GET", "/api/v1/projects", {
+        as,
+      });
+      return (sent.body as { data: unknown[] }).data
+        .map((row) => Project.parse(row))
+        .map((project) => [project.key, project.myRole]);
+    };
+    expect(await list(mia.credentials)).toEqual([["ENG", "admin"]]);
+    expect(await list(workspace.admin)).toEqual([
+      ["ACM", "admin"],
+      ["ENG", null],
+      ["OPS", null],
+    ]);
+  });
+
+  test("the project list pages with a cursor", async () => {
+    const workspace = await setUpWorkspace();
+    await createProject(workspace, workspace.admin, "ENG");
+    const first = await send(workspace.app, "GET", "/api/v1/projects?limit=1", {
+      as: workspace.admin,
+    });
+    const { data, nextCursor } = first.body as {
+      data: Project[];
+      nextCursor: string;
+    };
+    expect(data.map((project) => project.key)).toEqual(["ACM"]);
+    const second = await send(
+      workspace.app,
+      "GET",
+      `/api/v1/projects?limit=1&cursor=${nextCursor}`,
+      { as: workspace.admin },
+    );
+    expect(second.body).toMatchObject({
+      data: [{ key: "ENG" }],
+      nextCursor: null,
+    });
+  });
+
+  test("a project the caller has not joined answers 404 on every route", async () => {
+    const workspace = await setUpWorkspace();
+    const mia = await addUser(workspace, "mia");
+    const noah = await addUser(workspace, "noah");
+    await createProject(workspace, mia.credentials, "ENG");
+    const as = noah.credentials;
+    const requests: [string, string, unknown?][] = [
+      ["GET", "/api/v1/projects/ENG"],
+      ["PATCH", "/api/v1/projects/ENG", { name: "Mine" }],
+      ["GET", "/api/v1/projects/ENG/members"],
+      ["PUT", `/api/v1/projects/ENG/members/${noah.id}`, { role: "admin" }],
+      ["DELETE", `/api/v1/projects/ENG/members/${mia.id}`],
+      ["GET", "/api/v1/projects/ENG/statuses"],
+      [
+        "POST",
+        "/api/v1/projects/ENG/statuses",
+        { name: "Review", type: "started", color: "#f2c94c" },
+      ],
+      ["GET", "/api/v1/projects/NOPE"],
+    ];
+    for (const [method, path, body] of requests) {
+      const sent = await send(workspace.app, method, path, { as, body });
+      expect([method, path, sent.status]).toEqual([method, path, 404]);
+    }
+  });
+
+  test("a member who is not a project admin reads the project and gets 403 on its settings", async () => {
+    const workspace = await setUpWorkspace();
+    const mia = await addUser(workspace, "mia");
+    const noah = await addUser(workspace, "noah");
+    await createProject(workspace, mia.credentials, "ENG");
+    await setMember(workspace, "ENG", noah.id, "member", mia.credentials);
+    const as = noah.credentials;
+    const project = await send(workspace.app, "GET", "/api/v1/projects/ENG", {
+      as,
+    });
+    expect(project.body).toMatchObject({ key: "ENG", myRole: "member" });
+    const refused: [string, string, unknown?][] = [
+      ["PATCH", "/api/v1/projects/ENG", { name: "Mine" }],
+      ["PUT", `/api/v1/projects/ENG/members/${noah.id}`, { role: "admin" }],
+      ["DELETE", `/api/v1/projects/ENG/members/${mia.id}`],
+      [
+        "POST",
+        "/api/v1/projects/ENG/statuses",
+        { name: "Review", type: "started", color: "#f2c94c" },
+      ],
+    ];
+    for (const [method, path, body] of refused) {
+      const sent = await send(workspace.app, method, path, { as, body });
+      expect([method, path, sent.status]).toEqual([method, path, 403]);
+      expect(sent.body).toMatchObject({
+        type: "urn:resolay:problem:forbidden",
+      });
+    }
+  });
+
+  test("a workspace admin manages a project without joining it", async () => {
+    const workspace = await setUpWorkspace();
+    const mia = await addUser(workspace, "mia");
+    const noah = await addUser(workspace, "noah");
+    await createProject(workspace, mia.credentials, "ENG");
+    const as = workspace.admin;
+    const patched = await send(workspace.app, "PATCH", "/api/v1/projects/ENG", {
+      as,
+      body: { name: "Engineering" },
+    });
+    expect(patched.status).toBe(200);
+    expect(patched.body).toMatchObject({ name: "Engineering", myRole: null });
+    const added = await send(
+      workspace.app,
+      "PUT",
+      `/api/v1/projects/ENG/members/${noah.id}`,
+      { as, body: { role: "admin" } },
+    );
+    expect(added.status).toBe(201);
+    const status = await send(
+      workspace.app,
+      "POST",
+      "/api/v1/projects/ENG/statuses",
+      { as, body: { name: "Review", type: "started", color: "#f2c94c" } },
+    );
+    expect(status.status).toBe(201);
+    const root = await me(workspace, as);
+    expect(
+      (await members(workspace, "ENG")).map((m) => m.actor.id),
+    ).not.toContain(root.id);
+  });
+
+  test("PATCH changes the name and agent guidance, refuses the key, and appends project.updated with the previous values", async () => {
+    const workspace = await setUpWorkspace();
+    const created = await createProject(workspace, workspace.admin, "ENG");
+    const patch = (body: unknown) =>
+      send(workspace.app, "PATCH", "/api/v1/projects/ENG", {
+        as: workspace.admin,
+        body,
+      });
+    const changed = await patch({ name: "Engineering", agentGuidance: "Hi." });
+    expect(changed.status).toBe(200);
+    expect(changed.body).toMatchObject({
+      key: "ENG",
+      name: "Engineering",
+      agentGuidance: "Hi.",
+    });
+    expect((await patch({ agentGuidance: null })).body).toMatchObject({
+      agentGuidance: null,
+    });
+    expect((await patch({ key: "NEW" })).status).toBe(400);
+    expect((await patch({ name: "Engineering" })).status).toBe(200);
+    const updates = await events(workspace, "project.updated");
+    expect(
+      updates.map((event) => [
+        event.projectId,
+        event.type === "project.updated" && event.data.previous,
+      ]),
+    ).toEqual([
+      [created.id, { name: "ENG project", agentGuidance: null }],
+      [created.id, { agentGuidance: "Hi." }],
+    ]);
+  });
+
+  test("a token reads projects with read and changes them only with tasks:write", async () => {
+    const workspace = await setUpWorkspace();
+    const reader = await personalToken(workspace, workspace.admin, ["read"]);
+    const read = await send(workspace.app, "GET", "/api/v1/projects/ACM", {
+      as: reader,
+    });
+    expect(read.status).toBe(200);
+    const created = await send(workspace.app, "POST", "/api/v1/projects", {
+      as: reader,
+      body: { key: "ENG", name: "Engineering" },
+    });
+    expect(created.status).toBe(403);
+    const writer = await personalToken(workspace, workspace.admin, [
+      "tasks:write",
+    ]);
+    const listed = await send(workspace.app, "GET", "/api/v1/projects", {
+      as: writer,
+    });
+    expect(listed.status).toBe(403);
+  });
+});
+
+describe("project members", () => {
+  test("PUT adds a member, changes the role, and a repeat changes nothing", async () => {
+    const workspace = await setUpWorkspace();
+    const mia = await addUser(workspace, "mia");
+    const project = await createProject(workspace, workspace.admin, "ENG");
+    const put = (role: string) =>
+      send(workspace.app, "PUT", `/api/v1/projects/ENG/members/${mia.id}`, {
+        as: workspace.admin,
+        body: { role },
+      });
+    const added = await put("member");
+    expect(added.status).toBe(201);
+    expect(ProjectMember.parse(added.body)).toEqual({
+      actor: {
+        id: mia.id,
+        kind: "human",
+        handle: "mia",
+        displayName: "mia",
+        deactivatedAt: null,
+      },
+      role: "member",
+    });
+    expect((await put("admin")).status).toBe(200);
+    const repeated = await put("admin");
+    expect(repeated.status).toBe(200);
+    expect(repeated.body).toMatchObject({ role: "admin" });
+    const memberEvents = (
+      await events(
+        workspace,
+        "project.member_added,project.member_updated,project.member_removed",
+      )
+    ).filter((event) => event.projectId === project.id);
+    expect(
+      memberEvents.map((event) => [
+        event.type,
+        event.subject,
+        event.data.object,
+        "previous" in event.data ? event.data.previous : null,
+      ]),
+    ).toEqual([
+      [
+        "project.member_added",
+        { type: "project", id: project.id },
+        expect.objectContaining({ role: "admin" }),
+        null,
+      ],
+      [
+        "project.member_added",
+        { type: "project", id: project.id },
+        expect.objectContaining({ role: "member" }),
+        null,
+      ],
+      [
+        "project.member_updated",
+        { type: "project", id: project.id },
+        expect.objectContaining({ role: "admin" }),
+        { role: "member" },
+      ],
+    ]);
+  });
+
+  test("only an active human or agent can join a project", async () => {
+    const workspace = await setUpWorkspace();
+    const noah = await addUser(workspace, "noah");
+    await createProject(workspace, workspace.admin, "ENG");
+    await send(workspace.app, "PATCH", `/api/v1/users/${noah.id}`, {
+      as: workspace.admin,
+      body: { deactivated: true },
+    });
+    const { rows } = await workspace.pool.query(
+      "SELECT id FROM actor WHERE kind = 'system'",
+    );
+    for (const actorId of [
+      rows[0].id,
+      noah.id,
+      "01938f7e-5d2a-7c4e-9f1a-2b3c4d5e6f70",
+    ]) {
+      const sent = await send(
+        workspace.app,
+        "PUT",
+        `/api/v1/projects/ENG/members/${actorId}`,
+        { as: workspace.admin, body: { role: "member" } },
+      );
+      expect(sent.status).toBe(422);
+      expect(sent.body).toMatchObject({
+        type: "urn:resolay:problem:actor-not-eligible",
+      });
+    }
+  });
+
+  test("a member removes themself and loses sight of the project", async () => {
+    const workspace = await setUpWorkspace();
+    const mia = await addUser(workspace, "mia");
+    const noah = await addUser(workspace, "noah");
+    const project = await createProject(workspace, mia.credentials, "ENG");
+    await setMember(workspace, "ENG", noah.id);
+    const left = await send(
+      workspace.app,
+      "DELETE",
+      `/api/v1/projects/ENG/members/${noah.id}`,
+      { as: noah.credentials },
+    );
+    expect(left.status).toBe(204);
+    const after = await send(workspace.app, "GET", "/api/v1/projects/ENG", {
+      as: noah.credentials,
+    });
+    expect(after.status).toBe(404);
+    const [removed] = (
+      await events(workspace, "project.member_removed")
+    ).filter((event) => event.projectId === project.id);
+    expect(removed).toMatchObject({
+      actor: { id: noah.id },
+      data: { object: { actor: { id: noah.id }, role: "member" } },
+    });
+  });
+
+  test("removing an actor who is not a member answers 404", async () => {
+    const workspace = await setUpWorkspace();
+    const mia = await addUser(workspace, "mia");
+    await createProject(workspace, workspace.admin, "ENG");
+    const sent = await send(
+      workspace.app,
+      "DELETE",
+      `/api/v1/projects/ENG/members/${mia.id}`,
+      { as: workspace.admin },
+    );
+    expect(sent.status).toBe(404);
+  });
+});
+
+describe("the actor directory", () => {
+  test("lists active humans and never the system actor or a deactivated user", async () => {
+    const workspace = await setUpWorkspace();
+    const mia = await addUser(workspace, "mia");
+    const noah = await addUser(workspace, "noah");
+    await send(workspace.app, "PATCH", `/api/v1/users/${noah.id}`, {
+      as: workspace.admin,
+      body: { deactivated: true },
+    });
+    const sent = await send(workspace.app, "GET", "/api/v1/actors", {
+      as: mia.credentials,
+    });
+    expect(sent.status).toBe(200);
+    const listed = (sent.body as { data: unknown[] }).data.map((row) =>
+      ActorSummary.parse(row),
+    );
+    expect(listed.map((actor) => [actor.handle, actor.kind])).toEqual([
+      ["root", "human"],
+      ["mia", "human"],
+    ]);
+  });
+
+  test("pages with a cursor", async () => {
+    const workspace = await setUpWorkspace();
+    await addUser(workspace, "mia");
+    const first = await send(workspace.app, "GET", "/api/v1/actors?limit=1", {
+      as: workspace.admin,
+    });
+    const { nextCursor } = first.body as { nextCursor: string };
+    expect(first.body).toMatchObject({ data: [{ handle: "root" }] });
+    const second = await send(
+      workspace.app,
+      "GET",
+      `/api/v1/actors?limit=1&cursor=${nextCursor}`,
+      { as: workspace.admin },
+    );
+    expect(second.body).toMatchObject({
+      data: [{ handle: "mia" }],
+      nextCursor: null,
+    });
+  });
+});

@@ -1,0 +1,235 @@
+import { createRoute, z } from "@hono/zod-openapi";
+import {
+  authenticated,
+  missingScopeResponse,
+  unauthenticatedResponse,
+} from "./auth.ts";
+import { PageQuery, page } from "./pagination.ts";
+import { problemResponse, validationResponse } from "./problem.ts";
+import { Color, ProjectId, ProjectKey } from "./projects.ts";
+
+export const LabelGroupId = z
+  .uuid()
+  .brand<"LabelGroupId">()
+  .openapi("LabelGroupId");
+export type LabelGroupId = z.infer<typeof LabelGroupId>;
+
+export const LabelId = z.uuid().brand<"LabelId">().openapi("LabelId");
+export type LabelId = z.infer<typeof LabelId>;
+
+const scopeDescription =
+  "The project it belongs to. Null means workspace-wide, visible in every project.";
+
+export const LabelGroup = z
+  .object({
+    id: LabelGroupId,
+    projectId: z.nullable(ProjectId).openapi({ description: scopeDescription }),
+    name: z.string(),
+  })
+  .openapi("LabelGroup", {
+    description: "A task carries at most one label from each group.",
+  });
+export type LabelGroup = z.infer<typeof LabelGroup>;
+
+export const Label = z
+  .object({
+    id: LabelId,
+    groupId: z.nullable(LabelGroupId),
+    projectId: z.nullable(ProjectId).openapi({ description: scopeDescription }),
+    name: z.string(),
+    color: Color,
+  })
+  .openapi("Label");
+export type Label = z.infer<typeof Label>;
+
+export const LabelName = z.string().trim().min(1).max(50);
+
+const LabelScope = z.nullable(ProjectId).default(null).openapi({
+  description:
+    "The project it belongs to. Null or absent makes it workspace-wide, which needs a workspace admin.",
+});
+
+export const CreateLabelGroup = z
+  .object({ name: LabelName, projectId: LabelScope })
+  .openapi("CreateLabelGroup");
+export type CreateLabelGroup = z.infer<typeof CreateLabelGroup>;
+
+export const UpdateLabelGroup = z
+  .strictObject({ name: LabelName })
+  .openapi("UpdateLabelGroup");
+export type UpdateLabelGroup = z.infer<typeof UpdateLabelGroup>;
+
+export const CreateLabel = z
+  .object({
+    name: LabelName,
+    color: Color,
+    groupId: z.nullable(LabelGroupId).default(null).openapi({
+      description: "A group of the same project, or of the workspace.",
+    }),
+    projectId: LabelScope,
+  })
+  .openapi("CreateLabel");
+export type CreateLabel = z.infer<typeof CreateLabel>;
+
+export const UpdateLabel = z
+  .strictObject({ name: LabelName, color: Color })
+  .partial()
+  .openapi("UpdateLabel");
+export type UpdateLabel = z.infer<typeof UpdateLabel>;
+
+export const LabelScopeQuery = PageQuery.extend({
+  project: ProjectKey.optional().openapi({
+    description:
+      "A project key. The list then holds that project's entries as well as the workspace-wide ones.",
+  }),
+});
+
+const json = <Schema extends z.ZodType>(schema: Schema) => ({
+  content: { "application/json": { schema } },
+});
+
+const projectNotFound = problemResponse(
+  "No such project is visible to the caller.",
+);
+const manageForbidden = problemResponse(
+  "A project-scoped entry needs a project admin or a workspace admin, and a workspace-wide one needs a workspace admin. Or the credentials lack the `tasks:write` scope, or the origin does not match.",
+);
+const groupNotFound = problemResponse(
+  "No such label group is visible to the caller.",
+);
+const labelNotFound = problemResponse(
+  "No such label is visible to the caller.",
+);
+const nameTaken = problemResponse(
+  "The project, or the workspace, already has one with this name.",
+);
+
+export const listLabelGroupsRoute = createRoute({
+  method: "get",
+  path: "/api/v1/label-groups",
+  operationId: "listLabelGroups",
+  security: authenticated,
+  request: { query: LabelScopeQuery },
+  responses: {
+    200: {
+      description:
+        "Workspace-wide label groups, and the project's when `project` is given.",
+      ...json(page(LabelGroup)),
+    },
+    400: validationResponse,
+    401: unauthenticatedResponse,
+    403: missingScopeResponse,
+    404: projectNotFound,
+  },
+});
+
+export const createLabelGroupRoute = createRoute({
+  method: "post",
+  path: "/api/v1/label-groups",
+  operationId: "createLabelGroup",
+  security: authenticated,
+  request: { body: { required: true, ...json(CreateLabelGroup) } },
+  responses: {
+    201: { description: "The label group.", ...json(LabelGroup) },
+    400: validationResponse,
+    401: unauthenticatedResponse,
+    403: manageForbidden,
+    404: projectNotFound,
+    409: nameTaken,
+  },
+});
+
+export const updateLabelGroupRoute = createRoute({
+  method: "patch",
+  path: "/api/v1/label-groups/{id}",
+  operationId: "updateLabelGroup",
+  security: authenticated,
+  request: {
+    params: z.object({ id: LabelGroupId }),
+    body: { required: true, ...json(UpdateLabelGroup) },
+  },
+  responses: {
+    200: { description: "The renamed label group.", ...json(LabelGroup) },
+    400: validationResponse,
+    401: unauthenticatedResponse,
+    403: manageForbidden,
+    404: groupNotFound,
+    409: nameTaken,
+  },
+});
+
+export const listLabelsRoute = createRoute({
+  method: "get",
+  path: "/api/v1/labels",
+  operationId: "listLabels",
+  security: authenticated,
+  request: { query: LabelScopeQuery },
+  responses: {
+    200: {
+      description:
+        "Workspace-wide labels, and the project's when `project` is given.",
+      ...json(page(Label)),
+    },
+    400: validationResponse,
+    401: unauthenticatedResponse,
+    403: missingScopeResponse,
+    404: projectNotFound,
+  },
+});
+
+export const createLabelRoute = createRoute({
+  method: "post",
+  path: "/api/v1/labels",
+  operationId: "createLabel",
+  security: authenticated,
+  request: { body: { required: true, ...json(CreateLabel) } },
+  responses: {
+    201: { description: "The label.", ...json(Label) },
+    400: validationResponse,
+    401: unauthenticatedResponse,
+    403: manageForbidden,
+    404: problemResponse(
+      "No such project or label group is visible to the caller.",
+    ),
+    409: nameTaken,
+    422: problemResponse(
+      "The label group belongs to another project, or to the workspace while the label belongs to a project, or the other way round.",
+    ),
+  },
+});
+
+const labelParams = z.object({ id: LabelId });
+
+export const updateLabelRoute = createRoute({
+  method: "patch",
+  path: "/api/v1/labels/{id}",
+  operationId: "updateLabel",
+  security: authenticated,
+  request: {
+    params: labelParams,
+    body: { required: true, ...json(UpdateLabel) },
+  },
+  responses: {
+    200: { description: "The updated label.", ...json(Label) },
+    400: validationResponse,
+    401: unauthenticatedResponse,
+    403: manageForbidden,
+    404: labelNotFound,
+    409: nameTaken,
+  },
+});
+
+export const deleteLabelRoute = createRoute({
+  method: "delete",
+  path: "/api/v1/labels/{id}",
+  operationId: "deleteLabel",
+  security: authenticated,
+  request: { params: labelParams },
+  responses: {
+    204: { description: "The label is gone." },
+    400: validationResponse,
+    401: unauthenticatedResponse,
+    403: manageForbidden,
+    404: labelNotFound,
+  },
+});

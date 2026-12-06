@@ -1,8 +1,9 @@
+import type { Pool } from "pg";
 import { describe, expect, test } from "vitest";
 import { addUser, setUpWorkspace } from "./fixtures.ts";
 
 async function insertHuman(
-  pool: import("pg").Pool,
+  pool: Pool,
   handle: string,
   user: { role: string; breakGlass: boolean; passwordHash: string | null },
 ) {
@@ -145,5 +146,98 @@ describe("database constraints", () => {
     await expect(
       pool.query("INSERT INTO workspace (id, name) VALUES (2, 'Other')"),
     ).rejects.toThrow(/workspace_singleton/);
+  });
+});
+
+async function insertProject(pool: Pool, key: string): Promise<string> {
+  const { rows } = await pool.query(
+    "INSERT INTO project (key, name) VALUES ($1, $1) RETURNING id",
+    [key],
+  );
+  return rows[0].id;
+}
+
+describe("project constraints", () => {
+  test.each(["eng", "E", "1ENG", "ENG-1", "ENGINEERING1"])(
+    "the project key %s is refused",
+    async (key) => {
+      const { pool } = await setUpWorkspace();
+      await expect(insertProject(pool, key)).rejects.toThrow(
+        /project_key_format/,
+      );
+    },
+  );
+
+  test("project keys are unique", async () => {
+    const { pool } = await setUpWorkspace();
+    await insertProject(pool, "ENG");
+    await expect(insertProject(pool, "ENG")).rejects.toThrow(
+      /project_key_unique/,
+    );
+  });
+
+  test("a project member is an admin or a member", async () => {
+    const { pool } = await setUpWorkspace();
+    const projectId = await insertProject(pool, "ENG");
+    const { rows } = await pool.query(
+      "SELECT actor_id FROM app_user WHERE break_glass",
+    );
+    await expect(
+      pool.query(
+        "INSERT INTO project_member (project_id, actor_id, role) VALUES ($1, $2, 'owner')",
+        [projectId, rows[0].actor_id],
+      ),
+    ).rejects.toThrow(/project_member_role/);
+  });
+
+  test("a status name is unique within its project and free across projects", async () => {
+    const { pool } = await setUpWorkspace();
+    const eng = await insertProject(pool, "ENG");
+    const ops = await insertProject(pool, "OPS");
+    const insert = (projectId: string) =>
+      pool.query(
+        "INSERT INTO status (project_id, name, type, color, position) VALUES ($1, 'Doing', 'started', '#f2c94c', 0)",
+        [projectId],
+      );
+    await insert(eng);
+    await expect(insert(ops)).resolves.toMatchObject({ rowCount: 1 });
+    await expect(insert(eng)).rejects.toThrow(/status_project_name/);
+  });
+
+  test("status and label colors are lowercase hex", async () => {
+    const { pool } = await setUpWorkspace();
+    const eng = await insertProject(pool, "ENG");
+    await expect(
+      pool.query(
+        "INSERT INTO status (project_id, name, type, color, position) VALUES ($1, 'Doing', 'started', '#F2C94C', 0)",
+        [eng],
+      ),
+    ).rejects.toThrow(/status_color_format/);
+    await expect(
+      pool.query("INSERT INTO label (name, color) VALUES ('bug', 'red')"),
+    ).rejects.toThrow(/label_color_format/);
+  });
+
+  test("workspace-wide label and group names collide, and a project may reuse them", async () => {
+    const { pool } = await setUpWorkspace();
+    const eng = await insertProject(pool, "ENG");
+    const label = (projectId: string | null) =>
+      pool.query(
+        "INSERT INTO label (project_id, name, color) VALUES ($1, 'bug', '#eb5757')",
+        [projectId],
+      );
+    const group = (projectId: string | null) =>
+      pool.query(
+        "INSERT INTO label_group (project_id, name) VALUES ($1, 'Type')",
+        [projectId],
+      );
+    await label(null);
+    await group(null);
+    await expect(label(null)).rejects.toThrow(/label_scope_name/);
+    await expect(group(null)).rejects.toThrow(/label_group_scope_name/);
+    await expect(label(eng)).resolves.toMatchObject({ rowCount: 1 });
+    await expect(group(eng)).resolves.toMatchObject({ rowCount: 1 });
+    await expect(label(eng)).rejects.toThrow(/label_scope_name/);
+    await expect(group(eng)).rejects.toThrow(/label_group_scope_name/);
   });
 });

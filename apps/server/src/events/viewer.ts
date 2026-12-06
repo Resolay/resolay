@@ -1,0 +1,25 @@
+import { eq } from "drizzle-orm";
+import type { Queryable } from "../db/client.ts";
+import { actor, appUser, projectMember } from "../db/schema.ts";
+import type { Viewer } from "./matching.ts";
+
+export async function viewerOf(
+  db: Queryable,
+  actorId: string,
+): Promise<Viewer> {
+  const [found] = await db
+    .select({ role: appUser.role, deactivatedAt: actor.deactivatedAt })
+    .from(actor)
+    .leftJoin(appUser, eq(appUser.actorId, actor.id))
+    .where(eq(actor.id, actorId));
+  const memberships = await db
+    .select({ projectId: projectMember.projectId })
+    .from(projectMember)
+    .where(eq(projectMember.actorId, actorId));
+  return {
+    id: actorId,
+    active: found !== undefined && found.deactivatedAt === null,
+    isAdmin: found?.role === "admin",
+    projectIds: new Set(memberships.map((row) => row.projectId)),
+  };
+}

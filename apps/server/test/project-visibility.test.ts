@@ -1,0 +1,174 @@
+import {
+  Event,
+  EventsPage,
+  type Project,
+  WebhookWithSecret,
+} from "@resolay/schema";
+import { describe, expect, test } from "vitest";
+import { database } from "../src/db/client.ts";
+import { dispatchOnce } from "../src/events/dispatcher.ts";
+import {
+  type Credentials,
+  loopbackAllowed,
+  secretKey,
+  send,
+} from "./client.ts";
+import {
+  addUser,
+  createProject,
+  setMember,
+  setUpWorkspace,
+  type Workspace,
+} from "./fixtures.ts";
+import { type Receiver, startReceiver } from "./receiver.ts";
+
+async function pull(workspace: Workspace, as: Credentials) {
+  const sent = await send(workspace.app, "GET", "/api/v1/events?limit=500", {
+    as,
+  });
+  expect(sent.status).toBe(200);
+  return EventsPage.parse(sent.body).data;
+}
+
+function addStatus(workspace: Workspace, key: string, name: string) {
+  return send(workspace.app, "POST", `/api/v1/projects/${key}/statuses`, {
+    as: workspace.admin,
+    body: { name, type: "started", color: "#f2994a" },
+  });
+}
+
+async function subscribe(
+  workspace: Workspace,
+  as: Credentials,
+  url: string,
+  filter: object = {},
+) {
+  const sent = await send(workspace.app, "POST", "/api/v1/webhooks", {
+    as,
+    body: { url, filter },
+  });
+  expect(sent.status).toBe(201);
+  return WebhookWithSecret.parse(sent.body);
+}
+
+async function delivered(workspace: Workspace, receiver: Receiver) {
+  await dispatchOnce({
+    db: database(workspace.pool),
+    secretKey,
+    egressAllow: loopbackAllowed,
+    random: () => 0.5,
+  });
+  return receiver.received
+    .map((delivery) => Event.parse(JSON.parse(delivery.body)))
+    .sort((a, b) => a.seq - b.seq);
+}
+
+function statusNames(events: readonly Event[], project: Project) {
+  return events
+    .filter(
+      (event) =>
+        event.type === "status.created" && event.projectId === project.id,
+    )
+    .map((event) =>
+      event.type === "status.created" ? event.data.object.name : "",
+    );
+}
+
+describe("GET /events for project members", () => {
+  test("a member sees their projects' events, member changes included, and nothing of other projects", async () => {
+    const workspace = await setUpWorkspace();
+    const mia = await addUser(workspace, "mia");
+    const noah = await addUser(workspace, "noah");
+    const eng = await createProject(workspace, workspace.admin, "ENG");
+    await createProject(workspace, workspace.admin, "OPS");
+    await setMember(workspace, "ENG", mia.id);
+    const seen = await pull(workspace, mia.credentials);
+    expect(new Set(seen.map((event) => event.projectId))).toEqual(
+      new Set([null, eng.id]),
+    );
+    expect(
+      seen
+        .filter((event) => event.projectId === eng.id)
+        .map((event) => event.type),
+    ).toEqual([
+      "project.created",
+      "project.member_added",
+      ...Array(5).fill("status.created"),
+      "project.member_added",
+    ]);
+    const outsider = await pull(workspace, noah.credentials);
+    expect(outsider.map((event) => [event.type, event.subject.id])).toEqual([
+      ["actor.created", noah.id],
+    ]);
+  });
+
+  test("a member who leaves stops seeing the project's events", async () => {
+    const workspace = await setUpWorkspace();
+    const mia = await addUser(workspace, "mia");
+    const eng = await createProject(workspace, workspace.admin, "ENG");
+    await setMember(workspace, "ENG", mia.id);
+    await send(
+      workspace.app,
+      "DELETE",
+      `/api/v1/projects/ENG/members/${mia.id}`,
+      {
+        as: mia.credentials,
+      },
+    );
+    const seen = await pull(workspace, mia.credentials);
+    expect(seen.filter((event) => event.projectId === eng.id)).toEqual([]);
+  });
+});
+
+describe("webhook project visibility and filter", () => {
+  test("a subscription whose owner is a member gets that owner's projects only", async () => {
+    const workspace = await setUpWorkspace();
+    const ada = await addUser(workspace, "ada", "admin");
+    const eng = await createProject(workspace, workspace.admin, "ENG");
+    const ops = await createProject(workspace, workspace.admin, "OPS");
+    const receiver = await startReceiver();
+    await subscribe(workspace, ada.credentials, receiver.url);
+    await send(workspace.app, "PATCH", `/api/v1/users/${ada.id}`, {
+      as: workspace.admin,
+      body: { role: "member" },
+    });
+    await setMember(workspace, "ENG", ada.id);
+    await addStatus(workspace, "ENG", "Review");
+    await addStatus(workspace, "OPS", "Review");
+    const events = await delivered(workspace, receiver);
+    expect(events.map((event) => event.type)).toEqual([
+      "actor.updated",
+      "project.member_added",
+      "status.created",
+    ]);
+    expect(statusNames(events, eng)).toEqual(["Review"]);
+    expect(statusNames(events, ops)).toEqual([]);
+  });
+
+  test("filter.projectIds limits a subscription to those projects", async () => {
+    const workspace = await setUpWorkspace();
+    const eng = await createProject(workspace, workspace.admin, "ENG");
+    const ops = await createProject(workspace, workspace.admin, "OPS");
+    const narrow = await startReceiver();
+    const wide = await startReceiver();
+    const hook = await subscribe(workspace, workspace.admin, narrow.url, {
+      projectIds: [eng.id],
+    });
+    expect(hook.filter).toEqual({ types: [], projectIds: [eng.id] });
+    const all = await subscribe(workspace, workspace.admin, wide.url);
+    expect(all.filter).toEqual({ types: [], projectIds: [] });
+    await addUser(workspace, "mia");
+    await addStatus(workspace, "ENG", "Review");
+    await addStatus(workspace, "OPS", "Review");
+    const narrowEvents = await delivered(workspace, narrow);
+    expect(narrowEvents.map((event) => [event.type, event.projectId])).toEqual([
+      ["status.created", eng.id],
+    ]);
+    const wideEvents = await delivered(workspace, wide);
+    expect(wideEvents.map((event) => [event.type, event.projectId])).toEqual([
+      ["actor.created", null],
+      ["status.created", eng.id],
+      ["status.created", ops.id],
+    ]);
+  });
+});

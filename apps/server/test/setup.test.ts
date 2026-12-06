@@ -1,7 +1,8 @@
-import { Instance, User } from "@resolay/schema";
+import { EventsPage, Instance, Project, User } from "@resolay/schema";
 import { describe, expect, test } from "vitest";
 import { prepareSetup } from "../src/auth/setup.ts";
 import { database } from "../src/db/client.ts";
+import { defaultProjectKey } from "../src/db/projects.ts";
 import { appFor, send, session } from "./client.ts";
 import { createDatabase } from "./database.ts";
 import { adminPassword } from "./fixtures.ts";
@@ -74,6 +75,62 @@ describe("first-run setup", () => {
       "SELECT count(*)::int AS n FROM setup_token",
     );
     expect(tokens.rows[0].n).toBe(0);
+  });
+
+  test("setup creates a default project named after the workspace, with the break-glass admin as its project admin", async () => {
+    const { app, db } = await freshInstance();
+    const token = (await prepareSetup(db, null)) as string;
+    const sent = await send(app, "POST", "/api/v1/setup", {
+      body: setupBody(token),
+    });
+    const admin = User.parse(sent.body);
+    const as = session(sent);
+    const project = await send(app, "GET", "/api/v1/projects/ACM", { as });
+    expect(Project.parse(project.body)).toMatchObject({
+      key: "ACM",
+      name: "Acme",
+      agentGuidance: null,
+      myRole: "admin",
+    });
+    const members = await send(app, "GET", "/api/v1/projects/ACM/members", {
+      as,
+    });
+    expect(members.body).toMatchObject({
+      data: [{ actor: { id: admin.id }, role: "admin" }],
+    });
+    const statuses = await send(app, "GET", "/api/v1/projects/ACM/statuses", {
+      as,
+    });
+    expect(
+      (statuses.body as { data: { name: string }[] }).data.map((s) => s.name),
+    ).toEqual(["Backlog", "Todo", "In Progress", "Done", "Canceled"]);
+    const events = EventsPage.parse(
+      (await send(app, "GET", "/api/v1/events", { as })).body,
+    ).data;
+    expect(
+      events.map((event) => [event.type, event.actor.kind, event.projectId]),
+    ).toEqual([
+      ["actor.created", "system", null],
+      ["project.created", "system", Project.parse(project.body).id],
+      ["project.member_added", "system", Project.parse(project.body).id],
+      ...Array(5).fill([
+        "status.created",
+        "system",
+        Project.parse(project.body).id,
+      ]),
+    ]);
+  });
+
+  test.each([
+    ["Acme", "ACM"],
+    ["Résolay Labs", "RSO"],
+    ["q2 team", "Q2T"],
+    ["Ab", "AB"],
+    ["X", "TASK"],
+    ["3M", "TASK"],
+    ["株式会社", "TASK"],
+  ])("the workspace %s gets the default project key %s", (name, key) => {
+    expect(defaultProjectKey(name)).toBe(key);
   });
 
   test("a wrong setup token is refused and creates nothing", async () => {

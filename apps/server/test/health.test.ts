@@ -100,3 +100,20 @@ test("GET /api/v1/openapi.json serves the contract", async () => {
     openApiDocument(),
   );
 });
+
+test("no shared schema component accepts null", () => {
+  const components = openApiDocument().components?.schemas ?? {};
+  const nullable = Object.entries(components)
+    .filter(([, schema]) => {
+      const { type, enum: values } = schema as {
+        type?: unknown;
+        enum?: unknown[];
+      };
+      return (
+        (Array.isArray(type) && type.includes("null")) ||
+        values?.includes(null) === true
+      );
+    })
+    .map(([name]) => name);
+  expect(nullable).toEqual([]);
+});

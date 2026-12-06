@@ -1,4 +1,9 @@
-import { CreatedInvite, type WorkspaceRole } from "@resolay/schema";
+import {
+  CreatedInvite,
+  Project,
+  type ProjectRole,
+  type WorkspaceRole,
+} from "@resolay/schema";
 import { expect } from "vitest";
 import { prepareSetup } from "../src/auth/setup.ts";
 import { database } from "../src/db/client.ts";
@@ -72,6 +77,35 @@ export async function addUser(
     credentials: session(sent),
     id: (sent.body as { id: string }).id,
   };
+}
+
+export async function createProject(
+  { app }: Workspace,
+  as: Credentials,
+  key: string,
+): Promise<Project> {
+  const sent = await send(app, "POST", "/api/v1/projects", {
+    as,
+    body: { key, name: `${key} project` },
+  });
+  expect(sent.status).toBe(201);
+  return Project.parse(sent.body);
+}
+
+export async function setMember(
+  { app, admin }: Workspace,
+  key: string,
+  actorId: string,
+  role: ProjectRole = "member",
+  as: Credentials = admin,
+): Promise<void> {
+  const sent = await send(
+    app,
+    "PUT",
+    `/api/v1/projects/${key}/members/${actorId}`,
+    { as, body: { role } },
+  );
+  expect([200, 201]).toContain(sent.status);
 }
 
 export async function personalToken(

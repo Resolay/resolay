@@ -2,10 +2,9 @@ import type { DisabledReason } from "@resolay/schema";
 import { and, asc, eq, gt, isNull, sql } from "drizzle-orm";
 import type pg from "pg";
 import { Webhook } from "standardwebhooks";
-import type { Database, Queryable } from "../db/client.ts";
+import type { Database } from "../db/client.ts";
 import {
   actor,
-  appUser,
   event,
   webhookDelivery,
   webhookSubscription,
@@ -21,7 +20,8 @@ import {
   toEvent,
   transactWithEvents,
 } from "./log.ts";
-import { subscriptionMatches, type Viewer } from "./matching.ts";
+import { subscriptionMatches } from "./matching.ts";
+import { viewerOf } from "./viewer.ts";
 
 export const retryDelaysSeconds = [
   5, 300, 1800, 7200, 18000, 36000, 50400, 72000, 86400,
@@ -53,23 +53,6 @@ export function nextAttemptDelaySeconds(
   const base = retryDelaysSeconds[attemptsMade - 1];
   if (base === undefined) return null;
   return base * (1 - retryJitter + 2 * retryJitter * random());
-}
-
-export async function ownerViewer(
-  db: Queryable,
-  ownerId: string,
-): Promise<Viewer> {
-  const [owner] = await db
-    .select({ role: appUser.role, deactivatedAt: actor.deactivatedAt })
-    .from(actor)
-    .leftJoin(appUser, eq(appUser.actorId, actor.id))
-    .where(eq(actor.id, ownerId));
-  return {
-    id: ownerId,
-    active: owner !== undefined && owner.deactivatedAt === null,
-    isAdmin: owner?.role === "admin",
-    projectIds: new Set(),
-  };
 }
 
 export async function fanOut(db: Database): Promise<number> {
@@ -114,19 +97,23 @@ async function fanOutOne(
       .limit(fanOutBatch);
     const [first] = events;
     if (!first) return 0;
-    const owner = await ownerViewer(tx, subscription.ownerId);
+    const matchable = {
+      id: subscription.id,
+      filter: subscription.filter,
+      owner: await viewerOf(tx, subscription.ownerId),
+    };
     const skippedPrunedEvents = first.seq > subscription.fanoutSeq + 1;
     let lastMatched = skippedPrunedEvents ? null : subscription.lastMatchedSeq;
     let lastRead = first.seq;
     const deliveries: { eventSeq: number; prevSeq: number | null }[] = [];
     for (const row of events) {
       lastRead = row.seq;
-      const matchable = {
+      const candidate = {
         type: row.type,
         subject: { type: row.subjectType, id: row.subjectId },
         projectId: row.projectId,
       };
-      if (subscriptionMatches({ ...subscription, owner }, matchable)) {
+      if (subscriptionMatches(matchable, candidate)) {
         deliveries.push({ eventSeq: row.seq, prevSeq: lastMatched });
         lastMatched = row.seq;
       }

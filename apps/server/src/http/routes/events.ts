@@ -1,9 +1,13 @@
 import type { OpenAPIHono } from "@hono/zod-openapi";
 import { listEventsRoute } from "@resolay/schema";
-import { and, asc, eq, gt, min } from "drizzle-orm";
+import { and, asc, gt, min } from "drizzle-orm";
 import { event, eventLogHead } from "../../db/schema.ts";
 import { toEvent } from "../../events/log.ts";
-import { typePatternCondition } from "../../events/matching.ts";
+import {
+  typePatternCondition,
+  visibleCondition,
+} from "../../events/matching.ts";
+import { viewerOf } from "../../events/viewer.ts";
 import type { AppDependencies } from "../app.ts";
 import { type AppEnv, authorize } from "../caller.ts";
 import { problem } from "../problem.ts";
@@ -25,13 +29,11 @@ export function registerEventRoutes(
     const auth = authorize(c, "read");
     if ("denied" in auth) return auth.denied;
     const { after, types, limit } = c.req.valid("query");
-    const { user } = auth.caller;
-    const visible =
-      user.role === "admin"
-        ? undefined
-        : and(eq(event.subjectType, "actor"), eq(event.subjectId, user.id));
     const page = await db.transaction(
       async (tx) => {
+        const visible = visibleCondition(
+          await viewerOf(tx, auth.caller.user.id),
+        );
         const [head] = await tx
           .select({ lastSeq: eventLogHead.lastSeq })
           .from(eventLogHead);

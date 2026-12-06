@@ -1,5 +1,6 @@
-import { inArray, like, or, type SQL } from "drizzle-orm";
+import { and, eq, inArray, like, or, type SQL } from "drizzle-orm";
 import type { PgColumn } from "drizzle-orm/pg-core";
+import { event } from "../db/schema.ts";
 
 export type Viewer = {
   id: string;
@@ -52,9 +53,30 @@ export function visibleTo(viewer: Viewer, event: MatchableEvent): boolean {
   );
 }
 
+export function visibleCondition(viewer: Viewer): SQL | undefined {
+  if (viewer.isAdmin) return undefined;
+  const ownSubject = and(
+    eq(event.subjectType, "actor"),
+    eq(event.subjectId, viewer.id),
+  );
+  return viewer.projectIds.size === 0
+    ? ownSubject
+    : or(ownSubject, inArray(event.projectId, [...viewer.projectIds]));
+}
+
+export function projectMatches(
+  projectIds: readonly string[],
+  event: MatchableEvent,
+): boolean {
+  return (
+    projectIds.length === 0 ||
+    (event.projectId !== null && projectIds.includes(event.projectId))
+  );
+}
+
 export type MatchableSubscription = {
   id: string;
-  filter: { types: readonly string[] };
+  filter: { types: readonly string[]; projectIds: readonly string[] };
   owner: Viewer;
 };
 
@@ -67,6 +89,7 @@ export function subscriptionMatches(
   }
   return (
     typeMatches(subscription.filter.types, event.type) &&
+    projectMatches(subscription.filter.projectIds, event) &&
     visibleTo(subscription.owner, event)
   );
 }

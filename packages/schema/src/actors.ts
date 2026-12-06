@@ -3,6 +3,11 @@ import { z } from "@hono/zod-openapi";
 export const ActorId = z.uuid().brand<"ActorId">().openapi("ActorId");
 export type ActorId = z.infer<typeof ActorId>;
 
+export const ActorKind = z
+  .enum(["human", "agent", "system"])
+  .openapi("ActorKind");
+export type ActorKind = z.infer<typeof ActorKind>;
+
 export const Email = z
   .email()
   .max(254)
@@ -53,3 +58,14 @@ export const User = z
   })
   .openapi("User");
 export type User = z.infer<typeof User>;
+
+export const ActorSummary = z
+  .object({
+    id: ActorId,
+    kind: ActorKind.exclude(["system"]),
+    handle: Handle,
+    displayName: z.string(),
+    deactivatedAt: z.iso.datetime().nullable(),
+  })
+  .openapi("ActorSummary");
+export type ActorSummary = z.infer<typeof ActorSummary>;

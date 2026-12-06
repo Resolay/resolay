@@ -3,6 +3,7 @@ import {
   type ActorKind,
   Event,
   type EventType,
+  type ProjectId,
   type SubjectType,
 } from "@resolay/schema";
 import { eq, sql } from "drizzle-orm";
@@ -117,6 +118,7 @@ export function newEvent<Type extends EventType>(
   by: EventActor,
   subject: { type: SubjectType; id: string },
   data: DataInput<Type>,
+  projectId: ProjectId | null = null,
 ): NewEvent {
   const schema = Event.options.find(
     (option) => option.shape.type.value === type,
@@ -127,7 +129,18 @@ export function newEvent<Type extends EventType>(
     actor: { id: ActorId.parse(by.id), kind: by.kind },
     subject,
     taskId: null,
-    projectId: null,
+    projectId,
     data: schema.shape.data.parse(data),
   } as NewEvent;
+}
+
+export function previousValues<Shape extends object>(
+  before: Shape,
+  after: Shape,
+): Partial<Shape> {
+  return Object.fromEntries(
+    Object.entries(before).filter(
+      ([key, value]) => after[key as keyof Shape] !== value,
+    ),
+  ) as Partial<Shape>;
 }

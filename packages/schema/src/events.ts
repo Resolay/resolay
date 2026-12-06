@@ -1,11 +1,19 @@
 import { createRoute, z } from "@hono/zod-openapi";
-import { ActorId, User } from "./actors.ts";
+import { ActorId, ActorKind, User } from "./actors.ts";
 import {
   authenticated,
   missingScopeResponse,
   unauthenticatedResponse,
 } from "./auth.ts";
+import { Label, LabelGroup } from "./labels.ts";
 import { problemResponse, validationResponse } from "./problem.ts";
+import {
+  ProjectId,
+  ProjectMember,
+  ProjectRole,
+  ProjectSnapshot,
+} from "./projects.ts";
+import { Status } from "./statuses.ts";
 
 export const EventSeq = z.number().int().min(1).openapi("EventSeq");
 export type EventSeq = z.infer<typeof EventSeq>;
@@ -13,12 +21,9 @@ export type EventSeq = z.infer<typeof EventSeq>;
 export const EventId = z.uuid().brand<"EventId">().openapi("EventId");
 export type EventId = z.infer<typeof EventId>;
 
-export const ActorKind = z
-  .enum(["human", "agent", "system"])
-  .openapi("ActorKind");
-export type ActorKind = z.infer<typeof ActorKind>;
-
-export const SubjectType = z.enum(["actor", "webhook"]).openapi("SubjectType");
+export const SubjectType = z
+  .enum(["actor", "webhook", "project", "status", "label_group", "label"])
+  .openapi("SubjectType");
 export type SubjectType = z.infer<typeof SubjectType>;
 
 const envelopeFields = {
@@ -28,7 +33,7 @@ const envelopeFields = {
   actor: z.object({ id: ActorId, kind: ActorKind }),
   subject: z.object({ type: SubjectType, id: z.uuid() }),
   taskId: z.uuid().nullable(),
-  projectId: z.uuid().nullable(),
+  projectId: z.nullable(ProjectId),
   schemaVersion: z.literal(1),
 };
 
@@ -86,6 +91,116 @@ export const WebhookDisabledEvent = z
   })
   .openapi("WebhookDisabledEvent");
 
+export const ProjectCreatedEvent = z
+  .object({
+    ...envelopeFields,
+    type: z.literal("project.created"),
+    data: z.object({ object: ProjectSnapshot }),
+  })
+  .openapi("ProjectCreatedEvent");
+
+export const ProjectUpdatedEvent = z
+  .object({
+    ...envelopeFields,
+    type: z.literal("project.updated"),
+    data: z.object({
+      object: ProjectSnapshot,
+      previous: ProjectSnapshot.partial(),
+    }),
+  })
+  .openapi("ProjectUpdatedEvent");
+
+export const ProjectMemberAddedEvent = z
+  .object({
+    ...envelopeFields,
+    type: z.literal("project.member_added"),
+    data: z.object({ object: ProjectMember }),
+  })
+  .openapi("ProjectMemberAddedEvent");
+
+export const ProjectMemberUpdatedEvent = z
+  .object({
+    ...envelopeFields,
+    type: z.literal("project.member_updated"),
+    data: z.object({
+      object: ProjectMember,
+      previous: z.object({ role: ProjectRole }),
+    }),
+  })
+  .openapi("ProjectMemberUpdatedEvent");
+
+export const ProjectMemberRemovedEvent = z
+  .object({
+    ...envelopeFields,
+    type: z.literal("project.member_removed"),
+    data: z.object({ object: ProjectMember }),
+  })
+  .openapi("ProjectMemberRemovedEvent");
+
+export const StatusCreatedEvent = z
+  .object({
+    ...envelopeFields,
+    type: z.literal("status.created"),
+    data: z.object({ object: Status }),
+  })
+  .openapi("StatusCreatedEvent");
+
+export const StatusUpdatedEvent = z
+  .object({
+    ...envelopeFields,
+    type: z.literal("status.updated"),
+    data: z.object({ object: Status, previous: Status.partial() }),
+  })
+  .openapi("StatusUpdatedEvent");
+
+export const StatusDeletedEvent = z
+  .object({
+    ...envelopeFields,
+    type: z.literal("status.deleted"),
+    data: z.object({ object: Status }),
+  })
+  .openapi("StatusDeletedEvent");
+
+export const LabelGroupCreatedEvent = z
+  .object({
+    ...envelopeFields,
+    type: z.literal("label_group.created"),
+    data: z.object({ object: LabelGroup }),
+  })
+  .openapi("LabelGroupCreatedEvent");
+
+export const LabelGroupUpdatedEvent = z
+  .object({
+    ...envelopeFields,
+    type: z.literal("label_group.updated"),
+    data: z.object({ object: LabelGroup, previous: LabelGroup.partial() }),
+  })
+  .openapi("LabelGroupUpdatedEvent");
+
+export const LabelCreatedEvent = z
+  .object({
+    ...envelopeFields,
+    type: z.literal("label.created"),
+    data: z.object({ object: Label }),
+  })
+  .openapi("LabelCreatedEvent");
+
+export const LabelUpdatedEvent = z
+  .object({
+    ...envelopeFields,
+    type: z.literal("label.updated"),
+    data: z.object({ object: Label, previous: Label.partial() }),
+  })
+  .openapi("LabelUpdatedEvent");
+
+export const LabelDeletedEvent = z
+  .object({
+    ...envelopeFields,
+    type: z.literal("label.deleted"),
+    data: z.object({ object: Label }),
+  })
+  .openapi("LabelDeletedEvent");
+
 export const Event = z
   .discriminatedUnion("type", [
     ActorCreatedEvent,
@@ -93,6 +208,19 @@ export const Event = z
     ActorDeactivatedEvent,
     WebhookPingEvent,
     WebhookDisabledEvent,
+    ProjectCreatedEvent,
+    ProjectUpdatedEvent,
+    ProjectMemberAddedEvent,
+    ProjectMemberUpdatedEvent,
+    ProjectMemberRemovedEvent,
+    StatusCreatedEvent,
+    StatusUpdatedEvent,
+    StatusDeletedEvent,
+    LabelGroupCreatedEvent,
+    LabelGroupUpdatedEvent,
+    LabelCreatedEvent,
+    LabelUpdatedEvent,
+    LabelDeletedEvent,
   ])
   .openapi("Event");
 export type Event = z.infer<typeof Event>;

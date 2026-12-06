@@ -29,6 +29,13 @@
       "when": 1796500600122,
       "tag": "0003_single_sign_on",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796527025141,
+      "tag": "0004_projects",
+      "breakpoints": true
     }
   ]
 }

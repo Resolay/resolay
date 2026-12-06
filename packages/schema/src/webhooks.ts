@@ -13,11 +13,16 @@ import {
 } from "./events.ts";
 import { PageQuery, page } from "./pagination.ts";
 import { problemResponse, validationResponse } from "./problem.ts";
+import { ProjectId } from "./projects.ts";
 
 export const WebhookFilter = z
   .object({
     types: z.array(EventTypePattern).default([]).openapi({
       description: "Event types or globs to send. Empty sends every type.",
+    }),
+    projectIds: z.array(ProjectId).default([]).openapi({
+      description:
+        "Projects whose events to send. Empty sends events of every project the owner can see, and events outside projects.",
     }),
   })
   .openapi("WebhookFilter");
@@ -45,7 +50,7 @@ export const CreateWebhook = z
   .object({
     url: WebhookUrl,
     description: z.string().max(500).default(""),
-    filter: WebhookFilter.default({ types: [] }),
+    filter: WebhookFilter.default({ types: [], projectIds: [] }),
   })
   .openapi("CreateWebhook");
 export type CreateWebhook = z.infer<typeof CreateWebhook>;
