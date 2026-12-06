@@ -2,11 +2,22 @@ import { asc, eq, sql } from "drizzle-orm";
 import type { Transaction } from "./client.ts";
 import { projectMember } from "./schema.ts";
 
-const lockSpace = { taskGraph: 1 } as const;
+const lockSpace = { taskGraph: 1, labelNames: 2 } as const;
 
 export async function lockTaskGraph(tx: Transaction): Promise<void> {
   await tx.execute(
     sql`SELECT pg_advisory_xact_lock(${lockSpace.taskGraph}::integer, 0)`,
+  );
+}
+
+const namedKinds = { label: 0, labelGroup: 1 } as const;
+
+export async function lockLabelNames(
+  tx: Transaction,
+  kind: keyof typeof namedKinds,
+): Promise<void> {
+  await tx.execute(
+    sql`SELECT pg_advisory_xact_lock(${lockSpace.labelNames}::integer, ${namedKinds[kind]}::integer)`,
   );
 }
 

@@ -13,6 +13,7 @@ import {
   lastSeq,
   newTask,
   readTask,
+  refused,
   storedRows,
 } from "./task-fixtures.ts";
 
@@ -161,34 +162,105 @@ describe("labels and label groups", () => {
     expect(unknown.status).toBe(404);
   });
 
-  test("names are unique per scope, and workspace-wide names collide with each other", async () => {
-    const workspace = await setUpWorkspace();
-    const eng = await createProject(workspace, workspace.admin, "ENG");
-    const as = workspace.admin;
-    await createLabel(workspace, as, { name: "bug" });
-    await createGroup(workspace, as, { name: "Kind" });
-    const post = (path: string, body: object) =>
+  const namedPaths = ["/api/v1/labels", "/api/v1/label-groups"] as const;
+
+  function poster(workspace: Workspace) {
+    return (path: string, body: object) =>
       send(workspace.app, "POST", path, {
-        as,
-        body: { color: "#eb5757", ...body },
+        as: workspace.admin,
+        body: path === "/api/v1/labels" ? { color: "#eb5757", ...body } : body,
       });
-    for (const [path, body] of [
-      ["/api/v1/labels", { name: "bug" }],
-      ["/api/v1/label-groups", { name: "Kind" }],
-    ] as const) {
-      const again = await post(path, body);
-      expect(again.status).toBe(409);
-      expect(again.body).toMatchObject({
-        type: "urn:resolay:problem:name-taken",
-      });
-      expect((await post(path, { ...body, projectId: eng.id })).status).toBe(
-        201,
+  }
+
+  test.each(namedPaths)(
+    "%s: two entries of one scope never share a name, and entries of two projects may",
+    async (path) => {
+      const workspace = await setUpWorkspace();
+      const eng = await createProject(workspace, workspace.admin, "ENG");
+      const ops = await createProject(workspace, workspace.admin, "OPS");
+      const post = poster(workspace);
+      expect((await post(path, { name: "Kind" })).status).toBe(201);
+      refused(await post(path, { name: "Kind" }), "name-taken");
+      expect(
+        (await post(path, { name: "Area", projectId: eng.id })).status,
+      ).toBe(201);
+      refused(
+        await post(path, { name: "Area", projectId: eng.id }),
+        "name-taken",
       );
-      expect((await post(path, { ...body, projectId: eng.id })).status).toBe(
-        409,
+      expect(
+        (await post(path, { name: "Area", projectId: ops.id })).status,
+      ).toBe(201);
+    },
+  );
+
+  test.each(namedPaths)(
+    "%s: a project entry cannot take a workspace-wide entry's name, and a workspace-wide entry cannot take any project's",
+    async (path) => {
+      const workspace = await setUpWorkspace();
+      const eng = await createProject(workspace, workspace.admin, "ENG");
+      const post = poster(workspace);
+      expect((await post(path, { name: "Kind" })).status).toBe(201);
+      refused(
+        await post(path, { name: "Kind", projectId: eng.id }),
+        "name-taken",
       );
-    }
-  });
+      expect(
+        (await post(path, { name: "Area", projectId: eng.id })).status,
+      ).toBe(201);
+      refused(await post(path, { name: "Area" }), "name-taken");
+    },
+  );
+
+  test.each(namedPaths)(
+    "%s: a rename across scopes is refused the same way",
+    async (path) => {
+      const workspace = await setUpWorkspace();
+      const eng = await createProject(workspace, workspace.admin, "ENG");
+      const post = poster(workspace);
+      const wide = (await post(path, { name: "Kind" })).body as { id: string };
+      const local = (await post(path, { name: "Area", projectId: eng.id }))
+        .body as { id: string };
+      const rename = (id: string, name: string) =>
+        send(workspace.app, "PATCH", `${path}/${id}`, {
+          as: workspace.admin,
+          body: { name },
+        });
+      refused(await rename(local.id, "Kind"), "name-taken");
+      refused(await rename(wide.id, "Area"), "name-taken");
+    },
+  );
+
+  test.each(namedPaths)(
+    "%s: a workspace-wide entry and a project entry of one name, created at once, never both commit",
+    async (path) => {
+      const workspace = await setUpWorkspace();
+      const projects = await Promise.all(
+        ["ENG", "OPS", "WEB"].map((key) =>
+          createProject(workspace, workspace.admin, key),
+        ),
+      );
+      const post = poster(workspace);
+      for (let round = 0; round < 5; round += 1) {
+        const name = `Race ${round}`;
+        const sent = await Promise.all([
+          post(path, { name }),
+          ...projects.map((project) =>
+            post(path, { name, projectId: project.id }),
+          ),
+        ]);
+        const [wide, ...local] = sent.map((each) => each.status);
+        expect(sent.every((each) => [201, 409].includes(each.status))).toBe(
+          true,
+        );
+        expect(
+          wide === 201
+            ? local.every((status) => status === 409)
+            : local.every((status) => status === 201),
+        ).toBe(true);
+      }
+    },
+  );
 
   test("label and group writes append events that carry the project and the previous values", async () => {
     const workspace = await setUpWorkspace();

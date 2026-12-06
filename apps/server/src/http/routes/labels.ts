@@ -14,7 +14,17 @@ import {
   updateLabelGroupRoute,
   updateLabelRoute,
 } from "@resolay/schema";
-import { and, asc, eq, exists, gt, isNull, or, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  eq,
+  exists,
+  gt,
+  isNotNull,
+  isNull,
+  or,
+  sql,
+} from "drizzle-orm";
 import { alias, type PgColumn } from "drizzle-orm/pg-core";
 import {
   isUniqueViolation,
@@ -22,7 +32,12 @@ import {
   type Queryable,
   type Transaction,
 } from "../../db/client.ts";
-import { type ProjectRefusal, projectFor } from "../../db/projects.ts";
+import { lockLabelNames } from "../../db/locks.ts";
+import {
+  type ProjectRefusal,
+  projectFor,
+  projectKeyIs,
+} from "../../db/projects.ts";
 import {
   label,
   labelGroup,
@@ -122,6 +137,32 @@ async function moveLabelToGroup(
       };
 }
 
+type NameTaken = { problem: "name-taken" };
+
+const named = { label, labelGroup } as const;
+
+async function nameTakenInOtherScope(
+  tx: Transaction,
+  kind: keyof typeof named,
+  name: string,
+  projectId: ProjectId | null,
+): Promise<boolean> {
+  const table = named[kind];
+  const [taken] = await tx
+    .select({ found: sql`1` })
+    .from(table)
+    .where(
+      and(
+        eq(table.name, name),
+        projectId === null
+          ? isNotNull(table.projectId)
+          : isNull(table.projectId),
+      ),
+    )
+    .limit(1);
+  return taken !== undefined;
+}
+
 async function scopeCondition(
   db: Queryable,
   user: User,
@@ -129,7 +170,7 @@ async function scopeCondition(
   column: PgColumn,
 ) {
   if (key === undefined) return { where: isNull(column) };
-  const lookup = await projectFor(db, user, eq(project.key, key), "read");
+  const lookup = await projectFor(db, user, projectKeyIs(key), "read");
   if ("problem" in lookup) return lookup;
   return { where: or(isNull(column), eq(column, lookup.found.row.id)) };
 }
@@ -171,33 +212,38 @@ export function registerLabelRoutes(
     const { user } = auth.caller;
     const request = c.req.valid("json");
     try {
-      const { result } = await transactWithEvents<ProjectRefusal | LabelGroup>(
-        db,
-        async (tx) => {
-          const refused = await refusalFor(
+      const { result } = await transactWithEvents<
+        ProjectRefusal | NameTaken | LabelGroup
+      >(db, async (tx) => {
+        await lockLabelNames(tx, "labelGroup");
+        const refused = await refusalFor(tx, user, request.projectId, "manage");
+        if (refused) return { result: refused, events: [] };
+        if (
+          await nameTakenInOtherScope(
             tx,
-            user,
+            "labelGroup",
+            request.name,
             request.projectId,
-            "manage",
-          );
-          if (refused) return { result: refused, events: [] };
-          const created = toLabelGroup(
-            one(await tx.insert(labelGroup).values(request).returning()),
-          );
-          return {
-            result: created,
-            events: [
-              newEvent(
-                "label_group.created",
-                user,
-                { type: "label_group", id: created.id },
-                { object: created },
-                created.projectId,
-              ),
-            ],
-          };
-        },
-      );
+          )
+        ) {
+          return { result: { problem: "name-taken" }, events: [] };
+        }
+        const created = toLabelGroup(
+          one(await tx.insert(labelGroup).values(request).returning()),
+        );
+        return {
+          result: created,
+          events: [
+            newEvent(
+              "label_group.created",
+              user,
+              { type: "label_group", id: created.id },
+              { object: created },
+              created.projectId,
+            ),
+          ],
+        };
+      });
       if ("problem" in result) return problem(c, result.problem);
       return c.json(result, 201);
     } catch (error) {
@@ -215,45 +261,55 @@ export function registerLabelRoutes(
     const { id } = c.req.valid("param");
     const change = c.req.valid("json");
     try {
-      const { result } = await transactWithEvents<ProjectRefusal | LabelGroup>(
-        db,
-        async (tx) => {
-          const [row] = await tx
-            .select()
-            .from(labelGroup)
-            .where(eq(labelGroup.id, id))
-            .for("no key update");
-          if (!row) return { result: { problem: "not-found" }, events: [] };
-          const refused = await refusalFor(tx, user, row.projectId, "manage");
-          if (refused) return { result: refused, events: [] };
-          const before = toLabelGroup(row);
-          const after = toLabelGroup(
-            one(
-              await tx
-                .update(labelGroup)
-                .set(change)
-                .where(eq(labelGroup.id, id))
-                .returning(),
-            ),
-          );
-          const previous = previousValues(before, after);
-          return {
-            result: after,
-            events:
-              Object.keys(previous).length === 0
-                ? []
-                : [
-                    newEvent(
-                      "label_group.updated",
-                      user,
-                      { type: "label_group", id },
-                      { object: after, previous },
-                      after.projectId,
-                    ),
-                  ],
-          };
-        },
-      );
+      const { result } = await transactWithEvents<
+        ProjectRefusal | NameTaken | LabelGroup
+      >(db, async (tx) => {
+        await lockLabelNames(tx, "labelGroup");
+        const [row] = await tx
+          .select()
+          .from(labelGroup)
+          .where(eq(labelGroup.id, id))
+          .for("no key update");
+        if (!row) return { result: { problem: "not-found" }, events: [] };
+        const refused = await refusalFor(tx, user, row.projectId, "manage");
+        if (refused) return { result: refused, events: [] };
+        if (
+          await nameTakenInOtherScope(
+            tx,
+            "labelGroup",
+            change.name,
+            row.projectId,
+          )
+        ) {
+          return { result: { problem: "name-taken" }, events: [] };
+        }
+        const before = toLabelGroup(row);
+        const after = toLabelGroup(
+          one(
+            await tx
+              .update(labelGroup)
+              .set(change)
+              .where(eq(labelGroup.id, id))
+              .returning(),
+          ),
+        );
+        const previous = previousValues(before, after);
+        return {
+          result: after,
+          events:
+            Object.keys(previous).length === 0
+              ? []
+              : [
+                  newEvent(
+                    "label_group.updated",
+                    user,
+                    { type: "label_group", id },
+                    { object: after, previous },
+                    after.projectId,
+                  ),
+                ],
+        };
+      });
       if ("problem" in result) return problem(c, result.problem);
       return c.json(result, 200);
     } catch (error) {
@@ -295,10 +351,21 @@ export function registerLabelRoutes(
     const request = c.req.valid("json");
     try {
       const { result } = await transactWithEvents<
-        ProjectRefusal | { problem: "label-scope-mismatch" } | Label
+        ProjectRefusal | NameTaken | { problem: "label-scope-mismatch" } | Label
       >(db, async (tx) => {
+        await lockLabelNames(tx, "label");
         const refused = await refusalFor(tx, user, request.projectId, "manage");
         if (refused) return { result: refused, events: [] };
+        if (
+          await nameTakenInOtherScope(
+            tx,
+            "label",
+            request.name,
+            request.projectId,
+          )
+        ) {
+          return { result: { problem: "name-taken" }, events: [] };
+        }
         if (request.groupId !== null) {
           const [group] = await tx
             .select({ projectId: labelGroup.projectId })
@@ -345,10 +412,12 @@ export function registerLabelRoutes(
     try {
       const { result } = await transactWithEvents<
         | ProjectRefusal
+        | NameTaken
         | { problem: "label-scope-mismatch" }
         | { problem: "labels-would-share-group"; tasks: TaskIdentifier[] }
         | Label
       >(db, async (tx) => {
+        if (change.name !== undefined) await lockLabelNames(tx, "label");
         const [row] = await tx
           .select()
           .from(label)
@@ -357,6 +426,12 @@ export function registerLabelRoutes(
         if (!row) return { result: { problem: "not-found" }, events: [] };
         const refused = await refusalFor(tx, user, row.projectId, "manage");
         if (refused) return { result: refused, events: [] };
+        if (
+          change.name !== undefined &&
+          (await nameTakenInOtherScope(tx, "label", change.name, row.projectId))
+        ) {
+          return { result: { problem: "name-taken" }, events: [] };
+        }
         if (change.groupId !== undefined && change.groupId !== row.groupId) {
           const moved = await moveLabelToGroup(
             tx,

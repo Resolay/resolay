@@ -1022,6 +1022,16 @@
       "UpdateProject": {
         "type": "object",
         "properties": {
+          "key": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ProjectKey"
+              },
+              {
+                "description": "A new key. Every task identifier of the project changes to it, such as NEW-12, and every earlier identifier keeps resolving to the same task. A key stays reserved for the project that used it, so the project can switch back to one of its earlier keys, and no other project can take it."
+              }
+            ]
+          },
           "name": {
             "type": "string",
             "minLength": 1,
@@ -1036,8 +1046,7 @@
             "description": "Markdown that agents read before working in this project."
           }
         },
-        "additionalProperties": false,
-        "description": "The key never changes, so it is not accepted here."
+        "additionalProperties": false
       },
       "ProjectMember": {
         "type": "object",
@@ -1299,7 +1308,7 @@
             ],
             "format": "uuid",
             "default": null,
-            "description": "A group of the same project, or of the workspace."
+            "description": "A group of the label's own scope: of the same project for a project label, or workspace-wide for a workspace-wide label."
           },
           "projectId": {
             "type": [
@@ -1333,7 +1342,7 @@
               "null"
             ],
             "format": "uuid",
-            "description": "A group of the same project, or of the workspace, or null to ungroup the label. The tasks that carry the label follow it into the group."
+            "description": "A group of the label's own scope, or null to ungroup the label. The tasks that carry the label follow it into the group."
           }
         },
         "additionalProperties": false
@@ -1923,9 +1932,135 @@
               "from",
               "to"
             ]
+          },
+          "projectId": {
+            "type": "object",
+            "properties": {
+              "from": {
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/ProjectId"
+                  },
+                  {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                ]
+              },
+              "to": {
+                "$ref": "#/components/schemas/ProjectId"
+              }
+            },
+            "required": [
+              "from",
+              "to"
+            ],
+            "description": "Set when the task moved to another project."
+          },
+          "identifier": {
+            "type": "object",
+            "properties": {
+              "from": {
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/TaskIdentifier"
+                  },
+                  {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                ]
+              },
+              "to": {
+                "$ref": "#/components/schemas/TaskIdentifier"
+              }
+            },
+            "required": [
+              "from",
+              "to"
+            ],
+            "description": "Set when the task moved to another project. The earlier identifier keeps resolving to the task."
+          },
+          "archivedAt": {
+            "type": "object",
+            "properties": {
+              "from": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "to": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              }
+            },
+            "required": [
+              "from",
+              "to"
+            ],
+            "description": "Set by an archive, and cleared by a restore."
+          },
+          "blockerIds": {
+            "type": "object",
+            "properties": {
+              "from": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "$ref": "#/components/schemas/TaskId"
+                }
+              },
+              "to": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/TaskId"
+                }
+              }
+            },
+            "required": [
+              "from",
+              "to"
+            ],
+            "description": "The tasks this task waits for, before and after a dependency was added or removed."
+          },
+          "blockingIds": {
+            "type": "object",
+            "properties": {
+              "from": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "$ref": "#/components/schemas/TaskId"
+                }
+              },
+              "to": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/TaskId"
+                }
+              }
+            },
+            "required": [
+              "from",
+              "to"
+            ],
+            "description": "The tasks that wait for this task, before and after a dependency was added or removed."
           }
         },
-        "description": "The changed fields only. `from` is null for every field of a new task."
+        "description": "The changed fields only. `from` is null for every field of a new task. A task another reader cannot read is named by its ID only."
       },
       "CreateTask": {
         "type": "object",
@@ -2137,8 +2272,9 @@
           "nodes": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/TaskSummary"
-            }
+              "$ref": "#/components/schemas/GraphNode"
+            },
+            "description": "The tasks the walk reached. A neighbor the caller cannot read is a `HiddenTask`, and the walk does not go past it."
           },
           "edges": {
             "type": "array",
@@ -2158,6 +2294,16 @@
           "truncated"
         ],
         "description": "With `include=graph`: the parent, the children, the blockers, and the tasks this one blocks."
+      },
+      "GraphNode": {
+        "anyOf": [
+          {
+            "$ref": "#/components/schemas/TaskSummary"
+          },
+          {
+            "$ref": "#/components/schemas/HiddenTask"
+          }
+        ]
       },
       "TaskSummary": {
         "type": "object",
@@ -2241,6 +2387,25 @@
           "isBlocked",
           "parentId"
         ]
+      },
+      "HiddenTask": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/TaskId"
+          },
+          "hidden": {
+            "type": "boolean",
+            "enum": [
+              true
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "hidden"
+        ],
+        "description": "A task the caller cannot read, named by its ID only: no identifier, title, or status. It stands wherever a readable task would be named: graph nodes, the `blockers` and `children` of events, and the path of a `dependency-cycle` problem."
       },
       "GraphEdge": {
         "type": "object",
@@ -2407,6 +2572,16 @@
       "UpdateTask": {
         "type": "object",
         "properties": {
+          "projectId": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "description": "Moves the task to this project, which the caller must be able to read. The task gets the project's next number and a new identifier, and the old identifier keeps resolving to it. Unless the request names them, the status becomes the project's status of the same name, else its first status of the same type, else its first status of the nearest type; labels of the old project are dropped; and an assignee or delegate who is not an active member of the project is cleared. The parent, the children, and the dependencies stay."
+              }
+            ]
+          },
           "title": {
             "type": "string",
             "minLength": 1,
@@ -2482,7 +2657,7 @@
           }
         },
         "additionalProperties": false,
-        "description": "The fields to change. A task never moves to another project, so `projectId` is not accepted."
+        "description": "The fields to change."
       },
       "Dependency": {
         "type": "object",
@@ -4187,7 +4362,8 @@
           "schemaVersion",
           "type",
           "data"
-        ]
+        ],
+        "description": "Reaches the project's members and the removed actor, who sees no later event of the project."
       },
       "StatusCreatedEvent": {
         "type": "object",
@@ -5772,9 +5948,9 @@
               "blockers": {
                 "type": "array",
                 "items": {
-                  "$ref": "#/components/schemas/ResolvedTask"
+                  "$ref": "#/components/schemas/ResolvedOrHiddenTask"
                 },
-                "description": "Every blocker of the task, each with its status type."
+                "description": "Every blocker of the task, each with its status type. A blocker the reader cannot read is a `HiddenTask`."
               }
             },
             "required": [
@@ -5796,6 +5972,16 @@
           "data"
         ]
       },
+      "ResolvedOrHiddenTask": {
+        "anyOf": [
+          {
+            "$ref": "#/components/schemas/ResolvedTask"
+          },
+          {
+            "$ref": "#/components/schemas/HiddenTask"
+          }
+        ]
+      },
       "ResolvedTask": {
         "type": "object",
         "properties": {
@@ -5805,6 +5991,9 @@
           "identifier": {
             "$ref": "#/components/schemas/TaskIdentifier"
           },
+          "projectId": {
+            "$ref": "#/components/schemas/ProjectId"
+          },
           "statusType": {
             "$ref": "#/components/schemas/ResolvedStatusType"
           }
@@ -5812,6 +6001,7 @@
         "required": [
           "id",
           "identifier",
+          "projectId",
           "statusType"
         ],
         "description": "A task in a `completed` or `canceled` status."
@@ -5914,9 +6104,9 @@
               "children": {
                 "type": "array",
                 "items": {
-                  "$ref": "#/components/schemas/ResolvedTask"
+                  "$ref": "#/components/schemas/ResolvedOrHiddenTask"
                 },
-                "description": "Every child of the task, each with its status type."
+                "description": "Every child of the task, each with its status type. A child the reader cannot read is a `HiddenTask`."
               }
             },
             "required": [
@@ -9251,7 +9441,7 @@
             }
           },
           "409": {
-            "description": "Another project already uses this key.",
+            "description": "`project-key-taken`: another project uses this key now or used it before.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -9277,9 +9467,17 @@
         "parameters": [
           {
             "schema": {
-              "$ref": "#/components/schemas/ProjectKey"
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/ProjectKey"
+                },
+                {
+                  "description": "The project's key, or any key it used before. Responses carry the current key."
+                }
+              ]
             },
             "required": true,
+            "description": "The project's key, or any key it used before. Responses carry the current key.",
             "name": "key",
             "in": "path"
           }
@@ -9350,9 +9548,17 @@
         "parameters": [
           {
             "schema": {
-              "$ref": "#/components/schemas/ProjectKey"
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/ProjectKey"
+                },
+                {
+                  "description": "The project's key, or any key it used before. Responses carry the current key."
+                }
+              ]
             },
             "required": true,
+            "description": "The project's key, or any key it used before. Responses carry the current key.",
             "name": "key",
             "in": "path"
           }
@@ -9417,6 +9623,16 @@
                 }
               }
             }
+          },
+          "409": {
+            "description": "`project-key-taken`: another project uses this key now or used it before.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
         }
       }
@@ -9435,9 +9651,17 @@
         "parameters": [
           {
             "schema": {
-              "$ref": "#/components/schemas/ProjectKey"
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/ProjectKey"
+                },
+                {
+                  "description": "The project's key, or any key it used before. Responses carry the current key."
+                }
+              ]
             },
             "required": true,
+            "description": "The project's key, or any key it used before. Responses carry the current key.",
             "name": "key",
             "in": "path"
           },
@@ -9548,9 +9772,17 @@
         "parameters": [
           {
             "schema": {
-              "$ref": "#/components/schemas/ProjectKey"
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/ProjectKey"
+                },
+                {
+                  "description": "The project's key, or any key it used before. Responses carry the current key."
+                }
+              ]
             },
             "required": true,
+            "description": "The project's key, or any key it used before. Responses carry the current key.",
             "name": "key",
             "in": "path"
           },
@@ -9659,9 +9891,17 @@
         "parameters": [
           {
             "schema": {
-              "$ref": "#/components/schemas/ProjectKey"
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/ProjectKey"
+                },
+                {
+                  "description": "The project's key, or any key it used before. Responses carry the current key."
+                }
+              ]
             },
             "required": true,
+            "description": "The project's key, or any key it used before. Responses carry the current key.",
             "name": "key",
             "in": "path"
           },
@@ -9735,9 +9975,17 @@
         "parameters": [
           {
             "schema": {
-              "$ref": "#/components/schemas/ProjectKey"
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/ProjectKey"
+                },
+                {
+                  "description": "The project's key, or any key it used before. Responses carry the current key."
+                }
+              ]
             },
             "required": true,
+            "description": "The project's key, or any key it used before. Responses carry the current key.",
             "name": "key",
             "in": "path"
           }
@@ -9819,9 +10067,17 @@
         "parameters": [
           {
             "schema": {
-              "$ref": "#/components/schemas/ProjectKey"
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/ProjectKey"
+                },
+                {
+                  "description": "The project's key, or any key it used before. Responses carry the current key."
+                }
+              ]
             },
             "required": true,
+            "description": "The project's key, or any key it used before. Responses carry the current key.",
             "name": "key",
             "in": "path"
           }
@@ -10289,7 +10545,7 @@
             }
           },
           "409": {
-            "description": "The project, or the workspace, already has one with this name.",
+            "description": "`name-taken`: the name is in use. Two entries of one scope never share a name, and neither do a workspace-wide entry and an entry of any project. Entries of two different projects may.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -10384,7 +10640,7 @@
             }
           },
           "409": {
-            "description": "The project, or the workspace, already has one with this name.",
+            "description": "`name-taken`: the name is in use. Two entries of one scope never share a name, and neither do a workspace-wide entry and an entry of any project. Entries of two different projects may.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -10588,7 +10844,7 @@
             }
           },
           "409": {
-            "description": "The project, or the workspace, already has one with this name.",
+            "description": "`name-taken`: the name is in use. Two entries of one scope never share a name, and neither do a workspace-wide entry and an entry of any project. Entries of two different projects may.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -10693,7 +10949,7 @@
             }
           },
           "409": {
-            "description": "`name-taken`: the project, or the workspace, already has a label with this name. `labels-would-share-group`: some tasks already carry another label of the group; the problem's `tasks` lists them.",
+            "description": "`name-taken`: another label of the same scope, or a workspace-wide label for a project label, or a project label for a workspace-wide one, has this name. `labels-would-share-group`: some tasks already carry another label of the group; the problem's `tasks` lists them.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -11254,12 +11510,12 @@
                   "$ref": "#/components/schemas/TaskRef"
                 },
                 {
-                  "description": "A task's UUID or its identifier, such as ENG-42."
+                  "description": "A task's UUID or its identifier, such as ENG-42. Every identifier the task had before a move or a project key change keeps resolving to it, and responses carry the current one."
                 }
               ]
             },
             "required": true,
-            "description": "A task's UUID or its identifier, such as ENG-42.",
+            "description": "A task's UUID or its identifier, such as ENG-42. Every identifier the task had before a move or a project key change keeps resolving to it, and responses carry the current one.",
             "name": "ref",
             "in": "path"
           },
@@ -11354,12 +11610,12 @@
                   "$ref": "#/components/schemas/TaskRef"
                 },
                 {
-                  "description": "A task's UUID or its identifier, such as ENG-42."
+                  "description": "A task's UUID or its identifier, such as ENG-42. Every identifier the task had before a move or a project key change keeps resolving to it, and responses carry the current one."
                 }
               ]
             },
             "required": true,
-            "description": "A task's UUID or its identifier, such as ENG-42.",
+            "description": "A task's UUID or its identifier, such as ENG-42. Every identifier the task had before a move or a project key change keeps resolving to it, and responses carry the current one.",
             "name": "ref",
             "in": "path"
           },
@@ -11447,7 +11703,7 @@
             }
           },
           "404": {
-            "description": "No such task, or no such parent task, is visible to the caller.",
+            "description": "No such task, parent task, or target project is visible to the caller.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -11508,12 +11764,12 @@
                   "$ref": "#/components/schemas/TaskRef"
                 },
                 {
-                  "description": "A task's UUID or its identifier, such as ENG-42."
+                  "description": "A task's UUID or its identifier, such as ENG-42. Every identifier the task had before a move or a project key change keeps resolving to it, and responses carry the current one."
                 }
               ]
             },
             "required": true,
-            "description": "A task's UUID or its identifier, such as ENG-42.",
+            "description": "A task's UUID or its identifier, such as ENG-42. Every identifier the task had before a move or a project key change keeps resolving to it, and responses carry the current one.",
             "name": "ref",
             "in": "path"
           },
@@ -11631,12 +11887,12 @@
                   "$ref": "#/components/schemas/TaskRef"
                 },
                 {
-                  "description": "A task's UUID or its identifier, such as ENG-42."
+                  "description": "A task's UUID or its identifier, such as ENG-42. Every identifier the task had before a move or a project key change keeps resolving to it, and responses carry the current one."
                 }
               ]
             },
             "required": true,
-            "description": "A task's UUID or its identifier, such as ENG-42.",
+            "description": "A task's UUID or its identifier, such as ENG-42. Every identifier the task had before a move or a project key change keeps resolving to it, and responses carry the current one.",
             "name": "ref",
             "in": "path"
           },
@@ -11754,12 +12010,12 @@
                   "$ref": "#/components/schemas/TaskRef"
                 },
                 {
-                  "description": "A task's UUID or its identifier, such as ENG-42."
+                  "description": "A task's UUID or its identifier, such as ENG-42. Every identifier the task had before a move or a project key change keeps resolving to it, and responses carry the current one."
                 }
               ]
             },
             "required": true,
-            "description": "A task's UUID or its identifier, such as ENG-42.",
+            "description": "A task's UUID or its identifier, such as ENG-42. Every identifier the task had before a move or a project key change keeps resolving to it, and responses carry the current one.",
             "name": "ref",
             "in": "path"
           },
@@ -11848,7 +12104,7 @@
             }
           },
           "409": {
-            "description": "`dependency-cycle`: the blocker already waits on this task, directly or through other tasks. The problem's `cycle` lists the identifiers around the cycle, starting and ending with the blocker. `idempotency-key-in-use`: a request with the same `Idempotency-Key` is still running.",
+            "description": "`dependency-cycle`: the blocker already waits on this task, directly or through other tasks. The problem's `cycle` lists the tasks around the cycle, starting and ending with the blocker: an identifier for each task the caller can read, and a `HiddenTask` for each other one. `idempotency-key-in-use`: a request with the same `Idempotency-Key` is still running.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -11889,12 +12145,12 @@
                   "$ref": "#/components/schemas/TaskRef"
                 },
                 {
-                  "description": "A task's UUID or its identifier, such as ENG-42."
+                  "description": "A task's UUID or its identifier, such as ENG-42. Every identifier the task had before a move or a project key change keeps resolving to it, and responses carry the current one."
                 }
               ]
             },
             "required": true,
-            "description": "A task's UUID or its identifier, such as ENG-42.",
+            "description": "A task's UUID or its identifier, such as ENG-42. Every identifier the task had before a move or a project key change keeps resolving to it, and responses carry the current one.",
             "name": "ref",
             "in": "path"
           },
@@ -11905,12 +12161,12 @@
                   "$ref": "#/components/schemas/TaskRef"
                 },
                 {
-                  "description": "A task's UUID or its identifier, such as ENG-42."
+                  "description": "A task's UUID or its identifier, such as ENG-42. Every identifier the task had before a move or a project key change keeps resolving to it, and responses carry the current one."
                 }
               ]
             },
             "required": true,
-            "description": "A task's UUID or its identifier, such as ENG-42.",
+            "description": "A task's UUID or its identifier, such as ENG-42. Every identifier the task had before a move or a project key change keeps resolving to it, and responses carry the current one.",
             "name": "blockerRef",
             "in": "path"
           },
@@ -12013,12 +12269,12 @@
                   "$ref": "#/components/schemas/TaskRef"
                 },
                 {
-                  "description": "A task's UUID or its identifier, such as ENG-42."
+                  "description": "A task's UUID or its identifier, such as ENG-42. Every identifier the task had before a move or a project key change keeps resolving to it, and responses carry the current one."
                 }
               ]
             },
             "required": true,
-            "description": "A task's UUID or its identifier, such as ENG-42.",
+            "description": "A task's UUID or its identifier, such as ENG-42. Every identifier the task had before a move or a project key change keeps resolving to it, and responses carry the current one.",
             "name": "ref",
             "in": "path"
           },
@@ -12110,12 +12366,12 @@
                   "$ref": "#/components/schemas/TaskRef"
                 },
                 {
-                  "description": "A task's UUID or its identifier, such as ENG-42."
+                  "description": "A task's UUID or its identifier, such as ENG-42. Every identifier the task had before a move or a project key change keeps resolving to it, and responses carry the current one."
                 }
               ]
             },
             "required": true,
-            "description": "A task's UUID or its identifier, such as ENG-42.",
+            "description": "A task's UUID or its identifier, such as ENG-42. Every identifier the task had before a move or a project key change keeps resolving to it, and responses carry the current one.",
             "name": "ref",
             "in": "path"
           },
@@ -12167,7 +12423,7 @@
         ],
         "responses": {
           "200": {
-            "description": "The tasks around this one that the caller can read, with the edges between them. The walk does not pass through tasks the caller cannot read.",
+            "description": "The tasks around this one, with the edges between them. A neighbor the caller cannot read appears as a `HiddenTask`, and the walk does not pass through it.",
             "content": {
               "application/json": {
                 "schema": {
@@ -12238,12 +12494,12 @@
                   "$ref": "#/components/schemas/TaskRef"
                 },
                 {
-                  "description": "A task's UUID or its identifier, such as ENG-42."
+                  "description": "A task's UUID or its identifier, such as ENG-42. Every identifier the task had before a move or a project key change keeps resolving to it, and responses carry the current one."
                 }
               ]
             },
             "required": true,
-            "description": "A task's UUID or its identifier, such as ENG-42.",
+            "description": "A task's UUID or its identifier, such as ENG-42. Every identifier the task had before a move or a project key change keeps resolving to it, and responses carry the current one.",
             "name": "ref",
             "in": "path"
           },
@@ -12366,12 +12622,12 @@
                   "$ref": "#/components/schemas/TaskRef"
                 },
                 {
-                  "description": "A task's UUID or its identifier, such as ENG-42."
+                  "description": "A task's UUID or its identifier, such as ENG-42. Every identifier the task had before a move or a project key change keeps resolving to it, and responses carry the current one."
                 }
               ]
             },
             "required": true,
-            "description": "A task's UUID or its identifier, such as ENG-42.",
+            "description": "A task's UUID or its identifier, such as ENG-42. Every identifier the task had before a move or a project key change keeps resolving to it, and responses carry the current one.",
             "name": "ref",
             "in": "path"
           },

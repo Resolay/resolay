@@ -64,7 +64,8 @@ export const CreateLabel = z
     name: LabelName,
     color: Color,
     groupId: z.nullable(LabelGroupId).default(null).openapi({
-      description: "A group of the same project, or of the workspace.",
+      description:
+        "A group of the label's own scope: of the same project for a project label, or workspace-wide for a workspace-wide label.",
     }),
     projectId: LabelScope,
   })
@@ -77,7 +78,7 @@ export const UpdateLabel = z
     color: Color,
     groupId: z.nullable(LabelGroupId).openapi({
       description:
-        "A group of the same project, or of the workspace, or null to ungroup the label. The tasks that carry the label follow it into the group.",
+        "A group of the label's own scope, or null to ungroup the label. The tasks that carry the label follow it into the group.",
     }),
   })
   .partial()
@@ -108,7 +109,7 @@ const labelNotFound = problemResponse(
   "No such label is visible to the caller.",
 );
 const nameTaken = problemResponse(
-  "The project, or the workspace, already has one with this name.",
+  "`name-taken`: the name is in use. Two entries of one scope never share a name, and neither do a workspace-wide entry and an entry of any project. Entries of two different projects may.",
 );
 
 export const listLabelGroupsRoute = createRoute({
@@ -225,7 +226,7 @@ export const updateLabelRoute = createRoute({
       "No such label, or no such label group, is visible to the caller.",
     ),
     409: problemResponse(
-      "`name-taken`: the project, or the workspace, already has a label with this name. `labels-would-share-group`: some tasks already carry another label of the group; the problem's `tasks` lists them.",
+      "`name-taken`: another label of the same scope, or a workspace-wide label for a project label, or a project label for a workspace-wide one, has this name. `labels-would-share-group`: some tasks already carry another label of the group; the problem's `tasks` lists them.",
     ),
     422: problemResponse(
       "The label group belongs to another project, or to the workspace while the label belongs to a project, or the other way round.",
