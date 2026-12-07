@@ -4,6 +4,7 @@ import {
   type NotificationType,
   page,
   type Task,
+  UpdateNotification,
 } from "@resolay/schema";
 import { describe, expect, test } from "vitest";
 import { database } from "../src/db/client.ts";
@@ -714,6 +715,11 @@ describe("subscriptions", () => {
   });
 });
 
+const inTokyo = (instant: Date) =>
+  new Date(instant.getTime() + 9 * 3_600_000)
+    .toISOString()
+    .replace("Z", "+09:00");
+
 describe("the inbox", () => {
   test("the inbox shows one item per task, the newest notification, newest task first", async () => {
     const { workspace, ada, bob } = await team();
@@ -833,6 +839,63 @@ describe("the inbox", () => {
     expect(await inbox(workspace, ada.credentials)).toMatchObject([
       { readAt: null, snoozedUntilAt: null, comment: { excerpt: "two" } },
     ]);
+  });
+
+  test("a snooze time takes Z or a UTC offset, and a local time without an offset or a date without a time is rejected", () => {
+    const accepts = (snoozedUntilAt: string) =>
+      UpdateNotification.safeParse({ snoozedUntilAt }).success;
+    expect(accepts("2026-12-09T00:00:00Z")).toBe(true);
+    expect(accepts("2026-12-09T00:00:00.000Z")).toBe(true);
+    expect(accepts("2026-12-09T09:00:00+09:00")).toBe(true);
+    expect(accepts("2026-12-08T19:00:00-05:00")).toBe(true);
+    expect(accepts("2026-12-09T09:00:00")).toBe(false);
+    expect(accepts("2026-12-09")).toBe(false);
+    expect(accepts("PT2H")).toBe(false);
+  });
+
+  test("a snooze time with a UTC offset is answered and stored as the same instant in UTC ending in Z", async () => {
+    const { workspace, ada, bob } = await team();
+    const task = await newTask(workspace, ada.credentials, {
+      projectId: engId(workspace),
+      title: "Export",
+    });
+    await comment(workspace, bob.credentials, task.id, "one");
+    const [shown] = await inbox(workspace, ada.credentials);
+    const instant = new Date(Math.ceil(Date.now() / 1000) * 1000 + 3_600_000);
+    const snoozed = await act(
+      workspace,
+      ada.credentials,
+      "PATCH",
+      `/api/v1/notifications/${shown?.id}`,
+      { snoozedUntilAt: inTokyo(instant) },
+    );
+    expect(snoozed.status).toBe(200);
+    expect(Notification.parse(snoozed.body).snoozedUntilAt).toBe(
+      instant.toISOString(),
+    );
+    expect(await inbox(workspace, ada.credentials)).toEqual([]);
+    expect(
+      await inbox(workspace, ada.credentials, "includeSnoozed=true"),
+    ).toMatchObject([{ snoozedUntilAt: instant.toISOString() }]);
+  });
+
+  test("a snooze time with a UTC offset wakes at its instant, not at its local clock time read as UTC", async () => {
+    const { workspace, ada, bob } = await team();
+    const task = await newTask(workspace, ada.credentials, {
+      projectId: engId(workspace),
+      title: "Export",
+    });
+    await comment(workspace, bob.credentials, task.id, "one");
+    const [shown] = await inbox(workspace, ada.credentials);
+    const snoozed = await act(
+      workspace,
+      ada.credentials,
+      "PATCH",
+      `/api/v1/notifications/${shown?.id}`,
+      { snoozedUntilAt: inTokyo(new Date(Date.now() - 60_000)) },
+    );
+    expect(snoozed.status).toBe(200);
+    expect(await inbox(workspace, ada.credentials)).toHaveLength(1);
   });
 
   test("a snooze whose time has passed shows the group again", async () => {

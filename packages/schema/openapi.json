@@ -3697,7 +3697,7 @@
               "null"
             ],
             "format": "date-time",
-            "description": "Snoozes the group until this time. `null` unsnoozes it."
+            "description": "Snoozes the group until this time, given with `Z` or a UTC offset such as `+09:00`. `null` unsnoozes it."
           }
         }
       },
