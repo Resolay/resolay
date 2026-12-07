@@ -36,46 +36,50 @@ const idleBeforeSave = 1000;
 
 type Shown = { conflict: Snapshot | null; error: Error | null };
 
-type Unsaved = { draft: DescriptionDraft; text: string };
+type Screen = {
+  editor: RefObject<MarkdownEditorHandle | null>;
+  show: (shown: Shown) => void;
+};
 
-const unsavedByTask = new Map<string, Unsaved>();
+type DescriptionSync = ReturnType<typeof descriptionSync>;
+
+const syncByTask = new Map<string, DescriptionSync>();
+
+window.addEventListener("beforeunload", (event) => {
+  const unsaved = [...syncByTask.values()].filter((sync) => sync.hasUnsaved());
+  for (const sync of unsaved) void sync.flush();
+  if (unsaved.length > 0) event.preventDefault();
+});
 
 function descriptionSync({
   taskId,
   identifier,
   initial,
-  restored,
-  editor,
   queryClient,
-  show,
 }: {
   taskId: string;
   identifier: string;
   initial: Snapshot;
-  restored: Unsaved | undefined;
-  editor: RefObject<MarkdownEditorHandle | null>;
   queryClient: QueryClient;
-  show: (shown: Shown) => void;
 }) {
-  let draft = restored?.draft ?? startDraft(initial, normalize);
-  let text = restored?.text ?? normalize(initial.description);
+  let draft = startDraft(initial, normalize);
+  let text = normalize(initial.description);
   let latest = initial;
   let saving = false;
-  let left = false;
+  let screen: Screen | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let error: Error | null = null;
 
   const hasUnsaved = () =>
     saving || draft.conflict !== null || pendingSave(draft, text) !== null;
+  const shown = (): Shown => ({ conflict: draft.conflict, error });
   const settle = (next: DescriptionDraft) => {
     draft = next;
-    show({ conflict: draft.conflict, error });
-    if (!left) return;
-    if (hasUnsaved()) unsavedByTask.set(taskId, { draft, text });
-    else unsavedByTask.delete(taskId);
+    screen?.show(shown());
+    if (screen === null && !hasUnsaved()) syncByTask.delete(taskId);
   };
   const replaceEditor = (markdown: string) => {
-    editor.current?.setMarkdown(markdown);
+    screen?.editor.current?.setMarkdown(markdown);
     text = normalize(markdown);
   };
   const receive = (snapshot: Snapshot) => {
@@ -122,12 +126,18 @@ function descriptionSync({
     receive(latest);
     await flush();
   };
-  return {
+  const sync = {
     receive,
     flush,
     hasUnsaved,
-    leave: () => {
-      left = true;
+    text: () => text,
+    attach: (next: Screen) => {
+      screen = next;
+      syncByTask.set(taskId, sync);
+      next.show(shown());
+    },
+    detach: () => {
+      screen = null;
       settle(draft);
       void flush();
     },
@@ -145,6 +155,7 @@ function descriptionSync({
       settle(resolveConflict(draft, normalize));
     },
   };
+  return sync;
 }
 
 export function TaskDescription({
@@ -156,40 +167,27 @@ export function TaskDescription({
 }) {
   const queryClient = useQueryClient();
   const editor = useRef<MarkdownEditorHandle>(null);
-  const [restored] = useState(() => unsavedByTask.get(task.id));
-  const [shown, show] = useState<Shown>({
-    conflict: restored?.draft.conflict ?? null,
-    error: null,
-  });
-  const [sync] = useState(() =>
-    descriptionSync({
-      taskId: task.id,
-      identifier: task.identifier,
-      initial: snapshotOf(task),
-      restored,
-      editor,
-      queryClient,
-      show,
-    }),
+  const [shown, show] = useState<Shown>({ conflict: null, error: null });
+  const [sync] = useState(
+    () =>
+      syncByTask.get(task.id) ??
+      descriptionSync({
+        taskId: task.id,
+        identifier: task.identifier,
+        initial: snapshotOf(task),
+        queryClient,
+      }),
   );
   const { version, description } = task;
 
   useEffect(() => {
-    sync.receive({ version, description });
-  }, [sync, version, description]);
+    sync.attach({ editor, show });
+    return sync.detach;
+  }, [sync]);
 
   useEffect(() => {
-    const warnBeforeLeaving = (event: BeforeUnloadEvent) => {
-      if (!sync.hasUnsaved()) return;
-      void sync.flush();
-      event.preventDefault();
-    };
-    window.addEventListener("beforeunload", warnBeforeLeaving);
-    return () => {
-      window.removeEventListener("beforeunload", warnBeforeLeaving);
-      sync.leave();
-    };
-  }, [sync]);
+    sync.receive({ version, description });
+  }, [sync, version, description]);
 
   return (
     <section aria-label="Description" className="mt-4">
@@ -197,7 +195,7 @@ export function TaskDescription({
         ref={editor}
         label={{ "aria-label": "Description" }}
         variant="bare"
-        defaultValue={restored?.text ?? task.description}
+        defaultValue={sync.text()}
         placeholder="Add description…"
         mentions={mentions}
         onChange={sync.edited}

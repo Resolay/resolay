@@ -208,3 +208,23 @@ test("the description saves after typing stops, and a 412 keeps the text and sho
     .toBe("First draft. Mine. More.");
   await expect(conflict).toBeHidden();
 });
+
+test("a description edit typed just before leaving the task is saved", async ({
+  page,
+}) => {
+  const api = await signedInApi(admin);
+  const task = await newTask(api, "Leave quickly", "Start.");
+  await signIn(page, admin);
+  await page.goto(`/tasks/${task.identifier}`);
+  await page.getByRole("textbox", { name: "Description" }).click();
+  await page.keyboard.press("ControlOrMeta+End");
+  await page.keyboard.type(" Then leave.");
+  await page.getByRole("link", { name: "On me" }).click();
+  await expect
+    .poll(
+      async () =>
+        (await api.request(getTaskRoute, { params: { ref: task.identifier } }))
+          .description,
+    )
+    .toBe("Start. Then leave.");
+});
