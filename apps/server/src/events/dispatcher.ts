@@ -3,6 +3,7 @@ import type {
   ChatTarget,
   DeliveryState,
   DisabledReason,
+  PushSubscriptionId,
 } from "@resolay/schema";
 import { and, asc, eq, gt, inArray, isNull, type SQL, sql } from "drizzle-orm";
 import type { PgColumn, PgTable } from "drizzle-orm/pg-core";
@@ -20,8 +21,12 @@ import {
   event,
   notification,
   notificationEmail,
+  pushDelivery,
+  pushSubscription,
+  pushTest,
   webhookDelivery,
   webhookSubscription,
+  webSession,
 } from "../db/schema.ts";
 import { readWorkspace } from "../db/workspace.ts";
 import {
@@ -30,6 +35,16 @@ import {
   queueEmailDigests,
   sendDigest,
 } from "../email/digest.ts";
+import {
+  type NotificationPush,
+  notificationPushesOf,
+  type PushTarget,
+  pushDeliveryKey,
+  pushTargetsOf,
+  sendPush,
+  testPushPayload,
+} from "../push/send.ts";
+import { readVapidKeys, type VapidKeys } from "../push/vapid.ts";
 import { open, type SecretKey } from "../secret-box.ts";
 import type { EgressAllowList } from "./egress.ts";
 import { httpPost } from "./http-post.ts";
@@ -78,6 +93,8 @@ export type DispatcherDependencies = {
   email: EmailDelivery | null;
   random: () => number;
 };
+
+type SendPass = DispatcherDependencies & { vapid: VapidKeys | null };
 
 export function nextAttemptDelaySeconds(
   attemptsMade: number,
@@ -141,7 +158,7 @@ type Queue = {
   retryDelays: readonly number[];
   retryAfterCapSeconds: number;
   readBatch: (
-    deps: DispatcherDependencies,
+    pass: SendPass,
     claimed: readonly ClaimedDelivery[],
   ) => Promise<SendOne>;
   receiver: Receiver;
@@ -338,8 +355,129 @@ const emailQueue: Queue = {
   receiver: { disabledColumn: "absent", disable: async () => [] },
 };
 
+function sendableToPush(subscriptionId: PgColumn): SQL {
+  return sql`EXISTS (
+      SELECT 1 FROM ${pushSubscription} s
+      JOIN ${webSession} w ON w.id_hash = s.session_id_hash
+      WHERE s.id = ${subscriptionId} AND w.expires_at > now())`;
+}
+
+function vapidOf({ vapid }: SendPass): VapidKeys {
+  if (!vapid) {
+    throw new Error("Pushes are claimed only while the VAPID key opens.");
+  }
+  return vapid;
+}
+
+async function pushTo(
+  pass: SendPass,
+  queue: Queue,
+  delivery: ClaimedDelivery,
+  target: PushTarget,
+  push: NotificationPush,
+): Promise<void> {
+  await record(
+    pass,
+    queue,
+    delivery,
+    delivery.attempt + 1,
+    push.kind === "drop"
+      ? { kind: "dropped", error: push.reason }
+      : await sendPush(
+          pass,
+          vapidOf(pass),
+          target,
+          push.payload,
+          deliveryTimeoutMs,
+        ),
+  );
+}
+
+const pushRules = {
+  prevSeqColumn: sql.raw("NULL"),
+  retryDelays: chatRetryDelaysSeconds,
+  retryAfterCapSeconds: Math.max(...chatRetryDelaysSeconds),
+  receiver: {
+    disabledColumn: "absent",
+    disable: async (tx, subscriptionId) => {
+      await tx
+        .delete(pushSubscription)
+        .where(eq(pushSubscription.id, subscriptionId as PushSubscriptionId));
+      return [];
+    },
+  },
+} satisfies Partial<Queue>;
+
+const pushQueue: Queue = {
+  ...pushRules,
+  deliveries: pushDelivery,
+  ownerIdColumn: pushDelivery.subscriptionId,
+  keyColumn: pushDelivery.eventSeq,
+  stateColumn: pushDelivery.state,
+  sendable: sendableToPush(pushDelivery.subscriptionId),
+  prunable: sql`${pushDelivery.state} <> 'pending'`,
+  readBatch: async (pass, claimed) => {
+    const keys = claimed.map(({ owner_id, key }) => ({
+      subscriptionId: owner_id,
+      eventSeq: Number(key),
+    }));
+    const [targets, pushes] = await Promise.all([
+      pushTargetsOf(
+        pass.db,
+        pass.secretKey,
+        keys.map(({ subscriptionId }) => subscriptionId),
+      ),
+      notificationPushesOf(pass, keys),
+    ]);
+    return async (delivery) => {
+      const target = targets.get(delivery.owner_id);
+      const push = pushes.get(
+        pushDeliveryKey({
+          subscriptionId: delivery.owner_id,
+          eventSeq: Number(delivery.key),
+        }),
+      );
+      if (!target || !push) return;
+      await pushTo(pass, pushQueue, delivery, target, push);
+    };
+  },
+};
+
+const pushTestQueue: Queue = {
+  ...pushRules,
+  deliveries: pushTest,
+  ownerIdColumn: pushTest.subscriptionId,
+  keyColumn: pushTest.id,
+  stateColumn: pushTest.state,
+  sendable: sendableToPush(pushTest.subscriptionId),
+  prunable: sql`${pushTest.state} <> 'pending'`,
+  readBatch: async (pass, claimed) => {
+    const targets = await pushTargetsOf(
+      pass.db,
+      pass.secretKey,
+      claimed.map(({ owner_id }) => owner_id),
+    );
+    const payload = testPushPayload(pass.publicUrl);
+    return async (delivery) => {
+      const target = targets.get(delivery.owner_id);
+      if (!target) return;
+      await pushTo(pass, pushTestQueue, delivery, target, {
+        kind: "send",
+        payload,
+      });
+    };
+  },
+};
+
+const pushQueues = [pushQueue, pushTestQueue];
+
 const eventFedQueues = [webhookQueue, chatQueue];
-const queues: Queue[] = [...eventFedQueues, chatPingQueue, emailQueue];
+const queues: Queue[] = [
+  ...eventFedQueues,
+  chatPingQueue,
+  emailQueue,
+  ...pushQueues,
+];
 
 async function sendingOwnerIds(
   db: Database,
@@ -554,29 +692,32 @@ async function claimDue(
 }
 
 export async function sendDue(deps: DispatcherDependencies): Promise<number> {
-  const sending =
-    deps.email === null
-      ? queues.filter((queue) => queue !== emailQueue)
-      : queues;
+  const pass: SendPass = {
+    ...deps,
+    vapid: await readVapidKeys(deps.db, deps.secretKey),
+  };
+  const off = new Set<Queue>([
+    ...(pass.email === null ? [emailQueue] : []),
+    ...(pass.vapid === null ? pushQueues : []),
+  ]);
   const claimed = await Promise.all(
-    sending.map((queue) => sendDueOf(deps, queue)),
+    queues
+      .filter((queue) => !off.has(queue))
+      .map((queue) => sendDueOf(pass, queue)),
   );
   return claimed.reduce((total, count) => total + count, 0);
 }
 
-async function sendDueOf(
-  deps: DispatcherDependencies,
-  queue: Queue,
-): Promise<number> {
-  const claimed = await claimDue(deps.db, queue, sendBatch);
+async function sendDueOf(pass: SendPass, queue: Queue): Promise<number> {
+  const claimed = await claimDue(pass.db, queue, sendBatch);
   if (claimed.length === 0) return 0;
-  const batch = queue.readBatch(deps, claimed);
+  const batch = queue.readBatch(pass, claimed);
   await Promise.all(
     claimed.map((delivery) =>
       batch
         .then((send) => send(delivery))
         .catch((error: unknown) =>
-          record(deps, queue, delivery, delivery.attempt + 1, {
+          record(pass, queue, delivery, delivery.attempt + 1, {
             kind: "failed",
             status: null,
             error: `dispatcher: ${String(error)}`,

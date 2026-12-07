@@ -40,7 +40,10 @@ import { actorRefs, visibleTo } from "../db/tasks.ts";
 import { findUser } from "../db/users.ts";
 import type { DispatcherDependencies, Outcome } from "../events/dispatcher.ts";
 import { toEvent } from "../events/log.ts";
-import { notificationContent } from "../events/notification-content.ts";
+import {
+  notificationContent,
+  systemWriter,
+} from "../events/notification-content.ts";
 import { type DigestGroup, digestMessage } from "./digest-message.ts";
 import { emailUnsubscribeToken } from "./unsubscribe-token.ts";
 
@@ -175,8 +178,6 @@ export async function digestsOf(
     .where(inArray(notificationEmail.id, [...ids]));
   return new Map(rows.map(({ id, ...digest }) => [id, digest]));
 }
-
-const systemWriter = "Resolay";
 
 async function unreadGroups(
   { db, publicUrl }: DispatcherDependencies,

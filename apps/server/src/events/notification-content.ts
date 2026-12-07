@@ -7,6 +7,8 @@ import {
   phrasedContent,
 } from "../chat/content.ts";
 
+export const systemWriter = "Resolay";
+
 type NotificationNotice = LinkedTask & {
   type: NotificationType;
   event: Event;
