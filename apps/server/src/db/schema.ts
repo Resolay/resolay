@@ -1015,3 +1015,29 @@ export const notificationSettings = pgTable("notification_settings", {
     .notNull()
     .$type<NotificationSettings["notificationChannelPreferences"]>(),
 });
+
+export const notificationEmail = pgTable(
+  "notification_email",
+  {
+    id: bigint({ mode: "number" }).primaryKey().generatedAlwaysAsIdentity(),
+    userId: uuid()
+      .notNull()
+      .references(() => appUser.actorId)
+      .$type<ActorId>(),
+    notificationIds: uuid().array().notNull().$type<NotificationId[]>(),
+    state: text().$type<DeliveryState>().notNull().default("pending"),
+    attempt: smallint().notNull().default(0),
+    nextAttemptAt: instant().notNull().defaultNow(),
+    lastStatus: smallint(),
+    lastError: text(),
+  },
+  (table) => [
+    check(
+      "notification_email_state",
+      sql`${table.state} IN (${literalList(DeliveryState.options)})`,
+    ),
+    index("notification_email_due")
+      .on(table.nextAttemptAt)
+      .where(sql`${table.state} = 'pending'`),
+  ],
+);
