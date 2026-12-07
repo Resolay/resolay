@@ -33,6 +33,7 @@ import { type Credentials, listen, send } from "./client.ts";
 import {
   addAgent,
   agentToken,
+  type ClientCredentials,
   createProject,
   setMember,
   setUpWorkspace,
@@ -75,11 +76,13 @@ const toolFields = {
   get_workspace: [],
 };
 
-async function connect(url: string, as: Credentials): Promise<Client> {
-  if (as.kind !== "token") throw new Error(`Not a token: ${as.kind}`);
+async function connect(
+  url: string,
+  { clientId, clientSecret }: ClientCredentials,
+): Promise<Client> {
   const [mine, theirs] = InMemoryTransport.createLinkedPair();
   await createMcpServer(
-    createClient({ baseUrl: url, token: as.secret }),
+    createClient({ baseUrl: url, clientId, clientSecret }),
   ).connect(theirs);
   const mcp = new Client({ name: "test", version: "0.0.0" });
   await mcp.connect(mine);
@@ -115,7 +118,7 @@ async function team() {
   await setMember(workspace, "ENG", mia.id);
   await setMember(workspace, "ENG", coder.id);
   const asCoder = await agentToken(workspace, coder);
-  const mcp = await connect(await listen(workspace.app), asCoder);
+  const mcp = await connect(await listen(workspace.app), coder);
   return { workspace, mia, coder, project, asCoder, mcp };
 }
 
