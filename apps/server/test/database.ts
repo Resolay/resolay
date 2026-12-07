@@ -7,7 +7,9 @@ export type TestDatabase = { url: string; pool: pg.Pool };
 
 const openPools: pg.Pool[] = [];
 afterAll(async () => {
-  await Promise.all(openPools.splice(0).map((pool) => pool.end()));
+  await Promise.all(
+    openPools.splice(0).flatMap((pool) => (pool.ended ? [] : [pool.end()])),
+  );
 });
 
 export async function createDatabase(

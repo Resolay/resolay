@@ -4,6 +4,7 @@ import { prepareSetup } from "./auth/setup.ts";
 import type { Config } from "./config.ts";
 import { database } from "./db/client.ts";
 import { migrateUnderLock } from "./db/migrations.ts";
+import { emailDelivery, emailDigestDelaySeconds } from "./email/digest.ts";
 import { startDispatcher } from "./events/dispatcher.ts";
 import { createApp } from "./http/app.ts";
 import { builtWebAppIndex, loadWebApp } from "./http/web-app.ts";
@@ -44,6 +45,9 @@ export async function serve(config: Config): Promise<void> {
           publicUrl: config.publicUrl,
           secretKey,
           egressAllow,
+          email:
+            config.email &&
+            emailDelivery(config.email, emailDigestDelaySeconds),
           random: Math.random,
         });
 
@@ -59,7 +63,7 @@ export async function serve(config: Config): Promise<void> {
             secretKey,
             egressAllow,
             webApp,
-            emailConfigured: false,
+            emailConfigured: config.email !== null,
           }).fetch,
           port: config.port,
         });

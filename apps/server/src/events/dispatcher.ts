@@ -19,10 +19,17 @@ import {
   chatPing,
   event,
   notification,
+  notificationEmail,
   webhookDelivery,
   webhookSubscription,
 } from "../db/schema.ts";
 import { readWorkspace } from "../db/workspace.ts";
+import {
+  digestsOf,
+  type EmailDelivery,
+  queueEmailDigests,
+  sendDigest,
+} from "../email/digest.ts";
 import { open, type SecretKey } from "../secret-box.ts";
 import type { EgressAllowList } from "./egress.ts";
 import { postJson } from "./http-post.ts";
@@ -68,6 +75,7 @@ export type DispatcherDependencies = {
   publicUrl: URL;
   secretKey: SecretKey;
   egressAllow: EgressAllowList;
+  email: EmailDelivery | null;
   random: () => number;
 };
 
@@ -92,6 +100,7 @@ export type Outcome =
   | { kind: "succeeded"; status: number }
   | { kind: "gone"; status: number }
   | { kind: "dropped"; error: string }
+  | { kind: "rejected"; status: number; error: string }
   | {
       kind: "failed";
       status: number | null;
@@ -295,8 +304,42 @@ const chatPingQueue: Queue = {
   },
 };
 
+const emailQueue: Queue = {
+  deliveries: notificationEmail,
+  ownerIdColumn: notificationEmail.userId,
+  keyColumn: notificationEmail.id,
+  stateColumn: notificationEmail.state,
+  prevSeqColumn: sql.raw("NULL"),
+  sendable: sql`true`,
+  prunable: sql`${notificationEmail.state} <> 'pending'`,
+  retryDelays: chatRetryDelaysSeconds,
+  retryAfterCapSeconds: Math.max(...chatRetryDelaysSeconds),
+  readBatch: async (deps, claimed) => {
+    const { email } = deps;
+    if (!email) {
+      throw new Error("Digests are claimed only while email is configured.");
+    }
+    const digests = await digestsOf(
+      deps.db,
+      claimed.map((delivery) => Number(delivery.key)),
+    );
+    return async (delivery) => {
+      const digest = digests.get(Number(delivery.key));
+      if (!digest) return;
+      await record(
+        deps,
+        emailQueue,
+        delivery,
+        delivery.attempt + 1,
+        await sendDigest(deps, email, digest, deliveryTimeoutMs),
+      );
+    };
+  },
+  receiver: { disabledColumn: "absent", disable: async () => [] },
+};
+
 const eventFedQueues = [webhookQueue, chatQueue];
-const queues: Queue[] = [...eventFedQueues, chatPingQueue];
+const queues: Queue[] = [...eventFedQueues, chatPingQueue, emailQueue];
 
 async function sendingOwnerIds(
   db: Database,
@@ -511,8 +554,12 @@ async function claimDue(
 }
 
 export async function sendDue(deps: DispatcherDependencies): Promise<number> {
+  const sending =
+    deps.email === null
+      ? queues.filter((queue) => queue !== emailQueue)
+      : queues;
   const claimed = await Promise.all(
-    queues.map((queue) => sendDueOf(deps, queue)),
+    sending.map((queue) => sendDueOf(deps, queue)),
   );
   return claimed.reduce((total, count) => total + count, 0);
 }
@@ -709,6 +756,7 @@ async function record(
     gone: "gone",
     failed: "failing",
     dropped: null,
+    rejected: null,
   };
   const reason = reasonByOutcome[outcome.kind];
   await transactWithEvents(deps.db, async (tx) => {
@@ -772,6 +820,7 @@ export async function dispatchOnce(
   deps: DispatcherDependencies,
 ): Promise<void> {
   await fanOut(deps.db);
+  if (deps.email) await queueEmailDigests(deps.db, deps.email);
   while ((await sendDue(deps)) > 0) {
     await fanOut(deps.db);
   }

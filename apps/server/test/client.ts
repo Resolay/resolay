@@ -4,6 +4,7 @@ import { serve } from "@hono/node-server";
 import { sessionCookieName } from "@resolay/schema";
 import { onTestFinished } from "vitest";
 import { database } from "../src/db/client.ts";
+import type { EmailDelivery } from "../src/email/digest.ts";
 import type { DispatcherDependencies } from "../src/events/dispatcher.ts";
 import {
   type EgressAllowList,
@@ -44,12 +45,14 @@ export function appFor(
 export function dispatcherFor(
   { pool }: Pick<TestDatabase, "pool">,
   egressAllow: EgressAllowList = loopbackAllowed,
+  email: EmailDelivery | null = null,
 ): DispatcherDependencies {
   return {
     db: database(pool),
     publicUrl,
     secretKey,
     egressAllow,
+    email,
     random: () => 0.5,
   };
 }
