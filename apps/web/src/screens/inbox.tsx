@@ -223,7 +223,7 @@ function InboxRow({
             </>
           ) : null}
         </span>
-        <span className="grid min-w-0 flex-1 gap-0.5">
+        <span className="grid min-w-0 flex-1 grid-cols-1 gap-0.5">
           <span className="flex items-baseline gap-3">
             <span className="w-20 shrink-0 font-mono text-xs text-ink-muted">
               {item.task.identifier}
