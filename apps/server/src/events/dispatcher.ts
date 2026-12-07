@@ -111,15 +111,22 @@ type SendOne = (delivery: ClaimedDelivery) => Promise<void>;
 
 type ChatSender = { target: ChatTarget; sealedUrl: Buffer };
 
+type DisableReceiver<Reason extends DisabledReason = DisabledReason> = (
+  tx: Transaction,
+  ownerId: string,
+  reason: Reason,
+) => Promise<NewEvent[]>;
+
+type Receiver =
+  | { disabledColumn: "present"; disable: DisableReceiver }
+  | { disabledColumn: "absent"; disable: DisableReceiver<"gone"> };
+
 type Queue = {
   deliveries: PgTable;
   ownerIdColumn: PgColumn;
   keyColumn: PgColumn;
   stateColumn: PgColumn;
   prevSeqColumn: SQL;
-  receivers: PgTable;
-  receiverIdColumn: PgColumn;
-  receiverDisabledColumn: PgColumn;
   sendable: SQL;
   prunable: SQL;
   retryDelays: readonly number[];
@@ -128,14 +135,13 @@ type Queue = {
     deps: DispatcherDependencies,
     claimed: readonly ClaimedDelivery[],
   ) => Promise<SendOne>;
-  disable: (
-    tx: Transaction,
-    ownerId: string,
-    reason: DisabledReason,
-  ) => Promise<NewEvent[]>;
+  receiver: Receiver;
 };
 
 type EventFedQueue = Queue & {
+  receivers: PgTable;
+  receiverIdColumn: PgColumn;
+  receiverDisabledColumn: PgColumn;
   fanOutOne: (db: Database, ownerId: string) => Promise<number>;
 };
 
@@ -173,35 +179,38 @@ const webhookQueue: EventFedQueue = {
     return (delivery) =>
       sendWebhook(deps, delivery, events.get(Number(delivery.key)));
   },
-  disable: async (tx, ownerId, reason) => {
-    const [disabled] = await tx
-      .update(webhookSubscription)
-      .set({ disabledReason: reason })
-      .where(
-        and(
-          eq(webhookSubscription.id, ownerId),
-          isNull(webhookSubscription.disabledReason),
-        ),
-      )
-      .returning({
-        id: webhookSubscription.id,
-        ownerId: webhookSubscription.ownerId,
-      });
-    if (!disabled) return [];
-    return [
-      newEvent(
-        "webhook.disabled",
-        await systemActor(tx),
-        { type: "webhook", id: disabled.id },
-        {
-          object: {
-            id: disabled.id,
-            ownerId: disabled.ownerId,
-            disabledReason: reason,
+  receiver: {
+    disabledColumn: "present",
+    disable: async (tx, ownerId, reason) => {
+      const [disabled] = await tx
+        .update(webhookSubscription)
+        .set({ disabledReason: reason })
+        .where(
+          and(
+            eq(webhookSubscription.id, ownerId),
+            isNull(webhookSubscription.disabledReason),
+          ),
+        )
+        .returning({
+          id: webhookSubscription.id,
+          ownerId: webhookSubscription.ownerId,
+        });
+      if (!disabled) return [];
+      return [
+        newEvent(
+          "webhook.disabled",
+          await systemActor(tx),
+          { type: "webhook", id: disabled.id },
+          {
+            object: {
+              id: disabled.id,
+              ownerId: disabled.ownerId,
+              disabledReason: reason,
+            },
           },
-        },
-      ),
-    ];
+        ),
+      ];
+    },
   },
 };
 
@@ -221,16 +230,19 @@ const chatRules = {
   receiverDisabledColumn: chatIntegration.disabledReason,
   retryDelays: chatRetryDelaysSeconds,
   retryAfterCapSeconds: Math.max(...chatRetryDelaysSeconds),
-  disable: async (tx, ownerId, reason) => {
-    await tx
-      .update(chatIntegration)
-      .set({ disabledReason: reason })
-      .where(
-        and(integrationIs(ownerId), isNull(chatIntegration.disabledReason)),
-      );
-    return [];
+  receiver: {
+    disabledColumn: "present",
+    disable: async (tx, ownerId, reason) => {
+      await tx
+        .update(chatIntegration)
+        .set({ disabledReason: reason })
+        .where(
+          and(integrationIs(ownerId), isNull(chatIntegration.disabledReason)),
+        );
+      return [];
+    },
   },
-} satisfies Partial<Queue>;
+} satisfies Partial<EventFedQueue>;
 
 const chatQueue: EventFedQueue = {
   ...chatRules,
@@ -286,7 +298,10 @@ const chatPingQueue: Queue = {
 const eventFedQueues = [webhookQueue, chatQueue];
 const queues: Queue[] = [...eventFedQueues, chatPingQueue];
 
-async function sendingOwnerIds(db: Database, queue: Queue): Promise<string[]> {
+async function sendingOwnerIds(
+  db: Database,
+  queue: EventFedQueue,
+): Promise<string[]> {
   const rows = await db
     .select({ id: queue.receiverIdColumn })
     .from(queue.receivers)
@@ -708,9 +723,26 @@ async function record(
     }
     return {
       result: undefined,
-      events: await queue.disable(tx, delivery.owner_id, reason),
+      events: await disableReceiver(
+        queue.receiver,
+        tx,
+        delivery.owner_id,
+        reason,
+      ),
     };
   });
+}
+
+async function disableReceiver(
+  receiver: Receiver,
+  tx: Transaction,
+  ownerId: string,
+  reason: DisabledReason,
+): Promise<NewEvent[]> {
+  if (receiver.disabledColumn === "present") {
+    return receiver.disable(tx, ownerId, reason);
+  }
+  return reason === "gone" ? receiver.disable(tx, ownerId, reason) : [];
 }
 
 export async function pruneExpired(db: Database): Promise<void> {
