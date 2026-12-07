@@ -10,6 +10,7 @@
     { "path": "apps/server" },
     { "path": "apps/server/test" },
     { "path": "apps/web" },
+    { "path": "apps/web/tsconfig.sw.json" },
     { "path": "apps/web/tsconfig.node.json" }
   ]
 }

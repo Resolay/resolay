@@ -5,5 +5,5 @@
     "allowImportingTsExtensions": true,
     "rewriteRelativeImportExtensions": false
   },
-  "include": ["*.config.ts", "e2e"]
+  "include": ["*.config.ts", "e2e", "scripts"]
 }

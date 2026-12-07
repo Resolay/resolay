@@ -13,7 +13,10 @@ import { createAppRouter } from "./router.tsx";
 import "./styles.css";
 
 const queryClient: QueryClient = new QueryClient({
-  defaultOptions: { queries: { staleTime: 30_000, retry: shouldRetry } },
+  defaultOptions: {
+    queries: { staleTime: 30_000, retry: shouldRetry, networkMode: "always" },
+    mutations: { networkMode: "always" },
+  },
   queryCache: new QueryCache({
     onError: (error, query) => {
       if (
@@ -28,6 +31,10 @@ const queryClient: QueryClient = new QueryClient({
 });
 
 const router = createAppRouter(queryClient);
+
+if (import.meta.env.PROD && "serviceWorker" in navigator) {
+  void navigator.serviceWorker.register("/sw.js");
+}
 
 const root = document.getElementById("root");
 if (!root) throw new Error("index.html has no #root element");

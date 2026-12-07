@@ -29,7 +29,14 @@ import {
 import { createClient, isProblem, ProblemError } from "@resolay/sdk";
 import { type QueryClient, queryOptions } from "@tanstack/react-query";
 
-export const api = createClient();
+export const offlineMessage = "You're offline. Showing saved data.";
+
+export const api = createClient({
+  fetch: (input, init) =>
+    (init?.method ?? "GET") === "GET" || navigator.onLine
+      ? fetch(input, init)
+      : Promise.reject(new Error(offlineMessage)),
+});
 
 export const instanceQuery = queryOptions({
   queryKey: ["instance"],
@@ -312,6 +319,16 @@ export async function signedInUser(
 export function startSession(queryClient: QueryClient, user: User): void {
   queryClient.clear();
   queryClient.setQueryData(meQuery.queryKey, user);
+  refetchMeSoTheServiceWorkerSavesTheSignedInPerson(queryClient);
+}
+
+function refetchMeSoTheServiceWorkerSavesTheSignedInPerson(
+  queryClient: QueryClient,
+): void {
+  void queryClient.invalidateQueries({
+    queryKey: meQuery.queryKey,
+    exact: true,
+  });
 }
 
 export function shouldRetry(failureCount: number, error: unknown): boolean {

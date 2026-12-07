@@ -30,13 +30,21 @@ export function serveWebApp(app: OpenAPIHono<AppEnv>, webApp: WebApp): void {
     "*",
     compress(),
     async (c, next) => {
-      const hashed = c.req.path.startsWith("/assets/");
-      c.header("cache-control", hashed ? hashedAssetCache : revalidate);
+      c.header(
+        "cache-control",
+        isHashedAsset(c.req.path) ? hashedAssetCache : revalidate,
+      );
       await next();
     },
     serveStatic({ root: webApp.root }),
   );
   app.get("*", (c) =>
-    c.html(webApp.indexHtml, 200, { "cache-control": revalidate }),
+    isHashedAsset(c.req.path)
+      ? c.notFound()
+      : c.html(webApp.indexHtml, 200, { "cache-control": revalidate }),
   );
+}
+
+function isHashedAsset(path: string): boolean {
+  return path.startsWith("/assets/");
 }

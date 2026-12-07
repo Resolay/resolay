@@ -10,6 +10,7 @@ import { appFor, type TestApp } from "./client.ts";
 const indexHtml =
   '<!doctype html><title>Resolay</title><div id="root"></div><script type="module" src="/assets/index-3f2a1b.js"></script>';
 const script = 'document.title = "Resolay";\n'.repeat(100);
+const serviceWorker = 'self.addEventListener("fetch", () => {});';
 
 let app: TestApp;
 
@@ -20,6 +21,8 @@ beforeAll(async () => {
   await writeFile(join(root, "index.html"), indexHtml);
   await writeFile(join(root, "assets", "index-3f2a1b.js"), script);
   await writeFile(join(root, "favicon.svg"), "<svg/>");
+  await writeFile(join(root, "manifest.webmanifest"), '{"name":"Resolay"}');
+  await writeFile(join(root, "sw.js"), serviceWorker);
   await writeFile(join(directory, "secret.txt"), "outside the web app");
   const webApp = (await loadWebApp(join(root, "index.html"))) as WebApp;
   const unreachable = new pg.Pool({
@@ -68,6 +71,29 @@ describe("the web app", () => {
     const response = await app.request("/favicon.svg");
     expect(response.status).toBe(200);
     expect(response.headers.get("cache-control")).toBe("no-cache");
+  });
+
+  test("the web app manifest is served as application/manifest+json, so browsers offer to install the app", async () => {
+    const response = await app.request("/manifest.webmanifest");
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toMatch(
+      /^application\/manifest\+json/,
+    );
+    expect(await response.json()).toEqual({ name: "Resolay" });
+  });
+
+  test("the service worker is served at the root as JavaScript and revalidated, so a new build replaces it on the next load", async () => {
+    const response = await app.request("/sw.js");
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toMatch(/^text\/javascript/);
+    expect(response.headers.get("cache-control")).toBe("no-cache");
+    expect(await response.text()).toBe(serviceWorker);
+  });
+
+  test("a hashed asset missing from this build answers 404, so a service worker never saves the index under a script's name", async () => {
+    const response = await app.request("/assets/index-0ld0ld.js");
+    expect(response.status).toBe(404);
+    expect(response.headers.get("content-type")).not.toMatch(/^text\/html/);
   });
 
   test("a path that climbs out of the build gets the index, not the file", async () => {

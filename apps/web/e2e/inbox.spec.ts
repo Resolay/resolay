@@ -1,72 +1,14 @@
-import { randomBytes } from "node:crypto";
 import { expect, type Page, test } from "@playwright/test";
 import {
-  acceptInviteRoute,
   createCommentRoute,
-  createInviteRoute,
   createTaskRoute,
   listNotificationsRoute,
-  listProjectsRoute,
   type NotificationType,
-  type Project,
-  setProjectMemberRoute,
-  type User,
   updateTaskRoute,
 } from "@resolay/schema";
-import { type Client, createClient } from "@resolay/sdk";
-import { signedInApi } from "./api.ts";
-import { admin, serverUrl } from "./instance.ts";
+import { admin } from "./instance.ts";
+import { newReader, type Reader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
-
-type Reader = {
-  user: User;
-  api: Client;
-  credentials: { email: string; password: string };
-};
-
-const fromTheApp = createClient({
-  baseUrl: serverUrl.origin,
-  fetch: (input, init) => {
-    const headers = new Headers(init?.headers);
-    headers.set("origin", serverUrl.origin);
-    return fetch(input, { ...init, headers });
-  },
-});
-
-async function workspace() {
-  const api = await signedInApi(admin);
-  const [project] = await api.requestAll(listProjectsRoute);
-  if (!project) throw new Error("Setup creates a first project");
-  return { api, project };
-}
-
-async function newReader(api: Client, project: Project): Promise<Reader> {
-  const suffix = randomBytes(4).toString("hex");
-  const credentials = {
-    email: `reader-${suffix}@example.test`,
-    password: "inbox correct horse battery",
-  };
-  const invite = await api.request(createInviteRoute, {
-    body: { email: credentials.email },
-  });
-  const token = new URLSearchParams(new URL(invite.url).hash.slice(1)).get(
-    "token",
-  );
-  if (token === null) throw new Error("An invite URL carries its token");
-  const user = await fromTheApp.request(acceptInviteRoute, {
-    params: { token },
-    body: {
-      handle: `reader-${suffix}`,
-      displayName: `Reader ${suffix}`,
-      password: credentials.password,
-    },
-  });
-  await api.request(setProjectMemberRoute, {
-    params: { key: project.key, actorId: user.id },
-    body: { role: "member" },
-  });
-  return { user, api: await signedInApi(credentials), credentials };
-}
 
 async function setUp() {
   const { api, project } = await workspace();
