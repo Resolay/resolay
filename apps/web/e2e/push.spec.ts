@@ -5,6 +5,7 @@ import type { AddressInfo } from "node:net";
 import { expect, type Page, test } from "@playwright/test";
 import { instanceRoute, listPushSubscriptionsRoute } from "@resolay/schema";
 import { createClient } from "@resolay/sdk";
+import { answered } from "./api.ts";
 import { serverUrl } from "./instance.ts";
 import { newReader, type Reader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
@@ -169,10 +170,10 @@ test.describe("with notifications allowed", () => {
     const push = pushSection(page);
     const sendTest = push.getByRole("button", { name: "Send a test push" });
     async function sendTestAnswers() {
-      const answer = page.waitForResponse(
-        (response) =>
-          new URL(response.url()).pathname ===
-          "/api/v1/me/push-subscriptions/test",
+      const answer = answered(
+        page,
+        "POST",
+        /^\/api\/v1\/me\/push-subscriptions\/test$/,
       );
       await sendTest.click();
       return (await answer).status();

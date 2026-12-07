@@ -6,6 +6,7 @@ import {
   type NotificationType,
   updateTaskRoute,
 } from "@resolay/schema";
+import { answered } from "./api.ts";
 import { admin } from "./instance.ts";
 import { newReader, type Reader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
@@ -46,14 +47,6 @@ async function untilInbox(
       { timeout: 15_000 },
     )
     .toEqual(expected);
-}
-
-function answered(page: Page, method: string, path: RegExp) {
-  return page.waitForResponse(
-    (response) =>
-      response.request().method() === method &&
-      path.test(new URL(response.url()).pathname),
-  );
 }
 
 function markedReadOrUnread(page: Page) {
