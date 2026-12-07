@@ -2,7 +2,7 @@ import { createHmac, hkdfSync } from "node:crypto";
 import { expect, type Page, test } from "@playwright/test";
 import { meRoute } from "@resolay/schema";
 import { signedInApi } from "./api.ts";
-import { admin, secretKey } from "./instance.ts";
+import { admin, secretKeyVariable } from "./instance.ts";
 import { signIn } from "./sign-in.ts";
 
 const categories = [
@@ -26,7 +26,7 @@ function unsubscribeTokenFor(userId: string): string {
   const key = Buffer.from(
     hkdfSync(
       "sha256",
-      Buffer.from(secretKey, "base64"),
+      Buffer.from(process.env[secretKeyVariable] ?? "", "base64"),
       Buffer.alloc(0),
       "resolay email unsubscribe token",
       32,

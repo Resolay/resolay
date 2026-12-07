@@ -1,4 +1,5 @@
 import { type ChildProcess, spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { existsSync, mkdtempSync } from "node:fs";
 import { type AddressInfo, createServer } from "node:net";
@@ -6,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import EmbeddedPostgres from "embedded-postgres";
-import { secretKey, serverUrl, setupToken } from "./instance.ts";
+import { secretKeyVariable, serverUrl, setupToken } from "./instance.ts";
 
 const serverEntry = fileURLToPath(
   new URL("../../server/dist/cli/main.js", import.meta.url),
@@ -43,7 +44,10 @@ async function startPostgres() {
   };
 }
 
-function startServer(databaseUrl: string): {
+function startServer(
+  databaseUrl: string,
+  secretKey: string,
+): {
   process: ChildProcess;
   output: () => string;
 } {
@@ -96,7 +100,9 @@ export default async function globalSetup() {
     );
   });
   const postgres = await startPostgres();
-  const server = startServer(postgres.url);
+  const secretKey = randomBytes(32).toString("base64");
+  process.env[secretKeyVariable] = secretKey;
+  const server = startServer(postgres.url, secretKey);
   const stop = async () => {
     await stopProcess(server.process);
     await postgres.stop();
