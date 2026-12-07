@@ -101,7 +101,7 @@ const inboxRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "/inbox",
   loader: ({ context: { queryClient } }) =>
-    queryClient.ensureQueryData(inboxQuery(false)),
+    queryClient.ensureQueryData(inboxQuery),
   component: InboxScreen,
 });
 

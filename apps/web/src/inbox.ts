@@ -3,9 +3,9 @@ import type {
   NotificationId,
   NotificationType,
 } from "@resolay/schema";
-import { ownsKeys } from "./ui/use-row-navigation.ts";
+import { insideKeyOwner } from "./ui/use-row-navigation.ts";
 
-export const inboxPhrases: Record<NotificationType, string> = {
+const inboxPhrases: Record<NotificationType, string> = {
   taskAssignedToYou: "assigned you",
   taskDelegatedToYou: "delegated it to you",
   taskReturnedToYou: "handed it back to you",
@@ -45,15 +45,6 @@ export type KeyPress = Pick<
   "code" | "altKey" | "shiftKey" | "metaKey" | "ctrlKey" | "target"
 >;
 
-function insideKeyOwner(target: EventTarget | null): boolean {
-  return (
-    target !== null &&
-    "closest" in target &&
-    typeof target.closest === "function" &&
-    target.closest(ownsKeys) !== null
-  );
-}
-
 export function inboxCommandOf(event: KeyPress): InboxCommand | null {
   if (event.metaKey || event.ctrlKey || insideKeyOwner(event.target)) {
     return null;
@@ -63,7 +54,7 @@ export function inboxCommandOf(event: KeyPress): InboxCommand | null {
   return inboxKeys[`${alt}${shift}${event.code}`] ?? null;
 }
 
-export type SnoozeChoice = { label: string; until: Date };
+type SnoozeChoice = { label: string; until: Date };
 
 export function snoozeChoices(now: Date): SnoozeChoice[] {
   const nineAfter = (days: number) =>

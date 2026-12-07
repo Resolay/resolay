@@ -7,21 +7,29 @@ const steps: Partial<Record<string, 1 | -1>> = {
   ArrowUp: -1,
 };
 
-export const ownsKeys =
+const ownsKeys =
   'input, textarea, select, [contenteditable="true"], [role="menu"], [role="dialog"]';
+
+export function insideKeyOwner(target: EventTarget | null): boolean {
+  return (
+    target !== null &&
+    "closest" in target &&
+    typeof target.closest === "function" &&
+    target.closest(ownsKeys) !== null
+  );
+}
 
 export function useRowNavigation<List extends HTMLElement>() {
   const listRef = useRef<List>(null);
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
       const step = steps[event.key];
-      const target = event.target instanceof Element ? event.target : null;
       if (
         step === undefined ||
         event.metaKey ||
         event.ctrlKey ||
         event.altKey ||
-        target?.closest(ownsKeys)
+        insideKeyOwner(event.target)
       ) {
         return;
       }

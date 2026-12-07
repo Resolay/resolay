@@ -13,13 +13,7 @@ import {
   useSuspenseQuery,
 } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import {
-  useDeferredValue,
-  useEffect,
-  useEffectEvent,
-  useRef,
-  useState,
-} from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { api, inboxQuery } from "../api.ts";
 import { textOf } from "../forms.ts";
 import {
@@ -32,6 +26,7 @@ import {
 import { Button } from "../ui/button.tsx";
 import { Dialog, DialogContent } from "../ui/dialog.tsx";
 import { ErrorAlert } from "../ui/form-alert.tsx";
+import { rows } from "../ui/section.tsx";
 import { TextField } from "../ui/text-field.tsx";
 import { useRowNavigation } from "../ui/use-row-navigation.ts";
 import { When } from "../ui/when.tsx";
@@ -73,23 +68,29 @@ type Focused = {
 
 export function InboxScreen() {
   const [showSnoozed, setShowSnoozed] = useState(false);
-  const includeSnoozed = useDeferredValue(showSnoozed);
-  const { data: items } = useSuspenseQuery(inboxQuery(includeSnoozed));
+  const { data: everyGroup } = useSuspenseQuery(inboxQuery);
+  const items = showSnoozed
+    ? everyGroup
+    : everyGroup.filter((item) => item.snoozedUntilAt === null);
   const listRef = useRowNavigation<HTMLUListElement>();
   const inbox = useInboxChanges();
   const [snoozing, setSnoozing] = useState<Focused | null>(null);
   const focusAfterSnooze = useRef<HTMLElement | null>(null);
 
   function focusedRow(): Focused | null {
-    const rows = Array.from(
+    const shown = Array.from(
       listRef.current?.querySelectorAll<HTMLElement>("[data-row]") ?? [],
     );
     const active = document.activeElement;
-    const index = active instanceof HTMLElement ? rows.indexOf(active) : -1;
+    const index = active instanceof HTMLElement ? shown.indexOf(active) : -1;
     const item = items[index];
-    const row = rows[index];
+    const row = shown[index];
     if (item === undefined || row === undefined) return null;
-    return { item, row, neighbor: rows[index + 1] ?? rows[index - 1] ?? null };
+    return {
+      item,
+      row,
+      neighbor: shown[index + 1] ?? shown[index - 1] ?? null,
+    };
   }
 
   function upToNewestShown(act: (upToId: NotificationId) => void) {
@@ -128,7 +129,7 @@ export function InboxScreen() {
   }, []);
 
   function snooze({ item, neighbor }: Focused, until: string | null) {
-    if (until !== null && !includeSnoozed) focusAfterSnooze.current = neighbor;
+    if (until !== null && !showSnoozed) focusAfterSnooze.current = neighbor;
     inbox.update(item.id, { snoozedUntilAt: until });
     setSnoozing(null);
   }
@@ -158,11 +159,7 @@ export function InboxScreen() {
           </p>
         </div>
       ) : (
-        <ul
-          ref={listRef}
-          aria-label="Notifications"
-          className="mt-4 overflow-hidden rounded-lg border border-line bg-surface"
-        >
+        <ul ref={listRef} aria-label="Notifications" className={`mt-4 ${rows}`}>
           {items.map((item) => (
             <InboxRow
               key={item.task.id}

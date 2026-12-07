@@ -171,19 +171,14 @@ export const myChatIntegrationsQuery = queryOptions({
     }),
 });
 
-export function inboxQuery(includeSnoozed: boolean) {
-  return queryOptions({
-    queryKey: ["notifications", "inbox", includeSnoozed],
-    queryFn: ({ signal }) =>
-      api.requestAll(listNotificationsRoute, {
-        query: {
-          includeSnoozed: includeSnoozed ? "true" : "false",
-          limit: 200,
-        },
-        signal,
-      }),
-  });
-}
+export const inboxQuery = queryOptions({
+  queryKey: ["notifications", "inbox"],
+  queryFn: ({ signal }) =>
+    api.requestAll(listNotificationsRoute, {
+      query: { includeSnoozed: "true", limit: 200 },
+      signal,
+    }),
+});
 
 export const unreadInboxCountQuery = queryOptions({
   queryKey: ["notifications", "unread-count"],
