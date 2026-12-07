@@ -1,4 +1,3 @@
-import { createHmac, hkdfSync } from "node:crypto";
 import type {
   ActorId,
   CreatePushSubscription,
@@ -13,7 +12,7 @@ import {
   pushTestRequest,
   webSession,
 } from "../db/schema.ts";
-import { open, type SecretKey, seal } from "../secret-box.ts";
+import { keyedHash, open, type SecretKey, seal } from "../secret-box.ts";
 import type { PushKeys } from "./encryption.ts";
 import { readVapidKeys } from "./vapid.ts";
 
@@ -23,10 +22,7 @@ export const testRequestWindowMinutes = 1;
 const endpointKeyPurpose = "resolay push endpoint";
 
 export function endpointHashOf(secretKey: SecretKey, endpoint: string): Buffer {
-  const key = Buffer.from(
-    hkdfSync("sha256", secretKey, Buffer.alloc(0), endpointKeyPurpose, 32),
-  );
-  return createHmac("sha256", key).update(endpoint).digest();
+  return keyedHash(secretKey, endpointKeyPurpose, endpoint);
 }
 
 export type StoredPushSubscription = typeof pushSubscription.$inferSelect;

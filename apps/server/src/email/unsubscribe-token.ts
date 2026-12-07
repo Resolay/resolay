@@ -1,14 +1,11 @@
-import { createHmac, hkdfSync, timingSafeEqual } from "node:crypto";
+import { timingSafeEqual } from "node:crypto";
 import { ActorId } from "@resolay/schema";
-import type { SecretKey } from "../secret-box.ts";
+import { keyedHash, type SecretKey } from "../secret-box.ts";
 
 const keyPurpose = "resolay email unsubscribe token";
 
 function signatureOf(secretKey: SecretKey, userId: string): string {
-  const key = Buffer.from(
-    hkdfSync("sha256", secretKey, Buffer.alloc(0), keyPurpose, 32),
-  );
-  return createHmac("sha256", key).update(userId).digest("base64url");
+  return keyedHash(secretKey, keyPurpose, userId).toString("base64url");
 }
 
 export function emailUnsubscribeToken(
