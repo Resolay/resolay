@@ -11,7 +11,6 @@ import {
   getTaskRoute,
   listStatusesRoute,
   meRoute,
-  OAuthTokenResponse,
   type StatusType,
   setAgentWebhookRoute,
   setProjectMemberRoute,
@@ -179,20 +178,15 @@ async function addAgent(name: string): Promise<Agent> {
     params: { key: "ENG", actorId: agent.id },
     body: { role: "member" },
   });
-  const issued = await fetch(new URL("/oauth/token", baseUrl), {
-    method: "POST",
-    headers: {
-      authorization: `Basic ${btoa(`${agent.clientId}:${agent.clientSecret}`)}`,
-      "content-type": "application/x-www-form-urlencoded",
-    },
-    body: new URLSearchParams({
-      grant_type: "client_credentials",
-      scope: "read tasks:write comments:write",
-    }),
+  const client = createClient({
+    baseUrl,
+    clientId: agent.clientId,
+    clientSecret: agent.clientSecret,
   });
-  check(issued.ok, `${name} gets a token at /oauth/token`);
-  const token = OAuthTokenResponse.parse(await issued.json()).access_token;
-  check(token.startsWith("rso_"), `${name}'s token starts with rso_`);
+  check(
+    (await client.request(meRoute)).id === agent.id,
+    `${name} calls the API with its client ID and secret`,
+  );
   const webhook = await alice.request(setAgentWebhookRoute, {
     params: { id: agent.id },
     body: { url: new URL(name, receiverUrl).href },
@@ -200,12 +194,7 @@ async function addAgent(name: string): Promise<Agent> {
   if (!("secret" in webhook)) throw new Error(`${name} got no webhook secret`);
   const inbox: Inbox = { secret: webhook.secret, events: [], waiters: [] };
   inboxes.set(name, inbox);
-  return {
-    name,
-    id: agent.id,
-    client: createClient({ baseUrl, token }),
-    inbox,
-  };
+  return { name, id: agent.id, client, inbox };
 }
 
 const planner = await addAgent("planner");
