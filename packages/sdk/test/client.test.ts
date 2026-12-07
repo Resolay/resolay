@@ -1,17 +1,29 @@
 import {
+  archiveNotificationRoute,
+  archiveReadNotificationsRoute,
   createTaskRoute,
   deleteDependencyRoute,
+  getNotificationSettingsRoute,
   getTaskGraphRoute,
   getTaskRoute,
+  listNotificationsRoute,
   listProjectsRoute,
+  listTaskSubscribersRoute,
   listTasksRoute,
   loginRoute,
   logoutRoute,
   meRoute,
+  type Notification,
+  type NotificationSettings,
+  readAllNotificationsRoute,
   rotateAgentSecretRoute,
   type Scope,
+  subscribeToTaskRoute,
   type Task,
   type User,
+  unsubscribeFromTaskRoute,
+  updateNotificationRoute,
+  updateNotificationSettingsRoute,
   updateProjectRoute,
   updateTaskRoute,
 } from "@resolay/schema";
@@ -62,6 +74,7 @@ const ids = {
   task: "0190f6a0-0000-7000-8000-000000000004",
   agent: "0190f6a0-0000-7000-8000-000000000005",
   token: "0190f6a0-0000-7000-8000-000000000006",
+  notification: "0190f6a0-0000-7000-8000-000000000007",
 };
 const at = "2026-12-06T10:00:00.000Z";
 
@@ -706,5 +719,220 @@ describe("moves, key changes, and hidden tasks", () => {
         isHiddenTask(node) ? `hidden ${node.id}` : node.title,
       ),
     ).toEqual(["Seen", `hidden ${hidden.id}`]);
+  });
+});
+
+describe("notifications", () => {
+  const notification = {
+    id: ids.notification,
+    type: "taskAssignedToYou",
+    category: "assignments",
+    createdAt: at,
+    readAt: null,
+    snoozedUntilAt: null,
+    archivedAt: null,
+    emailedAt: null,
+    actor: {
+      id: ids.agent,
+      kind: "agent",
+      handle: "coder",
+      displayName: "Coder",
+    },
+    task: {
+      id: ids.task,
+      identifier: "ENG-7",
+      projectId: ids.project,
+      title: "Task 7",
+      statusType: "started",
+      assigneeId: ids.actor,
+      delegateId: null,
+      holderId: ids.actor,
+      isBlocked: false,
+      parentId: null,
+    },
+    comment: null,
+  };
+  const channels = { desktop: true, mobile: true, email: false };
+  const settings = {
+    notificationCategoryPreferences: {
+      assignments: channels,
+      mentions: channels,
+      commentsAndReplies: channels,
+      statusChanges: channels,
+    },
+    notificationChannelPreferences: channels,
+  };
+  const noContent = () => new Response(null, { status: 204 });
+
+  test("the inbox list sends unreadOnly, includeSnoozed, limit, and cursor, and parses each notification", async () => {
+    const server = fakeServer(json({ data: [notification], nextCursor: "c2" }));
+    const inbox = await createClient({ fetch: server.fetch }).request(
+      listNotificationsRoute,
+      {
+        query: {
+          unreadOnly: "true",
+          includeSnoozed: "true",
+          limit: 20,
+          cursor: "c1",
+        },
+      },
+    );
+    expect(server.sent).toMatchObject([
+      {
+        method: "GET",
+        url: "/api/v1/notifications?unreadOnly=true&includeSnoozed=true&limit=20&cursor=c1",
+      },
+    ]);
+    expect(inbox).toEqual({ data: [notification], nextCursor: "c2" });
+    expectTypeOf(inbox.data).toEqualTypeOf<Notification[]>();
+  });
+
+  test("an update patches read and snoozedUntilAt, a null snoozedUntilAt is sent as null, and the group comes back", async () => {
+    const snoozed = { ...notification, snoozedUntilAt: at };
+    const server = fakeServer(json(snoozed), json(notification));
+    const client = createClient({ fetch: server.fetch });
+    const params = { id: ids.notification };
+
+    expect(
+      await client.request(updateNotificationRoute, {
+        params,
+        body: { read: true, snoozedUntilAt: at },
+      }),
+    ).toEqual(snoozed);
+    await client.request(updateNotificationRoute, {
+      params,
+      body: { snoozedUntilAt: null },
+    });
+
+    expect(server.sent).toMatchObject([
+      {
+        method: "PATCH",
+        url: `/api/v1/notifications/${ids.notification}`,
+        body: { read: true, snoozedUntilAt: at },
+      },
+      {
+        method: "PATCH",
+        url: `/api/v1/notifications/${ids.notification}`,
+        body: { snoozedUntilAt: null },
+      },
+    ]);
+  });
+
+  test("archive, read-all, and archive-read post with an Idempotency-Key, read-all and archive-read with upToId, and answer undefined", async () => {
+    const server = fakeServer(noContent(), noContent(), noContent());
+    const client = createClient({ fetch: server.fetch });
+    const upTo = { body: { upToId: ids.notification } };
+
+    expect(
+      await client.request(archiveNotificationRoute, {
+        params: { id: ids.notification },
+      }),
+    ).toBeUndefined();
+    expect(
+      await client.request(readAllNotificationsRoute, upTo),
+    ).toBeUndefined();
+    expect(
+      await client.request(archiveReadNotificationsRoute, upTo),
+    ).toBeUndefined();
+
+    expect(server.sent).toMatchObject([
+      {
+        method: "POST",
+        url: `/api/v1/notifications/${ids.notification}/archive`,
+        body: undefined,
+      },
+      {
+        method: "POST",
+        url: "/api/v1/notifications/read-all",
+        body: { upToId: ids.notification },
+      },
+      {
+        method: "POST",
+        url: "/api/v1/notifications/archive-read",
+        body: { upToId: ids.notification },
+      },
+    ]);
+    for (const sent of server.sent) {
+      expect(sent.headers.get("idempotency-key")).toMatch(uuid);
+    }
+  });
+
+  test("a task's subscribers are listed, and a person is subscribed with PUT and unsubscribed with DELETE, me included", async () => {
+    const subscriber = {
+      id: ids.actor,
+      kind: "human",
+      handle: "ada",
+      displayName: "Ada",
+      ownerId: null,
+      deactivatedAt: null,
+    };
+    const server = fakeServer(
+      json({ data: [subscriber], nextCursor: null }),
+      noContent(),
+      noContent(),
+    );
+    const client = createClient({ fetch: server.fetch });
+
+    const { data } = await client.request(listTaskSubscribersRoute, {
+      params: { ref: "ENG-7" },
+      query: { limit: 10 },
+    });
+    expect(data).toEqual([subscriber]);
+    expect(
+      await client.request(subscribeToTaskRoute, {
+        params: { ref: "ENG-7", userId: "me" },
+      }),
+    ).toBeUndefined();
+    expect(
+      await client.request(unsubscribeFromTaskRoute, {
+        params: { ref: "ENG-7", userId: ids.actor },
+      }),
+    ).toBeUndefined();
+
+    expect(server.sent).toMatchObject([
+      { method: "GET", url: "/api/v1/tasks/ENG-7/subscribers?limit=10" },
+      { method: "PUT", url: "/api/v1/tasks/ENG-7/subscribers/me" },
+      {
+        method: "DELETE",
+        url: `/api/v1/tasks/ENG-7/subscribers/${ids.actor}`,
+      },
+    ]);
+  });
+
+  test("tasks filter by subscriber=me", async () => {
+    const server = fakeServer(json({ data: [task(7)], nextCursor: null }));
+    const { data } = await createClient({ fetch: server.fetch }).request(
+      listTasksRoute,
+      { query: { subscriber: "me" } },
+    );
+    expect(data.map((each) => each.identifier)).toEqual(["ENG-7"]);
+    expect(server.sent[0]?.url).toBe("/api/v1/tasks?subscriber=me");
+  });
+
+  test("notification settings are read with GET and merged with PATCH, which answers the merged settings", async () => {
+    const merged = {
+      ...settings,
+      notificationChannelPreferences: { ...channels, mobile: false },
+    };
+    const server = fakeServer(json(settings), json(merged));
+    const client = createClient({ fetch: server.fetch });
+
+    expect(await client.request(getNotificationSettingsRoute)).toEqual(
+      settings,
+    );
+    const updated = await client.request(updateNotificationSettingsRoute, {
+      body: { notificationChannelPreferences: { mobile: false } },
+    });
+    expect(updated).toEqual(merged);
+    expectTypeOf(updated).toEqualTypeOf<NotificationSettings>();
+
+    expect(server.sent).toMatchObject([
+      { method: "GET", url: "/api/v1/me/notification-settings" },
+      {
+        method: "PATCH",
+        url: "/api/v1/me/notification-settings",
+        body: { notificationChannelPreferences: { mobile: false } },
+      },
+    ]);
   });
 });

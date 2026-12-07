@@ -16,6 +16,7 @@ import {
   listActorsRoute,
   listCommentsRoute,
   listLabelsRoute,
+  listNotificationsRoute,
   listProjectsRoute,
   listStatusesRoute,
   listTasksRoute,
@@ -23,9 +24,11 @@ import {
   StatusId,
   UpdateComment,
   UpdateLabel,
+  UpdateNotification,
   UpdateTask,
   updateCommentRoute,
   updateLabelRoute,
+  updateNotificationRoute,
   updateTaskRoute,
 } from "@resolay/schema";
 import { type Client, ProblemError } from "@resolay/sdk";
@@ -336,6 +339,41 @@ export function createMcpServer(client: Client): McpServer {
     "get_workspace",
     { description: "Get the workspace." },
     () => answer(() => client.request(getWorkspaceRoute)),
+  );
+
+  server.registerTool(
+    "get_notifications",
+    {
+      description:
+        "Get a page of your inbox notifications, one per task, newest first. Snoozed and archived notifications are left out.",
+      inputSchema: z.object({
+        cursor: listNotificationsRoute.request.query.shape.cursor,
+        limit: listNotificationsRoute.request.query.shape.limit,
+        unreadOnly: z.boolean().default(false),
+      }),
+    },
+    ({ unreadOnly, ...query }) =>
+      answer(() =>
+        client.request(listNotificationsRoute, {
+          query: { ...query, unreadOnly: flag(unreadOnly) },
+        }),
+      ),
+  );
+
+  server.registerTool(
+    "mark_notification",
+    {
+      description:
+        "Mark an inbox notification as read or unread, or snooze or unsnooze it. A `snoozedUntilAt` of null unsnoozes it.",
+      inputSchema: z.object({
+        ...updateNotificationRoute.request.params.shape,
+        ...UpdateNotification.shape,
+      }),
+    },
+    ({ id, ...body }) =>
+      answer(() =>
+        client.request(updateNotificationRoute, { params: { id }, body }),
+      ),
   );
 
   return server;
