@@ -106,8 +106,6 @@ export type DispatcherDependencies = {
   random: () => number;
 };
 
-type SendPass = DispatcherDependencies & { vapid: VapidKeys | null };
-
 export function nextAttemptDelaySeconds(
   attemptsMade: number,
   random: () => number,
@@ -159,7 +157,7 @@ type Receiver =
   | { disabledColumn: "present"; disable: DisableReceiver }
   | { disabledColumn: "absent"; disable: DisableReceiver<"gone"> };
 
-type Queue = {
+type Queue<Pass extends DispatcherDependencies = DispatcherDependencies> = {
   deliveries: PgTable;
   ownerIdColumn: PgColumn;
   keyColumn: PgColumn;
@@ -169,12 +167,12 @@ type Queue = {
   prunable: SQL;
   retryDelays: readonly number[];
   retryAfterCapSeconds: number;
-  readBatch: (
-    pass: SendPass,
-    claimed: readonly ClaimedDelivery[],
-  ) => Promise<SendOne>;
+  prepare(deps: DispatcherDependencies): Promise<Pass | null>;
+  readBatch(pass: Pass, claimed: readonly ClaimedDelivery[]): Promise<SendOne>;
   receiver: Receiver;
 };
+
+const everyPass = async (deps: DispatcherDependencies) => deps;
 
 type EventFedQueue = Queue & {
   receivers: PgTable;
@@ -212,6 +210,7 @@ const webhookQueue: EventFedQueue = {
   retryDelays: retryDelaysSeconds,
   retryAfterCapSeconds: Math.max(...retryDelaysSeconds),
   fanOutOne: fanOutSubscription,
+  prepare: everyPass,
   readBatch: async (deps, claimed) => {
     const events = await eventsOf(deps.db, claimed);
     return (delivery) =>
@@ -268,6 +267,7 @@ const chatRules = {
   receiverDisabledColumn: chatIntegration.disabledReason,
   retryDelays: chatRetryDelaysSeconds,
   retryAfterCapSeconds: Math.max(...chatRetryDelaysSeconds),
+  prepare: everyPass,
   receiver: {
     disabledColumn: "present",
     disable: async (tx, ownerId, reason) => {
@@ -333,7 +333,9 @@ const chatPingQueue: Queue = {
   },
 };
 
-const emailQueue: Queue = {
+type EmailPass = DispatcherDependencies & { email: EmailDelivery };
+
+const emailQueue: Queue<EmailPass> = {
   deliveries: notificationEmail,
   ownerIdColumn: notificationEmail.userId,
   keyColumn: notificationEmail.id,
@@ -343,24 +345,21 @@ const emailQueue: Queue = {
   prunable: sql`${notificationEmail.state} <> 'pending'`,
   retryDelays: chatRetryDelaysSeconds,
   retryAfterCapSeconds: Math.max(...chatRetryDelaysSeconds),
-  readBatch: async (deps, claimed) => {
-    const { email } = deps;
-    if (!email) {
-      throw new Error("Digests are claimed only while email is configured.");
-    }
+  prepare: async (deps) => (deps.email ? { ...deps, email: deps.email } : null),
+  readBatch: async (pass, claimed) => {
     const digests = await digestsOf(
-      deps.db,
+      pass.db,
       claimed.map((delivery) => Number(delivery.key)),
     );
     return async (delivery) => {
       const digest = digests.get(Number(delivery.key));
       if (!digest) return;
       await record(
-        deps,
+        pass,
         emailQueue,
         delivery,
         delivery.attempt + 1,
-        await sendDigest(deps, email, digest, deliveryTimeoutMs),
+        await sendDigest(pass, pass.email, digest, deliveryTimeoutMs),
       );
     };
   },
@@ -374,16 +373,11 @@ function sendableToPush(subscriptionId: PgColumn): SQL {
       WHERE s.id = ${subscriptionId} AND w.expires_at > now())`;
 }
 
-function vapidOf({ vapid }: SendPass): VapidKeys {
-  if (!vapid) {
-    throw new Error("Pushes are claimed only while the VAPID key opens.");
-  }
-  return vapid;
-}
+type PushPass = DispatcherDependencies & { vapid: VapidKeys };
 
 async function pushTo(
-  pass: SendPass,
-  queue: Queue,
+  pass: PushPass,
+  queue: Queue<PushPass>,
   delivery: ClaimedDelivery,
   target: PushTarget,
   push: NotificationPush,
@@ -397,7 +391,7 @@ async function pushTo(
       ? { kind: "dropped", error: push.reason }
       : await sendPush(
           pass,
-          vapidOf(pass),
+          pass.vapid,
           target,
           push.payload,
           deliveryTimeoutMs,
@@ -409,6 +403,10 @@ const pushRules = {
   prevSeqColumn: sql.raw("NULL"),
   retryDelays: chatRetryDelaysSeconds,
   retryAfterCapSeconds: Math.max(...chatRetryDelaysSeconds),
+  prepare: async (deps) => {
+    const vapid = await readVapidKeys(deps.db, deps.secretKey);
+    return vapid && { ...deps, vapid };
+  },
   receiver: {
     disabledColumn: "absent",
     disable: async (tx, subscriptionId) => {
@@ -418,9 +416,9 @@ const pushRules = {
       return [];
     },
   },
-} satisfies Partial<Queue>;
+} satisfies Partial<Queue<PushPass>>;
 
-const pushQueue: Queue = {
+const pushQueue: Queue<PushPass> = {
   ...pushRules,
   deliveries: pushDelivery,
   ownerIdColumn: pushDelivery.subscriptionId,
@@ -455,7 +453,7 @@ const pushQueue: Queue = {
   },
 };
 
-const pushTestQueue: Queue = {
+const pushTestQueue: Queue<PushPass> = {
   ...pushRules,
   deliveries: pushTest,
   ownerIdColumn: pushTest.subscriptionId,
@@ -481,14 +479,13 @@ const pushTestQueue: Queue = {
   },
 };
 
-const pushQueues = [pushQueue, pushTestQueue];
-
 const eventFedQueues = [webhookQueue, chatQueue];
 const queues: Queue[] = [
   ...eventFedQueues,
   chatPingQueue,
   emailQueue,
-  ...pushQueues,
+  pushQueue,
+  pushTestQueue,
 ];
 
 async function sendingOwnerIds(
@@ -704,23 +701,21 @@ async function claimDue(
 }
 
 export async function sendDue(deps: DispatcherDependencies): Promise<number> {
-  const pass: SendPass = {
-    ...deps,
-    vapid: await readVapidKeys(deps.db, deps.secretKey),
-  };
-  const off = new Set<Queue>([
-    ...(pass.email === null ? [emailQueue] : []),
-    ...(pass.vapid === null ? pushQueues : []),
-  ]);
+  const prepared = await Promise.all(
+    queues.map(async (queue) => ({ queue, pass: await queue.prepare(deps) })),
+  );
   const claimed = await Promise.all(
-    queues
-      .filter((queue) => !off.has(queue))
-      .map((queue) => sendDueOf(pass, queue)),
+    prepared.map(({ queue, pass }) =>
+      pass === null ? 0 : sendDueOf(pass, queue),
+    ),
   );
   return claimed.reduce((total, count) => total + count, 0);
 }
 
-async function sendDueOf(pass: SendPass, queue: Queue): Promise<number> {
+async function sendDueOf(
+  pass: DispatcherDependencies,
+  queue: Queue,
+): Promise<number> {
   const claimed = await claimDue(pass.db, queue, sendBatch);
   if (claimed.length === 0) return 0;
   const batch = queue.readBatch(pass, claimed);
