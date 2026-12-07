@@ -214,7 +214,7 @@ test("a comment written offline fails with the offline message, and nothing is s
   expect(timeline.filter((item) => item.kind === "comment")).toEqual([]);
 });
 
-test("signing out clears the saved data, so the next visit offline shows none of the person's tasks", async ({
+test("signing out clears the person's saved data, so the next visit offline shows none of their tasks", async ({
   page,
   context,
 }) => {
@@ -229,7 +229,9 @@ test("signing out clears the saved data, so the next visit offline shows none of
   await page.getByRole("button", { name: reader.user.displayName }).click();
   await page.getByRole("menuitem", { name: "Sign out" }).click();
   await expect(page.getByRole("button", { name: "Sign in" })).toBeVisible();
-  await expect.poll(() => savedOutsideTheAppShell(page)).toEqual([]);
+  await expect
+    .poll(() => savedOutsideTheAppShell(page))
+    .toEqual(["/api/v1/instance"]);
 
   await context.setOffline(true);
   await page.goto("/");
@@ -269,11 +271,11 @@ test("when a second person's session replaces the first person's, the first pers
     .poll(() => savedOutsideTheAppShell(page))
     .not.toContain(`/api/v1${firstTaskPath}`);
 
+  await context.setOffline(true);
   await page.reload();
   await expect(
     page.getByRole("link", { name: `Rent the bikes ${suffix}` }),
   ).toBeVisible();
-  await context.setOffline(true);
   await page.goto(firstTaskPath);
   await expect(
     page.getByRole("heading", { name: "Something went wrong" }),

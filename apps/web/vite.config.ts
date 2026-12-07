@@ -15,9 +15,14 @@ function serviceWorker(): Plugin {
     apply: "build",
     enforce: "post",
     async generateBundle(_, bundle) {
-      const urls = Object.keys(bundle).map((fileName) => `/${fileName}`);
-      const version = createHash("sha256").update(urls.join("\n")).digest();
-      const name = `resolay-precache-${version.toString("hex").slice(0, 16)}`;
+      const files = Object.values(bundle);
+      const urls = files.map(({ fileName }) => `/${fileName}`);
+      const version = createHash("sha256");
+      for (const file of files) {
+        version.update(file.fileName);
+        version.update(file.type === "chunk" ? file.code : file.source);
+      }
+      const name = `resolay-precache-${version.digest("hex").slice(0, 16)}`;
       const built = await build({
         configFile: false,
         logLevel: "warn",

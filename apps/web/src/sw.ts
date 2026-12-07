@@ -106,7 +106,7 @@ async function saveSignedInUser(
   response: Response,
 ): Promise<void> {
   if (response.status === 401) {
-    await forgetEverything(cache);
+    await forgetThePerson(cache);
     return;
   }
   if (!response.ok) return;
@@ -118,13 +118,18 @@ async function saveSignedInUser(
     user.kind !== "human" ||
     (savedUser !== null && savedUser.id !== user.id)
   ) {
-    await forgetEverything(cache);
+    await forgetThePerson(cache);
   }
   if (user.kind === "human") await cache.put(request, response);
 }
 
-async function forgetEverything(cache: Cache): Promise<void> {
-  await Promise.all((await cache.keys()).map((key) => cache.delete(key)));
+async function forgetThePerson(cache: Cache): Promise<void> {
+  const keys = await cache.keys();
+  await Promise.all(
+    keys
+      .filter((key) => offlineRuleFor(key)?.kind !== "public")
+      .map((key) => cache.delete(key)),
+  );
 }
 
 async function recordOpenedTask(cache: Cache, ref: string): Promise<void> {

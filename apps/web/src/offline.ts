@@ -4,7 +4,8 @@ export const offlineTaskLimit = 50;
 
 export type OfflineRule =
   | { kind: "owner" }
-  | { kind: "shared" }
+  | { kind: "public" }
+  | { kind: "personal" }
   | { kind: "task"; ref: string };
 
 export type OfflineRequest = { method: string; url: string; headers: Headers };
@@ -18,23 +19,24 @@ type SavedRoute = {
 };
 
 const owner: OfflineRule = { kind: "owner" };
-const shared: OfflineRule = { kind: "shared" };
+const personal: OfflineRule = { kind: "personal" };
 
 const savedRoutes: readonly SavedRoute[] = [
   { path: /^\/api\/v1\/me$/, ruleOf: () => owner },
+  { path: /^\/api\/v1\/instance$/, ruleOf: () => ({ kind: "public" }) },
   {
-    path: /^\/api\/v1\/(?:instance|projects|notifications|actors|labels)$/,
-    ruleOf: () => shared,
+    path: /^\/api\/v1\/(?:projects|notifications|actors|labels)$/,
+    ruleOf: () => personal,
   },
   {
     path: /^\/api\/v1\/projects\/[^/]+\/(?:members|statuses)$/,
-    ruleOf: () => shared,
+    ruleOf: () => personal,
   },
   {
     path: /^\/api\/v1\/tasks$/,
     ruleOf: (_, query) =>
       query.get("holder") === "me" && query.get("open") === "true"
-        ? shared
+        ? personal
         : null,
   },
   {

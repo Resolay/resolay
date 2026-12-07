@@ -19,8 +19,11 @@ describe("offlineRuleFor", () => {
     expect(offlineRuleFor(get("/api/v1/me"))).toEqual({ kind: "owner" });
   });
 
+  test("GET /api/v1/instance is saved as public, because it answers anyone, signed in or not", () => {
+    expect(offlineRuleFor(get("/api/v1/instance"))).toEqual({ kind: "public" });
+  });
+
   test.each([
-    "/api/v1/instance",
     "/api/v1/projects?limit=200",
     "/api/v1/tasks?holder=me&open=true&sort=priority&limit=200",
     "/api/v1/tasks?holder=me&open=true&sort=priority&limit=200&cursor=abc",
@@ -30,8 +33,8 @@ describe("offlineRuleFor", () => {
     "/api/v1/projects/ENG/members?limit=200",
     "/api/v1/projects/ENG/statuses",
     "/api/v1/labels?project=ENG&limit=200",
-  ])("GET %s is saved for every screen that reads it offline", (path) => {
-    expect(offlineRuleFor(get(path))).toEqual({ kind: "shared" });
+  ])("GET %s is saved as the signed-in person's data", (path) => {
+    expect(offlineRuleFor(get(path))).toEqual({ kind: "personal" });
   });
 
   test.each([
