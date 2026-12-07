@@ -1,0 +1,446 @@
+import { randomBytes } from "node:crypto";
+import { setTimeout as sleep } from "node:timers/promises";
+import { describe, expect, test } from "vitest";
+import { sha256 } from "../src/auth/secrets.ts";
+import { database } from "../src/db/client.ts";
+import { registerPushSubscription } from "../src/push/subscriptions.ts";
+import { rotateVapidKeys } from "../src/push/vapid.ts";
+import { type Credentials, secretKey, send } from "./client.ts";
+import { addAgent, agentToken, personalToken } from "./fixtures.ts";
+import {
+  deviceOf,
+  instanceKey,
+  type PushWorkspace,
+  pushPerson,
+  pushWorkspace,
+  register,
+  registration,
+  signIn,
+  storedSubscriptionCount,
+  subscribe,
+  subscriptionsOf,
+} from "./push-fixtures.ts";
+import { refused } from "./task-fixtures.ts";
+
+const pushRoutes: [method: string, path: string][] = [
+  ["GET", "/api/v1/me/push-subscriptions"],
+  ["POST", "/api/v1/me/push-subscriptions"],
+  [
+    "DELETE",
+    "/api/v1/me/push-subscriptions/0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b",
+  ],
+  ["POST", "/api/v1/me/push-subscriptions/test"],
+];
+
+function sessionIdHashOf(credentials: Credentials): Buffer {
+  if (credentials.kind !== "session") throw new Error("Not a session");
+  return sha256(credentials.sessionId);
+}
+
+describe("who may use the push subscription routes", () => {
+  test("an agent gets humans-only from every push subscription route", async () => {
+    const workspace = await pushWorkspace();
+    const agent = await agentToken(
+      workspace,
+      await addAgent(workspace, "builder"),
+    );
+    const body = registration(
+      deviceOf(workspace.pushService, "agent"),
+      await instanceKey(workspace),
+    );
+    for (const [method, path] of pushRoutes) {
+      refused(
+        await send(workspace.app, method, path, {
+          as: agent,
+          ...(method === "POST" && { body }),
+        }),
+        "humans-only",
+      );
+    }
+  });
+
+  test("registering and testing need a signed-in session, and a personal token can still list", async () => {
+    const workspace = await pushWorkspace();
+    const ada = await pushPerson(workspace, "ada");
+    const token = await personalToken(workspace, ada.credentials, [
+      "read",
+      "tasks:write",
+    ]);
+    refused(
+      await register(
+        workspace,
+        token,
+        registration(
+          deviceOf(workspace.pushService, "token"),
+          await instanceKey(workspace),
+        ),
+      ),
+      "session-required",
+    );
+    refused(
+      await send(workspace.app, "POST", "/api/v1/me/push-subscriptions/test", {
+        as: token,
+      }),
+      "session-required",
+    );
+    await subscribe(
+      workspace,
+      ada.credentials,
+      deviceOf(workspace.pushService, "laptop"),
+    );
+    expect(
+      (await subscriptionsOf(workspace, token)).map(({ current }) => current),
+    ).toEqual([false]);
+  });
+});
+
+describe("registering a push subscription", () => {
+  test("stores the endpoint and keys sealed, and lists the subscription as current only in its own session", async () => {
+    const workspace = await pushWorkspace();
+    const ada = await pushPerson(workspace, "ada");
+    const laptop = deviceOf(workspace.pushService, "laptop");
+    const created = await subscribe(
+      workspace,
+      ada.credentials,
+      laptop,
+      "mobile",
+    );
+    expect(created).toMatchObject({
+      channel: "mobile",
+      endpointHint: new URL(laptop.endpoint).host,
+      current: true,
+    });
+    expect(await subscriptionsOf(workspace, ada.credentials)).toEqual([
+      created,
+    ]);
+    const elsewhere = await signIn(workspace, ada);
+    expect(await subscriptionsOf(workspace, elsewhere)).toEqual([
+      { ...created, current: false },
+    ]);
+    const { rows } = await workspace.pool.query<{
+      endpoint: Buffer;
+      keys: Buffer;
+    }>("SELECT endpoint, keys FROM push_subscription");
+    const stored = Buffer.concat(
+      rows.flatMap(({ endpoint, keys }) => [endpoint, keys]),
+    ).toString("latin1");
+    expect(stored).not.toContain(laptop.endpoint);
+    expect(stored).not.toContain(laptop.browser.keys.p256dh);
+    expect(stored).not.toContain(laptop.browser.keys.auth);
+  });
+
+  test("registering the same data again in the same session returns the same row", async () => {
+    const workspace = await pushWorkspace();
+    const ada = await pushPerson(workspace, "ada");
+    const laptop = deviceOf(workspace.pushService, "laptop");
+    const created = await subscribe(workspace, ada.credentials, laptop);
+    const again = await register(
+      workspace,
+      ada.credentials,
+      registration(laptop, await instanceKey(workspace)),
+    );
+    expect(again.status).toBe(200);
+    expect(again.body).toEqual(created);
+    expect(await storedSubscriptionCount(workspace)).toBe(1);
+  });
+
+  test("a new subscription in the same session replaces the session's old row", async () => {
+    const workspace = await pushWorkspace();
+    const ada = await pushPerson(workspace, "ada");
+    const first = await subscribe(
+      workspace,
+      ada.credentials,
+      deviceOf(workspace.pushService, "first"),
+    );
+    const second = await subscribe(
+      workspace,
+      ada.credentials,
+      deviceOf(workspace.pushService, "second"),
+    );
+    expect(second.id).not.toBe(first.id);
+    expect(await subscriptionsOf(workspace, ada.credentials)).toEqual([second]);
+  });
+
+  test("the same endpoint with new keys replaces the row", async () => {
+    const workspace = await pushWorkspace();
+    const ada = await pushPerson(workspace, "ada");
+    const laptop = deviceOf(workspace.pushService, "laptop");
+    const first = await subscribe(workspace, ada.credentials, laptop);
+    const second = await subscribe(workspace, ada.credentials, {
+      ...deviceOf(workspace.pushService, "laptop"),
+      endpoint: laptop.endpoint,
+    });
+    expect(second.id).not.toBe(first.id);
+    expect(await storedSubscriptionCount(workspace)).toBe(1);
+  });
+
+  test("a second person registering the same endpoint removes the first person's row", async () => {
+    const workspace = await pushWorkspace();
+    const ada = await pushPerson(workspace, "ada");
+    const bob = await pushPerson(workspace, "bob");
+    const shared = deviceOf(workspace.pushService, "shared");
+    await subscribe(workspace, ada.credentials, shared);
+    const bobs = await subscribe(workspace, bob.credentials, shared);
+    expect(await subscriptionsOf(workspace, ada.credentials)).toEqual([]);
+    expect(await subscriptionsOf(workspace, bob.credentials)).toEqual([bobs]);
+  });
+
+  const blocked: [string, string][] = [
+    [
+      "plain http to a host the operator did not allow",
+      "http://push.example.test/send/1",
+    ],
+    ["https to a private address", "https://127.0.0.2/send/1"],
+  ];
+
+  test.each(blocked)(
+    "an endpoint over %s is refused with egress-blocked and stores nothing",
+    async (_, endpoint) => {
+      const workspace = await pushWorkspace();
+      const ada = await pushPerson(workspace, "ada");
+      refused(
+        await register(workspace, ada.credentials, {
+          ...registration(
+            deviceOf(workspace.pushService, "blocked"),
+            await instanceKey(workspace),
+          ),
+          endpoint,
+        }),
+        "egress-blocked",
+      );
+      expect(await storedSubscriptionCount(workspace)).toBe(0);
+    },
+  );
+
+  test("a p256dh key that is not a point on P-256 is refused as invalid", async () => {
+    const workspace = await pushWorkspace();
+    const ada = await pushPerson(workspace, "ada");
+    const device = deviceOf(workspace.pushService, "broken");
+    const notOnTheCurve = Buffer.concat([
+      Buffer.of(4),
+      Buffer.alloc(64, 1),
+    ]).toString("base64url");
+    const sent = await register(workspace, ada.credentials, {
+      ...registration(device, await instanceKey(workspace)),
+      keys: { ...device.browser.keys, p256dh: notOnTheCurve },
+    });
+    expect(refused(sent, "validation").errors).toEqual([
+      expect.objectContaining({ in: "body", pointer: "/keys/p256dh" }),
+    ]);
+    expect(await storedSubscriptionCount(workspace)).toBe(0);
+  });
+});
+
+describe("removing a push subscription", () => {
+  test("a person removes their own subscription, and another person's or an unknown ID is not found", async () => {
+    const workspace = await pushWorkspace();
+    const ada = await pushPerson(workspace, "ada");
+    const bob = await pushPerson(workspace, "bob");
+    const adas = await subscribe(
+      workspace,
+      ada.credentials,
+      deviceOf(workspace.pushService, "ada"),
+    );
+    const path = `/api/v1/me/push-subscriptions/${adas.id}`;
+    refused(
+      await send(workspace.app, "DELETE", path, { as: bob.credentials }),
+      "not-found",
+    );
+    expect(await subscriptionsOf(workspace, ada.credentials)).toEqual([adas]);
+    const removed = await send(workspace.app, "DELETE", path, {
+      as: ada.credentials,
+    });
+    expect(removed.status).toBe(204);
+    expect(await subscriptionsOf(workspace, ada.credentials)).toEqual([]);
+    refused(
+      await send(workspace.app, "DELETE", path, { as: ada.credentials }),
+      "not-found",
+    );
+  });
+});
+
+describe("the test push route", () => {
+  async function testRequest(workspace: PushWorkspace, as: Credentials) {
+    return send(workspace.app, "POST", "/api/v1/me/push-subscriptions/test", {
+      as,
+    });
+  }
+
+  async function queuedTests(workspace: PushWorkspace): Promise<number> {
+    const { rows } = await workspace.pool.query<{ count: number }>(
+      "SELECT count(*)::integer AS count FROM push_test",
+    );
+    return rows[0]?.count ?? 0;
+  }
+
+  test("queues one test per subscription and answers 202 three times, then 429 with Retry-After on the fourth request within a minute", async () => {
+    const workspace = await pushWorkspace();
+    const ada = await pushPerson(workspace, "ada");
+    const phone = await signIn(workspace, ada);
+    await subscribe(
+      workspace,
+      ada.credentials,
+      deviceOf(workspace.pushService, "laptop"),
+    );
+    await subscribe(
+      workspace,
+      phone,
+      deviceOf(workspace.pushService, "phone"),
+      "mobile",
+    );
+    for (const _ of [1, 2, 3]) {
+      expect((await testRequest(workspace, ada.credentials)).status).toBe(202);
+    }
+    expect(await queuedTests(workspace)).toBe(6);
+    const fourth = await testRequest(workspace, phone);
+    refused(fourth, "too-many-attempts");
+    const retryAfter = Number(fourth.headers.get("retry-after"));
+    expect(retryAfter).toBeGreaterThanOrEqual(1);
+    expect(retryAfter).toBeLessThanOrEqual(60);
+    expect(await queuedTests(workspace)).toBe(6);
+  });
+
+  test("a person with no subscriptions gets 202, and each of those requests counts toward the limit", async () => {
+    const workspace = await pushWorkspace();
+    const ada = await pushPerson(workspace, "ada");
+    const bob = await pushPerson(workspace, "bob");
+    for (const _ of [1, 2, 3]) {
+      expect((await testRequest(workspace, ada.credentials)).status).toBe(202);
+    }
+    refused(await testRequest(workspace, ada.credentials), "too-many-attempts");
+    expect((await testRequest(workspace, bob.credentials)).status).toBe(202);
+    expect(await queuedTests(workspace)).toBe(0);
+  });
+});
+
+async function lockWaiters(workspace: PushWorkspace): Promise<number> {
+  const { rows } = await workspace.pool.query<{ count: number }>(
+    "SELECT count(*)::integer AS count FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'",
+  );
+  return rows[0]?.count ?? 0;
+}
+
+describe("PushSubscription.tla: every stored subscription uses the current key", () => {
+  test("registering with a key that is not current answers vapid-key-changed and stores nothing", async () => {
+    const workspace = await pushWorkspace();
+    const ada = await pushPerson(workspace, "ada");
+    const laptop = await subscribe(
+      workspace,
+      ada.credentials,
+      deviceOf(workspace.pushService, "laptop"),
+    );
+    const notCurrent = randomBytes(65).toString("base64url");
+    refused(
+      await register(
+        workspace,
+        ada.credentials,
+        registration(deviceOf(workspace.pushService, "other"), notCurrent),
+      ),
+      "vapid-key-changed",
+    );
+    expect(await subscriptionsOf(workspace, ada.credentials)).toEqual([laptop]);
+  });
+
+  test("when rotation commits first, a registration under the old key gets vapid-key-changed", async () => {
+    const workspace = await pushWorkspace();
+    const ada = await pushPerson(workspace, "ada");
+    const oldKey = await instanceKey(workspace);
+    await rotateVapidKeys(database(workspace.pool), secretKey);
+    refused(
+      await register(
+        workspace,
+        ada.credentials,
+        registration(deviceOf(workspace.pushService, "laptop"), oldKey),
+      ),
+      "vapid-key-changed",
+    );
+    expect(await storedSubscriptionCount(workspace)).toBe(0);
+    expect(await instanceKey(workspace)).not.toBe(oldKey);
+  });
+
+  test("when a registration holds the key's share lock first, rotation waits for it and then deletes its row", async () => {
+    const workspace = await pushWorkspace();
+    const ada = await pushPerson(workspace, "ada");
+    const db = database(workspace.pool);
+    const request = registration(
+      deviceOf(workspace.pushService, "laptop"),
+      await instanceKey(workspace),
+    );
+    let release = () => {};
+    const released = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let locked = () => {};
+    const holdsLock = new Promise<void>((resolve) => {
+      locked = resolve;
+    });
+    const registering = db.transaction(async (tx) => {
+      const registered = await registerPushSubscription(
+        tx,
+        secretKey,
+        { userId: ada.id, sessionIdHash: sessionIdHashOf(ada.credentials) },
+        request,
+      );
+      locked();
+      await released;
+      return registered;
+    });
+    await holdsLock;
+    let rotated = false;
+    const rotating = rotateVapidKeys(db, secretKey).then((result) => {
+      rotated = true;
+      return result;
+    });
+    while (!rotated && (await lockWaiters(workspace)) === 0) await sleep(10);
+    const rotatedWhileRegistering = rotated;
+    release();
+    expect(rotatedWhileRegistering).toBe(false);
+    expect((await registering).kind).toBe("registered");
+    expect(await rotating).toEqual({ deletedSubscriptions: 1 });
+    expect(await storedSubscriptionCount(workspace)).toBe(0);
+  });
+});
+
+describe("PushSubscription.tla: no subscription outlives its session", () => {
+  test("signing out deletes the session's subscription and leaves the person's other sessions' subscriptions", async () => {
+    const workspace = await pushWorkspace();
+    const ada = await pushPerson(workspace, "ada");
+    const phone = await signIn(workspace, ada);
+    await subscribe(
+      workspace,
+      ada.credentials,
+      deviceOf(workspace.pushService, "laptop"),
+    );
+    const phones = await subscribe(
+      workspace,
+      phone,
+      deviceOf(workspace.pushService, "phone"),
+    );
+    const out = await send(workspace.app, "POST", "/api/v1/auth/logout", {
+      as: ada.credentials,
+    });
+    expect(out.status).toBe(204);
+    expect(await subscriptionsOf(workspace, phone)).toEqual([phones]);
+  });
+
+  test("deactivating a person ends their sessions and deletes every subscription of theirs", async () => {
+    const workspace = await pushWorkspace();
+    const ada = await pushPerson(workspace, "ada");
+    await subscribe(
+      workspace,
+      ada.credentials,
+      deviceOf(workspace.pushService, "laptop"),
+    );
+    await subscribe(
+      workspace,
+      await signIn(workspace, ada),
+      deviceOf(workspace.pushService, "phone"),
+    );
+    const sent = await send(workspace.app, "PATCH", `/api/v1/users/${ada.id}`, {
+      as: workspace.admin,
+      body: { deactivated: true },
+    });
+    expect(sent.status).toBe(200);
+    expect(await storedSubscriptionCount(workspace)).toBe(0);
+  });
+});

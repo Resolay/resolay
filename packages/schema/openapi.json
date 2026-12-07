@@ -282,6 +282,13 @@
           "emailConfigured": {
             "type": "boolean",
             "description": "Whether the server sends email notifications. The email channel is off while it is false."
+          },
+          "vapidPublicKey": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The application server key for Web Push, as a base64url uncompressed P-256 point. Subscribe with it, and send it with the subscription. Null while push is off."
           }
         },
         "required": [
@@ -289,7 +296,8 @@
           "workspaceName",
           "localLogin",
           "ssoProviders",
-          "emailConfigured"
+          "emailConfigured",
+          "vapidPublicKey"
         ]
       },
       "LocalLogin": {
@@ -3853,6 +3861,99 @@
           }
         },
         "description": "Merged into the stored preferences."
+      },
+      "PushSubscription": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/PushSubscriptionId"
+          },
+          "channel": {
+            "$ref": "#/components/schemas/PushChannel"
+          },
+          "endpointHint": {
+            "type": "string",
+            "description": "The push service's host.",
+            "example": "fcm.googleapis.com"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "current": {
+            "type": "boolean",
+            "description": "True for the subscription of the caller's session."
+          }
+        },
+        "required": [
+          "id",
+          "channel",
+          "endpointHint",
+          "createdAt",
+          "current"
+        ]
+      },
+      "PushSubscriptionId": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "PushChannel": {
+        "type": "string",
+        "enum": [
+          "desktop",
+          "mobile"
+        ],
+        "description": "The preference channel this browser's pushes follow: `mobile` for a phone or tablet, `desktop` otherwise."
+      },
+      "CreatePushSubscription": {
+        "type": "object",
+        "properties": {
+          "endpoint": {
+            "type": "string",
+            "maxLength": 2048,
+            "format": "uri"
+          },
+          "keys": {
+            "type": "object",
+            "properties": {
+              "p256dh": {
+                "type": "string",
+                "pattern": "^B[\\w-]{86}=?$",
+                "description": "The browser's P-256 public key, base64url, an uncompressed point."
+              },
+              "auth": {
+                "type": "string",
+                "pattern": "^[\\w-]{22}(==)?$",
+                "description": "The 16-byte auth secret, base64url."
+              }
+            },
+            "required": [
+              "p256dh",
+              "auth"
+            ]
+          },
+          "expirationTime": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "vapidPublicKey": {
+            "type": "string",
+            "description": "The `vapidPublicKey` of the instance that the browser subscribed with."
+          },
+          "channel": {
+            "$ref": "#/components/schemas/PushChannel"
+          }
+        },
+        "required": [
+          "endpoint",
+          "keys",
+          "expirationTime",
+          "vapidPublicKey",
+          "channel"
+        ],
+        "description": "The browser's `PushSubscription.toJSON()`, with two fields."
       },
       "EventsPage": {
         "type": "object",
@@ -16109,6 +16210,306 @@
           },
           "403": {
             "description": "`forbidden`: the token is not valid.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/me/push-subscriptions": {
+      "get": {
+        "operationId": "listPushSubscriptions",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": false,
+            "name": "cursor",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The caller's push subscriptions, newest first.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/PushSubscription"
+                      }
+                    },
+                    "nextCursor": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data",
+                    "nextCursor"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is an agent, or the credentials lack the scope this needs.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "createPushSubscription",
+        "description": "Registers the push subscription of the caller's session, replacing the session's earlier one. An endpoint belongs to one person: registering it removes anyone else's subscription with that endpoint.",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreatePushSubscription"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The session already has this subscription.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PushSubscription"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "The subscription is registered.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PushSubscription"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is an agent or used a token instead of a session, or the origin does not match.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`vapid-key-changed`: `vapidPublicKey` is not the instance's current key, or push is off. Nothing is stored. Subscribe again with the instance's `vapidPublicKey`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`egress-blocked`: the endpoint is not https or not an allowed destination.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/me/push-subscriptions/{id}": {
+      "delete": {
+        "operationId": "deletePushSubscription",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "$ref": "#/components/schemas/PushSubscriptionId"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The subscription is removed."
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is an agent, or the credentials lack the scope this needs.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such push subscription is the caller's.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/me/push-subscriptions/test": {
+      "post": {
+        "operationId": "testPushSubscriptions",
+        "description": "Queues a test push to each of the caller's push subscriptions. At most three requests a minute.",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "The test pushes are queued, one per subscription. Delivery is not confirmed."
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is an agent or used a token instead of a session, or the origin does not match.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Three test requests in the last minute. Retry after the `Retry-After` header.",
             "content": {
               "application/problem+json": {
                 "schema": {
