@@ -1,5 +1,5 @@
 {
-  "id": "cd3c77fa-441e-4b2a-b219-f9ab823b6384",
+  "id": "462e03ba-8624-4e19-a05e-ae3279ceff57",
   "prevId": "574b9d2d-0c9e-42da-b7eb-79ab01ab1844",
   "version": "7",
   "dialect": "postgresql",
@@ -2676,7 +2676,23 @@
           "default": "now()"
         }
       },
-      "indexes": {},
+      "indexes": {
+        "push_subscription_user": {
+          "name": "push_subscription_user",
+          "columns": [
+            {
+              "expression": "user_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
       "foreignKeys": {
         "push_subscription_user_id_app_user_actor_id_fk": {
           "name": "push_subscription_user_id_app_user_actor_id_fk",
@@ -2856,6 +2872,85 @@
           "value": "\"push_test\".\"state\" IN ('pending', 'succeeded', 'dead')"
         }
       },
+      "isRLSEnabled": false
+    },
+    "public.push_test_request": {
+      "name": "push_test_request",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "bigint",
+          "primaryKey": true,
+          "notNull": true,
+          "identity": {
+            "type": "always",
+            "name": "push_test_request_id_seq",
+            "schema": "public",
+            "increment": "1",
+            "startWith": "1",
+            "minValue": "1",
+            "maxValue": "9223372036854775807",
+            "cache": "1",
+            "cycle": false
+          }
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "requested_at": {
+          "name": "requested_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "push_test_request_user": {
+          "name": "push_test_request_user",
+          "columns": [
+            {
+              "expression": "user_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "requested_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "push_test_request_user_id_app_user_actor_id_fk": {
+          "name": "push_test_request_user_id_app_user_actor_id_fk",
+          "tableFrom": "push_test_request",
+          "tableTo": "app_user",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "columnsTo": [
+            "actor_id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
       "isRLSEnabled": false
     },
     "public.push_vapid": {

@@ -1081,6 +1081,7 @@ export const pushSubscription = pgTable(
       "push_subscription_channel",
       sql`${table.channel} IN (${literalList(PushChannel.options)})`,
     ),
+    index("push_subscription_user").on(table.userId),
   ],
 );
 
@@ -1138,5 +1139,20 @@ export const pushTest = pgTable(
       .on(table.nextAttemptAt)
       .where(sql`${table.state} = 'pending'`),
     index("push_test_subscription").on(table.subscriptionId),
+  ],
+);
+
+export const pushTestRequest = pgTable(
+  "push_test_request",
+  {
+    id: bigint({ mode: "number" }).primaryKey().generatedAlwaysAsIdentity(),
+    userId: uuid()
+      .notNull()
+      .references(() => appUser.actorId)
+      .$type<ActorId>(),
+    requestedAt: instant().notNull().defaultNow(),
+  },
+  (table) => [
+    index("push_test_request_user").on(table.userId, table.requestedAt),
   ],
 );

@@ -38,6 +38,12 @@ CREATE TABLE "push_test" (
 	CONSTRAINT "push_test_state" CHECK ("push_test"."state" IN ('pending', 'succeeded', 'dead'))
 );
 --> statement-breakpoint
+CREATE TABLE "push_test_request" (
+	"id" bigint PRIMARY KEY GENERATED ALWAYS AS IDENTITY (sequence name "push_test_request_id_seq" INCREMENT BY 1 MINVALUE 1 MAXVALUE 9223372036854775807 START WITH 1 CACHE 1),
+	"user_id" uuid NOT NULL,
+	"requested_at" timestamp with time zone DEFAULT now() NOT NULL
+);
+--> statement-breakpoint
 CREATE TABLE "push_vapid" (
 	"id" boolean PRIMARY KEY DEFAULT true NOT NULL,
 	"public_key" text NOT NULL,
@@ -51,6 +57,9 @@ ALTER TABLE "push_delivery" ADD CONSTRAINT "push_delivery_notification_id_notifi
 ALTER TABLE "push_subscription" ADD CONSTRAINT "push_subscription_user_id_app_user_actor_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."app_user"("actor_id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "push_subscription" ADD CONSTRAINT "push_subscription_session_id_hash_web_session_id_hash_fk" FOREIGN KEY ("session_id_hash") REFERENCES "public"."web_session"("id_hash") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "push_test" ADD CONSTRAINT "push_test_subscription_id_push_subscription_id_fk" FOREIGN KEY ("subscription_id") REFERENCES "public"."push_subscription"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "push_test_request" ADD CONSTRAINT "push_test_request_user_id_app_user_actor_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."app_user"("actor_id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 CREATE INDEX "push_delivery_due" ON "push_delivery" USING btree ("next_attempt_at") WHERE "push_delivery"."state" = 'pending';--> statement-breakpoint
+CREATE INDEX "push_subscription_user" ON "push_subscription" USING btree ("user_id");--> statement-breakpoint
 CREATE INDEX "push_test_due" ON "push_test" USING btree ("next_attempt_at") WHERE "push_test"."state" = 'pending';--> statement-breakpoint
-CREATE INDEX "push_test_subscription" ON "push_test" USING btree ("subscription_id");
+CREATE INDEX "push_test_subscription" ON "push_test" USING btree ("subscription_id");--> statement-breakpoint
+CREATE INDEX "push_test_request_user" ON "push_test_request" USING btree ("user_id","requested_at");
