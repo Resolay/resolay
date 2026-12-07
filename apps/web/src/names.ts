@@ -7,3 +7,11 @@ export function useActorNames(): (id: ActorId) => string {
   const names = new Map(actors.map((actor) => [actor.id, actor.displayName]));
   return (id) => names.get(id) ?? "A former member";
 }
+
+export function usePersonNames(): (handle: string) => string | undefined {
+  const { data: actors } = useSuspenseQuery(actorsQuery);
+  const names = new Map<string, string>(
+    actors.map((actor) => [actor.handle, actor.displayName]),
+  );
+  return (handle) => names.get(handle.toLowerCase());
+}

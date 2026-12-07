@@ -20,7 +20,7 @@ import {
   useSuspenseQuery,
 } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useRef, useState } from "react";
 import {
   actorsQuery,
   api,
@@ -39,13 +39,20 @@ import { rowsOf, type TimelineRow } from "../timeline.ts";
 import { ActorName } from "../ui/actor-name.tsx";
 import { Button } from "../ui/button.tsx";
 import { Dialog, DialogContent, DialogTrigger } from "../ui/dialog.tsx";
-import { SelectField, TextAreaField } from "../ui/fields.tsx";
+import { MarkdownField, SelectField } from "../ui/fields.tsx";
 import { ErrorAlert } from "../ui/form-alert.tsx";
+import {
+  Markdown,
+  type MarkdownEditorHandle,
+  type MentionSource,
+  useMentionSource,
+} from "../ui/markdown.tsx";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "../ui/menu.tsx";
 import { PriorityIcon, priorities, priorityOf } from "../ui/priority.tsx";
 import { StatusDot } from "../ui/status-dot.tsx";
 import { When } from "../ui/when.tsx";
 import { NotFound } from "./not-found.tsx";
+import { TaskDescription } from "./task-description.tsx";
 
 export async function loadTask(
   queryClient: QueryClient,
@@ -146,6 +153,7 @@ function TaskDetailView({
 }) {
   const names = useNames(task);
   const write = useTaskWrite(task);
+  const mentions = useMentionSource(project);
   return (
     <div className="mx-auto grid max-w-6xl gap-8 px-6 py-8 lg:grid-cols-[1fr_18rem]">
       <article className="min-w-0">
@@ -163,19 +171,22 @@ function TaskDetailView({
         <h1 className="mt-1 text-xl font-semibold tracking-tight">
           {task.title}
         </h1>
-        {task.description === "" ? (
-          <p className="mt-4 text-ink-faint">No description.</p>
-        ) : (
-          <p className="mt-4 whitespace-pre-wrap leading-relaxed">
-            {task.description}
-          </p>
-        )}
+        <TaskDescription key={task.id} task={task} mentions={mentions} />
         <ErrorAlert error={write.error} />
         <Timeline identifier={task.identifier} names={names} />
-        <CommentForm identifier={task.identifier} />
+        <CommentForm
+          key={task.id}
+          identifier={task.identifier}
+          mentions={mentions}
+        />
       </article>
       <aside className="grid content-start gap-5">
-        <Properties task={task} project={project} write={write} />
+        <Properties
+          task={task}
+          project={project}
+          write={write}
+          mentions={mentions}
+        />
         <RelayTrail relay={task.relay ?? []} names={names} />
       </aside>
     </div>
@@ -200,10 +211,12 @@ function Properties({
   task,
   project,
   write,
+  mentions,
 }: {
   task: TaskDetail;
   project: Project;
   write: TaskWrite;
+  mentions: MentionSource;
 }) {
   const actorName = useActorNames();
   const { data: statuses } = useSuspenseQuery(statusesQuery(project.key));
@@ -292,6 +305,7 @@ function Properties({
           {task.delegateId === null ? null : (
             <Handoff
               task={task}
+              mentions={mentions}
               title="Hand back"
               description={`The task goes back to ${task.assigneeId === null ? "nobody" : actorName(task.assigneeId)}.`}
               delegateId={null}
@@ -305,6 +319,7 @@ function Properties({
       <div className="mt-2 flex flex-wrap gap-2">
         <Handoff
           task={task}
+          mentions={mentions}
           title="Delegate to…"
           candidates={activeMembers
             .map(({ actor }) => actor)
@@ -478,7 +493,11 @@ function LabelChip({ label }: { label: Label }) {
   );
 }
 
-type HandoffProps = { task: TaskDetail; title: string } & (
+type HandoffProps = {
+  task: TaskDetail;
+  title: string;
+  mentions: MentionSource;
+} & (
   | {
       delegateId: null;
       description: string;
@@ -539,11 +558,11 @@ function HandoffForm(props: HandoffProps & { onDone: () => void }) {
             ))}
           </SelectField>
         )}
-        <TextAreaField
+        <MarkdownField
           label="Hand-off note"
           name="note"
-          maxLength={20_000}
-          placeholder="What they need to know. Markdown, optional."
+          placeholder="What they need to know. Optional."
+          mentions={props.mentions}
         />
         <ErrorAlert error={write.error} />
         <Button type="submit" variant="primary" disabled={write.isPending}>
@@ -557,9 +576,9 @@ function HandoffForm(props: HandoffProps & { onDone: () => void }) {
 function HandoffNote({ item }: { item: ChangeTimelineItem }) {
   if (item.handoff === null) return null;
   return item.handoff.deletedAt === null ? (
-    <blockquote className="mt-1.5 whitespace-pre-wrap rounded-md border-line border-l-2 bg-hover/60 px-3 py-2 text-[13px]">
-      {item.handoff.body}
-    </blockquote>
+    <div className="mt-1.5 rounded-md border-line border-l-2 bg-hover/60 px-3 py-2 text-[13px]">
+      <Markdown source={item.handoff.body} />
+    </div>
   ) : (
     <p className="mt-1.5 text-xs text-ink-faint">The note was deleted.</p>
   );
@@ -648,7 +667,9 @@ function CommentCard({
         <When at={comment.createdAt} />
       </p>
       {comment.deletedAt === null ? (
-        <p className="mt-1 whitespace-pre-wrap">{comment.body}</p>
+        <div className="mt-1">
+          <Markdown source={comment.body} />
+        </div>
       ) : (
         <p className="mt-1 text-ink-faint">The comment was deleted.</p>
       )}
@@ -696,8 +717,15 @@ function keyOf(row: TimelineRow): string {
   return `progress-${row.comments[0].id}`;
 }
 
-function CommentForm({ identifier }: { identifier: string }) {
+function CommentForm({
+  identifier,
+  mentions,
+}: {
+  identifier: string;
+  mentions: MentionSource;
+}) {
   const queryClient = useQueryClient();
+  const editor = useRef<MarkdownEditorHandle>(null);
   const [body, setBody] = useState("");
   const comment = useMutation({
     mutationFn: (text: string) =>
@@ -706,26 +734,29 @@ function CommentForm({ identifier }: { identifier: string }) {
         body: { body: text },
       }),
     onSuccess: async () => {
+      editor.current?.setMarkdown("");
       setBody("");
       await queryClient.invalidateQueries({ queryKey: ["tasks", identifier] });
     },
   });
+  const send = () => {
+    if (!comment.isPending && body.trim() !== "") comment.mutate(body);
+  };
   return (
     <form
       className="mt-6 grid gap-2"
       onSubmit={(event) => {
         event.preventDefault();
-        comment.mutate(body);
+        send();
       }}
     >
-      <TextAreaField
+      <MarkdownField
+        ref={editor}
         label="Comment"
-        name="body"
-        rows={3}
-        required
-        value={body}
-        onChange={(event) => setBody(event.currentTarget.value)}
-        placeholder="Leave a comment. Markdown."
+        onChange={setBody}
+        onSubmit={send}
+        mentions={mentions}
+        placeholder="Leave a comment…"
       />
       <ErrorAlert error={comment.error} />
       <div className="flex justify-end">

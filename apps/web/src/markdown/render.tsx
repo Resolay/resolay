@@ -1,0 +1,231 @@
+import type { Mark, Node } from "prosemirror-model";
+import { Fragment, type ReactNode } from "react";
+import { parseMarkdown } from "./format.ts";
+import { safeHref, taskIdentifierOfUrl } from "./links.ts";
+import { marks } from "./schema.ts";
+
+export type MarkdownLookup = {
+  origin: string;
+  personName: (handle: string) => string | undefined;
+  taskLink: (identifier: string) => ReactNode;
+};
+
+export function renderMarkdown(
+  markdown: string,
+  lookup: MarkdownLookup,
+): ReactNode {
+  return blocksOf(parseMarkdown(markdown), lookup);
+}
+
+function mapChildren<T>(
+  parent: Node,
+  render: (child: Node, offset: number) => T,
+): T[] {
+  const rendered: T[] = [];
+  parent.forEach((child, offset) => {
+    rendered.push(render(child, offset));
+  });
+  return rendered;
+}
+
+function blocksOf(parent: Node, lookup: MarkdownLookup): ReactNode[] {
+  return mapChildren(parent, (child, offset) => (
+    <Block key={offset} node={child} lookup={lookup} />
+  ));
+}
+
+function Block({ node, lookup }: { node: Node; lookup: MarkdownLookup }) {
+  switch (node.type.name) {
+    case "paragraph":
+      return <p>{inlineOf(node, lookup)}</p>;
+    case "heading":
+      return (
+        <Heading level={node.attrs.level}>{inlineOf(node, lookup)}</Heading>
+      );
+    case "blockquote":
+      return <blockquote>{blocksOf(node, lookup)}</blockquote>;
+    case "horizontal_rule":
+      return <hr />;
+    case "code_block":
+      return (
+        <pre>
+          <code>{node.textContent}</code>
+        </pre>
+      );
+    case "bullet_list":
+      return <ul>{blocksOf(node, lookup)}</ul>;
+    case "ordered_list":
+      return (
+        <ol start={node.attrs.order === 1 ? undefined : node.attrs.order}>
+          {blocksOf(node, lookup)}
+        </ol>
+      );
+    case "list_item":
+      return node.attrs.checked === null ? (
+        <li>{blocksOf(node, lookup)}</li>
+      ) : (
+        <li data-checked={String(node.attrs.checked)}>
+          <input type="checkbox" checked={node.attrs.checked} disabled />
+          <div>{blocksOf(node, lookup)}</div>
+        </li>
+      );
+    case "table":
+      return <Table node={node} lookup={lookup} />;
+    default:
+      return null;
+  }
+}
+
+function Heading({ level, children }: { level: number; children: ReactNode }) {
+  const Tag =
+    (["h1", "h2", "h3", "h4", "h5", "h6"] as const)[level - 1] ?? "h6";
+  return <Tag>{children}</Tag>;
+}
+
+function Table({ node, lookup }: { node: Node; lookup: MarkdownLookup }) {
+  const rows = mapChildren(node, (row, offset) => ({ row, offset }));
+  const [header, ...body] = rows;
+  const cells = (row: Node, Cell: "th" | "td") =>
+    mapChildren(row, (cell, offset) => (
+      <Cell key={offset} style={{ textAlign: cell.attrs.align ?? undefined }}>
+        {inlineOf(cell, lookup)}
+      </Cell>
+    ));
+  return (
+    <table>
+      {header === undefined ? null : (
+        <thead>
+          <tr>{cells(header.row, "th")}</tr>
+        </thead>
+      )}
+      {body.length === 0 ? null : (
+        <tbody>
+          {body.map(({ row, offset }) => (
+            <tr key={offset}>{cells(row, "td")}</tr>
+          ))}
+        </tbody>
+      )}
+    </table>
+  );
+}
+
+type Placed = { node: Node; offset: number };
+type Run = { link: Mark | null; offset: number; nodes: Placed[] };
+
+function linkRuns(parent: Node): Run[] {
+  const runs: Run[] = [];
+  parent.forEach((node, offset) => {
+    const link = marks.link.isInSet(node.marks) ?? null;
+    const last = runs.at(-1);
+    const continues =
+      last !== undefined &&
+      (last.link === link || (link !== null && last.link?.eq(link) === true));
+    if (continues) last.nodes.push({ node, offset });
+    else runs.push({ link, offset, nodes: [{ node, offset }] });
+  });
+  return runs;
+}
+
+function inlineOf(parent: Node, lookup: MarkdownLookup): ReactNode[] {
+  return linkRuns(parent).map(({ link, offset, nodes }) => {
+    const content = nodes.map(({ node, offset: at }) => (
+      <Inline key={at} node={node} lookup={lookup} insideLink={link !== null} />
+    ));
+    if (link === null) return <Fragment key={offset}>{content}</Fragment>;
+    const identifier = taskIdentifierOfUrl(link.attrs.href, lookup.origin);
+    if (identifier !== null) {
+      return <span key={offset}>{lookup.taskLink(identifier)}</span>;
+    }
+    return (
+      <ExternalLink
+        key={offset}
+        href={link.attrs.href}
+        title={link.attrs.title}
+      >
+        {content}
+      </ExternalLink>
+    );
+  });
+}
+
+function ExternalLink({
+  href,
+  title,
+  children,
+}: {
+  href: string;
+  title?: string | null;
+  children: ReactNode;
+}) {
+  const safe = safeHref(href);
+  if (safe === null) return children;
+  return (
+    <a
+      href={safe}
+      title={title ?? undefined}
+      target="_blank"
+      rel="noopener noreferrer"
+    >
+      {children}
+    </a>
+  );
+}
+
+function Inline({
+  node,
+  lookup,
+  insideLink,
+}: {
+  node: Node;
+  lookup: MarkdownLookup;
+  insideLink: boolean;
+}) {
+  switch (node.type.name) {
+    case "text":
+      return withMarks(node.text ?? "", node.marks);
+    case "hard_break":
+      return <br />;
+    case "mention": {
+      const handle: string = node.attrs.handle;
+      const name = lookup.personName(handle.toLowerCase());
+      return name === undefined ? (
+        `@${handle}`
+      ) : (
+        <span className="md-mention" title={`@${handle}`}>
+          {name}
+        </span>
+      );
+    }
+    case "image": {
+      const label: string = node.attrs.alt || node.attrs.src;
+      return withMarks(
+        insideLink ? (
+          label
+        ) : (
+          <ExternalLink href={node.attrs.src} title={node.attrs.title}>
+            {label}
+          </ExternalLink>
+        ),
+        node.marks,
+      );
+    }
+    default:
+      return null;
+  }
+}
+
+const markTags: Record<string, "em" | "strong" | "s" | "code"> = {
+  em: "em",
+  strong: "strong",
+  strike: "s",
+  code: "code",
+};
+
+function withMarks(content: ReactNode, applied: readonly Mark[]): ReactNode {
+  let wrapped = content;
+  for (const mark of applied.toReversed()) {
+    const Tag = markTags[mark.type.name];
+    if (Tag !== undefined) wrapped = <Tag>{wrapped}</Tag>;
+  }
+  return wrapped;
+}

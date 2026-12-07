@@ -10,6 +10,7 @@
       "**",
       "!packages/schema/openapi.json",
       "!apps/server/drizzle",
+      "!apps/web/src/markdown/corpus/*.md",
       "!.claude"
     ]
   },

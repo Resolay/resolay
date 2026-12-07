@@ -28,8 +28,9 @@ import { fieldErrors, textOf } from "../forms.ts";
 import { useActorNames } from "../names.ts";
 import { Button, buttonStyles } from "../ui/button.tsx";
 import { Dialog, DialogContent, DialogTrigger } from "../ui/dialog.tsx";
-import { SelectField, TextAreaField } from "../ui/fields.tsx";
+import { MarkdownField, SelectField } from "../ui/fields.tsx";
 import { ErrorAlert } from "../ui/form-alert.tsx";
+import { useMentionSource } from "../ui/markdown.tsx";
 import { PriorityIcon, priorities } from "../ui/priority.tsx";
 import { StatusDot } from "../ui/status-dot.tsx";
 import { TextField } from "../ui/text-field.tsx";
@@ -264,6 +265,7 @@ function NewTaskForm({ project }: { project: Project }) {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const { data: members } = useSuspenseQuery(membersQuery(project.key));
+  const mentions = useMentionSource(project);
   const create = useMutation({
     mutationFn: (form: FormData) => {
       const assigneeId = members.find(
@@ -305,10 +307,11 @@ function NewTaskForm({ project }: { project: Project }) {
           autoComplete="off"
           error={errors.get("/title")}
         />
-        <TextAreaField
+        <MarkdownField
           label="Description"
           name="description"
-          placeholder="Markdown"
+          placeholder="Add description…"
+          mentions={mentions}
           error={errors.get("/description")}
         />
         <div className="grid grid-cols-2 gap-3">
