@@ -68,7 +68,8 @@
   }
 
   .markdown > * + *,
-  .markdown li > * + *,
+  .markdown li:not([data-checked]) > * + *,
+  .markdown li[data-checked] > div > * + *,
   .markdown blockquote > * + * {
     @apply mt-2;
   }

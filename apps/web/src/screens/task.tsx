@@ -20,7 +20,7 @@ import {
   useSuspenseQuery,
 } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { type ReactNode, useRef, useState } from "react";
+import { lazy, type ReactNode, Suspense, useRef, useState } from "react";
 import {
   actorsQuery,
   api,
@@ -52,7 +52,10 @@ import { PriorityIcon, priorities, priorityOf } from "../ui/priority.tsx";
 import { StatusDot } from "../ui/status-dot.tsx";
 import { When } from "../ui/when.tsx";
 import { NotFound } from "./not-found.tsx";
-import { TaskDescription } from "./task-description.tsx";
+
+const TaskDescription = lazy(async () => ({
+  default: (await import("./task-description.tsx")).TaskDescription,
+}));
 
 export async function loadTask(
   queryClient: QueryClient,
@@ -171,7 +174,9 @@ function TaskDetailView({
         <h1 className="mt-1 text-xl font-semibold tracking-tight">
           {task.title}
         </h1>
-        <TaskDescription key={task.id} task={task} mentions={mentions} />
+        <Suspense fallback={<div className="mt-4 min-h-16" />}>
+          <TaskDescription key={task.id} task={task} mentions={mentions} />
+        </Suspense>
         <ErrorAlert error={write.error} />
         <Timeline identifier={task.identifier} names={names} />
         <CommentForm
