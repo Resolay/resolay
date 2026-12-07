@@ -44,6 +44,7 @@ import { ErrorAlert } from "../ui/form-alert.tsx";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "../ui/menu.tsx";
 import { PriorityIcon, priorities, priorityOf } from "../ui/priority.tsx";
 import { StatusDot } from "../ui/status-dot.tsx";
+import { When } from "../ui/when.tsx";
 import { NotFound } from "./not-found.tsx";
 
 export async function loadTask(
@@ -587,19 +588,6 @@ function RelayTrail({
         </ol>
       )}
     </section>
-  );
-}
-
-const timeFormat = new Intl.DateTimeFormat(undefined, {
-  dateStyle: "medium",
-  timeStyle: "short",
-});
-
-function When({ at }: { at: string }) {
-  return (
-    <time dateTime={at} className="text-xs text-ink-faint">
-      {timeFormat.format(new Date(at))}
-    </time>
   );
 }
 
