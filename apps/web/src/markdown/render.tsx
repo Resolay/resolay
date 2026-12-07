@@ -14,7 +14,11 @@ export function renderMarkdown(
   markdown: string,
   lookup: MarkdownLookup,
 ): ReactNode {
-  return blocksOf(parseMarkdown(markdown), lookup);
+  return renderDocument(parseMarkdown(markdown), lookup);
+}
+
+export function renderDocument(doc: Node, lookup: MarkdownLookup): ReactNode {
+  return blocksOf(doc, lookup);
 }
 
 function mapChildren<T>(

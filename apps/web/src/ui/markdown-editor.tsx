@@ -46,6 +46,12 @@ type Menu = {
 
 const menuSteps: Record<string, number> = { ArrowDown: 1, ArrowUp: -1 };
 
+function choose(editor: EditorView, item: MenuItem) {
+  const tr = item.run(editor.state);
+  if (tr !== null) editor.dispatch(tr.scrollIntoView());
+  editor.focus();
+}
+
 const placeholderPlugin = (placeholder: () => string | undefined) =>
   new Plugin({
     props: {
@@ -134,7 +140,6 @@ export function MarkdownEditor({
   const frame = useRef<HTMLDivElement>(null);
   const mount = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
-  const chooseRef = useRef<(item: MenuItem) => void>(() => {});
   const latest = useRef({ mentions, placeholder, onChange, onBlur, onSubmit });
   const menuRef = useRef<Menu | null>(null);
   const [menu, setMenuState] = useState<Menu | null>(null);
@@ -159,7 +164,6 @@ export function MarkdownEditor({
         }),
       );
     },
-    focus: () => view.current?.focus(),
   }));
 
   useEffect(() => {
@@ -219,11 +223,6 @@ export function MarkdownEditor({
         top: caret.bottom - box.top + 4,
         left: caret.left - box.left,
       });
-    };
-    const choose = (editor: EditorView, item: MenuItem) => {
-      const tr = item.run(editor.state);
-      if (tr !== null) editor.dispatch(tr.scrollIntoView());
-      editor.focus();
     };
     const editor: EditorView = new EditorView(
       { mount: element },
@@ -313,7 +312,6 @@ export function MarkdownEditor({
       },
     );
     view.current = editor;
-    chooseRef.current = (item) => choose(editor, item);
     return () => {
       view.current = null;
       editor.destroy();
@@ -347,7 +345,7 @@ export function MarkdownEditor({
               className="cursor-pointer truncate rounded-md px-2 py-1.5 aria-selected:bg-hover"
               onMouseDown={(event) => {
                 event.preventDefault();
-                chooseRef.current(item);
+                if (view.current !== null) choose(view.current, item);
               }}
             >
               {item.label}

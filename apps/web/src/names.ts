@@ -1,5 +1,6 @@
 import type { ActorId } from "@resolay/schema";
 import { useSuspenseQuery } from "@tanstack/react-query";
+import { useMemo } from "react";
 import { actorsQuery } from "./api.ts";
 
 export function useActorNames(): (id: ActorId) => string {
@@ -10,8 +11,12 @@ export function useActorNames(): (id: ActorId) => string {
 
 export function usePersonNames(): (handle: string) => string | undefined {
   const { data: actors } = useSuspenseQuery(actorsQuery);
-  const names = new Map<string, string>(
-    actors.map((actor) => [actor.handle, actor.displayName]),
+  const names = useMemo(
+    () =>
+      new Map<string, string>(
+        actors.map((actor) => [actor.handle, actor.displayName]),
+      ),
+    [actors],
   );
   return (handle) => names.get(handle.toLowerCase());
 }

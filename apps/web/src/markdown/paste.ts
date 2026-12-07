@@ -1,7 +1,7 @@
 import { Slice } from "prosemirror-model";
 import type { EditorState, Transaction } from "prosemirror-state";
 import { parseMarkdown } from "./format.ts";
-import { pastedTaskIdentifier, safeHref } from "./links.ts";
+import { isBareUrl, pastedTaskIdentifier, safeHref } from "./links.ts";
 import { marks, nodes } from "./schema.ts";
 import { taskLinkText } from "./suggest.ts";
 
@@ -21,7 +21,7 @@ export function pasteText(
       .scrollIntoView();
   }
   const url = text.trim();
-  if (!selection.empty && /^https?:\/\/\S+$/.test(url) && safeHref(url)) {
+  if (!selection.empty && isBareUrl(url) && safeHref(url)) {
     return state.tr.addMark(
       selection.from,
       selection.to,

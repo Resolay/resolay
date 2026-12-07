@@ -1,16 +1,19 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
+import { useMemo } from "react";
 import { taskTitleQuery } from "../api.ts";
-import { type MarkdownLookup, renderMarkdown } from "../markdown/render.tsx";
+import { parseMarkdown } from "../markdown/format.ts";
+import { type MarkdownLookup, renderDocument } from "../markdown/render.tsx";
 import { usePersonNames } from "../names.ts";
 
 export function MarkdownView({ source }: { source: string }) {
+  const doc = useMemo(() => parseMarkdown(source), [source]);
   const lookup: MarkdownLookup = {
     origin: window.location.origin,
     personName: usePersonNames(),
     taskLink: (identifier) => <TaskLink identifier={identifier} />,
   };
-  return <div className="markdown">{renderMarkdown(source, lookup)}</div>;
+  return <div className="markdown">{renderDocument(doc, lookup)}</div>;
 }
 
 function TaskLink({ identifier }: { identifier: string }) {

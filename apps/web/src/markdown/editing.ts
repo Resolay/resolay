@@ -61,7 +61,7 @@ function markListAsChecklist(tr: Transaction): Transaction {
         tr.setNodeMarkup(listPos + 1 + offset, undefined, { checked: false });
       }
     });
-    return tr;
+    break;
   }
   return tr;
 }
@@ -123,11 +123,10 @@ function insertBlocks(blocks: Node[], cursorBlock: number): Command {
   };
 }
 
-export const insertDivider: Command = (state, dispatch) =>
-  insertBlocks([nodes.horizontalRule.create(), nodes.paragraph.create()], 1)(
-    state,
-    dispatch,
-  );
+export const insertDivider: Command = insertBlocks(
+  [nodes.horizontalRule.create(), nodes.paragraph.create()],
+  1,
+);
 
 function emptyTable(columns: number, bodyRows: number): Node {
   const row = (cell: typeof nodes.tableCell) =>
@@ -141,11 +140,10 @@ function emptyTable(columns: number, bodyRows: number): Node {
   ]);
 }
 
-export const insertTable: Command = (state, dispatch) =>
-  insertBlocks([emptyTable(3, 2), nodes.paragraph.create()], 0)(
-    state,
-    dispatch,
-  );
+export const insertTable: Command = insertBlocks(
+  [emptyTable(3, 2), nodes.paragraph.create()],
+  0,
+);
 
 export function runAfter(
   tr: Transaction,
@@ -174,12 +172,11 @@ function markRule(marker: string, type: MarkType): InputRule {
   );
   return new InputRule(pattern, (state, match, start, end) => {
     const inner = match[1] ?? "";
-    const tr = state.tr
+    return state.tr
       .delete(end - (marker.length - 1), end)
       .delete(start, start + marker.length)
       .addMark(start, start + inner.length, type.create())
       .removeStoredMark(type);
-    return tr;
   });
 }
 

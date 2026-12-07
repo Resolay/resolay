@@ -8,19 +8,15 @@ export type DescriptionDraft = {
 
 export type Normalize = (markdown: string) => string;
 
+export function savedAs(task: Snapshot, sent: string): DescriptionDraft {
+  return { base: task, saved: sent, conflict: null };
+}
+
 export function startDraft(
   snapshot: Snapshot,
   normalize: Normalize,
 ): DescriptionDraft {
-  return {
-    base: snapshot,
-    saved: normalize(snapshot.description),
-    conflict: null,
-  };
-}
-
-export function savedAs(task: Snapshot, sent: string): DescriptionDraft {
-  return { base: task, saved: sent, conflict: null };
+  return savedAs(snapshot, normalize(snapshot.description));
 }
 
 export type SnapshotOutcome =
@@ -76,16 +72,7 @@ export function preconditionFailed(
     : { ...draft, conflict: latest };
 }
 
-export function keepMine(
-  draft: DescriptionDraft,
-  normalize: Normalize,
-): DescriptionDraft {
-  return draft.conflict === null
-    ? draft
-    : startDraft(draft.conflict, normalize);
-}
-
-export function takeNewer(
+export function resolveConflict(
   draft: DescriptionDraft,
   normalize: Normalize,
 ): DescriptionDraft {

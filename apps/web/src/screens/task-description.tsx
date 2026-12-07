@@ -5,15 +5,14 @@ import { type RefObject, useEffect, useRef, useState } from "react";
 import { api, taskQuery } from "../api.ts";
 import {
   type DescriptionDraft,
-  keepMine,
   pendingSave,
   preconditionFailed,
   receiveSnapshot,
+  resolveConflict,
   type Save,
   type Snapshot,
   savedAs,
   startDraft,
-  takeNewer,
 } from "../description-draft.ts";
 import { parseMarkdown, serializeMarkdown } from "../markdown/format.ts";
 import { Button } from "../ui/button.tsx";
@@ -138,12 +137,12 @@ function descriptionSync({
       timer = setTimeout(() => void flush(), idleBeforeSave);
     },
     keepMine: () => {
-      settle(keepMine(draft, normalize));
+      settle(resolveConflict(draft, normalize));
       void flush();
     },
     takeNewer: () => {
       if (draft.conflict !== null) replaceEditor(draft.conflict.description);
-      settle(takeNewer(draft, normalize));
+      settle(resolveConflict(draft, normalize));
     },
   };
 }

@@ -1,12 +1,11 @@
 import { describe, expect, test } from "vitest";
 import {
-  keepMine,
   pendingSave,
   preconditionFailed,
   receiveSnapshot,
+  resolveConflict,
   savedAs,
   startDraft,
-  takeNewer,
 } from "./description-draft.ts";
 
 const normalize = (markdown: string) => markdown.trim();
@@ -116,10 +115,12 @@ describe("a description draft", () => {
       "mine",
       normalize,
     );
-    expect(pendingSave(keepMine(conflicted, normalize), "mine")).toEqual({
-      ifMatch: '"5"',
-      description: "mine",
-    });
+    expect(pendingSave(resolveConflict(conflicted, normalize), "mine")).toEqual(
+      {
+        ifMatch: '"5"',
+        description: "mine",
+      },
+    );
   });
 
   test("keeping mine saves even when the editor went back to the text from before the conflict", () => {
@@ -129,7 +130,9 @@ describe("a description draft", () => {
       "edited",
       normalize,
     );
-    expect(pendingSave(keepMine(conflicted, normalize), "first")).toEqual({
+    expect(
+      pendingSave(resolveConflict(conflicted, normalize), "first"),
+    ).toEqual({
       ifMatch: '"5"',
       description: "first",
     });
@@ -149,7 +152,7 @@ describe("a description draft", () => {
       "mine",
       normalize,
     );
-    const taken = takeNewer(conflicted, normalize);
+    const taken = resolveConflict(conflicted, normalize);
     expect(taken.base).toEqual({ version: 5, description: "theirs" });
     expect(pendingSave(taken, "theirs")).toBeNull();
   });

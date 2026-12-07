@@ -41,11 +41,11 @@ export function pastedTaskIdentifier(
   projectKeys: readonly string[],
 ): string | null {
   const pasted = text.trim();
-  if (taskIdentifierPattern.test(pasted)) {
-    const key = pasted.slice(0, pasted.lastIndexOf("-"));
-    return projectKeys.includes(key) ? pasted : null;
-  }
-  return /^https?:\/\/\S+$/.test(pasted)
-    ? taskIdentifierOfUrl(pasted, origin)
-    : null;
+  const key = taskIdentifierPattern.exec(pasted)?.[1];
+  if (key !== undefined) return projectKeys.includes(key) ? pasted : null;
+  return isBareUrl(pasted) ? taskIdentifierOfUrl(pasted, origin) : null;
+}
+
+export function isBareUrl(text: string): boolean {
+  return /^https?:\/\/\S+$/.test(text);
 }

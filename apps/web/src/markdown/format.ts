@@ -9,7 +9,7 @@ import type { Node } from "prosemirror-model";
 import { safeHref } from "./links.ts";
 import { type CellAlignment, nodes, schema } from "./schema.ts";
 
-export const mentionPattern = /(?<![\w@.-])@([a-z0-9][a-z0-9_-]{0,38})/gi;
+const mentionPattern = /(?<![\w@.-])@([a-z0-9][a-z0-9_-]{0,38})/gi;
 
 const taskMarker = /^\[([ xX])\](?:\s+|$)/;
 
@@ -223,8 +223,7 @@ function cellMarkdown(cell: Node): string {
     .serialize(
       nodes.doc.create(null, nodes.paragraph.create(null, cell.content)),
     )
-    .replace(/\\\n/g, " ")
-    .replace(/\n/g, " ")
+    .replace(/\\?\n/g, " ")
     .replace(/\|/g, "\\|");
 }
 
