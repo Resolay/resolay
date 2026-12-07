@@ -319,6 +319,12 @@ export async function signedInUser(
 export function startSession(queryClient: QueryClient, user: User): void {
   queryClient.clear();
   queryClient.setQueryData(meQuery.queryKey, user);
+  refetchMeSoTheServiceWorkerSavesTheSignedInPerson(queryClient);
+}
+
+function refetchMeSoTheServiceWorkerSavesTheSignedInPerson(
+  queryClient: QueryClient,
+): void {
   void queryClient.invalidateQueries({
     queryKey: meQuery.queryKey,
     exact: true,

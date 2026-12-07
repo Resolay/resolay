@@ -11,7 +11,6 @@ declare const __PRECACHE__: { name: string; urls: string[] };
 const precache = __PRECACHE__;
 const precachedPaths = new Set(precache.urls);
 const appShell = "/index.html";
-const signedInUserKey = "/api/v1/me";
 const openedTasksKey = "/offline/opened-tasks";
 
 let pendingWrites: Promise<unknown> = Promise.resolve();
@@ -111,23 +110,29 @@ async function saveSignedInUser(
   }
   if (!response.ok) return;
   const user: { id: string; kind: string } = await response.clone().json();
-  const saved = await cache.match(signedInUserKey);
-  const savedUser: { id: string } | null =
-    saved === undefined ? null : await saved.json();
-  if (
-    user.kind !== "human" ||
-    (savedUser !== null && savedUser.id !== user.id)
-  ) {
+  if (user.kind !== "human") {
+    await forgetThePerson(cache);
+    return;
+  }
+  const saved = await cache.match(request);
+  if (saved !== undefined && (await saved.json()).id !== user.id) {
     await forgetThePerson(cache);
   }
-  if (user.kind === "human") await cache.put(request, response);
+  await cache.put(request, response);
 }
 
-async function forgetThePerson(cache: Cache): Promise<void> {
+function forgetThePerson(cache: Cache): Promise<void> {
+  return forgetWhere(cache, (rule) => rule?.kind !== "public");
+}
+
+async function forgetWhere(
+  cache: Cache,
+  forgets: (rule: OfflineRule | null) => boolean,
+): Promise<void> {
   const keys = await cache.keys();
   await Promise.all(
     keys
-      .filter((key) => offlineRuleFor(key)?.kind !== "public")
+      .filter((key) => forgets(offlineRuleFor(key)))
       .map((key) => cache.delete(key)),
   );
 }
@@ -141,13 +146,8 @@ async function recordOpenedTask(cache: Cache, ref: string): Promise<void> {
   await cache.put(openedTasksKey, Response.json(order));
   if (evicted.length === 0) return;
   const gone = new Set(evicted);
-  const keys = await cache.keys();
-  await Promise.all(
-    keys
-      .filter((key) => {
-        const keyRule = offlineRuleFor(key);
-        return keyRule?.kind === "task" && gone.has(keyRule.ref);
-      })
-      .map((key) => cache.delete(key)),
+  await forgetWhere(
+    cache,
+    (rule) => rule?.kind === "task" && gone.has(rule.ref),
   );
 }

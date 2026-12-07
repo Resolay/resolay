@@ -18,11 +18,10 @@ type SavedRoute = {
   ) => OfflineRule | null;
 };
 
-const owner: OfflineRule = { kind: "owner" };
 const personal: OfflineRule = { kind: "personal" };
 
 const savedRoutes: readonly SavedRoute[] = [
-  { path: /^\/api\/v1\/me$/, ruleOf: () => owner },
+  { path: /^\/api\/v1\/me$/, ruleOf: () => ({ kind: "owner" }) },
   { path: /^\/api\/v1\/instance$/, ruleOf: () => ({ kind: "public" }) },
   {
     path: /^\/api\/v1\/(?:projects|notifications|actors|labels)$/,
@@ -60,8 +59,10 @@ export function offlineRuleFor(request: OfflineRequest): OfflineRule | null {
 export function openTask(
   order: readonly string[],
   ref: string,
-  limit = offlineTaskLimit,
 ): { order: string[]; evicted: string[] } {
   const opened = [ref, ...order.filter((earlier) => earlier !== ref)];
-  return { order: opened.slice(0, limit), evicted: opened.slice(limit) };
+  return {
+    order: opened.slice(0, offlineTaskLimit),
+    evicted: opened.slice(offlineTaskLimit),
+  };
 }
