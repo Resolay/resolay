@@ -169,13 +169,11 @@ export async function notificationPushesOf(
       ),
     );
   if (rows.length === 0) return new Map();
-  const readers = new Map<ActorId, User | null>();
-  const visible = new Map<ActorId, Set<TaskId>>();
+  const visibleToActiveReader = new Map<ActorId, Set<TaskId>>();
   for (const [userId, own] of Map.groupBy(rows, ({ userId }) => userId)) {
     const reader = await findUser(db, userId);
-    readers.set(userId, reader);
     if (reader && reader.deactivatedAt === null) {
-      visible.set(
+      visibleToActiveReader.set(
         userId,
         await visibleTasksOf(
           db,
@@ -210,14 +208,10 @@ export async function notificationPushesOf(
       ({ kind: "drop", reason }) as const;
     if (row.read) return drop("notification-read");
     if (row.archived) return drop("notification-archived");
-    const reader = readers.get(row.userId);
-    if (!reader || reader.deactivatedAt !== null) {
-      return drop("user-deactivated");
-    }
+    const visible = visibleToActiveReader.get(row.userId);
+    if (!visible) return drop("user-deactivated");
     const shown = tasks.get(row.taskId);
-    if (!shown || !visible.get(row.userId)?.has(row.taskId)) {
-      return drop("task-not-visible");
-    }
+    if (!shown || !visible.has(row.taskId)) return drop("task-not-visible");
     const source = eventsBySeq.get(row.eventSeq);
     if (!source) return drop("event-pruned");
     const taskUrl = new URL(`/tasks/${shown.identifier}`, publicUrl).href;
