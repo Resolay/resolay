@@ -11,7 +11,7 @@ import { open, type SecretKey, seal } from "../secret-box.ts";
 
 export type VapidKeys = { publicKey: string; privateKey: KeyObject };
 
-export type SealedVapidKeys = { publicKey: string; privateKey: Buffer };
+type SealedVapidKeys = { publicKey: string; privateKey: Buffer };
 
 const tokenLifetimeSeconds = 12 * 60 * 60;
 
@@ -62,10 +62,13 @@ export async function preparePushKeys(
   db: Database,
   secretKey: SecretKey,
 ): Promise<void> {
-  await db
-    .insert(pushVapid)
-    .values(newVapidKeys(secretKey))
-    .onConflictDoNothing();
+  const [stored] = await db.select({ id: pushVapid.id }).from(pushVapid);
+  if (!stored) {
+    await db
+      .insert(pushVapid)
+      .values(newVapidKeys(secretKey))
+      .onConflictDoNothing();
+  }
   if (!(await readVapidKeys(db, secretKey))) {
     process.stderr.write(
       `Push notifications are off: the stored VAPID private key does not open with RESOLAY_SECRET_KEY. Run ${rotateVapidKeyCommand} to replace it.\n`,

@@ -46,16 +46,18 @@ export function registerAuthRoutes(
   { db, publicUrl, secretKey, emailConfigured }: AppDependencies,
 ): void {
   app.openapi(instanceRoute, async (c) => {
-    const vapidKeys = await readVapidKeys(db, secretKey);
-    const current = await readWorkspace(db);
-    const ssoProviders = await db
-      .select({
-        slug: identityProvider.slug,
-        displayName: identityProvider.displayName,
-      })
-      .from(identityProvider)
-      .where(eq(identityProvider.enabled, true))
-      .orderBy(asc(identityProvider.displayName));
+    const [vapidKeys, current, ssoProviders] = await Promise.all([
+      readVapidKeys(db, secretKey),
+      readWorkspace(db),
+      db
+        .select({
+          slug: identityProvider.slug,
+          displayName: identityProvider.displayName,
+        })
+        .from(identityProvider)
+        .where(eq(identityProvider.enabled, true))
+        .orderBy(asc(identityProvider.displayName)),
+    ]);
     return c.json(
       Instance.parse({
         setupComplete: current !== null,
