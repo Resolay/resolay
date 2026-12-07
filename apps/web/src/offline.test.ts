@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import {
+  changesSession,
   type OfflineRequest,
   offlineRuleFor,
   offlineTaskLimit,
@@ -104,6 +105,31 @@ describe("offlineRuleFor", () => {
     "/tasks/ENG-7",
   ])("%s is not saved, because no offline screen reads it", (path) => {
     expect(offlineRuleFor(get(path))).toBeNull();
+  });
+});
+
+describe("changesSession", () => {
+  test.each([
+    "/api/v1/auth/login",
+    "/api/v1/auth/logout",
+    "/api/v1/auth/sso/okta/start",
+    "/api/v1/auth/sso/okta/callback?code=abc",
+    "/api/v1/setup",
+    "/api/v1/invite-tokens/abc/accept",
+  ])(
+    "%s may sign a different person in or out, so the person's saved data is forgotten",
+    (path) => {
+      expect(changesSession({ ...get(path), method: "POST" })).toBe(true);
+    },
+  );
+
+  test.each([
+    "/api/v1/me",
+    "/api/v1/invite-tokens/abc",
+    "/api/v1/tasks/ENG-7",
+    "/sign-in",
+  ])("%s keeps the session", (path) => {
+    expect(changesSession(get(path))).toBe(false);
   });
 });
 

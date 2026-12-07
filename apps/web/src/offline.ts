@@ -56,6 +56,13 @@ export function offlineRuleFor(request: OfflineRequest): OfflineRule | null {
   return null;
 }
 
+const sessionRoutes =
+  /^\/api\/v1\/(?:auth\/.+|setup|invite-tokens\/[^/]+\/accept)$/;
+
+export function changesSession(request: OfflineRequest): boolean {
+  return sessionRoutes.test(new URL(request.url).pathname);
+}
+
 export function openTask(
   order: readonly string[],
   ref: string,

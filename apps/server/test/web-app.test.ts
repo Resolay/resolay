@@ -90,6 +90,12 @@ describe("the web app", () => {
     expect(await response.text()).toBe(serviceWorker);
   });
 
+  test("a hashed asset missing from this build answers 404, so a service worker never saves the index under a script's name", async () => {
+    const response = await app.request("/assets/index-0ld0ld.js");
+    expect(response.status).toBe(404);
+    expect(response.headers.get("content-type")).not.toMatch(/^text\/html/);
+  });
+
   test("a path that climbs out of the build gets the index, not the file", async () => {
     const response = await app.request("/..%2fsecret.txt");
     expect(await response.text()).toBe(indexHtml);

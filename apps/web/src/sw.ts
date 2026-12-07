@@ -1,5 +1,6 @@
 import {
   apiCacheName,
+  changesSession,
   type OfflineRule,
   offlineRuleFor,
   openTask,
@@ -13,6 +14,7 @@ const precachedPaths = new Set(precache.urls);
 const appShell = "/index.html";
 const openedTasksKey = "/offline/opened-tasks";
 
+let session = 0;
 let pendingWrites: Promise<unknown> = Promise.resolve();
 
 function writeInOrder(write: (cache: Cache) => Promise<void>): Promise<void> {
@@ -25,10 +27,7 @@ function writeInOrder(write: (cache: Cache) => Promise<void>): Promise<void> {
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
-    (async () => {
-      await (await caches.open(precache.name)).addAll(precache.urls);
-      await self.skipWaiting();
-    })(),
+    caches.open(precache.name).then((cache) => cache.addAll(precache.urls)),
   );
 });
 
@@ -46,9 +45,16 @@ self.addEventListener("activate", (event) => {
 self.addEventListener("fetch", (event) => {
   const { request } = event;
   const url = new URL(request.url);
-  if (request.method !== "GET" || url.origin !== self.location.origin) return;
+  if (url.origin !== self.location.origin) return;
+  if (changesSession(request)) {
+    event.respondWith(fetchThenForgetThePerson(event));
+    return;
+  }
+  if (request.method !== "GET") return;
   if (request.mode === "navigate") {
-    event.respondWith(fetch(request).catch(() => fromPrecache(appShell)));
+    if (!url.pathname.startsWith("/api/")) {
+      event.respondWith(fetch(request).catch(() => fromPrecache(appShell)));
+    }
     return;
   }
   if (precachedPaths.has(url.pathname)) {
@@ -58,6 +64,13 @@ self.addEventListener("fetch", (event) => {
   const rule = offlineRuleFor(request);
   if (rule !== null) event.respondWith(networkFirst(event, rule));
 });
+
+async function fetchThenForgetThePerson(event: FetchEvent): Promise<Response> {
+  const response = await fetch(event.request);
+  session += 1;
+  event.waitUntil(writeInOrder(forgetThePerson));
+  return response;
+}
 
 async function fromPrecache(request: Request | string): Promise<Response> {
   return (
@@ -71,6 +84,7 @@ async function networkFirst(
   rule: OfflineRule,
 ): Promise<Response> {
   const { request } = event;
+  const startedIn = session;
   let response: Response;
   try {
     response = await fetch(request);
@@ -79,7 +93,7 @@ async function networkFirst(
     if (saved === undefined) throw error;
     return saved;
   }
-  event.waitUntil(save(request, response.clone(), rule));
+  event.waitUntil(save(request, response.clone(), rule, startedIn));
   return response;
 }
 
@@ -87,8 +101,10 @@ function save(
   request: Request,
   response: Response,
   rule: OfflineRule,
+  startedIn: number,
 ): Promise<void> {
   return writeInOrder(async (cache) => {
+    if (startedIn !== session) return;
     if (rule.kind === "owner") {
       await saveSignedInUser(cache, request, response);
       return;
@@ -105,20 +121,21 @@ async function saveSignedInUser(
   response: Response,
 ): Promise<void> {
   if (response.status === 401) {
+    session += 1;
     await forgetThePerson(cache);
     return;
   }
   if (!response.ok) return;
   const user: { id: string; kind: string } = await response.clone().json();
-  if (user.kind !== "human") {
-    await forgetThePerson(cache);
-    return;
-  }
   const saved = await cache.match(request);
-  if (saved !== undefined && (await saved.json()).id !== user.id) {
+  const anotherPerson =
+    user.kind !== "human" ||
+    (saved !== undefined && (await saved.json()).id !== user.id);
+  if (anotherPerson) {
+    session += 1;
     await forgetThePerson(cache);
   }
-  await cache.put(request, response);
+  if (user.kind === "human") await cache.put(request, response);
 }
 
 function forgetThePerson(cache: Cache): Promise<void> {

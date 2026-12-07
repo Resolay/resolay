@@ -283,7 +283,7 @@ test("when a second person's session replaces the first person's, the first pers
   await expect(page.getByText(`Book the ferry ${suffix}`)).toHaveCount(0);
 });
 
-test("the worker keeps the 50 most recently opened tasks and drops every saved answer of the task opened longest ago", async ({
+test("the worker keeps the 50 most recently opened tasks, so reopening the first task keeps it and the 51st drops every saved answer of the task opened longest ago", async ({
   page,
 }) => {
   const api = await signedInApi(admin);
@@ -297,12 +297,18 @@ test("the worker keeps the 50 most recently opened tasks and drops every saved a
     });
     refs.push(task.identifier);
   }
-  const [oldest = "", ...recent] = refs;
+  const [first = "", second = "", ...rest] = refs;
+  const middle = rest.slice(0, -1);
+  const last = rest.at(-1) ?? "";
   const opened = [
-    `/api/v1/tasks/${oldest}?include=relay,graph`,
-    `/api/v1/tasks/${oldest}/timeline`,
-    `/api/v1/tasks/${oldest}/subscribers?limit=200`,
-    ...recent.map((ref) => `/api/v1/tasks/${ref}`),
+    `/api/v1/tasks/${first}?include=relay,graph`,
+    `/api/v1/tasks/${first}/timeline`,
+    `/api/v1/tasks/${first}/subscribers?limit=200`,
+    `/api/v1/tasks/${second}`,
+    `/api/v1/tasks/${second}/timeline`,
+    ...middle.map((ref) => `/api/v1/tasks/${ref}`),
+    `/api/v1/tasks/${first}`,
+    `/api/v1/tasks/${last}`,
   ];
   await signInWithTheWorker(page, admin);
   await page.evaluate(`(async () => {
@@ -315,5 +321,13 @@ test("the worker keeps the 50 most recently opened tasks and drops every saved a
       .sort();
   await expect
     .poll(savedTaskPaths)
-    .toEqual(recent.map((ref) => `/api/v1/tasks/${ref}`).sort());
+    .toEqual(
+      [
+        `/api/v1/tasks/${first}`,
+        `/api/v1/tasks/${first}`,
+        `/api/v1/tasks/${first}/timeline`,
+        `/api/v1/tasks/${first}/subscribers`,
+        ...[...middle, last].map((ref) => `/api/v1/tasks/${ref}`),
+      ].sort(),
+    );
 });
