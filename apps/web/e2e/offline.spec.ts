@@ -1,8 +1,78 @@
+import { randomBytes } from "node:crypto";
 import { expect, type Page, test } from "@playwright/test";
-import { serverUrl } from "./instance.ts";
+import {
+  createCommentRoute,
+  createTaskRoute,
+  getTaskTimelineRoute,
+  listNotificationsRoute,
+  updateTaskRoute,
+} from "@resolay/schema";
+import { signedInApi } from "./api.ts";
+import { admin, serverUrl } from "./instance.ts";
+import { newReader, type Reader, workspace } from "./people.ts";
+import { signIn } from "./sign-in.ts";
+
+const offlineMessage = "You're offline. Showing saved data.";
 
 function untilControlled(page: Page) {
   return page.waitForFunction("navigator.serviceWorker.controller !== null");
+}
+
+async function signInWithTheWorker(
+  page: Page,
+  credentials: { email: string; password: string },
+) {
+  await page.goto("/sign-in");
+  await untilControlled(page);
+  await signIn(page, credentials);
+}
+
+function offlineBanner(page: Page) {
+  return page.getByRole("status").filter({ hasText: offlineMessage });
+}
+
+function savedOutsideTheAppShell(page: Page): Promise<string[]> {
+  return page.evaluate<string[]>(`(async () => {
+    const paths = [];
+    for (const name of await caches.keys()) {
+      for (const request of await (await caches.open(name)).keys()) {
+        paths.push(new URL(request.url).pathname);
+      }
+    }
+    return paths.filter((path) => path !== "/index.html" && !path.startsWith("/assets/"));
+  })()`);
+}
+
+async function readerHolding(title: string): Promise<Reader> {
+  const { api, project } = await workspace();
+  const reader = await newReader(api, project);
+  const { task } = await api.request(createTaskRoute, {
+    body: { projectId: project.id, title },
+  });
+  await api.request(updateTaskRoute, {
+    params: { ref: task.identifier },
+    body: { assigneeId: reader.user.id },
+  });
+  await expect
+    .poll(
+      async () =>
+        (
+          await reader.api.requestAll(listNotificationsRoute, {
+            query: { limit: 200 },
+          })
+        ).map(({ task }) => task.title),
+      { timeout: 15_000 },
+    )
+    .toEqual([title]);
+  return reader;
+}
+
+async function newTask(title: string) {
+  const { api, project } = await workspace();
+  const { task } = await api.request(createTaskRoute, {
+    body: { projectId: project.id, title },
+  });
+  return task;
 }
 
 const installIcons = [
@@ -61,4 +131,109 @@ test("the production build serves an installable app: a manifest with its icons,
       `caches.match(${JSON.stringify(entry)}).then((saved) => saved !== undefined)`,
     ),
   ).toBe(true);
+});
+
+test("after one online visit, On me and the Inbox open offline with their saved lists under the offline banner, which goes away back online", async ({
+  page,
+  context,
+}) => {
+  const title = `Pack the tent ${randomBytes(4).toString("hex")}`;
+  const reader = await readerHolding(title);
+  await signInWithTheWorker(page, reader.credentials);
+  await expect(page.getByRole("link", { name: title })).toBeVisible();
+  await page
+    .getByRole("navigation", { name: "Main" })
+    .getByRole("link", { name: /^Inbox/ })
+    .click();
+  const notifications = page.getByRole("list", { name: "Notifications" });
+  await expect(notifications.getByRole("link", { name: title })).toBeVisible();
+
+  await context.setOffline(true);
+  await page.reload();
+  await expect(offlineBanner(page)).toBeVisible();
+  await expect(notifications.getByRole("link", { name: title })).toBeVisible();
+  await page.goto("/");
+  await expect(page.getByRole("heading", { name: "On me" })).toBeVisible();
+  await expect(page.getByRole("link", { name: title })).toBeVisible();
+  await expect(offlineBanner(page)).toBeVisible();
+
+  await context.setOffline(false);
+  await expect(offlineBanner(page)).toBeHidden();
+});
+
+test("a recently opened task page opens offline with its comments", async ({
+  page,
+  context,
+}) => {
+  const title = `Fold the map ${randomBytes(4).toString("hex")}`;
+  const task = await newTask(title);
+  await (await signedInApi(admin)).request(createCommentRoute, {
+    params: { ref: task.identifier },
+    body: { body: "The map is in the car." },
+  });
+  await signInWithTheWorker(page, admin);
+  await page.goto(`/tasks/${task.identifier}`);
+  await expect(page.getByRole("heading", { name: title })).toBeVisible();
+  await expect(page.getByText("The map is in the car.")).toBeVisible();
+
+  await context.setOffline(true);
+  await page.reload();
+  await expect(offlineBanner(page)).toBeVisible();
+  await expect(page.getByRole("heading", { name: title })).toBeVisible();
+  await expect(page.getByText("The map is in the car.")).toBeVisible();
+});
+
+test("a comment written offline fails with the offline message, and nothing is sent once back online", async ({
+  page,
+  context,
+}) => {
+  const title = `Check the tyres ${randomBytes(4).toString("hex")}`;
+  const task = await newTask(title);
+  await signInWithTheWorker(page, admin);
+  await page.goto(`/tasks/${task.identifier}`);
+  await expect(page.getByRole("heading", { name: title })).toBeVisible();
+
+  await context.setOffline(true);
+  await expect(offlineBanner(page)).toBeVisible();
+  await page.getByLabel("Comment", { exact: true }).click();
+  await page.keyboard.type("Written without a network");
+  await page.keyboard.press("ControlOrMeta+Enter");
+  await expect(page.getByRole("alert")).toHaveText(offlineMessage);
+
+  await context.setOffline(false);
+  await expect(offlineBanner(page)).toBeHidden();
+  await page.reload();
+  await expect(page.getByRole("heading", { name: title })).toBeVisible();
+  await expect(page.getByText("Written without a network")).toHaveCount(0);
+  const { data: timeline } = await (await signedInApi(admin)).request(
+    getTaskTimelineRoute,
+    { params: { ref: task.identifier } },
+  );
+  expect(timeline.filter((item) => item.kind === "comment")).toEqual([]);
+});
+
+test("signing out clears the saved data, so the next visit offline shows none of the person's tasks", async ({
+  page,
+  context,
+}) => {
+  const title = `Water the plants ${randomBytes(4).toString("hex")}`;
+  const reader = await readerHolding(title);
+  await signInWithTheWorker(page, reader.credentials);
+  await expect(page.getByRole("link", { name: title })).toBeVisible();
+  await expect
+    .poll(() => savedOutsideTheAppShell(page))
+    .toContain("/api/v1/tasks");
+
+  await page.getByRole("button", { name: reader.user.displayName }).click();
+  await page.getByRole("menuitem", { name: "Sign out" }).click();
+  await expect(page.getByRole("button", { name: "Sign in" })).toBeVisible();
+  await expect.poll(() => savedOutsideTheAppShell(page)).toEqual([]);
+
+  await context.setOffline(true);
+  await page.goto("/");
+  await expect(offlineBanner(page)).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Something went wrong" }),
+  ).toBeVisible();
+  await expect(page.getByText(title)).toHaveCount(0);
 });

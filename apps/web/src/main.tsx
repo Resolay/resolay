@@ -13,7 +13,10 @@ import { createAppRouter } from "./router.tsx";
 import "./styles.css";
 
 const queryClient: QueryClient = new QueryClient({
-  defaultOptions: { queries: { staleTime: 30_000, retry: shouldRetry } },
+  defaultOptions: {
+    queries: { staleTime: 30_000, retry: shouldRetry, networkMode: "always" },
+    mutations: { networkMode: "always" },
+  },
   queryCache: new QueryCache({
     onError: (error, query) => {
       if (

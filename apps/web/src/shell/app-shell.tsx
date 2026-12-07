@@ -13,6 +13,7 @@ import {
   projectsQuery,
   unreadInboxCountQuery,
 } from "../api.ts";
+import { apiCacheName } from "../offline.ts";
 import { Button } from "../ui/button.tsx";
 import {
   Menu,
@@ -116,6 +117,7 @@ function UserMenu({ user }: { user: User }) {
     mutationFn: () => api.request(logoutRoute),
     onSuccess: async () => {
       queryClient.clear();
+      if ("caches" in window) await caches.delete(apiCacheName);
       await navigate({ to: "/sign-in" });
     },
   });

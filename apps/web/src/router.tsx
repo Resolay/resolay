@@ -31,11 +31,19 @@ import { SetupScreen } from "./screens/setup.tsx";
 import { SignInScreen } from "./screens/sign-in.tsx";
 import { loadTask, TaskScreen } from "./screens/task.tsx";
 import { AppShell } from "./shell/app-shell.tsx";
+import { OfflineBanner } from "./ui/offline-banner.tsx";
 
 type RouterContext = { queryClient: QueryClient };
 
 const rootRoute = createRootRouteWithContext<RouterContext>()({
-  component: Outlet,
+  component: function Root() {
+    return (
+      <>
+        <OfflineBanner />
+        <Outlet />
+      </>
+    );
+  },
 });
 
 const setupRoute = createRoute({
