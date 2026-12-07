@@ -114,7 +114,10 @@ async function saveSignedInUser(
   const saved = await cache.match(signedInUserKey);
   const savedUser: { id: string } | null =
     saved === undefined ? null : await saved.json();
-  if (user.kind !== "human" || savedUser?.id !== user.id) {
+  if (
+    user.kind !== "human" ||
+    (savedUser !== null && savedUser.id !== user.id)
+  ) {
     await forgetEverything(cache);
   }
   if (user.kind === "human") await cache.put(request, response);
