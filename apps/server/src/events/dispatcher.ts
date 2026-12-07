@@ -13,12 +13,14 @@ import {
   inArray,
   isNull,
   lte,
+  not,
   type SQL,
   sql,
 } from "drizzle-orm";
 import type { PgColumn, PgTable } from "drizzle-orm/pg-core";
 import type pg from "pg";
 import { Webhook } from "standardwebhooks";
+import { liveSession } from "../auth/sessions.ts";
 import { type ChatNotice, connectedLine } from "../chat/content.ts";
 import { chatNoticeOf } from "../chat/notice.ts";
 import { type ChatTargetRules, chatTargets } from "../chat/targets.ts";
@@ -368,9 +370,9 @@ const emailQueue: Queue<EmailPass> = {
 
 function sendableToPush(subscriptionId: PgColumn): SQL {
   return sql`EXISTS (
-      SELECT 1 FROM ${pushSubscription} s
-      JOIN ${webSession} w ON w.id_hash = s.session_id_hash
-      WHERE s.id = ${subscriptionId} AND w.expires_at > now())`;
+      SELECT 1 FROM ${pushSubscription}
+      JOIN ${webSession} ON ${webSession.idHash} = ${pushSubscription.sessionIdHash}
+      WHERE ${pushSubscription.id} = ${subscriptionId} AND ${liveSession})`;
 }
 
 type PushPass = DispatcherDependencies & { vapid: VapidKeys };
@@ -956,7 +958,7 @@ export async function pruneExpired(db: Database): Promise<void> {
     .where(
       sql`${notification.archivedAt} < now() - make_interval(days => ${workspace.settings.eventRetentionDays})`,
     );
-  await db.delete(webSession).where(lte(webSession.expiresAt, sql`now()`));
+  await db.delete(webSession).where(not(liveSession));
   await db
     .delete(pushTestRequest)
     .where(

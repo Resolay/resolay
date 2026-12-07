@@ -3,8 +3,9 @@ import type {
   CreatePushSubscription,
   PushSubscription,
 } from "@resolay/schema";
-import { and, eq, gt, or, sql } from "drizzle-orm";
+import { and, eq, or } from "drizzle-orm";
 import { sameHash } from "../auth/secrets.ts";
+import { liveSession } from "../auth/sessions.ts";
 import { type Database, one, type Transaction } from "../db/client.ts";
 import {
   pushSubscription,
@@ -71,12 +72,7 @@ export async function registerPushSubscription(
   const [session] = await tx
     .select({ idHash: webSession.idHash })
     .from(webSession)
-    .where(
-      and(
-        eq(webSession.idHash, subscriber.sessionIdHash),
-        gt(webSession.expiresAt, sql`now()`),
-      ),
-    )
+    .where(and(eq(webSession.idHash, subscriber.sessionIdHash), liveSession))
     .for("no key update");
   if (!session) return { kind: "session-ended" };
   const endpointHash = endpointHashOf(secretKey, request.endpoint);

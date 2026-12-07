@@ -5,7 +5,8 @@ import type {
   NotificationType,
   PushSubscriptionId,
 } from "@resolay/schema";
-import { and, eq, gt, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
+import { liveSession } from "../auth/sessions.ts";
 import type { Transaction } from "../db/client.ts";
 import { storedSettings } from "../db/notifications.ts";
 import { pushDelivery, pushSubscription, webSession } from "../db/schema.ts";
@@ -38,12 +39,7 @@ export async function queuePushDeliveries(
       webSession,
       eq(webSession.idHash, pushSubscription.sessionIdHash),
     )
-    .where(
-      and(
-        inArray(pushSubscription.userId, recipients),
-        gt(webSession.expiresAt, sql`now()`),
-      ),
-    )
+    .where(and(inArray(pushSubscription.userId, recipients), liveSession))
     .for("key share", { of: pushSubscription });
   const subscriptionsOf = Map.groupBy(live, ({ userId }) => userId);
   const settingsOf = new Map<ActorId, NotificationSettings>();
