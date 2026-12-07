@@ -29,6 +29,10 @@ const queryClient: QueryClient = new QueryClient({
 
 const router = createAppRouter(queryClient);
 
+if (import.meta.env.PROD && "serviceWorker" in navigator) {
+  void navigator.serviceWorker.register("/sw.js");
+}
+
 const root = document.getElementById("root");
 if (!root) throw new Error("index.html has no #root element");
 

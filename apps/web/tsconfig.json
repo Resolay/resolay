@@ -11,5 +11,6 @@
     "rewriteRelativeImportExtensions": false
   },
   "include": ["src"],
+  "exclude": ["src/sw.ts"],
   "references": [{ "path": "../../packages/sdk" }]
 }
