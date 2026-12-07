@@ -114,6 +114,29 @@ export async function send(
   };
 }
 
+export async function sendForm(
+  app: TestApp,
+  path: string,
+  fields: Record<string, string>,
+  headers: Record<string, string> = {},
+): Promise<Sent> {
+  const response = await app.request(path, {
+    method: "POST",
+    headers: {
+      "content-type": "application/x-www-form-urlencoded",
+      ...headers,
+    },
+    body: new URLSearchParams(fields).toString(),
+  });
+  const text = await response.text();
+  return {
+    status: response.status,
+    headers: response.headers,
+    body: text ? JSON.parse(text) : null,
+    sessionId: null,
+  };
+}
+
 export function session(sent: Sent): Credentials {
   if (!sent.sessionId) throw new Error(`No session cookie in ${sent.status}`);
   return { kind: "session", sessionId: sent.sessionId };

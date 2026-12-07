@@ -15,9 +15,9 @@ import { hashPassword, verifyPassword } from "../../auth/secrets.ts";
 import { endSession, startSession } from "../../auth/sessions.ts";
 import { bootstrapWorkspace } from "../../auth/setup.ts";
 import {
-  lockLoginAttempts,
-  loginAttemptDetail,
-  loginBlockedForSeconds,
+  type Attempt,
+  blockedForSeconds,
+  lockAttempts,
 } from "../../auth/throttle.ts";
 import { joinedProjects } from "../../db/projects.ts";
 import { actor, appUser, identityProvider } from "../../db/schema.ts";
@@ -91,9 +91,10 @@ export function registerAuthRoutes(
   app.openapi(loginRoute, async (c) => {
     const { email, password } = c.req.valid("json");
     const client = clientInfo(c);
+    const throttled: Attempt = { action: "login", detail: { email } };
     const attempt = await db.transaction(async (tx): Promise<LoginAttempt> => {
-      await lockLoginAttempts(tx, email, client.ip);
-      const blockedFor = await loginBlockedForSeconds(tx, email, client.ip);
+      await lockAttempts(tx, throttled, client.ip);
+      const blockedFor = await blockedForSeconds(tx, throttled, client.ip);
       if (blockedFor !== null) return { outcome: "blocked", blockedFor };
       const [account] = await tx
         .select({ ...userColumns, passwordHash: appUser.passwordHash })
@@ -111,7 +112,7 @@ export function registerAuthRoutes(
           outcome,
           userId: account?.id ?? null,
           ip: client.ip,
-          detail: { ...loginAttemptDetail(email), ...extra },
+          detail: { ...throttled.detail, ...extra },
         });
       if (!account || storedHash === null || !hashMatches) {
         await record("failure");

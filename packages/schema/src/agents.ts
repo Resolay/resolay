@@ -7,12 +7,7 @@ import {
 } from "./auth.ts";
 import { PageQuery, page } from "./pagination.ts";
 import { problemResponse, validationResponse } from "./problem.ts";
-import {
-  AgentToken,
-  CreateAgentToken,
-  CreatedAgentToken,
-  TokenId,
-} from "./tokens.ts";
+import { AgentToken, TokenId } from "./tokens.ts";
 import {
   egressBlockedResponse,
   WebhookSubscription,
@@ -41,9 +36,44 @@ export const UpdateAgent = z
   .openapi("UpdateAgent");
 export type UpdateAgent = z.infer<typeof UpdateAgent>;
 
+const ClientSecret = z.string().openapi({
+  example: "rss_5bT8kR1yWq3mZ7xC9vN2pL6hJ4dF0sG8aE1uY3iO5tK",
+});
+
+export const CreatedAgent = Agent.extend({
+  clientSecret: ClientSecret.openapi({
+    description:
+      "The agent's client secret. It appears only in this response, and the server keeps only its hash.",
+  }),
+}).openapi("CreatedAgent");
+export type CreatedAgent = z.infer<typeof CreatedAgent>;
+
+export const RotateAgentSecret = z
+  .object({
+    revokeTokens: z.boolean().default(true).openapi({
+      description:
+        "Revoke every access token the agent holds, in the same transaction.",
+    }),
+  })
+  .openapi("RotateAgentSecret");
+export type RotateAgentSecret = z.infer<typeof RotateAgentSecret>;
+
+export const AgentClientSecret = z
+  .object({
+    clientId: Agent.shape.clientId,
+    clientSecret: ClientSecret,
+    clientSecretCreatedAt: z.iso.datetime(),
+  })
+  .openapi("AgentClientSecret");
+export type AgentClientSecret = z.infer<typeof AgentClientSecret>;
+
 const agentParams = z.object({ id: ActorId });
 
 const agentBody = { content: { "application/json": { schema: Agent } } };
+
+const sessionOnlyResponse = problemResponse(
+  "The caller is an agent or used a token instead of a session, or the origin does not match.",
+);
 
 const notManagedResponse = problemResponse(
   "No such agent, or the caller is neither its owner nor a workspace admin with the `admin` scope.",
@@ -83,7 +113,11 @@ export const createAgentRoute = createRoute({
     },
   },
   responses: {
-    201: { description: "The agent. The caller is its owner.", ...agentBody },
+    201: {
+      description:
+        "The agent with its client secret. The caller is its owner. The agent trades its client ID and secret for access tokens at `POST /oauth/token`.",
+      content: { "application/json": { schema: CreatedAgent } },
+    },
     400: validationResponse,
     401: unauthenticatedResponse,
     403: humanWriteResponse,
@@ -139,7 +173,8 @@ export const listAgentTokensRoute = createRoute({
   request: { params: agentParams, query: PageQuery },
   responses: {
     200: {
-      description: "The agent's active tokens.",
+      description:
+        "The agent's live access tokens, neither revoked nor expired.",
       content: { "application/json": { schema: page(AgentToken) } },
     },
     400: validationResponse,
@@ -149,29 +184,28 @@ export const listAgentTokensRoute = createRoute({
   },
 });
 
-export const createAgentTokenRoute = createRoute({
+export const rotateAgentSecretRoute = createRoute({
   method: "post",
-  path: "/api/v1/agents/{id}/tokens",
-  operationId: "createAgentToken",
+  path: "/api/v1/agents/{id}/rotate-secret",
+  operationId: "rotateAgentSecret",
   security: [{ sessionCookie: [] }],
   request: {
     params: agentParams,
     body: {
-      required: true,
-      content: { "application/json": { schema: CreateAgentToken } },
+      required: false,
+      description: "Without a body, the agent's access tokens are revoked.",
+      content: { "application/json": { schema: RotateAgentSecret } },
     },
   },
   responses: {
-    201: {
+    200: {
       description:
-        "The agent token. Its secret appears only in this response. To rotate, create a new token, then revoke the old one.",
-      content: { "application/json": { schema: CreatedAgentToken } },
+        "The agent's new client secret, which appears only in this response. The old secret stops working at once.",
+      content: { "application/json": { schema: AgentClientSecret } },
     },
     400: validationResponse,
     401: unauthenticatedResponse,
-    403: problemResponse(
-      "The caller is an agent or used a token instead of a session, a requested scope is one agents never hold, or the origin does not match.",
-    ),
+    403: sessionOnlyResponse,
     404: notManagedResponse,
   },
 });
@@ -259,9 +293,7 @@ export const revokeAgentTokenRoute = createRoute({
     204: { description: "The token is revoked." },
     400: validationResponse,
     401: unauthenticatedResponse,
-    403: problemResponse(
-      "The caller is an agent or used a token instead of a session, or the origin does not match.",
-    ),
+    403: sessionOnlyResponse,
     404: problemResponse(
       "No such agent or active token, or the caller does not manage the agent.",
     ),

@@ -7,9 +7,9 @@ import {
 import { grantScopes } from "../../auth/scopes.ts";
 import {
   activeTokensOf,
-  createToken,
+  createPersonalToken,
   revokeToken,
-  toAccessToken,
+  toPersonalAccessToken,
 } from "../../auth/tokens.ts";
 import type { AppDependencies } from "../app.ts";
 import { type AppEnv, authorizeHuman, authorizeSession } from "../caller.ts";
@@ -30,7 +30,7 @@ export function registerTokenRoutes(
       after: start.after,
       limit,
     });
-    return c.json(pageOf(rows, limit, toAccessToken), 200);
+    return c.json(pageOf(rows, limit, toPersonalAccessToken), 200);
   });
 
   app.openapi(createTokenRoute, async (c) => {
@@ -41,7 +41,7 @@ export function registerTokenRoutes(
     if (!grant.granted) {
       return problem(c, "scope-exceeds-caller", { missing: grant.missing });
     }
-    const created = await createToken(db, auth.user, {
+    const created = await createPersonalToken(db, auth.user.id, {
       ...request,
       scopes: grant.scopes,
     });

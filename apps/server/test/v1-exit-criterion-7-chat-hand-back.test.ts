@@ -35,7 +35,7 @@ test("v1 exit criterion 7: a hand-back posts exactly one message to the user's p
   const project = await projectWithStatuses(workspace, mia.credentials, "ENG");
   const buildBot = await addAgent(workspace, "build-bot");
   await setMember(workspace, "ENG", buildBot.id);
-  const asBuildBot = await agentToken(workspace, buildBot.id);
+  const asBuildBot = await agentToken(workspace, buildBot);
   const discord = await startReceiver();
   const slack = await startReceiver();
   slack.respondWith([{ status: 200, body: "ok" }]);

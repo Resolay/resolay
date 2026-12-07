@@ -114,7 +114,7 @@ async function team() {
   const project = await createProject(workspace, workspace.admin, "ENG");
   await setMember(workspace, "ENG", mia.id);
   await setMember(workspace, "ENG", coder.id);
-  const asCoder = await agentToken(workspace, coder.id);
+  const asCoder = await agentToken(workspace, coder);
   const mcp = await connect(await listen(workspace.app), asCoder);
   return { workspace, mia, coder, project, asCoder, mcp };
 }

@@ -5,6 +5,7 @@ import {
   ChatTarget,
   type CommentId,
   CommentType,
+  clientIdPattern,
   colorPattern,
   DeliveryState,
   type DependencyId,
@@ -174,9 +175,15 @@ export const agent = pgTable(
       .notNull()
       .references(() => appUser.actorId),
     description: text().notNull().default(""),
+    clientId: text().notNull().unique("agent_client_id_unique"),
+    clientSecretHash: bytea()
+      .notNull()
+      .unique("agent_client_secret_hash_unique"),
+    clientSecretCreatedAt: instant().notNull().defaultNow(),
   },
   (table) => [
     check("agent_is_agent", sql`${table.kind} = 'agent'`),
+    check("agent_client_id_format", matches(table.clientId, clientIdPattern)),
     foreignKey({
       name: "agent_actor",
       columns: [table.actorId, table.kind],
@@ -209,7 +216,7 @@ export const apiToken = pgTable(
       .notNull()
       .references(() => actor.id),
     kind: actorKind().notNull(),
-    name: text().notNull(),
+    name: text(),
     prefix: text().notNull(),
     hash: bytea().notNull().unique("api_token_hash_unique"),
     scopes: text().array().notNull().$type<Scope[]>(),
@@ -222,6 +229,14 @@ export const apiToken = pgTable(
     check(
       "api_token_known_scopes",
       sql`${table.scopes} <@ ARRAY[${literalList(Scope.options)}]::text[]`,
+    ),
+    check(
+      "api_token_named_only_when_personal",
+      sql`(${table.kind} = 'human') = (${table.name} IS NOT NULL)`,
+    ),
+    check(
+      "api_token_agent_token_expires",
+      sql`${table.kind} = 'human' OR ${table.expiresAt} IS NOT NULL`,
     ),
     foreignKey({
       name: "api_token_actor_kind",
@@ -331,7 +346,8 @@ export type AuthAction =
   | "sso-login"
   | "sso-link"
   | "sso-unlink"
-  | "identity-provider-change";
+  | "identity-provider-change"
+  | "client-auth";
 
 export type AuthOutcome = "success" | "failure" | "denied";
 

@@ -9,7 +9,7 @@
       "bearerAuth": {
         "type": "http",
         "scheme": "bearer",
-        "description": "A personal access token, `rsp_…`, or an agent token."
+        "description": "A personal access token, `rsp_…`, or an agent's access token, `rso_…`, from `POST /oauth/token`."
       },
       "sessionCookie": {
         "type": "apiKey",
@@ -714,6 +714,16 @@
           "ownerId": {
             "$ref": "#/components/schemas/ActorId"
           },
+          "clientId": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{32}$",
+            "description": "The agent's OAuth client ID, which it sends with its client secret to `POST /oauth/token`.",
+            "example": "4f1c9a2be07d4c85a3e6b9d20f7c1a58"
+          },
+          "clientSecretCreatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
           "createdAt": {
             "type": "string",
             "format": "date-time"
@@ -733,6 +743,8 @@
           "displayName",
           "description",
           "ownerId",
+          "clientId",
+          "clientSecretCreatedAt",
           "createdAt",
           "deactivatedAt"
         ]
@@ -1093,6 +1105,26 @@
         },
         "additionalProperties": false
       },
+      "CreatedAgent": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Agent"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "clientSecret": {
+                "type": "string",
+                "example": "rss_5bT8kR1yWq3mZ7xC9vN2pL6hJ4dF0sG8aE1uY3iO5tK",
+                "description": "The agent's client secret. It appears only in this response, and the server keeps only its hash."
+              }
+            },
+            "required": [
+              "clientSecret"
+            ]
+          }
+        ]
+      },
       "CreateAgent": {
         "type": "object",
         "properties": {
@@ -1132,17 +1164,49 @@
           }
         }
       },
+      "AgentClientSecret": {
+        "type": "object",
+        "properties": {
+          "clientId": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{32}$",
+            "description": "The agent's OAuth client ID, which it sends with its client secret to `POST /oauth/token`.",
+            "example": "4f1c9a2be07d4c85a3e6b9d20f7c1a58"
+          },
+          "clientSecret": {
+            "type": "string",
+            "example": "rss_5bT8kR1yWq3mZ7xC9vN2pL6hJ4dF0sG8aE1uY3iO5tK"
+          },
+          "clientSecretCreatedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "clientId",
+          "clientSecret",
+          "clientSecretCreatedAt"
+        ]
+      },
+      "RotateAgentSecret": {
+        "type": "object",
+        "properties": {
+          "revokeTokens": {
+            "type": "boolean",
+            "default": true,
+            "description": "Revoke every access token the agent holds, in the same transaction."
+          }
+        }
+      },
       "AgentToken": {
         "type": "object",
         "properties": {
           "id": {
             "$ref": "#/components/schemas/TokenId"
           },
-          "name": {
-            "type": "string"
-          },
           "prefix": {
-            "type": "string"
+            "type": "string",
+            "example": "rso_7pQ2wN4c"
           },
           "scopes": {
             "type": "array",
@@ -1155,10 +1219,7 @@
             "format": "date-time"
           },
           "expiresAt": {
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": "string",
             "format": "date-time"
           },
           "lastUsedAt": {
@@ -1171,62 +1232,11 @@
         },
         "required": [
           "id",
-          "name",
           "prefix",
           "scopes",
           "createdAt",
           "expiresAt",
           "lastUsedAt"
-        ]
-      },
-      "CreatedAgentToken": {
-        "allOf": [
-          {
-            "$ref": "#/components/schemas/AgentToken"
-          },
-          {
-            "type": "object",
-            "properties": {
-              "secret": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "secret"
-            ]
-          }
-        ]
-      },
-      "CreateAgentToken": {
-        "type": "object",
-        "properties": {
-          "name": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 100
-          },
-          "scopes": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/Scope"
-            },
-            "minItems": 1,
-            "description": "At most `read`, `tasks:write`, and `comments:write`."
-          },
-          "expiresInDays": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "minimum": 1,
-            "maximum": 3650,
-            "default": null,
-            "description": "Null, the default, never expires."
-          }
-        },
-        "required": [
-          "name",
-          "scopes"
         ]
       },
       "WebhookSubscription": {
@@ -3957,6 +3967,16 @@
                   },
                   "ownerId": {
                     "$ref": "#/components/schemas/ActorId"
+                  },
+                  "clientId": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{32}$",
+                    "description": "The agent's OAuth client ID, which it sends with its client secret to `POST /oauth/token`.",
+                    "example": "4f1c9a2be07d4c85a3e6b9d20f7c1a58"
+                  },
+                  "clientSecretCreatedAt": {
+                    "type": "string",
+                    "format": "date-time"
                   }
                 }
               }
@@ -8573,6 +8593,57 @@
             }
           }
         }
+      },
+      "OAuthTokenResponse": {
+        "type": "object",
+        "properties": {
+          "access_token": {
+            "type": "string",
+            "example": "rso_7pQ2wN4cXk9vB3mR8tY1zL5hD6fJ0sA2qE4uW7iO9gH"
+          },
+          "token_type": {
+            "type": "string",
+            "enum": [
+              "Bearer"
+            ]
+          },
+          "expires_in": {
+            "type": "integer",
+            "description": "Whole seconds until the token expires.",
+            "example": 2592000
+          },
+          "scope": {
+            "type": "string",
+            "description": "The granted scopes, separated by spaces.",
+            "example": "read tasks:write comments:write"
+          }
+        },
+        "required": [
+          "access_token",
+          "token_type",
+          "expires_in",
+          "scope"
+        ]
+      },
+      "OAuthError": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "string",
+            "enum": [
+              "invalid_request",
+              "invalid_client",
+              "unsupported_grant_type",
+              "invalid_scope"
+            ]
+          },
+          "error_description": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "error"
+        ]
       }
     },
     "parameters": {}
@@ -10322,11 +10393,11 @@
         },
         "responses": {
           "201": {
-            "description": "The agent. The caller is its owner.",
+            "description": "The agent with its client secret. The caller is its owner. The agent trades its client ID and secret for access tokens at `POST /oauth/token`.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Agent"
+                  "$ref": "#/components/schemas/CreatedAgent"
                 }
               }
             }
@@ -10532,6 +10603,89 @@
         }
       }
     },
+    "/api/v1/agents/{id}/rotate-secret": {
+      "post": {
+        "operationId": "rotateAgentSecret",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "$ref": "#/components/schemas/ActorId"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "description": "Without a body, the agent's access tokens are revoked.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RotateAgentSecret"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The agent's new client secret, which appears only in this response. The old secret stops working at once.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentClientSecret"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is an agent or used a token instead of a session, or the origin does not match.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such agent, or the caller is neither its owner nor a workspace admin with the `admin` scope.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/agents/{id}/tokens": {
       "get": {
         "operationId": "listAgentTokens",
@@ -10575,7 +10729,7 @@
         ],
         "responses": {
           "200": {
-            "description": "The agent's active tokens.",
+            "description": "The agent's live access tokens, neither revoked nor expired.",
             "content": {
               "application/json": {
                 "schema": {
@@ -10624,86 +10778,6 @@
           },
           "403": {
             "description": "The caller is an agent, or the credentials lack the scope this needs.",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "No such agent, or the caller is neither its owner nor a workspace admin with the `admin` scope.",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          }
-        }
-      },
-      "post": {
-        "operationId": "createAgentToken",
-        "security": [
-          {
-            "sessionCookie": []
-          }
-        ],
-        "parameters": [
-          {
-            "schema": {
-              "$ref": "#/components/schemas/ActorId"
-            },
-            "required": true,
-            "name": "id",
-            "in": "path"
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CreateAgentToken"
-              }
-            }
-          }
-        },
-        "responses": {
-          "201": {
-            "description": "The agent token. Its secret appears only in this response. To rotate, create a new token, then revoke the old one.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CreatedAgentToken"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "The request failed validation.",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ValidationProblem"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Missing or invalid credentials.",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "The caller is an agent or used a token instead of a session, a requested scope is one agents never hold, or the origin does not match.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -16675,6 +16749,159 @@
               "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/oauth/token": {
+      "post": {
+        "requestBody": {
+          "required": true,
+          "description": "The agent authenticates with HTTP Basic, `base64(client_id:client_secret)` with each part form-urlencoded, or with the `client_id` and `client_secret` fields, never both. Every answer carries `Cache-Control: no-store` and `Pragma: no-cache`.",
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "grant_type": {
+                    "type": "string",
+                    "enum": [
+                      "client_credentials"
+                    ]
+                  },
+                  "scope": {
+                    "type": "string",
+                    "description": "The scopes to grant, separated by spaces or commas. An agent holds at most `read`, `tasks:write`, and `comments:write`. A token for a different set of scopes revokes the agent's earlier tokens.",
+                    "example": "read tasks:write comments:write"
+                  },
+                  "client_id": {
+                    "type": "string",
+                    "description": "The agent's client ID, when the client skips HTTP Basic."
+                  },
+                  "client_secret": {
+                    "type": "string",
+                    "description": "The agent's client secret, when the client skips HTTP Basic."
+                  }
+                },
+                "required": [
+                  "grant_type",
+                  "scope"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "An access token for the agent, `rso_…`, valid for 30 days. An agent keeps at most 1,000 live tokens, and issuing one more revokes the least recently used.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthTokenResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_request` for a body that is not a form, a repeated parameter, both ways of client authentication, or a missing `grant_type` or `scope`. `unsupported_grant_type` for a grant other than `client_credentials`. `invalid_scope` for an unknown scope or one that agents never hold.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`invalid_client`: no client authentication, an unknown client ID, a wrong secret, or a deactivated agent. The answer carries `WWW-Authenticate: Basic realm=\"resolay\"`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`invalid_client` after too many failed client authentications for this client ID from this address. Retry after the `Retry-After` header.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/oauth/revoke": {
+      "post": {
+        "requestBody": {
+          "required": true,
+          "description": "The agent authenticates with HTTP Basic, `base64(client_id:client_secret)` with each part form-urlencoded, or with the `client_id` and `client_secret` fields, never both. Every answer carries `Cache-Control: no-store` and `Pragma: no-cache`.",
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "token": {
+                    "type": "string",
+                    "description": "An access token of the authenticated agent."
+                  },
+                  "token_type_hint": {
+                    "type": "string",
+                    "description": "Ignored."
+                  },
+                  "client_id": {
+                    "type": "string",
+                    "description": "The agent's client ID, when the client skips HTTP Basic."
+                  },
+                  "client_secret": {
+                    "type": "string",
+                    "description": "The agent's client secret, when the client skips HTTP Basic."
+                  }
+                },
+                "required": [
+                  "token"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The token is revoked when it is a live access token of the authenticated agent. Any other token, revoked, expired, unknown, or another agent's, changes nothing and gets the same answer."
+          },
+          "400": {
+            "description": "`invalid_request` for a body that is not a form, a repeated parameter, both ways of client authentication, or a missing `token`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`invalid_client`: no client authentication, an unknown client ID, a wrong secret, or a deactivated agent. The answer carries `WWW-Authenticate: Basic realm=\"resolay\"`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`invalid_client` after too many failed client authentications for this client ID from this address. Retry after the `Retry-After` header.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthError"
                 }
               }
             }

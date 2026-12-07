@@ -59,6 +59,8 @@ export const User = z
   .openapi("User");
 export type User = z.infer<typeof User>;
 
+export const clientIdPattern = /^[0-9a-f]{32}$/;
+
 export const Agent = z
   .object({
     id: ActorId,
@@ -67,6 +69,12 @@ export const Agent = z
     displayName: z.string(),
     description: z.string(),
     ownerId: ActorId,
+    clientId: z.string().regex(clientIdPattern).openapi({
+      description:
+        "The agent's OAuth client ID, which it sends with its client secret to `POST /oauth/token`.",
+      example: "4f1c9a2be07d4c85a3e6b9d20f7c1a58",
+    }),
+    clientSecretCreatedAt: z.iso.datetime(),
     createdAt: z.iso.datetime(),
     deactivatedAt: z.iso.datetime().nullable(),
   })

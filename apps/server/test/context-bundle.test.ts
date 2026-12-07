@@ -35,7 +35,7 @@ beforeAll(async () => {
   workspace = await setUpWorkspace();
   alice = await person(workspace, "alice");
   const agent = await addAgent(workspace, "coder");
-  coder = { id: agent.id, credentials: await agentToken(workspace, agent.id) };
+  coder = { id: agent.id, credentials: await agentToken(workspace, agent) };
   projectId = (await createProject(workspace, alice.credentials, "ENG")).id;
   await setMember(workspace, "ENG", coder.id);
 });

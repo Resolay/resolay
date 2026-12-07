@@ -4,16 +4,14 @@ import type { AddressInfo } from "node:net";
 import { expect, test } from "@playwright/test";
 import {
   createAgentRoute,
-  createAgentTokenRoute,
   createTaskRoute,
   listProjectsRoute,
   meRoute,
   setProjectMemberRoute,
   updateTaskRoute,
 } from "@resolay/schema";
-import { createClient } from "@resolay/sdk";
-import { signedInApi } from "./api.ts";
-import { admin, serverUrl } from "./instance.ts";
+import { agentApi, signedInApi } from "./api.ts";
+import { admin } from "./instance.ts";
 import { signIn } from "./sign-in.ts";
 
 async function firstProject() {
@@ -157,14 +155,7 @@ test("a personal Discord channel whose URL is gone stops posting and tells its c
       params: { key: project.key, actorId: agent.id },
       body: { role: "member" },
     });
-    const token = await api.request(createAgentTokenRoute, {
-      params: { id: agent.id },
-      body: { name: "e2e", scopes: ["read", "tasks:write"] },
-    });
-    const asAgent = createClient({
-      baseUrl: serverUrl.origin,
-      token: token.secret,
-    });
+    const asAgent = await agentApi(agent, "read tasks:write");
 
     await signIn(page, admin);
     await page.getByRole("button", { name: admin.displayName }).click();

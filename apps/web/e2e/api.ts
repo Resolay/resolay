@@ -1,4 +1,8 @@
-import { loginRoute, sessionCookieName } from "@resolay/schema";
+import {
+  loginRoute,
+  OAuthTokenResponse,
+  sessionCookieName,
+} from "@resolay/schema";
 import { type Client, createClient } from "@resolay/sdk";
 import { serverUrl } from "./instance.ts";
 
@@ -24,4 +28,23 @@ export async function signedInApi(credentials: {
   });
   await api.request(loginRoute, { body: credentials });
   return api;
+}
+
+export async function agentApi(
+  { clientId, clientSecret }: { clientId: string; clientSecret: string },
+  scope = "read tasks:write comments:write",
+): Promise<Client> {
+  const response = await fetch(new URL("/oauth/token", serverUrl), {
+    method: "POST",
+    headers: {
+      authorization: `Basic ${btoa(`${clientId}:${clientSecret}`)}`,
+      "content-type": "application/x-www-form-urlencoded",
+    },
+    body: new URLSearchParams({ grant_type: "client_credentials", scope }),
+  });
+  if (!response.ok) {
+    throw new Error(`POST /oauth/token answered ${response.status}`);
+  }
+  const { access_token } = OAuthTokenResponse.parse(await response.json());
+  return createClient({ baseUrl: serverUrl.origin, token: access_token });
 }

@@ -117,10 +117,48 @@ describe("database constraints", () => {
     const { rows } = await pool.query("SELECT actor_id FROM app_user");
     await expect(
       pool.query(
-        "INSERT INTO api_token (actor_id, kind, name, prefix, hash, scopes) VALUES ($1, 'agent', 'x', 'x', '\\x00', ARRAY['read'])",
+        "INSERT INTO api_token (actor_id, kind, prefix, hash, scopes, expires_at) VALUES ($1, 'agent', 'x', '\\x00', ARRAY['read'], now())",
         [rows[0].actor_id],
       ),
     ).rejects.toThrow(/api_token_actor_kind/);
+  });
+
+  test("a personal token has a name, and an agent's access token has none and always expires", async () => {
+    const workspace = await setUpWorkspace();
+    const { pool } = workspace;
+    const coder = await addAgent(workspace, "coder");
+    const { rows } = await pool.query("SELECT actor_id FROM app_user");
+    const insert = (
+      actorId: string,
+      kind: string,
+      name: string | null,
+      expires: boolean,
+    ) =>
+      pool.query(
+        `INSERT INTO api_token (actor_id, kind, name, prefix, hash, scopes, expires_at)
+         VALUES ($1, $2, $3, 'x', '\\x00', ARRAY['read'], CASE WHEN $4 THEN now() END)`,
+        [actorId, kind, name, expires],
+      );
+    await expect(insert(rows[0].actor_id, "human", null, true)).rejects.toThrow(
+      /api_token_named_only_when_personal/,
+    );
+    await expect(insert(coder.id, "agent", "ci", true)).rejects.toThrow(
+      /api_token_named_only_when_personal/,
+    );
+    await expect(insert(coder.id, "agent", null, false)).rejects.toThrow(
+      /api_token_agent_token_expires/,
+    );
+  });
+
+  test("an agent's client ID is 32 lowercase hex digits", async () => {
+    const workspace = await setUpWorkspace();
+    const coder = await addAgent(workspace, "coder");
+    await expect(
+      workspace.pool.query(
+        "UPDATE agent SET client_id = repeat('A', 32) WHERE actor_id = $1",
+        [coder.id],
+      ),
+    ).rejects.toThrow(/agent_client_id_format/);
   });
 
   test("an SSO identity can never belong to the break-glass admin, though a member's can", async () => {

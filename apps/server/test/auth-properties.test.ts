@@ -4,7 +4,7 @@ import { describe, expect, test } from "vitest";
 import { grantScopes, scopesHeldBy } from "../src/auth/scopes.ts";
 import { base62, base62Length } from "../src/auth/secrets.ts";
 import {
-  agentTokenPrefix,
+  accessTokenPrefix,
   displayPrefix,
   newTokenSecret,
   parseTokenSecret,
@@ -17,7 +17,7 @@ const scope = fc.constantFrom(...Scope.options);
 
 const prefixOf: Record<TokenKind, string> = {
   human: personalTokenPrefix,
-  agent: agentTokenPrefix,
+  agent: accessTokenPrefix,
 };
 const tokenKind = fc.constantFrom<TokenKind>("human", "agent");
 const secretBody = new RegExp(`^[0-9A-Za-z]{${base62Length}}$`);

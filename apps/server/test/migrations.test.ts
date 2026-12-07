@@ -2,6 +2,7 @@ import { cpSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { Agent } from "@resolay/schema";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { expect, test } from "vitest";
@@ -199,6 +200,75 @@ test("the agents migration makes every existing token a personal token and gives
     {
       object: { actor: withOwner, role: "admin" },
       previous: { role: "member" },
+    },
+  ]);
+});
+
+test("the client credentials migration deletes agent tokens, gives each existing agent a client ID and a client secret hash, and adds both client fields to the agent in stored events", async () => {
+  const { pool } = await createDatabase("empty");
+  const db = drizzle({ client: pool });
+  await migrate(db, { migrationsFolder: migrationsUpTo("0011_chat_ping") });
+  const {
+    rows: [owner],
+  } = await pool.query<{ id: string }>(
+    "INSERT INTO actor (kind, handle, display_name) VALUES ('human', 'mia', 'Mia') RETURNING id",
+  );
+  await pool.query(
+    "INSERT INTO app_user (actor_id, email, role) VALUES ($1, 'mia@example.test', 'member')",
+    [owner?.id],
+  );
+  const {
+    rows: [coder],
+  } = await pool.query<{ id: string; created_at: Date }>(
+    "INSERT INTO actor (kind, handle, display_name) VALUES ('agent', 'coder', 'Coder') RETURNING id, created_at",
+  );
+  await pool.query("INSERT INTO agent (actor_id, owner_id) VALUES ($1, $2)", [
+    coder?.id,
+    owner?.id,
+  ]);
+  await pool.query(
+    `INSERT INTO api_token (actor_id, kind, name, prefix, hash, scopes) VALUES
+     ($1, 'human', 'cli', 'shown', '\\x01', '{read}'),
+     ($2, 'agent', 'ci', 'shown', '\\x02', '{read}')`,
+    [owner?.id, coder?.id],
+  );
+  const stored = {
+    id: coder?.id,
+    kind: "agent",
+    handle: "coder",
+    displayName: "Coder",
+    description: "",
+    ownerId: owner?.id,
+    createdAt: coder?.created_at.toISOString(),
+    deactivatedAt: null,
+  };
+  await pool.query(
+    `INSERT INTO event (seq, type, actor_id, actor_kind, subject_type, subject_id, data)
+     VALUES (1, 'actor.created', $1, 'human', 'actor', $2, $3)`,
+    [owner?.id, coder?.id, JSON.stringify({ object: stored })],
+  );
+
+  await migrate(db, { migrationsFolder });
+
+  const tokens = await pool.query("SELECT kind, name FROM api_token");
+  expect(tokens.rows).toEqual([{ kind: "human", name: "cli" }]);
+  const { rows: agents } = await pool.query<{
+    client_id: string;
+    client_secret_hash: Buffer;
+    client_secret_created_at: Date;
+  }>(
+    "SELECT client_id, client_secret_hash, client_secret_created_at FROM agent",
+  );
+  expect(agents).toHaveLength(1);
+  const [migrated] = agents;
+  expect(migrated?.client_id).toMatch(/^[0-9a-f]{32}$/);
+  expect(migrated?.client_secret_hash).toHaveLength(32);
+  const events = await pool.query("SELECT data FROM event");
+  expect(events.rows.map((row) => Agent.parse(row.data.object))).toEqual([
+    {
+      ...stored,
+      clientId: migrated?.client_id,
+      clientSecretCreatedAt: migrated?.client_secret_created_at.toISOString(),
     },
   ]);
 });
