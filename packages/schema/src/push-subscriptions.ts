@@ -2,6 +2,8 @@ import { createRoute, z } from "@hono/zod-openapi";
 import {
   authenticated,
   humansOnlyResponse,
+  sessionOnly,
+  sessionOnlyResponse,
   unauthenticatedResponse,
 } from "./auth.ts";
 import { NotificationChannel, NotificationId } from "./notifications.ts";
@@ -80,11 +82,6 @@ const json = <Schema extends z.ZodType>(schema: Schema) => ({
   content: { "application/json": { schema } },
 });
 
-const sessionOnly = [{ sessionCookie: [] }];
-const sessionOnlyRefusal = problemResponse(
-  "The caller is an agent or used a token instead of a session, or the origin does not match.",
-);
-
 export const listPushSubscriptionsRoute = createRoute({
   method: "get",
   path: "/api/v1/me/push-subscriptions",
@@ -121,7 +118,7 @@ export const createPushSubscriptionRoute = createRoute({
     },
     400: validationResponse,
     401: unauthenticatedResponse,
-    403: sessionOnlyRefusal,
+    403: sessionOnlyResponse,
     409: problemResponse(
       "`vapid-key-changed`: `vapidPublicKey` is not the instance's current key, or push is off. Nothing is stored. Subscribe again with the instance's `vapidPublicKey`.",
     ),
@@ -159,7 +156,7 @@ export const testPushSubscriptionsRoute = createRoute({
         "The test pushes are queued, one per subscription. Delivery is not confirmed.",
     },
     401: unauthenticatedResponse,
-    403: sessionOnlyRefusal,
+    403: sessionOnlyResponse,
     429: problemResponse(
       "Three test requests in the last minute. Retry after the `Retry-After` header.",
     ),
