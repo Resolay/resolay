@@ -425,7 +425,7 @@ export const TaskWriteResult = z
   .openapi("TaskWriteResult");
 export type TaskWriteResult = z.infer<typeof TaskWriteResult>;
 
-const BooleanQuery = z
+export const BooleanQuery = z
   .enum(["true", "false"])
   .transform((value) => value === "true");
 
@@ -463,6 +463,10 @@ export const TaskListQuery = PageQuery.extend({
   holder: ActorFilter.optional().openapi({
     description:
       "An actor ID, or `me`. `holder=me&open=true` is the caller's inbox.",
+  }),
+  subscriber: ActorFilter.optional().openapi({
+    description:
+      "An actor ID, or `me`. `subscriber=me` lists the tasks the caller is subscribed to.",
   }),
   label: LabelId.optional(),
   parent: TaskRef.optional().openapi({

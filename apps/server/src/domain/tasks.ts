@@ -79,7 +79,8 @@ export type TaskContext = {
   statuses: readonly StatusOption[];
   labels: ReadonlyMap<LabelId, LabelPlacement>;
   actors: ReadonlyMap<ActorId, ActorRef>;
-  mentions: readonly ActorId[];
+  handoffMentions: readonly ActorId[];
+  newDescriptionMentions: readonly ActorId[];
   graph: TaskGraphContext;
   at: string;
   ids: { change: TaskChangeId; comment: CommentId };
@@ -448,16 +449,27 @@ export function applyTaskPatch(
   const subject = { type: "task" as const, id: task.id };
   const scope = [task.projectId, task.id] as const;
   const handOff = { object: task, change, handoff };
+  const mentions = [...context.newDescriptionMentions];
   const events: NewEvent[] = [
     before
       ? newEvent(
           "task.updated",
           by,
           subject,
-          { object: task, previous: previousTaskValues(before, task) },
+          {
+            object: task,
+            previous: previousTaskValues(before, task),
+            ...(changes.description && { mentions }),
+          },
           ...scope,
         )
-      : newEvent("task.created", by, subject, { object: task }, ...scope),
+      : newEvent(
+          "task.created",
+          by,
+          subject,
+          { object: task, mentions },
+          ...scope,
+        ),
   ];
   if (changes.assigneeId) {
     events.push(
@@ -501,7 +513,7 @@ export function applyTaskPatch(
         "comment.created",
         by,
         { type: "comment", id: handoff.id },
-        { object: handoff, mentions: [...context.mentions] },
+        { object: handoff, mentions: [...context.handoffMentions] },
         ...scope,
       ),
     );

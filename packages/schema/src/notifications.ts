@@ -1,0 +1,389 @@
+import { createRoute, z } from "@hono/zod-openapi";
+import { ActorId, ActorSummary } from "./actors.ts";
+import {
+  authenticated,
+  humansOnlyResponse,
+  missingScopeResponse,
+  unauthenticatedResponse,
+} from "./auth.ts";
+import { PageQuery, page } from "./pagination.ts";
+import { problemResponse, validationResponse } from "./problem.ts";
+import {
+  ActorRef,
+  BooleanQuery,
+  CommentId,
+  TaskRef,
+  TaskSummary,
+} from "./tasks.ts";
+
+export const NotificationId = z
+  .uuid()
+  .brand<"NotificationId">()
+  .openapi("NotificationId");
+export type NotificationId = z.infer<typeof NotificationId>;
+
+export const NotificationType = z
+  .enum([
+    "taskAssignedToYou",
+    "taskDelegatedToYou",
+    "taskReturnedToYou",
+    "taskUnassignedFromYou",
+    "taskMention",
+    "taskCommentMention",
+    "taskNewComment",
+    "taskStatusChanged",
+    "taskPriorityUrgent",
+    "taskUnblocked",
+  ])
+  .openapi("NotificationType");
+export type NotificationType = z.infer<typeof NotificationType>;
+
+export const NotificationCategory = z
+  .enum(["assignments", "mentions", "commentsAndReplies", "statusChanges"])
+  .openapi("NotificationCategory");
+export type NotificationCategory = z.infer<typeof NotificationCategory>;
+
+export const NotificationChannel = z
+  .enum(["desktop", "mobile", "email"])
+  .openapi("NotificationChannel");
+export type NotificationChannel = z.infer<typeof NotificationChannel>;
+
+export const notificationCategoryOf: Record<
+  NotificationType,
+  NotificationCategory
+> = {
+  taskAssignedToYou: "assignments",
+  taskDelegatedToYou: "assignments",
+  taskReturnedToYou: "assignments",
+  taskUnassignedFromYou: "assignments",
+  taskMention: "mentions",
+  taskCommentMention: "mentions",
+  taskNewComment: "commentsAndReplies",
+  taskStatusChanged: "statusChanges",
+  taskPriorityUrgent: "statusChanges",
+  taskUnblocked: "statusChanges",
+};
+
+export const commentExcerptLength = 500;
+
+export const Notification = z
+  .object({
+    id: NotificationId,
+    type: NotificationType,
+    category: NotificationCategory,
+    createdAt: z.iso.datetime(),
+    readAt: z.iso.datetime().nullable().openapi({
+      description: "Null while the group has an unread notification.",
+    }),
+    snoozedUntilAt: z.iso.datetime().nullable().openapi({
+      description:
+        "Set while every notification of the group is snoozed. The group shows again at this time, or sooner with new activity.",
+    }),
+    archivedAt: z.iso.datetime().nullable(),
+    emailedAt: z.iso.datetime().nullable(),
+    actor: z.nullable(ActorRef).openapi({
+      description: "The writer. Null when the server made the change.",
+    }),
+    task: TaskSummary.openapi({ description: "The task as it is now." }),
+    comment: z
+      .object({
+        id: CommentId,
+        excerpt: z.string().openapi({
+          description: `The comment's Markdown, cut to ${commentExcerptLength} characters. Empty once the comment is deleted.`,
+        }),
+      })
+      .nullable(),
+  })
+  .openapi("Notification", {
+    description:
+      "The newest notification of one group: the caller's notifications about one task that are not archived. Read and snooze describe the whole group.",
+  });
+export type Notification = z.infer<typeof Notification>;
+
+export const NotificationListQuery = PageQuery.extend({
+  unreadOnly: BooleanQuery.default(false).openapi({
+    type: "string",
+    enum: ["true", "false"],
+    description: "`true` keeps unread groups only.",
+  }),
+  includeSnoozed: BooleanQuery.default(false).openapi({
+    type: "string",
+    enum: ["true", "false"],
+    description: "`true` also lists snoozed groups.",
+  }),
+});
+export type NotificationListQuery = z.infer<typeof NotificationListQuery>;
+
+export const UpdateNotification = z
+  .object({
+    read: z.boolean().optional(),
+    snoozedUntilAt: z.iso.datetime().nullable().optional().openapi({
+      description: "Snoozes the group until this time. `null` unsnoozes it.",
+    }),
+  })
+  .openapi("UpdateNotification");
+export type UpdateNotification = z.infer<typeof UpdateNotification>;
+
+export const NotificationsUpTo = z
+  .object({
+    upToId: NotificationId.openapi({
+      description:
+        "The newest notification the client shows. Notifications that arrived after it stay as they are.",
+    }),
+  })
+  .openapi("NotificationsUpTo");
+export type NotificationsUpTo = z.infer<typeof NotificationsUpTo>;
+
+export const NotificationChannelPreferences = z
+  .object({ desktop: z.boolean(), mobile: z.boolean(), email: z.boolean() })
+  .openapi("NotificationChannelPreferences");
+export type NotificationChannelPreferences = z.infer<
+  typeof NotificationChannelPreferences
+>;
+
+export const NotificationSettings = z
+  .object({
+    notificationCategoryPreferences: z
+      .object({
+        assignments: NotificationChannelPreferences,
+        mentions: NotificationChannelPreferences,
+        commentsAndReplies: NotificationChannelPreferences,
+        statusChanges: NotificationChannelPreferences,
+      })
+      .openapi({
+        description:
+          "Per category, the channels it uses. A notification goes to a channel only when its category and the channel are both on. The Inbox gets every notification.",
+      }),
+    notificationChannelPreferences: NotificationChannelPreferences.openapi({
+      description:
+        "Turns each channel on or off. `email` is off while the server has no email configured.",
+    }),
+  })
+  .openapi("NotificationSettings");
+export type NotificationSettings = z.infer<typeof NotificationSettings>;
+
+const ChannelPreferencesChange = NotificationChannelPreferences.partial();
+
+export const UpdateNotificationSettings = z
+  .object({
+    notificationCategoryPreferences: z
+      .object({
+        assignments: ChannelPreferencesChange,
+        mentions: ChannelPreferencesChange,
+        commentsAndReplies: ChannelPreferencesChange,
+        statusChanges: ChannelPreferencesChange,
+      })
+      .partial()
+      .optional(),
+    notificationChannelPreferences: ChannelPreferencesChange.optional(),
+  })
+  .openapi("UpdateNotificationSettings", {
+    description: "Merged into the stored preferences.",
+  });
+export type UpdateNotificationSettings = z.infer<
+  typeof UpdateNotificationSettings
+>;
+
+const json = <Schema extends z.ZodType>(schema: Schema) => ({
+  content: { "application/json": { schema } },
+});
+
+const notificationParams = z.object({ id: NotificationId });
+const notificationNotFound = problemResponse(
+  "No such notification is the caller's and not archived, on a task the caller can read.",
+);
+const upToNotFound = problemResponse(
+  "No notification with the ID `upToId` is the caller's.",
+);
+const taskNotFound = problemResponse("No such task is visible to the caller.");
+const UserFilter = z.union([z.literal("me"), ActorId]).openapi({
+  description: "A person's actor ID, or `me` for the caller.",
+});
+const subscriberParams = z.object({ ref: TaskRef, userId: UserFilter });
+
+export const listNotificationsRoute = createRoute({
+  method: "get",
+  path: "/api/v1/notifications",
+  operationId: "listNotifications",
+  security: authenticated,
+  request: { query: NotificationListQuery },
+  responses: {
+    200: {
+      description:
+        "The caller's inbox: one notification per task group, newest first. Archived notifications, snoozed groups, and tasks the caller cannot read are left out.",
+      ...json(page(Notification)),
+    },
+    400: validationResponse,
+    401: unauthenticatedResponse,
+    403: humansOnlyResponse,
+  },
+});
+
+export const updateNotificationRoute = createRoute({
+  method: "patch",
+  path: "/api/v1/notifications/{id}",
+  operationId: "updateNotification",
+  security: authenticated,
+  request: {
+    params: notificationParams,
+    body: { required: true, ...json(UpdateNotification) },
+  },
+  responses: {
+    200: {
+      description:
+        "Read or snooze changed on the group's notifications up to this one, the ones not archived. The answer is the group as the inbox shows it now.",
+      ...json(Notification),
+    },
+    400: validationResponse,
+    401: unauthenticatedResponse,
+    403: humansOnlyResponse,
+    404: notificationNotFound,
+  },
+});
+
+export const archiveNotificationRoute = createRoute({
+  method: "post",
+  path: "/api/v1/notifications/{id}/archive",
+  operationId: "archiveNotification",
+  security: authenticated,
+  request: { params: notificationParams },
+  responses: {
+    204: {
+      description:
+        "The group's notifications up to this one are archived. A newer one stays in the inbox. Archiving again changes nothing.",
+    },
+    400: validationResponse,
+    401: unauthenticatedResponse,
+    403: humansOnlyResponse,
+    404: problemResponse(
+      "No such notification is the caller's, on a task the caller can read.",
+    ),
+  },
+});
+
+export const readAllNotificationsRoute = createRoute({
+  method: "post",
+  path: "/api/v1/notifications/read-all",
+  operationId: "readAllNotifications",
+  security: authenticated,
+  request: { body: { required: true, ...json(NotificationsUpTo) } },
+  responses: {
+    204: {
+      description:
+        "Every notification up to `upToId` that the inbox shows is read.",
+    },
+    400: validationResponse,
+    401: unauthenticatedResponse,
+    403: humansOnlyResponse,
+    404: upToNotFound,
+  },
+});
+
+export const archiveReadNotificationsRoute = createRoute({
+  method: "post",
+  path: "/api/v1/notifications/archive-read",
+  operationId: "archiveReadNotifications",
+  security: authenticated,
+  request: { body: { required: true, ...json(NotificationsUpTo) } },
+  responses: {
+    204: {
+      description:
+        "Every group whose notifications up to `upToId` are all read and not snoozed has those notifications archived.",
+    },
+    400: validationResponse,
+    401: unauthenticatedResponse,
+    403: humansOnlyResponse,
+    404: upToNotFound,
+  },
+});
+
+export const listTaskSubscribersRoute = createRoute({
+  method: "get",
+  path: "/api/v1/tasks/{ref}/subscribers",
+  operationId: "listTaskSubscribers",
+  security: authenticated,
+  request: { params: z.object({ ref: TaskRef }), query: PageQuery },
+  responses: {
+    200: {
+      description:
+        "The people subscribed to the task who can read it, by actor ID.",
+      ...json(page(ActorSummary)),
+    },
+    400: validationResponse,
+    401: unauthenticatedResponse,
+    403: missingScopeResponse,
+    404: taskNotFound,
+  },
+});
+
+export const subscribeToTaskRoute = createRoute({
+  method: "put",
+  path: "/api/v1/tasks/{ref}/subscribers/{userId}",
+  operationId: "subscribeToTask",
+  security: authenticated,
+  request: { params: subscriberParams },
+  responses: {
+    204: {
+      description:
+        "The person is subscribed. Subscribing a subscriber changes nothing.",
+    },
+    400: validationResponse,
+    401: unauthenticatedResponse,
+    403: missingScopeResponse,
+    404: taskNotFound,
+    422: problemResponse(
+      "`actor-not-eligible`: the actor does not exist, is deactivated, or is not a person. `actor-not-member`: the person is not a member of the task's project, and is not the caller.",
+    ),
+  },
+});
+
+export const unsubscribeFromTaskRoute = createRoute({
+  method: "delete",
+  path: "/api/v1/tasks/{ref}/subscribers/{userId}",
+  operationId: "unsubscribeFromTask",
+  security: authenticated,
+  request: { params: subscriberParams },
+  responses: {
+    204: {
+      description:
+        "The person is not subscribed. A later assignment or mention subscribes them again.",
+    },
+    400: validationResponse,
+    401: unauthenticatedResponse,
+    403: missingScopeResponse,
+    404: taskNotFound,
+  },
+});
+
+export const getNotificationSettingsRoute = createRoute({
+  method: "get",
+  path: "/api/v1/me/notification-settings",
+  operationId: "getNotificationSettings",
+  security: authenticated,
+  responses: {
+    200: {
+      description:
+        "The caller's preferences. Every category and channel starts on.",
+      ...json(NotificationSettings),
+    },
+    401: unauthenticatedResponse,
+    403: humansOnlyResponse,
+  },
+});
+
+export const updateNotificationSettingsRoute = createRoute({
+  method: "patch",
+  path: "/api/v1/me/notification-settings",
+  operationId: "updateNotificationSettings",
+  security: authenticated,
+  request: { body: { required: true, ...json(UpdateNotificationSettings) } },
+  responses: {
+    200: {
+      description: "The preferences after the merge.",
+      ...json(NotificationSettings),
+    },
+    400: validationResponse,
+    401: unauthenticatedResponse,
+    403: humansOnlyResponse,
+  },
+});

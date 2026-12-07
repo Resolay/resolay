@@ -298,7 +298,8 @@ function run(
       statuses,
       labels,
       actors,
-      mentions: [],
+      handoffMentions: [],
+      newDescriptionMentions: [],
       graph: noGraph,
       at: new Date(Date.UTC(2026, 11, 1, 0, 0, serial)).toISOString(),
       ids: {
@@ -447,7 +448,8 @@ describe("applyTaskPatch properties", () => {
               statuses,
               labels,
               actors,
-              mentions: [],
+              handoffMentions: [],
+              newDescriptionMentions: [],
               graph: noGraph,
               at: "2026-12-01T00:00:00.000Z",
               ids: {
@@ -466,7 +468,8 @@ describe("applyTaskPatch properties", () => {
               statuses,
               labels,
               actors,
-              mentions: [],
+              handoffMentions: [],
+              newDescriptionMentions: [],
               graph: noGraph,
               at: "2026-12-01T00:00:01.000Z",
               ids: {

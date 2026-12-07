@@ -1,0 +1,98 @@
+import {
+  NotificationCategory,
+  NotificationChannel,
+  type NotificationChannelPreferences,
+  type NotificationSettings,
+  type NotificationType,
+  notificationCategoryOf,
+  type UpdateNotificationSettings,
+} from "@resolay/schema";
+
+const everyChannelOn = (): NotificationChannelPreferences => ({
+  desktop: true,
+  mobile: true,
+  email: true,
+});
+
+export const defaultNotificationSettings: NotificationSettings = {
+  notificationCategoryPreferences: {
+    assignments: everyChannelOn(),
+    mentions: everyChannelOn(),
+    commentsAndReplies: everyChannelOn(),
+    statusChanges: everyChannelOn(),
+  },
+  notificationChannelPreferences: everyChannelOn(),
+};
+
+function mergedChannels(
+  stored: NotificationChannelPreferences,
+  change:
+    | { [Channel in NotificationChannel]?: boolean | undefined }
+    | undefined,
+): NotificationChannelPreferences {
+  return {
+    desktop: change?.desktop ?? stored.desktop,
+    mobile: change?.mobile ?? stored.mobile,
+    email: change?.email ?? stored.email,
+  };
+}
+
+export function mergedSettings(
+  stored: NotificationSettings,
+  change: UpdateNotificationSettings,
+): NotificationSettings {
+  const categories = change.notificationCategoryPreferences ?? {};
+  return {
+    notificationCategoryPreferences: Object.fromEntries(
+      NotificationCategory.options.map((category) => [
+        category,
+        mergedChannels(
+          stored.notificationCategoryPreferences[category],
+          categories[category],
+        ),
+      ]),
+    ) as NotificationSettings["notificationCategoryPreferences"],
+    notificationChannelPreferences: mergedChannels(
+      stored.notificationChannelPreferences,
+      change.notificationChannelPreferences,
+    ),
+  };
+}
+
+export type ChannelSupport = { emailConfigured: boolean };
+
+export function effectiveSettings(
+  stored: NotificationSettings,
+  { emailConfigured }: ChannelSupport,
+): NotificationSettings {
+  if (emailConfigured) return stored;
+  const emailOff = (preferences: NotificationChannelPreferences) => ({
+    ...preferences,
+    email: false,
+  });
+  return {
+    notificationCategoryPreferences: Object.fromEntries(
+      NotificationCategory.options.map((category) => [
+        category,
+        emailOff(stored.notificationCategoryPreferences[category]),
+      ]),
+    ) as NotificationSettings["notificationCategoryPreferences"],
+    notificationChannelPreferences: emailOff(
+      stored.notificationChannelPreferences,
+    ),
+  };
+}
+
+export function deliveryChannels(
+  stored: NotificationSettings,
+  type: NotificationType,
+  support: ChannelSupport,
+): NotificationChannel[] {
+  const settings = effectiveSettings(stored, support);
+  const category =
+    settings.notificationCategoryPreferences[notificationCategoryOf[type]];
+  return NotificationChannel.options.filter(
+    (channel) =>
+      settings.notificationChannelPreferences[channel] && category[channel],
+  );
+}

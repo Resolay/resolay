@@ -1,0 +1,1090 @@
+import {
+  ActorSummary,
+  Notification,
+  type NotificationType,
+  page,
+  type Task,
+} from "@resolay/schema";
+import { describe, expect, test } from "vitest";
+import { database } from "../src/db/client.ts";
+import { fanOut, pruneExpired } from "../src/events/dispatcher.ts";
+import { inboxCap } from "../src/events/inbox.ts";
+import { type Credentials, send } from "./client.ts";
+import {
+  addAgent,
+  agentToken,
+  personalToken,
+  setMember,
+  setUpWorkspace,
+  type Workspace,
+} from "./fixtures.ts";
+import {
+  eventsOf,
+  link,
+  listTasks,
+  newTask,
+  patchTask,
+  person,
+  projectWithStatuses,
+  refused,
+  type TestProject,
+  written,
+} from "./task-fixtures.ts";
+
+type Person = { credentials: Credentials; id: string };
+
+type Team = {
+  workspace: Workspace;
+  project: TestProject;
+  ada: Person;
+  bob: Person;
+  cal: Person;
+  dan: Person;
+};
+
+async function team(): Promise<Team> {
+  const workspace = await setUpWorkspace();
+  const ada = await person(workspace, "ada");
+  const bob = await person(workspace, "bob");
+  const cal = await person(workspace, "cal");
+  const dan = await person(workspace, "dan");
+  const project = await projectWithStatuses(workspace, ada.credentials, "ENG");
+  projectIds.set(workspace, project.id);
+  await setMember(workspace, "ENG", bob.id);
+  await setMember(workspace, "ENG", cal.id);
+  return { workspace, project, ada, bob, cal, dan };
+}
+
+const projectIds = new WeakMap<Workspace, string>();
+
+function engId(workspace: Workspace): string {
+  const id = projectIds.get(workspace);
+  if (!id) throw new Error("Set up the team first");
+  return id;
+}
+
+const NotificationPage = page(Notification);
+
+async function inbox(
+  workspace: Workspace,
+  as: Credentials,
+  query = "",
+): Promise<Notification[]> {
+  await fanOut(database(workspace.pool));
+  const sent = await send(
+    workspace.app,
+    "GET",
+    `/api/v1/notifications?${query}`,
+    { as },
+  );
+  expect(sent.status, JSON.stringify(sent.body)).toBe(200);
+  return NotificationPage.parse(sent.body).data;
+}
+
+type Row = {
+  type: NotificationType;
+  task_id: string;
+  read_at: Date | null;
+  snoozed_until_at: Date | null;
+  archived_at: Date | null;
+};
+
+async function rowsOf(workspace: Workspace, userId: string): Promise<Row[]> {
+  await fanOut(database(workspace.pool));
+  const { rows } = await workspace.pool.query<Row>(
+    "SELECT type, task_id, read_at, snoozed_until_at, archived_at FROM notification WHERE user_id = $1 ORDER BY event_seq",
+    [userId],
+  );
+  return rows;
+}
+
+async function typesOf(workspace: Workspace, userId: string) {
+  return (await rowsOf(workspace, userId)).map((row) => row.type);
+}
+
+async function comment(
+  workspace: Workspace,
+  as: Credentials,
+  ref: string,
+  body: string,
+  type: "comment" | "agent_progress" = "comment",
+): Promise<void> {
+  const sent = await send(
+    workspace.app,
+    "POST",
+    `/api/v1/tasks/${ref}/comments`,
+    { as, body: { body, type } },
+  );
+  expect(sent.status, JSON.stringify(sent.body)).toBe(201);
+}
+
+async function update(
+  workspace: Workspace,
+  as: Credentials,
+  ref: string,
+  body: Record<string, unknown>,
+): Promise<Task> {
+  return written(await patchTask(workspace, as, ref, body)).task;
+}
+
+async function agentMember(workspace: Workspace) {
+  const created = await addAgent(workspace, "bot");
+  await setMember(workspace, "ENG", created.id);
+  return {
+    id: created.id,
+    credentials: await agentToken(workspace, created),
+  };
+}
+
+function act(
+  workspace: Workspace,
+  as: Credentials,
+  method: string,
+  path: string,
+  body?: unknown,
+) {
+  return send(workspace.app, method, path, {
+    as,
+    ...(body === undefined ? {} : { body }),
+  });
+}
+
+describe("notification types", () => {
+  test("taskAssignedToYou reaches the new assignee and taskUnassignedFromYou the previous one, never the writer", async () => {
+    const { workspace, ada, bob, cal } = await team();
+    const task = await newTask(workspace, ada.credentials, {
+      projectId: engId(workspace),
+      title: "Export",
+      assigneeId: bob.id,
+    });
+    await update(workspace, ada.credentials, task.id, { assigneeId: cal.id });
+    expect(await typesOf(workspace, bob.id)).toEqual([
+      "taskAssignedToYou",
+      "taskUnassignedFromYou",
+    ]);
+    expect(await typesOf(workspace, cal.id)).toEqual(["taskAssignedToYou"]);
+    expect(await typesOf(workspace, ada.id)).toEqual([]);
+    const [shown] = await inbox(workspace, cal.credentials);
+    expect(shown).toMatchObject({
+      type: "taskAssignedToYou",
+      category: "assignments",
+      actor: { id: ada.id, handle: "ada" },
+      task: { id: task.id, title: "Export" },
+      comment: null,
+      readAt: null,
+    });
+  });
+
+  test("taskDelegatedToYou reaches the new delegate, and taskReturnedToYou the assignee when the delegate hands back with a note", async () => {
+    const { workspace, ada, bob, cal } = await team();
+    const task = await newTask(workspace, bob.credentials, {
+      projectId: engId(workspace),
+      title: "Export",
+      assigneeId: bob.id,
+    });
+    await update(workspace, bob.credentials, task.id, { delegateId: cal.id });
+    expect(await typesOf(workspace, cal.id)).toEqual(["taskDelegatedToYou"]);
+    await update(workspace, cal.credentials, task.id, {
+      delegateId: null,
+      handoffNote: "Done on my side, @ada please review",
+    });
+    expect(await typesOf(workspace, bob.id)).toEqual(["taskReturnedToYou"]);
+    expect(await typesOf(workspace, ada.id)).toEqual(["taskCommentMention"]);
+  });
+
+  test("a hand-off note notifies no subscriber as a new comment", async () => {
+    const { workspace, ada, bob, cal } = await team();
+    const task = await newTask(workspace, ada.credentials, {
+      projectId: engId(workspace),
+      title: "Export",
+      assigneeId: bob.id,
+    });
+    await update(workspace, bob.credentials, task.id, {
+      delegateId: cal.id,
+      handoffNote: "Over to you",
+    });
+    expect(await typesOf(workspace, ada.id)).toEqual([]);
+  });
+
+  test("taskMention reaches people newly mentioned in the description, once", async () => {
+    const { workspace, ada, bob, cal } = await team();
+    const task = await newTask(workspace, ada.credentials, {
+      projectId: engId(workspace),
+      title: "Export",
+      description: "Ask @bob",
+    });
+    await update(workspace, ada.credentials, task.id, {
+      description: "Ask @bob and @cal",
+    });
+    await update(workspace, ada.credentials, task.id, { title: "Export v2" });
+    expect(await typesOf(workspace, bob.id)).toEqual(["taskMention"]);
+    expect(await typesOf(workspace, cal.id)).toEqual(["taskMention"]);
+    const [shown] = await inbox(workspace, cal.credentials);
+    expect(shown).toMatchObject({ category: "mentions", comment: null });
+  });
+
+  test("taskCommentMention reaches the people a comment mentions, with an excerpt of the comment", async () => {
+    const { workspace, ada, cal } = await team();
+    const task = await newTask(workspace, ada.credentials, {
+      projectId: engId(workspace),
+      title: "Export",
+    });
+    const body = `@cal ${"x".repeat(600)}`;
+    await comment(workspace, ada.credentials, task.id, body);
+    expect(await typesOf(workspace, cal.id)).toEqual(["taskCommentMention"]);
+    const [shown] = await inbox(workspace, cal.credentials);
+    expect(shown?.comment?.excerpt).toBe(body.slice(0, 500));
+  });
+
+  test("taskNewComment reaches subscribers for an ordinary comment, not for agent progress", async () => {
+    const { workspace, ada, bob } = await team();
+    const bot = await agentMember(workspace);
+    const task = await newTask(workspace, ada.credentials, {
+      projectId: engId(workspace),
+      title: "Export",
+    });
+    await comment(workspace, bob.credentials, task.id, "Looks good");
+    await comment(
+      workspace,
+      bot.credentials,
+      task.id,
+      "Step 1 of 3",
+      "agent_progress",
+    );
+    expect(await typesOf(workspace, ada.id)).toEqual(["taskNewComment"]);
+    expect(await typesOf(workspace, bob.id)).toEqual([]);
+    const [shown] = await inbox(workspace, ada.credentials);
+    expect(shown).toMatchObject({
+      category: "commentsAndReplies",
+      comment: { excerpt: "Looks good" },
+    });
+  });
+
+  test("taskStatusChanged reaches subscribers when the task is completed or canceled, not on other status changes", async () => {
+    const { workspace, project, ada, bob } = await team();
+    const done = await newTask(workspace, ada.credentials, {
+      projectId: engId(workspace),
+      title: "Done one",
+    });
+    const dropped = await newTask(workspace, ada.credentials, {
+      projectId: engId(workspace),
+      title: "Dropped one",
+    });
+    await update(workspace, bob.credentials, done.id, {
+      statusId: project.statuses.started,
+    });
+    await update(workspace, bob.credentials, done.id, {
+      statusId: project.statuses.done,
+    });
+    await update(workspace, bob.credentials, dropped.id, {
+      statusId: project.statuses.canceled,
+    });
+    expect(await rowsOf(workspace, ada.id)).toMatchObject([
+      { type: "taskStatusChanged", task_id: done.id },
+      { type: "taskStatusChanged", task_id: dropped.id },
+    ]);
+  });
+
+  test("taskPriorityUrgent reaches subscribers when the priority becomes urgent, and no other priority notifies", async () => {
+    const { workspace, ada, bob } = await team();
+    const task = await newTask(workspace, ada.credentials, {
+      projectId: engId(workspace),
+      title: "Export",
+    });
+    await update(workspace, bob.credentials, task.id, { priority: 2 });
+    await update(workspace, bob.credentials, task.id, { priority: 1 });
+    expect(await typesOf(workspace, ada.id)).toEqual(["taskPriorityUrgent"]);
+  });
+
+  test("taskUnblocked reaches the subscribers of the task that no longer waits", async () => {
+    const { workspace, project, ada, bob } = await team();
+    const blocked = await newTask(workspace, ada.credentials, {
+      projectId: engId(workspace),
+      title: "Blocked",
+    });
+    const blocker = await newTask(workspace, bob.credentials, {
+      projectId: engId(workspace),
+      title: "Blocker",
+    });
+    expect(
+      (await link(workspace, ada.credentials, blocked.id, blocker.id)).status,
+    ).toBe(201);
+    await update(workspace, bob.credentials, blocker.id, {
+      statusId: project.statuses.done,
+    });
+    expect(await rowsOf(workspace, ada.id)).toMatchObject([
+      { type: "taskUnblocked", task_id: blocked.id },
+    ]);
+  });
+});
+
+describe("description mentions in task events", () => {
+  test("task.created lists the description's mentions, and task.updated lists only new ones and only when the description changes", async () => {
+    const { workspace, ada, bob, cal } = await team();
+    const task = await newTask(workspace, ada.credentials, {
+      projectId: engId(workspace),
+      title: "Export",
+      description: "@bob",
+    });
+    await update(workspace, ada.credentials, task.id, {
+      description: "@bob @cal",
+    });
+    await update(workspace, ada.credentials, task.id, { title: "Export v2" });
+    const events = await eventsOf(workspace, task.id);
+    expect(
+      events
+        .filter(
+          (each) =>
+            each.type === "task.created" || each.type === "task.updated",
+        )
+        .map((each) =>
+          "mentions" in each.data ? each.data.mentions : "absent",
+        ),
+    ).toEqual([[bob.id], [cal.id], "absent"]);
+  });
+});
+
+describe("who is never notified", () => {
+  test("an agent is never notified, whether assigned, delegated, or mentioned", async () => {
+    const { workspace, ada } = await team();
+    const bot = await agentMember(workspace);
+    const task = await newTask(workspace, ada.credentials, {
+      projectId: engId(workspace),
+      title: "Export",
+      assigneeId: ada.id,
+      delegateId: bot.id,
+      description: "@bot",
+    });
+    await comment(workspace, ada.credentials, task.id, "@bot go");
+    expect(await typesOf(workspace, bot.id)).toEqual([]);
+    const sent = await act(
+      workspace,
+      ada.credentials,
+      "GET",
+      `/api/v1/tasks/${task.id}/subscribers`,
+    );
+    expect(
+      page(ActorSummary)
+        .parse(sent.body)
+        .data.map((each) => each.id),
+    ).toEqual([ada.id]);
+  });
+
+  test("someone who cannot read the project is neither notified nor subscribed when mentioned", async () => {
+    const { workspace, ada, dan } = await team();
+    const task = await newTask(workspace, ada.credentials, {
+      projectId: engId(workspace),
+      title: "Export",
+      description: "@dan",
+    });
+    await comment(workspace, ada.credentials, task.id, "@dan look");
+    expect(await typesOf(workspace, dan.id)).toEqual([]);
+    expect(
+      (await listTasks(workspace, dan.credentials, "subscriber=me")).data,
+    ).toEqual([]);
+  });
+
+  test("a subscriber who left the project keeps the subscription and gets no notification", async () => {
+    const { workspace, ada, bob } = await team();
+    const task = await newTask(workspace, bob.credentials, {
+      projectId: engId(workspace),
+      title: "Export",
+    });
+    const removed = await act(
+      workspace,
+      workspace.admin,
+      "DELETE",
+      `/api/v1/projects/ENG/members/${bob.id}`,
+    );
+    expect(removed.status).toBe(204);
+    await comment(workspace, ada.credentials, task.id, "Still here?");
+    expect(await typesOf(workspace, bob.id)).toEqual([]);
+    const { rows } = await workspace.pool.query(
+      "SELECT 1 FROM task_subscriber WHERE task_id = $1 AND user_id = $2",
+      [task.id, bob.id],
+    );
+    expect(rows).toHaveLength(1);
+  });
+
+  test("a hand-back by the server notifies the assignee with no actor", async () => {
+    const { workspace, ada, bob, cal } = await team();
+    const task = await newTask(workspace, ada.credentials, {
+      projectId: engId(workspace),
+      title: "Export",
+      assigneeId: bob.id,
+      delegateId: cal.id,
+    });
+    await act(
+      workspace,
+      workspace.admin,
+      "DELETE",
+      `/api/v1/projects/ENG/members/${cal.id}`,
+    );
+    const shown = await inbox(workspace, bob.credentials);
+    expect(shown).toMatchObject([
+      { type: "taskReturnedToYou", actor: null, task: { id: task.id } },
+    ]);
+  });
+});
+
+describe("one notification per recipient per task per write", () => {
+  test("a write that assigns a person and completes the task sends that person only taskAssignedToYou", async () => {
+    const { workspace, project, ada, bob, cal } = await team();
+    const task = await newTask(workspace, ada.credentials, {
+      projectId: engId(workspace),
+      title: "Export",
+      assigneeId: cal.id,
+    });
+    await update(workspace, ada.credentials, task.id, {
+      assigneeId: bob.id,
+      statusId: project.statuses.done,
+    });
+    expect(await typesOf(workspace, bob.id)).toEqual(["taskAssignedToYou"]);
+    expect(await typesOf(workspace, cal.id)).toEqual([
+      "taskAssignedToYou",
+      "taskUnassignedFromYou",
+    ]);
+  });
+
+  test("a comment that mentions a subscriber sends them taskCommentMention only", async () => {
+    const { workspace, ada, bob } = await team();
+    const task = await newTask(workspace, ada.credentials, {
+      projectId: engId(workspace),
+      title: "Export",
+    });
+    await comment(workspace, bob.credentials, task.id, "@ada see this");
+    expect(await typesOf(workspace, ada.id)).toEqual(["taskCommentMention"]);
+  });
+});
+
+describe("subscriptions", () => {
+  test("the creator, assignee, delegate, and people mentioned are subscribed by the write itself", async () => {
+    const { workspace, ada, bob, cal } = await team();
+    const eve = await person(workspace, "eve");
+    await setMember(workspace, "ENG", eve.id);
+    const task = await newTask(workspace, ada.credentials, {
+      projectId: engId(workspace),
+      title: "Export",
+      assigneeId: bob.id,
+      delegateId: cal.id,
+      description: "@eve",
+    });
+    const sent = await act(
+      workspace,
+      ada.credentials,
+      "GET",
+      `/api/v1/tasks/${task.id}/subscribers`,
+    );
+    expect(sent.status).toBe(200);
+    expect(
+      page(ActorSummary)
+        .parse(sent.body)
+        .data.map((each) => each.handle)
+        .sort(),
+    ).toEqual(["ada", "bob", "cal", "eve"]);
+  });
+
+  test("a member subscribes and unsubscribes themselves or another member, and both are idempotent", async () => {
+    const { workspace, ada, bob } = await team();
+    const task = await newTask(workspace, ada.credentials, {
+      projectId: engId(workspace),
+      title: "Export",
+    });
+    const path = `/api/v1/tasks/${task.id}/subscribers`;
+    for (let round = 0; round < 2; round++) {
+      expect(
+        (await act(workspace, bob.credentials, "PUT", `${path}/me`)).status,
+      ).toBe(204);
+    }
+    expect(
+      (await listTasks(workspace, bob.credentials, "subscriber=me")).data.map(
+        (each) => each.id,
+      ),
+    ).toEqual([task.id]);
+    for (let round = 0; round < 2; round++) {
+      expect(
+        (await act(workspace, bob.credentials, "DELETE", `${path}/${ada.id}`))
+          .status,
+      ).toBe(204);
+    }
+    expect(
+      (await listTasks(workspace, ada.credentials, "subscriber=me")).data,
+    ).toEqual([]);
+    expect(
+      (await act(workspace, bob.credentials, "PUT", `${path}/${ada.id}`))
+        .status,
+    ).toBe(204);
+    expect(
+      (await listTasks(workspace, ada.credentials, "subscriber=me")).data,
+    ).toHaveLength(1);
+  });
+
+  test("subscribing a person outside the project or an agent is refused, and subscribing creates no event", async () => {
+    const { workspace, ada, dan } = await team();
+    const bot = await agentMember(workspace);
+    const task = await newTask(workspace, ada.credentials, {
+      projectId: engId(workspace),
+      title: "Export",
+    });
+    const before = await workspace.pool.query(
+      "SELECT max(seq) AS seq FROM event",
+    );
+    const path = `/api/v1/tasks/${task.id}/subscribers`;
+    refused(
+      await act(workspace, ada.credentials, "PUT", `${path}/${dan.id}`),
+      "actor-not-member",
+    );
+    refused(
+      await act(workspace, ada.credentials, "PUT", `${path}/${bot.id}`),
+      "actor-not-eligible",
+    );
+    refused(
+      await act(workspace, bot.credentials, "PUT", `${path}/me`),
+      "actor-not-eligible",
+    );
+    refused(
+      await act(workspace, dan.credentials, "PUT", `${path}/me`),
+      "not-found",
+    );
+    expect(
+      (await act(workspace, ada.credentials, "PUT", `${path}/me`)).status,
+    ).toBe(204);
+    const after = await workspace.pool.query(
+      "SELECT max(seq) AS seq FROM event",
+    );
+    expect(after.rows).toEqual(before.rows);
+  });
+
+  test("an unsubscribed person is subscribed again by a later mention", async () => {
+    const { workspace, ada, bob } = await team();
+    const task = await newTask(workspace, ada.credentials, {
+      projectId: engId(workspace),
+      title: "Export",
+      description: "@bob",
+    });
+    await act(
+      workspace,
+      bob.credentials,
+      "DELETE",
+      `/api/v1/tasks/${task.id}/subscribers/me`,
+    );
+    await comment(workspace, ada.credentials, task.id, "plain update");
+    await comment(workspace, ada.credentials, task.id, "@bob again");
+    await comment(workspace, ada.credentials, task.id, "another update");
+    expect(await typesOf(workspace, bob.id)).toEqual([
+      "taskMention",
+      "taskCommentMention",
+      "taskNewComment",
+    ]);
+  });
+
+  test("the subscriber list leaves out subscribers who can no longer read the task", async () => {
+    const { workspace, ada, bob } = await team();
+    const task = await newTask(workspace, bob.credentials, {
+      projectId: engId(workspace),
+      title: "Export",
+    });
+    await act(
+      workspace,
+      workspace.admin,
+      "DELETE",
+      `/api/v1/projects/ENG/members/${bob.id}`,
+    );
+    const sent = await act(
+      workspace,
+      ada.credentials,
+      "GET",
+      `/api/v1/tasks/${task.id}/subscribers`,
+    );
+    expect(page(ActorSummary).parse(sent.body).data).toEqual([]);
+  });
+});
+
+describe("the inbox", () => {
+  test("the inbox shows one item per task, the newest notification, newest task first", async () => {
+    const { workspace, ada, bob } = await team();
+    const first = await newTask(workspace, ada.credentials, {
+      projectId: engId(workspace),
+      title: "First",
+    });
+    const second = await newTask(workspace, ada.credentials, {
+      projectId: engId(workspace),
+      title: "Second",
+    });
+    await comment(workspace, bob.credentials, first.id, "one");
+    await comment(workspace, bob.credentials, second.id, "two");
+    await comment(workspace, bob.credentials, first.id, "three");
+    const shown = await inbox(workspace, ada.credentials);
+    expect(
+      shown.map((each) => [each.task.title, each.comment?.excerpt]),
+    ).toEqual([
+      ["First", "three"],
+      ["Second", "two"],
+    ]);
+  });
+
+  test("the inbox pages with a cursor", async () => {
+    const { workspace, ada, bob } = await team();
+    for (const title of ["One", "Two", "Three"]) {
+      const task = await newTask(workspace, ada.credentials, {
+        projectId: engId(workspace),
+        title,
+      });
+      await comment(workspace, bob.credentials, task.id, title);
+    }
+    await fanOut(database(workspace.pool));
+    const first = NotificationPage.parse(
+      (
+        await act(
+          workspace,
+          ada.credentials,
+          "GET",
+          "/api/v1/notifications?limit=2",
+        )
+      ).body,
+    );
+    const second = NotificationPage.parse(
+      (
+        await act(
+          workspace,
+          ada.credentials,
+          "GET",
+          `/api/v1/notifications?limit=2&cursor=${first.nextCursor}`,
+        )
+      ).body,
+    );
+    expect(
+      [...first.data, ...second.data].map((each) => each.task.title),
+    ).toEqual(["Three", "Two", "One"]);
+    expect(second.nextCursor).toBeNull();
+  });
+
+  test("marking read and unread changes the whole group, and unreadOnly keeps unread groups", async () => {
+    const { workspace, ada, bob } = await team();
+    const task = await newTask(workspace, ada.credentials, {
+      projectId: engId(workspace),
+      title: "Export",
+    });
+    await comment(workspace, bob.credentials, task.id, "one");
+    await comment(workspace, bob.credentials, task.id, "two");
+    const [shown] = await inbox(workspace, ada.credentials);
+    const read = await act(
+      workspace,
+      ada.credentials,
+      "PATCH",
+      `/api/v1/notifications/${shown?.id}`,
+      { read: true },
+    );
+    expect(Notification.parse(read.body).readAt).not.toBeNull();
+    expect(
+      (await rowsOf(workspace, ada.id)).every((row) => row.read_at !== null),
+    ).toBe(true);
+    expect(await inbox(workspace, ada.credentials, "unreadOnly=true")).toEqual(
+      [],
+    );
+    await act(
+      workspace,
+      ada.credentials,
+      "PATCH",
+      `/api/v1/notifications/${shown?.id}`,
+      { read: false },
+    );
+    expect(
+      await inbox(workspace, ada.credentials, "unreadOnly=true"),
+    ).toHaveLength(1);
+  });
+
+  test("a snoozed group is hidden until the snooze ends or new activity arrives", async () => {
+    const { workspace, ada, bob } = await team();
+    const task = await newTask(workspace, ada.credentials, {
+      projectId: engId(workspace),
+      title: "Export",
+    });
+    await comment(workspace, bob.credentials, task.id, "one");
+    const [shown] = await inbox(workspace, ada.credentials);
+    const later = new Date(Date.now() + 3_600_000).toISOString();
+    const snoozed = await act(
+      workspace,
+      ada.credentials,
+      "PATCH",
+      `/api/v1/notifications/${shown?.id}`,
+      { snoozedUntilAt: later },
+    );
+    expect(Notification.parse(snoozed.body).snoozedUntilAt).toBe(later);
+    expect(await inbox(workspace, ada.credentials)).toEqual([]);
+    expect(
+      await inbox(workspace, ada.credentials, "includeSnoozed=true"),
+    ).toHaveLength(1);
+    await comment(workspace, bob.credentials, task.id, "two");
+    expect(await inbox(workspace, ada.credentials)).toMatchObject([
+      { readAt: null, snoozedUntilAt: null, comment: { excerpt: "two" } },
+    ]);
+  });
+
+  test("a snooze whose time has passed shows the group again", async () => {
+    const { workspace, ada, bob } = await team();
+    const task = await newTask(workspace, ada.credentials, {
+      projectId: engId(workspace),
+      title: "Export",
+    });
+    await comment(workspace, bob.credentials, task.id, "one");
+    const [shown] = await inbox(workspace, ada.credentials);
+    const past = new Date(Date.now() - 1000).toISOString();
+    await act(
+      workspace,
+      ada.credentials,
+      "PATCH",
+      `/api/v1/notifications/${shown?.id}`,
+      { snoozedUntilAt: past },
+    );
+    expect(await inbox(workspace, ada.credentials)).toHaveLength(1);
+  });
+
+  test("an archived group comes back unread with new activity", async () => {
+    const { workspace, ada, bob } = await team();
+    const task = await newTask(workspace, ada.credentials, {
+      projectId: engId(workspace),
+      title: "Export",
+    });
+    await comment(workspace, bob.credentials, task.id, "one");
+    const [shown] = await inbox(workspace, ada.credentials);
+    expect(
+      (
+        await act(
+          workspace,
+          ada.credentials,
+          "POST",
+          `/api/v1/notifications/${shown?.id}/archive`,
+        )
+      ).status,
+    ).toBe(204);
+    expect(
+      (
+        await act(
+          workspace,
+          ada.credentials,
+          "POST",
+          `/api/v1/notifications/${shown?.id}/archive`,
+        )
+      ).status,
+    ).toBe(204);
+    expect(await inbox(workspace, ada.credentials)).toEqual([]);
+    refused(
+      await act(
+        workspace,
+        ada.credentials,
+        "PATCH",
+        `/api/v1/notifications/${shown?.id}`,
+        { read: true },
+      ),
+      "not-found",
+    );
+    await comment(workspace, bob.credentials, task.id, "two");
+    expect(await inbox(workspace, ada.credentials)).toMatchObject([
+      { readAt: null, comment: { excerpt: "two" } },
+    ]);
+  });
+
+  test("a notification of a task the reader can no longer read is hidden and cannot be changed", async () => {
+    const { workspace, ada, bob } = await team();
+    const task = await newTask(workspace, ada.credentials, {
+      projectId: engId(workspace),
+      title: "Export",
+      assigneeId: bob.id,
+    });
+    const [shown] = await inbox(workspace, bob.credentials);
+    await act(
+      workspace,
+      workspace.admin,
+      "DELETE",
+      `/api/v1/projects/ENG/members/${bob.id}`,
+    );
+    expect(await inbox(workspace, bob.credentials)).toEqual([]);
+    refused(
+      await act(
+        workspace,
+        bob.credentials,
+        "PATCH",
+        `/api/v1/notifications/${shown?.id}`,
+        { read: true },
+      ),
+      "not-found",
+    );
+    refused(
+      await act(
+        workspace,
+        bob.credentials,
+        "POST",
+        `/api/v1/notifications/${shown?.id}/archive`,
+      ),
+      "not-found",
+    );
+    expect(task.id).toBeDefined();
+  });
+
+  test("another person's notification is not found", async () => {
+    const { workspace, ada, bob } = await team();
+    await newTask(workspace, ada.credentials, {
+      projectId: engId(workspace),
+      title: "Export",
+      assigneeId: bob.id,
+    });
+    const [shown] = await inbox(workspace, bob.credentials);
+    refused(
+      await act(
+        workspace,
+        ada.credentials,
+        "PATCH",
+        `/api/v1/notifications/${shown?.id}`,
+        { read: true },
+      ),
+      "not-found",
+    );
+    refused(
+      await act(
+        workspace,
+        ada.credentials,
+        "POST",
+        "/api/v1/notifications/read-all",
+        { upToId: shown?.id },
+      ),
+      "not-found",
+    );
+  });
+
+  test("pruning deletes notifications archived longer ago than event retention, and keeps the rest", async () => {
+    const { workspace, ada, bob } = await team();
+    const task = await newTask(workspace, ada.credentials, {
+      projectId: engId(workspace),
+      title: "Export",
+    });
+    await comment(workspace, bob.credentials, task.id, "old");
+    await comment(workspace, bob.credentials, task.id, "recent");
+    await comment(workspace, bob.credentials, task.id, "open");
+    await fanOut(database(workspace.pool));
+    await workspace.pool.query(
+      `UPDATE notification SET archived_at = now() - make_interval(days => CASE WHEN event_seq = (SELECT min(event_seq) FROM notification) THEN 400 ELSE 1 END)
+       WHERE event_seq < (SELECT max(event_seq) FROM notification)`,
+    );
+    await pruneExpired(database(workspace.pool));
+    expect(
+      (await inbox(workspace, ada.credentials)).map(
+        (each) => each.comment?.excerpt,
+      ),
+    ).toEqual(["open"]);
+    expect(await rowsOf(workspace, ada.id)).toHaveLength(2);
+  });
+
+  test(`fan-out archives a person's oldest notifications past ${inboxCap}`, async () => {
+    const { workspace, ada, bob } = await team();
+    const task = await newTask(workspace, ada.credentials, {
+      projectId: engId(workspace),
+      title: "Export",
+    });
+    await workspace.pool.query(
+      `INSERT INTO notification (user_id, event_seq, type, task_id, created_at)
+       SELECT $1, -seq, 'taskNewComment', $2, now() FROM generate_series(1, ${inboxCap}) AS seq`,
+      [ada.id, task.id],
+    );
+    await comment(workspace, bob.credentials, task.id, "one more");
+    const { rows } = await workspace.pool.query<{ event_seq: string }>(
+      "SELECT event_seq FROM notification WHERE user_id = $1 AND archived_at IS NOT NULL",
+      [ada.id],
+    );
+    await fanOut(database(workspace.pool));
+    const archived = await workspace.pool.query<{ event_seq: string }>(
+      "SELECT event_seq FROM notification WHERE user_id = $1 AND archived_at IS NOT NULL",
+      [ada.id],
+    );
+    expect(rows).toEqual([]);
+    expect(archived.rows.map((row) => Number(row.event_seq))).toEqual([
+      -inboxCap,
+    ]);
+  });
+});
+
+describe("group actions name a notification (formal/Inbox.tla)", () => {
+  async function loadedThenNewer() {
+    const setup = await team();
+    const { workspace, ada, bob } = setup;
+    const task = await newTask(workspace, ada.credentials, {
+      projectId: engId(workspace),
+      title: "Export",
+    });
+    await comment(workspace, bob.credentials, task.id, "loaded");
+    const [loaded] = await inbox(workspace, ada.credentials);
+    await comment(workspace, bob.credentials, task.id, "arrived later");
+    await fanOut(database(workspace.pool));
+    return { ...setup, loaded: loaded as Notification };
+  }
+
+  const groupActions: [
+    string,
+    (team: Team & { loaded: Notification }) => Promise<unknown>,
+  ][] = [
+    [
+      "mark read",
+      ({ workspace, ada, loaded }) =>
+        act(
+          workspace,
+          ada.credentials,
+          "PATCH",
+          `/api/v1/notifications/${loaded.id}`,
+          { read: true },
+        ),
+    ],
+    [
+      "snooze",
+      ({ workspace, ada, loaded }) =>
+        act(
+          workspace,
+          ada.credentials,
+          "PATCH",
+          `/api/v1/notifications/${loaded.id}`,
+          { snoozedUntilAt: new Date(Date.now() + 3_600_000).toISOString() },
+        ),
+    ],
+    [
+      "archive",
+      ({ workspace, ada, loaded }) =>
+        act(
+          workspace,
+          ada.credentials,
+          "POST",
+          `/api/v1/notifications/${loaded.id}/archive`,
+        ),
+    ],
+    [
+      "mark all read",
+      ({ workspace, ada, loaded }) =>
+        act(
+          workspace,
+          ada.credentials,
+          "POST",
+          "/api/v1/notifications/read-all",
+          { upToId: loaded.id },
+        ),
+    ],
+  ];
+
+  test.each(groupActions)(
+    "%s named by an older notification leaves a newer one unread, unsnoozed, and unarchived",
+    async (_, action) => {
+      const setup = await loadedThenNewer();
+      await action(setup);
+      const rows = await rowsOf(setup.workspace, setup.ada.id);
+      expect(rows.at(-1)).toMatchObject({
+        read_at: null,
+        snoozed_until_at: null,
+        archived_at: null,
+      });
+      expect(await inbox(setup.workspace, setup.ada.credentials)).toMatchObject(
+        [{ readAt: null, comment: { excerpt: "arrived later" } }],
+      );
+    },
+  );
+
+  test("archiving read groups up to a notification leaves a group with newer unread activity in the inbox", async () => {
+    const setup = await loadedThenNewer();
+    const { workspace, ada, loaded } = setup;
+    await act(
+      workspace,
+      ada.credentials,
+      "PATCH",
+      `/api/v1/notifications/${loaded.id}`,
+      { read: true },
+    );
+    const sent = await act(
+      workspace,
+      ada.credentials,
+      "POST",
+      "/api/v1/notifications/archive-read",
+      { upToId: loaded.id },
+    );
+    expect(sent.status).toBe(204);
+    expect(
+      (await rowsOf(workspace, ada.id)).map((row) => row.archived_at !== null),
+    ).toEqual([true, false]);
+    expect(await inbox(workspace, ada.credentials)).toMatchObject([
+      { readAt: null, comment: { excerpt: "arrived later" } },
+    ]);
+  });
+
+  test("archiving read groups skips a group with an unread notification up to that point", async () => {
+    const { workspace, ada, loaded } = await loadedThenNewer();
+    const [newest] = await inbox(workspace, ada.credentials);
+    await act(
+      workspace,
+      ada.credentials,
+      "POST",
+      "/api/v1/notifications/archive-read",
+      { upToId: newest?.id },
+    );
+    expect(
+      (await rowsOf(workspace, ada.id)).every(
+        (row) => row.archived_at === null,
+      ),
+    ).toBe(true);
+    expect(loaded.id).not.toBe(newest?.id);
+  });
+});
+
+describe("who may use the notification routes", () => {
+  test("an agent gets humans-only on every inbox and settings route", async () => {
+    const { workspace } = await team();
+    const bot = await agentMember(workspace);
+    const id = "00000000-0000-7000-8000-000000000000";
+    const calls: [string, string, unknown?][] = [
+      ["GET", "/api/v1/notifications"],
+      ["PATCH", `/api/v1/notifications/${id}`, { read: true }],
+      ["POST", `/api/v1/notifications/${id}/archive`],
+      ["POST", "/api/v1/notifications/read-all", { upToId: id }],
+      ["POST", "/api/v1/notifications/archive-read", { upToId: id }],
+      ["GET", "/api/v1/me/notification-settings"],
+      ["PATCH", "/api/v1/me/notification-settings", {}],
+    ];
+    for (const [method, path, body] of calls) {
+      refused(
+        await act(workspace, bot.credentials, method, path, body),
+        "humans-only",
+      );
+    }
+  });
+
+  test("a token with only the read scope reads the inbox and settings, and changes nothing", async () => {
+    const { workspace, ada, bob } = await team();
+    const task = await newTask(workspace, ada.credentials, {
+      projectId: engId(workspace),
+      title: "Export",
+      assigneeId: bob.id,
+    });
+    const reader = await personalToken(workspace, bob.credentials, ["read"]);
+    const [shown] = await inbox(workspace, reader);
+    expect(
+      (await act(workspace, reader, "GET", "/api/v1/me/notification-settings"))
+        .status,
+    ).toBe(200);
+    expect(
+      (
+        await act(
+          workspace,
+          reader,
+          "GET",
+          `/api/v1/tasks/${task.id}/subscribers`,
+        )
+      ).status,
+    ).toBe(200);
+    const writes: [string, string, unknown?][] = [
+      ["PATCH", `/api/v1/notifications/${shown?.id}`, { read: true }],
+      ["POST", `/api/v1/notifications/${shown?.id}/archive`],
+      ["POST", "/api/v1/notifications/read-all", { upToId: shown?.id }],
+      ["POST", "/api/v1/notifications/archive-read", { upToId: shown?.id }],
+      ["PATCH", "/api/v1/me/notification-settings", {}],
+      ["PUT", `/api/v1/tasks/${task.id}/subscribers/me`],
+      ["DELETE", `/api/v1/tasks/${task.id}/subscribers/me`],
+    ];
+    for (const [method, path, body] of writes) {
+      refused(await act(workspace, reader, method, path, body), "forbidden");
+    }
+  });
+});

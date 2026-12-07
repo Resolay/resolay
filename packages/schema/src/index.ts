@@ -9,6 +9,7 @@ export * from "./health.ts";
 export * from "./identity-providers.ts";
 export * from "./labels.ts";
 export * from "./me.ts";
+export * from "./notifications.ts";
 export * from "./oauth.ts";
 export * from "./openapi.ts";
 export * from "./pagination.ts";

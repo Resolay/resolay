@@ -1,0 +1,88 @@
+import { ActorId, CommentId, TaskId } from "@resolay/schema";
+import { asc, gt, inArray, sql } from "drizzle-orm";
+import type { Database, Transaction } from "../db/client.ts";
+import { event, notification, notificationFanout } from "../db/schema.ts";
+import { type Viewer, visibleColumns, visibleTo } from "./matching.ts";
+import { viewerOf } from "./viewer.ts";
+
+export const inboxCap = 2000;
+const fanOutBatch = 500;
+
+const inboxColumns = {
+  ...visibleColumns,
+  taskId: event.taskId,
+  actorId: event.actorId,
+  actorKind: event.actorKind,
+  occurredAt: event.occurredAt,
+  notifications: event.notifications,
+};
+
+export async function fanOutNotifications(db: Database): Promise<number> {
+  return db.transaction(async (tx) => {
+    const [cursor] = await tx
+      .select({ fanoutSeq: notificationFanout.fanoutSeq })
+      .from(notificationFanout)
+      .for("update", { skipLocked: true });
+    if (!cursor) return 0;
+    const events = await tx
+      .select(inboxColumns)
+      .from(event)
+      .where(gt(event.seq, cursor.fanoutSeq))
+      .orderBy(asc(event.seq))
+      .limit(fanOutBatch);
+    const lastRead = events.at(-1);
+    if (!lastRead) return 0;
+    const viewers = new Map<string, Viewer>();
+    const viewer = async (userId: string) => {
+      const known = viewers.get(userId) ?? (await viewerOf(tx, userId));
+      viewers.set(userId, known);
+      return known;
+    };
+    const rows: (typeof notification.$inferInsert)[] = [];
+    for (const row of events) {
+      if (row.taskId === null) continue;
+      for (const { userId, type } of row.notifications) {
+        const recipient = await viewer(userId);
+        if (recipient.isAgent || !visibleTo(recipient, row)) continue;
+        rows.push({
+          userId,
+          eventSeq: row.seq,
+          type,
+          taskId: TaskId.parse(row.taskId),
+          commentId:
+            row.subject.type === "comment"
+              ? CommentId.parse(row.subject.id)
+              : null,
+          actorId:
+            row.actorKind === "system" ? null : ActorId.parse(row.actorId),
+          createdAt: row.occurredAt,
+        });
+      }
+    }
+    if (rows.length > 0) {
+      await tx.insert(notification).values(rows).onConflictDoNothing();
+      await archivePastCap(tx, [...new Set(rows.map((row) => row.userId))]);
+    }
+    await tx.update(notificationFanout).set({ fanoutSeq: lastRead.seq });
+    return rows.length;
+  });
+}
+
+async function archivePastCap(
+  tx: Transaction,
+  userIds: readonly string[],
+): Promise<void> {
+  await tx
+    .update(notification)
+    .set({ archivedAt: sql`now()`, snoozedUntilAt: null })
+    .where(
+      inArray(
+        notification.id,
+        sql`(SELECT id FROM (
+          SELECT n.id, row_number() OVER (PARTITION BY n.user_id ORDER BY n.event_seq DESC) AS newer
+          FROM ${notification} n
+          WHERE n.user_id IN ${userIds} AND n.archived_at IS NULL
+        ) ranked WHERE ranked.newer > ${inboxCap})`,
+      ),
+    );
+}

@@ -167,7 +167,8 @@ class Model {
       statuses,
       labels: new Map(),
       actors: new Map(),
-      mentions: [],
+      handoffMentions: [],
+      newDescriptionMentions: [],
       graph,
       at: new Date(Date.UTC(2026, 11, 2, 0, 0, this.serial)).toISOString(),
       ids: {

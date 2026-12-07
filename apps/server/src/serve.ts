@@ -59,6 +59,7 @@ export async function serve(config: Config): Promise<void> {
             secretKey,
             egressAllow,
             webApp,
+            emailConfigured: false,
           }).fetch,
           port: config.port,
         });

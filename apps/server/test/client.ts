@@ -24,7 +24,9 @@ export type TestApp = ReturnType<typeof createApp>;
 
 export function appFor(
   { pool }: Pick<TestDatabase, "pool">,
-  overrides: Partial<Pick<AppDependencies, "egressAllow" | "webApp">> = {},
+  overrides: Partial<
+    Pick<AppDependencies, "egressAllow" | "webApp" | "emailConfigured">
+  > = {},
 ): TestApp {
   return createApp({
     pool,
@@ -34,6 +36,7 @@ export function appFor(
     secretKey,
     egressAllow: loopbackAllowed,
     webApp: null,
+    emailConfigured: false,
     ...overrides,
   });
 }

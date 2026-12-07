@@ -246,11 +246,16 @@ export const LabelDeletedEvent = z
   })
   .openapi("LabelDeletedEvent");
 
+const descriptionMentions = z.array(ActorId).optional().openapi({
+  description:
+    "Actors the description mentions as `@handle` that the description before this write did not mention. Present on `task.created`, and on a `task.updated` that changes the description.",
+});
+
 export const TaskCreatedEvent = z
   .object({
     ...envelopeFields,
     type: z.literal("task.created"),
-    data: z.object({ object: Task }),
+    data: z.object({ object: Task, mentions: descriptionMentions }),
   })
   .openapi("TaskCreatedEvent");
 
@@ -258,7 +263,11 @@ export const TaskUpdatedEvent = z
   .object({
     ...envelopeFields,
     type: z.literal("task.updated"),
-    data: z.object({ object: Task, previous: Task.partial() }),
+    data: z.object({
+      object: Task,
+      previous: Task.partial(),
+      mentions: descriptionMentions,
+    }),
   })
   .openapi("TaskUpdatedEvent");
 
