@@ -7,7 +7,7 @@ const steps: Partial<Record<string, 1 | -1>> = {
   ArrowUp: -1,
 };
 
-const ownsKeys =
+export const ownsKeys =
   'input, textarea, select, [contenteditable="true"], [role="menu"], [role="dialog"]';
 
 export function useRowNavigation<List extends HTMLElement>() {
