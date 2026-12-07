@@ -9,6 +9,7 @@ import {
   listTaskSubscribersRoute,
   readAllNotificationsRoute,
   subscribeToTaskRoute,
+  unsubscribeFromEmailRoute,
   unsubscribeFromTaskRoute,
   updateNotificationRoute,
   updateNotificationSettingsRoute,
@@ -34,7 +35,9 @@ import {
 } from "../../db/schema.ts";
 import { readingSubscribersAfter } from "../../db/subscriptions.ts";
 import { locateTask } from "../../db/tasks.ts";
+import { findUser } from "../../db/users.ts";
 import { effectiveSettings } from "../../domain/notification-settings.ts";
+import { unsubscribingUser } from "../../email/unsubscribe-token.ts";
 import type { AppDependencies } from "../app.ts";
 import { type AppEnv, authorize, authorizeHuman } from "../caller.ts";
 import { decodeCursor, pageOf } from "../pagination.ts";
@@ -46,7 +49,7 @@ function personNamed(userId: ActorId | "me", caller: Actor): ActorId {
 
 export function registerNotificationRoutes(
   app: OpenAPIHono<AppEnv>,
-  { db, emailConfigured }: AppDependencies,
+  { db, secretKey, emailConfigured }: AppDependencies,
 ): void {
   const support = { emailConfigured };
 
@@ -210,5 +213,16 @@ export function registerNotificationRoutes(
     if ("denied" in auth) return auth.denied;
     const merged = await mergeSettings(db, auth.user.id, c.req.valid("json"));
     return c.json(effectiveSettings(merged, support), 200);
+  });
+
+  app.openapi(unsubscribeFromEmailRoute, async (c) => {
+    const userId = unsubscribingUser(secretKey, c.req.valid("query").token);
+    if (!userId || !(await findUser(db, userId))) {
+      return problem(c, "forbidden");
+    }
+    await mergeSettings(db, userId, {
+      notificationChannelPreferences: { email: false },
+    });
+    return c.body(null, 204);
   });
 }

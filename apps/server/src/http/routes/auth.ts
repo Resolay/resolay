@@ -46,7 +46,7 @@ type LoginAttempt =
 
 export function registerAuthRoutes(
   app: OpenAPIHono<AppEnv>,
-  { db, publicUrl }: AppDependencies,
+  { db, publicUrl, emailConfigured }: AppDependencies,
 ): void {
   app.openapi(instanceRoute, async (c) => {
     const current = await readWorkspace(db);
@@ -64,6 +64,7 @@ export function registerAuthRoutes(
         workspaceName: current?.name ?? null,
         localLogin: (current?.settings ?? defaultWorkspaceSettings).localLogin,
         ssoProviders,
+        emailConfigured,
       }),
       200,
     );
