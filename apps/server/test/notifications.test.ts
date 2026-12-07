@@ -457,6 +457,120 @@ describe("one notification per recipient per task per write", () => {
   });
 });
 
+describe("comment authors", () => {
+  async function subscriberHandles(
+    workspace: Workspace,
+    as: Credentials,
+    taskId: string,
+  ): Promise<string[]> {
+    const sent = await act(
+      workspace,
+      as,
+      "GET",
+      `/api/v1/tasks/${taskId}/subscribers`,
+    );
+    expect(sent.status).toBe(200);
+    return page(ActorSummary)
+      .parse(sent.body)
+      .data.map((each) => each.handle)
+      .sort();
+  }
+
+  test("a person who comments becomes a subscriber of the task, a hand-off note included", async () => {
+    const { workspace, ada, bob, cal } = await team();
+    const task = await newTask(workspace, ada.credentials, {
+      projectId: engId(workspace),
+      title: "Export",
+      assigneeId: ada.id,
+    });
+    await comment(workspace, bob.credentials, task.id, "Looks good");
+    await update(workspace, ada.credentials, task.id, {
+      assigneeId: ada.id,
+      delegateId: bob.id,
+    });
+    await update(workspace, bob.credentials, task.id, {
+      delegateId: null,
+      handoffNote: "Done",
+    });
+    await act(
+      workspace,
+      cal.credentials,
+      "PUT",
+      `/api/v1/tasks/${task.id}/subscribers/me`,
+    );
+    await act(
+      workspace,
+      cal.credentials,
+      "DELETE",
+      `/api/v1/tasks/${task.id}/subscribers/me`,
+    );
+    expect(
+      await subscriberHandles(workspace, ada.credentials, task.id),
+    ).toEqual(["ada", "bob"]);
+    const handoffOnly = await newTask(workspace, ada.credentials, {
+      projectId: engId(workspace),
+      title: "Hand-off only",
+      assigneeId: ada.id,
+      delegateId: bob.id,
+    });
+    await act(
+      workspace,
+      bob.credentials,
+      "DELETE",
+      `/api/v1/tasks/${handoffOnly.id}/subscribers/me`,
+    );
+    await update(workspace, bob.credentials, handoffOnly.id, {
+      delegateId: null,
+      handoffNote: "Back to you",
+    });
+    expect(
+      await subscriberHandles(workspace, ada.credentials, handoffOnly.id),
+    ).toEqual(["ada", "bob"]);
+  });
+
+  test("an agent that comments is not subscribed", async () => {
+    const { workspace, ada } = await team();
+    const bot = await agentMember(workspace);
+    const task = await newTask(workspace, ada.credentials, {
+      projectId: engId(workspace),
+      title: "Export",
+    });
+    await comment(workspace, bot.credentials, task.id, "Picked this up");
+    await comment(
+      workspace,
+      bot.credentials,
+      task.id,
+      "Step 1",
+      "agent_progress",
+    );
+    expect(
+      await subscriberHandles(workspace, ada.credentials, task.id),
+    ).toEqual(["ada"]);
+  });
+
+  test("a person who commented gets taskNewComment for later comments by others", async () => {
+    const { workspace, ada, bob } = await team();
+    const task = await newTask(workspace, ada.credentials, {
+      projectId: engId(workspace),
+      title: "Export",
+    });
+    await comment(workspace, bob.credentials, task.id, "First thoughts");
+    await comment(workspace, ada.credentials, task.id, "Thanks");
+    expect(await typesOf(workspace, bob.id)).toEqual(["taskNewComment"]);
+  });
+
+  test("a person who comments gets no notification for their own comment", async () => {
+    const { workspace, ada, bob } = await team();
+    const task = await newTask(workspace, ada.credentials, {
+      projectId: engId(workspace),
+      title: "Export",
+    });
+    await comment(workspace, bob.credentials, task.id, "One");
+    await comment(workspace, bob.credentials, task.id, "Two, @bob noted");
+    expect(await typesOf(workspace, bob.id)).toEqual([]);
+  });
+});
+
 describe("subscriptions", () => {
   test("the creator, assignee, delegate, and people mentioned are subscribed by the write itself", async () => {
     const { workspace, ada, bob, cal } = await team();

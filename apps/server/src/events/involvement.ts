@@ -194,7 +194,7 @@ const subscribing: {
   "task.updated": ({ data }) => data.mentions ?? [],
   "task.assigned": ({ data }) => [data.assignee.current?.id],
   "task.delegated": ({ data }) => [data.delegate.current?.id],
-  "comment.created": ({ data }) => data.mentions,
+  "comment.created": ({ actor, data }) => [actor.id, ...data.mentions],
 };
 
 export function subscriptionsOf(
