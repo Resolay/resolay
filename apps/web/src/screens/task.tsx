@@ -688,15 +688,15 @@ function Subscription({ identifier }: { identifier: string }) {
         <h2 className="text-[13px] font-medium text-ink-muted">Activity</h2>
         <ul aria-label="Subscribers" className="ml-auto flex -space-x-1">
           {subscribers.map((person) => (
-            <li
-              key={person.id}
-              title={person.displayName}
-              className="grid size-6 place-items-center rounded-full border-2 border-canvas bg-hover text-[10px] font-semibold text-ink-muted"
-            >
-              <span aria-hidden>
+            <li key={person.id}>
+              <span
+                role="img"
+                aria-label={person.displayName}
+                title={person.displayName}
+                className="grid size-6 place-items-center rounded-full border-2 border-canvas bg-hover text-[10px] font-semibold text-ink-muted"
+              >
                 {person.displayName.slice(0, 1).toUpperCase()}
               </span>
-              <span className="sr-only">{person.displayName}</span>
             </li>
           ))}
         </ul>
