@@ -8,25 +8,19 @@ import type {
 import { and, eq, inArray, or, sql } from "drizzle-orm";
 import type { Content, Segment } from "../chat/content.ts";
 import type { Queryable } from "../db/client.ts";
-import { summaries } from "../db/graph.ts";
 import {
   comment,
-  event,
   notification,
   pushDelivery,
   pushSubscription,
   task,
 } from "../db/schema.ts";
-import { actorRefs, visibleTo } from "../db/tasks.ts";
+import { visibleTo } from "../db/tasks.ts";
 import { findUser } from "../db/users.ts";
 import type { Outcome } from "../events/dispatcher.ts";
 import type { EgressAllowList } from "../events/egress.ts";
 import { httpPost, type PostResult } from "../events/http-post.ts";
-import { toEvent } from "../events/log.ts";
-import {
-  notificationContent,
-  systemWriter,
-} from "../events/notification-content.ts";
+import { notificationRenderer } from "../events/notification-content.ts";
 import { open, type SecretKey } from "../secret-box.ts";
 import { encryptPayload, type PushKeys } from "./encryption.ts";
 import { openPushKeys } from "./subscriptions.ts";
@@ -117,8 +111,8 @@ function plainText(segments: readonly Segment[]): string {
   return segments.map(({ text }) => text).join("");
 }
 
-function bodyOf({ line, excerpt }: Content, commentDeleted: boolean): string {
-  return excerpt && !commentDeleted
+function bodyOf({ line, excerpt }: Content): string {
+  return excerpt
     ? `${plainText(line)}\n${plainText(excerpt)}`
     : plainText(line);
 }
@@ -183,26 +177,7 @@ export async function notificationPushesOf(
       );
     }
   }
-  const [events, tasks, writers] = await Promise.all([
-    db
-      .select()
-      .from(event)
-      .where(
-        inArray(
-          event.seq,
-          rows.map(({ eventSeq }) => eventSeq),
-        ),
-      ),
-    summaries(
-      db,
-      rows.map(({ taskId }) => taskId),
-    ),
-    actorRefs(
-      db,
-      rows.map(({ actorId }) => actorId),
-    ),
-  ]);
-  const eventsBySeq = new Map(events.map((row) => [row.seq, toEvent(row)]));
+  const render = await notificationRenderer(db, publicUrl, rows);
   const pushOf = (row: (typeof rows)[number]): NotificationPush => {
     const drop = (reason: PushDropReason) =>
       ({ kind: "drop", reason }) as const;
@@ -210,27 +185,16 @@ export async function notificationPushesOf(
     if (row.archived) return drop("notification-archived");
     const visible = visibleToActiveReader.get(row.userId);
     if (!visible) return drop("user-deactivated");
-    const shown = tasks.get(row.taskId);
-    if (!shown || !visible.has(row.taskId)) return drop("task-not-visible");
-    const source = eventsBySeq.get(row.eventSeq);
-    if (!source) return drop("event-pruned");
-    const taskUrl = new URL(`/tasks/${shown.identifier}`, publicUrl).href;
-    const content = notificationContent({
-      type: row.type,
-      event: source,
-      writer:
-        (row.actorId && writers.get(row.actorId)?.displayName) ?? systemWriter,
-      task: { identifier: shown.identifier, title: shown.title },
-      taskUrl,
-    });
-    if (!content) return drop("nothing-to-send");
+    if (!visible.has(row.taskId)) return drop("task-not-visible");
+    const rendered = render(row);
+    if (rendered.kind === "unrendered") return drop(rendered.reason);
     return {
       kind: "send",
       payload: {
         notificationId: row.notificationId,
-        title: `${shown.identifier} ${shown.title}`,
-        body: bodyOf(content, row.commentDeleted),
-        url: taskUrl,
+        title: `${rendered.task.identifier} ${rendered.task.title}`,
+        body: bodyOf(rendered.content),
+        url: rendered.taskUrl,
         tag: row.taskId,
       },
     };

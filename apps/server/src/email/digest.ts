@@ -25,25 +25,19 @@ import {
 } from "nodemailer";
 import type { EmailConfig } from "../config.ts";
 import type { Database, Queryable } from "../db/client.ts";
-import { summaries } from "../db/graph.ts";
 import { awake } from "../db/notifications.ts";
 import {
   appUser,
   comment,
-  event,
   notification,
   notificationEmail,
   notificationSettings,
   task,
 } from "../db/schema.ts";
-import { actorRefs, visibleTo } from "../db/tasks.ts";
+import { visibleTo } from "../db/tasks.ts";
 import { findUser } from "../db/users.ts";
 import type { DispatcherDependencies, Outcome } from "../events/dispatcher.ts";
-import { toEvent } from "../events/log.ts";
-import {
-  notificationContent,
-  systemWriter,
-} from "../events/notification-content.ts";
+import { notificationRenderer } from "../events/notification-content.ts";
 import { type DigestGroup, digestMessage } from "./digest-message.ts";
 import { emailUnsubscribeToken } from "./unsubscribe-token.ts";
 
@@ -205,49 +199,17 @@ async function unreadGroups(
     )
     .orderBy(asc(notification.eventSeq));
   if (rows.length === 0) return [];
-  const [events, tasks, writers] = await Promise.all([
-    db
-      .select()
-      .from(event)
-      .where(
-        inArray(
-          event.seq,
-          rows.map((row) => row.eventSeq),
-        ),
-      ),
-    summaries(
-      db,
-      rows.map((row) => row.taskId),
-    ),
-    actorRefs(
-      db,
-      rows.map((row) => row.actorId),
-    ),
-  ]);
-  const eventsBySeq = new Map(events.map((row) => [row.seq, toEvent(row)]));
+  const render = await notificationRenderer(db, publicUrl, rows);
   const groups = new Map<TaskId, DigestGroup & { newestSeq: number }>();
   for (const row of rows) {
-    const shown = tasks.get(row.taskId);
-    const source = eventsBySeq.get(row.eventSeq);
-    if (!shown || !source) continue;
-    const taskUrl = new URL(`/tasks/${shown.identifier}`, publicUrl).href;
-    const content = notificationContent({
-      type: row.type,
-      event: source,
-      writer:
-        (row.actorId && writers.get(row.actorId)?.displayName) ?? systemWriter,
-      task: { identifier: shown.identifier, title: shown.title },
-      taskUrl,
-    });
-    if (!content) continue;
+    const rendered = render(row);
+    if (rendered.kind === "unrendered") continue;
     const group = groups.get(row.taskId) ?? {
-      taskUrl,
+      taskUrl: rendered.taskUrl,
       lines: [],
       newestSeq: row.eventSeq,
     };
-    group.lines.push(
-      row.commentDeleted ? { ...content, excerpt: null } : content,
-    );
+    group.lines.push(rendered.content);
     group.newestSeq = row.eventSeq;
     groups.set(row.taskId, group);
   }
