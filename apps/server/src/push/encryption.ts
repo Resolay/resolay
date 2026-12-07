@@ -8,7 +8,7 @@ import {
 
 export type PushKeys = { p256dh: string; auth: string };
 
-export type EncryptionSeed = { salt: Buffer; ephemeralPrivateKey: Buffer };
+type EncryptionSeed = { salt: Buffer; ephemeralPrivateKey: Buffer };
 
 const curve = "prime256v1";
 const recordSize = 4096;

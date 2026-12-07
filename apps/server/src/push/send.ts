@@ -27,10 +27,10 @@ import { encryptPayload, type PushKeys } from "./encryption.ts";
 import { openPushKeys } from "./subscriptions.ts";
 import { type VapidKeys, vapidAuthorization } from "./vapid.ts";
 
-export const pushPayloadMaxBytes = 3000;
+const pushPayloadMaxBytes = 3000;
 const timeToLiveSeconds = 86_400;
 
-export type PushDropReason =
+type PushDropReason =
   | "notification-read"
   | "notification-archived"
   | "user-deactivated"
@@ -44,7 +44,7 @@ export type NotificationPush =
 
 export type PushTarget = { endpoint: URL; keys: PushKeys };
 
-export type PushDeliveryKey = { subscriptionId: string; eventSeq: number };
+type PushDeliveryKey = { subscriptionId: string; eventSeq: number };
 
 export function pushDeliveryKey({
   subscriptionId,

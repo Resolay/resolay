@@ -18,16 +18,12 @@ import { keyedHash, open, type SecretKey, seal } from "../secret-box.ts";
 import type { PushKeys } from "./encryption.ts";
 import { readVapidKeys } from "./vapid.ts";
 
-export const testRequestsPerWindow = 3;
+const testRequestsPerWindow = 3;
 export const testRequestWindowMinutes = 1;
 
 const endpointKeyPurpose = "resolay push endpoint";
 
-export function endpointHashOf(secretKey: SecretKey, endpoint: string): Buffer {
-  return keyedHash(secretKey, endpointKeyPurpose, endpoint);
-}
-
-export type StoredPushSubscription = typeof pushSubscription.$inferSelect;
+type StoredPushSubscription = typeof pushSubscription.$inferSelect;
 
 export function toPushSubscription(
   row: Pick<
@@ -48,11 +44,10 @@ export function toPushSubscription(
 }
 
 export function openPushKeys(secretKey: SecretKey, sealed: Buffer): PushKeys {
-  const { p256dh, auth } = JSON.parse(open(secretKey, sealed)) as PushKeys;
-  return { p256dh, auth };
+  return JSON.parse(open(secretKey, sealed));
 }
 
-export type PushSubscriber = { userId: ActorId; sessionIdHash: Buffer };
+type PushSubscriber = { userId: ActorId; sessionIdHash: Buffer };
 
 export type Registration =
   | { kind: "vapid-key-changed" }
@@ -75,7 +70,11 @@ export async function registerPushSubscription(
     .where(and(eq(webSession.idHash, subscriber.sessionIdHash), liveSession))
     .for("no key update");
   if (!session) return { kind: "session-ended" };
-  const endpointHash = endpointHashOf(secretKey, request.endpoint);
+  const endpointHash = keyedHash(
+    secretKey,
+    endpointKeyPurpose,
+    request.endpoint,
+  );
   const [own] = await tx
     .select()
     .from(pushSubscription)
@@ -101,10 +100,6 @@ export async function registerPushSubscription(
         eq(pushSubscription.sessionIdHash, subscriber.sessionIdHash),
       ),
     );
-  const keys: PushKeys = {
-    p256dh: request.keys.p256dh,
-    auth: request.keys.auth,
-  };
   const row = one(
     await tx
       .insert(pushSubscription)
@@ -114,7 +109,7 @@ export async function registerPushSubscription(
         channel: request.channel,
         endpoint: seal(secretKey, request.endpoint),
         endpointHash,
-        keys: seal(secretKey, JSON.stringify(keys)),
+        keys: seal(secretKey, JSON.stringify(request.keys)),
         endpointHint: new URL(request.endpoint).host,
       })
       .returning(),
@@ -122,7 +117,7 @@ export async function registerPushSubscription(
   return { kind: "registered", row };
 }
 
-export type TestPushRequest =
+type TestPushRequest =
   | { kind: "queued" }
   | { kind: "limited"; retryAfterSeconds: number };
 

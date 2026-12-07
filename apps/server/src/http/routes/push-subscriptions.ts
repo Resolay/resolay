@@ -16,19 +16,10 @@ import {
   toPushSubscription,
 } from "../../push/subscriptions.ts";
 import type { AppDependencies } from "../app.ts";
-import {
-  type AppEnv,
-  authorizeHuman,
-  authorizeSession,
-  type Caller,
-} from "../caller.ts";
+import { type AppEnv, authorizeHuman, authorizeSession } from "../caller.ts";
 import { decodeCursor, pageOf } from "../pagination.ts";
 import { problem } from "../problem.ts";
 import { urlAllowed } from "./webhooks.ts";
-
-function sessionIdHashOf({ credential }: Caller): Buffer | null {
-  return credential.kind === "session" ? sha256(credential.sessionId) : null;
-}
 
 export function registerPushSubscriptionRoutes(
   app: OpenAPIHono<AppEnv>,
@@ -53,7 +44,9 @@ export function registerPushSubscriptionRoutes(
       )
       .orderBy(desc(pushSubscription.id))
       .limit(limit + 1);
-    const own = sessionIdHashOf(auth.caller);
+    const { credential } = auth.caller;
+    const own =
+      credential.kind === "session" ? sha256(credential.sessionId) : null;
     return c.json(
       pageOf(rows, limit, (row) => toPushSubscription(row, own)),
       200,
