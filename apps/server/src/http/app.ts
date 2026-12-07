@@ -26,6 +26,7 @@ import { registerCommentRoutes } from "./routes/comments.ts";
 import { registerEventRoutes } from "./routes/events.ts";
 import { registerIdentityProviderRoutes } from "./routes/identity-providers.ts";
 import { registerLabelRoutes } from "./routes/labels.ts";
+import { registerNotificationRoutes } from "./routes/notifications.ts";
 import { registerOAuthRoutes } from "./routes/oauth.ts";
 import { registerProjectRoutes } from "./routes/projects.ts";
 import { registerSsoRoutes } from "./routes/sso.ts";
@@ -45,6 +46,7 @@ export type AppDependencies = {
   secretKey: SecretKey;
   egressAllow: EgressAllowList;
   webApp: WebApp | null;
+  emailConfigured: boolean;
 };
 
 export function createApp(dependencies: AppDependencies) {
@@ -99,6 +101,7 @@ export function createApp(dependencies: AppDependencies) {
   registerEventRoutes(app, dependencies);
   registerWebhookRoutes(app, dependencies);
   registerChatIntegrationRoutes(app, dependencies);
+  registerNotificationRoutes(app, dependencies);
   registerSsoRoutes(app, dependencies);
   registerIdentityProviderRoutes(app, dependencies);
   app.all("/api/*", (c) => problem(c, "not-found"));

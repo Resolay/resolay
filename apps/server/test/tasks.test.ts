@@ -1086,6 +1086,7 @@ describe("task events", () => {
     ]);
     expect(eventsOfType(events, "task.created")[0]?.data).toEqual({
       object: created.task,
+      mentions: [],
     });
     expect(eventsOfType(events, "task.assigned")[0]?.data).toMatchObject({
       assignee: { previous: null, current: human(bob.id, "bob") },

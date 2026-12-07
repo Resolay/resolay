@@ -18,6 +18,7 @@ import {
   chatIntegration,
   chatPing,
   event,
+  notification,
   webhookDelivery,
   webhookSubscription,
 } from "../db/schema.ts";
@@ -25,6 +26,7 @@ import { readWorkspace } from "../db/workspace.ts";
 import { open, type SecretKey } from "../secret-box.ts";
 import type { EgressAllowList } from "./egress.ts";
 import { postJson } from "./http-post.ts";
+import { fanOutNotifications } from "./inbox.ts";
 import {
   type EventRow,
   eventsChannel,
@@ -336,7 +338,7 @@ async function chatSendersOf(
 }
 
 export async function fanOut(db: Database): Promise<number> {
-  let inserted = 0;
+  let inserted = await fanOutNotifications(db);
   for (const queue of eventFedQueues) {
     for (const ownerId of await sendingOwnerIds(db, queue)) {
       inserted += await queue.fanOutOne(db, ownerId);
@@ -721,6 +723,11 @@ export async function pruneExpired(db: Database): Promise<void> {
   for (const queue of queues) {
     await db.delete(queue.deliveries).where(queue.prunable);
   }
+  await db
+    .delete(notification)
+    .where(
+      sql`${notification.archivedAt} < now() - make_interval(days => ${workspace.settings.eventRetentionDays})`,
+    );
   await db
     .update(webhookSubscription)
     .set({ previousSecret: null })

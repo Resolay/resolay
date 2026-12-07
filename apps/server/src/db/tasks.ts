@@ -85,6 +85,7 @@ import {
   taskAlias,
   taskChange,
   taskLabel,
+  taskSubscriber,
 } from "./schema.ts";
 
 export type TaskWriteRefusal =
@@ -490,8 +491,8 @@ async function newRowIds(tx: Transaction): Promise<NewRowIds> {
   return NewRowIds.parse(rows[0]);
 }
 
-async function actorRefs(
-  tx: Transaction,
+export async function actorRefs(
+  tx: Queryable,
   ids: readonly (ActorId | null | undefined)[],
 ): Promise<Map<ActorId, ActorRef>> {
   const wanted = [...new Set(ids)].flatMap((id) => (id ? [id] : []));
@@ -525,6 +526,18 @@ export async function resolveMentions(
     const id = byHandle.get(handle);
     return id ? [ActorId.parse(id)] : [];
   });
+}
+
+async function newlyMentioned(
+  db: Queryable,
+  before: string,
+  after: string,
+): Promise<ActorId[]> {
+  const earlier = new Set(mentionedHandles(before));
+  const added = mentionedHandles(after).filter(
+    (handle) => !earlier.has(handle),
+  );
+  return resolveMentions(db, added.map((handle) => `@${handle}`).join(" "));
 }
 
 type Placements = TaskContext["labels"];
@@ -590,9 +603,17 @@ async function loadContext(
       patch.assigneeId,
       patch.delegateId,
     ]),
-    mentions: patch.handoffNote
+    handoffMentions: patch.handoffNote
       ? await resolveMentions(tx, patch.handoffNote)
       : [],
+    newDescriptionMentions:
+      patch.description === undefined
+        ? []
+        : await newlyMentioned(
+            tx,
+            before?.task.description ?? "",
+            patch.description,
+          ),
     graph: await graphContext(tx, before, patch, moved),
     at: ids.at,
     ids: { change: ids.change, comment: ids.comment },
@@ -1205,6 +1226,22 @@ export async function listTasks(
         query.holder === undefined
           ? undefined
           : eq(task.holderId, actorOf(query.holder)),
+        query.subscriber === undefined
+          ? undefined
+          : exists(
+              db
+                .select({ found: sql`1` })
+                .from(taskSubscriber)
+                .where(
+                  and(
+                    eq(taskSubscriber.taskId, task.id),
+                    eq(
+                      taskSubscriber.userId,
+                      actorOf(query.subscriber) as ActorId,
+                    ),
+                  ),
+                ),
+            ),
         query.label === undefined
           ? undefined
           : exists(

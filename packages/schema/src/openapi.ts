@@ -53,6 +53,18 @@ import {
   updateLabelRoute,
 } from "./labels.ts";
 import { meRoute } from "./me.ts";
+import {
+  archiveNotificationRoute,
+  archiveReadNotificationsRoute,
+  getNotificationSettingsRoute,
+  listNotificationsRoute,
+  listTaskSubscribersRoute,
+  readAllNotificationsRoute,
+  subscribeToTaskRoute,
+  unsubscribeFromTaskRoute,
+  updateNotificationRoute,
+  updateNotificationSettingsRoute,
+} from "./notifications.ts";
 import { oauthRevokeRoute, oauthTokenRoute } from "./oauth.ts";
 import {
   createProjectRoute,
@@ -207,6 +219,16 @@ export const contractRoutes = [
   createCommentRoute,
   updateCommentRoute,
   deleteCommentRoute,
+  listTaskSubscribersRoute,
+  subscribeToTaskRoute,
+  unsubscribeFromTaskRoute,
+  listNotificationsRoute,
+  updateNotificationRoute,
+  archiveNotificationRoute,
+  readAllNotificationsRoute,
+  archiveReadNotificationsRoute,
+  getNotificationSettingsRoute,
+  updateNotificationSettingsRoute,
   listEventsRoute,
   listWebhooksRoute,
   createWebhookRoute,

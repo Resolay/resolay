@@ -37,7 +37,7 @@ const removedActorId = sql<
   string | null
 >`CASE WHEN ${event.type} = ${"project.member_removed"} THEN ${event.data}->'object'->'actor'->>'id' END`;
 
-const visibleColumns = {
+export const visibleColumns = {
   seq: event.seq,
   type: event.type,
   subject: { type: event.subjectType, id: event.subjectId },

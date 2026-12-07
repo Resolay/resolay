@@ -13,6 +13,9 @@ import {
   type Email,
   type LabelGroupId,
   type LabelId,
+  type NotificationId,
+  type NotificationSettings,
+  NotificationType,
   type ProjectId,
   ProjectRole,
   projectKeyPattern,
@@ -50,6 +53,8 @@ import {
   uuid,
 } from "drizzle-orm/pg-core";
 
+export type NotificationRecipient = { userId: ActorId; type: NotificationType };
+
 const bytea = customType<{ data: Buffer; driverData: Buffer }>({
   dataType: () => "bytea",
 });
@@ -59,7 +64,7 @@ const instant = () => timestamp({ withTimezone: true, mode: "date" });
 const uuidv7 = () => uuid().default(sql`uuidv7()`);
 
 function literalList(values: readonly string[]): SQL {
-  if (values.some((value) => !/^[a-z_:.]+$/.test(value))) {
+  if (values.some((value) => !/^[a-zA-Z_:.]+$/.test(value))) {
     throw new Error(`Not a plain enum value list: ${values.join(", ")}`);
   }
   return sql.raw(values.map((value) => `'${value}'`).join(", "));
@@ -395,6 +400,10 @@ export const event = pgTable(
     involvedActorIds: uuid().array().notNull().default(sql`'{}'`),
     notifiesChannel: boolean().notNull().default(false),
     notifiedActorIds: uuid().array().notNull().default(sql`'{}'`),
+    notifications: jsonb()
+      .notNull()
+      .default([])
+      .$type<NotificationRecipient[]>(),
   },
   (table) => [
     index("event_occurred_at").on(table.occurredAt),
@@ -922,3 +931,87 @@ export const idempotencyKey = pgTable(
   },
   (table) => [primaryKey({ columns: [table.actorId, table.key] })],
 );
+
+export const taskSubscriber = pgTable(
+  "task_subscriber",
+  {
+    taskId: uuid()
+      .notNull()
+      .references(() => task.id, { onDelete: "cascade" })
+      .$type<TaskId>(),
+    userId: uuid()
+      .notNull()
+      .references(() => appUser.actorId)
+      .$type<ActorId>(),
+    createdAt: instant().notNull().defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.taskId, table.userId] }),
+    index("task_subscriber_user").on(table.userId),
+  ],
+);
+
+export const notification = pgTable(
+  "notification",
+  {
+    id: uuidv7().primaryKey().$type<NotificationId>(),
+    userId: uuid()
+      .notNull()
+      .references(() => appUser.actorId)
+      .$type<ActorId>(),
+    eventSeq: seq().notNull(),
+    type: text().notNull().$type<NotificationType>(),
+    taskId: uuid()
+      .notNull()
+      .references(() => task.id, { onDelete: "cascade" })
+      .$type<TaskId>(),
+    commentId: uuid()
+      .references(() => comment.id)
+      .$type<CommentId>(),
+    actorId: uuid()
+      .references(() => actor.id)
+      .$type<ActorId>(),
+    createdAt: instant().notNull(),
+    readAt: instant(),
+    snoozedUntilAt: instant(),
+    archivedAt: instant(),
+    emailedAt: instant(),
+  },
+  (table) => [
+    unique("notification_user_event").on(table.userId, table.eventSeq),
+    check(
+      "notification_type",
+      sql`${table.type} IN (${literalList(NotificationType.options)})`,
+    ),
+    index("notification_group")
+      .on(table.userId, table.taskId, table.eventSeq)
+      .where(sql`${table.archivedAt} IS NULL`),
+    index("notification_unemailed")
+      .on(table.userId, table.createdAt)
+      .where(
+        sql`${table.readAt} IS NULL AND ${table.emailedAt} IS NULL AND ${table.archivedAt} IS NULL`,
+      ),
+  ],
+);
+
+export const notificationFanout = pgTable(
+  "notification_fanout",
+  {
+    id: boolean().primaryKey().default(true),
+    fanoutSeq: seq().notNull(),
+  },
+  (table) => [check("notification_fanout_singleton", sql`${table.id}`)],
+);
+
+export const notificationSettings = pgTable("notification_settings", {
+  userId: uuid()
+    .primaryKey()
+    .references(() => appUser.actorId)
+    .$type<ActorId>(),
+  categoryPreferences: jsonb()
+    .notNull()
+    .$type<NotificationSettings["notificationCategoryPreferences"]>(),
+  channelPreferences: jsonb()
+    .notNull()
+    .$type<NotificationSettings["notificationChannelPreferences"]>(),
+});

@@ -1,5 +1,12 @@
-import type { ActorId, ChatEventType, EventType } from "@resolay/schema";
+import {
+  ActorId,
+  type ChatEventType,
+  type EventType,
+  NotificationType,
+  type TaskId,
+} from "@resolay/schema";
 import { closedBy } from "../chat/content.ts";
+import type { NotificationRecipient } from "../db/schema.ts";
 import type { NewEvent } from "./log.ts";
 
 type EventOf<Type extends EventType> = Extract<NewEvent, { type: Type }>;
@@ -105,6 +112,105 @@ function changeIdOf(event: NewEvent): string | null {
     default:
       return null;
   }
+}
+
+type Drafted = { userId: string | null | undefined; type: NotificationType };
+
+type InboxRule<Type extends EventType> = (
+  event: EventOf<Type>,
+  subscribers: readonly ActorId[],
+) => readonly Drafted[];
+
+const each =
+  (type: NotificationType) =>
+  (ids: readonly (string | null | undefined)[]): Drafted[] =>
+    ids.map((userId) => ({ userId, type }));
+
+const inboxRules: { [Type in EventType]?: InboxRule<Type> } = {
+  "task.assigned": ({ data }) => [
+    { userId: data.assignee.current?.id, type: "taskAssignedToYou" },
+    { userId: data.assignee.previous?.id, type: "taskUnassignedFromYou" },
+  ],
+  "task.delegated": ({ data: { delegate, object } }) =>
+    delegate.current
+      ? [{ userId: delegate.current.id, type: "taskDelegatedToYou" }]
+      : object.holderId !== null && object.holderId === object.assigneeId
+        ? [{ userId: object.assigneeId, type: "taskReturnedToYou" }]
+        : [],
+  "task.created": ({ data }) => each("taskMention")(data.mentions ?? []),
+  "task.updated": (event, subscribers) => [
+    ...each("taskMention")(event.data.mentions ?? []),
+    ...(closedBy(event) ? each("taskStatusChanged")(subscribers) : []),
+    ...("priority" in event.data.previous && event.data.object.priority === 1
+      ? each("taskPriorityUrgent")(subscribers)
+      : []),
+  ],
+  "comment.created": ({ data }, subscribers) => [
+    ...each("taskCommentMention")(data.mentions),
+    ...(data.object.type === "comment"
+      ? each("taskNewComment")(subscribers)
+      : []),
+  ],
+  "task.unblocked": (_, subscribers) => each("taskUnblocked")(subscribers),
+};
+
+const precedence = (type: NotificationType) =>
+  NotificationType.options.indexOf(type);
+
+export function notificationsPerEvent(
+  events: readonly NewEvent[],
+  subscribersOf: ReadonlyMap<string, readonly ActorId[]>,
+): NotificationRecipient[][] {
+  const chosen = new Map<string, NotificationRecipient & { index: number }>();
+  events.forEach((event, index) => {
+    const rule = inboxRules[event.type] as InboxRule<EventType> | undefined;
+    if (!rule || event.taskId === null) return;
+    const subscribers = subscribersOf.get(event.taskId) ?? [];
+    for (const { userId, type } of rule(event as never, subscribers)) {
+      const recipient = unlessWriter(event, userId ?? null);
+      if (recipient === null) continue;
+      const key = `${event.taskId} ${recipient}`;
+      const held = chosen.get(key);
+      if (held && precedence(held.type) <= precedence(type)) continue;
+      chosen.set(key, { userId: ActorId.parse(recipient), type, index });
+    }
+  });
+  const perEvent = events.map((): NotificationRecipient[] => []);
+  for (const { index, userId, type } of chosen.values()) {
+    perEvent[index]?.push({ userId, type });
+  }
+  return perEvent;
+}
+
+const subscribing: {
+  [Type in EventType]?: (
+    event: EventOf<Type>,
+  ) => readonly (string | null | undefined)[];
+} = {
+  "task.created": ({ data }) => [
+    data.object.creatorId,
+    ...(data.mentions ?? []),
+  ],
+  "task.updated": ({ data }) => data.mentions ?? [],
+  "task.assigned": ({ data }) => [data.assignee.current?.id],
+  "task.delegated": ({ data }) => [data.delegate.current?.id],
+  "comment.created": ({ actor, data }) => [actor.id, ...data.mentions],
+};
+
+export function subscriptionsOf(
+  events: readonly NewEvent[],
+): { taskId: TaskId; userId: ActorId }[] {
+  return events.flatMap((event) => {
+    const rule = subscribing[event.type] as
+      | ((event: NewEvent) => readonly (string | null | undefined)[])
+      | undefined;
+    const { taskId } = event;
+    if (!rule || taskId === null) return [];
+    return actorIds(rule(event)).map((id) => ({
+      taskId,
+      userId: ActorId.parse(id),
+    }));
+  });
 }
 
 export function notifiedActorIdsPerEvent(

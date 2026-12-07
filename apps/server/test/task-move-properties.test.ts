@@ -146,7 +146,8 @@ test("a move lands the task in the target with a target status chosen by name, t
         statuses: [...drafted.targetStatuses, ...drafted.sourceStatuses],
         labels,
         actors: new Map(people.map((ref) => [ref.id, ref])),
-        mentions: [],
+        handoffMentions: [],
+        newDescriptionMentions: [],
         graph: noGraph,
         at: "2026-12-06T00:00:00.000Z",
         ids: {

@@ -93,7 +93,7 @@ export const problemCatalog = {
   },
   "actor-not-eligible": {
     status: 422,
-    title: "The actor does not exist, is deactivated, or is the system actor",
+    title: "The actor does not exist, is deactivated, or cannot take this role",
   },
   "invalid-move-target": {
     status: 422,
@@ -105,7 +105,8 @@ export const problemCatalog = {
   },
   "actor-not-member": {
     status: 422,
-    title: "An assignee or delegate must be an active member of the project",
+    title:
+      "An assignee, delegate, or subscriber must be an active member of the project",
   },
   "handoff-without-change": {
     status: 422,
