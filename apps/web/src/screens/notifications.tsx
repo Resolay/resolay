@@ -176,7 +176,8 @@ function ChannelPreferences() {
   );
 }
 
-const devicePushLines: Record<Exclude<DevicePush, "unavailable">, string> = {
+const devicePushLines: Record<DevicePush, string> = {
+  unavailable: "Push notifications are not available.",
   "add-to-home-screen": "Add Resolay to your Home Screen to get notifications.",
   blocked: "Notifications are blocked in this browser's settings.",
   off: "Push notifications are off for this device.",
@@ -207,87 +208,84 @@ function PushNotifications() {
     mutationFn: () => api.request(testPushSubscriptionsRoute),
   });
   const shown = devicePushOf({
-    vapidPublicKey: instance.vapidPublicKey,
+    pushOn: instance.vapidPublicKey !== null,
     iosOutsideTheApp: iosOutsideTheApp(),
     pushManager: pushManagerOn,
     permission: pushManagerOn ? Notification.permission : "default",
     registered: subscriptions.some(({ current }) => current),
   });
-  if (shown === "unavailable") {
-    return (
-      <Section title="Push notifications">
-        <p className="-mt-2 text-[13px] text-ink-muted">
-          Push notifications are not available.
-        </p>
-      </Section>
-    );
-  }
   return (
     <Section title="Push notifications">
       <p className="-mt-2 text-[13px] text-ink-muted">
         {devicePushLines[shown]}
       </p>
-      {shown === "off" ? (
-        <div>
-          <Button
-            variant="primary"
-            disabled={turnOn.isPending}
-            onClick={() => turnOn.mutate(Notification.requestPermission())}
-          >
-            Turn on push notifications
-          </Button>
-        </div>
-      ) : null}
-      <ErrorAlert error={turnOn.error} />
-      {subscriptions.length === 0 ? (
-        <p className="text-[13px] text-ink-faint">No devices.</p>
-      ) : (
-        <ul aria-label="Devices" className={rows}>
-          {subscriptions.map((subscription) => {
-            const channel = channels.find(
-              ({ key }) => key === subscription.channel,
-            )?.label;
-            return (
-              <li key={subscription.id} className={row}>
-                <span className="font-medium">{channel}</span>
-                <span className="flex-1 truncate text-ink-muted">
-                  {subscription.endpointHint}
-                </span>
-                {subscription.current ? (
-                  <span className="text-xs text-ink-muted">This device</span>
-                ) : null}
-                <When at={subscription.createdAt} />
-                <Button
-                  variant="ghost"
-                  aria-label={
-                    subscription.current
-                      ? "Remove this device"
-                      : `Remove ${channel} device ${subscription.endpointHint}`
-                  }
-                  disabled={remove.isPending}
-                  onClick={() => remove.mutate(subscription)}
-                >
-                  Remove
-                </Button>
-              </li>
-            );
-          })}
-        </ul>
-      )}
-      <ErrorAlert error={remove.error} />
-      {subscriptions.length === 0 ? null : (
-        <div className="flex items-center gap-3">
-          <Button disabled={test.isPending} onClick={() => test.mutate()}>
-            Send a test push
-          </Button>
-          {test.isSuccess ? (
-            <p role="status" className="text-xs text-ink-muted">
-              Test push queued.
-            </p>
+      {shown === "unavailable" ? null : (
+        <>
+          {shown === "off" ? (
+            <div>
+              <Button
+                variant="primary"
+                disabled={turnOn.isPending}
+                onClick={() => turnOn.mutate(Notification.requestPermission())}
+              >
+                Turn on push notifications
+              </Button>
+            </div>
           ) : null}
-        </div>
+          <ErrorAlert error={turnOn.error} />
+          {subscriptions.length === 0 ? (
+            <p className="text-[13px] text-ink-faint">No devices.</p>
+          ) : (
+            <ul aria-label="Devices" className={rows}>
+              {subscriptions.map((subscription) => {
+                const channel = channels.find(
+                  ({ key }) => key === subscription.channel,
+                )?.label;
+                return (
+                  <li key={subscription.id} className={row}>
+                    <span className="font-medium">{channel}</span>
+                    <span className="flex-1 truncate text-ink-muted">
+                      {subscription.endpointHint}
+                    </span>
+                    {subscription.current ? (
+                      <span className="text-xs text-ink-muted">
+                        This device
+                      </span>
+                    ) : null}
+                    <When at={subscription.createdAt} />
+                    <Button
+                      variant="ghost"
+                      aria-label={
+                        subscription.current
+                          ? "Remove this device"
+                          : `Remove ${channel} device ${subscription.endpointHint}`
+                      }
+                      disabled={remove.isPending}
+                      onClick={() => remove.mutate(subscription)}
+                    >
+                      Remove
+                    </Button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+          <ErrorAlert error={remove.error} />
+          {subscriptions.length === 0 ? null : (
+            <div className="flex items-center gap-3">
+              <Button disabled={test.isPending} onClick={() => test.mutate()}>
+                Send a test push
+              </Button>
+              {test.isSuccess ? (
+                <p role="status" className="text-xs text-ink-muted">
+                  Test push queued.
+                </p>
+              ) : null}
+            </div>
+          )}
+          <ErrorAlert error={test.error} />
+        </>
       )}
-      <ErrorAlert error={test.error} />
     </Section>
   );
 }

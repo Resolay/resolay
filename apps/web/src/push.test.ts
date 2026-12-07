@@ -169,7 +169,7 @@ describe("registrationOf", () => {
 
 describe("devicePushOf", () => {
   const supported: Parameters<typeof devicePushOf>[0] = {
-    vapidPublicKey: "BKey",
+    pushOn: true,
     iosOutsideTheApp: false,
     pushManager: true,
     permission: "default",
@@ -179,7 +179,7 @@ describe("devicePushOf", () => {
   test.each<[string, Partial<typeof supported>, DevicePush]>([
     [
       "push is off on the server, even in iOS Safari",
-      { vapidPublicKey: null, iosOutsideTheApp: true },
+      { pushOn: false, iosOutsideTheApp: true },
       "unavailable",
     ],
     [

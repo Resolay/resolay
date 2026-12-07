@@ -173,19 +173,19 @@ export type DevicePush =
   | "on";
 
 export function devicePushOf({
-  vapidPublicKey,
+  pushOn,
   iosOutsideTheApp,
   pushManager,
   permission,
   registered,
 }: {
-  vapidPublicKey: string | null;
+  pushOn: boolean;
   iosOutsideTheApp: boolean;
   pushManager: boolean;
   permission: NotificationPermission;
   registered: boolean;
 }): DevicePush {
-  if (vapidPublicKey === null) return "unavailable";
+  if (!pushOn) return "unavailable";
   if (iosOutsideTheApp) return "add-to-home-screen";
   if (!pushManager) return "unavailable";
   if (permission === "denied") return "blocked";
