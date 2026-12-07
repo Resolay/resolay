@@ -6,7 +6,7 @@ import type {
   User,
 } from "@resolay/schema";
 import { and, eq, inArray, or, sql } from "drizzle-orm";
-import type { Content, Segment } from "../chat/content.ts";
+import { type Content, renderWithin } from "../chat/content.ts";
 import type { Queryable } from "../db/client.ts";
 import {
   comment,
@@ -17,6 +17,7 @@ import {
 } from "../db/schema.ts";
 import { visibleTo } from "../db/tasks.ts";
 import { findUser } from "../db/users.ts";
+import { plain } from "../email/digest-message.ts";
 import type { Outcome } from "../events/dispatcher.ts";
 import type { EgressAllowList } from "../events/egress.ts";
 import { httpPost, type PostResult } from "../events/http-post.ts";
@@ -63,22 +64,12 @@ export function testPushPayload(publicUrl: URL): PushPayload {
 }
 
 export function pushPayloadJson(payload: PushPayload): string {
-  const whole = JSON.stringify(payload);
-  if (Buffer.byteLength(whole) <= pushPayloadMaxBytes) return whole;
-  const codePoints = Array.from(payload.body);
-  const cutTo = (kept: number) =>
-    JSON.stringify({
-      ...payload,
-      body: `${codePoints.slice(0, kept).join("")}…`,
-    });
-  let fits = 0;
-  let tooLong = codePoints.length;
-  while (tooLong - fits > 1) {
-    const middle = Math.floor((fits + tooLong) / 2);
-    if (Buffer.byteLength(cutTo(middle)) <= pushPayloadMaxBytes) fits = middle;
-    else tooLong = middle;
-  }
-  return cutTo(fits);
+  return renderWithin(
+    [{ text: payload.body }],
+    (body) => JSON.stringify({ ...payload, body: plain(body) }),
+    pushPayloadMaxBytes,
+    Buffer.byteLength,
+  );
 }
 
 export async function pushTargetsOf(
@@ -107,14 +98,8 @@ export async function pushTargetsOf(
   );
 }
 
-function plainText(segments: readonly Segment[]): string {
-  return segments.map(({ text }) => text).join("");
-}
-
 function bodyOf({ line, excerpt }: Content): string {
-  return excerpt
-    ? `${plainText(line)}\n${plainText(excerpt)}`
-    : plainText(line);
+  return excerpt ? `${plain(line)}\n${plain(excerpt)}` : plain(line);
 }
 
 async function visibleTasksOf(
