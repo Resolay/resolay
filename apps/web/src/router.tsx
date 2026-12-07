@@ -11,6 +11,7 @@ import {
   inboxQuery,
   instanceQuery,
   myChatIntegrationsQuery,
+  notificationSettingsQuery,
   projectsQuery,
   signedInUser,
 } from "./api.ts";
@@ -171,7 +172,10 @@ const notificationsRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "/settings/notifications",
   loader: ({ context: { queryClient } }) =>
-    queryClient.ensureQueryData(myChatIntegrationsQuery),
+    Promise.all([
+      queryClient.ensureQueryData(myChatIntegrationsQuery),
+      queryClient.ensureQueryData(notificationSettingsQuery),
+    ]),
   component: NotificationsScreen,
 });
 

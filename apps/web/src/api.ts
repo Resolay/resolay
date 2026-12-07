@@ -2,6 +2,7 @@ import {
   type ActorId,
   getAgentWebhookRoute,
   getInviteRoute,
+  getNotificationSettingsRoute,
   getProjectRoute,
   getTaskRoute,
   getTaskTimelineRoute,
@@ -194,6 +195,12 @@ export const unreadInboxCountQuery = queryOptions({
       })
     ).length,
   refetchInterval: 30_000,
+});
+
+export const notificationSettingsQuery = queryOptions({
+  queryKey: ["me", "notification-settings"],
+  queryFn: ({ signal }) =>
+    api.request(getNotificationSettingsRoute, { signal }),
 });
 
 export function taskSubscribersQuery(identifier: string) {
