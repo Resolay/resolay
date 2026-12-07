@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
@@ -14,9 +15,11 @@ import {
   listActorsRoute,
   listCommentsRoute,
   listLabelsRoute,
+  listNotificationsRoute,
   listProjectsRoute,
   listTasksRoute,
   Me,
+  Notification,
   page,
   problemType,
   Status,
@@ -24,17 +27,21 @@ import {
   TaskWriteResult,
   UpdateComment,
   UpdateLabel,
+  UpdateNotification,
   UpdateTask,
 } from "@resolay/schema";
 import { createClient } from "@resolay/sdk";
 import { describe, expect, test } from "vitest";
 import type { z } from "zod";
+import { database } from "../src/db/client.ts";
+import { fanOut } from "../src/events/dispatcher.ts";
 import { type Credentials, listen, send } from "./client.ts";
 import {
   addAgent,
   agentToken,
   type ClientCredentials,
   createProject,
+  personalToken,
   setMember,
   setUpWorkspace,
   type Workspace,
@@ -74,16 +81,20 @@ const toolFields = {
   get_user: ["query"],
   whoami: [],
   get_workspace: [],
+  get_notifications: fieldsOf(
+    listNotificationsRoute.request.query.omit({ includeSnoozed: true }),
+  ),
+  mark_notification: ["id", ...fieldsOf(UpdateNotification)],
 };
 
 async function connect(
   url: string,
-  { clientId, clientSecret }: ClientCredentials,
+  credentials: ClientCredentials | { token: string },
 ): Promise<Client> {
   const [mine, theirs] = InMemoryTransport.createLinkedPair();
-  await createMcpServer(
-    createClient({ baseUrl: url, clientId, clientSecret }),
-  ).connect(theirs);
+  await createMcpServer(createClient({ baseUrl: url, ...credentials })).connect(
+    theirs,
+  );
   const mcp = new Client({ name: "test", version: "0.0.0" });
   await mcp.connect(mine);
   return mcp;
@@ -118,8 +129,9 @@ async function team() {
   await setMember(workspace, "ENG", mia.id);
   await setMember(workspace, "ENG", coder.id);
   const asCoder = await agentToken(workspace, coder);
-  const mcp = await connect(await listen(workspace.app), coder);
-  return { workspace, mia, coder, project, asCoder, mcp };
+  const url = await listen(workspace.app);
+  const mcp = await connect(url, coder);
+  return { workspace, mia, coder, project, asCoder, url, mcp };
 }
 
 async function commentsOf(
@@ -133,7 +145,7 @@ async function commentsOf(
 }
 
 describe("the MCP server", () => {
-  test("lists exactly the sixteen tools", async () => {
+  test("lists exactly the eighteen tools", async () => {
     const { mcp } = await team();
     const { tools } = await mcp.listTools();
     expect(tools.map((tool) => tool.name).sort()).toEqual(
@@ -154,6 +166,8 @@ describe("the MCP server", () => {
         "get_user",
         "whoami",
         "get_workspace",
+        "get_notifications",
+        "mark_notification",
       ].sort(),
     );
   });
@@ -558,6 +572,123 @@ describe("the MCP server", () => {
       const sent = await send(workspace.app, "GET", path, { as: asCoder });
       expect(sent.status, path).toBe(200);
       expect(answered(await call(mcp, name, args)), name).toEqual(sent.body);
+    }
+  });
+});
+
+async function notifiedPerson() {
+  const members = await team();
+  const { workspace, mia, project, asCoder, url } = members;
+  for (const title of ["Parse the fixtures", "Ship the parser"]) {
+    await postTask(workspace, asCoder, {
+      projectId: project.id,
+      title,
+      assigneeId: mia.id,
+    });
+  }
+  await fanOut(database(workspace.pool));
+  const asMia = await personalToken(workspace, mia.credentials, [
+    "read",
+    "tasks:write",
+  ]);
+  const miaMcp = await connect(url, { token: asMia.secret });
+  return { ...members, asMia, miaMcp };
+}
+
+async function notifications(
+  mcp: Client,
+  args: Record<string, unknown> = {},
+): Promise<Notification[]> {
+  return page(Notification).parse(
+    answered(await call(mcp, "get_notifications", args)),
+  ).data;
+}
+
+describe("the notification tools", () => {
+  test("get_notifications takes cursor, limit of 50 by default, and unreadOnly false by default, and mark_notification requires only id", async () => {
+    const mcp = await connect("https://resolay.example.test", {
+      token: "unused",
+    });
+    const { tools } = await mcp.listTools();
+    const schemaOf = (name: string) =>
+      tools.find((tool) => tool.name === name)?.inputSchema;
+    expect(schemaOf("get_notifications")).toMatchObject({
+      properties: {
+        cursor: { type: "string" },
+        limit: { type: "integer", default: 50 },
+        unreadOnly: { type: "boolean", default: false },
+      },
+    });
+    expect(schemaOf("get_notifications")?.required ?? []).toEqual([]);
+    expect(schemaOf("mark_notification")?.required).toEqual(["id"]);
+  });
+
+  test("a person's get_notifications answers what GET /notifications answers, and unreadOnly keeps unread notifications only", async () => {
+    const { workspace, asMia, miaMcp } = await notifiedPerson();
+    const sent = await send(
+      workspace.app,
+      "GET",
+      "/api/v1/notifications?limit=1",
+      { as: asMia },
+    );
+    expect(sent.status).toBe(200);
+    expect(
+      answered(await call(miaMcp, "get_notifications", { limit: 1 })),
+    ).toEqual(sent.body);
+
+    const [newest, older] = await notifications(miaMcp);
+    expect([newest?.task.title, older?.task.title]).toEqual([
+      "Ship the parser",
+      "Parse the fixtures",
+    ]);
+    answered(
+      await call(miaMcp, "mark_notification", { id: newest?.id, read: true }),
+    );
+    expect(
+      (await notifications(miaMcp, { unreadOnly: true })).map(
+        (each) => each.id,
+      ),
+    ).toEqual([older?.id]);
+  });
+
+  test("mark_notification marks a notification read and unread, snoozes it until a time, and a null snoozedUntilAt unsnoozes it", async () => {
+    const { miaMcp } = await notifiedPerson();
+    const [newest] = await notifications(miaMcp);
+    const mark = async (args: Record<string, unknown>) =>
+      Notification.parse(
+        answered(
+          await call(miaMcp, "mark_notification", { id: newest?.id, ...args }),
+        ),
+      );
+
+    expect((await mark({ read: true })).readAt).not.toBeNull();
+    expect((await mark({ read: false })).readAt).toBeNull();
+
+    const until = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+    const snoozed = await mark({ snoozedUntilAt: until });
+    expect(Date.parse(snoozed.snoozedUntilAt ?? "")).toBe(Date.parse(until));
+    expect((await notifications(miaMcp)).map((each) => each.id)).not.toContain(
+      newest?.id,
+    );
+
+    expect((await mark({ snoozedUntilAt: null })).snoozedUntilAt).toBeNull();
+    expect((await notifications(miaMcp)).map((each) => each.id)).toContain(
+      newest?.id,
+    );
+  });
+
+  test("an agent gets the API's humans-only problem from get_notifications and mark_notification", async () => {
+    const { mcp } = await team();
+    for (const [name, args] of [
+      ["get_notifications", {}],
+      ["mark_notification", { id: randomUUID(), read: true }],
+    ] as const) {
+      const refused = await call(mcp, name, args);
+      expect(refused.isError, name).toBe(true);
+      expect(jsonOf(refused), name).toMatchObject({
+        type: problemType("humans-only"),
+        status: 403,
+      });
     }
   });
 });

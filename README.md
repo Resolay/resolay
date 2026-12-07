@@ -304,6 +304,10 @@ Each tool makes one API call. Its input is the call's path parameters, query, an
 | `get_user`           | `GET /api/v1/actors/{id}`, with the ID in `query`.                                                                                                                |
 | `whoami`             | `GET /api/v1/me`.                                                                                                                                                 |
 | `get_workspace`      | `GET /api/v1/workspace`.                                                                                                                                          |
+| `get_notifications`  | `GET /api/v1/notifications`, with `cursor`, `limit`, and `unreadOnly`, a boolean.                                                                                 |
+| `mark_notification`  | `PATCH /api/v1/notifications/{id}`, with `read` and `snoozedUntilAt`. A `snoozedUntilAt` of `null` unsnoozes the notification.                                    |
+
+`get_notifications` and `mark_notification` work with a person's `RESOLAY_TOKEN`. With an agent's client ID and secret, they answer the API's `humans-only` problem.
 
 To add Resolay to an MCP client, run `pnpm build` and point the client at the built binary:
 

@@ -180,7 +180,7 @@ export async function personalToken(
   { app }: Workspace,
   as: Credentials,
   scopes: string[],
-): Promise<Credentials> {
+): Promise<Credentials & { kind: "token" }> {
   const sent = await send(app, "POST", "/api/v1/me/tokens", {
     as,
     body: { name: "test", scopes },

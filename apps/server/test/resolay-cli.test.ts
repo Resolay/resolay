@@ -73,7 +73,7 @@ describe("the resolay CLI", () => {
     onTestFinished(() => mcp.close());
 
     const { tools } = await mcp.listTools();
-    expect(tools).toHaveLength(16);
+    expect(tools).toHaveLength(18);
 
     const me = Me.parse(
       jsonOf(
