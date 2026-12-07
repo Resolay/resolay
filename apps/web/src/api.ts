@@ -17,6 +17,7 @@ import {
   listProjectMembersRoute,
   listProjectsRoute,
   listStatusesRoute,
+  listTaskSubscribersRoute,
   listTasksRoute,
   meRoute,
   type Project,
@@ -194,6 +195,18 @@ export const unreadInboxCountQuery = queryOptions({
     ).length,
   refetchInterval: 30_000,
 });
+
+export function taskSubscribersQuery(identifier: string) {
+  return queryOptions({
+    queryKey: ["tasks", identifier, "subscribers"],
+    queryFn: ({ signal }) =>
+      api.requestAll(listTaskSubscribersRoute, {
+        params: { ref: identifier },
+        query: { limit: 200 },
+        signal,
+      }),
+  });
+}
 
 export const actorsQuery = queryOptions({
   queryKey: ["actors"],
