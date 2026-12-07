@@ -3953,7 +3953,7 @@
           "vapidPublicKey",
           "channel"
         ],
-        "description": "The browser's `PushSubscription.toJSON()`, with two fields."
+        "description": "The browser's `PushSubscription.toJSON()`, plus `vapidPublicKey` and `channel`."
       },
       "EventsPage": {
         "type": "object",

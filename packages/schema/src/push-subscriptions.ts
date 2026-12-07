@@ -65,7 +65,8 @@ export const CreatePushSubscription = z
     channel: PushChannel,
   })
   .openapi("CreatePushSubscription", {
-    description: "The browser's `PushSubscription.toJSON()`, with two fields.",
+    description:
+      "The browser's `PushSubscription.toJSON()`, plus `vapidPublicKey` and `channel`.",
   });
 export type CreatePushSubscription = z.infer<typeof CreatePushSubscription>;
 
