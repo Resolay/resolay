@@ -5,7 +5,17 @@ import type {
   DisabledReason,
   PushSubscriptionId,
 } from "@resolay/schema";
-import { and, asc, eq, gt, inArray, isNull, type SQL, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  eq,
+  gt,
+  inArray,
+  isNull,
+  lte,
+  type SQL,
+  sql,
+} from "drizzle-orm";
 import type { PgColumn, PgTable } from "drizzle-orm/pg-core";
 import type pg from "pg";
 import { Webhook } from "standardwebhooks";
@@ -24,6 +34,7 @@ import {
   pushDelivery,
   pushSubscription,
   pushTest,
+  pushTestRequest,
   webhookDelivery,
   webhookSubscription,
   webSession,
@@ -44,6 +55,7 @@ import {
   sendPush,
   testPushPayload,
 } from "../push/send.ts";
+import { testRequestWindowMinutes } from "../push/subscriptions.ts";
 import { readVapidKeys, type VapidKeys } from "../push/vapid.ts";
 import { open, type SecretKey } from "../secret-box.ts";
 import type { EgressAllowList } from "./egress.ts";
@@ -948,6 +960,15 @@ export async function pruneExpired(db: Database): Promise<void> {
     .delete(notification)
     .where(
       sql`${notification.archivedAt} < now() - make_interval(days => ${workspace.settings.eventRetentionDays})`,
+    );
+  await db.delete(webSession).where(lte(webSession.expiresAt, sql`now()`));
+  await db
+    .delete(pushTestRequest)
+    .where(
+      lte(
+        pushTestRequest.requestedAt,
+        sql`now() - make_interval(mins => ${testRequestWindowMinutes})`,
+      ),
     );
   await db
     .update(webhookSubscription)

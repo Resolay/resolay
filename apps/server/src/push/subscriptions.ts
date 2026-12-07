@@ -17,7 +17,8 @@ import { open, type SecretKey, seal } from "../secret-box.ts";
 import type { PushKeys } from "./encryption.ts";
 import { readVapidKeys } from "./vapid.ts";
 
-export const testRequestsPerMinute = 3;
+export const testRequestsPerWindow = 3;
+export const testRequestWindowMinutes = 1;
 
 const endpointKeyPurpose = "resolay push endpoint";
 
@@ -140,20 +141,20 @@ export async function queueTestPushes(
     await tx.execute(
       sql`SELECT pg_advisory_xact_lock(hashtextextended(${`push-test:${userId}`}, 0))`,
     );
-    const minute = sql`make_interval(mins => 1)`;
+    const window = sql`make_interval(mins => ${testRequestWindowMinutes})`;
     const [oldestCounted] = await tx
       .select({
-        retryAfterSeconds: sql<number>`ceil(extract(epoch FROM ${pushTestRequest.requestedAt} + ${minute} - now()))::int`,
+        retryAfterSeconds: sql<number>`ceil(extract(epoch FROM ${pushTestRequest.requestedAt} + ${window} - now()))::int`,
       })
       .from(pushTestRequest)
       .where(
         and(
           eq(pushTestRequest.userId, userId),
-          gt(pushTestRequest.requestedAt, sql`now() - ${minute}`),
+          gt(pushTestRequest.requestedAt, sql`now() - ${window}`),
         ),
       )
       .orderBy(desc(pushTestRequest.requestedAt))
-      .offset(testRequestsPerMinute - 1)
+      .offset(testRequestsPerWindow - 1)
       .limit(1);
     if (oldestCounted) {
       return {

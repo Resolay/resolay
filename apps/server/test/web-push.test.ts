@@ -13,6 +13,7 @@ import {
   type DispatcherDependencies,
   dispatchOnce,
   fanOut,
+  pruneExpired,
   sendDue,
 } from "../src/events/dispatcher.ts";
 import { newVapidKeys } from "../src/push/vapid.ts";
@@ -549,5 +550,76 @@ describe("push off", () => {
       { state: "pending", attempt: 0 },
     ]);
     expect(await storedSubscriptionCount(workspace)).toBe(1);
+  });
+});
+
+async function rowCount(
+  workspace: PushWorkspace,
+  table: "push_delivery" | "push_test" | "push_test_request" | "web_session",
+): Promise<number> {
+  const { rows } = await workspace.pool.query<{ count: number }>(
+    `SELECT count(*)::integer AS count FROM ${table}`,
+  );
+  return rows[0]?.count ?? 0;
+}
+
+async function expireSessionsOf(
+  workspace: PushWorkspace,
+  { id }: Person,
+): Promise<void> {
+  await workspace.pool.query(
+    "UPDATE web_session SET expires_at = now() - interval '1 minute' WHERE user_id = $1",
+    [id],
+  );
+}
+
+describe("PushSubscription.tla: no subscription outlives its session", () => {
+  test("a subscription whose session expired is skipped by the send, and pruning deletes the session with its subscription", async () => {
+    const team = await pushTeam();
+    const { workspace, bob, deps } = team;
+    await assignToBob(team);
+    await fanOut(deps.db);
+    const sessionsBefore = await rowCount(workspace, "web_session");
+    await expireSessionsOf(workspace, bob);
+    await sendDue(deps);
+    expect(workspace.pushService.received).toEqual([]);
+    await pruneExpired(deps.db);
+    expect(await storedSubscriptionCount(workspace)).toBe(0);
+    expect(await rowCount(workspace, "push_delivery")).toBe(0);
+    expect(await rowCount(workspace, "web_session")).toBe(sessionsBefore - 1);
+  });
+
+  test("a notification for someone whose only session expired queues no push", async () => {
+    const team = await pushTeam();
+    const { workspace, bob, deps } = team;
+    await expireSessionsOf(workspace, bob);
+    await assignToBob(team);
+    await dispatchOnce(deps);
+    expect(await rowCount(workspace, "push_delivery")).toBe(0);
+    expect(workspace.pushService.received).toEqual([]);
+  });
+});
+
+describe("pruning", () => {
+  test("removes finished pushes, finished test pushes, and test requests older than the limit's minute, and keeps live subscriptions", async () => {
+    const team = await pushTeam();
+    const { workspace, bob, deps } = team;
+    await assignToBob(team);
+    await act(
+      workspace,
+      bob.credentials,
+      "POST",
+      "/api/v1/me/push-subscriptions/test",
+    );
+    await dispatchOnce(deps);
+    expect(workspace.pushService.received).toHaveLength(2);
+    await workspace.pool.query(
+      "UPDATE push_test_request SET requested_at = now() - interval '2 minutes'",
+    );
+    await pruneExpired(deps.db);
+    expect(await rowCount(workspace, "push_delivery")).toBe(0);
+    expect(await rowCount(workspace, "push_test")).toBe(0);
+    expect(await rowCount(workspace, "push_test_request")).toBe(0);
+    expect(await subscriptionsOf(workspace, bob.credentials)).toHaveLength(1);
   });
 });
