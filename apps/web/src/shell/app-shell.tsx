@@ -1,11 +1,18 @@
 import { logoutRoute, type User } from "@resolay/schema";
 import {
   useMutation,
+  useQuery,
   useQueryClient,
   useSuspenseQuery,
 } from "@tanstack/react-query";
 import { Link, Outlet, useNavigate, useParams } from "@tanstack/react-router";
-import { api, instanceQuery, meQuery, projectsQuery } from "../api.ts";
+import {
+  api,
+  instanceQuery,
+  meQuery,
+  projectsQuery,
+  unreadInboxCountQuery,
+} from "../api.ts";
 import { Button } from "../ui/button.tsx";
 import {
   Menu,
@@ -29,18 +36,12 @@ export function AppShell() {
           {instance.workspaceName}
         </Link>
         <nav aria-label="Main" className="flex items-center gap-1">
-          <Link
-            to="/"
-            activeOptions={{ exact: true }}
-            className="rounded-md px-2 py-1 text-[13px] font-medium text-ink-muted hover:bg-hover hover:text-ink aria-[current=page]:bg-hover aria-[current=page]:text-ink"
-          >
+          <Link to="/" activeOptions={{ exact: true }} className={navLink}>
             On me
           </Link>
+          <InboxLink />
           <ProjectSwitcher />
-          <Link
-            to="/agents"
-            className="rounded-md px-2 py-1 text-[13px] font-medium text-ink-muted hover:bg-hover hover:text-ink aria-[current=page]:bg-hover aria-[current=page]:text-ink"
-          >
+          <Link to="/agents" className={navLink}>
             Agents
           </Link>
         </nav>
@@ -52,6 +53,24 @@ export function AppShell() {
         <Outlet />
       </main>
     </div>
+  );
+}
+
+const navLink =
+  "flex items-center gap-1.5 rounded-md px-2 py-1 text-[13px] font-medium text-ink-muted hover:bg-hover hover:text-ink aria-[current=page]:bg-hover aria-[current=page]:text-ink";
+
+function InboxLink() {
+  const { data: unread = 0 } = useQuery(unreadInboxCountQuery);
+  return (
+    <Link to="/inbox" className={navLink}>
+      Inbox{" "}
+      {unread === 0 ? null : (
+        <span className="min-w-5 rounded-full bg-focus px-1.5 text-center text-[11px] font-semibold text-primary-ink tabular-nums">
+          {unread}
+          <span className="sr-only"> unread</span>
+        </span>
+      )}
+    </Link>
   );
 }
 

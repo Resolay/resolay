@@ -12,6 +12,7 @@ import {
   listLabelGroupsRoute,
   listLabelsRoute,
   listMyChatIntegrationsRoute,
+  listNotificationsRoute,
   listProjectChatIntegrationsRoute,
   listProjectMembersRoute,
   listProjectsRoute,
@@ -166,6 +167,32 @@ export const myChatIntegrationsQuery = queryOptions({
       query: { limit: 200 },
       signal,
     }),
+});
+
+export function inboxQuery(includeSnoozed: boolean) {
+  return queryOptions({
+    queryKey: ["notifications", "inbox", includeSnoozed],
+    queryFn: ({ signal }) =>
+      api.requestAll(listNotificationsRoute, {
+        query: {
+          includeSnoozed: includeSnoozed ? "true" : "false",
+          limit: 200,
+        },
+        signal,
+      }),
+  });
+}
+
+export const unreadInboxCountQuery = queryOptions({
+  queryKey: ["notifications", "unread-count"],
+  queryFn: async ({ signal }) =>
+    (
+      await api.requestAll(listNotificationsRoute, {
+        query: { unreadOnly: "true", limit: 200 },
+        signal,
+      })
+    ).length,
+  refetchInterval: 30_000,
 });
 
 export const actorsQuery = queryOptions({

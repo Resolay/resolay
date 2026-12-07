@@ -8,12 +8,14 @@ import {
 } from "@tanstack/react-router";
 import {
   findProject,
+  inboxQuery,
   instanceQuery,
   myChatIntegrationsQuery,
   projectsQuery,
   signedInUser,
 } from "./api.ts";
 import { AgentsScreen, loadAgents } from "./screens/agents.tsx";
+import { InboxScreen } from "./screens/inbox.tsx";
 import { InviteScreen } from "./screens/invite.tsx";
 import { NotFound } from "./screens/not-found.tsx";
 import { NotificationsScreen } from "./screens/notifications.tsx";
@@ -92,6 +94,14 @@ const onMeRoute = createRoute({
   path: "/",
   loader: ({ context: { queryClient } }) => loadOnMe(queryClient),
   component: OnMeScreen,
+});
+
+const inboxRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/inbox",
+  loader: ({ context: { queryClient } }) =>
+    queryClient.ensureQueryData(inboxQuery(false)),
+  component: InboxScreen,
 });
 
 const projectRoute = createRoute({
@@ -188,6 +198,7 @@ const routeTree = rootRoute.addChildren([
   inviteRoute,
   appRoute.addChildren([
     onMeRoute,
+    inboxRoute,
     projectRoute,
     projectSettingsRoute,
     taskRoute,
