@@ -32,10 +32,10 @@ export function retryAfterSeconds(
     : Math.max(0, Math.ceil((date - now.getTime()) / 1000));
 }
 
-export function postJson(
+export function httpPost(
   url: URL,
   headers: Record<string, string>,
-  body: string,
+  body: string | Uint8Array,
   allow: EgressAllowList,
   timeoutMs: number,
   { readBody }: { readBody: boolean } = { readBody: false },

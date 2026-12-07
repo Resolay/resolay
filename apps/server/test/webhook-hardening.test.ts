@@ -9,7 +9,7 @@ import {
   pruneExpired,
   sendDue,
 } from "../src/events/dispatcher.ts";
-import { postJson } from "../src/events/http-post.ts";
+import { httpPost } from "../src/events/http-post.ts";
 import {
   newEvent,
   systemActor,
@@ -87,7 +87,7 @@ describe("webhook hardening", () => {
     );
     const { port } = trickler.address() as AddressInfo;
     const started = Date.now();
-    const result = await postJson(
+    const result = await httpPost(
       new URL(`http://127.0.0.1:${port}/`),
       {},
       "{}",
@@ -110,7 +110,7 @@ describe("webhook hardening", () => {
       halfAnswer.listen(0, "127.0.0.1", resolve),
     );
     const { port } = halfAnswer.address() as AddressInfo;
-    const result = await postJson(
+    const result = await httpPost(
       new URL(`http://127.0.0.1:${port}/`),
       {},
       "{}",

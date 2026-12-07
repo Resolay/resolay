@@ -32,7 +32,7 @@ import {
 } from "../email/digest.ts";
 import { open, type SecretKey } from "../secret-box.ts";
 import type { EgressAllowList } from "./egress.ts";
-import { postJson } from "./http-post.ts";
+import { httpPost } from "./http-post.ts";
 import { fanOutNotifications } from "./inbox.ts";
 import {
   type EventRow,
@@ -635,7 +635,7 @@ async function sendWebhook(
       ? {}
       : { "resolay-prev-seq": delivery.prev_seq }),
   };
-  const result = await postJson(
+  const result = await httpPost(
     new URL(subscription.url),
     headers,
     body,
@@ -692,7 +692,7 @@ async function postToChat(
   messageFor: (target: ChatTargetRules) => object,
 ): Promise<void> {
   const target = chatTargets[sender.target];
-  const result = await postJson(
+  const result = await httpPost(
     new URL(open(deps.secretKey, sender.sealedUrl)),
     { "content-type": "application/json", "user-agent": chatUserAgent },
     JSON.stringify(messageFor(target)),
