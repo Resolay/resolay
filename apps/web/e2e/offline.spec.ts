@@ -2,9 +2,11 @@ import { randomBytes } from "node:crypto";
 import { expect, type Page, test } from "@playwright/test";
 import {
   createCommentRoute,
+  createProjectRoute,
   createTaskRoute,
   getTaskTimelineRoute,
   listNotificationsRoute,
+  loginRoute,
   updateTaskRoute,
 } from "@resolay/schema";
 import { signedInApi } from "./api.ts";
@@ -236,4 +238,80 @@ test("signing out clears the saved data, so the next visit offline shows none of
     page.getByRole("heading", { name: "Something went wrong" }),
   ).toBeVisible();
   await expect(page.getByText(title)).toHaveCount(0);
+});
+
+test("when a second person's session replaces the first person's, the first person's saved data is cleared before the second person's is saved", async ({
+  page,
+  context,
+}) => {
+  const suffix = randomBytes(4).toString("hex");
+  const first = await readerHolding(`Book the ferry ${suffix}`);
+  const second = await readerHolding(`Rent the bikes ${suffix}`);
+  await signInWithTheWorker(page, first.credentials);
+  await page.getByRole("link", { name: `Book the ferry ${suffix}` }).click();
+  await expect(
+    page.getByRole("heading", { name: `Book the ferry ${suffix}` }),
+  ).toBeVisible();
+  const firstTaskPath = new URL(page.url()).pathname;
+  await expect
+    .poll(() => savedOutsideTheAppShell(page))
+    .toContain(`/api/v1${firstTaskPath}`);
+
+  await page.request.post(loginRoute.path, {
+    headers: { origin: serverUrl.origin },
+    data: second.credentials,
+  });
+  await page.goto("/");
+  await expect(
+    page.getByRole("link", { name: `Rent the bikes ${suffix}` }),
+  ).toBeVisible();
+  await expect
+    .poll(() => savedOutsideTheAppShell(page))
+    .not.toContain(`/api/v1${firstTaskPath}`);
+
+  await page.reload();
+  await expect(
+    page.getByRole("link", { name: `Rent the bikes ${suffix}` }),
+  ).toBeVisible();
+  await context.setOffline(true);
+  await page.goto(firstTaskPath);
+  await expect(
+    page.getByRole("heading", { name: "Something went wrong" }),
+  ).toBeVisible();
+  await expect(page.getByText(`Book the ferry ${suffix}`)).toHaveCount(0);
+});
+
+test("the worker keeps the 50 most recently opened tasks and drops every saved answer of the task opened longest ago", async ({
+  page,
+}) => {
+  const api = await signedInApi(admin);
+  const project = await api.request(createProjectRoute, {
+    body: { key: "TRIP", name: "Road trip" },
+  });
+  const refs: string[] = [];
+  for (let stop = 1; stop <= 51; stop++) {
+    const { task } = await api.request(createTaskRoute, {
+      body: { projectId: project.id, title: `Stop ${stop}` },
+    });
+    refs.push(task.identifier);
+  }
+  const [oldest = "", ...recent] = refs;
+  const opened = [
+    `/api/v1/tasks/${oldest}?include=relay,graph`,
+    `/api/v1/tasks/${oldest}/timeline`,
+    `/api/v1/tasks/${oldest}/subscribers?limit=200`,
+    ...recent.map((ref) => `/api/v1/tasks/${ref}`),
+  ];
+  await signInWithTheWorker(page, admin);
+  await page.evaluate(`(async () => {
+    for (const path of ${JSON.stringify(opened)}) await fetch(path);
+  })()`);
+
+  const savedTaskPaths = async () =>
+    (await savedOutsideTheAppShell(page))
+      .filter((path) => path.startsWith("/api/v1/tasks/"))
+      .sort();
+  await expect
+    .poll(savedTaskPaths)
+    .toEqual(recent.map((ref) => `/api/v1/tasks/${ref}`).sort());
 });
