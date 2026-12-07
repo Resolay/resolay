@@ -118,13 +118,13 @@ test("a notification shows in the Inbox when someone else assigns a task, and th
   page,
 }) => {
   const { api, reader, assign } = await setUp();
-  const task = await assign("Draft the onboarding checklist");
+  const task = await assign("Draft the onboarding guide");
   await untilInbox(reader, [
-    { title: "Draft the onboarding checklist", type: "taskAssignedToYou" },
+    { title: "Draft the onboarding guide", type: "taskAssignedToYou" },
   ]);
 
   const row = await openInbox(page, reader);
-  const item = row("Draft the onboarding checklist");
+  const item = row("Draft the onboarding guide");
   await expect(item).toContainText(task.identifier);
   await expect(item).toContainText("Ada Admin assigned you");
   await expect(item).toContainText("Unread");
@@ -134,7 +134,7 @@ test("a notification shows in the Inbox when someone else assigns a task, and th
     body: { body: "Please add the laptop setup step." },
   });
   await untilInbox(reader, [
-    { title: "Draft the onboarding checklist", type: "taskNewComment" },
+    { title: "Draft the onboarding guide", type: "taskNewComment" },
   ]);
   await page.reload();
   await expect(item).toContainText("Ada Admin commented");
