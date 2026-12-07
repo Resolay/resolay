@@ -11,6 +11,8 @@ services:
       RESOLAY_SETUP_TOKEN:
       RESOLAY_EGRESS_ALLOW:
       RESOLAY_ROLE:
+      RESOLAY_SMTP_URL:
+      RESOLAY_EMAIL_FROM:
     ports:
       - "3000:3000"
     depends_on:
