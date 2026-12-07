@@ -1,10 +1,8 @@
 import {
-  Comment,
-  Notification,
+  type Notification,
   type NotificationCategory,
   type PushChannel,
   PushPayload,
-  page,
   type UpdateNotificationSettings,
 } from "@resolay/schema";
 import { describe, expect, test } from "vitest";
@@ -18,7 +16,7 @@ import {
 } from "../src/events/dispatcher.ts";
 import { newVapidKeys } from "../src/push/vapid.ts";
 import { parseSecretKey, type SecretKey } from "../src/secret-box.ts";
-import { type Credentials, dispatcherFor, publicUrl, send } from "./client.ts";
+import { dispatcherFor, publicUrl } from "./client.ts";
 import { createProject, setMember } from "./fixtures.ts";
 import { verifiedVapidClaims } from "./push-browser.ts";
 import {
@@ -29,14 +27,18 @@ import {
   type PushWorkspace,
   pushPerson,
   pushWorkspace,
+  rowCount,
   signIn,
-  storedSubscriptionCount,
   subscribe,
   subscriptionsOf,
 } from "./push-fixtures.ts";
 import type { Received } from "./receiver.ts";
 import {
+  act,
+  commentOn,
+  inboxOf,
   newTask,
+  oneNotificationPerCategory,
   patchTask,
   projectWithStatuses,
   type TestProject,
@@ -117,50 +119,6 @@ async function makePushesDue(workspace: PushWorkspace): Promise<void> {
   await workspace.pool.query(
     "UPDATE push_delivery SET next_attempt_at = now() WHERE state = 'pending'",
   );
-}
-
-async function inboxOf(
-  workspace: PushWorkspace,
-  as: Credentials,
-): Promise<Notification[]> {
-  const sent = await send(
-    workspace.app,
-    "GET",
-    "/api/v1/notifications?includeSnoozed=true",
-    { as },
-  );
-  expect(sent.status, JSON.stringify(sent.body)).toBe(200);
-  return page(Notification).parse(sent.body).data;
-}
-
-async function act(
-  workspace: PushWorkspace,
-  as: Credentials,
-  method: string,
-  path: string,
-  body?: unknown,
-): Promise<void> {
-  const sent = await send(workspace.app, method, path, {
-    as,
-    ...(body === undefined ? {} : { body }),
-  });
-  expect(sent.status, JSON.stringify(sent.body)).toBeLessThan(300);
-}
-
-async function commentOn(
-  workspace: PushWorkspace,
-  as: Credentials,
-  ref: string,
-  body: string,
-): Promise<Comment> {
-  const sent = await send(
-    workspace.app,
-    "POST",
-    `/api/v1/tasks/${ref}/comments`,
-    { as, body: { body } },
-  );
-  expect(sent.status, JSON.stringify(sent.body)).toBe(201);
-  return Comment.parse(sent.body);
 }
 
 describe("the push service's answer", () => {
@@ -399,38 +357,6 @@ const titleOfCategory: Record<NotificationCategory, string> = {
 };
 const categories = Object.keys(titleOfCategory) as NotificationCategory[];
 
-async function oneNotificationPerCategory({
-  workspace,
-  project,
-  ada,
-  bob,
-}: PushTeam): Promise<void> {
-  await newTask(workspace, ada.credentials, {
-    projectId: project.id,
-    title: "Alpha",
-    assigneeId: bob.id,
-  });
-  await newTask(workspace, ada.credentials, {
-    projectId: project.id,
-    title: "Beta",
-    description: "Over to @bob",
-  });
-  const gamma = await newTask(workspace, bob.credentials, {
-    projectId: project.id,
-    title: "Gamma",
-  });
-  const delta = await newTask(workspace, bob.credentials, {
-    projectId: project.id,
-    title: "Delta",
-  });
-  await commentOn(workspace, ada.credentials, gamma.id, "Noted");
-  written(
-    await patchTask(workspace, ada.credentials, delta.id, {
-      statusId: project.statuses.done,
-    }),
-  );
-}
-
 async function pushesPerChannel(change: UpdateNotificationSettings): Promise<{
   pushed: Record<PushChannel, string[]>;
   inbox: string[];
@@ -549,19 +475,9 @@ describe("push off", () => {
     expect(await deliveryRows(workspace)).toMatchObject([
       { state: "pending", attempt: 0 },
     ]);
-    expect(await storedSubscriptionCount(workspace)).toBe(1);
+    expect(await rowCount(workspace, "push_subscription")).toBe(1);
   });
 });
-
-async function rowCount(
-  workspace: PushWorkspace,
-  table: "push_delivery" | "push_test" | "push_test_request" | "web_session",
-): Promise<number> {
-  const { rows } = await workspace.pool.query<{ count: number }>(
-    `SELECT count(*)::integer AS count FROM ${table}`,
-  );
-  return rows[0]?.count ?? 0;
-}
 
 async function expireSessionsOf(
   workspace: PushWorkspace,
@@ -584,7 +500,7 @@ describe("PushSubscription.tla: no subscription outlives its session", () => {
     await sendDue(deps);
     expect(workspace.pushService.received).toEqual([]);
     await pruneExpired(deps.db);
-    expect(await storedSubscriptionCount(workspace)).toBe(0);
+    expect(await rowCount(workspace, "push_subscription")).toBe(0);
     expect(await rowCount(workspace, "push_delivery")).toBe(0);
     expect(await rowCount(workspace, "web_session")).toBe(sessionsBefore - 1);
   });

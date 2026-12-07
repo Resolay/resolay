@@ -125,11 +125,17 @@ export async function subscriptionsOf(
   );
 }
 
-export async function storedSubscriptionCount(
+export async function rowCount(
   workspace: Workspace,
+  table:
+    | "push_subscription"
+    | "push_delivery"
+    | "push_test"
+    | "push_test_request"
+    | "web_session",
 ): Promise<number> {
   const { rows } = await workspace.pool.query<{ count: number }>(
-    "SELECT count(*)::integer AS count FROM push_subscription",
+    `SELECT count(*)::integer AS count FROM ${table}`,
   );
   return rows[0]?.count ?? 0;
 }

@@ -15,8 +15,8 @@ import {
   pushWorkspace,
   register,
   registration,
+  rowCount,
   signIn,
-  storedSubscriptionCount,
   subscribe,
   subscriptionsOf,
 } from "./push-fixtures.ts";
@@ -141,7 +141,7 @@ describe("registering a push subscription", () => {
     );
     expect(again.status).toBe(200);
     expect(again.body).toEqual(created);
-    expect(await storedSubscriptionCount(workspace)).toBe(1);
+    expect(await rowCount(workspace, "push_subscription")).toBe(1);
   });
 
   test("a new subscription in the same session replaces the session's old row", async () => {
@@ -171,7 +171,7 @@ describe("registering a push subscription", () => {
       endpoint: laptop.endpoint,
     });
     expect(second.id).not.toBe(first.id);
-    expect(await storedSubscriptionCount(workspace)).toBe(1);
+    expect(await rowCount(workspace, "push_subscription")).toBe(1);
   });
 
   test("a second person registering the same endpoint removes the first person's row", async () => {
@@ -208,7 +208,7 @@ describe("registering a push subscription", () => {
         }),
         "egress-blocked",
       );
-      expect(await storedSubscriptionCount(workspace)).toBe(0);
+      expect(await rowCount(workspace, "push_subscription")).toBe(0);
     },
   );
 
@@ -227,7 +227,7 @@ describe("registering a push subscription", () => {
     expect(refused(sent, "validation").errors).toEqual([
       expect.objectContaining({ in: "body", pointer: "/keys/p256dh" }),
     ]);
-    expect(await storedSubscriptionCount(workspace)).toBe(0);
+    expect(await rowCount(workspace, "push_subscription")).toBe(0);
   });
 });
 
@@ -354,7 +354,7 @@ describe("PushSubscription.tla: every stored subscription uses the current key",
       ),
       "vapid-key-changed",
     );
-    expect(await storedSubscriptionCount(workspace)).toBe(0);
+    expect(await rowCount(workspace, "push_subscription")).toBe(0);
     expect(await instanceKey(workspace)).not.toBe(oldKey);
   });
 
@@ -397,7 +397,7 @@ describe("PushSubscription.tla: every stored subscription uses the current key",
     expect(rotatedWhileRegistering).toBe(false);
     expect((await registering).kind).toBe("registered");
     expect(await rotating).toEqual({ deletedSubscriptions: 1 });
-    expect(await storedSubscriptionCount(workspace)).toBe(0);
+    expect(await rowCount(workspace, "push_subscription")).toBe(0);
   });
 });
 
@@ -441,6 +441,6 @@ describe("PushSubscription.tla: no subscription outlives its session", () => {
       body: { deactivated: true },
     });
     expect(sent.status).toBe(200);
-    expect(await storedSubscriptionCount(workspace)).toBe(0);
+    expect(await rowCount(workspace, "push_subscription")).toBe(0);
   });
 });

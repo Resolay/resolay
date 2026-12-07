@@ -22,7 +22,7 @@ import {
   pushWorkspace,
   register,
   registration,
-  storedSubscriptionCount,
+  rowCount,
   subscribe,
 } from "./push-fixtures.ts";
 import { refused } from "./task-fixtures.ts";
@@ -163,6 +163,6 @@ describe("VAPID keys", () => {
       "Replaced the VAPID key pair and deleted 2 push subscriptions.",
     );
     expect(await instanceKey(workspace)).not.toBe(before);
-    expect(await storedSubscriptionCount(workspace)).toBe(0);
+    expect(await rowCount(workspace, "push_subscription")).toBe(0);
   });
 });
