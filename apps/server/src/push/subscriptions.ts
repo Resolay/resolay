@@ -166,7 +166,8 @@ export async function queueTestPushes(
     const subscriptions = await tx
       .select({ subscriptionId: pushSubscription.id })
       .from(pushSubscription)
-      .where(eq(pushSubscription.userId, userId));
+      .where(eq(pushSubscription.userId, userId))
+      .for("key share");
     if (subscriptions.length > 0) {
       await tx.insert(pushTest).values(subscriptions);
     }

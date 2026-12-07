@@ -123,12 +123,14 @@ self.addEventListener("pushsubscriptionchange", (event) => {
 });
 
 async function openAt(url: string): Promise<void> {
+  const target = new URL(url, self.location.origin);
+  if (target.origin !== self.location.origin) return;
   const [open] = await self.clients.matchAll({ type: "window" });
   if (open === undefined) {
-    await self.clients.openWindow(url);
+    await self.clients.openWindow(target.href);
     return;
   }
-  await (await open.focus()).navigate(url);
+  await (await open.focus()).navigate(target.href);
 }
 
 async function fetchThenForgetThePerson(event: FetchEvent): Promise<Response> {

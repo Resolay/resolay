@@ -43,7 +43,8 @@ export async function queuePushDeliveries(
         inArray(pushSubscription.userId, recipients),
         gt(webSession.expiresAt, sql`now()`),
       ),
-    );
+    )
+    .for("key share", { of: pushSubscription });
   const subscriptionsOf = Map.groupBy(live, ({ userId }) => userId);
   const settingsOf = new Map<ActorId, NotificationSettings>();
   for (const userId of subscriptionsOf.keys()) {
