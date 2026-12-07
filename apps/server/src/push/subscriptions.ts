@@ -3,7 +3,7 @@ import type {
   CreatePushSubscription,
   PushSubscription,
 } from "@resolay/schema";
-import { and, desc, eq, gt, or, sql } from "drizzle-orm";
+import { and, eq, gt, or, sql } from "drizzle-orm";
 import { sameHash } from "../auth/secrets.ts";
 import { type Database, one, type Transaction } from "../db/client.ts";
 import {
@@ -12,6 +12,7 @@ import {
   pushTestRequest,
   webSession,
 } from "../db/schema.ts";
+import { limitedForSeconds } from "../db/sliding-window.ts";
 import { keyedHash, open, type SecretKey, seal } from "../secret-box.ts";
 import type { PushKeys } from "./encryption.ts";
 import { readVapidKeys } from "./vapid.ts";
@@ -134,29 +135,16 @@ export async function queueTestPushes(
   userId: ActorId,
 ): Promise<TestPushRequest> {
   return db.transaction(async (tx) => {
-    await tx.execute(
-      sql`SELECT pg_advisory_xact_lock(hashtextextended(${`push-test:${userId}`}, 0))`,
-    );
-    const window = sql`make_interval(mins => ${testRequestWindowMinutes})`;
-    const [oldestCounted] = await tx
-      .select({
-        retryAfterSeconds: sql<number>`ceil(extract(epoch FROM ${pushTestRequest.requestedAt} + ${window} - now()))::int`,
-      })
-      .from(pushTestRequest)
-      .where(
-        and(
-          eq(pushTestRequest.userId, userId),
-          gt(pushTestRequest.requestedAt, sql`now() - ${window}`),
-        ),
-      )
-      .orderBy(desc(pushTestRequest.requestedAt))
-      .offset(testRequestsPerWindow - 1)
-      .limit(1);
-    if (oldestCounted) {
-      return {
-        kind: "limited",
-        retryAfterSeconds: Math.max(1, oldestCounted.retryAfterSeconds),
-      };
+    const retryAfterSeconds = await limitedForSeconds(tx, {
+      lockKey: `push-test:${userId}`,
+      table: pushTestRequest,
+      at: pushTestRequest.requestedAt,
+      counted: eq(pushTestRequest.userId, userId),
+      limit: testRequestsPerWindow,
+      minutes: testRequestWindowMinutes,
+    });
+    if (retryAfterSeconds !== null) {
+      return { kind: "limited", retryAfterSeconds };
     }
     await tx.insert(pushTestRequest).values({ userId });
     const subscriptions = await tx

@@ -14,11 +14,7 @@ import { audit } from "../../auth/audit.ts";
 import { hashPassword, verifyPassword } from "../../auth/secrets.ts";
 import { endSession, startSession } from "../../auth/sessions.ts";
 import { bootstrapWorkspace } from "../../auth/setup.ts";
-import {
-  type Attempt,
-  blockedForSeconds,
-  lockAttempts,
-} from "../../auth/throttle.ts";
+import { type Attempt, blockedForSeconds } from "../../auth/throttle.ts";
 import { joinedProjects } from "../../db/projects.ts";
 import { actor, appUser, identityProvider } from "../../db/schema.ts";
 import { toUser, userColumns } from "../../db/users.ts";
@@ -97,7 +93,6 @@ export function registerAuthRoutes(
     const client = clientInfo(c);
     const throttled: Attempt = { action: "login", detail: { email } };
     const attempt = await db.transaction(async (tx): Promise<LoginAttempt> => {
-      await lockAttempts(tx, throttled, client.ip);
       const blockedFor = await blockedForSeconds(tx, throttled, client.ip);
       if (blockedFor !== null) return { outcome: "blocked", blockedFor };
       const [account] = await tx
