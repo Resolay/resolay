@@ -1,0 +1,322 @@
+import {
+  archiveNotificationRoute,
+  archiveReadNotificationsRoute,
+  type Notification,
+  type NotificationId,
+  readAllNotificationsRoute,
+  type UpdateNotification,
+  updateNotificationRoute,
+} from "@resolay/schema";
+import {
+  useMutation,
+  useQueryClient,
+  useSuspenseQuery,
+} from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { api, inboxQuery } from "../api.ts";
+import { textOf } from "../forms.ts";
+import {
+  firstWakeAt,
+  type InboxCommand,
+  inboxCommandOf,
+  inboxSentence,
+  newestShownId,
+  snoozeChoices,
+} from "../inbox.ts";
+import { Button } from "../ui/button.tsx";
+import { Dialog, DialogContent } from "../ui/dialog.tsx";
+import { ErrorAlert } from "../ui/form-alert.tsx";
+import { rows } from "../ui/section.tsx";
+import { TextField } from "../ui/text-field.tsx";
+import { useRowNavigation } from "../ui/use-row-navigation.ts";
+import { When } from "../ui/when.tsx";
+
+function useInboxChanges() {
+  const queryClient = useQueryClient();
+  const change = useMutation({
+    mutationFn: (send: () => Promise<unknown>) => send(),
+    onSettled: () =>
+      queryClient.invalidateQueries({ queryKey: ["notifications"] }),
+    scope: { id: "notifications" },
+  });
+  return {
+    error: change.error,
+    update: (id: NotificationId, body: UpdateNotification) => {
+      if (body.read !== undefined) {
+        const readAt = body.read ? new Date().toISOString() : null;
+        queryClient.setQueryData(inboxQuery.queryKey, (items) =>
+          items?.map((item) => (item.id === id ? { ...item, readAt } : item)),
+        );
+      }
+      change.mutate(() =>
+        api.request(updateNotificationRoute, { params: { id }, body }),
+      );
+    },
+    archive: (id: NotificationId) =>
+      change.mutate(() =>
+        api.request(archiveNotificationRoute, { params: { id } }),
+      ),
+    readAll: (upToId: NotificationId) =>
+      change.mutate(() =>
+        api.request(readAllNotificationsRoute, { body: { upToId } }),
+      ),
+    archiveRead: (upToId: NotificationId) =>
+      change.mutate(() =>
+        api.request(archiveReadNotificationsRoute, { body: { upToId } }),
+      ),
+  };
+}
+
+const longestTimeoutMs = 2_147_483_647;
+
+function useReloadWhenASnoozeEnds(wakeAt: number | null) {
+  const queryClient = useQueryClient();
+  useEffect(() => {
+    if (wakeAt === null) return;
+    const timer = setTimeout(
+      () => void queryClient.invalidateQueries({ queryKey: ["notifications"] }),
+      Math.min(Math.max(wakeAt - Date.now(), 0), longestTimeoutMs),
+    );
+    return () => clearTimeout(timer);
+  }, [wakeAt, queryClient]);
+}
+
+type Focused = {
+  item: Notification;
+  row: HTMLElement;
+  neighbor: HTMLElement | null;
+};
+
+export function InboxScreen() {
+  const [showSnoozed, setShowSnoozed] = useState(false);
+  const { data: everyGroup } = useSuspenseQuery(inboxQuery);
+  const items = showSnoozed
+    ? everyGroup
+    : everyGroup.filter((item) => item.snoozedUntilAt === null);
+  const listRef = useRowNavigation<HTMLUListElement>();
+  const inbox = useInboxChanges();
+  useReloadWhenASnoozeEnds(firstWakeAt(everyGroup));
+  const [snoozing, setSnoozing] = useState<Focused | null>(null);
+  const focusAfterSnooze = useRef<HTMLElement | null>(null);
+
+  function focusedRow(): Focused | null {
+    const shown = Array.from(
+      listRef.current?.querySelectorAll<HTMLElement>("[data-row]") ?? [],
+    );
+    const active = document.activeElement;
+    const index = active instanceof HTMLElement ? shown.indexOf(active) : -1;
+    const item = items[index];
+    const row = shown[index];
+    if (item === undefined || row === undefined) return null;
+    return {
+      item,
+      row,
+      neighbor: shown[index + 1] ?? shown[index - 1] ?? null,
+    };
+  }
+
+  function upToNewestShown(act: (upToId: NotificationId) => void) {
+    const upToId = newestShownId(items);
+    if (upToId !== null) act(upToId);
+  }
+
+  const commands: Record<InboxCommand, (focused: Focused | null) => void> = {
+    toggleRead: (focused) => {
+      if (focused === null) return;
+      inbox.update(focused.item.id, { read: focused.item.readAt === null });
+    },
+    readAll: () => upToNewestShown(inbox.readAll),
+    snooze: (focused) => {
+      if (focused === null) return;
+      focusAfterSnooze.current = focused.row;
+      setSnoozing(focused);
+    },
+    archive: (focused) => {
+      if (focused === null) return;
+      focused.neighbor?.focus();
+      inbox.archive(focused.item.id);
+    },
+    archiveRead: () => upToNewestShown(inbox.archiveRead),
+  };
+
+  const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
+    const command = inboxCommandOf(event);
+    if (command === null) return;
+    event.preventDefault();
+    commands[command](focusedRow());
+  });
+  useEffect(() => {
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, []);
+
+  function snooze({ item, neighbor }: Focused, until: string | null) {
+    if (until !== null && !showSnoozed) focusAfterSnooze.current = neighbor;
+    inbox.update(item.id, { snoozedUntilAt: until });
+    setSnoozing(null);
+  }
+
+  return (
+    <div className="mx-auto max-w-5xl px-4 py-6">
+      <div className="flex items-baseline gap-2 px-2">
+        <h1 className="text-base font-semibold">Inbox</h1>
+        <span className="text-ink-muted">{items.length}</span>
+        <label className="ml-auto flex items-center gap-2 text-[13px] text-ink-muted">
+          <input
+            type="checkbox"
+            checked={showSnoozed}
+            onChange={(event) => setShowSnoozed(event.currentTarget.checked)}
+          />
+          Show snoozed
+        </label>
+      </div>
+      <div className="mt-2 empty:hidden">
+        <ErrorAlert error={inbox.error} />
+      </div>
+      {items.length === 0 ? (
+        <div className="mt-24 text-center">
+          <p className="font-medium">No notifications</p>
+          <p className="mt-1 text-ink-muted">
+            Activity on tasks you're subscribed to shows up here.
+          </p>
+        </div>
+      ) : (
+        <ul ref={listRef} aria-label="Notifications" className={`mt-4 ${rows}`}>
+          {items.map((item) => (
+            <InboxRow
+              key={item.task.id}
+              item={item}
+              onOpen={() => {
+                if (item.readAt === null) inbox.update(item.id, { read: true });
+              }}
+            />
+          ))}
+        </ul>
+      )}
+      <Dialog
+        open={snoozing !== null}
+        onOpenChange={(open) => {
+          if (!open) setSnoozing(null);
+        }}
+      >
+        {snoozing === null ? null : (
+          <SnoozeForm
+            item={snoozing.item}
+            onChoose={(until) => snooze(snoozing, until)}
+            onCloseAutoFocus={(event) => {
+              event.preventDefault();
+              focusAfterSnooze.current?.focus();
+            }}
+          />
+        )}
+      </Dialog>
+    </div>
+  );
+}
+
+function InboxRow({
+  item,
+  onOpen,
+}: {
+  item: Notification;
+  onOpen: () => void;
+}) {
+  const unread = item.readAt === null;
+  return (
+    <li className="border-line border-b last:border-b-0">
+      <Link
+        to="/tasks/$identifier"
+        params={{ identifier: item.task.identifier }}
+        data-row
+        onClick={onOpen}
+        className="flex items-start gap-3 px-3 py-2 text-[13px] outline-offset-[-2px] hover:bg-hover focus-visible:bg-hover"
+      >
+        <span className="mt-1.5 size-2 shrink-0">
+          {unread ? (
+            <>
+              <span
+                aria-hidden
+                className="block size-2 rounded-full bg-focus"
+              />
+              <span className="sr-only">Unread</span>
+            </>
+          ) : null}
+        </span>
+        <span className="grid min-w-0 flex-1 grid-cols-1 gap-0.5">
+          <span className="flex items-baseline gap-3">
+            <span className="w-20 shrink-0 font-mono text-xs text-ink-muted">
+              {item.task.identifier}
+            </span>
+            <span
+              className={`min-w-0 flex-1 truncate ${unread ? "font-medium" : ""}`}
+            >
+              {item.task.title}
+            </span>
+            <When at={item.createdAt} />
+          </span>
+          <span className="flex items-baseline gap-2 text-ink-muted">
+            <span className="shrink-0">{inboxSentence(item)}</span>
+            <span className="min-w-0 flex-1 truncate text-ink-faint">
+              {item.comment?.excerpt}
+            </span>
+            {item.snoozedUntilAt === null ? null : (
+              <span className="shrink-0 text-xs">
+                Snoozed until <When at={item.snoozedUntilAt} />
+              </span>
+            )}
+          </span>
+        </span>
+      </Link>
+    </li>
+  );
+}
+
+function SnoozeForm({
+  item,
+  onChoose,
+  onCloseAutoFocus,
+}: {
+  item: Notification;
+  onChoose: (until: string | null) => void;
+  onCloseAutoFocus: (event: Event) => void;
+}) {
+  const [now] = useState(() => new Date());
+  return (
+    <DialogContent title="Snooze until" onCloseAutoFocus={onCloseAutoFocus}>
+      <div className="grid grid-cols-3 gap-2">
+        {snoozeChoices(now).map((choice) => (
+          <Button
+            key={choice.label}
+            onClick={() => onChoose(choice.until.toISOString())}
+          >
+            {choice.label}
+          </Button>
+        ))}
+      </div>
+      <form
+        className="grid grid-cols-[1fr_auto] items-end gap-2"
+        onSubmit={(event) => {
+          event.preventDefault();
+          const until = textOf(new FormData(event.currentTarget), "until");
+          onChoose(new Date(until).toISOString());
+        }}
+      >
+        <TextField
+          label="Date and time"
+          name="until"
+          type="datetime-local"
+          required
+        />
+        <Button type="submit" variant="primary" className="h-9">
+          Snooze
+        </Button>
+      </form>
+      {item.snoozedUntilAt === null ? null : (
+        <Button variant="ghost" onClick={() => onChoose(null)}>
+          Unsnooze
+        </Button>
+      )}
+    </DialogContent>
+  );
+}

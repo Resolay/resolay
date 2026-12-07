@@ -1,0 +1,88 @@
+import type {
+  Notification,
+  NotificationId,
+  NotificationType,
+} from "@resolay/schema";
+import { insideKeyOwner } from "./ui/use-row-navigation.ts";
+
+const inboxPhrases: Record<NotificationType, string> = {
+  taskAssignedToYou: "assigned you",
+  taskDelegatedToYou: "delegated it to you",
+  taskReturnedToYou: "handed it back to you",
+  taskUnassignedFromYou: "unassigned you",
+  taskMention: "mentioned you",
+  taskCommentMention: "mentioned you in a comment",
+  taskNewComment: "commented",
+  taskStatusChanged: "changed the status",
+  taskPriorityUrgent: "set the priority to Urgent",
+  taskUnblocked: "unblocked it",
+};
+
+export function inboxSentence({
+  actor,
+  type,
+}: Pick<Notification, "actor" | "type">): string {
+  return `${actor?.displayName ?? "Resolay"} ${inboxPhrases[type]}`;
+}
+
+export type InboxCommand =
+  | "toggleRead"
+  | "readAll"
+  | "snooze"
+  | "archive"
+  | "archiveRead";
+
+const inboxKeys: Partial<Record<string, InboxCommand>> = {
+  KeyU: "toggleRead",
+  "Alt+KeyU": "readAll",
+  KeyH: "snooze",
+  Backspace: "archive",
+  "Shift+Backspace": "archiveRead",
+};
+
+export type KeyPress = Pick<
+  KeyboardEvent,
+  "code" | "altKey" | "shiftKey" | "metaKey" | "ctrlKey" | "repeat" | "target"
+>;
+
+export function inboxCommandOf(event: KeyPress): InboxCommand | null {
+  if (
+    event.metaKey ||
+    event.ctrlKey ||
+    event.repeat ||
+    insideKeyOwner(event.target)
+  ) {
+    return null;
+  }
+  const alt = event.altKey ? "Alt+" : "";
+  const shift = event.shiftKey ? "Shift+" : "";
+  return inboxKeys[`${alt}${shift}${event.code}`] ?? null;
+}
+
+type SnoozeChoice = { label: string; until: Date };
+
+export function snoozeChoices(now: Date): SnoozeChoice[] {
+  const nineAfter = (days: number) =>
+    new Date(now.getFullYear(), now.getMonth(), now.getDate() + days, 9);
+  const daysToMonday = 7 - ((now.getDay() + 6) % 7);
+  return [
+    { label: "1 hour", until: new Date(now.getTime() + 60 * 60 * 1000) },
+    { label: "Tomorrow", until: nineAfter(1) },
+    { label: "Next week", until: nineAfter(daysToMonday) },
+  ];
+}
+
+export function newestShownId(
+  serverOrder: readonly Pick<Notification, "id">[],
+): NotificationId | null {
+  return serverOrder[0]?.id ?? null;
+}
+
+export function firstWakeAt(
+  items: readonly Pick<Notification, "snoozedUntilAt">[],
+): number | null {
+  const wakes = items.flatMap(({ snoozedUntilAt }) =>
+    snoozedUntilAt === null ? [] : [Date.parse(snoozedUntilAt)],
+  );
+  return wakes.length === 0 ? null : Math.min(...wakes);
+}

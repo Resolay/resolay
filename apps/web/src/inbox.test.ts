@@ -1,0 +1,211 @@
+import { ActorId, Handle, NotificationId } from "@resolay/schema";
+import { describe, expect, test } from "vitest";
+import {
+  firstWakeAt,
+  type InboxCommand,
+  inboxCommandOf,
+  inboxSentence,
+  type KeyPress,
+  newestShownId,
+  snoozeChoices,
+} from "./inbox.ts";
+
+function press(code: string, modifiers: Partial<KeyPress> = {}): KeyPress {
+  return {
+    code,
+    altKey: false,
+    shiftKey: false,
+    metaKey: false,
+    ctrlKey: false,
+    repeat: false,
+    target: null,
+    ...modifiers,
+  };
+}
+
+function inside(selector: string): EventTarget {
+  return Object.assign(new EventTarget(), {
+    closest: (selectors: string) =>
+      selectors.split(",").some((each) => each.trim() === selector) ? {} : null,
+  });
+}
+
+describe("inboxCommandOf", () => {
+  test.each<[string, Partial<KeyPress>, InboxCommand]>([
+    ["KeyU", {}, "toggleRead"],
+    ["KeyU", { altKey: true }, "readAll"],
+    ["KeyH", {}, "snooze"],
+    ["Backspace", {}, "archive"],
+    ["Backspace", { shiftKey: true }, "archiveRead"],
+  ])("%s with %o runs %s", (code, modifiers, command) => {
+    expect(inboxCommandOf(press(code, modifiers))).toBe(command);
+  });
+
+  test("Alt+U reads the key's position, so the dead key that Option+U types on macOS still reads all", () => {
+    const optionU = { ...press("KeyU", { altKey: true }), key: "Dead" };
+    expect(inboxCommandOf(optionU)).toBe("readAll");
+  });
+
+  test.each<[string, Partial<KeyPress>]>([
+    ["KeyU", { metaKey: true }],
+    ["KeyU", { ctrlKey: true }],
+    ["KeyU", { ctrlKey: true, altKey: true }],
+    ["KeyH", { metaKey: true }],
+    ["Backspace", { metaKey: true }],
+    ["Backspace", { ctrlKey: true, shiftKey: true }],
+  ])("%s with %o belongs to the browser, not the inbox", (code, modifiers) => {
+    expect(inboxCommandOf(press(code, modifiers))).toBeNull();
+  });
+
+  test.each<[string, Partial<KeyPress>]>([
+    ["KeyU", { shiftKey: true }],
+    ["KeyH", { altKey: true }],
+    ["Backspace", { altKey: true }],
+    ["KeyJ", {}],
+    ["Enter", {}],
+  ])("%s with %o is no inbox command", (code, modifiers) => {
+    expect(inboxCommandOf(press(code, modifiers))).toBeNull();
+  });
+
+  test.each([
+    "input",
+    "textarea",
+    "select",
+    '[contenteditable="true"]',
+    '[role="menu"]',
+    '[role="dialog"]',
+  ])("keys typed inside %s are left to it", (owner) => {
+    for (const code of ["KeyU", "KeyH", "Backspace"]) {
+      expect(inboxCommandOf(press(code, { target: inside(owner) }))).toBeNull();
+    }
+  });
+
+  test.each(["KeyU", "Backspace"])(
+    "holding %s acts once, so a held Backspace never archives row after row",
+    (code) => {
+      expect(inboxCommandOf(press(code, { repeat: true }))).toBeNull();
+    },
+  );
+
+  test("keys pressed on a row are inbox commands", () => {
+    expect(
+      inboxCommandOf(press("KeyU", { target: inside("[data-row]") })),
+    ).toBe("toggleRead");
+  });
+});
+
+describe("snoozeChoices", () => {
+  function until(now: Date, label: string): Date {
+    const choice = snoozeChoices(now).find((each) => each.label === label);
+    if (choice === undefined) throw new Error(`No choice named ${label}`);
+    return choice.until;
+  }
+
+  test("offers 1 hour, Tomorrow, and Next week, in that order", () => {
+    expect(
+      snoozeChoices(new Date(2026, 11, 9, 15, 30)).map((each) => each.label),
+    ).toEqual(["1 hour", "Tomorrow", "Next week"]);
+  });
+
+  test("1 hour is sixty minutes from now", () => {
+    const now = new Date(2026, 11, 9, 15, 30);
+    expect(until(now, "1 hour").getTime() - now.getTime()).toBe(3_600_000);
+  });
+
+  test.each([
+    ["in the afternoon", new Date(2026, 11, 9, 15, 30)],
+    ["before nine", new Date(2026, 11, 9, 7, 0)],
+  ])("Tomorrow is nine in the morning of the next day, %s too", (_, now) => {
+    expect(until(now, "Tomorrow")).toEqual(new Date(2026, 11, 10, 9, 0));
+  });
+
+  test.each([
+    ["Monday", new Date(2026, 11, 7, 15, 30), new Date(2026, 11, 14, 9, 0)],
+    [
+      "Monday before nine",
+      new Date(2026, 11, 7, 8, 0),
+      new Date(2026, 11, 14, 9, 0),
+    ],
+    ["Tuesday", new Date(2026, 11, 8, 15, 30), new Date(2026, 11, 14, 9, 0)],
+    ["Wednesday", new Date(2026, 11, 9, 15, 30), new Date(2026, 11, 14, 9, 0)],
+    ["Thursday", new Date(2026, 11, 10, 15, 30), new Date(2026, 11, 14, 9, 0)],
+    ["Friday", new Date(2026, 11, 11, 15, 30), new Date(2026, 11, 14, 9, 0)],
+    ["Saturday", new Date(2026, 11, 12, 15, 30), new Date(2026, 11, 14, 9, 0)],
+    ["Sunday", new Date(2026, 11, 13, 15, 30), new Date(2026, 11, 14, 9, 0)],
+  ])("Next week from %s is the coming Monday at nine", (_, now, monday) => {
+    expect(until(now, "Next week")).toEqual(monday);
+  });
+
+  test("Tomorrow and Next week roll over the end of a month", () => {
+    const lastOfNovember = new Date(2026, 10, 30, 18, 0);
+    expect(until(lastOfNovember, "Tomorrow")).toEqual(
+      new Date(2026, 11, 1, 9, 0),
+    );
+    expect(until(lastOfNovember, "Next week")).toEqual(
+      new Date(2026, 11, 7, 9, 0),
+    );
+  });
+
+  test("Tomorrow and Next week roll over the end of a year", () => {
+    const newYearsEve = new Date(2026, 11, 31, 18, 0);
+    expect(until(newYearsEve, "Tomorrow")).toEqual(new Date(2027, 0, 1, 9, 0));
+    expect(until(newYearsEve, "Next week")).toEqual(new Date(2027, 0, 4, 9, 0));
+  });
+});
+
+describe("newestShownId", () => {
+  const id = (n: number) =>
+    NotificationId.parse(
+      `0190f6a0-0000-7000-8000-0000000009${String(n).padStart(2, "0")}`,
+    );
+
+  test("names the first item, because the server lists the newest event first, which creation time does not always order", () => {
+    expect(newestShownId([{ id: id(2) }, { id: id(9) }, { id: id(1) }])).toBe(
+      id(2),
+    );
+  });
+
+  test("names nothing when nothing is shown", () => {
+    expect(newestShownId([])).toBeNull();
+  });
+});
+
+describe("firstWakeAt", () => {
+  test("is the earliest snooze end among the loaded groups, so the list reloads when a hidden group wakes", () => {
+    expect(
+      firstWakeAt([
+        { snoozedUntilAt: null },
+        { snoozedUntilAt: "2026-12-08T09:00:00.000Z" },
+        { snoozedUntilAt: "2026-12-07T15:00:00.000Z" },
+      ]),
+    ).toBe(Date.parse("2026-12-07T15:00:00.000Z"));
+  });
+
+  test("is null when no group is snoozed", () => {
+    expect(firstWakeAt([{ snoozedUntilAt: null }])).toBeNull();
+  });
+});
+
+describe("inboxSentence", () => {
+  const actor = {
+    id: ActorId.parse("0190f6a0-0000-7000-8000-00000000000a"),
+    kind: "human" as const,
+    handle: Handle.parse("ada"),
+    displayName: "Ada Admin",
+  };
+
+  test("names the writer and what they did", () => {
+    expect(inboxSentence({ actor, type: "taskAssignedToYou" })).toBe(
+      "Ada Admin assigned you",
+    );
+    expect(inboxSentence({ actor, type: "taskCommentMention" })).toBe(
+      "Ada Admin mentioned you in a comment",
+    );
+  });
+
+  test("names Resolay when the server made the change", () => {
+    expect(inboxSentence({ actor: null, type: "taskUnblocked" })).toBe(
+      "Resolay unblocked it",
+    );
+  });
+});

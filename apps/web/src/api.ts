@@ -2,6 +2,7 @@ import {
   type ActorId,
   getAgentWebhookRoute,
   getInviteRoute,
+  getNotificationSettingsRoute,
   getProjectRoute,
   getTaskRoute,
   getTaskTimelineRoute,
@@ -12,10 +13,12 @@ import {
   listLabelGroupsRoute,
   listLabelsRoute,
   listMyChatIntegrationsRoute,
+  listNotificationsRoute,
   listProjectChatIntegrationsRoute,
   listProjectMembersRoute,
   listProjectsRoute,
   listStatusesRoute,
+  listTaskSubscribersRoute,
   listTasksRoute,
   meRoute,
   type Project,
@@ -167,6 +170,45 @@ export const myChatIntegrationsQuery = queryOptions({
       signal,
     }),
 });
+
+export const inboxQuery = queryOptions({
+  queryKey: ["notifications", "inbox"],
+  queryFn: ({ signal }) =>
+    api.requestAll(listNotificationsRoute, {
+      query: { includeSnoozed: "true", limit: 200 },
+      signal,
+    }),
+});
+
+export const unreadInboxCountQuery = queryOptions({
+  queryKey: ["notifications", "unread-count"],
+  queryFn: async ({ signal }) =>
+    (
+      await api.requestAll(listNotificationsRoute, {
+        query: { unreadOnly: "true", limit: 200 },
+        signal,
+      })
+    ).length,
+  refetchInterval: 30_000,
+});
+
+export const notificationSettingsQuery = queryOptions({
+  queryKey: ["me", "notification-settings"],
+  queryFn: ({ signal }) =>
+    api.request(getNotificationSettingsRoute, { signal }),
+});
+
+export function taskSubscribersQuery(identifier: string) {
+  return queryOptions({
+    queryKey: ["tasks", identifier, "subscribers"],
+    queryFn: ({ signal }) =>
+      api.requestAll(listTaskSubscribersRoute, {
+        params: { ref: identifier },
+        query: { limit: 200 },
+        signal,
+      }),
+  });
+}
 
 export const actorsQuery = queryOptions({
   queryKey: ["actors"],

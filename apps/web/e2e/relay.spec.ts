@@ -153,7 +153,7 @@ test("an admin sets up a project, delegates a task with a note, and closes it af
     "Write the launch notes",
   );
   await expect(ada.getByRole("region", { name: "In Review" })).toBeVisible();
-  await ada.getByRole("link", { name: "List" }).click();
+  await ada.getByRole("link", { name: "List", exact: true }).click();
   await expect(
     ada.getByRole("region", { name: "Done" }).getByRole("link", {
       name: identifier,

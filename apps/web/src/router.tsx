@@ -8,12 +8,15 @@ import {
 } from "@tanstack/react-router";
 import {
   findProject,
+  inboxQuery,
   instanceQuery,
   myChatIntegrationsQuery,
+  notificationSettingsQuery,
   projectsQuery,
   signedInUser,
 } from "./api.ts";
 import { AgentsScreen, loadAgents } from "./screens/agents.tsx";
+import { InboxScreen } from "./screens/inbox.tsx";
 import { InviteScreen } from "./screens/invite.tsx";
 import { NotFound } from "./screens/not-found.tsx";
 import { NotificationsScreen } from "./screens/notifications.tsx";
@@ -94,6 +97,14 @@ const onMeRoute = createRoute({
   component: OnMeScreen,
 });
 
+const inboxRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/inbox",
+  loader: ({ context: { queryClient } }) =>
+    queryClient.ensureQueryData(inboxQuery),
+  component: InboxScreen,
+});
+
 const projectRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "/projects/$key",
@@ -161,7 +172,10 @@ const notificationsRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "/settings/notifications",
   loader: ({ context: { queryClient } }) =>
-    queryClient.ensureQueryData(myChatIntegrationsQuery),
+    Promise.all([
+      queryClient.ensureQueryData(myChatIntegrationsQuery),
+      queryClient.ensureQueryData(notificationSettingsQuery),
+    ]),
   component: NotificationsScreen,
 });
 
@@ -188,6 +202,7 @@ const routeTree = rootRoute.addChildren([
   inviteRoute,
   appRoute.addChildren([
     onMeRoute,
+    inboxRoute,
     projectRoute,
     projectSettingsRoute,
     taskRoute,

@@ -6,9 +6,11 @@ import {
   type Label,
   type Project,
   type ProjectId,
+  subscribeToTaskRoute,
   type TaskDetail,
   type TimelineItem,
   type UpdateTask,
+  unsubscribeFromTaskRoute,
   updateTaskRoute,
 } from "@resolay/schema";
 import { isHiddenTask } from "@resolay/sdk";
@@ -26,10 +28,12 @@ import {
   api,
   labelsQuery,
   membersQuery,
+  meQuery,
   projectById,
   projectsQuery,
   statusesQuery,
   taskQuery,
+  taskSubscribersQuery,
   timelineQuery,
 } from "../api.ts";
 import { describeChange, type Names } from "../changes.ts";
@@ -66,6 +70,7 @@ export async function loadTask(
     queryClient.ensureQueryData(projectsQuery),
     queryClient.ensureQueryData(timelineQuery(identifier)),
     queryClient.ensureQueryData(actorsQuery),
+    queryClient.ensureQueryData(taskSubscribersQuery(identifier)),
   ]);
   const project = projectById(projects, task.projectId);
   if (!project) return task;
@@ -637,7 +642,7 @@ function Timeline({ identifier, names }: { identifier: string; names: Names }) {
   const { data: items } = useSuspenseQuery(timelineQuery(identifier));
   return (
     <section aria-label="Timeline" className="mt-10">
-      <h2 className="text-[13px] font-medium text-ink-muted">Activity</h2>
+      <Subscription identifier={identifier} />
       <ol className="mt-3 grid gap-3">
         {rowsOf(items).map((row) => (
           <li key={keyOf(row)} className="text-[13px]">
@@ -655,6 +660,56 @@ function Timeline({ identifier, names }: { identifier: string; names: Names }) {
         ))}
       </ol>
     </section>
+  );
+}
+
+function Subscription({ identifier }: { identifier: string }) {
+  const queryClient = useQueryClient();
+  const { data: me } = useSuspenseQuery(meQuery);
+  const { data: subscribers } = useSuspenseQuery(
+    taskSubscribersQuery(identifier),
+  );
+  const subscribed = subscribers.some((person) => person.id === me.id);
+  const toggle = useMutation({
+    mutationFn: (subscribe: boolean) => {
+      const params = { ref: identifier, userId: "me" as const };
+      return subscribe
+        ? api.request(subscribeToTaskRoute, { params })
+        : api.request(unsubscribeFromTaskRoute, { params });
+    },
+    onSuccess: () =>
+      queryClient.invalidateQueries({
+        queryKey: taskSubscribersQuery(identifier).queryKey,
+      }),
+  });
+  return (
+    <>
+      <div className="flex items-center gap-3">
+        <h2 className="text-[13px] font-medium text-ink-muted">Activity</h2>
+        <ul aria-label="Subscribers" className="ml-auto flex -space-x-1">
+          {subscribers.map((person) => (
+            <li key={person.id}>
+              <span
+                role="img"
+                aria-label={person.displayName}
+                title={person.displayName}
+                className="grid size-6 place-items-center rounded-full border-2 border-canvas bg-hover text-[10px] font-semibold text-ink-muted"
+              >
+                {person.displayName.slice(0, 1).toUpperCase()}
+              </span>
+            </li>
+          ))}
+        </ul>
+        <Button
+          variant="ghost"
+          disabled={toggle.isPending}
+          onClick={() => toggle.mutate(!subscribed)}
+        >
+          {subscribed ? "Unsubscribe" : "Subscribe"}
+        </Button>
+      </div>
+      <ErrorAlert error={toggle.error} />
+    </>
   );
 }
 

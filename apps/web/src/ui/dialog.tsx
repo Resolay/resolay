@@ -9,10 +9,12 @@ export function DialogContent({
   title,
   description,
   children,
+  onCloseAutoFocus,
 }: {
   title: string;
   description?: string;
   children: ReactNode;
+  onCloseAutoFocus?: (event: Event) => void;
 }) {
   return (
     <RadixDialog.Portal>
@@ -22,6 +24,7 @@ export function DialogContent({
         {...(description === undefined
           ? { "aria-describedby": undefined }
           : {})}
+        {...(onCloseAutoFocus === undefined ? {} : { onCloseAutoFocus })}
       >
         <RadixDialog.Title className="text-base font-semibold">
           {title}
