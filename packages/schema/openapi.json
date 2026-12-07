@@ -1188,16 +1188,6 @@
           "clientSecretCreatedAt"
         ]
       },
-      "RotateAgentSecret": {
-        "type": "object",
-        "properties": {
-          "revokeTokens": {
-            "type": "boolean",
-            "default": true,
-            "description": "Revoke every access token the agent holds, in the same transaction."
-          }
-        }
-      },
       "AgentToken": {
         "type": "object",
         "properties": {
@@ -10621,20 +10611,9 @@
             "in": "path"
           }
         ],
-        "requestBody": {
-          "required": false,
-          "description": "Without a body, the agent's access tokens are revoked.",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/RotateAgentSecret"
-              }
-            }
-          }
-        },
         "responses": {
           "200": {
-            "description": "The agent's new client secret, which appears only in this response. The old secret stops working at once.",
+            "description": "The agent's new client secret, which appears only in this response. The old secret stops working at once, and every access token the agent holds is revoked.",
             "content": {
               "application/json": {
                 "schema": {

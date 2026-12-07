@@ -622,7 +622,7 @@ describe("agents", () => {
     ).toEqual([ids.actor, ["read", "comments:write"], ["ENG"]]);
   });
 
-  test("rotating an agent's secret posts revokeTokens to the agent's rotate-secret and the new secret comes back", async () => {
+  test("rotating an agent's secret posts to the agent's rotate-secret and the new secret comes back", async () => {
     const clientId = "4f1c9a2be07d4c85a3e6b9d20f7c1a58";
     const server = fakeServer(
       json({
@@ -633,7 +633,7 @@ describe("agents", () => {
     );
     const rotated = await createClient({ fetch: server.fetch }).request(
       rotateAgentSecretRoute,
-      { params: { id: ids.agent }, body: { revokeTokens: false } },
+      { params: { id: ids.agent } },
     );
     expect(rotated).toEqual({
       clientId,
@@ -644,7 +644,6 @@ describe("agents", () => {
       {
         method: "POST",
         url: `/api/v1/agents/${ids.agent}/rotate-secret`,
-        body: { revokeTokens: false },
       },
     ]);
   });

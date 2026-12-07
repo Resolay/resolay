@@ -348,7 +348,7 @@ describe("POST /oauth/token", () => {
           workspace.app,
           "POST",
           `/api/v1/agents/${coder.id}/rotate-secret`,
-          { as: workspace.admin, body: { revokeTokens: false } },
+          { as: workspace.admin },
         )
       ).body,
     );

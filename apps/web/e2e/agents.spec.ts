@@ -73,27 +73,9 @@ async function agentWithToken(displayName: string) {
   return { api, agent, asAgent: await agentApi(agent) };
 }
 
-async function rotate(page: Page, section: Locator, revokeTokens: boolean) {
-  await section.getByRole("button", { name: "Rotate secret" }).click();
-  const dialog = page.getByRole("dialog", { name: "Rotate secret" });
-  const revoke = dialog.getByLabel("Revoke issued tokens");
-  await expect(revoke).toBeChecked();
-  await revoke.setChecked(revokeTokens);
-  await dialog.getByRole("button", { name: "Rotate secret" }).click();
-  await expect(dialog).toBeHidden();
-  const shown = section.getByRole("status");
-  await expect(shown).toContainText(
-    "Copy the client secret now. You will not see it again.",
-  );
-  return {
-    clientId: await copied(page, shown, "Copy client ID"),
-    clientSecret: await copied(page, shown, "Copy client secret"),
-  };
-}
-
 const revokeButtons = { name: /^Revoke rso_/ };
 
-test("rotating the secret revokes the listed tokens by default and the old secret stops working", async ({
+test("rotating the secret revokes every listed token and the old secret stops working", async ({
   page,
 }) => {
   const { agent, asAgent } = await agentWithToken("Rotor");
@@ -103,7 +85,21 @@ test("rotating the secret revokes the listed tokens by default and the old secre
   const tokens = rotor.getByRole("region", { name: "Access tokens" });
   await expect(tokens.getByRole("button", revokeButtons)).toHaveCount(1);
 
-  const rotated = await rotate(page, rotor, true);
+  await rotor.getByRole("button", { name: "Rotate secret" }).click();
+  const dialog = page.getByRole("dialog", { name: "Rotate secret" });
+  await expect(dialog).toContainText(
+    "The current secret stops working at once, and every access token the agent holds is revoked.",
+  );
+  await dialog.getByRole("button", { name: "Rotate secret" }).click();
+  await expect(dialog).toBeHidden();
+  const shown = rotor.getByRole("status");
+  await expect(shown).toContainText(
+    "Copy the client secret now. You will not see it again.",
+  );
+  const rotated = {
+    clientId: await copied(page, shown, "Copy client ID"),
+    clientSecret: await copied(page, shown, "Copy client secret"),
+  };
   expect(rotated.clientId).toBe(agent.clientId);
   expect(rotated.clientSecret).toMatch(/^rss_\w+$/);
   expect(rotated.clientSecret).not.toBe(agent.clientSecret);
@@ -113,27 +109,6 @@ test("rotating the secret revokes the listed tokens by default and the old secre
   });
   await expect(agentApi(agent)).rejects.toThrow("answered 401");
   await agentApi(rotated);
-});
-
-test('rotating with "Revoke issued tokens" unchecked keeps the tokens', async ({
-  page,
-}) => {
-  const { agent, asAgent } = await agentWithToken("Keeper");
-  await signIn(page, admin);
-  await page.goto("/agents");
-  const keeper = page.getByRole("region", { name: "Keeper" });
-
-  const rotated = await rotate(page, keeper, false);
-  expect(rotated.clientSecret).not.toBe(agent.clientSecret);
-  await page.reload();
-  await expect(
-    page
-      .getByRole("region", { name: "Keeper" })
-      .getByRole("region", { name: "Access tokens" })
-      .getByRole("button", revokeButtons),
-  ).toHaveCount(1);
-  await asAgent.request(meRoute);
-  await expect(agentApi(agent)).rejects.toThrow("answered 401");
 });
 
 test("revoking a token removes it from the list and the token stops authenticating", async ({

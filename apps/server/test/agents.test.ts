@@ -65,14 +65,13 @@ async function tokensOf(workspace: Workspace, agentId: string) {
 async function rotate(
   workspace: Workspace,
   agentId: string,
-  body: Record<string, unknown> | undefined,
   as: Credentials = workspace.admin,
 ) {
   return send(
     workspace.app,
     "POST",
     `/api/v1/agents/${agentId}/rotate-secret`,
-    { as, body },
+    { as },
   );
 }
 
@@ -218,10 +217,7 @@ describe("agents", () => {
       });
       expect(page(Agent).parse(listed.body).data).toEqual([]);
     }
-    refused(
-      await rotate(workspace, coder.id, {}, noah.credentials),
-      "not-found",
-    );
+    refused(await rotate(workspace, coder.id, noah.credentials), "not-found");
     await agentToken(workspace, coder);
     const renamed = await send(workspace.app, "PATCH", path, {
       as: workspace.admin,
@@ -314,44 +310,26 @@ describe("agents", () => {
 });
 
 describe("agent client secrets", () => {
-  test("rotating the client secret with revokeTokens, the default, revokes every token the agent holds", async () => {
+  test("rotating the client secret revokes every access token the agent holds, and a token from the new secret works", async () => {
     const { workspace, coder } = await team();
     const read = await agentToken(workspace, coder, ["read"]);
     const readAgain = await agentToken(workspace, coder, ["read"]);
-    const rotated = await rotate(workspace, coder.id, {});
+    const rotated = await rotate(workspace, coder.id);
     expect(rotated.status).toBe(200);
     for (const token of [read, readAgain]) {
       expect((await me(workspace, token)).status).toBe(401);
     }
     expect(await tokensOf(workspace, coder.id)).toEqual([]);
-    const fresh = await agentToken(workspace, {
-      clientId: coder.clientId,
-      clientSecret: AgentClientSecret.parse(rotated.body).clientSecret,
-    });
+    const fresh = await agentToken(
+      workspace,
+      AgentClientSecret.parse(rotated.body),
+    );
     expect((await me(workspace, fresh)).status).toBe(200);
   });
 
-  test("rotating the client secret without a body revokes every token the agent holds", async () => {
-    const { workspace, coder } = await team();
-    const token = await agentToken(workspace, coder);
-    const rotated = await rotate(workspace, coder.id, undefined);
-    expect(rotated.status).toBe(200);
-    expect((await me(workspace, token)).status).toBe(401);
-    expect(await tokensOf(workspace, coder.id)).toEqual([]);
-  });
-
-  test("rotating the client secret with revokeTokens false keeps the agent's tokens working", async () => {
-    const { workspace, coder } = await team();
-    const token = await agentToken(workspace, coder);
-    const rotated = await rotate(workspace, coder.id, { revokeTokens: false });
-    expect(rotated.status).toBe(200);
-    expect((await me(workspace, token)).status).toBe(200);
-    expect(await tokensOf(workspace, coder.id)).toHaveLength(1);
-  });
-
-  test("after rotation the old client secret gets invalid_client, and the new secret, shown once, gets a token", async () => {
+  test("right after rotation the old client secret gets invalid_client at /oauth/token, and the new secret, shown once, gets a token", async () => {
     const { workspace, mia, coder } = await team();
-    const rotated = await rotate(workspace, coder.id, {}, mia.credentials);
+    const rotated = await rotate(workspace, coder.id, mia.credentials);
     const secret = AgentClientSecret.parse(rotated.body);
     expect(secret.clientId).toBe(coder.clientId);
     expect(secret.clientSecret.startsWith(clientSecretPrefix)).toBe(true);
@@ -389,7 +367,7 @@ describe("agent client secrets", () => {
     const token = await agentToken(workspace, coder);
     const [listed] = await tokensOf(workspace, coder.id);
     for (const as of [personal, token]) {
-      const rotated = await rotate(workspace, coder.id, {}, as);
+      const rotated = await rotate(workspace, coder.id, as);
       const revoked = await send(
         workspace.app,
         "DELETE",

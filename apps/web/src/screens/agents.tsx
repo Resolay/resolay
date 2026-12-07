@@ -157,13 +157,8 @@ function AgentSection({ agent }: { agent: Agent }) {
 
 function ClientId({ agent }: { agent: Agent }) {
   const [confirming, setConfirming] = useState(false);
-  const rotate = useAgentsWrite(
-    [agentTokensQuery(agent.id).queryKey],
-    (revokeTokens: boolean) =>
-      api.request(rotateAgentSecretRoute, {
-        params: { id: agent.id },
-        body: { revokeTokens },
-      }),
+  const rotate = useAgentsWrite([agentTokensQuery(agent.id).queryKey], () =>
+    api.request(rotateAgentSecretRoute, { params: { id: agent.id } }),
   );
   return (
     <section aria-label="Client ID" className="grid gap-3">
@@ -181,31 +176,22 @@ function ClientId({ agent }: { agent: Agent }) {
           {confirming ? (
             <DialogContent
               title="Rotate secret"
-              description="The current secret stops working at once."
+              description="The current secret stops working at once, and every access token the agent holds is revoked."
             >
-              <form
-                className="grid gap-4"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  const form = new FormData(event.currentTarget);
-                  rotate.mutate(form.get("revokeTokens") === "on", {
-                    onSuccess: () => setConfirming(false),
-                  });
-                }}
-              >
-                <label className="flex items-center gap-2 text-[13px]">
-                  <input type="checkbox" name="revokeTokens" defaultChecked />
-                  Revoke issued tokens
-                </label>
+              <div className="grid gap-4">
                 <ErrorAlert error={rotate.error} />
                 <Button
-                  type="submit"
                   variant="primary"
                   disabled={rotate.isPending}
+                  onClick={() =>
+                    rotate.mutate(undefined, {
+                      onSuccess: () => setConfirming(false),
+                    })
+                  }
                 >
                   Rotate secret
                 </Button>
-              </form>
+              </div>
             </DialogContent>
           ) : null}
         </Dialog>
