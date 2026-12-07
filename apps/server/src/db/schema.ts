@@ -18,6 +18,8 @@ import {
   NotificationType,
   type ProjectId,
   ProjectRole,
+  PushChannel,
+  type PushSubscriptionId,
   projectKeyPattern,
   Scope,
   type StatusId,
@@ -1039,5 +1041,102 @@ export const notificationEmail = pgTable(
     index("notification_email_due")
       .on(table.nextAttemptAt)
       .where(sql`${table.state} = 'pending'`),
+  ],
+);
+
+export const pushVapid = pgTable(
+  "push_vapid",
+  {
+    id: boolean().primaryKey().default(true),
+    publicKey: text().notNull(),
+    privateKey: bytea().notNull(),
+    createdAt: instant().notNull().defaultNow(),
+  },
+  (table) => [check("push_vapid_singleton", sql`${table.id}`)],
+);
+
+export const pushSubscription = pgTable(
+  "push_subscription",
+  {
+    id: uuidv7().primaryKey().$type<PushSubscriptionId>(),
+    userId: uuid()
+      .notNull()
+      .references(() => appUser.actorId)
+      .$type<ActorId>(),
+    sessionIdHash: bytea()
+      .notNull()
+      .unique("push_subscription_session_id_hash_unique")
+      .references(() => webSession.idHash, { onDelete: "cascade" }),
+    channel: text().notNull().$type<PushChannel>(),
+    endpoint: bytea().notNull(),
+    endpointHash: bytea()
+      .notNull()
+      .unique("push_subscription_endpoint_hash_unique"),
+    keys: bytea().notNull(),
+    endpointHint: text().notNull(),
+    createdAt: instant().notNull().defaultNow(),
+  },
+  (table) => [
+    check(
+      "push_subscription_channel",
+      sql`${table.channel} IN (${literalList(PushChannel.options)})`,
+    ),
+  ],
+);
+
+export const pushDelivery = pgTable(
+  "push_delivery",
+  {
+    subscriptionId: uuid()
+      .notNull()
+      .references(() => pushSubscription.id, { onDelete: "cascade" })
+      .$type<PushSubscriptionId>(),
+    eventSeq: seq().notNull(),
+    notificationId: uuid()
+      .notNull()
+      .references(() => notification.id, { onDelete: "cascade" })
+      .$type<NotificationId>(),
+    state: text().$type<DeliveryState>().notNull().default("pending"),
+    attempt: smallint().notNull().default(0),
+    nextAttemptAt: instant().notNull().defaultNow(),
+    lastStatus: smallint(),
+    lastError: text(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.subscriptionId, table.eventSeq] }),
+    check(
+      "push_delivery_state",
+      sql`${table.state} IN (${literalList(DeliveryState.options)})`,
+    ),
+    index("push_delivery_due")
+      .on(table.nextAttemptAt)
+      .where(sql`${table.state} = 'pending'`),
+  ],
+);
+
+export const pushTest = pgTable(
+  "push_test",
+  {
+    id: bigint({ mode: "number" }).primaryKey().generatedAlwaysAsIdentity(),
+    subscriptionId: uuid()
+      .notNull()
+      .references(() => pushSubscription.id, { onDelete: "cascade" })
+      .$type<PushSubscriptionId>(),
+    state: text().$type<DeliveryState>().notNull().default("pending"),
+    attempt: smallint().notNull().default(0),
+    nextAttemptAt: instant().notNull().defaultNow(),
+    lastStatus: smallint(),
+    lastError: text(),
+    createdAt: instant().notNull().defaultNow(),
+  },
+  (table) => [
+    check(
+      "push_test_state",
+      sql`${table.state} IN (${literalList(DeliveryState.options)})`,
+    ),
+    index("push_test_due")
+      .on(table.nextAttemptAt)
+      .where(sql`${table.state} = 'pending'`),
+    index("push_test_subscription").on(table.subscriptionId),
   ],
 );
