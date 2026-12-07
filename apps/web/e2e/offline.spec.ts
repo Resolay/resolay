@@ -259,17 +259,23 @@ test("when a second person's session replaces the first person's, the first pers
     .poll(() => savedOutsideTheAppShell(page))
     .toContain(`/api/v1${firstTaskPath}`);
 
-  await page.request.post(loginRoute.path, {
-    headers: { origin: serverUrl.origin },
-    data: second.credentials,
-  });
+  await page.evaluate(
+    `fetch(${JSON.stringify(loginRoute.path)}, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: ${JSON.stringify(JSON.stringify(second.credentials))},
+    })`,
+  );
+  await expect
+    .poll(() => savedOutsideTheAppShell(page))
+    .not.toContain(`/api/v1${firstTaskPath}`);
   await page.goto("/");
   await expect(
     page.getByRole("link", { name: `Rent the bikes ${suffix}` }),
   ).toBeVisible();
   await expect
     .poll(() => savedOutsideTheAppShell(page))
-    .not.toContain(`/api/v1${firstTaskPath}`);
+    .toEqual(expect.arrayContaining(["/api/v1/me", "/api/v1/tasks"]));
 
   await context.setOffline(true);
   await page.reload();
