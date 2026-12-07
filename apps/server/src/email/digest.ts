@@ -5,17 +5,7 @@ import {
   type TaskId,
   type User,
 } from "@resolay/schema";
-import {
-  and,
-  asc,
-  eq,
-  exists,
-  inArray,
-  isNull,
-  lte,
-  type SQL,
-  sql,
-} from "drizzle-orm";
+import { and, asc, eq, exists, inArray, isNull, lte, sql } from "drizzle-orm";
 import {
   createTransport,
   type NodemailerError,
@@ -25,7 +15,7 @@ import {
 import type { EmailConfig } from "../config.ts";
 import type { Database } from "../db/client.ts";
 import { summaries } from "../db/graph.ts";
-import { awake, storedSettings } from "../db/notifications.ts";
+import { awake } from "../db/notifications.ts";
 import {
   appUser,
   comment,
@@ -64,7 +54,7 @@ export function emailDelivery(
 
 const categoryOfType = JSON.stringify(notificationCategoryOf);
 
-const emailable: SQL | undefined = and(
+const emailable = and(
   isNull(notification.readAt),
   isNull(notification.archivedAt),
   awake(notification.snoozedUntilAt),
@@ -135,7 +125,7 @@ async function queueDigestOf(db: Database, userId: ActorId): Promise<number> {
   });
 }
 
-export type Digest = { userId: ActorId; notificationIds: NotificationId[] };
+type Digest = { userId: ActorId; notificationIds: NotificationId[] };
 
 export async function digestsOf(
   db: Database,
@@ -256,13 +246,9 @@ export async function sendDigest(
   if (!user || user.deactivatedAt !== null) {
     return { kind: "dropped", error: "user-deactivated" };
   }
-  const settings = await storedSettings(deps.db, digest.userId);
-  if (!settings.notificationChannelPreferences.email) {
-    return { kind: "dropped", error: "email-off" };
-  }
   const groups = await unreadGroups(deps, user, digest.notificationIds);
   if (groups.length === 0) {
-    return { kind: "dropped", error: "nothing-unread" };
+    return { kind: "dropped", error: "nothing-to-send" };
   }
   const token = emailUnsubscribeToken(deps.secretKey, digest.userId);
   const unsubscribePage = new URL("/email-unsubscribe", deps.publicUrl);

@@ -7,7 +7,7 @@ import {
   phrasedContent,
 } from "../chat/content.ts";
 
-export type NotificationNotice = LinkedTask & {
+type NotificationNotice = LinkedTask & {
   type: NotificationType;
   event: Event;
   writer: string;

@@ -895,6 +895,26 @@ describe("a send re-reads the notifications", () => {
     expect(receiver.dataAttempts()).toBe(0);
   });
 
+  test("a digest queued before the person turned the email switch off sends nothing", async () => {
+    const { workspace, project, ada, bob, receiver, dispatcher } =
+      await emailTeam();
+    await newTask(workspace, ada.credentials, {
+      projectId: project.id,
+      title: "Alpha",
+      assigneeId: bob.id,
+    });
+    const deps = dispatcher();
+    await fanOut(deps.db);
+    expect(await queueEmailDigests(deps.db, emailOf(deps))).toBe(1);
+    await changeSettings(
+      appFor(workspace, { emailConfigured: true }),
+      bob.credentials,
+      { notificationChannelPreferences: { email: false } },
+    );
+    await sendDue(deps);
+    expect(receiver.dataAttempts()).toBe(0);
+  });
+
   test("a comment deleted before the send keeps its line and leaves its text out", async () => {
     const { workspace, project, ada, bob, receiver, dispatcher } =
       await emailTeam();
