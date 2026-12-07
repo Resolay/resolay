@@ -5,6 +5,8 @@ import { signedInApi } from "./api.ts";
 import { admin, secretKeyVariable } from "./instance.ts";
 import { signIn } from "./sign-in.ts";
 
+test.use({ serviceWorkers: "block" });
+
 const categories = [
   "Assignments",
   "Mentions",
