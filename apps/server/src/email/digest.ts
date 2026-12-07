@@ -5,7 +5,18 @@ import {
   type TaskId,
   type User,
 } from "@resolay/schema";
-import { and, asc, eq, exists, inArray, isNull, lte, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  eq,
+  exists,
+  inArray,
+  isNull,
+  lte,
+  type SQL,
+  type SQLWrapper,
+  sql,
+} from "drizzle-orm";
 import {
   createTransport,
   type NodemailerError,
@@ -13,7 +24,7 @@ import {
   type Transporter,
 } from "nodemailer";
 import type { EmailConfig } from "../config.ts";
-import type { Database } from "../db/client.ts";
+import type { Database, Queryable } from "../db/client.ts";
 import { summaries } from "../db/graph.ts";
 import { awake } from "../db/notifications.ts";
 import {
@@ -65,6 +76,29 @@ const emailable = and(
     WHERE preferences.user_id = ${notification.userId}), true)`,
 );
 
+function oldestUnemailedPastDelay(
+  db: Queryable,
+  userId: SQLWrapper,
+  digestDelaySeconds: number,
+): SQL {
+  return exists(
+    db
+      .select({ id: notification.id })
+      .from(notification)
+      .where(
+        and(
+          eq(notification.userId, userId),
+          isNull(notification.emailedAt),
+          emailable,
+          lte(
+            notification.createdAt,
+            sql`now() - make_interval(secs => ${digestDelaySeconds})`,
+          ),
+        ),
+      ),
+  );
+}
+
 export async function queueEmailDigests(
   db: Database,
   { digestDelaySeconds }: EmailDelivery,
@@ -79,33 +113,32 @@ export async function queueEmailDigests(
     .where(
       and(
         sql`coalesce((${notificationSettings.channelPreferences} ->> 'email')::boolean, true)`,
-        exists(
-          db
-            .select({ id: notification.id })
-            .from(notification)
-            .where(
-              and(
-                eq(notification.userId, appUser.actorId),
-                isNull(notification.emailedAt),
-                emailable,
-                lte(
-                  notification.createdAt,
-                  sql`now() - make_interval(secs => ${digestDelaySeconds})`,
-                ),
-              ),
-            ),
-        ),
+        oldestUnemailedPastDelay(db, appUser.actorId, digestDelaySeconds),
       ),
     );
   let queued = 0;
   for (const { userId } of due) {
-    queued += await queueDigestOf(db, ActorId.parse(userId));
+    queued += await queueDigestOf(
+      db,
+      ActorId.parse(userId),
+      digestDelaySeconds,
+    );
   }
   return queued;
 }
 
-async function queueDigestOf(db: Database, userId: ActorId): Promise<number> {
+async function queueDigestOf(
+  db: Database,
+  userId: ActorId,
+  digestDelaySeconds: number,
+): Promise<number> {
   return db.transaction(async (tx) => {
+    const [unclaimedByOthers] = await tx
+      .select({ id: appUser.actorId })
+      .from(appUser)
+      .where(eq(appUser.actorId, userId))
+      .for("no key update", { skipLocked: true });
+    if (!unclaimedByOthers) return 0;
     const claimed = await tx
       .update(notification)
       .set({ emailedAt: sql`now()` })
@@ -114,6 +147,7 @@ async function queueDigestOf(db: Database, userId: ActorId): Promise<number> {
           eq(notification.userId, userId),
           isNull(notification.emailedAt),
           emailable,
+          oldestUnemailedPastDelay(tx, sql`${userId}`, digestDelaySeconds),
         ),
       )
       .returning({ id: notification.id });
