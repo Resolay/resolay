@@ -48,16 +48,6 @@ export const CreatedAgent = Agent.extend({
 }).openapi("CreatedAgent");
 export type CreatedAgent = z.infer<typeof CreatedAgent>;
 
-export const RotateAgentSecret = z
-  .object({
-    revokeTokens: z.boolean().default(true).openapi({
-      description:
-        "Revoke every access token the agent holds, in the same transaction.",
-    }),
-  })
-  .openapi("RotateAgentSecret");
-export type RotateAgentSecret = z.infer<typeof RotateAgentSecret>;
-
 export const AgentClientSecret = z
   .object({
     clientId: Agent.shape.clientId,
@@ -189,18 +179,11 @@ export const rotateAgentSecretRoute = createRoute({
   path: "/api/v1/agents/{id}/rotate-secret",
   operationId: "rotateAgentSecret",
   security: [{ sessionCookie: [] }],
-  request: {
-    params: agentParams,
-    body: {
-      required: false,
-      description: "Without a body, the agent's access tokens are revoked.",
-      content: { "application/json": { schema: RotateAgentSecret } },
-    },
-  },
+  request: { params: agentParams },
   responses: {
     200: {
       description:
-        "The agent's new client secret, which appears only in this response. The old secret stops working at once.",
+        "The agent's new client secret, which appears only in this response. The old secret stops working at once, and every access token the agent holds is revoked.",
       content: { "application/json": { schema: AgentClientSecret } },
     },
     400: validationResponse,

@@ -7,7 +7,6 @@ import {
   getAgentWebhookRoute,
   listAgentsRoute,
   listAgentTokensRoute,
-  RotateAgentSecret,
   revokeAgentTokenRoute,
   rotateAgentSecretRoute,
   setAgentWebhookRoute,
@@ -171,7 +170,6 @@ export function registerAgentRoutes(
   app.openapi(rotateAgentSecretRoute, async (c) => {
     const auth = authorizeSession(c, "read");
     if ("denied" in auth) return auth.denied;
-    const rotation = RotateAgentSecret.parse(c.req.valid("json"));
     const rotated = await db.transaction(async (tx) => {
       const managed = await managedAgent(
         tx,
@@ -179,7 +177,7 @@ export function registerAgentRoutes(
         c.req.valid("param").id,
         { lock: true },
       );
-      return managed ? rotateAgentSecret(tx, managed.id, rotation) : null;
+      return managed ? rotateAgentSecret(tx, managed.id) : null;
     });
     if (!rotated) return problem(c, "not-found");
     return c.json(rotated, 200);
