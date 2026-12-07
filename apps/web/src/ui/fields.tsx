@@ -1,4 +1,5 @@
-import { type ComponentProps, useId } from "react";
+import { type ComponentProps, useId, useState } from "react";
+import { MarkdownEditor, type MarkdownEditorProps } from "./markdown.tsx";
 
 const control =
   "rounded-md border border-line bg-surface px-2.5 text-sm text-ink placeholder:text-ink-faint aria-invalid:border-danger";
@@ -36,25 +37,34 @@ export function SelectField({
   );
 }
 
-export function TextAreaField({
+export function MarkdownField({
   label,
   error,
-  ...textarea
-}: ComponentProps<"textarea"> & Labelled) {
+  name,
+  onChange,
+  ...editor
+}: Omit<MarkdownEditorProps, "label" | "defaultValue" | "invalid"> &
+  Labelled & { name?: string }) {
   const id = useId();
+  const [value, setValue] = useState("");
   return (
     <div className="grid gap-1.5">
-      <label htmlFor={id} className="text-[13px] font-medium">
+      <span id={`${id}-label`} className="text-[13px] font-medium">
         {label}
-      </label>
-      <textarea
-        id={id}
-        rows={4}
-        aria-invalid={error === undefined ? undefined : true}
-        aria-describedby={error === undefined ? undefined : `${id}-message`}
-        className={`py-2 ${control}`}
-        {...textarea}
+      </span>
+      <MarkdownEditor
+        label={{ "aria-labelledby": `${id}-label` }}
+        defaultValue=""
+        invalid={error !== undefined}
+        onChange={(markdown) => {
+          setValue(markdown);
+          onChange?.(markdown);
+        }}
+        {...editor}
       />
+      {name === undefined ? null : (
+        <input type="hidden" name={name} value={value} />
+      )}
       <Message id={`${id}-message`} error={error} />
     </div>
   );

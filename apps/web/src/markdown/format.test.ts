@@ -1,0 +1,59 @@
+import type { Node } from "prosemirror-model";
+import { describe, expect, test } from "vitest";
+import { corpus } from "./corpus/index.ts";
+import { parseMarkdown, serializeMarkdown } from "./format.ts";
+import { nodes, schema } from "./schema.ts";
+
+const paragraph = (...content: Node[]) =>
+  nodes.doc.create(null, nodes.paragraph.create(null, content));
+
+describe("typed text that looks like Markdown syntax", () => {
+  test.each([
+    ["an entity", paragraph(schema.text("&amp; and &#169;"))],
+    ["an autolink", paragraph(schema.text("write to <a@example.test>"))],
+    [
+      "a checkbox in a plain list item",
+      nodes.doc.create(
+        null,
+        nodes.bulletList.create(
+          null,
+          nodes.listItem.create(
+            null,
+            nodes.paragraph.create(null, schema.text("[x] done")),
+          ),
+        ),
+      ),
+    ],
+    [
+      "a handle character after a mention",
+      paragraph(nodes.mention.create({ handle: "bob" }), schema.text("_x")),
+    ],
+  ])("stays text through one save and load: %s", (_, doc) => {
+    expect(parseMarkdown(serializeMarkdown(doc)).toJSON()).toEqual(
+      doc.toJSON(),
+    );
+  });
+});
+
+const loadAndSave = (markdown: string) =>
+  serializeMarkdown(parseMarkdown(markdown));
+
+describe("every corpus file", () => {
+  test.each(corpus)(
+    "%s reaches a fixed point after one load and save",
+    (_, source) => {
+      const saved = loadAndSave(source);
+      expect(loadAndSave(saved)).toBe(saved);
+    },
+  );
+
+  test.each(corpus)(
+    "%s keeps its document through one load and save",
+    (_, source) => {
+      const loaded = parseMarkdown(source);
+      expect(parseMarkdown(serializeMarkdown(loaded)).toJSON()).toEqual(
+        loaded.toJSON(),
+      );
+    },
+  );
+});

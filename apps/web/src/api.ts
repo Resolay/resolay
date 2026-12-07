@@ -90,6 +90,16 @@ export function taskQuery(identifier: string) {
   });
 }
 
+export function taskTitleQuery(identifier: string) {
+  return queryOptions({
+    queryKey: ["tasks", identifier, "title"],
+    queryFn: async ({ signal }) =>
+      (await api.request(getTaskRoute, { params: { ref: identifier }, signal }))
+        .title,
+    retry: false,
+  });
+}
+
 export function timelineQuery(identifier: string) {
   return queryOptions({
     queryKey: ["tasks", identifier, "timeline"],
