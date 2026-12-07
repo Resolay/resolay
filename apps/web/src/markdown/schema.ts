@@ -10,6 +10,8 @@ import { safeHref } from "./links.ts";
 
 export type CellAlignment = "left" | "center" | "right" | null;
 
+const handlePattern = /^[a-z0-9][a-z0-9_-]{0,38}$/i;
+
 const tables = tableNodes({
   tableGroup: "block",
   cellContent: "inline*",
@@ -81,11 +83,22 @@ export const schema: Schema = new Schema({
       group: "inline",
       atom: true,
       selectable: false,
-      attrs: { handle: {} },
+      attrs: {
+        handle: {
+          validate: (handle) => {
+            if (typeof handle !== "string" || !handlePattern.test(handle)) {
+              throw new RangeError(`${String(handle)} is not a handle`);
+            }
+          },
+        },
+      },
       parseDOM: [
         {
           tag: "span[data-mention]",
-          getAttrs: (dom) => ({ handle: dom.getAttribute("data-mention") }),
+          getAttrs: (dom) => {
+            const handle = dom.getAttribute("data-mention") ?? "";
+            return handlePattern.test(handle) ? { handle } : false;
+          },
         },
       ],
       toDOM: (node) => [

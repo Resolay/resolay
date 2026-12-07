@@ -731,21 +731,29 @@ function CommentForm({
 }) {
   const queryClient = useQueryClient();
   const editor = useRef<MarkdownEditorHandle>(null);
+  const typed = useRef("");
   const [body, setBody] = useState("");
+  const edit = (markdown: string) => {
+    typed.current = markdown;
+    setBody(markdown);
+  };
   const comment = useMutation({
     mutationFn: (text: string) =>
       api.request(createCommentRoute, {
         params: { ref: identifier },
         body: { body: text },
       }),
-    onSuccess: async () => {
-      editor.current?.setMarkdown("");
-      setBody("");
+    onSuccess: async (_, sent) => {
+      if (typed.current === sent) {
+        editor.current?.setMarkdown("");
+        edit("");
+      }
       await queryClient.invalidateQueries({ queryKey: ["tasks", identifier] });
     },
   });
   const send = () => {
-    if (!comment.isPending && body.trim() !== "") comment.mutate(body);
+    const text = typed.current;
+    if (!comment.isPending && text.trim() !== "") comment.mutate(text);
   };
   return (
     <form
@@ -758,7 +766,7 @@ function CommentForm({
       <MarkdownField
         ref={editor}
         label="Comment"
-        onChange={setBody}
+        onChange={edit}
         onSubmit={send}
         mentions={mentions}
         placeholder="Leave a comment…"

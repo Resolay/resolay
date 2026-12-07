@@ -139,27 +139,29 @@ test("a mention stores a person as @handle and a task as a link, and renders the
   ).toBeVisible();
 });
 
-test("pasting a task identifier makes a link to the task", async ({ page }) => {
-  const api = await signedInApi(admin);
-  const target = await newTask(api, "Paste target");
-  const task = await newTask(api, "Paste");
-  await signIn(page, admin);
-  await page.goto(`/tasks/${task.identifier}`);
-  const comment = page.getByLabel("Comment", { exact: true });
-  await comment.click();
-  await comment.evaluate((editor, text) => {
-    const data = new DataTransfer();
-    data.setData("text/plain", text);
-    editor.dispatchEvent(
-      new ClipboardEvent("paste", { clipboardData: data, bubbles: true }),
+test.describe("with the clipboard", () => {
+  test.use({ permissions: ["clipboard-read", "clipboard-write"] });
+
+  test("pasting a task identifier makes a link to the task", async ({
+    page,
+  }) => {
+    const api = await signedInApi(admin);
+    const target = await newTask(api, "Paste target");
+    const task = await newTask(api, "Paste");
+    await signIn(page, admin);
+    await page.goto(`/tasks/${task.identifier}`);
+    await page.evaluate(
+      `navigator.clipboard.writeText(${JSON.stringify(target.identifier)})`,
     );
-  }, target.identifier);
-  await page.keyboard.press("ControlOrMeta+Enter");
-  await expect
-    .poll(() => commentBodies(api, task.identifier))
-    .toEqual([
-      `[${target.identifier}](${serverUrl.origin}/tasks/${target.identifier})`,
-    ]);
+    await page.getByLabel("Comment", { exact: true }).click();
+    await page.keyboard.press("ControlOrMeta+V");
+    await page.keyboard.press("ControlOrMeta+Enter");
+    await expect
+      .poll(() => commentBodies(api, task.identifier))
+      .toEqual([
+        `[${target.identifier}](${serverUrl.origin}/tasks/${target.identifier})`,
+      ]);
+  });
 });
 
 test("the description saves after typing stops, and a 412 keeps the text and shows the newer version", async ({

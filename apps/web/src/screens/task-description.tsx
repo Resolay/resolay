@@ -11,6 +11,7 @@ import {
   receiveSnapshot,
   type Save,
   type Snapshot,
+  savedAs,
   startDraft,
   takeNewer,
 } from "../description-draft.ts";
@@ -36,29 +37,43 @@ const idleBeforeSave = 1000;
 
 type Shown = { conflict: Snapshot | null; error: Error | null };
 
+type Unsaved = { draft: DescriptionDraft; text: string };
+
+const unsavedByTask = new Map<string, Unsaved>();
+
 function descriptionSync({
+  taskId,
   identifier,
   initial,
+  restored,
   editor,
   queryClient,
   show,
 }: {
+  taskId: string;
   identifier: string;
   initial: Snapshot;
+  restored: Unsaved | undefined;
   editor: RefObject<MarkdownEditorHandle | null>;
   queryClient: QueryClient;
   show: (shown: Shown) => void;
 }) {
-  let draft = startDraft(initial, normalize);
-  let text = normalize(initial.description);
+  let draft = restored?.draft ?? startDraft(initial, normalize);
+  let text = restored?.text ?? normalize(initial.description);
   let latest = initial;
   let saving = false;
+  let left = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let error: Error | null = null;
 
+  const hasUnsaved = () =>
+    saving || draft.conflict !== null || pendingSave(draft, text) !== null;
   const settle = (next: DescriptionDraft) => {
     draft = next;
     show({ conflict: draft.conflict, error });
+    if (!left) return;
+    if (hasUnsaved()) unsavedByTask.set(taskId, { draft, text });
+    else unsavedByTask.delete(taskId);
   };
   const replaceEditor = (markdown: string) => {
     editor.current?.setMarkdown(markdown);
@@ -79,7 +94,7 @@ function descriptionSync({
         body: { description: save.description },
       });
       void queryClient.invalidateQueries({ queryKey: ["tasks", identifier] });
-      return startDraft(snapshotOf(task), normalize);
+      return savedAs(snapshotOf(task), save.description);
     } catch (caught) {
       if (!isProblem(caught, "precondition-failed")) throw caught;
       const fresh = await queryClient.fetchQuery({
@@ -111,13 +126,19 @@ function descriptionSync({
   return {
     receive,
     flush,
+    hasUnsaved,
+    leave: () => {
+      left = true;
+      settle(draft);
+      void flush();
+    },
     edited: (markdown: string) => {
       text = markdown;
       clearTimeout(timer);
       timer = setTimeout(() => void flush(), idleBeforeSave);
     },
     keepMine: () => {
-      settle(keepMine(draft));
+      settle(keepMine(draft, normalize));
       void flush();
     },
     takeNewer: () => {
@@ -136,11 +157,17 @@ export function TaskDescription({
 }) {
   const queryClient = useQueryClient();
   const editor = useRef<MarkdownEditorHandle>(null);
-  const [shown, show] = useState<Shown>({ conflict: null, error: null });
+  const [restored] = useState(() => unsavedByTask.get(task.id));
+  const [shown, show] = useState<Shown>({
+    conflict: restored?.draft.conflict ?? null,
+    error: null,
+  });
   const [sync] = useState(() =>
     descriptionSync({
+      taskId: task.id,
       identifier: task.identifier,
       initial: snapshotOf(task),
+      restored,
       editor,
       queryClient,
       show,
@@ -152,7 +179,18 @@ export function TaskDescription({
     sync.receive({ version, description });
   }, [sync, version, description]);
 
-  useEffect(() => () => void sync.flush(), [sync]);
+  useEffect(() => {
+    const warnBeforeLeaving = (event: BeforeUnloadEvent) => {
+      if (!sync.hasUnsaved()) return;
+      void sync.flush();
+      event.preventDefault();
+    };
+    window.addEventListener("beforeunload", warnBeforeLeaving);
+    return () => {
+      window.removeEventListener("beforeunload", warnBeforeLeaving);
+      sync.leave();
+    };
+  }, [sync]);
 
   return (
     <section aria-label="Description" className="mt-4">
@@ -160,7 +198,7 @@ export function TaskDescription({
         ref={editor}
         label={{ "aria-label": "Description" }}
         variant="bare"
-        defaultValue={task.description}
+        defaultValue={restored?.text ?? task.description}
         placeholder="Add description…"
         mentions={mentions}
         onChange={sync.edited}

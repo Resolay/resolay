@@ -74,8 +74,8 @@ function markMentions(state: StateCore): void {
 const tokenizer = new MarkdownIt("commonmark", { html: false, linkify: true })
   .enable(["table", "strikethrough", "linkify"])
   .use((md) => {
-    md.core.ruler.push("task_list_items", markTaskListItems);
-    md.core.ruler.push("mentions", markMentions);
+    md.core.ruler.before("text_join", "task_list_items", markTaskListItems);
+    md.core.ruler.before("text_join", "mentions", markMentions);
   });
 tokenizer.linkify.set({ fuzzyLink: false, fuzzyEmail: false });
 tokenizer.validateLink = (url) => safeHref(url) !== null;
@@ -152,6 +152,9 @@ const separator: Record<string, string> = {
   right: "---:",
 };
 
+const entityOrAutolinkStart =
+  /&(?=#?[0-9A-Za-z]+;)|<(?=[A-Za-z][\w+.-]*:|[^\s<>@]+@)/g;
+
 const serializer: MarkdownSerializer = new MarkdownSerializer(
   {
     ...defaultMarkdownSerializer.nodes,
@@ -212,6 +215,7 @@ const serializer: MarkdownSerializer = new MarkdownSerializer(
       expelEnclosingWhitespace: true,
     },
   },
+  { escapeExtraCharacters: entityOrAutolinkStart },
 );
 
 function cellMarkdown(cell: Node): string {

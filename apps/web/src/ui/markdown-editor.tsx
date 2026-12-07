@@ -275,7 +275,9 @@ export function MarkdownEditor({
         },
         handleKeyDown: (target, event) => {
           const open = menuRef.current;
-          if (open === null) return false;
+          const modified =
+            event.ctrlKey || event.metaKey || event.altKey || event.shiftKey;
+          if (open === null || modified) return false;
           const step = menuSteps[event.key];
           if (step !== undefined) {
             const active =

@@ -19,6 +19,10 @@ export function startDraft(
   };
 }
 
+export function savedAs(task: Snapshot, sent: string): DescriptionDraft {
+  return { base: task, saved: sent, conflict: null };
+}
+
 export type SnapshotOutcome =
   | { kind: "unchanged"; draft: DescriptionDraft }
   | { kind: "replace-editor"; draft: DescriptionDraft; markdown: string };
@@ -61,18 +65,24 @@ export function preconditionFailed(
   editorText: string,
   normalize: Normalize,
 ): DescriptionDraft {
-  if (normalize(latest.description) === editorText) {
-    return startDraft(latest, normalize);
+  if (
+    latest.description === editorText ||
+    normalize(latest.description) === editorText
+  ) {
+    return savedAs(latest, editorText);
   }
   return latest.description === draft.base.description
     ? { ...draft, base: latest }
     : { ...draft, conflict: latest };
 }
 
-export function keepMine(draft: DescriptionDraft): DescriptionDraft {
+export function keepMine(
+  draft: DescriptionDraft,
+  normalize: Normalize,
+): DescriptionDraft {
   return draft.conflict === null
     ? draft
-    : { ...draft, base: draft.conflict, conflict: null };
+    : startDraft(draft.conflict, normalize);
 }
 
 export function takeNewer(

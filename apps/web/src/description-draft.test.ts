@@ -4,6 +4,7 @@ import {
   pendingSave,
   preconditionFailed,
   receiveSnapshot,
+  savedAs,
   startDraft,
   takeNewer,
 } from "./description-draft.ts";
@@ -115,10 +116,30 @@ describe("a description draft", () => {
       "mine",
       normalize,
     );
-    expect(pendingSave(keepMine(conflicted), "mine")).toEqual({
+    expect(pendingSave(keepMine(conflicted, normalize), "mine")).toEqual({
       ifMatch: '"5"',
       description: "mine",
     });
+  });
+
+  test("keeping mine saves even when the editor went back to the text from before the conflict", () => {
+    const conflicted = preconditionFailed(
+      draft,
+      { version: 5, description: "theirs" },
+      "edited",
+      normalize,
+    );
+    expect(pendingSave(keepMine(conflicted, normalize), "first")).toEqual({
+      ifMatch: '"5"',
+      description: "first",
+    });
+  });
+
+  test("a save settles on the text it sent, even text that normalizes differently", () => {
+    const sent = "  sent with leading spaces";
+    const settled = savedAs({ version: 4, description: sent }, sent);
+    expect(normalize(sent)).not.toBe(sent);
+    expect(pendingSave(settled, sent)).toBeNull();
   });
 
   test("taking the newer version makes it the base with nothing to save", () => {
