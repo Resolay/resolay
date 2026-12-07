@@ -1,11 +1,21 @@
 import {
-  type ActorId,
+  ActorId,
   type NotificationId,
   notificationCategoryOf,
   type TaskId,
   type User,
 } from "@resolay/schema";
-import { and, asc, eq, inArray, isNull, lte, type SQL, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  eq,
+  exists,
+  inArray,
+  isNull,
+  lte,
+  type SQL,
+  sql,
+} from "drizzle-orm";
 import {
   createTransport,
   type NodemailerError,
@@ -17,6 +27,7 @@ import type { Database } from "../db/client.ts";
 import { summaries } from "../db/graph.ts";
 import { awake, storedSettings } from "../db/notifications.ts";
 import {
+  appUser,
   comment,
   event,
   notification,
@@ -69,20 +80,37 @@ export async function queueEmailDigests(
   { digestDelaySeconds }: EmailDelivery,
 ): Promise<number> {
   const due = await db
-    .selectDistinct({ userId: notification.userId })
-    .from(notification)
+    .select({ userId: appUser.actorId })
+    .from(appUser)
+    .leftJoin(
+      notificationSettings,
+      eq(notificationSettings.userId, appUser.actorId),
+    )
     .where(
       and(
-        isNull(notification.emailedAt),
-        emailable,
-        lte(
-          notification.createdAt,
-          sql`now() - make_interval(secs => ${digestDelaySeconds})`,
+        sql`coalesce((${notificationSettings.channelPreferences} ->> 'email')::boolean, true)`,
+        exists(
+          db
+            .select({ id: notification.id })
+            .from(notification)
+            .where(
+              and(
+                eq(notification.userId, appUser.actorId),
+                isNull(notification.emailedAt),
+                emailable,
+                lte(
+                  notification.createdAt,
+                  sql`now() - make_interval(secs => ${digestDelaySeconds})`,
+                ),
+              ),
+            ),
         ),
       ),
     );
   let queued = 0;
-  for (const { userId } of due) queued += await queueDigestOf(db, userId);
+  for (const { userId } of due) {
+    queued += await queueDigestOf(db, ActorId.parse(userId));
+  }
   return queued;
 }
 
