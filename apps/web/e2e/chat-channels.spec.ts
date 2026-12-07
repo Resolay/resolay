@@ -161,7 +161,7 @@ test("a personal Discord channel whose URL is gone stops posting and tells its c
     await page.getByRole("button", { name: admin.displayName }).click();
     await page.getByRole("menuitem", { name: "Notifications" }).click();
     await expect(
-      page.getByRole("heading", { name: "Notifications" }),
+      page.getByRole("heading", { name: "Notifications", exact: true }),
     ).toBeVisible();
     const channels = page.getByRole("region", { name: "Chat channels" });
     await expect(

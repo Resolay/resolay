@@ -1,7 +1,10 @@
 import {
   createMyChatIntegrationRoute,
+  deletePushSubscriptionRoute,
   type NotificationCategory,
   type NotificationChannel,
+  type PushSubscription,
+  testPushSubscriptionsRoute,
   type UpdateNotificationSettings,
   updateNotificationSettingsRoute,
 } from "@resolay/schema";
@@ -15,9 +18,19 @@ import {
   instanceQuery,
   myChatIntegrationsQuery,
   notificationSettingsQuery,
+  pushSubscriptionsQuery,
 } from "../api.ts";
+import {
+  iosOutsideTheApp,
+  pushManagerOn,
+  turnOnPush,
+  unsubscribeThisBrowser,
+} from "../browser-push.ts";
+import { type DevicePush, devicePushOf } from "../push.ts";
+import { Button } from "../ui/button.tsx";
 import { ErrorAlert } from "../ui/form-alert.tsx";
-import { Section } from "../ui/section.tsx";
+import { row, rows, Section } from "../ui/section.tsx";
+import { When } from "../ui/when.tsx";
 import { ChatChannels } from "./chat-channels.tsx";
 
 export function NotificationsScreen() {
@@ -27,6 +40,7 @@ export function NotificationsScreen() {
         <h1 className="text-xl font-semibold tracking-tight">Notifications</h1>
       </header>
       <ChannelPreferences />
+      <PushNotifications />
       <ChatChannels
         description="Resolay posts to each channel when someone else makes you the holder of a task."
         query={myChatIntegrationsQuery}
@@ -158,6 +172,122 @@ function ChannelPreferences() {
         </tbody>
       </table>
       <ErrorAlert error={save.error} />
+    </Section>
+  );
+}
+
+const devicePushLines: Record<Exclude<DevicePush, "unavailable">, string> = {
+  "add-to-home-screen": "Add Resolay to your Home Screen to get notifications.",
+  blocked: "Notifications are blocked in this browser's settings.",
+  off: "Push notifications are off for this device.",
+  on: "Push notifications are on for this device.",
+};
+
+function PushNotifications() {
+  const queryClient = useQueryClient();
+  const { data: instance } = useSuspenseQuery(instanceQuery);
+  const { data: subscriptions } = useSuspenseQuery(pushSubscriptionsQuery);
+  const refresh = () =>
+    queryClient.invalidateQueries({
+      queryKey: pushSubscriptionsQuery.queryKey,
+    });
+  const turnOn = useMutation({
+    mutationFn: (permission: Promise<NotificationPermission>) =>
+      turnOnPush(queryClient, permission),
+    onSettled: refresh,
+  });
+  const remove = useMutation({
+    mutationFn: async ({ id, current }: PushSubscription) => {
+      await api.request(deletePushSubscriptionRoute, { params: { id } });
+      if (current) await unsubscribeThisBrowser();
+    },
+    onSettled: refresh,
+  });
+  const test = useMutation({
+    mutationFn: () => api.request(testPushSubscriptionsRoute),
+  });
+  const shown = devicePushOf({
+    vapidPublicKey: instance.vapidPublicKey,
+    iosOutsideTheApp: iosOutsideTheApp(),
+    pushManager: pushManagerOn,
+    permission: pushManagerOn ? Notification.permission : "default",
+    registered: subscriptions.some(({ current }) => current),
+  });
+  if (shown === "unavailable") {
+    return (
+      <Section title="Push notifications">
+        <p className="-mt-2 text-[13px] text-ink-muted">
+          Push notifications are not available.
+        </p>
+      </Section>
+    );
+  }
+  return (
+    <Section title="Push notifications">
+      <p className="-mt-2 text-[13px] text-ink-muted">
+        {devicePushLines[shown]}
+      </p>
+      {shown === "off" ? (
+        <div>
+          <Button
+            variant="primary"
+            disabled={turnOn.isPending}
+            onClick={() => turnOn.mutate(Notification.requestPermission())}
+          >
+            Turn on push notifications
+          </Button>
+        </div>
+      ) : null}
+      <ErrorAlert error={turnOn.error} />
+      {subscriptions.length === 0 ? (
+        <p className="text-[13px] text-ink-faint">No devices.</p>
+      ) : (
+        <ul aria-label="Devices" className={rows}>
+          {subscriptions.map((subscription) => {
+            const channel = channels.find(
+              ({ key }) => key === subscription.channel,
+            )?.label;
+            return (
+              <li key={subscription.id} className={row}>
+                <span className="font-medium">{channel}</span>
+                <span className="flex-1 truncate text-ink-muted">
+                  {subscription.endpointHint}
+                </span>
+                {subscription.current ? (
+                  <span className="text-xs text-ink-muted">This device</span>
+                ) : null}
+                <When at={subscription.createdAt} />
+                <Button
+                  variant="ghost"
+                  aria-label={
+                    subscription.current
+                      ? "Remove this device"
+                      : `Remove ${channel} device ${subscription.endpointHint}`
+                  }
+                  disabled={remove.isPending}
+                  onClick={() => remove.mutate(subscription)}
+                >
+                  Remove
+                </Button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      <ErrorAlert error={remove.error} />
+      {subscriptions.length === 0 ? null : (
+        <div className="flex items-center gap-3">
+          <Button disabled={test.isPending} onClick={() => test.mutate()}>
+            Send a test push
+          </Button>
+          {test.isSuccess ? (
+            <p role="status" className="text-xs text-ink-muted">
+              Test push queued.
+            </p>
+          ) : null}
+        </div>
+      )}
+      <ErrorAlert error={test.error} />
     </Section>
   );
 }
