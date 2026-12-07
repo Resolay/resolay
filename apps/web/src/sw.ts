@@ -6,7 +6,11 @@ import {
   offlineRuleFor,
   openTask,
 } from "./offline.ts";
-import { pushChannelOf, subscribeAndRegister } from "./push.ts";
+import {
+  pushChannelOf,
+  registerSubscription,
+  subscribeAndRegister,
+} from "./push.ts";
 
 declare const self: ServiceWorkerGlobalScope;
 declare const __PRECACHE__: { name: string; urls: string[] };
@@ -104,20 +108,7 @@ self.addEventListener("pushsubscriptionchange", (event) => {
         ).json();
         return instance.vapidPublicKey;
       },
-      register: async (subscription) => {
-        const response = await fetch("/api/v1/me/push-subscriptions", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify(subscription),
-        });
-        if (response.status === 409) return "vapid-key-changed";
-        if (!response.ok) {
-          throw new Error(
-            `Registering the push subscription answered ${response.status}`,
-          );
-        }
-        return "registered";
-      },
+      register: (subscription) => registerSubscription(fetch, subscription),
     }),
   );
 });

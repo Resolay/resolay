@@ -9,6 +9,7 @@ import {
   isIosOutsideTheApp,
   type PushRegistration,
   pushChannelOf,
+  registerSubscription,
   registrationOf,
   renewUnderTheCurrentKey,
   sameKey,
@@ -404,6 +405,64 @@ describe("subscribeAndRegister", () => {
 
     expect(attempts).toEqual([firstKey]);
     expect(registered).toEqual([]);
+  });
+});
+
+describe("registerSubscription", () => {
+  const subscription: CreatePushSubscription = {
+    endpoint: "https://push.example.test/1",
+    expirationTime: null,
+    keys: { p256dh: "p256dh-1", auth: "auth-1" },
+    vapidPublicKey: firstKey,
+    channel: "desktop",
+  };
+
+  const problem = (status: number, slug: string, title: string) => async () =>
+    Response.json(
+      { type: `urn:resolay:problem:${slug}`, title, status },
+      { status },
+    );
+
+  test("posts the subscription to the person's push subscriptions and reads a 201 as registered", async () => {
+    const sent: { url: string; method: string | undefined; body: unknown }[] =
+      [];
+    const answer = await registerSubscription(async (url, init) => {
+      sent.push({ url, method: init.method, body: JSON.parse(`${init.body}`) });
+      return Response.json({}, { status: 201 });
+    }, subscription);
+
+    expect(answer).toBe("registered");
+    expect(sent).toEqual([
+      {
+        url: "/api/v1/me/push-subscriptions",
+        method: "POST",
+        body: subscription,
+      },
+    ]);
+  });
+
+  test("a 409 vapid-key-changed problem asks to start over", async () => {
+    const answer = await registerSubscription(
+      problem(409, "vapid-key-changed", "The key is not current"),
+      subscription,
+    );
+
+    expect(answer).toBe("vapid-key-changed");
+  });
+
+  test("any other problem fails with its title, another 409 included", async () => {
+    await expect(
+      registerSubscription(
+        problem(409, "conflict", "Something else conflicts"),
+        subscription,
+      ),
+    ).rejects.toThrow("Something else conflicts");
+    await expect(
+      registerSubscription(
+        problem(422, "egress-blocked", "The endpoint is not allowed"),
+        subscription,
+      ),
+    ).rejects.toThrow("The endpoint is not allowed");
   });
 });
 

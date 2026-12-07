@@ -1,12 +1,11 @@
-import { createPushSubscriptionRoute } from "@resolay/schema";
-import { isProblem } from "@resolay/sdk";
 import type { QueryClient } from "@tanstack/react-query";
-import { api, instanceQuery } from "./api.ts";
+import { apiFetch, instanceQuery } from "./api.ts";
 import {
   type BrowserPushManager,
   isIosOutsideTheApp,
   type PushRegistration,
   pushChannelOf,
+  registerSubscription,
   renewUnderTheCurrentKey,
   subscribeAndRegister,
 } from "./push.ts";
@@ -39,15 +38,7 @@ function registrationThrough(
           staleTime: fresh ? 0 : Number.POSITIVE_INFINITY,
         })
       ).vapidPublicKey,
-    register: async (body) => {
-      try {
-        await api.request(createPushSubscriptionRoute, { body });
-        return "registered";
-      } catch (error) {
-        if (isProblem(error, "vapid-key-changed")) return "vapid-key-changed";
-        throw error;
-      }
-    },
+    register: (subscription) => registerSubscription(apiFetch, subscription),
   };
 }
 

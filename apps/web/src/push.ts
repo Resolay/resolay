@@ -1,4 +1,9 @@
-import type { CreatePushSubscription, PushChannel } from "@resolay/schema";
+import type {
+  CreatePushSubscription,
+  Problem,
+  ProblemType,
+  PushChannel,
+} from "@resolay/schema";
 
 export type Device = {
   userAgent: string;
@@ -79,14 +84,36 @@ export type BrowserPushManager = {
   }): Promise<BrowserSubscription>;
 };
 
+type RegisterAnswer = "registered" | "vapid-key-changed";
+
 export type PushRegistration = {
   pushManager: BrowserPushManager;
   channel: PushChannel;
   vapidPublicKey: (fresh: boolean) => Promise<string | null>;
-  register: (
-    subscription: CreatePushSubscription,
-  ) => Promise<"registered" | "vapid-key-changed">;
+  register: (subscription: CreatePushSubscription) => Promise<RegisterAnswer>;
 };
+
+const vapidKeyChanged: ProblemType<"vapid-key-changed"> =
+  "urn:resolay:problem:vapid-key-changed";
+
+export async function registerSubscription(
+  send: (url: string, init: RequestInit) => Promise<Response>,
+  subscription: CreatePushSubscription,
+): Promise<RegisterAnswer> {
+  const response = await send("/api/v1/me/push-subscriptions", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(subscription),
+  });
+  if (response.ok) return "registered";
+  const problem: Partial<Problem> = await response.json().catch(() => ({}));
+  if (problem.type === vapidKeyChanged) return "vapid-key-changed";
+  throw new Error(
+    problem.detail ??
+      problem.title ??
+      (response.statusText || `HTTP ${response.status}`),
+  );
+}
 
 async function subscriptionUnder(
   pushManager: BrowserPushManager,
