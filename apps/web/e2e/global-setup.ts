@@ -1,5 +1,4 @@
 import { type ChildProcess, spawn } from "node:child_process";
-import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { existsSync, mkdtempSync } from "node:fs";
 import { type AddressInfo, createServer } from "node:net";
@@ -7,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import EmbeddedPostgres from "embedded-postgres";
-import { serverUrl, setupToken } from "./instance.ts";
+import { secretKey, serverUrl, setupToken } from "./instance.ts";
 
 const serverEntry = fileURLToPath(
   new URL("../../server/dist/cli/main.js", import.meta.url),
@@ -56,7 +55,7 @@ function startServer(databaseUrl: string): {
       RESOLAY_PUBLIC_URL: serverUrl.origin,
       RESOLAY_SETUP_TOKEN: setupToken,
       RESOLAY_EGRESS_ALLOW: "127.0.0.1",
-      RESOLAY_SECRET_KEY: randomBytes(32).toString("base64"),
+      RESOLAY_SECRET_KEY: secretKey,
       PORT: serverUrl.port,
     },
     stdio: ["ignore", "pipe", "pipe"],

@@ -4,6 +4,8 @@ export const serverUrl = new URL(
 
 export const setupToken = "e2e-setup-token-0123456789";
 
+export const secretKey = "Ti7saINoZoXq3n8s1la4twaEqNVqu3D+VbVK5fnZIsA=";
+
 export const workspaceName = "Acme";
 
 export const admin = {
