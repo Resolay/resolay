@@ -787,6 +787,27 @@ describe("notifications", () => {
     expectTypeOf(inbox.data).toEqualTypeOf<Notification[]>();
   });
 
+  test("an update sends a snoozedUntilAt with a UTC offset as given, and the answer comes back in UTC ending in Z", async () => {
+    const snoozed = { ...notification, snoozedUntilAt: at };
+    const server = fakeServer(json(snoozed));
+    const client = createClient({ fetch: server.fetch });
+    const inTokyo = "2026-12-06T19:00:00.000+09:00";
+
+    expect(
+      await client.request(updateNotificationRoute, {
+        params: { id: ids.notification },
+        body: { snoozedUntilAt: inTokyo },
+      }),
+    ).toEqual(snoozed);
+    expect(server.sent).toMatchObject([
+      {
+        method: "PATCH",
+        url: `/api/v1/notifications/${ids.notification}`,
+        body: { snoozedUntilAt: inTokyo },
+      },
+    ]);
+  });
+
   test("an update patches read and snoozedUntilAt, a null snoozedUntilAt is sent as null, and the group comes back", async () => {
     const snoozed = { ...notification, snoozedUntilAt: at };
     const server = fakeServer(json(snoozed), json(notification));

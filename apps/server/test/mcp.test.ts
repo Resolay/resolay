@@ -32,7 +32,7 @@ import {
 } from "@resolay/schema";
 import { createClient } from "@resolay/sdk";
 import { describe, expect, test } from "vitest";
-import type { z } from "zod";
+import { z } from "zod";
 import { database } from "../src/db/client.ts";
 import { fanOut } from "../src/events/dispatcher.ts";
 import { type Credentials, listen, send } from "./client.ts";
@@ -675,6 +675,47 @@ describe("the notification tools", () => {
     expect((await notifications(miaMcp)).map((each) => each.id)).toContain(
       newest?.id,
     );
+  });
+
+  test("mark_notification takes a snoozedUntilAt with a UTC offset as a date-time and answers the same instant in UTC ending in Z", async () => {
+    const { miaMcp } = await notifiedPerson();
+    const { tools } = await miaMcp.listTools();
+    const snoozeTime = z
+      .object({
+        properties: z.object({
+          snoozedUntilAt: z.object({
+            anyOf: z.tuple([
+              z.object({
+                type: z.literal("string"),
+                format: z.literal("date-time"),
+                pattern: z.string(),
+              }),
+              z.object({ type: z.literal("null") }),
+            ]),
+          }),
+        }),
+      })
+      .parse(
+        tools.find((tool) => tool.name === "mark_notification")?.inputSchema,
+      ).properties.snoozedUntilAt.anyOf[0];
+    const pattern = new RegExp(snoozeTime.pattern);
+    expect(pattern.test("2026-12-09T09:00:00+09:00")).toBe(true);
+    expect(pattern.test("2026-12-09T00:00:00.000Z")).toBe(true);
+    expect(pattern.test("2026-12-09T09:00:00")).toBe(false);
+    const [newest] = await notifications(miaMcp);
+    const instant = new Date(Math.ceil(Date.now() / 1000) * 1000 + 3_600_000);
+    const inTokyo = new Date(instant.getTime() + 9 * 3_600_000)
+      .toISOString()
+      .replace("Z", "+09:00");
+    const snoozed = Notification.parse(
+      answered(
+        await call(miaMcp, "mark_notification", {
+          id: newest?.id,
+          snoozedUntilAt: inTokyo,
+        }),
+      ),
+    );
+    expect(snoozed.snoozedUntilAt).toBe(instant.toISOString());
   });
 
   test("an agent gets the API's humans-only problem from get_notifications and mark_notification", async () => {

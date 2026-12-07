@@ -118,9 +118,14 @@ export type NotificationListQuery = z.infer<typeof NotificationListQuery>;
 export const UpdateNotification = z
   .object({
     read: z.boolean().optional(),
-    snoozedUntilAt: z.iso.datetime().nullable().optional().openapi({
-      description: "Snoozes the group until this time. `null` unsnoozes it.",
-    }),
+    snoozedUntilAt: z.iso
+      .datetime({ offset: true })
+      .nullable()
+      .optional()
+      .openapi({
+        description:
+          "Snoozes the group until this time, given with `Z` or a UTC offset such as `+09:00`. `null` unsnoozes it.",
+      }),
   })
   .openapi("UpdateNotification");
 export type UpdateNotification = z.infer<typeof UpdateNotification>;
