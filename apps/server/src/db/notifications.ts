@@ -236,6 +236,12 @@ function shownUpTo(reader: Actor, eventSeq: number): SQL | undefined {
     lte(notification.eventSeq, eventSeq),
     isNull(notification.archivedAt),
     sql`EXISTS (SELECT 1 FROM ${task} WHERE ${task.id} = ${notification.taskId} AND ${readableBy(reader)})`,
+    sql`EXISTS (
+      SELECT 1 FROM ${notification} awake_row
+      WHERE awake_row.user_id = ${notification.userId}
+        AND awake_row.task_id = ${notification.taskId}
+        AND awake_row.archived_at IS NULL
+        AND ${awake(sql.raw("awake_row.snoozed_until_at"))})`,
   );
 }
 
@@ -247,13 +253,7 @@ export async function readAllUpTo(
   await db
     .update(notification)
     .set({ readAt: sql`now()` })
-    .where(
-      and(
-        shownUpTo(reader, eventSeq),
-        isNull(notification.readAt),
-        awake(sql`${notification.snoozedUntilAt}`),
-      ),
-    );
+    .where(and(shownUpTo(reader, eventSeq), isNull(notification.readAt)));
 }
 
 export async function archiveReadUpTo(
@@ -273,7 +273,8 @@ export async function archiveReadUpTo(
             AND other.task_id = ${notification.taskId}
             AND other.event_seq <= ${eventSeq}
             AND other.archived_at IS NULL
-            AND (other.read_at IS NULL OR NOT ${awake(sql.raw("other.snoozed_until_at"))}))`,
+            AND other.read_at IS NULL
+            AND ${awake(sql.raw("other.snoozed_until_at"))})`,
       ),
     );
 }

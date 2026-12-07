@@ -1010,6 +1010,101 @@ describe("group actions name a notification (formal/Inbox.tla)", () => {
     ]);
   });
 
+  async function snoozedThenNewer() {
+    const setup = await team();
+    const { workspace, ada, bob } = setup;
+    const task = await newTask(workspace, ada.credentials, {
+      projectId: engId(workspace),
+      title: "Export",
+    });
+    await comment(workspace, bob.credentials, task.id, "snoozed");
+    const [older] = await inbox(workspace, ada.credentials);
+    await act(
+      workspace,
+      ada.credentials,
+      "PATCH",
+      `/api/v1/notifications/${older?.id}`,
+      { snoozedUntilAt: new Date(Date.now() + 3_600_000).toISOString() },
+    );
+    await comment(workspace, bob.credentials, task.id, "awake");
+    const [newer] = await inbox(workspace, ada.credentials);
+    return { ...setup, newer: newer as Notification };
+  }
+
+  test("marking all read marks every notification of a shown group, so the group stays read when an older snooze ends", async () => {
+    const { workspace, ada, newer } = await snoozedThenNewer();
+    await act(
+      workspace,
+      ada.credentials,
+      "POST",
+      "/api/v1/notifications/read-all",
+      {
+        upToId: newer.id,
+      },
+    );
+    expect(
+      (await rowsOf(workspace, ada.id)).every((row) => row.read_at !== null),
+    ).toBe(true);
+  });
+
+  test("archiving read groups archives a shown read group that also holds an older snoozed notification", async () => {
+    const { workspace, ada, newer } = await snoozedThenNewer();
+    await act(
+      workspace,
+      ada.credentials,
+      "PATCH",
+      `/api/v1/notifications/${newer.id}`,
+      {
+        read: true,
+      },
+    );
+    await act(
+      workspace,
+      ada.credentials,
+      "POST",
+      "/api/v1/notifications/archive-read",
+      {
+        upToId: newer.id,
+      },
+    );
+    expect(
+      await inbox(workspace, ada.credentials, "includeSnoozed=true"),
+    ).toEqual([]);
+  });
+
+  test("marking all read and archiving read groups leave a snoozed group alone", async () => {
+    const { workspace, ada, bob } = await team();
+    const task = await newTask(workspace, ada.credentials, {
+      projectId: engId(workspace),
+      title: "Export",
+    });
+    await comment(workspace, bob.credentials, task.id, "one");
+    const [shown] = await inbox(workspace, ada.credentials);
+    await act(
+      workspace,
+      ada.credentials,
+      "PATCH",
+      `/api/v1/notifications/${shown?.id}`,
+      {
+        snoozedUntilAt: new Date(Date.now() + 3_600_000).toISOString(),
+      },
+    );
+    for (const action of ["read-all", "archive-read"]) {
+      await act(
+        workspace,
+        ada.credentials,
+        "POST",
+        `/api/v1/notifications/${action}`,
+        {
+          upToId: shown?.id,
+        },
+      );
+    }
+    expect(await rowsOf(workspace, ada.id)).toMatchObject([
+      { read_at: null, archived_at: null },
+    ]);
+  });
+
   test("archiving read groups skips a group with an unread notification up to that point", async () => {
     const { workspace, ada, loaded } = await loadedThenNewer();
     const [newest] = await inbox(workspace, ada.credentials);

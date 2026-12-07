@@ -8,6 +8,7 @@ import { viewerOf } from "./viewer.ts";
 
 export const inboxCap = 2000;
 const fanOutBatch = 500;
+const insertBatch = 1000;
 
 const inboxColumns = {
   ...visibleColumns,
@@ -60,8 +61,13 @@ export async function fanOutNotifications(db: Database): Promise<number> {
         });
       }
     }
+    for (let start = 0; start < rows.length; start += insertBatch) {
+      await tx
+        .insert(notification)
+        .values(rows.slice(start, start + insertBatch))
+        .onConflictDoNothing();
+    }
     if (rows.length > 0) {
-      await tx.insert(notification).values(rows).onConflictDoNothing();
       await archivePastCap(tx, [...new Set(rows.map((row) => row.userId))]);
     }
     await tx.update(notificationFanout).set({ fanoutSeq: lastRead.seq });
