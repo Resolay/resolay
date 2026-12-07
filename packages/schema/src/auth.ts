@@ -30,6 +30,10 @@ export const Instance = z
       description:
         "Whether the server sends email notifications. The email channel is off while it is false.",
     }),
+    vapidPublicKey: z.string().nullable().openapi({
+      description:
+        "The application server key for Web Push, as a base64url uncompressed P-256 point. Subscribe with it, and send it with the subscription. Null while push is off.",
+    }),
   })
   .openapi("Instance");
 export type Instance = z.infer<typeof Instance>;

@@ -4,6 +4,9 @@ import {
   type KeyObject,
   sign,
 } from "node:crypto";
+import { sql } from "drizzle-orm";
+import type { Database, Queryable } from "../db/client.ts";
+import { pushSubscription, pushVapid } from "../db/schema.ts";
 import { open, type SecretKey, seal } from "../secret-box.ts";
 
 export type VapidKeys = { publicKey: string; privateKey: KeyObject };
@@ -41,6 +44,53 @@ export function openVapidKeys(
   } catch {
     return null;
   }
+}
+
+export const rotateVapidKeyCommand = "resolay-server admin rotate-vapid-key";
+
+export async function readVapidKeys(
+  db: Queryable,
+  secretKey: SecretKey,
+  lock?: "share",
+): Promise<VapidKeys | null> {
+  const query = db.select().from(pushVapid);
+  const [row] = lock ? await query.for(lock) : await query;
+  return row ? openVapidKeys(secretKey, row) : null;
+}
+
+export async function preparePushKeys(
+  db: Database,
+  secretKey: SecretKey,
+): Promise<void> {
+  await db
+    .insert(pushVapid)
+    .values(newVapidKeys(secretKey))
+    .onConflictDoNothing();
+  if (!(await readVapidKeys(db, secretKey))) {
+    process.stderr.write(
+      `Push notifications are off: the stored VAPID private key does not open with RESOLAY_SECRET_KEY. Run ${rotateVapidKeyCommand} to replace it.\n`,
+    );
+  }
+}
+
+export async function rotateVapidKeys(
+  db: Database,
+  secretKey: SecretKey,
+): Promise<{ deletedSubscriptions: number }> {
+  return db.transaction(async (tx) => {
+    const replacement = newVapidKeys(secretKey);
+    await tx
+      .insert(pushVapid)
+      .values(replacement)
+      .onConflictDoUpdate({
+        target: pushVapid.id,
+        set: { ...replacement, createdAt: sql`now()` },
+      });
+    const deleted = await tx
+      .delete(pushSubscription)
+      .returning({ id: pushSubscription.id });
+    return { deletedSubscriptions: deleted.length };
+  });
 }
 
 function base64urlJson(value: object): string {

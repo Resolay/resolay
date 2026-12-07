@@ -23,6 +23,7 @@ import { joinedProjects } from "../../db/projects.ts";
 import { actor, appUser, identityProvider } from "../../db/schema.ts";
 import { toUser, userColumns } from "../../db/users.ts";
 import { defaultWorkspaceSettings, readWorkspace } from "../../db/workspace.ts";
+import { readVapidKeys } from "../../push/vapid.ts";
 import type { AppDependencies } from "../app.ts";
 import {
   type AppEnv,
@@ -46,9 +47,10 @@ type LoginAttempt =
 
 export function registerAuthRoutes(
   app: OpenAPIHono<AppEnv>,
-  { db, publicUrl, emailConfigured }: AppDependencies,
+  { db, publicUrl, secretKey, emailConfigured }: AppDependencies,
 ): void {
   app.openapi(instanceRoute, async (c) => {
+    const vapidKeys = await readVapidKeys(db, secretKey);
     const current = await readWorkspace(db);
     const ssoProviders = await db
       .select({
@@ -65,6 +67,7 @@ export function registerAuthRoutes(
         localLogin: (current?.settings ?? defaultWorkspaceSettings).localLogin,
         ssoProviders,
         emailConfigured,
+        vapidPublicKey: vapidKeys?.publicKey ?? null,
       }),
       200,
     );
