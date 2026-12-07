@@ -9,6 +9,7 @@ import { RouterProvider } from "@tanstack/react-router";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { meQuery, shouldRetry } from "./api.ts";
+import { serviceWorkerOn } from "./browser-push.ts";
 import { createAppRouter } from "./router.tsx";
 import "./styles.css";
 
@@ -32,9 +33,7 @@ const queryClient: QueryClient = new QueryClient({
 
 const router = createAppRouter(queryClient);
 
-if (import.meta.env.PROD && "serviceWorker" in navigator) {
-  void navigator.serviceWorker.register("/sw.js");
-}
+if (serviceWorkerOn) void navigator.serviceWorker.register("/sw.js");
 
 const root = document.getElementById("root");
 if (!root) throw new Error("index.html has no #root element");

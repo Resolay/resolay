@@ -13,6 +13,7 @@ import {
   myChatIntegrationsQuery,
   notificationSettingsQuery,
   projectsQuery,
+  pushSubscriptionsQuery,
   signedInUser,
 } from "./api.ts";
 import { AgentsScreen, loadAgents } from "./screens/agents.tsx";
@@ -196,6 +197,7 @@ const notificationsRoute = createRoute({
     Promise.all([
       queryClient.ensureQueryData(myChatIntegrationsQuery),
       queryClient.ensureQueryData(notificationSettingsQuery),
+      queryClient.ensureQueryData(pushSubscriptionsQuery),
     ]),
   component: NotificationsScreen,
 });

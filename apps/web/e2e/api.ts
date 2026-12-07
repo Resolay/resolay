@@ -1,3 +1,4 @@
+import type { Page } from "@playwright/test";
 import {
   loginRoute,
   OAuthTokenResponse,
@@ -5,6 +6,14 @@ import {
 } from "@resolay/schema";
 import { type Client, createClient } from "@resolay/sdk";
 import { serverUrl } from "./instance.ts";
+
+export function answered(page: Page, method: string, path: RegExp) {
+  return page.waitForResponse(
+    (response) =>
+      response.request().method() === method &&
+      path.test(new URL(response.url()).pathname),
+  );
+}
 
 export async function signedInApi(credentials: {
   email: string;

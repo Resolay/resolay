@@ -6,6 +6,7 @@ import {
   useSuspenseQuery,
 } from "@tanstack/react-query";
 import { Link, Outlet, useNavigate, useParams } from "@tanstack/react-router";
+import { useEffect } from "react";
 import {
   api,
   instanceQuery,
@@ -13,6 +14,7 @@ import {
   projectsQuery,
   unreadInboxCountQuery,
 } from "../api.ts";
+import { renewPushAtStart } from "../browser-push.ts";
 import { Button } from "../ui/button.tsx";
 import {
   Menu,
@@ -26,6 +28,10 @@ import {
 export function AppShell() {
   const { data: instance } = useSuspenseQuery(instanceQuery);
   const { data: me } = useSuspenseQuery(meQuery);
+  const queryClient = useQueryClient();
+  useEffect(() => {
+    void renewPushAtStart(queryClient);
+  }, [queryClient]);
   return (
     <div className="flex min-h-dvh flex-col">
       <header className="flex h-12 shrink-0 items-center gap-1 border-line border-b bg-surface px-3">

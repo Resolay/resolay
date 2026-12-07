@@ -14,6 +14,8 @@ export const sessionCookieName = "resolay_session";
 
 export const authenticated = [{ bearerAuth: [] }, { sessionCookie: [] }];
 
+export const sessionOnly = [{ sessionCookie: [] }];
+
 export const LocalLogin = z.enum(["all", "admins"]).openapi("LocalLogin");
 export type LocalLogin = z.infer<typeof LocalLogin>;
 
@@ -29,6 +31,10 @@ export const Instance = z
     emailConfigured: z.boolean().openapi({
       description:
         "Whether the server sends email notifications. The email channel is off while it is false.",
+    }),
+    vapidPublicKey: z.string().nullable().openapi({
+      description:
+        "The application server key for Web Push, as a base64url uncompressed P-256 point. Subscribe with it, and send it with the subscription. Null while push is off.",
     }),
   })
   .openapi("Instance");
@@ -142,6 +148,10 @@ export const humansOnlyResponse = problemResponse(
   "The caller is an agent, or the credentials lack the scope this needs.",
 );
 
+export const sessionOnlyResponse = problemResponse(
+  "The caller is an agent or used a token instead of a session, or the origin does not match.",
+);
+
 export const listTokensRoute = createRoute({
   method: "get",
   path: "/api/v1/me/tokens",
@@ -165,7 +175,7 @@ export const createTokenRoute = createRoute({
   method: "post",
   path: "/api/v1/me/tokens",
   operationId: "createPersonalAccessToken",
-  security: [{ sessionCookie: [] }],
+  security: sessionOnly,
   request: {
     body: {
       required: true,
@@ -189,15 +199,13 @@ export const revokeTokenRoute = createRoute({
   method: "delete",
   path: "/api/v1/me/tokens/{id}",
   operationId: "revokePersonalAccessToken",
-  security: [{ sessionCookie: [] }],
+  security: sessionOnly,
   request: { params: z.object({ id: TokenId }) },
   responses: {
     204: { description: "The token is revoked." },
     400: validationResponse,
     401: unauthenticatedResponse,
-    403: problemResponse(
-      "The caller is an agent or used a token instead of a session, or the origin does not match.",
-    ),
+    403: sessionOnlyResponse,
     404: problemResponse("No such active token belongs to the caller."),
   },
 });

@@ -3,6 +3,8 @@ import { ActorId, Agent, DisplayName, Handle } from "./actors.ts";
 import {
   authenticated,
   humansOnlyResponse,
+  sessionOnly,
+  sessionOnlyResponse,
   unauthenticatedResponse,
 } from "./auth.ts";
 import { PageQuery, page } from "./pagination.ts";
@@ -60,10 +62,6 @@ export type AgentClientSecret = z.infer<typeof AgentClientSecret>;
 const agentParams = z.object({ id: ActorId });
 
 const agentBody = { content: { "application/json": { schema: Agent } } };
-
-const sessionOnlyResponse = problemResponse(
-  "The caller is an agent or used a token instead of a session, or the origin does not match.",
-);
 
 const notManagedResponse = problemResponse(
   "No such agent, or the caller is neither its owner nor a workspace admin with the `admin` scope.",
@@ -178,7 +176,7 @@ export const rotateAgentSecretRoute = createRoute({
   method: "post",
   path: "/api/v1/agents/{id}/rotate-secret",
   operationId: "rotateAgentSecret",
-  security: [{ sessionCookie: [] }],
+  security: sessionOnly,
   request: { params: agentParams },
   responses: {
     200: {
@@ -270,7 +268,7 @@ export const revokeAgentTokenRoute = createRoute({
   method: "delete",
   path: "/api/v1/agents/{id}/tokens/{tokenId}",
   operationId: "revokeAgentToken",
-  security: [{ sessionCookie: [] }],
+  security: sessionOnly,
   request: { params: agentParams.extend({ tokenId: TokenId }) },
   responses: {
     204: { description: "The token is revoked." },

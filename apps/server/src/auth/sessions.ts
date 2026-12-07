@@ -7,6 +7,8 @@ export const sessionLifetimeDays = 30;
 const sessionLifetime = sql`make_interval(days => ${sessionLifetimeDays})`;
 const renewOncePerDayBelow = sql`make_interval(days => ${sessionLifetimeDays - 1})`;
 
+export const liveSession = gt(webSession.expiresAt, sql`now()`);
+
 export type ClientInfo = { ip: string | null; userAgent: string | null };
 
 export async function startSession(
@@ -63,7 +65,7 @@ export async function userOfSession(
     .where(
       and(
         eq(webSession.idHash, idHash),
-        gt(webSession.expiresAt, sql`now()`),
+        liveSession,
         isNull(actor.deactivatedAt),
       ),
     );

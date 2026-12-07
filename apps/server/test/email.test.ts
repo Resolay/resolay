@@ -2,12 +2,10 @@ import type { AddressInfo } from "node:net";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
   type ActorId,
-  Comment,
   Instance,
-  Notification,
+  type Notification,
   type NotificationCategory,
   NotificationSettings,
-  page,
   type UpdateNotificationSettings,
 } from "@resolay/schema";
 import { SMTPServer } from "smtp-server";
@@ -49,7 +47,11 @@ import {
   type Workspace,
 } from "./fixtures.ts";
 import {
+  act,
+  commentOn,
+  inboxOf,
   newTask,
+  oneNotificationPerCategory,
   patchTask,
   person,
   projectWithStatuses,
@@ -440,36 +442,6 @@ async function emailTeam(): Promise<EmailTeam> {
   };
 }
 
-async function commentOn(
-  workspace: Workspace,
-  as: Credentials,
-  ref: string,
-  body: string,
-): Promise<Comment> {
-  const sent = await send(
-    workspace.app,
-    "POST",
-    `/api/v1/tasks/${ref}/comments`,
-    { as, body: { body } },
-  );
-  expect(sent.status, JSON.stringify(sent.body)).toBe(201);
-  return Comment.parse(sent.body);
-}
-
-async function inboxOf(
-  workspace: Workspace,
-  as: Credentials,
-): Promise<Notification[]> {
-  const sent = await send(
-    workspace.app,
-    "GET",
-    "/api/v1/notifications?includeSnoozed=true",
-    { as },
-  );
-  expect(sent.status, JSON.stringify(sent.body)).toBe(200);
-  return page(Notification).parse(sent.body).data;
-}
-
 async function notificationOn(
   workspace: Workspace,
   as: Credentials,
@@ -480,20 +452,6 @@ async function notificationOn(
   );
   if (!found) throw new Error(`No notification on ${identifier}`);
   return found;
-}
-
-async function act(
-  workspace: Workspace,
-  as: Credentials,
-  method: string,
-  path: string,
-  body?: unknown,
-): Promise<void> {
-  const sent = await send(workspace.app, method, path, {
-    as,
-    ...(body === undefined ? {} : { body }),
-  });
-  expect(sent.status, JSON.stringify(sent.body)).toBeLessThan(300);
 }
 
 async function makeDigestsDue(workspace: Workspace): Promise<void> {
@@ -698,38 +656,6 @@ const lineOfCategory: Record<NotificationCategory, string> = {
   mentions: "ada mentioned you in ENG-2 Beta",
   assignments: "ada assigned ENG-1 Alpha to you",
 };
-
-async function oneNotificationPerCategory({
-  workspace,
-  project,
-  ada,
-  bob,
-}: EmailTeam): Promise<void> {
-  await newTask(workspace, ada.credentials, {
-    projectId: project.id,
-    title: "Alpha",
-    assigneeId: bob.id,
-  });
-  await newTask(workspace, ada.credentials, {
-    projectId: project.id,
-    title: "Beta",
-    description: "Over to @bob",
-  });
-  const gamma = await newTask(workspace, bob.credentials, {
-    projectId: project.id,
-    title: "Gamma",
-  });
-  const delta = await newTask(workspace, bob.credentials, {
-    projectId: project.id,
-    title: "Delta",
-  });
-  await commentOn(workspace, ada.credentials, gamma.id, "Noted");
-  written(
-    await patchTask(workspace, ada.credentials, delta.id, {
-      statusId: project.statuses.done,
-    }),
-  );
-}
 
 describe("exit criterion 3: the email column of the preference grid", () => {
   test.each(Object.keys(lineOfCategory) as NotificationCategory[])(

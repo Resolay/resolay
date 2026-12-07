@@ -3,11 +3,24 @@ import type {
   ChatTarget,
   DeliveryState,
   DisabledReason,
+  PushSubscriptionId,
 } from "@resolay/schema";
-import { and, asc, eq, gt, inArray, isNull, type SQL, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  eq,
+  gt,
+  inArray,
+  isNull,
+  lte,
+  not,
+  type SQL,
+  sql,
+} from "drizzle-orm";
 import type { PgColumn, PgTable } from "drizzle-orm/pg-core";
 import type pg from "pg";
 import { Webhook } from "standardwebhooks";
+import { liveSession } from "../auth/sessions.ts";
 import { type ChatNotice, connectedLine } from "../chat/content.ts";
 import { chatNoticeOf } from "../chat/notice.ts";
 import { type ChatTargetRules, chatTargets } from "../chat/targets.ts";
@@ -20,8 +33,13 @@ import {
   event,
   notification,
   notificationEmail,
+  pushDelivery,
+  pushSubscription,
+  pushTest,
+  pushTestRequest,
   webhookDelivery,
   webhookSubscription,
+  webSession,
 } from "../db/schema.ts";
 import { readWorkspace } from "../db/workspace.ts";
 import {
@@ -30,9 +48,20 @@ import {
   queueEmailDigests,
   sendDigest,
 } from "../email/digest.ts";
+import {
+  type NotificationPush,
+  notificationPushesOf,
+  type PushTarget,
+  pushDeliveryKey,
+  pushTargetsOf,
+  sendPush,
+  testPushPayload,
+} from "../push/send.ts";
+import { testRequestWindowMinutes } from "../push/subscriptions.ts";
+import { readVapidKeys, type VapidKeys } from "../push/vapid.ts";
 import { open, type SecretKey } from "../secret-box.ts";
 import type { EgressAllowList } from "./egress.ts";
-import { postJson } from "./http-post.ts";
+import { httpPost } from "./http-post.ts";
 import { fanOutNotifications } from "./inbox.ts";
 import {
   type EventRow,
@@ -130,7 +159,7 @@ type Receiver =
   | { disabledColumn: "present"; disable: DisableReceiver }
   | { disabledColumn: "absent"; disable: DisableReceiver<"gone"> };
 
-type Queue = {
+type Queue<Pass extends DispatcherDependencies = DispatcherDependencies> = {
   deliveries: PgTable;
   ownerIdColumn: PgColumn;
   keyColumn: PgColumn;
@@ -140,12 +169,12 @@ type Queue = {
   prunable: SQL;
   retryDelays: readonly number[];
   retryAfterCapSeconds: number;
-  readBatch: (
-    deps: DispatcherDependencies,
-    claimed: readonly ClaimedDelivery[],
-  ) => Promise<SendOne>;
+  prepare(deps: DispatcherDependencies): Promise<Pass | null>;
+  readBatch(pass: Pass, claimed: readonly ClaimedDelivery[]): Promise<SendOne>;
   receiver: Receiver;
 };
+
+const everyPass = async (deps: DispatcherDependencies) => deps;
 
 type EventFedQueue = Queue & {
   receivers: PgTable;
@@ -183,6 +212,7 @@ const webhookQueue: EventFedQueue = {
   retryDelays: retryDelaysSeconds,
   retryAfterCapSeconds: Math.max(...retryDelaysSeconds),
   fanOutOne: fanOutSubscription,
+  prepare: everyPass,
   readBatch: async (deps, claimed) => {
     const events = await eventsOf(deps.db, claimed);
     return (delivery) =>
@@ -239,6 +269,7 @@ const chatRules = {
   receiverDisabledColumn: chatIntegration.disabledReason,
   retryDelays: chatRetryDelaysSeconds,
   retryAfterCapSeconds: Math.max(...chatRetryDelaysSeconds),
+  prepare: everyPass,
   receiver: {
     disabledColumn: "present",
     disable: async (tx, ownerId, reason) => {
@@ -304,7 +335,9 @@ const chatPingQueue: Queue = {
   },
 };
 
-const emailQueue: Queue = {
+type EmailPass = DispatcherDependencies & { email: EmailDelivery };
+
+const emailQueue: Queue<EmailPass> = {
   deliveries: notificationEmail,
   ownerIdColumn: notificationEmail.userId,
   keyColumn: notificationEmail.id,
@@ -314,32 +347,148 @@ const emailQueue: Queue = {
   prunable: sql`${notificationEmail.state} <> 'pending'`,
   retryDelays: chatRetryDelaysSeconds,
   retryAfterCapSeconds: Math.max(...chatRetryDelaysSeconds),
-  readBatch: async (deps, claimed) => {
-    const { email } = deps;
-    if (!email) {
-      throw new Error("Digests are claimed only while email is configured.");
-    }
+  prepare: async (deps) => (deps.email ? { ...deps, email: deps.email } : null),
+  readBatch: async (pass, claimed) => {
     const digests = await digestsOf(
-      deps.db,
+      pass.db,
       claimed.map((delivery) => Number(delivery.key)),
     );
     return async (delivery) => {
       const digest = digests.get(Number(delivery.key));
       if (!digest) return;
       await record(
-        deps,
+        pass,
         emailQueue,
         delivery,
         delivery.attempt + 1,
-        await sendDigest(deps, email, digest, deliveryTimeoutMs),
+        await sendDigest(pass, pass.email, digest, deliveryTimeoutMs),
       );
     };
   },
   receiver: { disabledColumn: "absent", disable: async () => [] },
 };
 
+function sendableToPush(subscriptionId: PgColumn): SQL {
+  return sql`EXISTS (
+      SELECT 1 FROM ${pushSubscription}
+      JOIN ${webSession} ON ${webSession.idHash} = ${pushSubscription.sessionIdHash}
+      WHERE ${pushSubscription.id} = ${subscriptionId} AND ${liveSession})`;
+}
+
+type PushPass = DispatcherDependencies & { vapid: VapidKeys };
+
+async function pushTo(
+  pass: PushPass,
+  queue: Queue<PushPass>,
+  delivery: ClaimedDelivery,
+  target: PushTarget,
+  push: NotificationPush,
+): Promise<void> {
+  await record(
+    pass,
+    queue,
+    delivery,
+    delivery.attempt + 1,
+    push.kind === "drop"
+      ? { kind: "dropped", error: push.reason }
+      : await sendPush(
+          pass,
+          pass.vapid,
+          target,
+          push.payload,
+          deliveryTimeoutMs,
+        ),
+  );
+}
+
+const pushRules = {
+  prevSeqColumn: sql.raw("NULL"),
+  retryDelays: chatRetryDelaysSeconds,
+  retryAfterCapSeconds: Math.max(...chatRetryDelaysSeconds),
+  prepare: async (deps) => {
+    const vapid = await readVapidKeys(deps.db, deps.secretKey);
+    return vapid && { ...deps, vapid };
+  },
+  receiver: {
+    disabledColumn: "absent",
+    disable: async (tx, subscriptionId) => {
+      await tx
+        .delete(pushSubscription)
+        .where(eq(pushSubscription.id, subscriptionId as PushSubscriptionId));
+      return [];
+    },
+  },
+} satisfies Partial<Queue<PushPass>>;
+
+const pushQueue: Queue<PushPass> = {
+  ...pushRules,
+  deliveries: pushDelivery,
+  ownerIdColumn: pushDelivery.subscriptionId,
+  keyColumn: pushDelivery.eventSeq,
+  stateColumn: pushDelivery.state,
+  sendable: sendableToPush(pushDelivery.subscriptionId),
+  prunable: sql`${pushDelivery.state} <> 'pending'`,
+  readBatch: async (pass, claimed) => {
+    const keys = claimed.map(({ owner_id, key }) => ({
+      subscriptionId: owner_id,
+      eventSeq: Number(key),
+    }));
+    const [targets, pushes] = await Promise.all([
+      pushTargetsOf(
+        pass.db,
+        pass.secretKey,
+        keys.map(({ subscriptionId }) => subscriptionId),
+      ),
+      notificationPushesOf(pass, keys),
+    ]);
+    return async (delivery) => {
+      const target = targets.get(delivery.owner_id);
+      const push = pushes.get(
+        pushDeliveryKey({
+          subscriptionId: delivery.owner_id,
+          eventSeq: Number(delivery.key),
+        }),
+      );
+      if (!target || !push) return;
+      await pushTo(pass, pushQueue, delivery, target, push);
+    };
+  },
+};
+
+const pushTestQueue: Queue<PushPass> = {
+  ...pushRules,
+  deliveries: pushTest,
+  ownerIdColumn: pushTest.subscriptionId,
+  keyColumn: pushTest.id,
+  stateColumn: pushTest.state,
+  sendable: sendableToPush(pushTest.subscriptionId),
+  prunable: sql`${pushTest.state} <> 'pending'`,
+  readBatch: async (pass, claimed) => {
+    const targets = await pushTargetsOf(
+      pass.db,
+      pass.secretKey,
+      claimed.map(({ owner_id }) => owner_id),
+    );
+    const payload = testPushPayload(pass.publicUrl);
+    return async (delivery) => {
+      const target = targets.get(delivery.owner_id);
+      if (!target) return;
+      await pushTo(pass, pushTestQueue, delivery, target, {
+        kind: "send",
+        payload,
+      });
+    };
+  },
+};
+
 const eventFedQueues = [webhookQueue, chatQueue];
-const queues: Queue[] = [...eventFedQueues, chatPingQueue, emailQueue];
+const queues: Queue[] = [
+  ...eventFedQueues,
+  chatPingQueue,
+  emailQueue,
+  pushQueue,
+  pushTestQueue,
+];
 
 async function sendingOwnerIds(
   db: Database,
@@ -554,29 +703,30 @@ async function claimDue(
 }
 
 export async function sendDue(deps: DispatcherDependencies): Promise<number> {
-  const sending =
-    deps.email === null
-      ? queues.filter((queue) => queue !== emailQueue)
-      : queues;
+  const prepared = await Promise.all(
+    queues.map(async (queue) => ({ queue, pass: await queue.prepare(deps) })),
+  );
   const claimed = await Promise.all(
-    sending.map((queue) => sendDueOf(deps, queue)),
+    prepared.map(({ queue, pass }) =>
+      pass === null ? 0 : sendDueOf(pass, queue),
+    ),
   );
   return claimed.reduce((total, count) => total + count, 0);
 }
 
 async function sendDueOf(
-  deps: DispatcherDependencies,
+  pass: DispatcherDependencies,
   queue: Queue,
 ): Promise<number> {
-  const claimed = await claimDue(deps.db, queue, sendBatch);
+  const claimed = await claimDue(pass.db, queue, sendBatch);
   if (claimed.length === 0) return 0;
-  const batch = queue.readBatch(deps, claimed);
+  const batch = queue.readBatch(pass, claimed);
   await Promise.all(
     claimed.map((delivery) =>
       batch
         .then((send) => send(delivery))
         .catch((error: unknown) =>
-          record(deps, queue, delivery, delivery.attempt + 1, {
+          record(pass, queue, delivery, delivery.attempt + 1, {
             kind: "failed",
             status: null,
             error: `dispatcher: ${String(error)}`,
@@ -635,7 +785,7 @@ async function sendWebhook(
       ? {}
       : { "resolay-prev-seq": delivery.prev_seq }),
   };
-  const result = await postJson(
+  const result = await httpPost(
     new URL(subscription.url),
     headers,
     body,
@@ -692,7 +842,7 @@ async function postToChat(
   messageFor: (target: ChatTargetRules) => object,
 ): Promise<void> {
   const target = chatTargets[sender.target];
-  const result = await postJson(
+  const result = await httpPost(
     new URL(open(deps.secretKey, sender.sealedUrl)),
     { "content-type": "application/json", "user-agent": chatUserAgent },
     JSON.stringify(messageFor(target)),
@@ -807,6 +957,15 @@ export async function pruneExpired(db: Database): Promise<void> {
     .delete(notification)
     .where(
       sql`${notification.archivedAt} < now() - make_interval(days => ${workspace.settings.eventRetentionDays})`,
+    );
+  await db.delete(webSession).where(not(liveSession));
+  await db
+    .delete(pushTestRequest)
+    .where(
+      lte(
+        pushTestRequest.requestedAt,
+        sql`now() - make_interval(mins => ${testRequestWindowMinutes})`,
+      ),
     );
   await db
     .update(webhookSubscription)

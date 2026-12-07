@@ -1,4 +1,10 @@
-import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
+import {
+  createCipheriv,
+  createDecipheriv,
+  createHmac,
+  hkdfSync,
+  randomBytes,
+} from "node:crypto";
 
 export type SecretKey = Buffer & { readonly __brand: "SecretKey" };
 
@@ -35,4 +41,15 @@ export function open(key: SecretKey, sealed: Buffer): string {
     decipher.update(sealed.subarray(ivLength + tagLength)),
     decipher.final(),
   ]).toString("utf8");
+}
+
+export function keyedHash(
+  key: SecretKey,
+  purpose: string,
+  data: string,
+): Buffer {
+  const purposeKey = Buffer.from(
+    hkdfSync("sha256", key, Buffer.alloc(0), purpose, keyLength),
+  );
+  return createHmac("sha256", purposeKey).update(data).digest();
 }

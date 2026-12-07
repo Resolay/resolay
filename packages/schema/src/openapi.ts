@@ -77,6 +77,12 @@ import {
   updateProjectRoute,
 } from "./projects.ts";
 import {
+  createPushSubscriptionRoute,
+  deletePushSubscriptionRoute,
+  listPushSubscriptionsRoute,
+  testPushSubscriptionsRoute,
+} from "./push-subscriptions.ts";
+import {
   createIdentityProviderRoute,
   deleteIdentityProviderRoute,
   linkIdentityRoute,
@@ -231,6 +237,10 @@ export const contractRoutes = [
   getNotificationSettingsRoute,
   updateNotificationSettingsRoute,
   unsubscribeFromEmailRoute,
+  listPushSubscriptionsRoute,
+  createPushSubscriptionRoute,
+  deletePushSubscriptionRoute,
+  testPushSubscriptionsRoute,
   listEventsRoute,
   listWebhooksRoute,
   createWebhookRoute,

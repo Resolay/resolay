@@ -14,15 +14,12 @@ import { audit } from "../../auth/audit.ts";
 import { hashPassword, verifyPassword } from "../../auth/secrets.ts";
 import { endSession, startSession } from "../../auth/sessions.ts";
 import { bootstrapWorkspace } from "../../auth/setup.ts";
-import {
-  type Attempt,
-  blockedForSeconds,
-  lockAttempts,
-} from "../../auth/throttle.ts";
+import { type Attempt, blockedForSeconds } from "../../auth/throttle.ts";
 import { joinedProjects } from "../../db/projects.ts";
 import { actor, appUser, identityProvider } from "../../db/schema.ts";
 import { toUser, userColumns } from "../../db/users.ts";
 import { defaultWorkspaceSettings, readWorkspace } from "../../db/workspace.ts";
+import { readVapidKeys } from "../../push/vapid.ts";
 import type { AppDependencies } from "../app.ts";
 import {
   type AppEnv,
@@ -46,18 +43,21 @@ type LoginAttempt =
 
 export function registerAuthRoutes(
   app: OpenAPIHono<AppEnv>,
-  { db, publicUrl, emailConfigured }: AppDependencies,
+  { db, publicUrl, secretKey, emailConfigured }: AppDependencies,
 ): void {
   app.openapi(instanceRoute, async (c) => {
-    const current = await readWorkspace(db);
-    const ssoProviders = await db
-      .select({
-        slug: identityProvider.slug,
-        displayName: identityProvider.displayName,
-      })
-      .from(identityProvider)
-      .where(eq(identityProvider.enabled, true))
-      .orderBy(asc(identityProvider.displayName));
+    const [vapidKeys, current, ssoProviders] = await Promise.all([
+      readVapidKeys(db, secretKey),
+      readWorkspace(db),
+      db
+        .select({
+          slug: identityProvider.slug,
+          displayName: identityProvider.displayName,
+        })
+        .from(identityProvider)
+        .where(eq(identityProvider.enabled, true))
+        .orderBy(asc(identityProvider.displayName)),
+    ]);
     return c.json(
       Instance.parse({
         setupComplete: current !== null,
@@ -65,6 +65,7 @@ export function registerAuthRoutes(
         localLogin: (current?.settings ?? defaultWorkspaceSettings).localLogin,
         ssoProviders,
         emailConfigured,
+        vapidPublicKey: vapidKeys?.publicKey ?? null,
       }),
       200,
     );
@@ -94,7 +95,6 @@ export function registerAuthRoutes(
     const client = clientInfo(c);
     const throttled: Attempt = { action: "login", detail: { email } };
     const attempt = await db.transaction(async (tx): Promise<LoginAttempt> => {
-      await lockAttempts(tx, throttled, client.ip);
       const blockedFor = await blockedForSeconds(tx, throttled, client.ip);
       if (blockedFor !== null) return { outcome: "blocked", blockedFor };
       const [account] = await tx

@@ -27,7 +27,7 @@ function escapeHtml(text: string): string {
   return text.replace(/[&<>"']/g, (character) => htmlEntities[character] ?? "");
 }
 
-const plain = (segments: Segment[]): string =>
+export const plain = (segments: Segment[]): string =>
   renderSegments(segments, { text: (text) => text, link: (text) => text });
 
 const html = (segments: Segment[]): string =>

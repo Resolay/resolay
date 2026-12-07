@@ -37,6 +37,7 @@ describe("first-run setup", () => {
       localLogin: "all",
       ssoProviders: [],
       emailConfigured: false,
+      vapidPublicKey: null,
     });
   });
 

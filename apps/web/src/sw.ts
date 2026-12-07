@@ -1,3 +1,4 @@
+import type { Instance, PushPayload } from "@resolay/schema";
 import {
   apiCacheName,
   changesSession,
@@ -5,9 +6,19 @@ import {
   offlineRuleFor,
   openTask,
 } from "./offline.ts";
+import {
+  pushChannelOf,
+  registerSubscription,
+  subscribeAndRegister,
+} from "./push.ts";
 
 declare const self: ServiceWorkerGlobalScope;
 declare const __PRECACHE__: { name: string; urls: string[] };
+declare global {
+  interface ServiceWorkerGlobalScopeEventMap {
+    pushsubscriptionchange: PushSubscriptionChangeEvent;
+  }
+}
 
 const precache = __PRECACHE__;
 const precachedPaths = new Set(precache.urls);
@@ -64,6 +75,54 @@ self.addEventListener("fetch", (event) => {
   const rule = offlineRuleFor(request);
   if (rule !== null) event.respondWith(networkFirst(event, rule));
 });
+
+self.addEventListener("push", (event) => {
+  if (event.data === null) {
+    throw new Error("A push from Resolay always carries a payload");
+  }
+  const { title, body, tag, url }: PushPayload = event.data.json();
+  event.waitUntil(
+    self.registration.showNotification(title, {
+      body,
+      tag,
+      icon: "/icon-192.png",
+      data: { url },
+    }),
+  );
+});
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const { url }: { url: string } = event.notification.data;
+  event.waitUntil(openAt(url));
+});
+
+self.addEventListener("pushsubscriptionchange", (event) => {
+  event.waitUntil(
+    subscribeAndRegister({
+      pushManager: self.registration.pushManager,
+      channel: pushChannelOf(navigator),
+      vapidPublicKey: async () => {
+        const instance: Instance = await (
+          await fetch("/api/v1/instance", { cache: "no-store" })
+        ).json();
+        return instance.vapidPublicKey;
+      },
+      register: (subscription) => registerSubscription(fetch, subscription),
+    }),
+  );
+});
+
+async function openAt(url: string): Promise<void> {
+  const target = new URL(url, self.location.origin);
+  if (target.origin !== self.location.origin) return;
+  const [open] = await self.clients.matchAll({ type: "window" });
+  if (open === undefined) {
+    await self.clients.openWindow(target.href);
+    return;
+  }
+  await (await open.focus()).navigate(target.href);
+}
 
 async function fetchThenForgetThePerson(event: FetchEvent): Promise<Response> {
   const response = await fetch(event.request);
@@ -138,8 +197,16 @@ async function saveSignedInUser(
   if (user.kind === "human") await cache.put(request, response);
 }
 
-function forgetThePerson(cache: Cache): Promise<void> {
-  return forgetWhere(cache, (rule) => rule?.kind !== "public");
+async function forgetThePerson(cache: Cache): Promise<void> {
+  await Promise.all([
+    forgetWhere(cache, (rule) => rule?.kind !== "public"),
+    unsubscribeFromPush(),
+  ]);
+}
+
+async function unsubscribeFromPush(): Promise<void> {
+  const subscription = await self.registration.pushManager?.getSubscription();
+  await subscription?.unsubscribe();
 }
 
 async function forgetWhere(

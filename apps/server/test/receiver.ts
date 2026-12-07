@@ -9,7 +9,12 @@ export type Reply = {
   beforeReplying?: () => Promise<void>;
 };
 
-export type Received = { headers: IncomingHttpHeaders; body: string };
+export type Received = {
+  path: string;
+  headers: IncomingHttpHeaders;
+  body: string;
+  bytes: Buffer;
+};
 
 export type Receiver = {
   url: string;
@@ -32,9 +37,12 @@ export async function startReceiver(): Promise<Receiver> {
     const chunks: Buffer[] = [];
     request.on("data", (chunk: Buffer) => chunks.push(chunk));
     request.on("end", async () => {
+      const bytes = Buffer.concat(chunks);
       received.push({
+        path: request.url ?? "",
         headers: request.headers,
-        body: Buffer.concat(chunks).toString("utf8"),
+        body: bytes.toString("utf8"),
+        bytes,
       });
       const reply = replies.shift() ?? accepted;
       await reply.beforeReplying?.();

@@ -29,6 +29,8 @@ import {
 import { readWorkspace, updateWorkspaceSettings } from "../db/workspace.ts";
 import { actorChanged, actorCreated } from "../events/actor-events.ts";
 import { systemActor, transactWithEvents } from "../events/log.ts";
+import { rotateVapidKeyCommand, rotateVapidKeys } from "../push/vapid.ts";
+import type { SecretKey } from "../secret-box.ts";
 
 export const adminCommands = [
   "resolay-server admin create --email <email> --handle <handle> [--display-name <name>] [--workspace-name <name>] [--password-stdin]",
@@ -36,6 +38,7 @@ export const adminCommands = [
   "resolay-server admin set-policy --local-login <all|admins>",
   "resolay-server admin transfer-break-glass --to <email>",
   "resolay-server admin deactivate --email <email>",
+  rotateVapidKeyCommand,
 ];
 
 const generatedPasswordLength = 24;
@@ -108,6 +111,8 @@ export async function runAdmin(
         return await transferBreakGlass(db, values);
       case "deactivate":
         return await deactivate(db, values);
+      case "rotate-vapid-key":
+        return await rotateVapidKey(db, config.secretKey);
       default:
         throw new UsageError(`Usage:\n  ${adminCommands.join("\n  ")}`);
     }
@@ -321,5 +326,17 @@ async function deactivate(db: Database, values: Values): Promise<void> {
   if (!found) throw new UsageError(`No user has the email ${email}.`);
   report([
     `Deactivated ${email}, ended their sessions, and revoked their tokens.`,
+  ]);
+}
+
+async function rotateVapidKey(
+  db: Database,
+  secretKey: SecretKey,
+): Promise<void> {
+  const { deletedSubscriptions } = await rotateVapidKeys(db, secretKey);
+  const subscriptions =
+    deletedSubscriptions === 1 ? "subscription" : "subscriptions";
+  report([
+    `Replaced the VAPID key pair and deleted ${deletedSubscriptions} push ${subscriptions}. Each browser registers again the next time it opens Resolay.`,
   ]);
 }

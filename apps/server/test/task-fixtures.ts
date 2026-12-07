@@ -1,7 +1,10 @@
 import {
+  Comment,
   type Event,
   EventsPage,
+  Notification,
   type ProblemSlug,
+  page,
   problemStatus,
   problemType,
   Status,
@@ -107,6 +110,50 @@ export async function newTask(
   body: Record<string, unknown>,
 ): Promise<Task> {
   return written(await postTask(workspace, as, body), 201).task;
+}
+
+export async function act(
+  workspace: Workspace,
+  as: Credentials,
+  method: string,
+  path: string,
+  body?: unknown,
+): Promise<void> {
+  const sent = await send(workspace.app, method, path, {
+    as,
+    ...(body === undefined ? {} : { body }),
+  });
+  expect(sent.status, JSON.stringify(sent.body)).toBeLessThan(300);
+}
+
+export async function commentOn(
+  workspace: Workspace,
+  as: Credentials,
+  ref: string,
+  body: string,
+): Promise<Comment> {
+  const sent = await send(
+    workspace.app,
+    "POST",
+    `/api/v1/tasks/${ref}/comments`,
+    { as, body: { body } },
+  );
+  expect(sent.status, JSON.stringify(sent.body)).toBe(201);
+  return Comment.parse(sent.body);
+}
+
+export async function inboxOf(
+  workspace: Workspace,
+  as: Credentials,
+): Promise<Notification[]> {
+  const sent = await send(
+    workspace.app,
+    "GET",
+    "/api/v1/notifications?includeSnoozed=true",
+    { as },
+  );
+  expect(sent.status, JSON.stringify(sent.body)).toBe(200);
+  return page(Notification).parse(sent.body).data;
 }
 
 export async function readTask(
@@ -225,6 +272,43 @@ export async function projectWithStatuses(
       canceled: await statusIdOf(workspace, key, "canceled"),
     },
   };
+}
+
+export async function oneNotificationPerCategory({
+  workspace,
+  project,
+  ada,
+  bob,
+}: {
+  workspace: Workspace;
+  project: TestProject;
+  ada: { credentials: Credentials };
+  bob: { id: string; credentials: Credentials };
+}): Promise<void> {
+  await newTask(workspace, ada.credentials, {
+    projectId: project.id,
+    title: "Alpha",
+    assigneeId: bob.id,
+  });
+  await newTask(workspace, ada.credentials, {
+    projectId: project.id,
+    title: "Beta",
+    description: "Over to @bob",
+  });
+  const gamma = await newTask(workspace, bob.credentials, {
+    projectId: project.id,
+    title: "Gamma",
+  });
+  const delta = await newTask(workspace, bob.credentials, {
+    projectId: project.id,
+    title: "Delta",
+  });
+  await commentOn(workspace, ada.credentials, gamma.id, "Noted");
+  written(
+    await patchTask(workspace, ada.credentials, delta.id, {
+      statusId: project.statuses.done,
+    }),
+  );
 }
 
 export async function eventsOf(

@@ -17,6 +17,7 @@ import {
   listProjectChatIntegrationsRoute,
   listProjectMembersRoute,
   listProjectsRoute,
+  listPushSubscriptionsRoute,
   listStatusesRoute,
   listTaskSubscribersRoute,
   listTasksRoute,
@@ -31,12 +32,12 @@ import { type QueryClient, queryOptions } from "@tanstack/react-query";
 
 export const offlineMessage = "You're offline. Showing saved data.";
 
-export const api = createClient({
-  fetch: (input, init) =>
-    (init?.method ?? "GET") === "GET" || navigator.onLine
-      ? fetch(input, init)
-      : Promise.reject(new Error(offlineMessage)),
-});
+export const apiFetch: typeof fetch = (input, init) =>
+  (init?.method ?? "GET") === "GET" || navigator.onLine
+    ? fetch(input, init)
+    : Promise.reject(new Error(offlineMessage));
+
+export const api = createClient({ fetch: apiFetch });
 
 export const instanceQuery = queryOptions({
   queryKey: ["instance"],
@@ -197,6 +198,15 @@ export const unreadInboxCountQuery = queryOptions({
       })
     ).length,
   refetchInterval: 30_000,
+});
+
+export const pushSubscriptionsQuery = queryOptions({
+  queryKey: ["me", "push-subscriptions"],
+  queryFn: ({ signal }) =>
+    api.requestAll(listPushSubscriptionsRoute, {
+      query: { limit: 200 },
+      signal,
+    }),
 });
 
 export const notificationSettingsQuery = queryOptions({

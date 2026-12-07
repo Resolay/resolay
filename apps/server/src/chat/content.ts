@@ -181,16 +181,17 @@ export function renderWithin(
   segments: Segment[],
   render: (segments: Segment[]) => string,
   limit: number,
+  measure: (rendered: string) => number = (rendered) => rendered.length,
 ): string {
   const whole = render(segments);
-  if (whole.length <= limit) return whole;
+  if (measure(whole) <= limit) return whole;
   const cutTo = (kept: number) =>
     render([...firstCodePoints(segments, kept), { text: "…" }]);
   let fits = 0;
   let tooLong = Array.from(segments.map(({ text }) => text).join("")).length;
   while (tooLong - fits > 1) {
     const middle = Math.floor((fits + tooLong) / 2);
-    if (cutTo(middle).length <= limit) fits = middle;
+    if (measure(cutTo(middle)) <= limit) fits = middle;
     else tooLong = middle;
   }
   return cutTo(fits);

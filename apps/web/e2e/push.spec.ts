@@ -1,0 +1,311 @@
+import { createECDH, randomBytes } from "node:crypto";
+import { once } from "node:events";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { expect, type Page, test } from "@playwright/test";
+import { instanceRoute, listPushSubscriptionsRoute } from "@resolay/schema";
+import { createClient } from "@resolay/sdk";
+import { answered } from "./api.ts";
+import { serverUrl } from "./instance.ts";
+import { newReader, type Reader, workspace } from "./people.ts";
+import { signIn } from "./sign-in.ts";
+
+test.use({ channel: "chromium" });
+
+type Received = { path: string; contentEncoding: string | undefined };
+
+let receiver: Server;
+const received: Received[] = [];
+
+test.beforeAll(async () => {
+  receiver = createServer((request, response) => {
+    received.push({
+      path: request.url ?? "",
+      contentEncoding: request.headers["content-encoding"],
+    });
+    request.resume();
+    response.writeHead(201).end();
+  });
+  receiver.listen(0, "127.0.0.1");
+  await once(receiver, "listening");
+});
+
+test.afterAll(() => {
+  receiver.closeAllConnections();
+  receiver.close();
+});
+
+function receiverHost(): string {
+  return `127.0.0.1:${(receiver.address() as AddressInfo).port}`;
+}
+
+async function stubPushService(page: Page): Promise<string> {
+  const endpoint = `http://${receiverHost()}/push/${randomBytes(8).toString("hex")}`;
+  const browserKeys = createECDH("prime256v1");
+  browserKeys.generateKeys();
+  const subscription = {
+    endpoint,
+    p256dh: browserKeys.getPublicKey().toString("base64url"),
+    auth: randomBytes(16).toString("base64url"),
+  };
+  await page.addInitScript(`(() => {
+    const given = ${JSON.stringify(subscription)};
+    let current = null;
+    PushManager.prototype.getSubscription = async () => current;
+    PushManager.prototype.subscribe = async (options) => {
+      const applicationServerKey = new Uint8Array(options.applicationServerKey).buffer;
+      current = {
+        endpoint: given.endpoint,
+        expirationTime: null,
+        options: { userVisibleOnly: options.userVisibleOnly, applicationServerKey },
+        toJSON: () => ({
+          endpoint: given.endpoint,
+          expirationTime: null,
+          keys: { p256dh: given.p256dh, auth: given.auth },
+        }),
+        unsubscribe: async () => {
+          current = null;
+          return true;
+        },
+      };
+      return current;
+    };
+  })()`);
+  return endpoint;
+}
+
+function browserSubscriptionKey(page: Page): Promise<string | null> {
+  return page.evaluate<string | null>(`(async () => {
+    const { pushManager } = await navigator.serviceWorker.ready;
+    const subscription = await pushManager.getSubscription();
+    if (subscription === null) return null;
+    const bytes = new Uint8Array(subscription.options.applicationServerKey);
+    return btoa(String.fromCharCode(...bytes))
+      .replaceAll("+", "-")
+      .replaceAll("/", "_")
+      .replace(/=+$/, "");
+  })()`);
+}
+
+async function instanceKey(): Promise<string | null> {
+  return (
+    await createClient({ baseUrl: serverUrl.origin }).request(instanceRoute)
+  ).vapidPublicKey;
+}
+
+async function openPushSettings(page: Page): Promise<Reader> {
+  const { api, project } = await workspace();
+  const reader = await newReader(api, project);
+  await signIn(page, reader.credentials);
+  await page.goto("/settings/notifications");
+  return reader;
+}
+
+function pushSection(page: Page) {
+  return page.getByRole("region", { name: "Push notifications" });
+}
+
+async function turnOnPush(page: Page) {
+  const push = pushSection(page);
+  await expect(push).toContainText(
+    "Push notifications are off for this device.",
+  );
+  await push
+    .getByRole("button", { name: "Turn on push notifications" })
+    .click();
+  await expect(push).toContainText(
+    "Push notifications are on for this device.",
+  );
+}
+
+test.describe("with notifications allowed", () => {
+  test.use({ permissions: ["notifications"] });
+
+  test("Turn on push notifications subscribes with the instance's key and registers this browser, which the list shows as This device", async ({
+    page,
+  }) => {
+    await stubPushService(page);
+    const reader = await openPushSettings(page);
+
+    await turnOnPush(page);
+
+    expect(await browserSubscriptionKey(page)).toBe(await instanceKey());
+    const devices = pushSection(page).getByRole("list", { name: "Devices" });
+    await expect(devices.getByRole("listitem")).toHaveCount(1);
+    await expect(devices.getByRole("listitem")).toContainText("Desktop");
+    await expect(devices.getByRole("listitem")).toContainText(receiverHost());
+    await expect(devices.getByRole("listitem")).toContainText("This device");
+    expect(
+      await reader.api.requestAll(listPushSubscriptionsRoute),
+    ).toMatchObject([
+      { channel: "desktop", endpointHint: receiverHost(), current: false },
+    ]);
+  });
+
+  test("removing this device empties the list, deletes the registration, and unsubscribes the browser", async ({
+    page,
+  }) => {
+    await stubPushService(page);
+    const reader = await openPushSettings(page);
+    await turnOnPush(page);
+
+    const push = pushSection(page);
+    await push.getByRole("button", { name: "Remove this device" }).click();
+
+    await expect(push.getByText("No devices.")).toBeVisible();
+    await expect(push).toContainText(
+      "Push notifications are off for this device.",
+    );
+    expect(await reader.api.requestAll(listPushSubscriptionsRoute)).toEqual([]);
+    expect(await browserSubscriptionKey(page)).toBeNull();
+  });
+
+  test("Send a test push reaches this device's push service, and a fourth request within a minute shows the limit", async ({
+    page,
+  }) => {
+    const endpoint = await stubPushService(page);
+    await openPushSettings(page);
+    await turnOnPush(page);
+
+    const push = pushSection(page);
+    const sendTest = push.getByRole("button", { name: "Send a test push" });
+    async function sendTestAnswers() {
+      const answer = answered(
+        page,
+        "POST",
+        /^\/api\/v1\/me\/push-subscriptions\/test$/,
+      );
+      await sendTest.click();
+      return (await answer).status();
+    }
+    expect(await sendTestAnswers()).toBe(202);
+    await expect(push.getByRole("status")).toHaveText("Test push queued.");
+    await expect
+      .poll(() => received, { timeout: 15_000 })
+      .toContainEqual({
+        path: new URL(endpoint).pathname,
+        contentEncoding: "aes128gcm",
+      });
+
+    expect(await sendTestAnswers()).toBe(202);
+    expect(await sendTestAnswers()).toBe(202);
+    expect(await sendTestAnswers()).toBe(429);
+    await expect(push.getByRole("alert")).toHaveText(
+      "Too many attempts in a short time",
+    );
+  });
+
+  test("a push shows its notification while a Resolay window is open and focused, with the payload's title, body, tag, and URL", async ({
+    page,
+  }) => {
+    await openPushSettings(page);
+    await page.waitForFunction("navigator.serviceWorker.controller !== null");
+    const chromium = await page.context().newCDPSession(page);
+    const registrationId = new Promise<string>((resolve) =>
+      chromium.on(
+        "ServiceWorker.workerRegistrationUpdated",
+        ({ registrations }) => {
+          const ours = registrations.find(
+            ({ scopeURL, isDeleted }) =>
+              scopeURL === `${serverUrl.origin}/` && !isDeleted,
+          );
+          if (ours !== undefined) resolve(ours.registrationId);
+        },
+      ),
+    );
+    await chromium.send("ServiceWorker.enable");
+    const payload = {
+      notificationId: null,
+      title: "ENG-1 Ship the release",
+      body: "Ada delegated ENG-1 Ship the release to you",
+      url: new URL("/tasks/ENG-1", serverUrl).href,
+      tag: "c0ffee00-0000-4000-8000-000000000001",
+    };
+
+    expect(await page.evaluate("document.hasFocus()")).toBe(true);
+    await chromium.send("ServiceWorker.deliverPushMessage", {
+      origin: serverUrl.origin,
+      registrationId: await registrationId,
+      data: JSON.stringify(payload),
+    });
+
+    await expect
+      .poll(() =>
+        page.evaluate(`navigator.serviceWorker.ready
+          .then((registration) => registration.getNotifications())
+          .then((shown) => shown.map(({ title, body, tag, data }) => ({ title, body, tag, data })))`),
+      )
+      .toEqual([
+        {
+          title: payload.title,
+          body: payload.body,
+          tag: payload.tag,
+          data: { url: payload.url },
+        },
+      ]);
+  });
+});
+
+test("when the browser refuses notifications, the page says they are blocked in the browser's settings and registers nothing", async ({
+  page,
+}) => {
+  await stubPushService(page);
+  const reader = await openPushSettings(page);
+
+  await pushSection(page)
+    .getByRole("button", { name: "Turn on push notifications" })
+    .click();
+
+  await expect(pushSection(page)).toContainText(
+    "Notifications are blocked in this browser's settings.",
+  );
+  await expect(
+    pushSection(page).getByRole("button", {
+      name: "Turn on push notifications",
+    }),
+  ).toHaveCount(0);
+  expect(await reader.api.requestAll(listPushSubscriptionsRoute)).toEqual([]);
+});
+
+test.describe("in iPhone Safari outside the installed app", () => {
+  test.use({
+    userAgent:
+      "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1",
+  });
+
+  test("Settings > Notifications asks to add Resolay to the Home Screen instead of offering the button", async ({
+    page,
+  }) => {
+    await openPushSettings(page);
+
+    const push = pushSection(page);
+    await expect(push).toContainText(
+      "Add Resolay to your Home Screen to get notifications.",
+    );
+    await expect(
+      push.getByRole("button", { name: "Turn on push notifications" }),
+    ).toHaveCount(0);
+  });
+});
+
+test.describe("while the server has push off", () => {
+  test.use({ serviceWorkers: "block" });
+
+  test("Settings > Notifications says push is not available and shows no push controls", async ({
+    page,
+  }) => {
+    await page.route("**/api/v1/instance", async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({
+        response,
+        json: { ...(await response.json()), vapidPublicKey: null },
+      });
+    });
+    await openPushSettings(page);
+
+    const push = pushSection(page);
+    await expect(push).toContainText("Push notifications are not available.");
+    await expect(push.getByRole("button")).toHaveCount(0);
+    await expect(push.getByRole("list")).toHaveCount(0);
+  });
+});

@@ -12,11 +12,7 @@ import type { Context } from "hono";
 import { audit } from "../../auth/audit.ts";
 import { grantScopes, scopesHeldBy } from "../../auth/scopes.ts";
 import { sameHash, sha256 } from "../../auth/secrets.ts";
-import {
-  type Attempt,
-  blockedForSeconds,
-  lockAttempts,
-} from "../../auth/throttle.ts";
+import { type Attempt, blockedForSeconds } from "../../auth/throttle.ts";
 import { issueAccessToken, revokeAccessToken } from "../../auth/tokens.ts";
 import type { Database, Transaction } from "../../db/client.ts";
 import { actor, agent } from "../../db/schema.ts";
@@ -118,7 +114,6 @@ async function authenticateClient(
     action: "client-auth",
     detail: { clientId: presented.clientId },
   };
-  await lockAttempts(tx, attempt, ip);
   const blockedFor = await blockedForSeconds(tx, attempt, ip);
   if (blockedFor !== null) {
     return {
