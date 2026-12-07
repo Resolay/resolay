@@ -36,6 +36,7 @@ describe("first-run setup", () => {
       workspaceName: null,
       localLogin: "all",
       ssoProviders: [],
+      emailConfigured: false,
     });
   });
 

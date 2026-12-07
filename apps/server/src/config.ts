@@ -28,8 +28,19 @@ const Environment = z.object({
   RESOLAY_ROLE: unsetWhenEmpty(Role.default("all")),
   RESOLAY_EGRESS_ALLOW: z.string().optional(),
   RESOLAY_MIGRATE: z.enum(["on", "off"]).default("on"),
+  RESOLAY_SMTP_URL: unsetWhenEmpty(
+    z
+      .url({
+        protocol: /^smtps?$/,
+        error: "Set it to an smtp:// or smtps:// URL.",
+      })
+      .optional(),
+  ),
+  RESOLAY_EMAIL_FROM: unsetWhenEmpty(z.string().trim().min(1).optional()),
   PORT: z.coerce.number().int().min(1).max(65535).default(3000),
 });
+
+export type EmailConfig = { smtpUrl: URL; from: string };
 
 export type Config = {
   databaseUrl: string;
@@ -40,8 +51,27 @@ export type Config = {
   role: Role;
   egressAllow: EgressAllowList;
   migrateOnStart: boolean;
+  email: EmailConfig | null;
   port: number;
 };
+
+function emailConfigOf(
+  smtpUrl: string | undefined,
+  from: string | undefined,
+): EmailConfig | null {
+  if (smtpUrl === undefined && from === undefined) return null;
+  if (smtpUrl === undefined) {
+    throw new Error(
+      "Invalid configuration: RESOLAY_SMTP_URL is missing. Email needs it with RESOLAY_EMAIL_FROM.",
+    );
+  }
+  if (from === undefined) {
+    throw new Error(
+      "Invalid configuration: RESOLAY_EMAIL_FROM is missing. Email needs it with RESOLAY_SMTP_URL.",
+    );
+  }
+  return { smtpUrl: new URL(smtpUrl), from };
+}
 
 export function parseConfig(environment: NodeJS.ProcessEnv): Config {
   const parsed = Environment.safeParse(environment);
@@ -72,6 +102,10 @@ export function parseConfig(environment: NodeJS.ProcessEnv): Config {
     role: parsed.data.RESOLAY_ROLE,
     egressAllow,
     migrateOnStart: parsed.data.RESOLAY_MIGRATE === "on",
+    email: emailConfigOf(
+      parsed.data.RESOLAY_SMTP_URL,
+      parsed.data.RESOLAY_EMAIL_FROM,
+    ),
     port: parsed.data.PORT,
   };
 }

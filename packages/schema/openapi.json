@@ -278,13 +278,18 @@
               "$ref": "#/components/schemas/SsoProviderSummary"
             },
             "description": "Enabled single sign-on providers. Sign in at `/api/v1/auth/sso/{slug}/start`."
+          },
+          "emailConfigured": {
+            "type": "boolean",
+            "description": "Whether the server sends email notifications. The email channel is off while it is false."
           }
         },
         "required": [
           "setupComplete",
           "workspaceName",
           "localLogin",
-          "ssoProviders"
+          "ssoProviders",
+          "emailConfigured"
         ]
       },
       "LocalLogin": {
@@ -16060,6 +16065,50 @@
           },
           "403": {
             "description": "The caller is an agent, or the credentials lack the scope this needs.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/email-unsubscribe": {
+      "post": {
+        "operationId": "unsubscribeFromEmail",
+        "description": "Turns off email notifications for the person the token names. It needs no sign-in, because the token authorizes the change. A mail client's one-click unsubscribe (RFC 8058) posts here with the form body `List-Unsubscribe=One-Click`, which the server ignores.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The token from the `List-Unsubscribe` header or the unsubscribe link of a notification email."
+            },
+            "required": true,
+            "description": "The token from the `List-Unsubscribe` header or the unsubscribe link of a notification email.",
+            "name": "token",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The email channel is off. Every other preference is unchanged."
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: the token is not valid.",
             "content": {
               "application/problem+json": {
                 "schema": {

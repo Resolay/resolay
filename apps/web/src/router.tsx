@@ -16,6 +16,7 @@ import {
   signedInUser,
 } from "./api.ts";
 import { AgentsScreen, loadAgents } from "./screens/agents.tsx";
+import { EmailUnsubscribeScreen } from "./screens/email-unsubscribe.tsx";
 import { InboxScreen } from "./screens/inbox.tsx";
 import { InviteScreen } from "./screens/invite.tsx";
 import { NotFound } from "./screens/not-found.tsx";
@@ -77,6 +78,18 @@ const inviteRoute = createRoute({
   loader: ({ context: { queryClient } }) =>
     queryClient.ensureQueryData(instanceQuery),
   component: InviteScreen,
+});
+
+const emailUnsubscribeRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/email-unsubscribe",
+  validateSearch: (search: Record<string, unknown>) =>
+    typeof search.token === "string" ? { token: search.token } : {},
+  component: function EmailUnsubscribeRoute() {
+    return (
+      <EmailUnsubscribeScreen token={emailUnsubscribeRoute.useSearch().token} />
+    );
+  },
 });
 
 const appRoute = createRoute({
@@ -208,6 +221,7 @@ const routeTree = rootRoute.addChildren([
   setupRoute,
   signInRoute,
   inviteRoute,
+  emailUnsubscribeRoute,
   appRoute.addChildren([
     onMeRoute,
     inboxRoute,

@@ -30,6 +30,7 @@ function configFor(url: string): Config {
     setupToken: null,
     trustedProxies: parseTrustedProxies(undefined),
     migrateOnStart: false,
+    email: null,
     port: 0,
   };
 }

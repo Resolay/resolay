@@ -26,6 +26,10 @@ export const Instance = z
       description:
         "Enabled single sign-on providers. Sign in at `/api/v1/auth/sso/{slug}/start`.",
     }),
+    emailConfigured: z.boolean().openapi({
+      description:
+        "Whether the server sends email notifications. The email channel is off while it is false.",
+    }),
   })
   .openapi("Instance");
 export type Instance = z.infer<typeof Instance>;

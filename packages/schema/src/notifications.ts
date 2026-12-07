@@ -369,6 +369,30 @@ export const getNotificationSettingsRoute = createRoute({
   },
 });
 
+export const unsubscribeFromEmailRoute = createRoute({
+  method: "post",
+  path: "/api/v1/email-unsubscribe",
+  operationId: "unsubscribeFromEmail",
+  description:
+    "Turns off email notifications for the person the token names. It needs no sign-in, because the token authorizes the change. A mail client's one-click unsubscribe (RFC 8058) posts here with the form body `List-Unsubscribe=One-Click`, which the server ignores.",
+  request: {
+    query: z.object({
+      token: z.string().min(1).openapi({
+        description:
+          "The token from the `List-Unsubscribe` header or the unsubscribe link of a notification email.",
+      }),
+    }),
+  },
+  responses: {
+    204: {
+      description:
+        "The email channel is off. Every other preference is unchanged.",
+    },
+    400: validationResponse,
+    403: problemResponse("`forbidden`: the token is not valid."),
+  },
+});
+
 export const updateNotificationSettingsRoute = createRoute({
   method: "patch",
   path: "/api/v1/me/notification-settings",

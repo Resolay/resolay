@@ -13,6 +13,7 @@ import {
   type UpdateNotificationSettings,
 } from "@resolay/schema";
 import { and, eq, inArray, isNull, lte, type SQL, sql } from "drizzle-orm";
+import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import { z } from "zod";
 import {
   defaultNotificationSettings,
@@ -38,7 +39,7 @@ const InboxRow = z.object({
 });
 type InboxRow = z.infer<typeof InboxRow>;
 
-const awake = (snoozedUntilAt: SQL) =>
+export const awake = (snoozedUntilAt: SQL | AnyPgColumn) =>
   sql`(${snoozedUntilAt} IS NULL OR ${snoozedUntilAt} <= now())`;
 
 export const archivedNow = { archivedAt: sql`now()`, snoozedUntilAt: null };

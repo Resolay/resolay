@@ -99,6 +99,13 @@
       "when": 1796645302506,
       "tag": "0013_notifications_core",
       "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1796656673715,
+      "tag": "0014_notification_email",
+      "breakpoints": true
     }
   ]
 }

@@ -19,10 +19,17 @@ import {
   chatPing,
   event,
   notification,
+  notificationEmail,
   webhookDelivery,
   webhookSubscription,
 } from "../db/schema.ts";
 import { readWorkspace } from "../db/workspace.ts";
+import {
+  digestsOf,
+  type EmailDelivery,
+  queueEmailDigests,
+  sendDigest,
+} from "../email/digest.ts";
 import { open, type SecretKey } from "../secret-box.ts";
 import type { EgressAllowList } from "./egress.ts";
 import { postJson } from "./http-post.ts";
@@ -68,6 +75,7 @@ export type DispatcherDependencies = {
   publicUrl: URL;
   secretKey: SecretKey;
   egressAllow: EgressAllowList;
+  email: EmailDelivery | null;
   random: () => number;
 };
 
@@ -92,6 +100,7 @@ export type Outcome =
   | { kind: "succeeded"; status: number }
   | { kind: "gone"; status: number }
   | { kind: "dropped"; error: string }
+  | { kind: "rejected"; status: number; error: string }
   | {
       kind: "failed";
       status: number | null;
@@ -111,15 +120,22 @@ type SendOne = (delivery: ClaimedDelivery) => Promise<void>;
 
 type ChatSender = { target: ChatTarget; sealedUrl: Buffer };
 
+type DisableReceiver<Reason extends DisabledReason = DisabledReason> = (
+  tx: Transaction,
+  ownerId: string,
+  reason: Reason,
+) => Promise<NewEvent[]>;
+
+type Receiver =
+  | { disabledColumn: "present"; disable: DisableReceiver }
+  | { disabledColumn: "absent"; disable: DisableReceiver<"gone"> };
+
 type Queue = {
   deliveries: PgTable;
   ownerIdColumn: PgColumn;
   keyColumn: PgColumn;
   stateColumn: PgColumn;
   prevSeqColumn: SQL;
-  receivers: PgTable;
-  receiverIdColumn: PgColumn;
-  receiverDisabledColumn: PgColumn;
   sendable: SQL;
   prunable: SQL;
   retryDelays: readonly number[];
@@ -128,14 +144,13 @@ type Queue = {
     deps: DispatcherDependencies,
     claimed: readonly ClaimedDelivery[],
   ) => Promise<SendOne>;
-  disable: (
-    tx: Transaction,
-    ownerId: string,
-    reason: DisabledReason,
-  ) => Promise<NewEvent[]>;
+  receiver: Receiver;
 };
 
 type EventFedQueue = Queue & {
+  receivers: PgTable;
+  receiverIdColumn: PgColumn;
+  receiverDisabledColumn: PgColumn;
   fanOutOne: (db: Database, ownerId: string) => Promise<number>;
 };
 
@@ -173,35 +188,38 @@ const webhookQueue: EventFedQueue = {
     return (delivery) =>
       sendWebhook(deps, delivery, events.get(Number(delivery.key)));
   },
-  disable: async (tx, ownerId, reason) => {
-    const [disabled] = await tx
-      .update(webhookSubscription)
-      .set({ disabledReason: reason })
-      .where(
-        and(
-          eq(webhookSubscription.id, ownerId),
-          isNull(webhookSubscription.disabledReason),
-        ),
-      )
-      .returning({
-        id: webhookSubscription.id,
-        ownerId: webhookSubscription.ownerId,
-      });
-    if (!disabled) return [];
-    return [
-      newEvent(
-        "webhook.disabled",
-        await systemActor(tx),
-        { type: "webhook", id: disabled.id },
-        {
-          object: {
-            id: disabled.id,
-            ownerId: disabled.ownerId,
-            disabledReason: reason,
+  receiver: {
+    disabledColumn: "present",
+    disable: async (tx, ownerId, reason) => {
+      const [disabled] = await tx
+        .update(webhookSubscription)
+        .set({ disabledReason: reason })
+        .where(
+          and(
+            eq(webhookSubscription.id, ownerId),
+            isNull(webhookSubscription.disabledReason),
+          ),
+        )
+        .returning({
+          id: webhookSubscription.id,
+          ownerId: webhookSubscription.ownerId,
+        });
+      if (!disabled) return [];
+      return [
+        newEvent(
+          "webhook.disabled",
+          await systemActor(tx),
+          { type: "webhook", id: disabled.id },
+          {
+            object: {
+              id: disabled.id,
+              ownerId: disabled.ownerId,
+              disabledReason: reason,
+            },
           },
-        },
-      ),
-    ];
+        ),
+      ];
+    },
   },
 };
 
@@ -221,16 +239,19 @@ const chatRules = {
   receiverDisabledColumn: chatIntegration.disabledReason,
   retryDelays: chatRetryDelaysSeconds,
   retryAfterCapSeconds: Math.max(...chatRetryDelaysSeconds),
-  disable: async (tx, ownerId, reason) => {
-    await tx
-      .update(chatIntegration)
-      .set({ disabledReason: reason })
-      .where(
-        and(integrationIs(ownerId), isNull(chatIntegration.disabledReason)),
-      );
-    return [];
+  receiver: {
+    disabledColumn: "present",
+    disable: async (tx, ownerId, reason) => {
+      await tx
+        .update(chatIntegration)
+        .set({ disabledReason: reason })
+        .where(
+          and(integrationIs(ownerId), isNull(chatIntegration.disabledReason)),
+        );
+      return [];
+    },
   },
-} satisfies Partial<Queue>;
+} satisfies Partial<EventFedQueue>;
 
 const chatQueue: EventFedQueue = {
   ...chatRules,
@@ -283,10 +304,47 @@ const chatPingQueue: Queue = {
   },
 };
 
-const eventFedQueues = [webhookQueue, chatQueue];
-const queues: Queue[] = [...eventFedQueues, chatPingQueue];
+const emailQueue: Queue = {
+  deliveries: notificationEmail,
+  ownerIdColumn: notificationEmail.userId,
+  keyColumn: notificationEmail.id,
+  stateColumn: notificationEmail.state,
+  prevSeqColumn: sql.raw("NULL"),
+  sendable: sql`true`,
+  prunable: sql`${notificationEmail.state} <> 'pending'`,
+  retryDelays: chatRetryDelaysSeconds,
+  retryAfterCapSeconds: Math.max(...chatRetryDelaysSeconds),
+  readBatch: async (deps, claimed) => {
+    const { email } = deps;
+    if (!email) {
+      throw new Error("Digests are claimed only while email is configured.");
+    }
+    const digests = await digestsOf(
+      deps.db,
+      claimed.map((delivery) => Number(delivery.key)),
+    );
+    return async (delivery) => {
+      const digest = digests.get(Number(delivery.key));
+      if (!digest) return;
+      await record(
+        deps,
+        emailQueue,
+        delivery,
+        delivery.attempt + 1,
+        await sendDigest(deps, email, digest, deliveryTimeoutMs),
+      );
+    };
+  },
+  receiver: { disabledColumn: "absent", disable: async () => [] },
+};
 
-async function sendingOwnerIds(db: Database, queue: Queue): Promise<string[]> {
+const eventFedQueues = [webhookQueue, chatQueue];
+const queues: Queue[] = [...eventFedQueues, chatPingQueue, emailQueue];
+
+async function sendingOwnerIds(
+  db: Database,
+  queue: EventFedQueue,
+): Promise<string[]> {
   const rows = await db
     .select({ id: queue.receiverIdColumn })
     .from(queue.receivers)
@@ -496,8 +554,12 @@ async function claimDue(
 }
 
 export async function sendDue(deps: DispatcherDependencies): Promise<number> {
+  const sending =
+    deps.email === null
+      ? queues.filter((queue) => queue !== emailQueue)
+      : queues;
   const claimed = await Promise.all(
-    queues.map((queue) => sendDueOf(deps, queue)),
+    sending.map((queue) => sendDueOf(deps, queue)),
   );
   return claimed.reduce((total, count) => total + count, 0);
 }
@@ -694,6 +756,7 @@ async function record(
     gone: "gone",
     failed: "failing",
     dropped: null,
+    rejected: null,
   };
   const reason = reasonByOutcome[outcome.kind];
   await transactWithEvents(deps.db, async (tx) => {
@@ -708,9 +771,26 @@ async function record(
     }
     return {
       result: undefined,
-      events: await queue.disable(tx, delivery.owner_id, reason),
+      events: await disableReceiver(
+        queue.receiver,
+        tx,
+        delivery.owner_id,
+        reason,
+      ),
     };
   });
+}
+
+async function disableReceiver(
+  receiver: Receiver,
+  tx: Transaction,
+  ownerId: string,
+  reason: DisabledReason,
+): Promise<NewEvent[]> {
+  if (receiver.disabledColumn === "present") {
+    return receiver.disable(tx, ownerId, reason);
+  }
+  return reason === "gone" ? receiver.disable(tx, ownerId, reason) : [];
 }
 
 export async function pruneExpired(db: Database): Promise<void> {
@@ -740,6 +820,7 @@ export async function dispatchOnce(
   deps: DispatcherDependencies,
 ): Promise<void> {
   await fanOut(deps.db);
+  if (deps.email) await queueEmailDigests(deps.db, deps.email);
   while ((await sendDue(deps)) > 0) {
     await fanOut(deps.db);
   }

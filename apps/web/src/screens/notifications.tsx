@@ -12,6 +12,7 @@ import {
 } from "@tanstack/react-query";
 import {
   api,
+  instanceQuery,
   myChatIntegrationsQuery,
   notificationSettingsQuery,
 } from "../api.ts";
@@ -25,7 +26,7 @@ export function NotificationsScreen() {
       <header>
         <h1 className="text-xl font-semibold tracking-tight">Notifications</h1>
       </header>
-      <DesktopAndMobile />
+      <ChannelPreferences />
       <ChatChannels
         description="Resolay posts to each channel when someone else makes you the holder of a task."
         query={myChatIntegrationsQuery}
@@ -45,12 +46,10 @@ export function NotificationsScreen() {
   );
 }
 
-const channels: {
-  key: Exclude<NotificationChannel, "email">;
-  label: string;
-}[] = [
+const channels: { key: NotificationChannel; label: string }[] = [
   { key: "desktop", label: "Desktop" },
   { key: "mobile", label: "Mobile" },
+  { key: "email", label: "Email" },
 ];
 
 const categories: { key: NotificationCategory; label: string }[] = [
@@ -60,9 +59,13 @@ const categories: { key: NotificationCategory; label: string }[] = [
   { key: "statusChanges", label: "Status changes" },
 ];
 
-function DesktopAndMobile() {
+function ChannelPreferences() {
   const queryClient = useQueryClient();
   const { data: settings } = useSuspenseQuery(notificationSettingsQuery);
+  const { data: instance } = useSuspenseQuery(instanceQuery);
+  const shown = instance.emailConfigured
+    ? channels
+    : channels.filter((channel) => channel.key !== "email");
   const save = useMutation({
     mutationFn: (body: UpdateNotificationSettings) =>
       api.request(updateNotificationSettingsRoute, { body }),
@@ -72,7 +75,13 @@ function DesktopAndMobile() {
   });
   const channelOn = settings.notificationChannelPreferences;
   return (
-    <Section title="Desktop and mobile">
+    <Section
+      title={
+        instance.emailConfigured
+          ? "Desktop, mobile, and email"
+          : "Desktop and mobile"
+      }
+    >
       <p className="-mt-2 text-[13px] text-ink-muted">
         Your Inbox always gets every notification.
       </p>
@@ -82,7 +91,7 @@ function DesktopAndMobile() {
             <th scope="col" className="px-3 py-2 text-left">
               <span className="sr-only">Category</span>
             </th>
-            {channels.map((channel) => (
+            {shown.map((channel) => (
               <th key={channel.key} scope="col" className="w-32 px-3 py-2">
                 <button
                   type="button"
@@ -121,7 +130,7 @@ function DesktopAndMobile() {
               <th scope="row" className="px-3 py-2.5 text-left font-normal">
                 {category.label}
               </th>
-              {channels.map((channel) => (
+              {shown.map((channel) => (
                 <td key={channel.key} className="px-3 py-2.5 text-center">
                   <input
                     type="checkbox"

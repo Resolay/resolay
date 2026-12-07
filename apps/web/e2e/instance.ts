@@ -4,6 +4,8 @@ export const serverUrl = new URL(
 
 export const setupToken = "e2e-setup-token-0123456789";
 
+export const secretKeyVariable = "RESOLAY_E2E_SECRET_KEY";
+
 export const workspaceName = "Acme";
 
 export const admin = {
