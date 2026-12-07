@@ -88,6 +88,7 @@ function DesktopAndMobile() {
                   type="button"
                   role="switch"
                   aria-checked={channelOn[channel.key]}
+                  disabled={save.isPending}
                   onClick={() =>
                     save.mutate({
                       notificationChannelPreferences: {
@@ -130,7 +131,7 @@ function DesktopAndMobile() {
                         channel.key
                       ]
                     }
-                    disabled={!channelOn[channel.key]}
+                    disabled={save.isPending || !channelOn[channel.key]}
                     onChange={(event) =>
                       save.mutate({
                         notificationCategoryPreferences: {

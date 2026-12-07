@@ -1,6 +1,7 @@
 import { ActorId, Handle, NotificationId } from "@resolay/schema";
 import { describe, expect, test } from "vitest";
 import {
+  firstWakeAt,
   type InboxCommand,
   inboxCommandOf,
   inboxSentence,
@@ -16,6 +17,7 @@ function press(code: string, modifiers: Partial<KeyPress> = {}): KeyPress {
     shiftKey: false,
     metaKey: false,
     ctrlKey: false,
+    repeat: false,
     target: null,
     ...modifiers,
   };
@@ -77,6 +79,13 @@ describe("inboxCommandOf", () => {
       expect(inboxCommandOf(press(code, { target: inside(owner) }))).toBeNull();
     }
   });
+
+  test.each(["KeyU", "Backspace"])(
+    "holding %s acts once, so a held Backspace never archives row after row",
+    (code) => {
+      expect(inboxCommandOf(press(code, { repeat: true }))).toBeNull();
+    },
+  );
 
   test("keys pressed on a row are inbox commands", () => {
     expect(
@@ -150,28 +159,30 @@ describe("newestShownId", () => {
       `0190f6a0-0000-7000-8000-0000000009${String(n).padStart(2, "0")}`,
     );
 
-  test("names the item created last, wherever the list puts it", () => {
-    expect(
-      newestShownId([
-        { id: id(1), createdAt: "2026-12-07T10:00:00.000Z" },
-        { id: id(2), createdAt: "2026-12-07T12:00:00.000Z" },
-        { id: id(3), createdAt: "2026-12-07T11:00:00.000Z" },
-      ]),
-    ).toBe(id(2));
-  });
-
-  test("breaks a tie in creation time by the larger ID", () => {
-    expect(
-      newestShownId([
-        { id: id(4), createdAt: "2026-12-07T12:00:00.000Z" },
-        { id: id(7), createdAt: "2026-12-07T12:00:00.000Z" },
-        { id: id(5), createdAt: "2026-12-07T12:00:00.000Z" },
-      ]),
-    ).toBe(id(7));
+  test("names the first item, because the server lists the newest event first, which creation time does not always order", () => {
+    expect(newestShownId([{ id: id(2) }, { id: id(9) }, { id: id(1) }])).toBe(
+      id(2),
+    );
   });
 
   test("names nothing when nothing is shown", () => {
     expect(newestShownId([])).toBeNull();
+  });
+});
+
+describe("firstWakeAt", () => {
+  test("is the earliest snooze end among the loaded groups, so the list reloads when a hidden group wakes", () => {
+    expect(
+      firstWakeAt([
+        { snoozedUntilAt: null },
+        { snoozedUntilAt: "2026-12-08T09:00:00.000Z" },
+        { snoozedUntilAt: "2026-12-07T15:00:00.000Z" },
+      ]),
+    ).toBe(Date.parse("2026-12-07T15:00:00.000Z"));
+  });
+
+  test("is null when no group is snoozed", () => {
+    expect(firstWakeAt([{ snoozedUntilAt: null }])).toBeNull();
   });
 });
 

@@ -42,11 +42,16 @@ const inboxKeys: Partial<Record<string, InboxCommand>> = {
 
 export type KeyPress = Pick<
   KeyboardEvent,
-  "code" | "altKey" | "shiftKey" | "metaKey" | "ctrlKey" | "target"
+  "code" | "altKey" | "shiftKey" | "metaKey" | "ctrlKey" | "repeat" | "target"
 >;
 
 export function inboxCommandOf(event: KeyPress): InboxCommand | null {
-  if (event.metaKey || event.ctrlKey || insideKeyOwner(event.target)) {
+  if (
+    event.metaKey ||
+    event.ctrlKey ||
+    event.repeat ||
+    insideKeyOwner(event.target)
+  ) {
     return null;
   }
   const alt = event.altKey ? "Alt+" : "";
@@ -67,17 +72,17 @@ export function snoozeChoices(now: Date): SnoozeChoice[] {
   ];
 }
 
-type Shown = Pick<Notification, "id" | "createdAt">;
-
-function newer(a: Shown, b: Shown): boolean {
-  const gap = Date.parse(a.createdAt) - Date.parse(b.createdAt);
-  return gap > 0 || (gap === 0 && a.id > b.id);
+export function newestShownId(
+  serverOrder: readonly Pick<Notification, "id">[],
+): NotificationId | null {
+  return serverOrder[0]?.id ?? null;
 }
 
-export function newestShownId(items: readonly Shown[]): NotificationId | null {
-  const newest = items.reduce<Shown | null>(
-    (found, item) => (found === null || newer(item, found) ? item : found),
-    null,
+export function firstWakeAt(
+  items: readonly Pick<Notification, "snoozedUntilAt">[],
+): number | null {
+  const wakes = items.flatMap(({ snoozedUntilAt }) =>
+    snoozedUntilAt === null ? [] : [Date.parse(snoozedUntilAt)],
   );
-  return newest?.id ?? null;
+  return wakes.length === 0 ? null : Math.min(...wakes);
 }

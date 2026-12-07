@@ -17,6 +17,7 @@ import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { api, inboxQuery } from "../api.ts";
 import { textOf } from "../forms.ts";
 import {
+  firstWakeAt,
   type InboxCommand,
   inboxCommandOf,
   inboxSentence,
@@ -41,10 +42,17 @@ function useInboxChanges() {
   });
   return {
     error: change.error,
-    update: (id: NotificationId, body: UpdateNotification) =>
+    update: (id: NotificationId, body: UpdateNotification) => {
+      if (body.read !== undefined) {
+        const readAt = body.read ? new Date().toISOString() : null;
+        queryClient.setQueryData(inboxQuery.queryKey, (items) =>
+          items?.map((item) => (item.id === id ? { ...item, readAt } : item)),
+        );
+      }
       change.mutate(() =>
         api.request(updateNotificationRoute, { params: { id }, body }),
-      ),
+      );
+    },
     archive: (id: NotificationId) =>
       change.mutate(() =>
         api.request(archiveNotificationRoute, { params: { id } }),
@@ -58,6 +66,20 @@ function useInboxChanges() {
         api.request(archiveReadNotificationsRoute, { body: { upToId } }),
       ),
   };
+}
+
+const longestTimeoutMs = 2_147_483_647;
+
+function useReloadWhenASnoozeEnds(wakeAt: number | null) {
+  const queryClient = useQueryClient();
+  useEffect(() => {
+    if (wakeAt === null) return;
+    const timer = setTimeout(
+      () => void queryClient.invalidateQueries({ queryKey: ["notifications"] }),
+      Math.min(Math.max(wakeAt - Date.now(), 0), longestTimeoutMs),
+    );
+    return () => clearTimeout(timer);
+  }, [wakeAt, queryClient]);
 }
 
 type Focused = {
@@ -74,6 +96,7 @@ export function InboxScreen() {
     : everyGroup.filter((item) => item.snoozedUntilAt === null);
   const listRef = useRowNavigation<HTMLUListElement>();
   const inbox = useInboxChanges();
+  useReloadWhenASnoozeEnds(firstWakeAt(everyGroup));
   const [snoozing, setSnoozing] = useState<Focused | null>(null);
   const focusAfterSnooze = useRef<HTMLElement | null>(null);
 
