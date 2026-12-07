@@ -3,6 +3,7 @@ import { asc, gt, inArray, sql } from "drizzle-orm";
 import type { Database, Transaction } from "../db/client.ts";
 import { archivedNow } from "../db/notifications.ts";
 import { event, notification, notificationFanout } from "../db/schema.ts";
+import { type NewNotification, queuePushDeliveries } from "../push/fan-out.ts";
 import { type Viewer, visibleColumns, visibleTo } from "./matching.ts";
 import { viewerOf } from "./viewer.ts";
 
@@ -61,15 +62,25 @@ export async function fanOutNotifications(db: Database): Promise<number> {
         });
       }
     }
+    const inserted: NewNotification[] = [];
     for (let start = 0; start < rows.length; start += insertBatch) {
-      await tx
-        .insert(notification)
-        .values(rows.slice(start, start + insertBatch))
-        .onConflictDoNothing();
+      inserted.push(
+        ...(await tx
+          .insert(notification)
+          .values(rows.slice(start, start + insertBatch))
+          .onConflictDoNothing()
+          .returning({
+            id: notification.id,
+            userId: notification.userId,
+            type: notification.type,
+            eventSeq: notification.eventSeq,
+          })),
+      );
     }
     if (rows.length > 0) {
       await archivePastCap(tx, [...new Set(rows.map((row) => row.userId))]);
     }
+    await queuePushDeliveries(tx, inserted);
     await tx.update(notificationFanout).set({ fanoutSeq: lastRead.seq });
     return rows.length;
   });
