@@ -3,11 +3,14 @@ import type { ChatEventType, Event } from "@resolay/schema";
 export type ChatEvent = Extract<Event, { type: ChatEventType }>;
 type EventOf<Type extends ChatEventType> = Extract<ChatEvent, { type: Type }>;
 
-export type ChatNotice = {
-  event: ChatEvent;
-  writer: string;
+export type LinkedTask = {
   task: { identifier: string; title: string };
   taskUrl: string;
+};
+
+export type ChatNotice = LinkedTask & {
+  event: ChatEvent;
+  writer: string;
 };
 
 export type Segment = { text: string } | { text: string; href: string };
@@ -16,11 +19,12 @@ export const connectedLine: Segment[] = [
   { text: "Resolay is connected to this channel." },
 ];
 
-type ChatContent = {
+export type Content = {
   line: Segment[];
   excerpt: Segment[] | null;
-  color: number;
 };
+
+type ChatContent = Content & { color: number };
 
 const colors = { focus: 0x4170e9, inkMuted: 0x5d5d65, inkFaint: 0x91919b };
 
@@ -42,16 +46,15 @@ export function closedBy({
   );
 }
 
-type Phrase = {
+export type Phrase = {
   around: [before: string, after: string];
-  color: number;
   body: string | null;
 };
 
 type Phrasing<Type extends ChatEventType> = (
   event: EventOf<Type>,
   writer: string,
-) => Phrase;
+) => Phrase & { color: number };
 
 const phrasings: { [Type in ChatEventType]: Phrasing<Type> } = {
   "task.created": (_, writer) => ({
@@ -122,18 +125,10 @@ function excerptOf(body: string, taskUrl: string): Segment[] {
   return [{ text: body }];
 }
 
-export function chatContent({
-  event,
-  writer,
-  task,
-  taskUrl,
-}: ChatNotice): ChatContent {
-  const phrasing = phrasings[event.type] as Phrasing<ChatEventType>;
-  const {
-    around: [before, after],
-    color,
-    body,
-  } = phrasing(event, writer);
+export function phrasedContent(
+  { around: [before, after], body }: Phrase,
+  { task, taskUrl }: LinkedTask,
+): Content {
   return {
     line: [
       ...(before ? [{ text: `${before} ` }] : []),
@@ -141,8 +136,17 @@ export function chatContent({
       { text: ` ${task.title}${after}` },
     ],
     excerpt: body?.trim() ? excerptOf(body, taskUrl) : null,
-    color,
   };
+}
+
+export function chatContent({
+  event,
+  writer,
+  ...linked
+}: ChatNotice): ChatContent {
+  const phrasing = phrasings[event.type] as Phrasing<ChatEventType>;
+  const { color, ...phrase } = phrasing(event, writer);
+  return { ...phrasedContent(phrase, linked), color };
 }
 
 export function renderSegments(
