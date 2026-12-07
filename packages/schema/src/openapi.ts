@@ -11,7 +11,7 @@ import {
   listAgentsRoute,
   listAgentTokensRoute,
   revokeAgentTokenRoute,
-  rotateAgentClientSecretRoute,
+  rotateAgentSecretRoute,
   setAgentWebhookRoute,
   updateAgentRoute,
 } from "./agents.ts";
@@ -167,7 +167,7 @@ export const contractRoutes = [
   createAgentRoute,
   getAgentRoute,
   updateAgentRoute,
-  rotateAgentClientSecretRoute,
+  rotateAgentSecretRoute,
   listAgentTokensRoute,
   revokeAgentTokenRoute,
   getAgentWebhookRoute,

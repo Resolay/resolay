@@ -8,7 +8,7 @@ import {
   loginRoute,
   logoutRoute,
   meRoute,
-  rotateAgentClientSecretRoute,
+  rotateAgentSecretRoute,
   type Task,
   type User,
   updateProjectRoute,
@@ -365,7 +365,7 @@ describe("agents", () => {
     ).toEqual([ids.actor, ["read", "comments:write"], ["ENG"]]);
   });
 
-  test("rotating an agent's client secret posts revokeTokens to the agent's client-secret and the new secret comes back", async () => {
+  test("rotating an agent's secret posts revokeTokens to the agent's rotate-secret and the new secret comes back", async () => {
     const clientId = "4f1c9a2be07d4c85a3e6b9d20f7c1a58";
     const server = fakeServer(
       json({
@@ -375,7 +375,7 @@ describe("agents", () => {
       }),
     );
     const rotated = await createClient({ fetch: server.fetch }).request(
-      rotateAgentClientSecretRoute,
+      rotateAgentSecretRoute,
       { params: { id: ids.agent }, body: { revokeTokens: false } },
     );
     expect(rotated).toEqual({
@@ -386,7 +386,7 @@ describe("agents", () => {
     expect(server.sent).toMatchObject([
       {
         method: "POST",
-        url: `/api/v1/agents/${ids.agent}/client-secret`,
+        url: `/api/v1/agents/${ids.agent}/rotate-secret`,
         body: { revokeTokens: false },
       },
     ]);

@@ -3,7 +3,7 @@ import {
   Agent,
   type AgentClientSecret,
   type CreateAgent,
-  type RotateAgentClientSecret,
+  type RotateAgentSecret,
 } from "@resolay/schema";
 import { eq, sql } from "drizzle-orm";
 import {
@@ -106,10 +106,10 @@ export async function createAgent(
   }
 }
 
-export async function rotateClientSecret(
+export async function rotateAgentSecret(
   tx: Transaction,
   agentId: string,
-  { revokeTokens }: RotateAgentClientSecret,
+  { revokeTokens }: RotateAgentSecret,
 ): Promise<AgentClientSecret> {
   const clientSecret = newClientSecret();
   const rotated = one(

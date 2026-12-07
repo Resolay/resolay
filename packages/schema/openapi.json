@@ -1188,7 +1188,7 @@
           "clientSecretCreatedAt"
         ]
       },
-      "RotateAgentClientSecret": {
+      "RotateAgentSecret": {
         "type": "object",
         "properties": {
           "revokeTokens": {
@@ -10603,9 +10603,9 @@
         }
       }
     },
-    "/api/v1/agents/{id}/client-secret": {
+    "/api/v1/agents/{id}/rotate-secret": {
       "post": {
-        "operationId": "rotateAgentClientSecret",
+        "operationId": "rotateAgentSecret",
         "security": [
           {
             "sessionCookie": []
@@ -10622,11 +10622,12 @@
           }
         ],
         "requestBody": {
-          "required": true,
+          "required": false,
+          "description": "Without a body, the agent's access tokens are revoked.",
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/RotateAgentClientSecret"
+                "$ref": "#/components/schemas/RotateAgentSecret"
               }
             }
           }

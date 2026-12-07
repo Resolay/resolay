@@ -347,7 +347,7 @@ describe("POST /oauth/token", () => {
         await send(
           workspace.app,
           "POST",
-          `/api/v1/agents/${coder.id}/client-secret`,
+          `/api/v1/agents/${coder.id}/rotate-secret`,
           { as: workspace.admin, body: { revokeTokens: false } },
         )
       ).body,

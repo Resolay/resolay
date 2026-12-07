@@ -65,13 +65,13 @@ async function tokensOf(workspace: Workspace, agentId: string) {
 async function rotate(
   workspace: Workspace,
   agentId: string,
-  body: Record<string, unknown>,
+  body: Record<string, unknown> | undefined,
   as: Credentials = workspace.admin,
 ) {
   return send(
     workspace.app,
     "POST",
-    `/api/v1/agents/${agentId}/client-secret`,
+    `/api/v1/agents/${agentId}/rotate-secret`,
     { as, body },
   );
 }
@@ -108,8 +108,6 @@ describe("agents", () => {
       ownerId: mia.id,
       deactivatedAt: null,
     });
-    expect(coder.clientId).toMatch(/^[0-9a-f]{32}$/);
-    expect(coder.clientId).not.toBe(coder.id.replaceAll("-", ""));
     expect(clientSecret.startsWith(clientSecretPrefix)).toBe(true);
     const listed = await send(workspace.app, "GET", "/api/v1/agents", {
       as: mia.credentials,
@@ -137,6 +135,20 @@ describe("agents", () => {
     for (const answer of [listed, read, created]) {
       expect(JSON.stringify(answer.body)).not.toContain(clientSecret);
     }
+  });
+
+  test("an agent's client ID is 32 lowercase hex characters, generated apart from its id and unique per agent", async () => {
+    const workspace = await setUpWorkspace();
+    const agents = await Promise.all(
+      ["coder", "reviewer", "planner"].map((handle) =>
+        addAgent(workspace, handle),
+      ),
+    );
+    for (const created of agents) {
+      expect(created.clientId).toMatch(/^[0-9a-f]{32}$/);
+      expect(created.clientId).not.toBe(created.id.replaceAll("-", ""));
+    }
+    expect(new Set(agents.map((created) => created.clientId)).size).toBe(3);
   });
 
   test("an agent cannot create an agent", async () => {
@@ -317,6 +329,15 @@ describe("agent client secrets", () => {
       clientSecret: AgentClientSecret.parse(rotated.body).clientSecret,
     });
     expect((await me(workspace, fresh)).status).toBe(200);
+  });
+
+  test("rotating the client secret without a body revokes every token the agent holds", async () => {
+    const { workspace, coder } = await team();
+    const token = await agentToken(workspace, coder);
+    const rotated = await rotate(workspace, coder.id, undefined);
+    expect(rotated.status).toBe(200);
+    expect((await me(workspace, token)).status).toBe(401);
+    expect(await tokensOf(workspace, coder.id)).toEqual([]);
   });
 
   test("rotating the client secret with revokeTokens false keeps the agent's tokens working", async () => {

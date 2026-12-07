@@ -7,8 +7,9 @@ import {
   getAgentWebhookRoute,
   listAgentsRoute,
   listAgentTokensRoute,
+  RotateAgentSecret,
   revokeAgentTokenRoute,
-  rotateAgentClientSecretRoute,
+  rotateAgentSecretRoute,
   setAgentWebhookRoute,
   updateAgentRoute,
 } from "@resolay/schema";
@@ -21,7 +22,7 @@ import {
 import {
   agentsQuery,
   createAgent,
-  rotateClientSecret,
+  rotateAgentSecret,
   toAgent,
 } from "../../db/agents.ts";
 import { one, type Queryable } from "../../db/client.ts";
@@ -167,9 +168,10 @@ export function registerAgentRoutes(
     return c.json(pageOf(rows, limit, toAgentToken), 200);
   });
 
-  app.openapi(rotateAgentClientSecretRoute, async (c) => {
+  app.openapi(rotateAgentSecretRoute, async (c) => {
     const auth = authorizeSession(c, "read");
     if ("denied" in auth) return auth.denied;
+    const rotation = RotateAgentSecret.parse(c.req.valid("json"));
     const rotated = await db.transaction(async (tx) => {
       const managed = await managedAgent(
         tx,
@@ -177,9 +179,7 @@ export function registerAgentRoutes(
         c.req.valid("param").id,
         { lock: true },
       );
-      return managed
-        ? rotateClientSecret(tx, managed.id, c.req.valid("json"))
-        : null;
+      return managed ? rotateAgentSecret(tx, managed.id, rotation) : null;
     });
     if (!rotated) return problem(c, "not-found");
     return c.json(rotated, 200);
