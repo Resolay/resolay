@@ -48,6 +48,18 @@ async function untilInbox(
     .toEqual(expected);
 }
 
+function answered(page: Page, method: string, path: RegExp) {
+  return page.waitForResponse(
+    (response) =>
+      response.request().method() === method &&
+      path.test(new URL(response.url()).pathname),
+  );
+}
+
+function markedReadOrUnread(page: Page) {
+  return answered(page, "PATCH", /^\/api\/v1\/notifications\/[^/]+$/);
+}
+
 async function openInbox(page: Page, reader: Reader) {
   await signIn(page, reader.credentials);
   await page.goto("/inbox");
@@ -96,14 +108,18 @@ test("U marks the selected notification read, and U again marks it unread", asyn
   const row = await openInbox(page, reader);
   const item = row("Rotate the staging keys");
   await item.focus();
+  const markedRead = markedReadOrUnread(page);
   await page.keyboard.press("u");
   await expect(item).not.toContainText("Unread");
+  expect((await markedRead).status()).toBe(200);
   await page.reload();
   await expect(item).not.toContainText("Unread");
 
   await item.focus();
+  const markedUnread = markedReadOrUnread(page);
   await page.keyboard.press("u");
   await expect(item).toContainText("Unread");
+  expect((await markedUnread).status()).toBe(200);
   await page.reload();
   await expect(item).toContainText("Unread");
 });
@@ -191,6 +207,11 @@ test("Alt+U marks every notification on the page read, and one that arrived afte
     { title: "Approve the travel budget", type: "taskAssignedToYou" },
     { title: "Review the hiring plan", type: "taskAssignedToYou" },
   ]);
+  const markedAllRead = answered(
+    page,
+    "POST",
+    /^\/api\/v1\/notifications\/read-all$/,
+  );
   await page.keyboard.press("Alt+KeyU");
 
   await expect(row("Answer the security questionnaire")).toContainText(
@@ -198,6 +219,7 @@ test("Alt+U marks every notification on the page read, and one that arrived afte
   );
   await expect(row("Approve the travel budget")).not.toContainText("Unread");
   await expect(row("Review the hiring plan")).not.toContainText("Unread");
+  expect((await markedAllRead).status()).toBe(204);
   await page.reload();
   await expect(row("Answer the security questionnaire")).toContainText(
     "Unread",
