@@ -533,8 +533,11 @@ async function newlyMentioned(
   before: string,
   after: string,
 ): Promise<ActorId[]> {
-  const earlier = new Set(await resolveMentions(db, before));
-  return (await resolveMentions(db, after)).filter((id) => !earlier.has(id));
+  const earlier = new Set(mentionedHandles(before));
+  const added = mentionedHandles(after).filter(
+    (handle) => !earlier.has(handle),
+  );
+  return resolveMentions(db, added.map((handle) => `@${handle}`).join(" "));
 }
 
 type Placements = TaskContext["labels"];

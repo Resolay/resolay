@@ -429,7 +429,7 @@ export const BooleanQuery = z
   .enum(["true", "false"])
   .transform((value) => value === "true");
 
-const ActorFilter = z.union([z.literal("me"), ActorId]).openapi({
+export const ActorFilter = z.union([z.literal("me"), ActorId]).openapi({
   description: "An actor ID, or `me` for the caller.",
 });
 

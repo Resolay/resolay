@@ -6,6 +6,7 @@ import {
   type TaskId,
 } from "@resolay/schema";
 import { closedBy } from "../chat/content.ts";
+import type { NotificationRecipient } from "../db/schema.ts";
 import type { NewEvent } from "./log.ts";
 
 type EventOf<Type extends EventType> = Extract<NewEvent, { type: Type }>;
@@ -113,8 +114,6 @@ function changeIdOf(event: NewEvent): string | null {
   }
 }
 
-export type NotificationRecipient = { userId: ActorId; type: NotificationType };
-
 type Drafted = { userId: string | null | undefined; type: NotificationType };
 
 type InboxRule<Type extends EventType> = (
@@ -155,9 +154,8 @@ const inboxRules: { [Type in EventType]?: InboxRule<Type> } = {
   "task.unblocked": (_, subscribers) => each("taskUnblocked")(subscribers),
 };
 
-const precedence = new Map(
-  NotificationType.options.map((type, rank) => [type, rank]),
-);
+const precedence = (type: NotificationType) =>
+  NotificationType.options.indexOf(type);
 
 export function notificationsPerEvent(
   events: readonly NewEvent[],
@@ -173,12 +171,7 @@ export function notificationsPerEvent(
       if (recipient === null) continue;
       const key = `${event.taskId} ${recipient}`;
       const held = chosen.get(key);
-      if (
-        held &&
-        (precedence.get(held.type) ?? 0) <= (precedence.get(type) ?? 0)
-      ) {
-        continue;
-      }
+      if (held && precedence(held.type) <= precedence(type)) continue;
       chosen.set(key, { userId: ActorId.parse(recipient), type, index });
     }
   });

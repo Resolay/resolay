@@ -52,7 +52,8 @@ import {
   uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
-import type { NotificationRecipient } from "../events/involvement.ts";
+
+export type NotificationRecipient = { userId: ActorId; type: NotificationType };
 
 const bytea = customType<{ data: Buffer; driverData: Buffer }>({
   dataType: () => "bytea",

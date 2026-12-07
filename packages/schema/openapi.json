@@ -15392,10 +15392,10 @@
                   "$ref": "#/components/schemas/ActorId"
                 }
               ],
-              "description": "A person's actor ID, or `me` for the caller."
+              "description": "An actor ID, or `me` for the caller."
             },
             "required": true,
-            "description": "A person's actor ID, or `me` for the caller.",
+            "description": "An actor ID, or `me` for the caller.",
             "name": "userId",
             "in": "path"
           }
@@ -15496,10 +15496,10 @@
                   "$ref": "#/components/schemas/ActorId"
                 }
               ],
-              "description": "A person's actor ID, or `me` for the caller."
+              "description": "An actor ID, or `me` for the caller."
             },
             "required": true,
-            "description": "A person's actor ID, or `me` for the caller.",
+            "description": "An actor ID, or `me` for the caller.",
             "name": "userId",
             "in": "path"
           }

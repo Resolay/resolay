@@ -1,5 +1,5 @@
 import { createRoute, z } from "@hono/zod-openapi";
-import { ActorId, ActorSummary } from "./actors.ts";
+import { ActorSummary } from "./actors.ts";
 import {
   authenticated,
   humansOnlyResponse,
@@ -9,6 +9,7 @@ import {
 import { PageQuery, page } from "./pagination.ts";
 import { problemResponse, validationResponse } from "./problem.ts";
 import {
+  ActorFilter,
   ActorRef,
   BooleanQuery,
   CommentId,
@@ -196,10 +197,7 @@ const upToNotFound = problemResponse(
   "No notification with the ID `upToId` is the caller's.",
 );
 const taskNotFound = problemResponse("No such task is visible to the caller.");
-const UserFilter = z.union([z.literal("me"), ActorId]).openapi({
-  description: "A person's actor ID, or `me` for the caller.",
-});
-const subscriberParams = z.object({ ref: TaskRef, userId: UserFilter });
+const subscriberParams = z.object({ ref: TaskRef, userId: ActorFilter });
 
 export const listNotificationsRoute = createRoute({
   method: "get",

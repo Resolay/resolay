@@ -16,7 +16,13 @@ import {
   type Transaction,
 } from "../db/client.ts";
 import { withContexts } from "../db/context.ts";
-import { actor, event, eventLogHead, task } from "../db/schema.ts";
+import {
+  actor,
+  event,
+  eventLogHead,
+  type NotificationRecipient,
+  task,
+} from "../db/schema.ts";
 import {
   peopleAmong,
   subscribeReaders,
@@ -24,7 +30,6 @@ import {
 } from "../db/subscriptions.ts";
 import {
   involvedActorIds,
-  type NotificationRecipient,
   notificationsPerEvent,
   notifiedActorIdsPerEvent,
   notifiesChannel,

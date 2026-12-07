@@ -12,7 +12,7 @@ import {
   type UpdateNotification,
   type UpdateNotificationSettings,
 } from "@resolay/schema";
-import { and, eq, inArray, isNull, lte, or, type SQL, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, lte, type SQL, sql } from "drizzle-orm";
 import { z } from "zod";
 import {
   defaultNotificationSettings,
@@ -21,7 +21,7 @@ import {
 import type { Database, Queryable } from "./client.ts";
 import { summaries } from "./graph.ts";
 import { comment, notification, notificationSettings, task } from "./schema.ts";
-import { actorRefs, visibleTo } from "./tasks.ts";
+import { actorRefs, readableBy, visibleTo } from "./tasks.ts";
 
 const InboxRow = z.object({
   id: NotificationId,
@@ -38,10 +38,10 @@ const InboxRow = z.object({
 });
 type InboxRow = z.infer<typeof InboxRow>;
 
-const awake = (alias: string) =>
-  sql.raw(
-    `(${alias}.snoozed_until_at IS NULL OR ${alias}.snoozed_until_at <= now())`,
-  );
+const awake = (snoozedUntilAt: SQL) =>
+  sql`(${snoozedUntilAt} IS NULL OR ${snoozedUntilAt} <= now())`;
+
+export const archivedNow = { archivedAt: sql`now()`, snoozedUntilAt: null };
 
 export type InboxFilter = {
   unreadOnly: boolean;
@@ -61,12 +61,12 @@ export async function inboxGroups(
       SELECT n.* FROM ${notification} n JOIN ${task} ON ${task.id} = n.task_id
       WHERE n.user_id = ${reader.id} AND n.archived_at IS NULL
         ${filter.taskId ? sql`AND n.task_id = ${filter.taskId}` : sql``}
-        ${andSql(visibleTo(reader))}
+        AND ${readableBy(reader)}
     ), grouped AS (
       SELECT a.task_id, max(a.event_seq) AS newest_seq,
-        bool_and(NOT ${awake("a")}) AS snoozed,
+        bool_and(NOT ${awake(sql.raw("a.snoozed_until_at"))}) AS snoozed,
         min(a.snoozed_until_at) AS wakes_at,
-        bool_or(a.read_at IS NULL AND ${awake("a")}) AS unread_awake,
+        bool_or(a.read_at IS NULL AND ${awake(sql.raw("a.snoozed_until_at"))}) AS unread_awake,
         bool_or(a.read_at IS NULL) AS unread_any,
         max(a.read_at) AS last_read_at
       FROM active a GROUP BY a.task_id
@@ -93,36 +93,33 @@ export async function inboxGroups(
   );
 }
 
-function andSql(condition: SQL | undefined): SQL {
-  return condition ? sql`AND ${condition}` : sql``;
-}
-
 async function shownNotifications(
   db: Queryable,
   rows: readonly InboxRow[],
 ): Promise<Notification[]> {
-  const tasks = await summaries(
-    db,
-    rows.map((row) => row.task_id),
-  );
-  const actors = await actorRefs(
-    db,
-    rows.map((row) => row.actor_id),
-  );
   const commentIds = rows.flatMap((row) =>
     row.comment_id ? [row.comment_id] : [],
   );
-  const comments =
+  const [tasks, actors, comments] = await Promise.all([
+    summaries(
+      db,
+      rows.map((row) => row.task_id),
+    ),
+    actorRefs(
+      db,
+      rows.map((row) => row.actor_id),
+    ),
     commentIds.length === 0
       ? []
-      : await db
+      : db
           .select({
             id: comment.id,
             body: comment.body,
             deletedAt: comment.deletedAt,
           })
           .from(comment)
-          .where(inArray(comment.id, commentIds));
+          .where(inArray(comment.id, commentIds)),
+  ]);
   const excerpts = new Map(
     comments.map((each) => [
       each.id,
@@ -229,7 +226,7 @@ export async function archiveGroup(
 ): Promise<void> {
   await db
     .update(notification)
-    .set({ archivedAt: sql`now()`, snoozedUntilAt: null })
+    .set(archivedNow)
     .where(groupUpTo(reader, named));
 }
 
@@ -238,17 +235,9 @@ function shownUpTo(reader: Actor, eventSeq: number): SQL | undefined {
     eq(notification.userId, reader.id as ActorId),
     lte(notification.eventSeq, eventSeq),
     isNull(notification.archivedAt),
-    inArray(
-      notification.taskId,
-      sql`(SELECT ${task.id} FROM ${task} WHERE ${visibleTo(reader) ?? sql`true`})`,
-    ),
+    sql`EXISTS (SELECT 1 FROM ${task} WHERE ${task.id} = ${notification.taskId} AND ${readableBy(reader)})`,
   );
 }
-
-const awakeNow = or(
-  isNull(notification.snoozedUntilAt),
-  lte(notification.snoozedUntilAt, sql`now()`),
-);
 
 export async function readAllUpTo(
   db: Queryable,
@@ -259,7 +248,11 @@ export async function readAllUpTo(
     .update(notification)
     .set({ readAt: sql`now()` })
     .where(
-      and(shownUpTo(reader, eventSeq), isNull(notification.readAt), awakeNow),
+      and(
+        shownUpTo(reader, eventSeq),
+        isNull(notification.readAt),
+        awake(sql`${notification.snoozedUntilAt}`),
+      ),
     );
 }
 
@@ -270,7 +263,7 @@ export async function archiveReadUpTo(
 ): Promise<void> {
   await db
     .update(notification)
-    .set({ archivedAt: sql`now()`, snoozedUntilAt: null })
+    .set(archivedNow)
     .where(
       and(
         shownUpTo(reader, eventSeq),
@@ -280,7 +273,7 @@ export async function archiveReadUpTo(
             AND other.task_id = ${notification.taskId}
             AND other.event_seq <= ${eventSeq}
             AND other.archived_at IS NULL
-            AND (other.read_at IS NULL OR NOT ${awake("other")}))`,
+            AND (other.read_at IS NULL OR NOT ${awake(sql.raw("other.snoozed_until_at"))}))`,
       ),
     );
 }
@@ -288,11 +281,13 @@ export async function archiveReadUpTo(
 export async function storedSettings(
   db: Queryable,
   userId: ActorId,
+  lock?: "update",
 ): Promise<NotificationSettings> {
-  const [row] = await db
+  const query = db
     .select()
     .from(notificationSettings)
     .where(eq(notificationSettings.userId, userId));
+  const [row] = lock ? await query.for(lock) : await query;
   return row
     ? {
         notificationCategoryPreferences: row.categoryPreferences,
@@ -317,18 +312,8 @@ export async function mergeSettings(
           defaultNotificationSettings.notificationChannelPreferences,
       })
       .onConflictDoNothing();
-    const [row] = await tx
-      .select()
-      .from(notificationSettings)
-      .where(eq(notificationSettings.userId, userId))
-      .for("update");
     const merged = mergedSettings(
-      row
-        ? {
-            notificationCategoryPreferences: row.categoryPreferences,
-            notificationChannelPreferences: row.channelPreferences,
-          }
-        : defaultNotificationSettings,
+      await storedSettings(tx, userId, "update"),
       change,
     );
     await tx

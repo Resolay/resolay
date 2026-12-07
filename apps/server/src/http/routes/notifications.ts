@@ -1,5 +1,6 @@
 import type { OpenAPIHono } from "@hono/zod-openapi";
 import {
+  type Actor,
   type ActorId,
   archiveNotificationRoute,
   archiveReadNotificationsRoute,
@@ -12,7 +13,7 @@ import {
   updateNotificationRoute,
   updateNotificationSettingsRoute,
 } from "@resolay/schema";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import {
   archiveGroup,
   archiveReadUpTo,
@@ -24,7 +25,7 @@ import {
   storedSettings,
   updateGroup,
 } from "../../db/notifications.ts";
-import { actorSummaries, toActorSummary } from "../../db/projects.ts";
+import { memberKey, toActorSummary } from "../../db/projects.ts";
 import {
   actor,
   appUser,
@@ -36,8 +37,12 @@ import { locateTask } from "../../db/tasks.ts";
 import { effectiveSettings } from "../../domain/notification-settings.ts";
 import type { AppDependencies } from "../app.ts";
 import { type AppEnv, authorize, authorizeHuman } from "../caller.ts";
-import { decodeCursor } from "../pagination.ts";
+import { decodeCursor, pageOf } from "../pagination.ts";
 import { problem } from "../problem.ts";
+
+function personNamed(userId: ActorId | "me", caller: Actor): ActorId {
+  return userId === "me" ? caller.id : userId;
+}
 
 export function registerNotificationRoutes(
   app: OpenAPIHono<AppEnv>,
@@ -57,16 +62,8 @@ export function registerNotificationRoutes(
       limit: limit + 1,
       ...(start.after !== null && { beforeId: start.after }),
     });
-    const shown = groups.slice(0, limit);
-    const last = shown.at(-1);
     return c.json(
-      {
-        data: shown,
-        nextCursor:
-          groups.length > limit && last
-            ? Buffer.from(last.id).toString("base64url")
-            : null,
-      },
+      pageOf(groups, limit, (group) => group),
       200,
     );
   });
@@ -150,29 +147,7 @@ export function registerNotificationRoutes(
       start.after,
       limit,
     );
-    const shown = rows.slice(0, limit);
-    const people =
-      shown.length === 0
-        ? []
-        : await actorSummaries(db)
-            .where(
-              inArray(
-                actor.id,
-                shown.map((row) => row.userId),
-              ),
-            )
-            .orderBy(actor.id);
-    const last = shown.at(-1);
-    return c.json(
-      {
-        data: people.map(toActorSummary),
-        nextCursor:
-          rows.length > limit && last
-            ? Buffer.from(last.userId).toString("base64url")
-            : null,
-      },
-      200,
-    );
+    return c.json(pageOf(rows, limit, toActorSummary), 200);
   });
 
   app.openapi(subscribeToTaskRoute, async (c) => {
@@ -182,7 +157,7 @@ export function registerNotificationRoutes(
     const { ref, userId } = c.req.valid("param");
     const located = await locateTask(db, caller, ref);
     if (!located) return problem(c, "not-found");
-    const targetId = (userId === "me" ? caller.id : userId) as ActorId;
+    const targetId = personNamed(userId, caller);
     const [target] = await db
       .select({ deactivatedAt: actor.deactivatedAt })
       .from(appUser)
@@ -195,12 +170,7 @@ export function registerNotificationRoutes(
       const [member] = await db
         .select({ actorId: projectMember.actorId })
         .from(projectMember)
-        .where(
-          and(
-            eq(projectMember.projectId, located.projectId),
-            eq(projectMember.actorId, targetId),
-          ),
-        );
+        .where(memberKey(located.projectId, targetId));
       if (!member) return problem(c, "actor-not-member");
     }
     await db
@@ -222,10 +192,7 @@ export function registerNotificationRoutes(
       .where(
         and(
           eq(taskSubscriber.taskId, located.id),
-          eq(
-            taskSubscriber.userId,
-            (userId === "me" ? caller.id : userId) as ActorId,
-          ),
+          eq(taskSubscriber.userId, personNamed(userId, caller)),
         ),
       );
     return c.body(null, 204);

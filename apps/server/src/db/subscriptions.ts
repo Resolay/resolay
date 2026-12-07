@@ -1,6 +1,7 @@
 import type { ActorId, TaskId } from "@resolay/schema";
 import { and, asc, eq, gt, inArray, type SQL, sql } from "drizzle-orm";
 import type { Queryable } from "./client.ts";
+import { actorSummaries } from "./projects.ts";
 import {
   actor,
   appUser,
@@ -46,7 +47,9 @@ export async function subscribersOf(
     .where(inArray(taskSubscriber.taskId, [...new Set(taskIds)]));
   const byTask = new Map<string, ActorId[]>();
   for (const { taskId, userId } of rows) {
-    byTask.set(taskId, [...(byTask.get(taskId) ?? []), userId]);
+    const listed = byTask.get(taskId) ?? [];
+    listed.push(userId);
+    byTask.set(taskId, listed);
   }
   return byTask;
 }
@@ -69,9 +72,8 @@ export function readingSubscribersAfter(
   after: string | null,
   limit: number,
 ) {
-  return db
-    .select({ userId: taskSubscriber.userId })
-    .from(taskSubscriber)
+  return actorSummaries(db)
+    .innerJoin(taskSubscriber, eq(taskSubscriber.userId, actor.id))
     .where(
       and(
         eq(taskSubscriber.taskId, taskId),

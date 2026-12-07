@@ -1,6 +1,7 @@
 import { ActorId, CommentId, TaskId } from "@resolay/schema";
 import { asc, gt, inArray, sql } from "drizzle-orm";
 import type { Database, Transaction } from "../db/client.ts";
+import { archivedNow } from "../db/notifications.ts";
 import { event, notification, notificationFanout } from "../db/schema.ts";
 import { type Viewer, visibleColumns, visibleTo } from "./matching.ts";
 import { viewerOf } from "./viewer.ts";
@@ -43,7 +44,7 @@ export async function fanOutNotifications(db: Database): Promise<number> {
       if (row.taskId === null) continue;
       for (const { userId, type } of row.notifications) {
         const recipient = await viewer(userId);
-        if (recipient.isAgent || !visibleTo(recipient, row)) continue;
+        if (!visibleTo(recipient, row)) continue;
         rows.push({
           userId,
           eventSeq: row.seq,
@@ -74,7 +75,7 @@ async function archivePastCap(
 ): Promise<void> {
   await tx
     .update(notification)
-    .set({ archivedAt: sql`now()`, snoozedUntilAt: null })
+    .set(archivedNow)
     .where(
       inArray(
         notification.id,
