@@ -1,9 +1,24 @@
 import { z } from "@hono/zod-openapi";
+import type { WorkspaceRole } from "./actors.ts";
 
 export const Scope = z
   .enum(["read", "tasks:write", "comments:write", "webhooks:manage", "admin"])
   .openapi("Scope");
 export type Scope = z.infer<typeof Scope>;
+
+export type ScopeHolder = WorkspaceRole | "agent";
+
+const heldBy: Record<Scope, Record<ScopeHolder, boolean>> = {
+  read: { admin: true, member: true, agent: true },
+  "tasks:write": { admin: true, member: true, agent: true },
+  "comments:write": { admin: true, member: true, agent: true },
+  "webhooks:manage": { admin: true, member: false, agent: false },
+  admin: { admin: true, member: false, agent: false },
+};
+
+export function scopesHeldBy(holder: ScopeHolder): ReadonlySet<Scope> {
+  return new Set(Scope.options.filter((scope) => heldBy[scope][holder]));
+}
 
 export const TokenId = z.uuid().brand<"TokenId">().openapi("TokenId");
 export type TokenId = z.infer<typeof TokenId>;

@@ -1,7 +1,7 @@
-import { Scope } from "@resolay/schema";
+import { Scope, scopesHeldBy } from "@resolay/schema";
 import fc from "fast-check";
 import { describe, expect, test } from "vitest";
-import { grantScopes, scopesHeldBy } from "../src/auth/scopes.ts";
+import { grantScopes } from "../src/auth/scopes.ts";
 import { base62, base62Length } from "../src/auth/secrets.ts";
 import {
   accessTokenPrefix,

@@ -1,8 +1,13 @@
 import type { HttpBindings } from "@hono/node-server";
-import { type Actor, type Scope, sessionCookieName } from "@resolay/schema";
+import {
+  type Actor,
+  type Scope,
+  scopesHeldBy,
+  sessionCookieName,
+} from "@resolay/schema";
 import type { Context, MiddlewareHandler } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
-import { holderOf, scopesHeldBy } from "../auth/scopes.ts";
+import { holderOf } from "../auth/scopes.ts";
 import {
   type ClientInfo,
   sessionLifetimeDays,
