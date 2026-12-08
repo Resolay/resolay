@@ -15,6 +15,10 @@ import {
   pruneExpired,
   sendDue,
 } from "../src/events/dispatcher.ts";
+import {
+  type NewNotification,
+  queuePushDeliveries,
+} from "../src/push/fan-out.ts";
 import { pushPayloadJson } from "../src/push/send.ts";
 import { newVapidKeys } from "../src/push/vapid.ts";
 import { parseSecretKey, type SecretKey } from "../src/secret-box.ts";
@@ -299,6 +303,91 @@ describe("a send re-reads the notification", () => {
     });
     await dispatchOnce(deps);
     expect(workspace.pushService.received).toEqual([]);
+  });
+});
+
+describe("after the dispatcher was stopped", () => {
+  async function ageEverything(workspace: PushWorkspace): Promise<void> {
+    const twoDays = "interval '2 days'";
+    await workspace.pool.query(
+      `UPDATE event SET occurred_at = occurred_at - ${twoDays}`,
+    );
+    await workspace.pool.query(
+      `UPDATE notification SET created_at = created_at - ${twoDays}`,
+    );
+    await workspace.pool.query(
+      `UPDATE push_delivery SET next_attempt_at = next_attempt_at - ${twoDays}`,
+    );
+  }
+
+  async function notificationAgeSeconds(
+    workspace: PushWorkspace,
+  ): Promise<number> {
+    const { rows } = await workspace.pool.query<{ age: number }>(
+      `SELECT extract(epoch FROM now() - created_at)::float AS age FROM notification`,
+    );
+    const [only, ...more] = rows;
+    if (!only || more.length > 0) throw new Error("Expected one notification");
+    return only.age;
+  }
+
+  test.each([
+    ["before", false],
+    ["after", true],
+  ])(
+    "an unread notification older than the push TTL is still pushed, once, when the dispatcher resumes from an outage that began %s its fan-out",
+    async (_, fannedOutBeforeOutage) => {
+      const team = await pushTeam();
+      const { workspace, bob, laptop, deps } = team;
+      workspace.pushService.respondWith([{ status: 201 }]);
+      await assignToBob(team);
+      if (fannedOutBeforeOutage) await fanOut(deps.db);
+      await ageEverything(workspace);
+      await dispatchOnce(deps);
+      const [notification, ...more] = await inboxOf(workspace, bob.credentials);
+      expect(more).toEqual([]);
+      const [received, ...again] = pushesTo(workspace, laptop);
+      expect(again).toEqual([]);
+      if (!received) throw new Error("No push arrived");
+      expect(payloadOf(received, laptop).notificationId).toBe(notification?.id);
+      expect(await notificationAgeSeconds(workspace)).toBeGreaterThan(
+        Number(received.headers.ttl),
+      );
+      expect(await deliveryRows(workspace)).toMatchObject([
+        { state: "succeeded", attempt: 1, lastStatus: 201 },
+      ]);
+    },
+  );
+
+  test("a delivered push is never sent again: another dispatcher pass, a replayed fan-out, and queueing the same notification again send nothing more", async () => {
+    const team = await pushTeam();
+    const { workspace, laptop, deps } = team;
+    workspace.pushService.respondWith([{ status: 201 }]);
+    await assignToBob(team);
+    await dispatchOnce(deps);
+    expect(pushesTo(workspace, laptop)).toHaveLength(1);
+    const makeEveryPushDue = () =>
+      workspace.pool.query("UPDATE push_delivery SET next_attempt_at = now()");
+
+    await makeEveryPushDue();
+    await dispatchOnce(deps);
+
+    await workspace.pool.query("UPDATE notification_fanout SET fanout_seq = 0");
+    await makeEveryPushDue();
+    await dispatchOnce(deps);
+
+    const { rows: notifications } = await workspace.pool.query<NewNotification>(
+      `SELECT id, user_id AS "userId", type, event_seq::int AS "eventSeq" FROM notification`,
+    );
+    expect(notifications).toHaveLength(1);
+    await deps.db.transaction((tx) => queuePushDeliveries(tx, notifications));
+    await makeEveryPushDue();
+    await dispatchOnce(deps);
+
+    expect(pushesTo(workspace, laptop)).toHaveLength(1);
+    expect(await deliveryRows(workspace)).toMatchObject([
+      { state: "succeeded", attempt: 1, lastStatus: 201 },
+    ]);
   });
 });
 
