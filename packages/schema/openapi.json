@@ -13709,9 +13709,11 @@
           {
             "schema": {
               "type": "string",
-              "format": "date-time"
+              "format": "date-time",
+              "description": "Keeps the tasks updated after this time, given with `Z` or a UTC offset such as `+09:00`. Percent-encode the offset sign in the query string, as in `%2B09:00`."
             },
             "required": false,
+            "description": "Keeps the tasks updated after this time, given with `Z` or a UTC offset such as `+09:00`. Percent-encode the offset sign in the query string, as in `%2B09:00`.",
             "name": "updatedAfter",
             "in": "query"
           },

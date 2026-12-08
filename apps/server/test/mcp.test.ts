@@ -576,6 +576,43 @@ describe("the MCP server", () => {
   });
 });
 
+describe("list_tasks updatedAfter", () => {
+  test("list_tasks takes an updatedAfter with a UTC offset as a date-time and filters at the same instant as Z", async () => {
+    const { workspace, project, asCoder, mcp } = await team();
+    const { tools } = await mcp.listTools();
+    const updatedAfter = z
+      .object({
+        properties: z.object({
+          updatedAfter: z.object({
+            type: z.literal("string"),
+            format: z.literal("date-time"),
+            pattern: z.string(),
+          }),
+        }),
+      })
+      .parse(tools.find((tool) => tool.name === "list_tasks")?.inputSchema)
+      .properties.updatedAfter;
+    const pattern = new RegExp(updatedAfter.pattern);
+    expect(pattern.test("2026-12-09T09:00:00+09:00")).toBe(true);
+    expect(pattern.test("2026-12-09T00:00:00.000Z")).toBe(true);
+    expect(pattern.test("2026-12-09T09:00:00")).toBe(false);
+    for (const title of ["Earlier", "Later"]) {
+      await postTask(workspace, asCoder, { projectId: project.id, title });
+    }
+    await workspace.pool.query(
+      "UPDATE task SET updated_at = CASE title WHEN 'Later' THEN $2::timestamptz ELSE $1::timestamptz END",
+      ["2026-12-01T00:00:00Z", "2026-12-01T00:30:00Z"],
+    );
+    const titlesAfter = async (mark: string) =>
+      z
+        .object({ data: z.array(z.object({ title: z.string() })) })
+        .parse(answered(await call(mcp, "list_tasks", { updatedAfter: mark })))
+        .data.map((task) => task.title);
+    expect(await titlesAfter("2026-12-01T09:15:00+09:00")).toEqual(["Later"]);
+    expect(await titlesAfter("2026-12-01T00:15:00Z")).toEqual(["Later"]);
+  });
+});
+
 async function notifiedPerson() {
   const members = await team();
   const { workspace, mia, project, asCoder, url } = members;

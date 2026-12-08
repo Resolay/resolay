@@ -7,6 +7,7 @@ import { and, eq, or } from "drizzle-orm";
 import { sameHash } from "../auth/secrets.ts";
 import { liveSession } from "../auth/sessions.ts";
 import { type Database, one, type Transaction } from "../db/client.ts";
+import { lockPushEndpoint } from "../db/locks.ts";
 import {
   pushSubscription,
   pushTest,
@@ -75,6 +76,7 @@ export async function registerPushSubscription(
     endpointKeyPurpose,
     request.endpoint,
   );
+  await lockPushEndpoint(tx, endpointHash);
   const [own] = await tx
     .select()
     .from(pushSubscription)

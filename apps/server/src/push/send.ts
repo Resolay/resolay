@@ -64,11 +64,15 @@ export function testPushPayload(publicUrl: URL): PushPayload {
 }
 
 export function pushPayloadJson(payload: PushPayload): string {
-  return renderWithin(
-    [{ text: payload.body }],
-    (body) => JSON.stringify({ ...payload, body: plain(body) }),
-    pushPayloadMaxBytes,
-    Buffer.byteLength,
+  const within = (text: string, render: (cut: string) => string) =>
+    renderWithin(
+      [{ text }],
+      (segments) => render(plain(segments)),
+      pushPayloadMaxBytes,
+      Buffer.byteLength,
+    );
+  return within(payload.title, (title) =>
+    within(payload.body, (body) => JSON.stringify({ ...payload, title, body })),
   );
 }
 

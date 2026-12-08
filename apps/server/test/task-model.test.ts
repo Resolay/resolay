@@ -522,6 +522,21 @@ test("random hand-offs, status and parent changes, edges, comments, leaves, join
   timeout: 300_000,
 }, async () => {
   const setup = await stage();
+  const completingABlockerThenCommenting: Action[] = [
+    { kind: "link", blocker: 0, blocked: 1 },
+    { kind: "status", task: 0, type: "completed" },
+    ...Array.from(
+      { length: 16 },
+      (): Action => ({
+        kind: "comment",
+        task: 2,
+        type: "comment",
+        reply: false,
+      }),
+    ),
+  ];
+  const scriptedCases: [Action[]][] = [[completingABlockerThenCommenting]];
+  const randomRuns = 25;
   let run = 0;
   await fc.assert(
     fc.asyncProperty(
@@ -531,7 +546,7 @@ test("random hand-offs, status and parent changes, edges, comments, leaves, join
         await play(setup, `M${run.toString().padStart(3, "0")}`, actions);
       },
     ),
-    { numRuns: 25 },
+    { numRuns: scriptedCases.length + randomRuns, examples: scriptedCases },
   );
   expect(seen.unblocked).toBeGreaterThan(0);
   expect(seen.comments).toBeGreaterThan(15);
