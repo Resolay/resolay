@@ -214,6 +214,18 @@ test.describe("with notifications allowed", () => {
       ),
     );
     await chromium.send("ServiceWorker.enable");
+    const worker =
+      page.context().serviceWorkers()[0] ??
+      (await page.context().waitForEvent("serviceworker"));
+    await worker.evaluate(`(() => {
+      const show = ServiceWorkerRegistration.prototype.showNotification;
+      self.settledNotifications = 0;
+      ServiceWorkerRegistration.prototype.showNotification = function (...args) {
+        return show.apply(this, args).finally(() => {
+          self.settledNotifications += 1;
+        });
+      };
+    })()`);
     const payload = {
       notificationId: null,
       title: "ENG-1 Ship the release",
@@ -230,19 +242,20 @@ test.describe("with notifications allowed", () => {
     });
 
     await expect
-      .poll(() =>
-        page.evaluate(`navigator.serviceWorker.ready
-          .then((registration) => registration.getNotifications())
-          .then((shown) => shown.map(({ title, body, tag, data }) => ({ title, body, tag, data })))`),
-      )
-      .toEqual([
-        {
-          title: payload.title,
-          body: payload.body,
-          tag: payload.tag,
-          data: { url: payload.url },
-        },
-      ]);
+      .poll(() => worker.evaluate("self.settledNotifications"))
+      .toBe(1);
+    expect(
+      await page.evaluate(`navigator.serviceWorker.ready
+        .then((registration) => registration.getNotifications())
+        .then((shown) => shown.map(({ title, body, tag, data }) => ({ title, body, tag, data })))`),
+    ).toEqual([
+      {
+        title: payload.title,
+        body: payload.body,
+        tag: payload.tag,
+        data: { url: payload.url },
+      },
+    ]);
   });
 });
 
