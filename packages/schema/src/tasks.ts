@@ -488,7 +488,10 @@ export const TaskListQuery = PageQuery.extend({
     description: "Keeps the tasks whose `isBlocked` matches.",
   }),
   priority: z.coerce.number().int().min(0).max(4).optional(),
-  updatedAfter: z.iso.datetime().optional(),
+  updatedAfter: z.iso.datetime({ offset: true }).optional().openapi({
+    description:
+      "Keeps the tasks updated after this time, given with `Z` or a UTC offset such as `+09:00`. Percent-encode the offset sign in the query string, as in `%2B09:00`.",
+  }),
   q: z.string().trim().min(1).max(200).optional().openapi({
     description:
       "Full-text search over the title and the description. A task identifier such as `ENG-42` also finds the task it names, current or from before a move or a key change.",

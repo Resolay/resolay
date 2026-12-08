@@ -1460,6 +1460,40 @@ describe("listing tasks", () => {
     ).toEqual(["ENG-3"]);
   });
 
+  test("updatedAfter takes Z or a UTC offset as the same instant, and refuses an unencoded offset sign, a local time, a date, and a duration", async () => {
+    const { workspace, alice } = await listingWorkspace();
+    const as = alice.credentials;
+    await workspace.pool.query("UPDATE task SET updated_at = $1", [minute(0)]);
+    await workspace.pool.query(
+      "UPDATE task SET updated_at = $1 WHERE id = $2",
+      [minute(30), (await readTask(workspace, as, "ENG-1")).id],
+    );
+    written(await patchTask(workspace, as, "ENG-3", { title: "Fix sign-in" }));
+    for (const mark of [
+      "2020-01-01T00:15:00Z",
+      "2020-01-01T09:15:00.000+09:00",
+      "2019-12-31T19:15:00-05:00",
+    ]) {
+      expect([
+        mark,
+        await listed(workspace, as, `updatedAfter=${encodeURIComponent(mark)}`),
+      ]).toEqual([mark, ["ENG-1", "ENG-3"]]);
+    }
+    for (const mark of [
+      "2020-01-01T09:15:00+09:00",
+      "2020-01-01T09:15:00",
+      "2020-01-01",
+      "PT2H",
+    ]) {
+      refused(
+        await send(workspace.app, "GET", `/api/v1/tasks?updatedAfter=${mark}`, {
+          as,
+        }),
+        "validation",
+      );
+    }
+  });
+
   test("the inbox lists the open tasks the caller holds as delegate, or as assignee when there is no delegate", async () => {
     const { workspace, alice, bob } = await listingWorkspace();
     expect(
