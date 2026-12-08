@@ -185,6 +185,31 @@ describe("registering a push subscription", () => {
     expect(await subscriptionsOf(workspace, bob.credentials)).toEqual([bobs]);
   });
 
+  test("two people registering the same endpoint at once both get 201 as if one went first, and only the later one's row stays", async () => {
+    const workspace = await pushWorkspace();
+    const ada = await pushPerson(workspace, "ada");
+    const bob = await pushPerson(workspace, "bob");
+    const key = await instanceKey(workspace);
+    for (let round = 0; round < 10; round += 1) {
+      const shared = registration(
+        deviceOf(workspace.pushService, `shared-${round}`),
+        key,
+      );
+      const answers = await Promise.all([
+        register(workspace, ada.credentials, shared),
+        register(workspace, bob.credentials, shared),
+      ]);
+      expect(answers.map(({ status }) => status)).toEqual([201, 201]);
+      const kept = [
+        ...(await subscriptionsOf(workspace, ada.credentials)),
+        ...(await subscriptionsOf(workspace, bob.credentials)),
+      ];
+      expect(kept).toHaveLength(1);
+      expect(answers.map(({ body }) => body)).toContainEqual(kept[0]);
+      expect(await rowCount(workspace, "push_subscription")).toBe(1);
+    }
+  });
+
   const blocked: [string, string][] = [
     [
       "plain http to a host the operator did not allow",
