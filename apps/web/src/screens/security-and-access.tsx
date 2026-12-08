@@ -282,7 +282,13 @@ function RevokeKey({ apiKey }: { apiKey: PersonalAccessToken }) {
     },
   });
   return (
-    <Dialog open={confirming} onOpenChange={setConfirming}>
+    <Dialog
+      open={confirming}
+      onOpenChange={(open) => {
+        setConfirming(open);
+        if (!open) revoke.reset();
+      }}
+    >
       <DialogTrigger asChild>
         <Button variant="ghost" aria-label={`Revoke ${apiKey.name}`}>
           Revoke
