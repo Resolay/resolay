@@ -1,6 +1,7 @@
 import {
   type Notification,
   type NotificationCategory,
+  NotificationId,
   type PushChannel,
   PushPayload,
   type UpdateNotificationSettings,
@@ -14,6 +15,7 @@ import {
   pruneExpired,
   sendDue,
 } from "../src/events/dispatcher.ts";
+import { pushPayloadJson } from "../src/push/send.ts";
 import { newVapidKeys } from "../src/push/vapid.ts";
 import { parseSecretKey, type SecretKey } from "../src/secret-box.ts";
 import { dispatcherFor, publicUrl } from "./client.ts";
@@ -347,6 +349,71 @@ describe("the push payload", () => {
       ),
     ).toBe(true);
   });
+
+  const payloadLimit = 3000;
+  const fixedFields = {
+    notificationId: NotificationId.parse(
+      "01930000-0000-7000-8000-000000000001",
+    ),
+    url: "https://resolay.example.test/tasks/ENG-1",
+    tag: "01930000-0000-7000-8000-000000000002",
+  };
+  const payloadWith = (title: string, body: string): PushPayload => ({
+    ...fixedFields,
+    title,
+    body,
+  });
+  const fillTo = (bytes: number, other: string) =>
+    "a".repeat(
+      bytes - Buffer.byteLength(JSON.stringify(payloadWith(other, ""))),
+    );
+  const cutPayload = (json: string): PushPayload => {
+    expect(Buffer.byteLength(json)).toBeLessThanOrEqual(payloadLimit);
+    expect(Buffer.from(json).toString()).toBe(json);
+    const payload = PushPayload.parse(JSON.parse(json));
+    expect(payload).toMatchObject(fixedFields);
+    expect(payload.title.isWellFormed()).toBe(true);
+    expect(payload.body.isWellFormed()).toBe(true);
+    return payload;
+  };
+  const isCutFrom = (cut: string, whole: string) =>
+    cut.endsWith("…") && whole.startsWith(cut.slice(0, -1));
+
+  test.each([
+    ["body", payloadWith("ENG-1 Export", fillTo(payloadLimit, "ENG-1 Export"))],
+    ["title", payloadWith(fillTo(payloadLimit, ""), "")],
+  ])(
+    "a payload of exactly 3,000 bytes with a long %s is sent unchanged",
+    (_, payload) => {
+      expect(Buffer.byteLength(JSON.stringify(payload))).toBe(payloadLimit);
+      expect(pushPayloadJson(payload)).toBe(JSON.stringify(payload));
+    },
+  );
+
+  test("a payload one byte over 3,000 with a long title cuts the title, ending with …", () => {
+    const title = `ENG-1 ${fillTo(payloadLimit + 1, "ENG-1 ")}`;
+    const payload = cutPayload(pushPayloadJson(payloadWith(title, "")));
+    expect(isCutFrom(payload.title, title)).toBe(true);
+    expect(payload.body).toBe("");
+  });
+
+  test.each([
+    ["Japanese", "日本語のタスク名"],
+    ["emoji with surrogate pairs", "😀🎉"],
+    ["a ZWJ sequence", "👩‍💻"],
+    ["quotes", '"'],
+    ["backslashes", "\\"],
+    ["control characters", "\u0001\u001f\n"],
+  ])(
+    "a title of %s cuts on a code point within 3,000 bytes, ending with …, as valid JSON with valid strings",
+    (_, unit) => {
+      const title = `ENG-1 ${unit.repeat(3000)}`;
+      const body = `ada commented on ${title}\n${unit.repeat(3000)}`;
+      const payload = cutPayload(pushPayloadJson(payloadWith(title, body)));
+      expect(isCutFrom(payload.title, title)).toBe(true);
+      expect(isCutFrom(payload.body, body)).toBe(true);
+    },
+  );
 });
 
 const titleOfCategory: Record<NotificationCategory, string> = {
