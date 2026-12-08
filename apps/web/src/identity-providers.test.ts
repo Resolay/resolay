@@ -225,6 +225,12 @@ describe("updateBodyOf", () => {
     ).toEqual({ clientSecret: " n3w secret " });
   });
 
+  test("a replacement made only of whitespace keeps the current client secret", () => {
+    expect(
+      updateBodyOf(provider, { ...unchanged, newClientSecret: " \t " }).config,
+    ).toBeUndefined();
+  });
+
   test("an unchanged form sends the settings and no configuration", () => {
     expect(updateBodyOf(provider, unchanged)).toEqual({
       displayName: "Company SSO",

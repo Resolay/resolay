@@ -112,7 +112,7 @@ export function updateBodyOf(
   const config: ConfigChange = {};
   if (inputs.issuer !== current.issuer) config.issuer = inputs.issuer;
   if (inputs.clientId !== current.clientId) config.clientId = inputs.clientId;
-  if (inputs.newClientSecret !== "") {
+  if (inputs.newClientSecret.trim() !== "") {
     config.clientSecret = inputs.newClientSecret;
   }
   if (!sameScopes(scopes, current.scopes)) config.scopes = scopes;
