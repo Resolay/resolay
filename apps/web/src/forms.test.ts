@@ -1,6 +1,6 @@
 import { ProblemError } from "@resolay/sdk";
 import { expect, test } from "vitest";
-import { fieldErrors, localPath, tokenInHash } from "./forms.ts";
+import { errorAt, fieldErrors, localPath, tokenInHash } from "./forms.ts";
 
 test("a validation problem becomes field errors keyed by the body pointer", () => {
   const error = new ProblemError({
@@ -15,6 +15,19 @@ test("a validation problem becomes field errors keyed by the body pointer", () =
   expect(fieldErrors(error)).toEqual(
     new Map([["/admin/password", "Too short"]]),
   );
+});
+
+test("a field shows the error at its pointer or at a pointer inside it, such as one entry of its list", () => {
+  const errors = new Map([
+    ["/jit/allowedDomains/2", "Use a domain such as example.com."],
+    ["/scopes", "Include the openid scope."],
+  ]);
+  expect(errorAt(errors, "/jit/allowedDomains")).toBe(
+    "Use a domain such as example.com.",
+  );
+  expect(errorAt(errors, "/scopes")).toBe("Include the openid scope.");
+  expect(errorAt(errors, "/scope")).toBeUndefined();
+  expect(errorAt(errors, "/slug")).toBeUndefined();
 });
 
 test("other failures have no field errors", () => {
