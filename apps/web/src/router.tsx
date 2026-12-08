@@ -12,6 +12,7 @@ import {
   instanceQuery,
   myChatIntegrationsQuery,
   notificationSettingsQuery,
+  personalApiKeysQuery,
   projectsQuery,
   pushSubscriptionsQuery,
   signedInUser,
@@ -29,6 +30,7 @@ import {
   ProjectSettingsScreen,
 } from "./screens/project-settings.tsx";
 import { Pending, RouteError } from "./screens/route-error.tsx";
+import { SecurityAndAccessScreen } from "./screens/security-and-access.tsx";
 import { SetupScreen } from "./screens/setup.tsx";
 import { SignInScreen } from "./screens/sign-in.tsx";
 import { loadTask, TaskScreen } from "./screens/task.tsx";
@@ -202,6 +204,14 @@ const notificationsRoute = createRoute({
   component: NotificationsScreen,
 });
 
+const securityAndAccessRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/settings/account/security",
+  loader: ({ context: { queryClient } }) =>
+    queryClient.ensureQueryData(personalApiKeysQuery),
+  component: SecurityAndAccessScreen,
+});
+
 const taskRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "/tasks/$identifier",
@@ -232,6 +242,7 @@ const routeTree = rootRoute.addChildren([
     taskRoute,
     agentsRoute,
     notificationsRoute,
+    securityAndAccessRoute,
   ]),
 ]);
 
