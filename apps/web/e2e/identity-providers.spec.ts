@@ -14,9 +14,9 @@ async function openUserMenu(page: Page, displayName: string) {
 
 async function openSecurity(page: Page) {
   await openUserMenu(page, admin.displayName);
-  await page.getByRole("menuitem", { name: "Security" }).click();
+  await page.getByRole("menuitem", { name: "Security", exact: true }).click();
   await expect(
-    page.getByRole("heading", { name: "Security", level: 1 }),
+    page.getByRole("heading", { name: "Security", exact: true, level: 1 }),
   ).toBeVisible();
 }
 
@@ -200,7 +200,12 @@ test("a person who is not a workspace admin sees no Security item, and the page 
   await expect(
     page.getByRole("menuitem", { name: "Notifications" }),
   ).toBeVisible();
-  await expect(page.getByRole("menuitem", { name: "Security" })).toHaveCount(0);
+  await expect(
+    page.getByRole("menuitem", { name: "Security", exact: true }),
+  ).toHaveCount(0);
+  await expect(
+    page.getByRole("menuitem", { name: "Security & access" }),
+  ).toBeVisible();
   await page.keyboard.press("Escape");
 
   await page.goto("/settings/security");
