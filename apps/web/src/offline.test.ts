@@ -83,6 +83,16 @@ describe("offlineRuleFor", () => {
   );
 
   test.each([
+    "/api/v1/admin/identity-providers?limit=200",
+    "/api/v1/admin/identity-provider-presets",
+  ])(
+    "the admin identity provider route %s is never saved, so no provider configuration reaches the offline cache",
+    (path) => {
+      expect(offlineRuleFor(get(path))).toBeNull();
+    },
+  );
+
+  test.each([
     "/api/v1/me/identities",
     "/api/v1/me/notification-settings",
     "/api/v1/me/chat-integrations?limit=200",

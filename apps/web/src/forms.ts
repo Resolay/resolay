@@ -17,6 +17,16 @@ export function fieldErrors(error: unknown): Map<string, string> {
   );
 }
 
+export function errorAt(
+  errors: ReadonlyMap<string, string>,
+  pointer: string,
+): string | undefined {
+  for (const [at, detail] of errors) {
+    if (at === pointer || at.startsWith(`${pointer}/`)) return detail;
+  }
+  return undefined;
+}
+
 export function tokenInHash(hash: string): string | null {
   return new URLSearchParams(hash.replace(/^#/, "")).get("token") || null;
 }

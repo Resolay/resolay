@@ -34,6 +34,10 @@ import { SecurityAndAccessScreen } from "./screens/security-and-access.tsx";
 import { SetupScreen } from "./screens/setup.tsx";
 import { SignInScreen } from "./screens/sign-in.tsx";
 import { loadTask, TaskScreen } from "./screens/task.tsx";
+import {
+  loadWorkspaceSecurity,
+  WorkspaceSecurityScreen,
+} from "./screens/workspace-security.tsx";
 import { AppShell } from "./shell/app-shell.tsx";
 import { OfflineBanner } from "./ui/offline-banner.tsx";
 
@@ -212,6 +216,13 @@ const securityAndAccessRoute = createRoute({
   component: SecurityAndAccessScreen,
 });
 
+const workspaceSecurityRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/settings/security",
+  loader: ({ context: { queryClient } }) => loadWorkspaceSecurity(queryClient),
+  component: WorkspaceSecurityScreen,
+});
+
 const taskRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "/tasks/$identifier",
@@ -243,6 +254,7 @@ const routeTree = rootRoute.addChildren([
     agentsRoute,
     notificationsRoute,
     securityAndAccessRoute,
+    workspaceSecurityRoute,
   ]),
 ]);
 

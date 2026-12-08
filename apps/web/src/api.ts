@@ -10,6 +10,8 @@ import {
   listActorsRoute,
   listAgentsRoute,
   listAgentTokensRoute,
+  listIdentityProviderPresetsRoute,
+  listIdentityProvidersRoute,
   listLabelGroupsRoute,
   listLabelsRoute,
   listMyChatIntegrationsRoute,
@@ -244,6 +246,21 @@ export const agentsQuery = queryOptions({
   queryKey: ["agents"],
   queryFn: ({ signal }) =>
     api.requestAll(listAgentsRoute, { query: { limit: 200 }, signal }),
+});
+
+export const identityProvidersQuery = queryOptions({
+  queryKey: ["admin", "identity-providers"],
+  queryFn: ({ signal }) =>
+    api.requestAll(listIdentityProvidersRoute, {
+      query: { limit: 200 },
+      signal,
+    }),
+});
+
+export const identityProviderPresetsQuery = queryOptions({
+  queryKey: ["admin", "identity-provider-presets"],
+  queryFn: async ({ signal }) =>
+    (await api.request(listIdentityProviderPresetsRoute, { signal })).data,
 });
 
 export function agentTokensQuery(id: ActorId) {

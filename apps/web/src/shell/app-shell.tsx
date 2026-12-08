@@ -147,6 +147,16 @@ function UserMenu({ user }: { user: User }) {
         <MenuItem asChild>
           <Link to="/settings/account/security">Security &amp; access</Link>
         </MenuItem>
+        {user.role === "admin" ? (
+          <>
+            <MenuSeparator />
+            <MenuLabel>Administration</MenuLabel>
+            <MenuItem asChild>
+              <Link to="/settings/security">Security</Link>
+            </MenuItem>
+            <MenuSeparator />
+          </>
+        ) : null}
         <MenuItem onSelect={() => signOut.mutate()}>Sign out</MenuItem>
       </MenuContent>
     </Menu>
