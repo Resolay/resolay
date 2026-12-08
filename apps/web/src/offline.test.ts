@@ -73,6 +73,16 @@ describe("offlineRuleFor", () => {
 
   test.each([
     "/api/v1/me/tokens",
+    "/api/v1/me/tokens?limit=200",
+    "/api/v1/me/tokens?limit=200&cursor=abc",
+  ])(
+    "the personal API key list %s is never saved, so no key reaches the offline cache",
+    (path) => {
+      expect(offlineRuleFor(get(path))).toBeNull();
+    },
+  );
+
+  test.each([
     "/api/v1/me/identities",
     "/api/v1/me/notification-settings",
     "/api/v1/me/chat-integrations?limit=200",

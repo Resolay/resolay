@@ -21,6 +21,7 @@ import {
   listStatusesRoute,
   listTaskSubscribersRoute,
   listTasksRoute,
+  listTokensRoute,
   meRoute,
   type Project,
   type ProjectId,
@@ -213,6 +214,12 @@ export const notificationSettingsQuery = queryOptions({
   queryKey: ["me", "notification-settings"],
   queryFn: ({ signal }) =>
     api.request(getNotificationSettingsRoute, { signal }),
+});
+
+export const personalApiKeysQuery = queryOptions({
+  queryKey: ["me", "tokens"],
+  queryFn: ({ signal }) =>
+    api.requestAll(listTokensRoute, { query: { limit: 200 }, signal }),
 });
 
 export function taskSubscribersQuery(identifier: string) {

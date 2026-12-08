@@ -144,6 +144,9 @@ function UserMenu({ user }: { user: User }) {
         <MenuItem asChild>
           <Link to="/settings/notifications">Notifications</Link>
         </MenuItem>
+        <MenuItem asChild>
+          <Link to="/settings/account/security">Security &amp; access</Link>
+        </MenuItem>
         <MenuItem onSelect={() => signOut.mutate()}>Sign out</MenuItem>
       </MenuContent>
     </Menu>

@@ -6,11 +6,12 @@ import {
   oauthRevokeRoute,
   oauthTokenRoute,
   Scope,
+  scopesHeldBy,
 } from "@resolay/schema";
 import { eq } from "drizzle-orm";
 import type { Context } from "hono";
 import { audit } from "../../auth/audit.ts";
-import { grantScopes, scopesHeldBy } from "../../auth/scopes.ts";
+import { grantScopes } from "../../auth/scopes.ts";
 import { sameHash, sha256 } from "../../auth/secrets.ts";
 import { type Attempt, blockedForSeconds } from "../../auth/throttle.ts";
 import { issueAccessToken, revokeAccessToken } from "../../auth/tokens.ts";

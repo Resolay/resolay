@@ -1,0 +1,185 @@
+import { expect, type Locator, type Page, test } from "@playwright/test";
+import { listTokensRoute, meRoute } from "@resolay/schema";
+import { createClient, isProblem } from "@resolay/sdk";
+import { signedInApi } from "./api.ts";
+import { admin, serverUrl } from "./instance.ts";
+import { newReader, workspace } from "./people.ts";
+import { signIn } from "./sign-in.ts";
+
+test.use({
+  locale: "en-US",
+  timezoneId: "UTC",
+  permissions: ["clipboard-read", "clipboard-write"],
+});
+
+async function copied(page: Page, shown: Locator, label: string) {
+  const button = shown.getByRole("button", { name: label });
+  await button.click();
+  await expect(button).toHaveText("Copied");
+  return page.evaluate<string>("navigator.clipboard.readText()");
+}
+
+async function openSecurityAndAccess(page: Page, displayName: string) {
+  await page.getByRole("button", { name: displayName }).click();
+  await page.getByRole("menuitem", { name: "Security & access" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Security & access" }),
+  ).toBeVisible();
+  return page.getByRole("region", { name: "Personal API keys" });
+}
+
+function keyClient(secret: string) {
+  return createClient({ baseUrl: serverUrl.origin, token: secret });
+}
+
+function storedByTheBrowser(page: Page): Promise<string[]> {
+  return page.evaluate<string[]>(`(async () => {
+    const stored = [];
+    for (const storage of [localStorage, sessionStorage]) {
+      for (let index = 0; index < storage.length; index += 1) {
+        const key = storage.key(index);
+        stored.push(key, storage.getItem(key));
+      }
+    }
+    for (const name of await caches.keys()) {
+      const cache = await caches.open(name);
+      for (const request of await cache.keys()) {
+        const response = await cache.match(request);
+        stored.push(request.url, response === undefined ? "" : await response.text());
+      }
+    }
+    return stored;
+  })()`);
+}
+
+const time = new Intl.DateTimeFormat("en-US", {
+  dateStyle: "medium",
+  timeStyle: "short",
+  timeZone: "UTC",
+});
+
+test("a personal API key shows its secret once, works with the API, is stored nowhere in the browser, and stops working once revoked", async ({
+  page,
+}) => {
+  await page.goto("/sign-in");
+  await page.waitForFunction("navigator.serviceWorker.controller !== null");
+  await signIn(page, admin);
+  const keys = await openSecurityAndAccess(page, admin.displayName);
+  await expect(keys.getByText("No API keys.")).toBeVisible();
+
+  const permissions = keys.getByRole("group", { name: "Permissions" });
+  await expect(
+    permissions.getByRole("checkbox", { name: "Manage webhooks" }),
+  ).toBeDisabled();
+  await expect(
+    permissions.getByRole("checkbox", { name: "Admin", exact: true }),
+  ).toBeDisabled();
+  await keys.getByLabel("Name").fill("Deploy script");
+  await permissions
+    .getByRole("radio", { name: "Only selected permissions" })
+    .check();
+  await permissions
+    .getByRole("checkbox", { name: "Read", exact: true })
+    .check();
+  await keys.getByLabel("Expiration").selectOption({ label: "30 days" });
+  await keys.getByRole("button", { name: "Create API key" }).click();
+
+  const shown = keys.getByRole("status");
+  await expect(shown).toContainText(
+    "Copy your API key now. You will not see it again.",
+  );
+  const secret = await copied(page, shown, "Copy API key");
+  expect(secret).toMatch(/^rsp_\w+$/);
+  await expect(shown.locator("code")).toHaveText(secret);
+  const asKey = keyClient(secret);
+  expect((await asKey.request(meRoute)).scopes).toEqual(["read"]);
+
+  await shown.getByRole("button", { name: "Done" }).click();
+  await expect(shown).toHaveCount(0);
+  await expect(page.getByText(secret)).toHaveCount(0);
+
+  await page.reload();
+  const row = keys.getByRole("row").filter({ hasText: "Deploy script" });
+  await expect(row).toBeVisible();
+  await expect(page.getByText(secret)).toHaveCount(0);
+  expect(await page.content()).not.toContain(secret);
+  const stored = await storedByTheBrowser(page);
+  expect(stored).toContain(new URL("/api/v1/me", serverUrl).href);
+  expect(stored.filter((value) => value.includes(secret))).toEqual([]);
+
+  const [listed] = await (await signedInApi(admin)).requestAll(
+    listTokensRoute,
+    { query: { limit: 200 } },
+  );
+  if (listed === undefined) throw new Error("The created key is listed");
+  expect(secret.startsWith(listed.prefix)).toBe(true);
+  if (listed.expiresAt === null || listed.lastUsedAt === null) {
+    throw new Error("The key expires in 30 days and was just used");
+  }
+  await expect(keys.getByRole("columnheader")).toHaveText([
+    "Name",
+    "Prefix",
+    "Permissions",
+    "Created",
+    "Expires",
+    "Last used",
+    "Actions",
+  ]);
+  const shownAt = (at: string) => time.format(new Date(at));
+  await expect(row.getByRole("cell")).toHaveText([
+    "Deploy script",
+    `${listed.prefix}…`,
+    "Read",
+    shownAt(listed.createdAt),
+    shownAt(listed.expiresAt),
+    shownAt(listed.lastUsedAt),
+    "Revoke",
+  ]);
+
+  await row.getByRole("button", { name: "Revoke Deploy script" }).click();
+  const dialog = page.getByRole("dialog", { name: "Revoke API key" });
+  await expect(dialog).toContainText("Deploy script stops working at once.");
+  await dialog.getByRole("button", { name: "Revoke" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(row).toHaveCount(0);
+  await expect(keys.getByText("No API keys.")).toBeVisible();
+  const afterRevoke = await asKey.request(meRoute).then(
+    () => null,
+    (error: unknown) => error,
+  );
+  expect(isProblem(afterRevoke, "unauthenticated")).toBe(true);
+});
+
+test("a member is offered only the permissions a member holds, and a full access key gets exactly those", async ({
+  page,
+}) => {
+  const { api, project } = await workspace();
+  const reader = await newReader(api, project);
+  await signIn(page, reader.credentials);
+  const keys = await openSecurityAndAccess(page, reader.user.displayName);
+
+  const permissions = keys.getByRole("group", { name: "Permissions" });
+  await expect(permissions.getByRole("checkbox")).toHaveCount(3);
+  for (const name of ["Read", "Create and update tasks", "Create comments"]) {
+    await expect(
+      permissions.getByRole("checkbox", { name, exact: true }),
+    ).toBeVisible();
+  }
+  await expect(
+    permissions.getByRole("checkbox", { name: "Manage webhooks" }),
+  ).toHaveCount(0);
+  await expect(
+    permissions.getByRole("checkbox", { name: "Admin", exact: true }),
+  ).toHaveCount(0);
+
+  await keys.getByLabel("Name").fill("Reader script");
+  await expect(
+    permissions.getByRole("radio", { name: "Full access" }),
+  ).toBeChecked();
+  await keys.getByRole("button", { name: "Create API key" }).click();
+  const secret = await copied(page, keys.getByRole("status"), "Copy API key");
+  const { scopes } = await keyClient(secret).request(meRoute);
+  expect(new Set(scopes)).toEqual(
+    new Set(["read", "tasks:write", "comments:write"]),
+  );
+});
