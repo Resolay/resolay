@@ -150,9 +150,14 @@ test("a workspace admin's settings add Administration > Security and every proje
   await expect(nav).toHaveCount(0);
 });
 
-test("below 768 pixels a deep settings URL opens as it is, a Settings control shows the settings navigation in a drawer without changing the URL, choosing a page closes it, and nothing scrolls sideways at 390 pixels", async ({
+test("below 768 pixels a deep settings URL opens as it is, a Settings control shows the settings navigation in a drawer without changing the URL, choosing a page closes it, and nothing scrolls sideways or overlaps at 390 pixels", async ({
   page,
 }) => {
+  const { api, project } = await workspace();
+  const elsewhere = await api.request(createProjectRoute, {
+    body: { key: `E${suffix()}`, name: `Elsewhere ${suffix()}` },
+  });
+  await newReader(api, elsewhere);
   await page.setViewportSize({ width: 390, height: 844 });
   await signIn(page, admin);
   await page.goto("/settings/account/security");
@@ -190,6 +195,19 @@ test("below 768 pixels a deep settings URL opens as it is, a Settings control sh
     page.getByRole("heading", { name: "Security", exact: true, level: 1 }),
   ).toBeVisible();
   await expectNoHorizontalScroll(page);
+
+  await control.click();
+  await nav.getByRole("link", { name: project.name, exact: true }).click();
+  await expect(page).toHaveURL(`/projects/${project.key}/settings`);
+  await expect(page.getByRole("region", { name: "Statuses" })).toBeVisible();
+  await expectNoHorizontalScroll(page);
+  const nameEnd = await page
+    .getByLabel("Name", { exact: true })
+    .evaluate((field) => field.getBoundingClientRect().right);
+  const keyStart = await page
+    .getByLabel("Key", { exact: true })
+    .evaluate((field) => field.getBoundingClientRect().left);
+  expect(nameEnd).toBeLessThanOrEqual(keyStart);
 
   await control.click();
   await nav.getByRole("link", { name: "Back to app" }).click();

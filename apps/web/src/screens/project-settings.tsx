@@ -77,7 +77,7 @@ export function ProjectSettingsScreen({
     projectId === null ? undefined : projectById(projects, projectId);
   if (!project) return <NotFound />;
   return (
-    <div className="mx-auto grid max-w-3xl gap-10 px-6 py-8">
+    <div className="mx-auto grid max-w-3xl grid-cols-1 gap-10 px-6 py-8">
       <header>
         <Link
           to="/projects/$key"
@@ -161,7 +161,7 @@ function NameAndKey({ project }: { project: Project }) {
         working.
       </p>
       <form
-        className="grid grid-cols-[1fr_12rem] items-start gap-x-2 gap-y-3"
+        className="grid grid-cols-[minmax(0,1fr)_12rem] items-start gap-x-2 gap-y-3"
         onSubmit={(event) => {
           event.preventDefault();
           update.mutate(new FormData(event.currentTarget));
@@ -295,7 +295,7 @@ function AddMember({
   }
   return (
     <form
-      className="grid grid-cols-[1fr_10rem_auto] items-end gap-2"
+      className="grid grid-cols-[minmax(0,1fr)_10rem_auto] items-end gap-2"
       onSubmit={(event) => {
         event.preventDefault();
         add.mutate(new FormData(event.currentTarget));
@@ -365,7 +365,7 @@ function Statuses({ project }: { project: Project }) {
         {statuses.map((status, index) => (
           <li key={status.id} className={row}>
             <StatusDot status={status} />
-            <span className="flex-1">{status.name}</span>
+            <span className="min-w-0 flex-1 truncate">{status.name}</span>
             <span className="text-xs text-ink-muted">
               {statusTypeLabels[status.type]}
             </span>
@@ -391,7 +391,7 @@ function Statuses({ project }: { project: Project }) {
       </ul>
       <ErrorAlert error={move.error} />
       <form
-        className="grid grid-cols-[1fr_9rem_4rem_auto] items-end gap-2"
+        className="grid grid-cols-[minmax(0,1fr)_9rem_4rem_auto] items-end gap-2"
         onSubmit={(event) => {
           event.preventDefault();
           const form = event.currentTarget;
@@ -552,7 +552,7 @@ function Labels({ project }: { project: Project }) {
       )}
       <ErrorAlert error={remove.error} />
       <form
-        className="grid grid-cols-[1fr_9rem_4rem_auto] items-end gap-2"
+        className="grid grid-cols-[minmax(0,1fr)_9rem_4rem_auto] items-end gap-2"
         onSubmit={(event) => {
           event.preventDefault();
           const form = event.currentTarget;
@@ -595,7 +595,7 @@ function Labels({ project }: { project: Project }) {
         </div>
       </form>
       <form
-        className="grid grid-cols-[1fr_auto] items-end gap-2"
+        className="grid grid-cols-[minmax(0,1fr)_auto] items-end gap-2"
         onSubmit={(event) => {
           event.preventDefault();
           const form = event.currentTarget;
