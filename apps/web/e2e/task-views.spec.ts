@@ -571,11 +571,13 @@ test("an empty project says so, an empty board column keeps its heading, and a f
   );
   await expect(rows(todo)).toHaveCount(0);
   await page.setViewportSize({ width: 390, height: 844 });
-  expect(
-    await board(page).evaluate(
-      (element) => element.scrollWidth > element.clientWidth,
-    ),
-  ).toBe(true);
+  await expect
+    .poll(() =>
+      board(page).evaluate(
+        (element) => element.scrollWidth > element.clientWidth,
+      ),
+    )
+    .toBe(true);
   expect(
     await page.evaluate<boolean>(
       "document.documentElement.scrollWidth <= window.innerWidth",
