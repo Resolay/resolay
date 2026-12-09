@@ -204,13 +204,15 @@ function TaskRow({ row: { task, status, role } }: { row: MyTaskRow }) {
         className="flex h-10 items-center gap-3 px-3 text-[13px] outline-offset-[-2px] hover:bg-hover focus-visible:bg-hover"
       >
         <PriorityIcon priority={task.priority} />
-        <span className="w-20 shrink-0 font-mono text-xs text-ink-muted">
+        <span className="shrink-0 font-mono text-xs text-ink-muted sm:w-20">
           {task.identifier}
         </span>
         <StatusDot status={status ?? undefined} />
         <span className="min-w-0 flex-1 truncate">{task.title}</span>
         {status === null ? null : (
-          <span className="shrink-0 text-xs text-ink-muted">{status.name}</span>
+          <span className="sr-only shrink-0 text-xs text-ink-muted sm:not-sr-only">
+            {status.name}
+          </span>
         )}
         {role === null ? null : (
           <span className="w-18 shrink-0 rounded-full border border-line px-2 py-0.5 text-center text-xs text-ink-muted">
