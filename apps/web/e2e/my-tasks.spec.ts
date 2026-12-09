@@ -247,7 +247,7 @@ test("Activity groups the tasks the person created, commented on or holds a chan
   );
   const group = page.getByRole("region", { name: today });
   await expect(group.getByRole("heading", { name: today })).toBeVisible();
-  await expect(group.locator("[data-row]")).toContainText([
+  await expect(group.getByRole("listitem")).toContainText([
     held.identifier,
     commented.identifier,
     created.identifier,

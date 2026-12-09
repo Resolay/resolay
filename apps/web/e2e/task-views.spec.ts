@@ -113,12 +113,12 @@ function board(page: Page) {
   return page.getByRole("region", { name: "Board" });
 }
 
-const identifierPattern = /[A-Z][A-Z0-9]+-\d+/;
-
 async function identifiersOf(scope: Locator): Promise<string[]> {
-  return (await rows(scope).allInnerTexts()).map(
-    (text) => text.match(identifierPattern)?.[0] ?? text,
-  );
+  return (
+    await rows(scope).evaluateAll((links) =>
+      links.map((link) => link.getAttribute("href") ?? ""),
+    )
+  ).map((href) => href.replace("/tasks/", ""));
 }
 
 test("the Display menu switches layout, grouping, ordering and the priority and assignee properties; the list leaves out empty groups and the board keeps every status; the options come back after a reload and in another browser", async ({
@@ -458,10 +458,16 @@ test("a status changes from the keyboard through its labeled picker; a stale cha
 
   await page.keyboard.press("j");
   await expect(page.getByRole("link", { name: loaf.identifier })).toBeFocused();
-  await page.keyboard.press("Tab");
+  await page.keyboard.press("Shift+Tab");
   const statusPicker = taskItem(page, loaf).getByRole("button", {
     name: "Status: Backlog",
   });
+  await expect(statusPicker).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await expect(
+    taskItem(page, loaf).getByRole("button", { name: "Priority: No priority" }),
+  ).toBeFocused();
+  await page.keyboard.press("Tab");
   await expect(statusPicker).toBeFocused();
   await page.keyboard.press("Enter");
   const statusMenu = page.getByRole("menu", { name: "Status" });
