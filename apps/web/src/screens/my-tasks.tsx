@@ -9,33 +9,63 @@ import {
   useNavigate,
   useRouter,
 } from "@tanstack/react-router";
-import { useRef } from "react";
-import { meQuery, myTasksQuery, projectsQuery, statusesQuery } from "../api.ts";
 import {
-  assignedView,
-  groupMyTasks,
-  type HoldingRole,
-  type MyTaskRow,
+  createContext,
+  type RefObject,
+  Suspense,
+  useContext,
+  useRef,
+} from "react";
+import {
+  meQuery,
+  myTasksQuery,
+  projectsQuery,
+  statusesQuery,
+  viewPreferencesQuery,
+} from "../api.ts";
+import {
+  type Display,
+  resolveDisplay,
+  storedDisplay,
+  untouched,
+} from "../display-options.ts";
+import {
   type MyTasksView,
-  myTaskRows,
   myTasksTabs,
   myTasksViews,
   projectKeysOf,
 } from "../my-tasks.ts";
+import {
+  groupRows,
+  localActivityDate,
+  taskRows,
+  withoutEmptyGroups,
+} from "../task-list.ts";
 import { Button } from "../ui/button.tsx";
+import { DisplayMenu } from "../ui/display-menu.tsx";
 import { EmptyState } from "../ui/empty-state.tsx";
-import { PriorityIcon } from "../ui/priority.tsx";
-import { rows } from "../ui/section.tsx";
-import { StatusDot } from "../ui/status-dot.tsx";
-import { useRowNavigation } from "../ui/use-row-navigation.ts";
+import { LoadError } from "../ui/load-error.tsx";
+import { LoadingRows } from "../ui/loading-rows.tsx";
+import { TaskList } from "../ui/task-views.tsx";
+import { useDisplayOptions } from "../ui/use-display-options.ts";
 import { NotFound } from "./not-found.tsx";
 
 export async function loadMyTasks(
   queryClient: QueryClient,
   view: MyTasksView,
 ): Promise<void> {
+  const { viewType } = myTasksViews[view];
   const [tasks, projects] = await Promise.all([
-    queryClient.ensureQueryData(myTasksQuery(view)),
+    queryClient
+      .ensureQueryData(viewPreferencesQuery({ viewType }))
+      .then((records) =>
+        queryClient.ensureQueryData(
+          myTasksQuery(
+            view,
+            resolveDisplay(viewType, storedDisplay(records), untouched),
+          ),
+        ),
+      ),
     queryClient.ensureQueryData(projectsQuery),
   ]);
   await Promise.all(
@@ -45,13 +75,14 @@ export async function loadMyTasks(
   );
 }
 
+const AssignedTab = createContext<RefObject<HTMLAnchorElement | null>>({
+  current: null,
+});
+
 export function MyTasksLayout() {
-  const { pathname, search } = useLocation();
+  const { pathname } = useLocation();
   const current = myTasksTabs.find((tab) => tab.path === pathname);
-  const holderIsMe =
-    current?.tab === "assigned" && assignedView(search) === "holder";
   const assignedTab = useRef<HTMLAnchorElement>(null);
-  const navigate = useNavigate();
 
   return (
     <div className="mx-auto max-w-5xl px-4 py-6">
@@ -75,37 +106,44 @@ export function MyTasksLayout() {
           </Link>
         ))}
       </nav>
-      {holderIsMe ? (
-        <fieldset aria-label="Filters" className="mt-3 flex px-1">
-          <span className="inline-flex h-7 items-center gap-1 rounded-md border border-line bg-surface pr-0.5 pl-2 text-[13px]">
-            Holder is me
-            <button
-              type="button"
-              aria-label="Remove filter Holder is me"
-              className="grid size-6 place-items-center rounded text-ink-muted hover:bg-hover hover:text-ink"
-              onClick={() => {
-                void navigate({
-                  to: "/my-tasks/assigned",
-                  search: { holder: "any" },
-                });
-                assignedTab.current?.focus();
-              }}
-            >
-              <svg viewBox="0 0 16 16" aria-hidden className="size-3.5">
-                <path
-                  d="m4.5 4.5 7 7m0-7-7 7"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.5"
-                  strokeLinecap="round"
-                />
-              </svg>
-            </button>
-          </span>
-        </fieldset>
-      ) : null}
-      <Outlet />
+      <AssignedTab.Provider value={assignedTab}>
+        <Outlet />
+      </AssignedTab.Provider>
     </div>
+  );
+}
+
+function HolderIsMe() {
+  const assignedTab = useContext(AssignedTab);
+  const navigate = useNavigate();
+  return (
+    <fieldset aria-label="Filters" className="flex">
+      <span className="inline-flex h-7 items-center gap-1 rounded-md border border-line bg-surface pr-0.5 pl-2 text-[13px]">
+        Holder is me
+        <button
+          type="button"
+          aria-label="Remove filter Holder is me"
+          className="grid size-6 place-items-center rounded text-ink-muted hover:bg-hover hover:text-ink"
+          onClick={() => {
+            void navigate({
+              to: "/my-tasks/assigned",
+              search: { holder: "any" },
+            });
+            assignedTab.current?.focus();
+          }}
+        >
+          <svg viewBox="0 0 16 16" aria-hidden className="size-3.5">
+            <path
+              d="m4.5 4.5 7 7m0-7-7 7"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.5"
+              strokeLinecap="round"
+            />
+          </svg>
+        </button>
+      </span>
+    </fieldset>
   );
 }
 
@@ -124,102 +162,54 @@ export function MyTasksError({ error }: ErrorComponentProps) {
     );
   }
   if (isProblem(error, "not-found")) return <NotFound />;
+  return <LoadError error={error} onRetry={() => router.invalidate()} />;
+}
+
+export function MyTasksList({ view }: { view: MyTasksView }) {
+  const options = useDisplayOptions({ viewType: myTasksViews[view].viewType });
   return (
-    <div role="alert" className="mt-24 grid place-items-center text-center">
-      <p className="font-medium">Something went wrong</p>
-      <p className="mt-1 text-ink-muted">
-        {error instanceof Error ? error.message : "The list could not load."}
-      </p>
-      <Button className="mt-4" onClick={() => router.invalidate()}>
-        Try again
-      </Button>
-    </div>
+    <>
+      <div className="mt-3 flex min-h-8 flex-wrap items-center gap-2 px-1">
+        {view === "holder" ? <HolderIsMe /> : null}
+        <div className="ml-auto">
+          <DisplayMenu options={options} />
+        </div>
+      </div>
+      <Suspense fallback={<LoadingRows />}>
+        <MyTasksResults view={view} display={options.display} />
+      </Suspense>
+    </>
   );
 }
 
-const activityDate = new Intl.DateTimeFormat(undefined, {
-  dateStyle: "medium",
-});
-
-export function MyTasksList({ view }: { view: MyTasksView }) {
+function MyTasksResults({
+  view,
+  display,
+}: {
+  view: MyTasksView;
+  display: Display;
+}) {
   const { data: me } = useSuspenseQuery(meQuery);
-  const { data: tasks } = useSuspenseQuery(myTasksQuery(view));
+  const { data: tasks } = useSuspenseQuery(myTasksQuery(view, display));
   const { data: projects } = useSuspenseQuery(projectsQuery);
   const statuses = useSuspenseQueries({
     queries: projectKeysOf(tasks, projects).map(statusesQuery),
     combine: (results) => results.flatMap((result) => result.data),
   });
-  const { grouping, empty } = myTasksViews[view];
-  const groups = groupMyTasks(
-    myTaskRows(tasks, statuses, me.id),
-    grouping,
-    activityDate,
+  const groups = withoutEmptyGroups(
+    groupRows(taskRows(tasks, statuses, me.id), display.taskGrouping, {
+      statuses,
+      activityDate: localActivityDate,
+    }),
   );
-  const listRef = useRowNavigation<HTMLDivElement>();
-
   if (groups.length === 0) {
+    const { empty } = myTasksViews[view];
     return <EmptyState title={empty.title}>{empty.body}</EmptyState>;
   }
   return (
-    <div ref={listRef} className="mt-4 grid grid-cols-1 gap-6">
-      {groups.map((group) =>
-        group.label === null ? (
-          <TaskRows key="ungrouped" rows={group.rows} />
-        ) : (
-          <section key={group.label} aria-label={group.label}>
-            <h2 className="flex items-baseline gap-2 px-2 pb-1 text-[13px] font-medium text-ink-muted">
-              {group.label}
-              <span className="text-ink-faint">{group.rows.length}</span>
-            </h2>
-            <TaskRows rows={group.rows} />
-          </section>
-        ),
-      )}
-    </div>
-  );
-}
-
-function TaskRows({ rows: taskRows }: { rows: readonly MyTaskRow[] }) {
-  return (
-    <ul className={rows}>
-      {taskRows.map((row) => (
-        <TaskRow key={row.task.id} row={row} />
-      ))}
-    </ul>
-  );
-}
-
-const roleLabels: Record<HoldingRole, string> = {
-  assignee: "Assignee",
-  delegate: "Delegate",
-};
-
-function TaskRow({ row: { task, status, role } }: { row: MyTaskRow }) {
-  return (
-    <li className="border-line border-b last:border-b-0">
-      <Link
-        to="/tasks/$identifier"
-        params={{ identifier: task.identifier }}
-        data-row
-        className="flex h-10 items-center gap-3 px-3 text-[13px] outline-offset-[-2px] hover:bg-hover focus-visible:bg-hover"
-      >
-        <PriorityIcon priority={task.priority} />
-        <span className="shrink-0 font-mono text-xs text-ink-muted sm:w-20">
-          {task.identifier}
-        </span>
-        <StatusDot status={status ?? undefined} />
-        <span className="min-w-0 flex-1 truncate">{task.title}</span>
-        {status === null ? null : (
-          <span className="sr-only shrink-0 text-xs text-ink-muted sm:not-sr-only">
-            {status.name}
-          </span>
-        )}
-        {role === null ? null : (
-          <span className="w-18 shrink-0 rounded-full border border-line px-2 py-0.5 text-center text-xs text-ink-muted">
-            {roleLabels[role]}
-          </span>
-        )}
-      </Link>
-    </li>
+    <TaskList
+      groups={groups}
+      presentation={{ fields: display, statusInHeading: false, holder: "role" }}
+    />
   );
 }

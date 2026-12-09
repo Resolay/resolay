@@ -88,7 +88,9 @@ test("Assigned shows the open tasks the person holds as assignee or delegate und
   const chip = page.getByRole("group", { name: "Filters" });
   await expect(chip).toHaveText("Holder is me");
   const row = (identifier: string) =>
-    page.getByRole("link", { name: identifier });
+    page
+      .getByRole("listitem")
+      .filter({ has: page.getByRole("link", { name: identifier }) });
   await expect(row(assigned.identifier)).toContainText("Assignee");
   await expect(row(delegated.identifier)).toContainText("Delegate");
   await expect(row(handedOn.identifier)).toHaveCount(0);
@@ -251,7 +253,9 @@ test("Activity groups the tasks the person created, commented on or holds a chan
     created.identifier,
   ]);
   await expect(
-    group.getByRole("link", { name: held.identifier }),
+    group
+      .getByRole("listitem")
+      .filter({ has: page.getByRole("link", { name: held.identifier }) }),
   ).toContainText("Assignee");
   await expect(
     page.getByRole("link", { name: untouched.identifier }),

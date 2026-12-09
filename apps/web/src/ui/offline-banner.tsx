@@ -1,20 +1,8 @@
-import { useSyncExternalStore } from "react";
 import { offlineMessage } from "../api.ts";
-
-function onConnectivityChange(notify: () => void): () => void {
-  window.addEventListener("online", notify);
-  window.addEventListener("offline", notify);
-  return () => {
-    window.removeEventListener("online", notify);
-    window.removeEventListener("offline", notify);
-  };
-}
+import { useOnline } from "./use-online.ts";
 
 export function OfflineBanner() {
-  const online = useSyncExternalStore(
-    onConnectivityChange,
-    () => navigator.onLine,
-  );
+  const online = useOnline();
   return (
     <div role="status">
       {online ? null : (

@@ -1,0 +1,132 @@
+import {
+  ProjectKey,
+  ViewPreferences,
+  type ViewPreferencesValues,
+} from "@resolay/schema";
+import { expect, test } from "vitest";
+import {
+  boardGrouping,
+  creating,
+  displayViews,
+  type LocalDisplay,
+  personalSave,
+  resolveDisplay,
+  savable,
+  storedDisplay,
+  untouched,
+} from "./display-options.ts";
+
+const at = "2026-12-09T10:00:00.000Z";
+
+function record(
+  type: "user" | "workspace",
+  preferences: ViewPreferencesValues,
+): ViewPreferences {
+  return ViewPreferences.parse({
+    id: `0190f6a0-0000-7000-8000-00000000000${type === "user" ? 1 : 2}`,
+    type,
+    viewType: "allTasks",
+    projectId: "0190f6a0-0000-7000-8000-0000000000e1",
+    preferences,
+    createdAt: at,
+    updatedAt: at,
+  });
+}
+
+const shared = record("workspace", {
+  layout: "board",
+  taskGrouping: "priority",
+  fieldAssignee: false,
+});
+const personal = record("user", {
+  taskGrouping: "none",
+  viewOrderingDirection: "asc",
+});
+
+test("each option comes from the person's own record, then the shared default, then the built-in default", () => {
+  expect(
+    resolveDisplay("allTasks", storedDisplay([shared, personal]), untouched),
+  ).toEqual({
+    layout: "board",
+    taskGrouping: "none",
+    viewOrdering: "priority",
+    showCompletedTasks: "all",
+    fieldPriority: true,
+    fieldAssignee: false,
+  });
+  expect(resolveDisplay("allTasks", storedDisplay([]), untouched)).toEqual(
+    displayViews.allTasks.builtIn,
+  );
+});
+
+test("a change on the page wins over both records, and after Reset to default the person's own record no longer counts", () => {
+  const stored = storedDisplay([shared, personal]);
+  const changed: LocalDisplay = {
+    base: "personal",
+    changes: { viewOrdering: "dateCreated" },
+  };
+  expect(resolveDisplay("allTasks", stored, changed)).toMatchObject({
+    taskGrouping: "none",
+    viewOrdering: "dateCreated",
+  });
+  expect(
+    resolveDisplay("allTasks", stored, { base: "shared", changes: {} }),
+  ).toMatchObject({ layout: "board", taskGrouping: "priority" });
+});
+
+test("a change saves the person's own record with their earlier options plus the change, not the shared default", () => {
+  expect(
+    personalSave("allTasks", storedDisplay([shared, personal]), {
+      base: "personal",
+      changes: { layout: "list" },
+    }),
+  ).toEqual({ taskGrouping: "none", layout: "list" });
+  expect(
+    personalSave("allTasks", storedDisplay([shared, personal]), {
+      base: "shared",
+      changes: { layout: "list" },
+    }),
+  ).toEqual({ layout: "list" });
+});
+
+test("Set as default saves every option the view offers, and leaves out those it does not, so the server takes them", () => {
+  expect(savable("allTasks", displayViews.allTasks.builtIn)).toEqual({
+    layout: "list",
+    taskGrouping: "status",
+    viewOrdering: "priority",
+    fieldPriority: true,
+    fieldAssignee: true,
+  });
+  expect(savable("myTasks", displayViews.myTasks.builtIn)).toEqual({
+    taskGrouping: "statusType",
+    viewOrdering: "priority",
+    showCompletedTasks: "none",
+    fieldPriority: true,
+    fieldAssignee: true,
+  });
+});
+
+test("a board never shows a list without grouping: no grouping becomes status grouping, and the other groupings stay", () => {
+  expect(boardGrouping("none")).toBe("status");
+  expect(boardGrouping("priority")).toBe("priority");
+});
+
+test("a project's record names its project, and a My tasks record names none", () => {
+  expect(
+    creating(
+      { viewType: "allTasks", project: ProjectKey.parse("ENG") },
+      "user",
+      { layout: "board" },
+    ),
+  ).toEqual({
+    viewType: "allTasks",
+    project: "ENG",
+    type: "user",
+    preferences: { layout: "board" },
+  });
+  expect(creating({ viewType: "myTasks" }, "workspace", {})).toEqual({
+    viewType: "myTasks",
+    type: "workspace",
+    preferences: {},
+  });
+});

@@ -15,7 +15,9 @@ export type MentionSource = {
 export function useMentionSource(project: Project): MentionSource {
   const { data: members } = useSuspenseQuery(membersQuery(project.key));
   const { data: projects } = useSuspenseQuery(projectsQuery);
-  const { data: tasks = [] } = useQuery(projectTasksQuery(project.key));
+  const { data: tasks = [] } = useQuery(
+    projectTasksQuery(project.key, "priority"),
+  );
   return {
     people: members
       .filter(({ actor }) => actor.deactivatedAt === null)

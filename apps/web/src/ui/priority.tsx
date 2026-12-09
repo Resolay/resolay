@@ -14,46 +14,52 @@ export function priorityOf(priority: Priority) {
   return priorities.find((each) => each.value === priority) ?? noPriority;
 }
 
-export function PriorityIcon({ priority }: { priority: Priority }) {
+export function PriorityIcon({
+  priority,
+  decorative = false,
+}: {
+  priority: Priority;
+  decorative?: boolean;
+}) {
   const { value, label, bars } = priorityOf(priority);
-  return (
+  const shape =
+    value === 1 ? (
+      <>
+        <rect width="14" height="14" x="1" y="1" rx="3" fill="var(--danger)" />
+        <path
+          d="M8 4.5v4M8 11.5v.01"
+          stroke="var(--surface)"
+          strokeWidth="2"
+          strokeLinecap="round"
+        />
+      </>
+    ) : (
+      [0, 1, 2].map((bar) => (
+        <rect
+          key={bar}
+          x={2 + bar * 5}
+          y={10 - bar * 3}
+          width="3"
+          height={4 + bar * 3}
+          rx="1"
+          fill={bar < bars ? "currentColor" : "var(--line)"}
+        />
+      ))
+    );
+  const className = "size-4 shrink-0 text-ink-muted";
+  return decorative ? (
+    <svg viewBox="0 0 16 16" className={className} aria-hidden>
+      {shape}
+    </svg>
+  ) : (
     <svg
       viewBox="0 0 16 16"
-      className="size-4 shrink-0 text-ink-muted"
+      className={className}
       role="img"
       aria-label={label}
     >
       <title>{label}</title>
-      {value === 1 ? (
-        <>
-          <rect
-            width="14"
-            height="14"
-            x="1"
-            y="1"
-            rx="3"
-            fill="var(--danger)"
-          />
-          <path
-            d="M8 4.5v4M8 11.5v.01"
-            stroke="var(--surface)"
-            strokeWidth="2"
-            strokeLinecap="round"
-          />
-        </>
-      ) : (
-        [0, 1, 2].map((bar) => (
-          <rect
-            key={bar}
-            x={2 + bar * 5}
-            y={10 - bar * 3}
-            width="3"
-            height={4 + bar * 3}
-            rx="1"
-            fill={bar < bars ? "currentColor" : "var(--line)"}
-          />
-        ))
-      )}
+      {shape}
     </svg>
   );
 }

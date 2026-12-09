@@ -33,10 +33,12 @@ const savedRoutes: readonly SavedRoute[] = [
   },
   {
     path: /^\/api\/v1\/tasks$/,
+    ruleOf: (_, query) => (query.get("holder") === "me" ? personal : null),
+  },
+  {
+    path: /^\/api\/v1\/view-preferences$/,
     ruleOf: (_, query) =>
-      query.get("holder") === "me" && query.get("open") === "true"
-        ? personal
-        : null,
+      query.get("viewType") === "myTasks" ? personal : null,
   },
   {
     path: /^\/api\/v1\/tasks\/([^/]+)(?:\/timeline|\/subscribers)?$/,

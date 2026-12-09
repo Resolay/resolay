@@ -24,15 +24,19 @@ import {
   listTaskSubscribersRoute,
   listTasksRoute,
   listTokensRoute,
+  listViewPreferencesRoute,
   meRoute,
   type Project,
   type ProjectId,
   ProjectKey,
+  type TaskSort,
   type User,
 } from "@resolay/schema";
 import { createClient, isProblem, ProblemError } from "@resolay/sdk";
 import { type QueryClient, queryOptions } from "@tanstack/react-query";
-import { type MyTasksView, mergeByPriority, myTasksViews } from "./my-tasks.ts";
+import { type Display, type DisplayView, sortOf } from "./display-options.ts";
+import { type MyTasksView, myTasksRequests } from "./my-tasks.ts";
+import { mergeInSortOrder, uniqueById } from "./task-list.ts";
 
 export const offlineMessage = "You're offline. Showing saved data.";
 
@@ -75,11 +79,12 @@ export function statusesQuery(key: ProjectKey) {
 
 export const myTasksQueryKey = ["tasks", "my-tasks"] as const;
 
-export function myTasksQuery(view: MyTasksView) {
+export function myTasksQuery(view: MyTasksView, display: Display) {
+  const requests = myTasksRequests(view, display);
+  const sort = sortOf[display.viewOrdering];
   return queryOptions({
-    queryKey: [...myTasksQueryKey, view],
+    queryKey: [...myTasksQueryKey, view, sort, display.showCompletedTasks],
     queryFn: async ({ signal }) => {
-      const { requests } = myTasksViews[view];
       const lists = await Promise.all(
         requests.map((query) =>
           api.requestAll(listTasksRoute, {
@@ -88,19 +93,37 @@ export function myTasksQuery(view: MyTasksView) {
           }),
         ),
       );
-      return lists.length === 1 ? lists.flat() : mergeByPriority(lists);
+      const [only] = lists;
+      return lists.length === 1 && only !== undefined
+        ? uniqueById(only)
+        : mergeInSortOrder(lists, sort);
     },
   });
 }
 
-export function projectTasksQuery(key: ProjectKey) {
+export function projectTasksQuery(key: ProjectKey, sort: TaskSort) {
   return queryOptions({
-    queryKey: ["tasks", "project", key],
-    queryFn: ({ signal }) =>
-      api.requestAll(listTasksRoute, {
-        query: { project: key, sort: "priority", limit: 200 },
-        signal,
-      }),
+    queryKey: ["tasks", "project", key, sort],
+    queryFn: async ({ signal }) =>
+      uniqueById(
+        await api.requestAll(listTasksRoute, {
+          query: { project: key, sort, limit: 200 },
+          signal,
+        }),
+      ),
+  });
+}
+
+export function viewPreferencesQuery(view: DisplayView) {
+  return queryOptions({
+    queryKey: [
+      "view-preferences",
+      view.viewType,
+      "project" in view ? view.project : null,
+    ],
+    queryFn: async ({ signal }) =>
+      (await api.request(listViewPreferencesRoute, { query: view, signal }))
+        .data,
   });
 }
 

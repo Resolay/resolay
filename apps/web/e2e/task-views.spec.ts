@@ -1,0 +1,663 @@
+import { randomBytes } from "node:crypto";
+import { expect, type Locator, type Page, test } from "@playwright/test";
+import {
+  createProjectRoute,
+  createTaskRoute,
+  listStatusesRoute,
+  listViewPreferencesRoute,
+  type Priority,
+  type Project,
+  setProjectMemberRoute,
+  type Task,
+  updateTaskRoute,
+  type ViewType,
+} from "@resolay/schema";
+import type { Client } from "@resolay/sdk";
+import { serverUrl } from "./instance.ts";
+import { newReader, type Reader, workspace } from "./people.ts";
+import { signIn } from "./sign-in.ts";
+
+function suffix() {
+  return randomBytes(3).toString("hex");
+}
+
+async function newProject(api: Client, name: string): Promise<Project> {
+  const key = `V${suffix().toUpperCase()}`;
+  return api.request(createProjectRoute, {
+    body: { key, name: `${name} ${key}` },
+  });
+}
+
+async function join(api: Client, project: Project, reader: Reader) {
+  await api.request(setProjectMemberRoute, {
+    params: { key: project.key, actorId: reader.user.id },
+    body: { role: "member" },
+  });
+}
+
+async function statusesOf(api: Client, project: Project) {
+  const { data } = await api.request(listStatusesRoute, {
+    params: { key: project.key },
+  });
+  return (name: string) => {
+    const status = data.find((each) => each.name === name);
+    if (status === undefined) throw new Error(`No status ${name}`);
+    return status.id;
+  };
+}
+
+async function newTask(
+  api: Client,
+  project: Project,
+  title: string,
+  body: { priority?: Priority; statusId?: string; assigneeId?: string } = {},
+): Promise<Task> {
+  const { task } = await api.request(createTaskRoute, {
+    body: { projectId: project.id, title, ...body } as never,
+  });
+  return task;
+}
+
+async function personalOptions(
+  reader: Reader,
+  viewType: ViewType,
+  project?: Project,
+) {
+  const { data } = await reader.api.request(listViewPreferencesRoute, {
+    query: { viewType, ...(project ? { project: project.key } : {}) },
+  });
+  return data.find((record) => record.type === "user")?.preferences ?? null;
+}
+
+async function sharedOptions(reader: Reader, project: Project) {
+  const { data } = await reader.api.request(listViewPreferencesRoute, {
+    query: { viewType: "allTasks", project: project.key },
+  });
+  return data.find((record) => record.type === "workspace")?.preferences;
+}
+
+async function openDisplay(page: Page): Promise<Locator> {
+  await page.getByRole("button", { name: "Display options" }).click();
+  const menu = page.getByRole("menu", { name: "Display options" });
+  await expect(menu).toBeVisible();
+  return menu;
+}
+
+function option(menu: Locator, group: string, name: string): Locator {
+  return menu
+    .getByRole("group", { name: group })
+    .getByRole(
+      group === "Display properties" ? "menuitemcheckbox" : "menuitemradio",
+      {
+        name,
+        exact: true,
+      },
+    );
+}
+
+function main(page: Page) {
+  return page.getByRole("main");
+}
+
+function rows(scope: Locator) {
+  return scope.locator("[data-row]");
+}
+
+function taskItem(page: Page, task: Task): Locator {
+  return main(page)
+    .getByRole("listitem")
+    .filter({ has: page.getByRole("link", { name: task.identifier }) });
+}
+
+function board(page: Page) {
+  return page.getByRole("region", { name: "Board" });
+}
+
+const identifierPattern = /[A-Z][A-Z0-9]+-\d+/;
+
+async function identifiersOf(scope: Locator): Promise<string[]> {
+  return (await rows(scope).allInnerTexts()).map(
+    (text) => text.match(identifierPattern)?.[0] ?? text,
+  );
+}
+
+test("the Display menu switches layout, grouping, ordering and the priority and assignee properties; the list leaves out empty groups and the board keeps every status; the options come back after a reload and in another browser", async ({
+  page,
+  browser,
+}) => {
+  const { api } = await workspace();
+  const project = await newProject(api, "Garden");
+  const reader = await newReader(api, project);
+  const status = await statusesOf(api, project);
+  const weed = await newTask(api, project, `Weed the beds ${suffix()}`, {
+    priority: 3,
+    statusId: status("Todo"),
+    assigneeId: reader.user.id,
+  });
+  const prune = await newTask(api, project, `Prune the roses ${suffix()}`, {
+    priority: 1,
+    statusId: status("Todo"),
+  });
+  const seeds = await newTask(api, project, `Order the seeds ${suffix()}`, {
+    statusId: status("In Progress"),
+  });
+  await signIn(page, reader.credentials);
+  await page.goto(`/projects/${project.key}`);
+
+  await expect(
+    page.getByRole("heading", { name: project.name, level: 1 }),
+  ).toBeVisible();
+  await expect(main(page).locator("h2")).toHaveText([
+    /^Todo\s*2$/,
+    /^In Progress\s*1$/,
+  ]);
+  expect(
+    await identifiersOf(page.getByRole("region", { name: "Todo" })),
+  ).toEqual([prune.identifier, weed.identifier]);
+  await expect(taskItem(page, weed)).toContainText(reader.user.displayName);
+  await expect(taskItem(page, prune)).toContainText("Unassigned");
+  await expect(
+    taskItem(page, prune).getByRole("button", { name: "Priority: Urgent" }),
+  ).toBeVisible();
+
+  let menu = await openDisplay(page);
+  await expect(option(menu, "Layout", "List")).toHaveAttribute(
+    "aria-checked",
+    "true",
+  );
+  await option(menu, "Grouping", "Priority").click();
+  await expect(main(page).locator("h2")).toHaveText([
+    /^Urgent\s*1$/,
+    /^Medium\s*1$/,
+    /^No priority\s*1$/,
+  ]);
+  await expect(
+    taskItem(page, seeds).getByText("In Progress", { exact: true }),
+  ).toBeVisible();
+
+  await option(menu, "Grouping", "No grouping").click();
+  await expect(main(page).locator("h2")).toHaveCount(0);
+  await option(menu, "Ordering", "Newest created").click();
+  await expect
+    .poll(() => identifiersOf(main(page)))
+    .toEqual([seeds.identifier, prune.identifier, weed.identifier]);
+
+  await option(menu, "Display properties", "Priority").click();
+  await expect(
+    main(page).getByRole("button", { name: /^Priority:/ }),
+  ).toHaveCount(0);
+  await option(menu, "Display properties", "Assignee").click();
+  await expect(main(page).getByText(reader.user.displayName)).toHaveCount(0);
+
+  await option(menu, "Layout", "Board").click();
+  await expect(board(page)).toBeVisible();
+  for (const name of ["Backlog", "Todo", "In Progress", "Done", "Canceled"]) {
+    await expect(
+      board(page).getByRole("region", { name, exact: true }),
+    ).toBeVisible();
+  }
+  await expect(option(menu, "Grouping", "Status")).toHaveAttribute(
+    "aria-checked",
+    "true",
+  );
+  await expect(option(menu, "Grouping", "No grouping")).toHaveCount(0);
+  await option(menu, "Layout", "List").click();
+  await expect(board(page)).toHaveCount(0);
+  await expect(main(page).locator("h2")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+
+  const saved = {
+    layout: "list",
+    taskGrouping: "none",
+    viewOrdering: "dateCreated",
+    fieldPriority: false,
+    fieldAssignee: false,
+  };
+  await expect
+    .poll(() => personalOptions(reader, "allTasks", project))
+    .toEqual(saved);
+
+  await page.reload();
+  await expect
+    .poll(() => identifiersOf(main(page)))
+    .toEqual([seeds.identifier, prune.identifier, weed.identifier]);
+  await expect(main(page).locator("h2")).toHaveCount(0);
+  await expect(
+    main(page).getByRole("button", { name: /^Priority:/ }),
+  ).toHaveCount(0);
+
+  const elsewhere = await browser.newContext({ baseURL: serverUrl.origin });
+  const other = await elsewhere.newPage();
+  await signIn(other, reader.credentials);
+  await other.goto(`/projects/${project.key}`);
+  await expect
+    .poll(() => identifiersOf(main(other)))
+    .toEqual([seeds.identifier, prune.identifier, weed.identifier]);
+  await expect(main(other).locator("h2")).toHaveCount(0);
+  menu = await openDisplay(other);
+  await expect(option(menu, "Ordering", "Newest created")).toHaveAttribute(
+    "aria-checked",
+    "true",
+  );
+  await elsewhere.close();
+});
+
+test("Set as default gives another member without options of their own the same view, and Reset to default drops a person's own options for the shared default", async ({
+  page,
+  browser,
+}) => {
+  const { api } = await workspace();
+  const project = await newProject(api, "Kitchen");
+  const first = await newReader(api, project);
+  const second = await newReader(api, project);
+  const task = await newTask(api, project, `Descale the kettle ${suffix()}`, {
+    priority: 2,
+  });
+  await signIn(page, first.credentials);
+  await page.goto(`/projects/${project.key}`);
+  const menu = await openDisplay(page);
+  await option(menu, "Layout", "Board").click();
+  await option(menu, "Grouping", "Priority").click();
+  await menu.getByRole("menuitem", { name: "Set as default" }).click();
+  await expect
+    .poll(() => sharedOptions(second, project))
+    .toEqual({
+      layout: "board",
+      taskGrouping: "priority",
+      viewOrdering: "priority",
+      fieldPriority: true,
+      fieldAssignee: true,
+    });
+
+  const elsewhere = await browser.newContext({ baseURL: serverUrl.origin });
+  const other = await elsewhere.newPage();
+  await signIn(other, second.credentials);
+  await other.goto(`/projects/${project.key}`);
+  await expect(board(other)).toBeVisible();
+  await expect(board(other).getByRole("heading", { level: 2 })).toHaveText([
+    /^Urgent\s*0$/,
+    /^High\s*1$/,
+    /^Medium\s*0$/,
+    /^Low\s*0$/,
+    /^No priority\s*0$/,
+  ]);
+  await expect(
+    board(other)
+      .getByRole("region", { name: "High" })
+      .getByRole("link", { name: task.identifier }),
+  ).toBeVisible();
+
+  const theirs = await openDisplay(other);
+  await option(theirs, "Layout", "List").click();
+  await expect(board(other)).toHaveCount(0);
+  await expect
+    .poll(() => personalOptions(second, "allTasks", project))
+    .toEqual({ layout: "list" });
+  await theirs.getByRole("menuitem", { name: "Reset to default" }).click();
+  await expect(board(other)).toBeVisible();
+  await expect
+    .poll(() => personalOptions(second, "allTasks", project))
+    .toBeNull();
+  await other.reload();
+  await expect(board(other)).toBeVisible();
+  await elsewhere.close();
+});
+
+test("view=board and view=list in the address override the layout for that visit and are never saved", async ({
+  page,
+}) => {
+  const { api } = await workspace();
+  const project = await newProject(api, "Workshop");
+  const reader = await newReader(api, project);
+  const task = await newTask(api, project, `Sharpen the chisels ${suffix()}`);
+  const saves: string[] = [];
+  page.on("request", (request) => {
+    if (
+      request.method() !== "GET" &&
+      new URL(request.url()).pathname.startsWith("/api/v1/view-preferences")
+    ) {
+      saves.push(request.url());
+    }
+  });
+  await signIn(page, reader.credentials);
+
+  await page.goto(`/projects/${project.key}?view=board`);
+  await expect(
+    board(page).getByRole("link", { name: task.identifier }),
+  ).toBeVisible();
+  const menu = await openDisplay(page);
+  await expect(option(menu, "Layout", "Board")).toHaveAttribute(
+    "aria-checked",
+    "true",
+  );
+  await page.keyboard.press("Escape");
+  await page.goto(`/projects/${project.key}`);
+  await expect(page.getByRole("link", { name: task.identifier })).toBeVisible();
+  await expect(board(page)).toHaveCount(0);
+  expect(saves).toEqual([]);
+  expect(await personalOptions(reader, "allTasks", project)).toBeNull();
+
+  await option(await openDisplay(page), "Layout", "Board").click();
+  await expect(board(page)).toBeVisible();
+  await expect
+    .poll(() => personalOptions(reader, "allTasks", project))
+    .toEqual({ layout: "board" });
+  await page.goto(`/projects/${project.key}?view=list`);
+  await expect(page.getByRole("link", { name: task.identifier })).toBeVisible();
+  await expect(board(page)).toHaveCount(0);
+  expect(await personalOptions(reader, "allTasks", project)).toEqual({
+    layout: "board",
+  });
+
+  const menuAgain = await openDisplay(page);
+  await menuAgain.getByRole("menuitem", { name: "Set as default" }).click();
+  await expect
+    .poll(() => sharedOptions(reader, project))
+    .toMatchObject({ layout: "list" });
+});
+
+test("a project whose tasks span two pages lists each task once in priority order with ties by ID, a superseded ordering never replaces the current one, Back returns to the opened row and its scroll position, and each project keeps its own options", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  const { api } = await workspace();
+  const project = await newProject(api, "Archive");
+  const reader = await newReader(api, project);
+  const created: Task[] = [];
+  for (let batch = 0; batch < 21; batch++) {
+    created.push(
+      ...(await Promise.all(
+        Array.from({ length: 10 }, (_, index) =>
+          newTask(api, project, `Box ${batch * 10 + index}`, {
+            priority: batch * 10 + index < 3 ? 2 : 3,
+          }),
+        ),
+      )),
+    );
+  }
+  const rank = (task: Task) => (task.priority === 0 ? 5 : task.priority);
+  const byPriority = [...created]
+    .sort((a, b) => rank(a) - rank(b) || (a.id < b.id ? -1 : 1))
+    .map((task) => task.identifier);
+  const newest = [...created]
+    .sort((a, b) => (a.id < b.id ? 1 : -1))
+    .map((task) => task.identifier);
+  await signIn(page, reader.credentials);
+  await page.goto(`/projects/${project.key}`);
+
+  await expect(
+    page.getByRole("heading", { name: project.name, level: 1 }).locator(".."),
+  ).toContainText("210");
+  await expect(rows(main(page))).toHaveCount(210);
+  expect(await identifiersOf(main(page))).toEqual(byPriority);
+
+  await page.route("**/api/v1/tasks?*sort=-updatedAt*", async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 1_500));
+    await route.continue().catch(() => {});
+  });
+  const menu = await openDisplay(page);
+  await option(menu, "Ordering", "Recently updated").click();
+  await option(menu, "Ordering", "Newest created").click();
+  await page.keyboard.press("Escape");
+  await expect.poll(() => identifiersOf(main(page))).toEqual(newest);
+  await page.waitForTimeout(2_000);
+  expect(await identifiersOf(main(page))).toEqual(newest);
+  await page.unrouteAll({ behavior: "ignoreErrors" });
+
+  const opened = rows(main(page)).nth(150);
+  await opened.scrollIntoViewIfNeeded();
+  const scrollY = () => page.evaluate<number>("window.scrollY");
+  const scrolled = await scrollY();
+  expect(scrolled).toBeGreaterThan(0);
+  const openedIdentifier = newest[150] ?? "";
+  await opened.click();
+  await expect(page).toHaveURL(`/tasks/${openedIdentifier}`);
+  await page.goBack();
+  await expect(page.locator(":focus")).toHaveAttribute(
+    "href",
+    `/tasks/${openedIdentifier}`,
+  );
+  await expect.poll(scrollY).toBeGreaterThan(scrolled - 50);
+  expect(await scrollY()).toBeLessThan(scrolled + 50);
+
+  const second = await newProject(api, "Attic");
+  await join(api, second, reader);
+  await newTask(api, second, `Lamp ${suffix()}`);
+  await page.goto(`/projects/${second.key}`);
+  await option(await openDisplay(page), "Grouping", "Priority").click();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("region", { name: "No priority" })).toBeVisible();
+  await expect
+    .poll(() => personalOptions(reader, "allTasks", second))
+    .toEqual({ taskGrouping: "priority" });
+
+  await page.goto(`/projects/${project.key}`);
+  await expect(page.getByRole("region", { name: "Backlog" })).toBeVisible();
+  await page.goBack();
+  await expect(page.getByRole("region", { name: "No priority" })).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole("region", { name: "No priority" })).toBeVisible();
+  await page.goto(`/projects/${project.key}`);
+  await expect.poll(() => identifiersOf(main(page))).toEqual(newest);
+});
+
+test("a status changes from the keyboard through its labeled picker; a stale change refreshes the list and says so without moving the task; offline the pickers are unavailable", async ({
+  page,
+  context,
+}) => {
+  const { api } = await workspace();
+  const project = await newProject(api, "Bakery");
+  const reader = await newReader(api, project);
+  const loaf = await newTask(api, project, `Knead the dough ${suffix()}`);
+  await signIn(page, reader.credentials);
+  await page.goto(`/projects/${project.key}`);
+  const backlog = page.getByRole("region", { name: "Backlog" });
+  await expect(
+    backlog.getByRole("link", { name: loaf.identifier }),
+  ).toBeVisible();
+
+  await page.keyboard.press("j");
+  await expect(page.getByRole("link", { name: loaf.identifier })).toBeFocused();
+  await page.keyboard.press("Tab");
+  const statusPicker = taskItem(page, loaf).getByRole("button", {
+    name: "Status: Backlog",
+  });
+  await expect(statusPicker).toBeFocused();
+  await page.keyboard.press("Enter");
+  const statusMenu = page.getByRole("menu", { name: "Status" });
+  await expect(
+    statusMenu.getByRole("menuitem", { name: "Backlog" }),
+  ).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(
+    statusMenu.getByRole("menuitem", { name: "Todo" }),
+  ).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(
+    statusMenu.getByRole("menuitem", { name: "In Progress" }),
+  ).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(
+    page
+      .getByRole("region", { name: "In Progress" })
+      .getByRole("link", { name: loaf.identifier }),
+  ).toBeVisible();
+  await expect(backlog).toHaveCount(0);
+  await expect(page.getByRole("link", { name: loaf.identifier })).toBeFocused();
+
+  await api.request(updateTaskRoute, {
+    params: { ref: loaf.identifier },
+    body: { priority: 2 },
+  });
+  await taskItem(page, loaf)
+    .getByRole("button", { name: "Priority: No priority" })
+    .click();
+  await page
+    .getByRole("menu", { name: "Priority" })
+    .getByRole("menuitem", { name: "Urgent" })
+    .click();
+  await expect(page.getByRole("alert")).toContainText(
+    `${loaf.identifier} changed since the list loaded`,
+  );
+  await expect(
+    taskItem(page, loaf).getByRole("button", { name: "Priority: High" }),
+  ).toBeVisible();
+
+  await context.setOffline(true);
+  await expect(
+    page.getByRole("status").filter({ hasText: "You're offline" }),
+  ).toBeVisible();
+  await expect(page.getByRole("link", { name: loaf.identifier })).toBeVisible();
+  await expect(
+    taskItem(page, loaf).getByRole("button", { name: "Status: In Progress" }),
+  ).toBeDisabled();
+  await expect(
+    taskItem(page, loaf).getByRole("button", { name: "Priority: High" }),
+  ).toBeDisabled();
+  await context.setOffline(false);
+});
+
+test("a Display change made offline applies to the open page only, and the menu says it was not saved", async ({
+  page,
+  context,
+}) => {
+  const { api } = await workspace();
+  const project = await newProject(api, "Boathouse");
+  const reader = await newReader(api, project);
+  await newTask(api, project, `Patch the hull ${suffix()}`);
+  await signIn(page, reader.credentials);
+  await page.goto(`/projects/${project.key}`);
+  await expect(page.getByRole("region", { name: "Backlog" })).toBeVisible();
+
+  await context.setOffline(true);
+  const menu = await openDisplay(page);
+  await option(menu, "Grouping", "Priority").click();
+  await expect(page.getByRole("region", { name: "No priority" })).toBeVisible();
+  await expect(
+    menu.getByText("Not saved. These options apply to this page only."),
+  ).toBeVisible({ timeout: 5_000 });
+  await page.keyboard.press("Escape");
+  await context.setOffline(false);
+
+  expect(await personalOptions(reader, "allTasks", project)).toBeNull();
+  await page.reload();
+  await expect(page.getByRole("region", { name: "Backlog" })).toBeVisible();
+});
+
+test("an empty project says so, an empty board column keeps its heading, and a failed load shows an error with Try again instead of an empty list", async ({
+  page,
+}) => {
+  const { api } = await workspace();
+  const empty = await newProject(api, "Shed");
+  const reader = await newReader(api, empty);
+  await signIn(page, reader.credentials);
+  await page.goto(`/projects/${empty.key}`);
+  await expect(page.getByText("No tasks yet")).toBeVisible();
+  await expect(page.getByRole("button", { name: "New task" })).toBeVisible();
+
+  const project = await newProject(api, "Pantry");
+  await join(api, project, reader);
+  const jar = await newTask(api, project, `Label the jars ${suffix()}`);
+  await page.goto(`/projects/${project.key}?view=board`);
+  const todo = board(page).getByRole("region", { name: "Todo" });
+  await expect(todo.getByRole("heading", { name: /^Todo/ })).toHaveText(
+    /^Todo\s*0$/,
+  );
+  await expect(rows(todo)).toHaveCount(0);
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(
+    await board(page).evaluate(
+      (element) => element.scrollWidth > element.clientWidth,
+    ),
+  ).toBe(true);
+  expect(
+    await page.evaluate<boolean>(
+      "document.documentElement.scrollWidth <= window.innerWidth",
+    ),
+  ).toBe(true);
+  await page.setViewportSize({ width: 1280, height: 720 });
+
+  await page.route(`**/api/v1/tasks?*project=${project.key}*`, (route) =>
+    route.abort(),
+  );
+  await page.goto(`/projects/${project.key}`);
+  await expect(page.getByText("Something went wrong")).toBeVisible({
+    timeout: 15_000,
+  });
+  await expect(page.getByText("No tasks yet")).toHaveCount(0);
+  await page.unrouteAll({ behavior: "ignoreErrors" });
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(page.getByRole("link", { name: jar.identifier })).toBeVisible();
+});
+
+test("each My tasks tab has its own Display options without a layout, saved for the person, and the Activity tab alone groups by activity date", async ({
+  page,
+}) => {
+  const { api, project } = await workspace();
+  const reader = await newReader(api, project);
+  const status = await statusesOf(api, project);
+  const urgent = await newTask(api, project, `Call the plumber ${suffix()}`, {
+    priority: 1,
+    assigneeId: reader.user.id,
+    statusId: status("Todo"),
+  });
+  const finished = await newTask(api, project, `Pay the bill ${suffix()}`, {
+    assigneeId: reader.user.id,
+    statusId: status("Done"),
+  });
+  await signIn(page, reader.credentials);
+  await expect(
+    page.getByRole("link", { name: urgent.identifier }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: finished.identifier }),
+  ).toHaveCount(0);
+
+  const menu = await openDisplay(page);
+  await expect(menu.getByRole("group", { name: "Layout" })).toHaveCount(0);
+  await expect(option(menu, "Grouping", "Activity date")).toHaveCount(0);
+  await option(menu, "Grouping", "Priority").click();
+  await option(menu, "Completed tasks", "All").click();
+  await page.keyboard.press("Escape");
+  await expect(
+    page.getByRole("region", { name: "Urgent" }).getByRole("link", {
+      name: urgent.identifier,
+    }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("region", { name: "No priority" }).getByRole("link", {
+      name: finished.identifier,
+    }),
+  ).toBeVisible();
+  await expect
+    .poll(() => personalOptions(reader, "myTasks"))
+    .toEqual({ taskGrouping: "priority", showCompletedTasks: "all" });
+
+  await page.reload();
+  await expect(
+    page.getByRole("region", { name: "No priority" }).getByRole("link", {
+      name: finished.identifier,
+    }),
+  ).toBeVisible();
+
+  const tabs = page.getByRole("navigation", { name: "My tasks" });
+  await tabs.getByRole("link", { name: "Created" }).click();
+  await expect(page).toHaveURL("/my-tasks/created");
+  const created = await openDisplay(page);
+  await expect(option(created, "Grouping", "No grouping")).toHaveAttribute(
+    "aria-checked",
+    "true",
+  );
+  await page.keyboard.press("Escape");
+  await tabs.getByRole("link", { name: "Activity" }).click();
+  await expect(page).toHaveURL("/my-tasks/activity");
+  const activity = await openDisplay(page);
+  await expect(option(activity, "Grouping", "Activity date")).toHaveAttribute(
+    "aria-checked",
+    "true",
+  );
+  await expect(option(activity, "Ordering", "Recent activity")).toHaveAttribute(
+    "aria-checked",
+    "true",
+  );
+});
