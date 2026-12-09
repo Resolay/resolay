@@ -467,6 +467,7 @@ test("below 1024 pixels the page is one column: a labeled Properties section aft
   await expect(activity(page)).toContainText("Start with the climbers.");
 
   await page.setViewportSize({ width: 1280, height: 800 });
+  await expect(page.getByRole("navigation", { name: "Main" })).toBeVisible();
   await expect(toggle).toBeHidden();
   await expect(
     properties(page).getByRole("button", { name: "Status: Backlog" }),
