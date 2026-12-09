@@ -3957,6 +3957,513 @@
         ],
         "description": "The browser's `PushSubscription.toJSON()`, plus `vapidPublicKey` and `channel`."
       },
+      "ViewPreferences": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/ViewPreferencesId"
+          },
+          "type": {
+            "$ref": "#/components/schemas/ViewPreferencesType"
+          },
+          "viewType": {
+            "$ref": "#/components/schemas/ViewType"
+          },
+          "projectId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The project of an `allTasks` view. Null for the other view types."
+          },
+          "preferences": {
+            "$ref": "#/components/schemas/ViewPreferencesValues"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "type",
+          "viewType",
+          "projectId",
+          "preferences",
+          "createdAt",
+          "updatedAt"
+        ]
+      },
+      "ViewPreferencesId": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "ViewPreferencesType": {
+        "type": "string",
+        "enum": [
+          "user",
+          "workspace"
+        ],
+        "description": "`user` is the caller's own preferences for a view. `workspace` is the view's shared default, which anyone who can see the view writes."
+      },
+      "ViewType": {
+        "type": "string",
+        "enum": [
+          "allTasks",
+          "myTasks",
+          "myTasksCreatedByMe",
+          "myTasksSubscribedTo",
+          "myTasksActivity"
+        ],
+        "description": "`allTasks` is a project's task view. The others are the tabs of My tasks."
+      },
+      "ViewPreferencesValues": {
+        "type": "object",
+        "properties": {
+          "layout": {
+            "type": "string",
+            "enum": [
+              "list",
+              "board"
+            ]
+          },
+          "taskGrouping": {
+            "type": "string",
+            "enum": [
+              "status",
+              "statusType",
+              "priority",
+              "activityDate",
+              "none"
+            ]
+          },
+          "viewOrdering": {
+            "type": "string",
+            "enum": [
+              "priority",
+              "dateCreated",
+              "dateUpdated",
+              "dateMyActivity"
+            ]
+          },
+          "viewOrderingDirection": {
+            "type": "string",
+            "enum": [
+              "asc",
+              "desc"
+            ]
+          },
+          "showCompletedTasks": {
+            "type": "string",
+            "enum": [
+              "all",
+              "none"
+            ]
+          },
+          "fieldPriority": {
+            "type": "boolean"
+          },
+          "fieldAssignee": {
+            "type": "boolean"
+          }
+        },
+        "description": "The keys and values the record's view type takes. A stored key or value the view type no longer takes is left out."
+      },
+      "CreateViewPreferences": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "$ref": "#/components/schemas/ViewPreferencesType"
+              },
+              "viewType": {
+                "type": "string",
+                "enum": [
+                  "allTasks"
+                ]
+              },
+              "preferences": {
+                "type": "object",
+                "properties": {
+                  "layout": {
+                    "type": "string",
+                    "enum": [
+                      "list",
+                      "board"
+                    ]
+                  },
+                  "taskGrouping": {
+                    "type": "string",
+                    "enum": [
+                      "status",
+                      "priority",
+                      "none"
+                    ]
+                  },
+                  "viewOrdering": {
+                    "type": "string",
+                    "enum": [
+                      "priority",
+                      "dateCreated",
+                      "dateUpdated"
+                    ]
+                  },
+                  "viewOrderingDirection": {
+                    "type": "string",
+                    "enum": [
+                      "asc",
+                      "desc"
+                    ]
+                  },
+                  "fieldPriority": {
+                    "type": "boolean"
+                  },
+                  "fieldAssignee": {
+                    "type": "boolean"
+                  }
+                },
+                "additionalProperties": false
+              },
+              "project": {
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/ProjectKey"
+                  },
+                  {
+                    "description": "A project key, or a key the project used before."
+                  }
+                ]
+              }
+            },
+            "required": [
+              "type",
+              "viewType",
+              "preferences",
+              "project"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "$ref": "#/components/schemas/ViewPreferencesType"
+              },
+              "viewType": {
+                "type": "string",
+                "enum": [
+                  "myTasks"
+                ]
+              },
+              "preferences": {
+                "type": "object",
+                "properties": {
+                  "taskGrouping": {
+                    "type": "string",
+                    "enum": [
+                      "statusType",
+                      "priority",
+                      "none"
+                    ]
+                  },
+                  "viewOrdering": {
+                    "type": "string",
+                    "enum": [
+                      "priority",
+                      "dateCreated",
+                      "dateUpdated"
+                    ]
+                  },
+                  "viewOrderingDirection": {
+                    "type": "string",
+                    "enum": [
+                      "asc",
+                      "desc"
+                    ]
+                  },
+                  "showCompletedTasks": {
+                    "type": "string",
+                    "enum": [
+                      "all",
+                      "none"
+                    ]
+                  },
+                  "fieldPriority": {
+                    "type": "boolean"
+                  },
+                  "fieldAssignee": {
+                    "type": "boolean"
+                  }
+                },
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "type",
+              "viewType",
+              "preferences"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "$ref": "#/components/schemas/ViewPreferencesType"
+              },
+              "viewType": {
+                "type": "string",
+                "enum": [
+                  "myTasksCreatedByMe"
+                ]
+              },
+              "preferences": {
+                "type": "object",
+                "properties": {
+                  "taskGrouping": {
+                    "type": "string",
+                    "enum": [
+                      "statusType",
+                      "priority",
+                      "none"
+                    ]
+                  },
+                  "viewOrdering": {
+                    "type": "string",
+                    "enum": [
+                      "priority",
+                      "dateCreated",
+                      "dateUpdated"
+                    ]
+                  },
+                  "viewOrderingDirection": {
+                    "type": "string",
+                    "enum": [
+                      "asc",
+                      "desc"
+                    ]
+                  },
+                  "showCompletedTasks": {
+                    "type": "string",
+                    "enum": [
+                      "all",
+                      "none"
+                    ]
+                  },
+                  "fieldPriority": {
+                    "type": "boolean"
+                  },
+                  "fieldAssignee": {
+                    "type": "boolean"
+                  }
+                },
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "type",
+              "viewType",
+              "preferences"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "$ref": "#/components/schemas/ViewPreferencesType"
+              },
+              "viewType": {
+                "type": "string",
+                "enum": [
+                  "myTasksSubscribedTo"
+                ]
+              },
+              "preferences": {
+                "type": "object",
+                "properties": {
+                  "taskGrouping": {
+                    "type": "string",
+                    "enum": [
+                      "statusType",
+                      "priority",
+                      "none"
+                    ]
+                  },
+                  "viewOrdering": {
+                    "type": "string",
+                    "enum": [
+                      "priority",
+                      "dateCreated",
+                      "dateUpdated"
+                    ]
+                  },
+                  "viewOrderingDirection": {
+                    "type": "string",
+                    "enum": [
+                      "asc",
+                      "desc"
+                    ]
+                  },
+                  "showCompletedTasks": {
+                    "type": "string",
+                    "enum": [
+                      "all",
+                      "none"
+                    ]
+                  },
+                  "fieldPriority": {
+                    "type": "boolean"
+                  },
+                  "fieldAssignee": {
+                    "type": "boolean"
+                  }
+                },
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "type",
+              "viewType",
+              "preferences"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "$ref": "#/components/schemas/ViewPreferencesType"
+              },
+              "viewType": {
+                "type": "string",
+                "enum": [
+                  "myTasksActivity"
+                ]
+              },
+              "preferences": {
+                "type": "object",
+                "properties": {
+                  "taskGrouping": {
+                    "type": "string",
+                    "enum": [
+                      "statusType",
+                      "priority",
+                      "activityDate",
+                      "none"
+                    ]
+                  },
+                  "viewOrdering": {
+                    "type": "string",
+                    "enum": [
+                      "priority",
+                      "dateCreated",
+                      "dateUpdated",
+                      "dateMyActivity"
+                    ]
+                  },
+                  "viewOrderingDirection": {
+                    "type": "string",
+                    "enum": [
+                      "asc",
+                      "desc"
+                    ]
+                  },
+                  "showCompletedTasks": {
+                    "type": "string",
+                    "enum": [
+                      "all",
+                      "none"
+                    ]
+                  },
+                  "fieldPriority": {
+                    "type": "boolean"
+                  },
+                  "fieldAssignee": {
+                    "type": "boolean"
+                  }
+                },
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "type",
+              "viewType",
+              "preferences"
+            ],
+            "additionalProperties": false
+          }
+        ],
+        "description": "Each view type takes only its own keys and values. `allTasks` needs `project`, and the other view types take none."
+      },
+      "UpdateViewPreferences": {
+        "type": "object",
+        "properties": {
+          "preferences": {
+            "type": "object",
+            "properties": {
+              "layout": {
+                "type": "string",
+                "enum": [
+                  "list",
+                  "board"
+                ]
+              },
+              "taskGrouping": {
+                "type": "string",
+                "enum": [
+                  "status",
+                  "statusType",
+                  "priority",
+                  "activityDate",
+                  "none"
+                ]
+              },
+              "viewOrdering": {
+                "type": "string",
+                "enum": [
+                  "priority",
+                  "dateCreated",
+                  "dateUpdated",
+                  "dateMyActivity"
+                ]
+              },
+              "viewOrderingDirection": {
+                "type": "string",
+                "enum": [
+                  "asc",
+                  "desc"
+                ]
+              },
+              "showCompletedTasks": {
+                "type": "string",
+                "enum": [
+                  "all",
+                  "none"
+                ]
+              },
+              "fieldPriority": {
+                "type": "boolean"
+              },
+              "fieldAssignee": {
+                "type": "boolean"
+              }
+            },
+            "additionalProperties": false,
+            "description": "Replaces the stored preferences whole, and `{}` empties them. The record's view type takes only its own keys and values, as on create."
+          }
+        },
+        "required": [
+          "preferences"
+        ],
+        "additionalProperties": false
+      },
       "EventsPage": {
         "type": "object",
         "properties": {
@@ -16561,6 +17068,335 @@
           },
           "429": {
             "description": "Three test requests in the last minute. Retry after the `Retry-After` header.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/view-preferences": {
+      "get": {
+        "operationId": "listViewPreferences",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "$ref": "#/components/schemas/ViewType"
+            },
+            "required": true,
+            "description": "`allTasks` is a project's task view. The others are the tabs of My tasks.",
+            "name": "viewType",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/ProjectKey"
+                },
+                {
+                  "description": "A project key, or a key the project used before. Required for `allTasks`, and refused for the other view types."
+                }
+              ]
+            },
+            "required": false,
+            "description": "A project key, or a key the project used before. Required for `allTasks`, and refused for the other view types.",
+            "name": "project",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The caller's own record and the shared default of the view, each when it exists.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/ViewPreferences"
+                      }
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is an agent, or the credentials lack the scope this needs.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such project is visible to the caller.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "createViewPreferences",
+        "description": "Saves a view's preferences: the caller's own with `user`, or the view's shared default with `workspace`. A record of the same type, view type, and project is replaced, so a retry converges.",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateViewPreferences"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The saved record.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ViewPreferences"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is an agent, or the credentials lack the scope this needs.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such project is visible to the caller.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/view-preferences/{id}": {
+      "patch": {
+        "operationId": "updateViewPreferences",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "$ref": "#/components/schemas/ViewPreferencesId"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateViewPreferences"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The updated record.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ViewPreferences"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is an agent, or the credentials lack the scope this needs.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such record is visible to the caller: it is another person's own, or of a project the caller cannot see.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteViewPreferences",
+        "description": "Deletes the caller's own record, also of a project the caller no longer sees. A shared default is not deleted. Empty it with `{}` instead.",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "$ref": "#/components/schemas/ViewPreferencesId"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The record is gone, or was already."
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden`: the record is a shared default, or the credentials lack the `tasks:write` scope. `humans-only`: the caller is an agent.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The record is another person's own, or of a project the caller cannot see.",
             "content": {
               "application/problem+json": {
                 "schema": {

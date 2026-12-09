@@ -28,6 +28,9 @@ import {
   type TaskChangeId,
   type TaskChanges,
   type TaskId,
+  type ViewPreferencesId,
+  ViewPreferencesType,
+  ViewType,
   type WebhookFilter,
   WorkspaceRole,
 } from "@resolay/schema";
@@ -1023,6 +1026,46 @@ export const notificationSettings = pgTable("notification_settings", {
     .notNull()
     .$type<NotificationSettings["notificationChannelPreferences"]>(),
 });
+
+export const viewPreferences = pgTable(
+  "view_preferences",
+  {
+    id: uuidv7().primaryKey().$type<ViewPreferencesId>(),
+    type: text().notNull().$type<ViewPreferencesType>(),
+    viewType: text().notNull().$type<ViewType>(),
+    projectId: uuid()
+      .references(() => project.id)
+      .$type<ProjectId>(),
+    userId: uuid()
+      .references(() => appUser.actorId)
+      .$type<ActorId>(),
+    preferences: jsonb().notNull().default({}).$type<unknown>(),
+    createdAt: instant().notNull().defaultNow(),
+    updatedAt: instant().notNull().defaultNow(),
+  },
+  (table) => [
+    check(
+      "view_preferences_type",
+      sql`${table.type} IN (${literalList(ViewPreferencesType.options)})`,
+    ),
+    check(
+      "view_preferences_view_type",
+      sql`${table.viewType} IN (${literalList(ViewType.options)})`,
+    ),
+    check(
+      "view_preferences_owner",
+      sql`(${table.type} = 'user') = (${table.userId} IS NOT NULL)`,
+    ),
+    check(
+      "view_preferences_project",
+      sql`(${table.viewType} = 'allTasks') = (${table.projectId} IS NOT NULL)`,
+    ),
+    unique("view_preferences_scope")
+      .on(table.type, table.viewType, table.projectId, table.userId)
+      .nullsNotDistinct(),
+    index("view_preferences_user").on(table.userId),
+  ],
+);
 
 export const notificationEmail = pgTable(
   "notification_email",
