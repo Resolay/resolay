@@ -64,7 +64,7 @@ export function AppShell() {
         <div className="flex">
           <aside className="sticky top-0 flex h-dvh w-rail shrink-0 flex-col border-line border-r">
             {inSettings ? (
-              <SettingsNav backToApp={backToApp} actions={<ShellActions />} />
+              <SettingsNav backToApp={backToApp} />
             ) : (
               <WorkspaceSidebar
                 workspaceName={workspaceName}
@@ -95,25 +95,27 @@ export function AppShell() {
                 <SettingsNav backToApp={backToApp} />
               </NavigationDrawer>
             ) : (
-              <NavigationDrawer
-                title={workspaceName}
-                trigger={
-                  <button
-                    type="button"
-                    aria-label="Open navigation"
-                    className="grid size-8 place-items-center rounded-md text-ink-muted hover:bg-hover hover:text-ink"
-                  >
-                    <MenuIcon />
-                  </button>
-                }
-              >
-                <WorkspaceSidebar workspaceName={workspaceName} />
-              </NavigationDrawer>
+              <>
+                <NavigationDrawer
+                  title={workspaceName}
+                  trigger={
+                    <button
+                      type="button"
+                      aria-label="Open navigation"
+                      className="grid size-8 place-items-center rounded-md text-ink-muted hover:bg-hover hover:text-ink"
+                    >
+                      <MenuIcon />
+                    </button>
+                  }
+                >
+                  <WorkspaceSidebar workspaceName={workspaceName} />
+                </NavigationDrawer>
+                <span className="min-w-0 flex-1 truncate font-semibold">
+                  {workspaceName}
+                </span>
+                <ShellActions />
+              </>
             )}
-            <span className="min-w-0 flex-1 truncate font-semibold">
-              {inSettings ? null : workspaceName}
-            </span>
-            <ShellActions />
           </header>
           <main>
             <Outlet />
@@ -361,13 +363,7 @@ function ProjectName({ project }: { project: Project }) {
   );
 }
 
-function SettingsNav({
-  backToApp,
-  actions = null,
-}: {
-  backToApp: AppPage;
-  actions?: ReactNode;
-}) {
+function SettingsNav({ backToApp }: { backToApp: AppPage }) {
   const { data: me } = useSuspenseQuery(meQuery);
   const { data: projects } = useSuspenseQuery(projectsQuery);
   const managed = projects.filter((project) => managesProject(project, me));
@@ -376,19 +372,16 @@ function SettingsNav({
       aria-label="Settings"
       className="flex min-h-0 flex-1 flex-col gap-px overflow-y-auto p-2"
     >
-      <div className="flex items-center gap-1">
-        <Link
-          to={backToApp.pathname}
-          search={backToApp.search}
-          hash={backToApp.hash}
-          activeOptions={{ exact: true }}
-          className={`${sidebarItem} min-w-0 flex-1`}
-        >
-          <Chevron className="rotate-90" />
-          Back to app
-        </Link>
-        {actions}
-      </div>
+      <Link
+        to={backToApp.pathname}
+        search={backToApp.search}
+        hash={backToApp.hash}
+        activeOptions={{ exact: true }}
+        className={sidebarItem}
+      >
+        <Chevron className="rotate-90" />
+        Back to app
+      </Link>
       <SettingsSection title="Account">
         <li>
           <Link to="/settings/notifications" className={sidebarItem}>

@@ -18,7 +18,7 @@ async function expectNoHorizontalScroll(page: Page) {
   ).toBe(true);
 }
 
-test("a member's settings list their account pages and only the projects they administer, with no Administration in the settings, the workspace menu or the command menu, and the pages they may not manage or that do not exist are refused inside the settings", async ({
+test("a member's settings list their account pages and only the projects they administer, with no Administration in the settings, the workspace menu or the command menu, no command menu or create buttons while Ctrl+K and C still open them, and the pages they may not manage or that do not exist are refused inside the settings", async ({
   page,
 }) => {
   const { api, project } = await workspace();
@@ -45,8 +45,6 @@ test("a member's settings list their account pages and only the projects they ad
   await expect(nav).toMatchAriaSnapshot(`
     - navigation "Settings":
       - link "Back to app"
-      - button "Command menu"
-      - button "Create new task"
       - heading "Account"
       - list:
         - listitem:
@@ -59,6 +57,12 @@ test("a member's settings list their account pages and only the projects they ad
           - link "${administered.name}"
   `);
   await expect(page.getByRole("navigation", { name: "Main" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Command menu" })).toHaveCount(
+    0,
+  );
+  await expect(
+    page.getByRole("button", { name: "Create new task" }),
+  ).toHaveCount(0);
   await expect(
     nav.getByRole("link", { name: "Notifications" }),
   ).toHaveAttribute("aria-current", "page");
@@ -85,6 +89,12 @@ test("a member's settings list their account pages and only the projects they ad
   ).toHaveCount(0);
   await commands.filter({ hasText: "Go to Settings" }).click();
   await expect(page).toHaveURL("/settings/notifications");
+  await expect(palette).toHaveCount(0);
+
+  await page.keyboard.press("c");
+  await expect(page.getByRole("dialog", { name: "New task" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
 
   for (const refused of ["/settings/security", "/settings/nowhere"]) {
     await page.goto(refused);
@@ -166,9 +176,12 @@ test("below 768 pixels a deep settings URL opens as it is, a Settings control sh
     page.getByRole("heading", { name: "Security & access", level: 1 }),
   ).toBeVisible();
   await expect(page.getByRole("navigation", { name: "Settings" })).toBeHidden();
+  await expect(page.getByRole("button", { name: "Command menu" })).toHaveCount(
+    0,
+  );
   await expect(
-    page.getByRole("button", { name: "Command menu" }),
-  ).toBeVisible();
+    page.getByRole("button", { name: "Create new task" }),
+  ).toHaveCount(0);
   await expectNoHorizontalScroll(page);
 
   const control = page.getByRole("button", { name: "Settings" });
