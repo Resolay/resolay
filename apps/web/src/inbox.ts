@@ -3,7 +3,7 @@ import type {
   NotificationId,
   NotificationType,
 } from "@resolay/schema";
-import { insideKeyOwner } from "./ui/use-row-navigation.ts";
+import { insideKeyOwner } from "./shell-keys.ts";
 
 const inboxPhrases: Record<NotificationType, string> = {
   taskAssignedToYou: "assigned you",

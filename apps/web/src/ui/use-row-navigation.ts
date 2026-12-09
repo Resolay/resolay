@@ -1,4 +1,9 @@
 import { useEffect, useRef } from "react";
+import {
+  composing,
+  insideKeyOwner,
+  singleKeyShortcutsOn,
+} from "../shell-keys.ts";
 
 const steps: Partial<Record<string, 1 | -1>> = {
   j: 1,
@@ -7,39 +12,48 @@ const steps: Partial<Record<string, 1 | -1>> = {
   ArrowUp: -1,
 };
 
-const ownsKeys =
-  'input, textarea, select, [contenteditable="true"], [role="menu"], [role="dialog"]';
+export type RowScope = "list" | "column";
 
-export function insideKeyOwner(target: EventTarget | null): boolean {
-  return (
-    target !== null &&
-    "closest" in target &&
-    typeof target.closest === "function" &&
-    target.closest(ownsKeys) !== null
-  );
+function rowsAround(
+  container: HTMLElement | null,
+  focused: HTMLElement | null,
+  scope: RowScope,
+): HTMLElement[] {
+  const region =
+    scope === "column"
+      ? (focused?.closest<HTMLElement>("[data-row-column]") ?? container)
+      : container;
+  return Array.from(region?.querySelectorAll<HTMLElement>("[data-row]") ?? []);
 }
 
-export function useRowNavigation<List extends HTMLElement>() {
+export function useRowNavigation<List extends HTMLElement>(
+  scope: RowScope = "list",
+) {
   const listRef = useRef<List>(null);
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
       const step = steps[event.key];
+      const arrow = event.key.startsWith("Arrow");
       if (
         step === undefined ||
+        event.defaultPrevented ||
+        composing(event) ||
         event.metaKey ||
         event.ctrlKey ||
         event.altKey ||
-        insideKeyOwner(event.target)
+        insideKeyOwner(event.target) ||
+        (!arrow && !singleKeyShortcutsOn())
       ) {
         return;
       }
-      const rows = Array.from(
-        listRef.current?.querySelectorAll<HTMLElement>("[data-row]") ?? [],
-      );
-      const focused = document.activeElement;
-      const current =
-        focused instanceof HTMLElement ? rows.indexOf(focused) : -1;
-      if (current === -1 && event.key.startsWith("Arrow")) return;
+      const focused =
+        document.activeElement instanceof HTMLElement &&
+        listRef.current?.contains(document.activeElement)
+          ? document.activeElement
+          : null;
+      const rows = rowsAround(listRef.current, focused, scope);
+      const current = focused === null ? -1 : rows.indexOf(focused);
+      if (current === -1 && arrow) return;
       const next =
         current === -1
           ? 0
@@ -51,6 +65,6 @@ export function useRowNavigation<List extends HTMLElement>() {
     }
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
-  }, []);
+  }, [scope]);
   return listRef;
 }

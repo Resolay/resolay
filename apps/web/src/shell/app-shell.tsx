@@ -8,6 +8,7 @@ import {
 import { Link, Outlet, useMatch, useNavigate } from "@tanstack/react-router";
 import {
   type MouseEvent,
+  type ReactNode,
   useEffect,
   useId,
   useState,
@@ -21,6 +22,7 @@ import {
   unreadInboxCountQuery,
 } from "../api.ts";
 import { renewPushAtStart } from "../browser-push.ts";
+import { forgetComposeDraft } from "../compose-draft.ts";
 import { Dialog, DialogTrigger, DrawerContent } from "../ui/dialog.tsx";
 import {
   Menu,
@@ -30,6 +32,7 @@ import {
   MenuSeparator,
   MenuTrigger,
 } from "../ui/menu.tsx";
+import { CommandHost, useCommandHost } from "./command-host.tsx";
 
 export function AppShell() {
   const { data: instance } = useSuspenseQuery(instanceQuery);
@@ -38,25 +41,67 @@ export function AppShell() {
   useEffect(() => {
     void renewPushAtStart(queryClient);
   }, [queryClient]);
-  return useWideEnoughForTheSidebar() ? (
-    <div className="flex">
-      <aside className="sticky top-0 flex h-dvh w-rail shrink-0 flex-col border-line border-r">
-        <WorkspaceSidebar workspaceName={workspaceName} />
-      </aside>
-      <main className="min-w-0 flex-1">
-        <Outlet />
-      </main>
+  return (
+    <CommandHost>
+      {useWideEnoughForTheSidebar() ? (
+        <div className="flex">
+          <aside className="sticky top-0 flex h-dvh w-rail shrink-0 flex-col border-line border-r">
+            <WorkspaceSidebar
+              workspaceName={workspaceName}
+              actions={<ShellActions />}
+            />
+          </aside>
+          <main className="min-w-0 flex-1">
+            <Outlet />
+          </main>
+        </div>
+      ) : (
+        <>
+          <header className="sticky top-0 z-30 flex h-12 items-center gap-1 border-line border-b bg-surface px-2">
+            <NavigationDrawer workspaceName={workspaceName} />
+            <span className="min-w-0 flex-1 truncate font-semibold">
+              {workspaceName}
+            </span>
+            <ShellActions />
+          </header>
+          <main>
+            <Outlet />
+          </main>
+        </>
+      )}
+    </CommandHost>
+  );
+}
+
+const shellAction =
+  "grid size-8 shrink-0 place-items-center rounded-full text-ink-muted hover:bg-hover hover:text-ink disabled:opacity-50";
+
+function ShellActions() {
+  const host = useCommandHost();
+  return (
+    <div className="flex shrink-0 items-center gap-0.5">
+      <button
+        type="button"
+        aria-label="Command menu"
+        aria-keyshortcuts="Control+K Meta+K"
+        title="Command menu (Ctrl K or ⌘ K)"
+        onClick={host.openCommandMenu}
+        className={shellAction}
+      >
+        <SearchIcon />
+      </button>
+      <button
+        type="button"
+        aria-label="Create new task"
+        aria-keyshortcuts="C"
+        title="Create new task (C)"
+        disabled={!host.canCreate}
+        onClick={() => host.openComposer()}
+        className={shellAction}
+      >
+        <ComposeIcon />
+      </button>
     </div>
-  ) : (
-    <>
-      <header className="sticky top-0 z-30 flex h-12 items-center gap-1 border-line border-b bg-surface px-2">
-        <NavigationDrawer workspaceName={workspaceName} />
-        <span className="truncate font-semibold">{workspaceName}</span>
-      </header>
-      <main>
-        <Outlet />
-      </main>
-    </>
   );
 }
 
@@ -124,10 +169,19 @@ function NavigationDrawer({ workspaceName }: { workspaceName: string }) {
   );
 }
 
-function WorkspaceSidebar({ workspaceName }: { workspaceName: string }) {
+function WorkspaceSidebar({
+  workspaceName,
+  actions = null,
+}: {
+  workspaceName: string;
+  actions?: ReactNode;
+}) {
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2 p-2">
-      <WorkspaceMenu workspaceName={workspaceName} />
+      <div className="flex items-center gap-1">
+        <WorkspaceMenu workspaceName={workspaceName} />
+        {actions}
+      </div>
       <nav
         aria-label="Main"
         className="flex min-h-0 flex-1 flex-col gap-px overflow-y-auto"
@@ -228,6 +282,7 @@ function WorkspaceMenu({ workspaceName }: { workspaceName: string }) {
     mutationFn: () => api.request(logoutRoute),
     onSuccess: async () => {
       queryClient.clear();
+      forgetComposeDraft();
       await navigate({ to: "/sign-in" });
     },
   });
@@ -236,7 +291,7 @@ function WorkspaceMenu({ workspaceName }: { workspaceName: string }) {
       <MenuTrigger asChild>
         <button
           type="button"
-          className="flex h-8 w-full items-center gap-1.5 rounded-md px-2 text-[13px] font-semibold text-ink hover:bg-hover"
+          className="flex h-8 min-w-0 flex-1 items-center gap-1.5 rounded-md px-2 text-[13px] font-semibold text-ink hover:bg-hover"
         >
           <span className="min-w-0 flex-1 truncate text-left">
             {workspaceName}
@@ -281,6 +336,43 @@ function Chevron({ className = "" }: { className?: string }) {
     >
       <path
         d="m4 6 4 4 4-4"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+function SearchIcon() {
+  return (
+    <svg viewBox="0 0 16 16" aria-hidden className="size-4">
+      <circle
+        cx="7"
+        cy="7"
+        r="4.25"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.5"
+      />
+      <path
+        d="m10.25 10.25 3 3"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}
+
+function ComposeIcon() {
+  return (
+    <svg viewBox="0 0 16 16" aria-hidden className="size-4">
+      <path
+        d="M8.5 2.75H4.25a1.5 1.5 0 0 0-1.5 1.5v7.5a1.5 1.5 0 0 0 1.5 1.5h7.5a1.5 1.5 0 0 0 1.5-1.5V7.5M11.75 2.25l2 2L8.5 9.5l-2.5.5.5-2.5z"
         fill="none"
         stroke="currentColor"
         strokeWidth="1.5"

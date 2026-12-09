@@ -1,0 +1,199 @@
+import { listTasksRoute } from "@resolay/schema";
+import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
+import { type ReactNode, useEffect, useId, useState } from "react";
+import { api, meQuery } from "../api.ts";
+import { type CommandGroup, matchingCommands } from "../commands.ts";
+import { composing } from "../shell-keys.ts";
+import { DialogContent } from "./dialog.tsx";
+
+export const taskSearchLimit = 10;
+
+type Option = { key: string; label: ReactNode; run: () => void };
+
+type OptionGroup = { label: string; options: Option[] };
+
+function useSettled(value: string, delay: number): string {
+  const [settled, setSettled] = useState(value);
+  useEffect(() => {
+    const timer = setTimeout(() => setSettled(value), delay);
+    return () => clearTimeout(timer);
+  }, [value, delay]);
+  return settled;
+}
+
+function useTaskSearch(query: string) {
+  const { data: me } = useSuspenseQuery(meQuery);
+  const searched = useSettled(query, 200);
+  const search = useQuery({
+    queryKey: ["tasks", "search", me.id, searched],
+    queryFn: async ({ signal }) =>
+      (
+        await api.request(listTasksRoute, {
+          query: { q: searched, limit: taskSearchLimit },
+          signal,
+        })
+      ).data,
+    enabled: searched !== "",
+    retry: false,
+    staleTime: 0,
+    gcTime: 0,
+  });
+  const current = query !== "" && searched === query;
+  return {
+    tasks: current ? (search.data ?? []) : [],
+    searching: query !== "" && (!current || search.isPending),
+    error: current ? search.error : null,
+  };
+}
+
+export function CommandPalette({
+  groups,
+  onOpenTask,
+  onCloseAutoFocus,
+}: {
+  groups: () => CommandGroup[];
+  onOpenTask: (identifier: string) => void;
+  onCloseAutoFocus: (event: Event) => void;
+}) {
+  const [commands] = useState(groups);
+  const [query, setQuery] = useState("");
+  const [active, setActive] = useState(0);
+  const listId = useId();
+  const search = useTaskSearch(query.trim());
+
+  const shown: OptionGroup[] = [
+    ...matchingCommands(commands, query).map(({ label, commands }) => ({
+      label,
+      options: commands.map((command) => ({
+        key: command.id,
+        label: command.label,
+        run: command.run,
+      })),
+    })),
+    ...(search.tasks.length === 0
+      ? []
+      : [
+          {
+            label: "Tasks",
+            options: search.tasks.map((task) => ({
+              key: task.id,
+              label: (
+                <>
+                  <span className="w-20 shrink-0 font-mono text-xs text-ink-muted">
+                    {task.identifier}
+                  </span>
+                  <span className="min-w-0 truncate">{task.title}</span>
+                </>
+              ),
+              run: () => onOpenTask(task.identifier),
+            })),
+          },
+        ]),
+  ];
+  const options = shown.flatMap((group) => group.options);
+  const activeIndex = Math.min(active, options.length - 1);
+  const optionId = (index: number) => `${listId}-${index}`;
+  const activeId = activeIndex < 0 ? undefined : optionId(activeIndex);
+
+  useEffect(() => {
+    if (activeId !== undefined) {
+      document.getElementById(activeId)?.scrollIntoView({ block: "nearest" });
+    }
+  }, [activeId]);
+
+  function move(step: 1 | -1) {
+    if (options.length === 0) return;
+    setActive((activeIndex + step + options.length) % options.length);
+  }
+
+  const status = search.searching
+    ? "Searching tasks…"
+    : search.error !== null
+      ? `Couldn't search tasks. ${search.error.message}`
+      : options.length === 0
+        ? "No results"
+        : null;
+
+  let index = -1;
+  return (
+    <DialogContent
+      title="Command menu"
+      titleHidden
+      placement="command"
+      onCloseAutoFocus={onCloseAutoFocus}
+    >
+      <input
+        role="combobox"
+        aria-label="Command menu"
+        aria-expanded={options.length > 0}
+        aria-controls={listId}
+        aria-autocomplete="list"
+        aria-activedescendant={activeId}
+        autoComplete="off"
+        spellCheck={false}
+        placeholder="Type a command or search…"
+        value={query}
+        onChange={(event) => {
+          setQuery(event.target.value);
+          setActive(0);
+        }}
+        onKeyDown={(event) => {
+          if (composing(event.nativeEvent)) return;
+          if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+            event.preventDefault();
+            move(event.key === "ArrowDown" ? 1 : -1);
+          } else if (event.key === "Enter") {
+            event.preventDefault();
+            options[activeIndex]?.run();
+          }
+        }}
+        className="h-12 shrink-0 rounded-t-xl border-line border-b bg-transparent px-4 text-sm text-ink placeholder:text-ink-faint focus-visible:-outline-offset-2"
+      />
+      <div
+        id={listId}
+        role="listbox"
+        aria-label="Commands and tasks"
+        className="min-h-0 overflow-y-auto p-1.5 empty:p-0"
+      >
+        {shown.map((group) => (
+          <fieldset key={group.label} className="m-0 min-w-0 border-0 p-0">
+            <legend className="px-2 pt-2 pb-1 text-xs font-medium text-ink-muted">
+              {group.label}
+            </legend>
+            {group.options.map((option) => {
+              index += 1;
+              const at = index;
+              return (
+                <div
+                  key={option.key}
+                  id={optionId(at)}
+                  role="option"
+                  tabIndex={-1}
+                  aria-selected={at === activeIndex}
+                  onMouseDown={(event) => {
+                    event.preventDefault();
+                    option.run();
+                  }}
+                  onMouseMove={() => setActive(at)}
+                  className="relative flex h-9 cursor-default items-center gap-2 rounded-md px-2.5 text-[13px] text-ink aria-selected:bg-tint aria-selected:before:absolute aria-selected:before:inset-y-1.5 aria-selected:before:left-0 aria-selected:before:w-0.5 aria-selected:before:rounded-full aria-selected:before:bg-primary"
+                >
+                  {option.label}
+                </div>
+              );
+            })}
+          </fieldset>
+        ))}
+      </div>
+      <p
+        role="status"
+        className={
+          status === null
+            ? "sr-only"
+            : "shrink-0 border-line border-t px-4 py-3 text-[13px] text-ink-muted"
+        }
+      >
+        {status}
+      </p>
+    </DialogContent>
+  );
+}

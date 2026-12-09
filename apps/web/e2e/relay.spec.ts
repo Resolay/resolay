@@ -65,7 +65,7 @@ test("an admin sets up a project, delegates a task with a note, and closes it af
   await ada
     .getByRole("link", { name: `${project.key} · ${project.name}` })
     .click();
-  await ada.getByRole("button", { name: "New task" }).click();
+  await ada.getByRole("button", { name: "New task", exact: true }).click();
   const newTask = ada.getByRole("dialog");
   await newTask.getByLabel("Title").fill("Write the launch notes");
   await newTask.getByLabel("Description").fill("Cover the relay trail.");

@@ -1,12 +1,13 @@
 import {
   type ListedTask,
+  type Status,
   type UpdateTask,
   updateTaskRoute,
 } from "@resolay/schema";
 import { isProblem } from "@resolay/sdk";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { type RefObject, useId, useRef, useState } from "react";
+import { type RefObject, useId, useState } from "react";
 import { api } from "../api.ts";
 import type { Display } from "../display-options.ts";
 import { useActorNames } from "../names.ts";
@@ -321,6 +322,7 @@ function TaskCard({ row, presentation, write, onOpen }: ItemProps) {
       <Link
         to="/tasks/$identifier"
         params={{ identifier: task.identifier }}
+        data-row
         aria-labelledby={`${ids.identifier} ${ids.title}`}
         aria-describedby={describedBy(ids, row, presentation)}
         onClick={(click) => onOpen(task.identifier, click)}
@@ -368,6 +370,34 @@ function GroupTitle({
   );
 }
 
+function NewTaskIn({
+  status,
+  onNewTaskIn,
+}: {
+  status: Status;
+  onNewTaskIn: (status: Status) => void;
+}) {
+  return (
+    <button
+      type="button"
+      aria-label={`New task in ${status.name}`}
+      title={`New task in ${status.name}`}
+      onClick={() => onNewTaskIn(status)}
+      className="grid size-6 shrink-0 place-items-center rounded text-ink-muted hover:bg-hover hover:text-ink"
+    >
+      <svg viewBox="0 0 16 16" aria-hidden className="size-3.5">
+        <path
+          d="M8 3.5v9M3.5 8h9"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.5"
+          strokeLinecap="round"
+        />
+      </svg>
+    </button>
+  );
+}
+
 function WriteProblem({ write }: { write: TaskWrite }) {
   return write.problem === null ? null : <FormAlert>{write.problem}</FormAlert>;
 }
@@ -411,8 +441,12 @@ export function TaskList({ groups, presentation }: ViewProps) {
   );
 }
 
-export function TaskBoard({ groups, presentation }: ViewProps) {
-  const boardRef = useRef<HTMLElement>(null);
+export function TaskBoard({
+  groups,
+  presentation,
+  onNewTaskIn,
+}: ViewProps & { onNewTaskIn: (status: Status) => void }) {
+  const boardRef = useRowNavigation<HTMLElement>("column");
   const onOpen = useReturnFocus(boardRef);
   const write = useTaskWrite(boardRef);
   return (
@@ -431,10 +465,22 @@ export function TaskBoard({ groups, presentation }: ViewProps) {
             <section
               key={group.key}
               aria-label={label}
+              data-row-column
               className="flex w-72 shrink-0 flex-col gap-2 rounded-lg bg-hover/60 p-2"
             >
               {group.heading === null ? null : (
-                <GroupTitle heading={group.heading} count={group.rows.length} />
+                <div className="flex items-center justify-between gap-2">
+                  <GroupTitle
+                    heading={group.heading}
+                    count={group.rows.length}
+                  />
+                  {group.heading.kind === "status" ? (
+                    <NewTaskIn
+                      status={group.heading.status}
+                      onNewTaskIn={onNewTaskIn}
+                    />
+                  ) : null}
+                </div>
               )}
               <ul className="grid gap-2">
                 {group.rows.map((row) => (

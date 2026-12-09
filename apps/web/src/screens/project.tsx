@@ -1,21 +1,9 @@
-import {
-  createTaskRoute,
-  type ListedTask,
-  type Project,
-  type ProjectId,
-} from "@resolay/schema";
+import type { ListedTask, Project, ProjectId } from "@resolay/schema";
 import type { QueryClient } from "@tanstack/react-query";
-import {
-  useMutation,
-  useQuery,
-  useQueryClient,
-  useSuspenseQuery,
-} from "@tanstack/react-query";
+import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { useState } from "react";
 import {
   actorsQuery,
-  api,
   managesProject,
   membersQuery,
   meQuery,
@@ -35,7 +23,7 @@ import {
   storedDisplay,
   untouched,
 } from "../display-options.ts";
-import { fieldErrors, textOf } from "../forms.ts";
+import { useCommandHost, useComposeProject } from "../shell/command-host.tsx";
 import {
   groupRows,
   localActivityDate,
@@ -43,17 +31,11 @@ import {
   withoutEmptyGroups,
 } from "../task-list.ts";
 import { Button, buttonStyles } from "../ui/button.tsx";
-import { Dialog, DialogContent, DialogTrigger } from "../ui/dialog.tsx";
 import { DisplayMenu } from "../ui/display-menu.tsx";
 import { EmptyState } from "../ui/empty-state.tsx";
-import { MarkdownField, SelectField } from "../ui/fields.tsx";
-import { ErrorAlert } from "../ui/form-alert.tsx";
 import { LoadError } from "../ui/load-error.tsx";
 import { LoadingRows } from "../ui/loading-rows.tsx";
-import { useMentionSource } from "../ui/markdown.tsx";
-import { priorities } from "../ui/priority.tsx";
 import { TaskBoard, TaskList } from "../ui/task-views.tsx";
-import { TextField } from "../ui/text-field.tsx";
 import {
   type DisplayOptions,
   useDisplayOptions,
@@ -108,6 +90,7 @@ function ProjectTasks({
   layout: Layout | undefined;
 }) {
   const navigate = useNavigate();
+  useComposeProject(project.id);
   const saved = useDisplayOptions(
     allTasksOf(project),
     layout === undefined ? {} : { layout },
@@ -198,7 +181,8 @@ function ProjectTaskResults({
 }) {
   const { data: me } = useSuspenseQuery(meQuery);
   const { data: statuses } = useSuspenseQuery(statusesQuery(project.key));
-  if (tasks.length === 0) {
+  const { openComposer } = useCommandHost();
+  if (tasks.length === 0 && display.layout === "list") {
     return (
       <EmptyState title="No tasks yet">
         Create the first task of {project.name}.
@@ -218,6 +202,9 @@ function ProjectTaskResults({
       <TaskBoard
         groups={groupRows(rows, grouping, context)}
         presentation={presentation(grouping)}
+        onNewTaskIn={(status) =>
+          openComposer({ projectId: project.id, statusId: status.id })
+        }
       />
     );
   }
@@ -234,94 +221,13 @@ function ProjectTaskResults({
 }
 
 function NewTask({ project }: { project: Project }) {
-  const [open, setOpen] = useState(false);
+  const { openComposer } = useCommandHost();
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger asChild>
-        <Button variant="primary">New task</Button>
-      </DialogTrigger>
-      {open ? <NewTaskForm project={project} /> : null}
-    </Dialog>
-  );
-}
-
-function NewTaskForm({ project }: { project: Project }) {
-  const queryClient = useQueryClient();
-  const navigate = useNavigate();
-  const { data: members } = useSuspenseQuery(membersQuery(project.key));
-  const mentions = useMentionSource(project);
-  const create = useMutation({
-    mutationFn: (form: FormData) => {
-      const assigneeId = members.find(
-        ({ actor }) => actor.id === textOf(form, "assigneeId"),
-      )?.actor.id;
-      return api.request(createTaskRoute, {
-        body: {
-          projectId: project.id,
-          title: textOf(form, "title"),
-          description: textOf(form, "description"),
-          priority: Number(textOf(form, "priority")),
-          ...(assigneeId === undefined ? {} : { assigneeId }),
-        },
-      });
-    },
-    onSuccess: async ({ task }) => {
-      await queryClient.invalidateQueries({ queryKey: ["tasks"] });
-      await navigate({
-        to: "/tasks/$identifier",
-        params: { identifier: task.identifier },
-      });
-    },
-  });
-  const errors = fieldErrors(create.error);
-  return (
-    <DialogContent title={`New task in ${project.name}`}>
-      <form
-        className="grid gap-4"
-        onSubmit={(event) => {
-          event.preventDefault();
-          create.mutate(new FormData(event.currentTarget));
-        }}
-      >
-        <TextField
-          label="Title"
-          name="title"
-          required
-          maxLength={500}
-          autoComplete="off"
-          error={errors.get("/title")}
-        />
-        <MarkdownField
-          label="Description"
-          name="description"
-          placeholder="Add description…"
-          mentions={mentions}
-          error={errors.get("/description")}
-        />
-        <div className="grid grid-cols-2 gap-3">
-          <SelectField label="Priority" name="priority" defaultValue="0">
-            {priorities.map((priority) => (
-              <option key={priority.value} value={priority.value}>
-                {priority.label}
-              </option>
-            ))}
-          </SelectField>
-          <SelectField label="Assignee" name="assigneeId" defaultValue="">
-            <option value="">No assignee</option>
-            {members
-              .filter(({ actor }) => actor.deactivatedAt === null)
-              .map(({ actor }) => (
-                <option key={actor.id} value={actor.id}>
-                  {actor.displayName}
-                </option>
-              ))}
-          </SelectField>
-        </div>
-        <ErrorAlert error={create.error} />
-        <Button type="submit" variant="primary" disabled={create.isPending}>
-          Create task
-        </Button>
-      </form>
-    </DialogContent>
+    <Button
+      variant="primary"
+      onClick={() => openComposer({ projectId: project.id })}
+    >
+      New task
+    </Button>
   );
 }
