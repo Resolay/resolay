@@ -559,7 +559,9 @@ test("an empty project says so, an empty board column keeps its heading, and a f
   await signIn(page, reader.credentials);
   await page.goto(`/projects/${empty.key}`);
   await expect(page.getByText("No tasks yet")).toBeVisible();
-  await expect(page.getByRole("button", { name: "New task" })).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "New task", exact: true }),
+  ).toBeVisible();
 
   const project = await newProject(api, "Pantry");
   await join(api, project, reader);

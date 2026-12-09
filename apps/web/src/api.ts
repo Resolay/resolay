@@ -35,6 +35,7 @@ import {
 } from "@resolay/schema";
 import { createClient, isProblem, ProblemError } from "@resolay/sdk";
 import { type QueryClient, queryOptions } from "@tanstack/react-query";
+import { forgetComposeDraft } from "./compose-draft.ts";
 import { type Display, type DisplayView, sortOf } from "./display-options.ts";
 import { type MyTasksView, myTasksRequests } from "./my-tasks.ts";
 import { mergeInSortOrder, uniqueById } from "./task-list.ts";
@@ -393,6 +394,9 @@ export async function signedInUser(
 }
 
 export function startSession(queryClient: QueryClient, user: User): void {
+  if (queryClient.getQueryData(meQuery.queryKey)?.id !== user.id) {
+    forgetComposeDraft();
+  }
   queryClient.clear();
   queryClient.setQueryData(meQuery.queryKey, user);
   refetchMeSoTheServiceWorkerSavesTheSignedInPerson(queryClient);

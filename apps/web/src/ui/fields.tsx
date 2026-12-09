@@ -41,12 +41,13 @@ export function MarkdownField({
   label,
   error,
   name,
+  defaultValue = "",
   onChange,
   ...editor
 }: Omit<MarkdownEditorProps, "label" | "defaultValue" | "invalid"> &
-  Labelled & { name?: string }) {
+  Labelled & { name?: string; defaultValue?: string }) {
   const id = useId();
-  const [value, setValue] = useState("");
+  const [value, setValue] = useState(defaultValue);
   return (
     <div className="grid gap-1.5">
       <span id={`${id}-label`} className="text-[13px] font-medium">
@@ -54,7 +55,7 @@ export function MarkdownField({
       </span>
       <MarkdownEditor
         label={{ "aria-labelledby": `${id}-label` }}
-        defaultValue=""
+        defaultValue={defaultValue}
         invalid={error !== undefined}
         onChange={(markdown) => {
           setValue(markdown);

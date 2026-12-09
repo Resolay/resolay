@@ -289,10 +289,6 @@ export function MarkdownEditor({
             if (item !== undefined) choose(target, item);
             return true;
           }
-          if (event.key === "Escape") {
-            target.dispatch(dismiss(target.state, open.trigger));
-            return true;
-          }
           return false;
         },
         handleDOMEvents: {
@@ -317,6 +313,33 @@ export function MarkdownEditor({
       editor.destroy();
     };
   }, []);
+
+  const suggesting = menu !== null;
+  useEffect(() => {
+    if (!suggesting) return;
+    function dismissBeforeAnyDialog(event: KeyboardEvent) {
+      const editor = view.current;
+      const open = menuRef.current;
+      if (
+        event.key !== "Escape" ||
+        editor === null ||
+        open === null ||
+        !editor.hasFocus()
+      ) {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      editor.dispatch(dismiss(editor.state, open.trigger));
+    }
+    window.addEventListener("keydown", dismissBeforeAnyDialog, {
+      capture: true,
+    });
+    return () =>
+      window.removeEventListener("keydown", dismissBeforeAnyDialog, {
+        capture: true,
+      });
+  }, [suggesting]);
 
   return (
     <div

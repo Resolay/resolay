@@ -40,6 +40,7 @@ import {
 import { describeChange, type Names } from "../changes.ts";
 import { textOf } from "../forms.ts";
 import { useActorNames } from "../names.ts";
+import { useComposeProject, usePageCommands } from "../shell/command-host.tsx";
 import { inTurn } from "../task-writes.ts";
 import { rowsOf, type TimelineRow } from "../timeline.ts";
 import { ActorName, useActorText } from "../ui/actor-name.tsx";
@@ -189,6 +190,7 @@ function TaskDetailView({
 }) {
   const names = useNames(task);
   const mentions = useMentionSource(project);
+  useComposeProject(project.id);
   return (
     <div className="mx-auto grid max-w-6xl grid-cols-1 gap-6 px-6 py-8 lg:grid-cols-[minmax(0,1fr)_var(--spacing-details)] lg:grid-rows-[auto_auto_1fr] lg:gap-x-10">
       <TaskHeader task={task} project={project} />
@@ -267,8 +269,28 @@ function Properties({
   mentions: MentionSource;
 }) {
   const [expanded, setExpanded] = useState(false);
+  const [picker, setPicker] = useState<"status" | "priority" | null>(null);
   const regionId = useId();
   const write = useTaskWrite(task);
+  usePageCommands(task.identifier, () =>
+    (
+      [
+        ["status", "Change status…"],
+        ["priority", "Change priority…"],
+      ] as const
+    ).map(([name, label]) => ({
+      id: `change-${name}`,
+      label,
+      run: () => {
+        setExpanded(true);
+        setPicker(name);
+      },
+    })),
+  );
+  const pickerState = (name: "status" | "priority") => ({
+    open: picker === name,
+    onOpenChange: (open: boolean) => setPicker(open ? name : null),
+  });
   const actorName = useActorNames();
   const { data: statuses } = useSuspenseQuery(statusesQuery(project.key));
   const { data: members } = useSuspenseQuery(membersQuery(project.key));
@@ -305,7 +327,7 @@ function Properties({
         className={`grid gap-1 ${expanded ? "" : "max-lg:hidden"}`}
       >
         <Property label="Status">
-          <Menu>
+          <Menu {...pickerState("status")}>
             <MenuTrigger
               className={pickerTrigger}
               aria-label={`Status: ${statusName}`}
@@ -329,7 +351,7 @@ function Properties({
           </Menu>
         </Property>
         <Property label="Priority">
-          <Menu>
+          <Menu {...pickerState("priority")}>
             <MenuTrigger
               className={pickerTrigger}
               aria-label={`Priority: ${priorityLabel}`}
@@ -786,6 +808,13 @@ function Subscription({ identifier }: { identifier: string }) {
         queryKey: taskSubscribersQuery(identifier).queryKey,
       }),
   });
+  usePageCommands(identifier, () => [
+    {
+      id: "subscription",
+      label: subscribed ? "Unsubscribe" : "Subscribe",
+      run: () => toggle.mutate(!subscribed),
+    },
+  ]);
   return (
     <>
       <div className="flex items-center gap-3">

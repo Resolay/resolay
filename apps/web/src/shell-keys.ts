@@ -1,0 +1,67 @@
+export type ShellKey = "commandMenu" | "createTask";
+
+export type KeyPress = Pick<
+  KeyboardEvent,
+  | "key"
+  | "altKey"
+  | "shiftKey"
+  | "metaKey"
+  | "ctrlKey"
+  | "repeat"
+  | "target"
+  | "defaultPrevented"
+  | "isComposing"
+  | "keyCode"
+>;
+
+const ownsKeys =
+  'input, textarea, select, [contenteditable="true"], [role="menu"], [role="dialog"]';
+
+export function insideKeyOwner(target: EventTarget | null): boolean {
+  return (
+    target !== null &&
+    "closest" in target &&
+    typeof target.closest === "function" &&
+    target.closest(ownsKeys) !== null
+  );
+}
+
+export function composing(
+  event: Pick<KeyboardEvent, "isComposing" | "keyCode">,
+): boolean {
+  return event.isComposing || event.keyCode === 229;
+}
+
+const singleKeysOff = "resolay.single-key-shortcuts.off";
+
+export function singleKeyShortcutsOn(): boolean {
+  return localStorage.getItem(singleKeysOff) === null;
+}
+
+export function setSingleKeyShortcuts(on: boolean): void {
+  if (on) localStorage.removeItem(singleKeysOff);
+  else localStorage.setItem(singleKeysOff, "true");
+}
+
+export function shellKeyOf(
+  event: KeyPress,
+  singleKeys: () => boolean,
+): ShellKey | null {
+  if (
+    event.defaultPrevented ||
+    event.repeat ||
+    composing(event) ||
+    event.altKey ||
+    event.shiftKey ||
+    insideKeyOwner(event.target)
+  ) {
+    return null;
+  }
+  const key = event.key.toLowerCase();
+  if (event.metaKey || event.ctrlKey) {
+    return key === "k" && !(event.metaKey && event.ctrlKey)
+      ? "commandMenu"
+      : null;
+  }
+  return key === "c" && singleKeys() ? "createTask" : null;
+}

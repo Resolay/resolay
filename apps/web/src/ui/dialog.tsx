@@ -1,34 +1,67 @@
 import { Dialog as RadixDialog } from "radix-ui";
-import type { MouseEvent, ReactNode } from "react";
+import type { ComponentProps, MouseEvent, ReactNode } from "react";
 
 export const Dialog = RadixDialog.Root;
 export const DialogTrigger = RadixDialog.Trigger;
 export const DialogClose = RadixDialog.Close;
 
+type ContentEvents = Pick<
+  ComponentProps<typeof RadixDialog.Content>,
+  | "onOpenAutoFocus"
+  | "onCloseAutoFocus"
+  | "onEscapeKeyDown"
+  | "onInteractOutside"
+>;
+
+const placements = {
+  form: "top-[15vh] grid max-h-[80vh] w-[min(32rem,calc(100vw-2rem))] gap-4 overflow-y-auto p-5",
+  compose:
+    "top-[10vh] grid max-h-[85vh] w-[min(42rem,calc(100vw-2rem))] gap-3 overflow-y-auto p-4",
+  command:
+    "top-[12vh] flex max-h-[70vh] w-[min(40rem,calc(100vw-2rem))] flex-col overflow-hidden",
+};
+
 export function DialogContent({
   title,
   description,
   children,
-  onCloseAutoFocus,
-}: {
+  placement = "form",
+  titleHidden = false,
+  titleStart,
+  ...events
+}: ContentEvents & {
   title: string;
   description?: string;
   children: ReactNode;
-  onCloseAutoFocus?: (event: Event) => void;
+  placement?: keyof typeof placements;
+  titleHidden?: boolean;
+  titleStart?: ReactNode;
 }) {
+  const heading = (
+    <RadixDialog.Title
+      className={titleHidden ? "sr-only" : "text-base font-semibold"}
+    >
+      {title}
+    </RadixDialog.Title>
+  );
   return (
     <RadixDialog.Portal>
       <RadixDialog.Overlay className="fixed inset-0 z-40 bg-black/30" />
       <RadixDialog.Content
-        className="fixed top-[15vh] left-1/2 z-50 grid w-[min(32rem,calc(100vw-2rem))] -translate-x-1/2 gap-4 rounded-xl border border-line bg-surface p-5 shadow-xl"
+        className={`fixed left-1/2 z-50 -translate-x-1/2 rounded-xl border border-line bg-surface shadow-xl ${placements[placement]}`}
         {...(description === undefined
           ? { "aria-describedby": undefined }
           : {})}
-        {...(onCloseAutoFocus === undefined ? {} : { onCloseAutoFocus })}
+        {...events}
       >
-        <RadixDialog.Title className="text-base font-semibold">
-          {title}
-        </RadixDialog.Title>
+        {titleStart === undefined ? (
+          heading
+        ) : (
+          <div className="flex min-w-0 items-center gap-2">
+            {titleStart}
+            {heading}
+          </div>
+        )}
         {description === undefined ? null : (
           <RadixDialog.Description className="-mt-2 text-ink-muted">
             {description}
