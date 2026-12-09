@@ -264,7 +264,7 @@ test("a task shows its agent delegate with the agent's owner, and folds runs of 
       .getByText("Planner · agent of Ada Admin"),
   ).toBeVisible();
 
-  const timeline = page.getByRole("region", { name: "Timeline" });
+  const timeline = page.getByRole("region", { name: "Activity" });
   const run = timeline.getByText("Planner posted 3 progress updates");
   await expect(run).toBeVisible();
   await expect(
@@ -287,7 +287,7 @@ test("a task shows its agent delegate with the agent's owner, and folds runs of 
     body: { statusId: done.id },
   });
   await page.reload();
-  const closed = page.getByRole("region", { name: "Timeline" });
+  const closed = page.getByRole("region", { name: "Activity" });
   await expect(
     closed.getByText("Planner posted 3 progress updates"),
   ).toBeVisible();

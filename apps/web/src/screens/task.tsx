@@ -13,7 +13,7 @@ import {
   unsubscribeFromTaskRoute,
   updateTaskRoute,
 } from "@resolay/schema";
-import { isHiddenTask } from "@resolay/sdk";
+import { isHiddenTask, isProblem } from "@resolay/sdk";
 import type { QueryClient } from "@tanstack/react-query";
 import {
   useMutation,
@@ -22,7 +22,7 @@ import {
   useSuspenseQuery,
 } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { lazy, type ReactNode, Suspense, useRef, useState } from "react";
+import { lazy, type ReactNode, Suspense, useId, useRef, useState } from "react";
 import {
   actorsQuery,
   api,
@@ -31,6 +31,7 @@ import {
   meQuery,
   projectById,
   projectsQuery,
+  showSavedTask,
   statusesQuery,
   taskQuery,
   taskSubscribersQuery,
@@ -39,8 +40,9 @@ import {
 import { describeChange, type Names } from "../changes.ts";
 import { textOf } from "../forms.ts";
 import { useActorNames } from "../names.ts";
+import { inTurn } from "../task-writes.ts";
 import { rowsOf, type TimelineRow } from "../timeline.ts";
-import { ActorName } from "../ui/actor-name.tsx";
+import { ActorName, useActorText } from "../ui/actor-name.tsx";
 import { Button } from "../ui/button.tsx";
 import { Dialog, DialogContent, DialogTrigger } from "../ui/dialog.tsx";
 import { MarkdownField, SelectField } from "../ui/fields.tsx";
@@ -140,17 +142,43 @@ function useNames(task: TaskDetail): Names {
   };
 }
 
+type TaskChange = (seen: TaskDetail) => UpdateTask;
+
 function useTaskWrite(task: TaskDetail) {
   const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: (body: UpdateTask) =>
-      api.request(updateTaskRoute, {
-        params: { ref: task.identifier },
-        body,
+  const [error, setError] = useState<Error | null>(null);
+  const write = useMutation({
+    mutationFn: (change: TaskChange) =>
+      inTurn(task.id, async () => {
+        const seen =
+          queryClient.getQueryData(taskQuery(task.identifier).queryKey) ?? task;
+        const written = await api.request(updateTaskRoute, {
+          params: { ref: task.identifier },
+          headers: { "if-match": `"${seen.version}"` },
+          body: change(seen),
+        });
+        showSavedTask(queryClient, written.task);
+        return written;
       }),
+    onMutate: () => setError(null),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["tasks"] }),
+    onError: (caught) => {
+      if (!isProblem(caught, "precondition-failed")) {
+        setError(caught);
+        return;
+      }
+      setError(
+        new Error(
+          `${task.identifier} changed since this page loaded, so your change was not saved. The page now shows the latest.`,
+        ),
+      );
+      return queryClient.invalidateQueries({ queryKey: ["tasks"] });
+    },
   });
+  return { mutate: write.mutate, isPending: write.isPending, error };
 }
+
+type TaskWrite = ReturnType<typeof useTaskWrite>;
 
 function TaskDetailView({
   task,
@@ -160,54 +188,66 @@ function TaskDetailView({
   project: Project;
 }) {
   const names = useNames(task);
-  const write = useTaskWrite(task);
   const mentions = useMentionSource(project);
   return (
-    <div className="mx-auto grid max-w-6xl gap-8 px-6 py-8 lg:grid-cols-[1fr_18rem]">
-      <article className="min-w-0">
-        <p className="flex items-center gap-2 font-mono text-xs text-ink-muted">
-          <Link
-            to="/projects/$key"
-            params={{ key: project.key }}
-            className="hover:text-ink"
-          >
-            {project.name}
-          </Link>
-          <span aria-hidden>›</span>
-          {task.identifier}
-        </p>
-        <h1 className="mt-1 text-xl font-semibold tracking-tight">
-          {task.title}
-        </h1>
-        <Suspense fallback={<div className="mt-4 min-h-16" />}>
+    <div className="mx-auto grid max-w-6xl grid-cols-1 gap-6 px-6 py-8 lg:grid-cols-[minmax(0,1fr)_var(--spacing-details)] lg:grid-rows-[auto_auto_1fr] lg:gap-x-10">
+      <TaskHeader task={task} project={project} />
+      <div className="min-w-0 lg:col-start-1 lg:row-start-2">
+        <Suspense fallback={<div className="min-h-16" />}>
           <TaskDescription key={task.id} task={task} mentions={mentions} />
         </Suspense>
-        <ErrorAlert error={write.error} />
-        <Timeline identifier={task.identifier} names={names} />
+      </div>
+      <div className="grid min-w-0 content-start gap-6 lg:col-start-2 lg:row-span-3 lg:row-start-1">
+        <Properties task={task} project={project} mentions={mentions} />
+        <RelayTrail relay={task.relay ?? []} names={names} />
+      </div>
+      <div className="min-w-0 pt-4 lg:col-start-1 lg:row-start-3">
+        <Activity identifier={task.identifier} names={names} />
         <CommentForm
           key={task.id}
           identifier={task.identifier}
           mentions={mentions}
         />
-      </article>
-      <aside className="grid content-start gap-5">
-        <Properties
-          task={task}
-          project={project}
-          write={write}
-          mentions={mentions}
-        />
-        <RelayTrail relay={task.relay ?? []} names={names} />
-      </aside>
+      </div>
     </div>
   );
 }
 
-type TaskWrite = ReturnType<typeof useTaskWrite>;
+function TaskHeader({ task, project }: { task: TaskDetail; project: Project }) {
+  return (
+    <header className="grid min-w-0 gap-2 lg:col-start-1 lg:row-start-1">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+        <nav aria-label="Breadcrumb" className="min-w-0 flex-1">
+          <ol className="flex min-w-0 items-center gap-2 text-[13px] text-ink-muted">
+            <li className="flex min-w-0 items-center gap-2">
+              <Link
+                to="/projects/$key"
+                params={{ key: project.key }}
+                className="truncate hover:text-ink"
+              >
+                {project.name}
+              </Link>
+              <span aria-hidden>›</span>
+            </li>
+            <li className="shrink-0">
+              <span aria-current="page" className="font-mono text-xs">
+                {task.identifier}
+              </span>
+            </li>
+          </ol>
+        </nav>
+        <MoveTask task={task} project={project} />
+      </div>
+      <h1 className="text-xl font-semibold tracking-tight break-words">
+        {task.title}
+      </h1>
+    </header>
+  );
+}
 
 function Property({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <div className="grid grid-cols-[6rem_1fr] items-center gap-2">
+    <div className="grid grid-cols-[5.5rem_minmax(0,1fr)] items-center gap-2">
       <span className="text-[13px] text-ink-muted">{label}</span>
       <div className="min-w-0">{children}</div>
     </div>
@@ -215,132 +255,174 @@ function Property({ label, children }: { label: string; children: ReactNode }) {
 }
 
 const pickerTrigger =
-  "flex h-8 w-full items-center gap-2 rounded-md px-2 text-left text-[13px] hover:bg-hover";
+  "flex min-h-8 w-full items-center gap-2 rounded-md px-2 text-left text-[13px] hover:bg-hover";
 
 function Properties({
   task,
   project,
-  write,
   mentions,
 }: {
   task: TaskDetail;
   project: Project;
-  write: TaskWrite;
   mentions: MentionSource;
 }) {
+  const [expanded, setExpanded] = useState(false);
+  const regionId = useId();
+  const write = useTaskWrite(task);
   const actorName = useActorNames();
   const { data: statuses } = useSuspenseQuery(statusesQuery(project.key));
   const { data: members } = useSuspenseQuery(membersQuery(project.key));
   const status = statuses.find((each) => each.id === task.statusId);
+  const statusName = status?.name ?? "Unknown";
+  const priorityLabel = priorityOf(task.priority).label;
   const activeMembers = members.filter(
     ({ actor }) => actor.deactivatedAt === null,
   );
+  const actorText = useActorText();
+  const assignee =
+    task.assigneeId === null ? "No assignee" : actorText(task.assigneeId);
   return (
-    <section aria-label="Properties" className="grid gap-1">
-      <Property label="Status">
-        <Menu>
-          <MenuTrigger className={pickerTrigger} aria-label="Status">
-            <StatusDot status={status} />
-            {status?.name ?? "Unknown"}
-          </MenuTrigger>
-          <MenuContent align="start">
-            {[...statuses]
-              .sort((a, b) => a.position - b.position)
-              .map((each) => (
+    <div className="grid gap-2">
+      <h2 className="text-[13px] font-medium">
+        <button
+          type="button"
+          aria-expanded={expanded}
+          aria-controls={regionId}
+          onClick={() => setExpanded(!expanded)}
+          className="flex min-h-11 w-full items-center justify-between gap-2 rounded-md border border-line bg-surface px-3 hover:bg-hover lg:hidden"
+        >
+          Properties
+          <span aria-hidden className="text-ink-muted">
+            {expanded ? "▴" : "▾"}
+          </span>
+        </button>
+        <span className="text-ink-muted max-lg:hidden">Properties</span>
+      </h2>
+      <ErrorAlert error={write.error} />
+      <section
+        id={regionId}
+        aria-label="Properties"
+        className={`grid gap-1 ${expanded ? "" : "max-lg:hidden"}`}
+      >
+        <Property label="Status">
+          <Menu>
+            <MenuTrigger
+              className={pickerTrigger}
+              aria-label={`Status: ${statusName}`}
+            >
+              <StatusDot status={status} />
+              {statusName}
+            </MenuTrigger>
+            <MenuContent align="start">
+              {[...statuses]
+                .sort((a, b) => a.position - b.position)
+                .map((each) => (
+                  <MenuItem
+                    key={each.id}
+                    onSelect={() => write.mutate(() => ({ statusId: each.id }))}
+                  >
+                    <StatusDot status={each} />
+                    {each.name}
+                  </MenuItem>
+                ))}
+            </MenuContent>
+          </Menu>
+        </Property>
+        <Property label="Priority">
+          <Menu>
+            <MenuTrigger
+              className={pickerTrigger}
+              aria-label={`Priority: ${priorityLabel}`}
+            >
+              <PriorityIcon priority={task.priority} decorative />
+              {priorityLabel}
+            </MenuTrigger>
+            <MenuContent align="start">
+              {priorities.map((each) => (
                 <MenuItem
-                  key={each.id}
-                  onSelect={() => write.mutate({ statusId: each.id })}
+                  key={each.value}
+                  onSelect={() =>
+                    write.mutate(() => ({ priority: each.value }))
+                  }
                 >
-                  <StatusDot status={each} />
-                  {each.name}
+                  <PriorityIcon priority={each.value} decorative />
+                  {each.label}
                 </MenuItem>
               ))}
-          </MenuContent>
-        </Menu>
-      </Property>
-      <Property label="Priority">
-        <Menu>
-          <MenuTrigger className={pickerTrigger} aria-label="Priority">
-            <PriorityIcon priority={task.priority} />
-            {priorityOf(task.priority).label}
-          </MenuTrigger>
-          <MenuContent align="start">
-            {priorities.map((each) => (
-              <MenuItem
-                key={each.value}
-                onSelect={() => write.mutate({ priority: each.value })}
-              >
-                <PriorityIcon priority={each.value} />
-                {each.label}
-              </MenuItem>
-            ))}
-          </MenuContent>
-        </Menu>
-      </Property>
-      <Property label="Assignee">
-        <Menu>
-          <MenuTrigger className={pickerTrigger} aria-label="Assignee">
-            {task.assigneeId === null ? (
-              "No assignee"
-            ) : (
+            </MenuContent>
+          </Menu>
+        </Property>
+        <Property label="Assignee">
+          <Menu>
+            <MenuTrigger
+              className={pickerTrigger}
+              aria-label={`Assignee: ${assignee}`}
+            >
               <span className="truncate">
-                <ActorName id={task.assigneeId} />
+                {task.assigneeId === null ? (
+                  assignee
+                ) : (
+                  <ActorName id={task.assigneeId} />
+                )}
               </span>
-            )}
-          </MenuTrigger>
-          <MenuContent align="start">
-            <MenuItem onSelect={() => write.mutate({ assigneeId: null })}>
-              No assignee
-            </MenuItem>
-            {activeMembers.map(({ actor }) => (
+            </MenuTrigger>
+            <MenuContent align="start">
               <MenuItem
-                key={actor.id}
-                onSelect={() => write.mutate({ assigneeId: actor.id })}
+                onSelect={() => write.mutate(() => ({ assigneeId: null }))}
               >
-                {actor.displayName}
+                No assignee
               </MenuItem>
-            ))}
-          </MenuContent>
-        </Menu>
-      </Property>
-      <Property label="Delegate">
-        <div className="flex items-center gap-1">
-          <span className="min-w-0 flex-1 truncate px-2 text-[13px]">
-            {task.delegateId === null ? (
-              "None"
-            ) : (
-              <ActorName id={task.delegateId} />
+              {activeMembers.map(({ actor }) => (
+                <MenuItem
+                  key={actor.id}
+                  onSelect={() =>
+                    write.mutate(() => ({ assigneeId: actor.id }))
+                  }
+                >
+                  {actor.displayName}
+                </MenuItem>
+              ))}
+            </MenuContent>
+          </Menu>
+        </Property>
+        <Property label="Delegate">
+          <div className="flex items-center gap-1">
+            <span className="min-w-0 flex-1 truncate px-2 text-[13px]">
+              {task.delegateId === null ? (
+                "None"
+              ) : (
+                <ActorName id={task.delegateId} />
+              )}
+            </span>
+            {task.delegateId === null ? null : (
+              <Handoff
+                task={task}
+                mentions={mentions}
+                title="Hand back"
+                description={`The task goes back to ${task.assigneeId === null ? "nobody" : actorName(task.assigneeId)}.`}
+                delegateId={null}
+              />
             )}
-          </span>
-          {task.delegateId === null ? null : (
-            <Handoff
-              task={task}
-              mentions={mentions}
-              title="Hand back"
-              description={`The task goes back to ${task.assigneeId === null ? "nobody" : actorName(task.assigneeId)}.`}
-              delegateId={null}
-            />
-          )}
+          </div>
+        </Property>
+        <Property label="Labels">
+          <LabelPicker task={task} project={project} write={write} />
+        </Property>
+        <div className="mt-2 flex flex-wrap gap-2">
+          <Handoff
+            task={task}
+            mentions={mentions}
+            title="Delegate to…"
+            candidates={activeMembers
+              .map(({ actor }) => actor)
+              .filter(
+                (actor) =>
+                  actor.id !== task.assigneeId && actor.id !== task.delegateId,
+              )}
+          />
         </div>
-      </Property>
-      <Property label="Labels">
-        <LabelPicker task={task} project={project} write={write} />
-      </Property>
-      <div className="mt-2 flex flex-wrap gap-2">
-        <Handoff
-          task={task}
-          mentions={mentions}
-          title="Delegate to…"
-          candidates={activeMembers
-            .map(({ actor }) => actor)
-            .filter(
-              (actor) =>
-                actor.id !== task.assigneeId && actor.id !== task.delegateId,
-            )}
-        />
-        <MoveTask task={task} project={project} />
-      </div>
-    </section>
+      </section>
+    </div>
   );
 }
 
@@ -443,22 +525,28 @@ function LabelPicker({
   const { data: labels } = useSuspenseQuery(labelsQuery(project.key));
   const applied = labels.filter((label) => task.labelIds.includes(label.id));
   function toggle(label: Label) {
-    const labelIds = task.labelIds.includes(label.id)
-      ? task.labelIds.filter((id) => id !== label.id)
-      : [
-          ...applied
-            .filter(
-              (each) =>
-                label.groupId === null || each.groupId !== label.groupId,
-            )
-            .map((each) => each.id),
-          label.id,
-        ];
-    write.mutate({ labelIds });
+    write.mutate(({ labelIds }) => ({
+      labelIds: labelIds.includes(label.id)
+        ? labelIds.filter((id) => id !== label.id)
+        : [
+            ...labels
+              .filter(
+                (each) =>
+                  labelIds.includes(each.id) &&
+                  (label.groupId === null || each.groupId !== label.groupId),
+              )
+              .map((each) => each.id),
+            label.id,
+          ],
+    }));
   }
+  const shown =
+    applied.length === 0
+      ? "No labels"
+      : applied.map(({ name }) => name).join(", ");
   return (
     <Menu>
-      <MenuTrigger className={pickerTrigger} aria-label="Labels">
+      <MenuTrigger className={pickerTrigger} aria-label={`Labels: ${shown}`}>
         {applied.length === 0 ? (
           <span className="text-ink-faint">No labels</span>
         ) : (
@@ -551,7 +639,10 @@ function HandoffForm(props: HandoffProps & { onDone: () => void }) {
               : (candidates.find((actor) => actor.id === textOf(form, "to"))
                   ?.id ?? null);
           write.mutate(
-            { delegateId, ...(note === "" ? {} : { handoffNote: note }) },
+            () => ({
+              delegateId,
+              ...(note === "" ? {} : { handoffNote: note }),
+            }),
             { onSuccess: props.onDone },
           );
         }}
@@ -638,18 +729,31 @@ function ChangeLine({
   );
 }
 
-function Timeline({ identifier, names }: { identifier: string; names: Names }) {
+function Activity({ identifier, names }: { identifier: string; names: Names }) {
   const { data: items } = useSuspenseQuery(timelineQuery(identifier));
   return (
-    <section aria-label="Timeline" className="mt-10">
+    <section aria-label="Activity">
       <Subscription identifier={identifier} />
       <ol className="mt-3 grid gap-3">
         {rowsOf(items).map((row) => (
-          <li key={keyOf(row)} className="text-[13px]">
+          <li
+            key={keyOf(row)}
+            className={
+              row.kind === "change"
+                ? "flex gap-2.5 px-3 text-xs"
+                : "text-[13px]"
+            }
+          >
             {row.kind === "change" ? (
               <>
-                <ChangeLine item={row} names={names} />
-                <HandoffNote item={row} />
+                <span
+                  aria-hidden
+                  className="mt-1.5 size-1.5 shrink-0 rounded-full bg-ink-faint"
+                />
+                <div className="min-w-0 flex-1">
+                  <ChangeLine item={row} names={names} />
+                  <HandoffNote item={row} />
+                </div>
               </>
             ) : row.kind === "comment" ? (
               <CommentCard comment={row.comment} names={names} />
@@ -721,7 +825,7 @@ function CommentCard({
   names: Names;
 }) {
   return (
-    <div className="rounded-lg border border-line bg-surface px-3 py-2.5">
+    <article className="rounded-lg border border-line bg-surface px-3 py-2.5">
       <p className="flex items-baseline gap-2">
         <span className="font-medium">{names.actor(comment.authorId)}</span>
         <When at={comment.createdAt} />
@@ -733,7 +837,7 @@ function CommentCard({
       ) : (
         <p className="mt-1 text-ink-faint">The comment was deleted.</p>
       )}
-    </div>
+    </article>
   );
 }
 
@@ -750,7 +854,7 @@ function ProgressRun({
   const latest = comments[comments.length - 1] ?? comments[0];
   return (
     <details className="group rounded-lg border border-line border-dashed px-3 py-2">
-      <summary className="flex cursor-pointer items-baseline gap-2 text-ink-muted">
+      <summary className="flex cursor-pointer flex-wrap items-baseline gap-x-2 text-ink-muted">
         <span>
           <span className="font-medium text-ink">{authors.join(", ")}</span>{" "}
           posted{" "}

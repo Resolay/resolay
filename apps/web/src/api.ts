@@ -29,6 +29,7 @@ import {
   type Project,
   type ProjectId,
   ProjectKey,
+  type Task,
   type TaskSort,
   type User,
 } from "@resolay/schema";
@@ -137,6 +138,12 @@ export function taskQuery(identifier: string) {
         signal,
       }),
   });
+}
+
+export function showSavedTask(queryClient: QueryClient, saved: Task) {
+  queryClient.setQueryData(taskQuery(saved.identifier).queryKey, (shown) =>
+    shown === undefined ? shown : { ...shown, ...saved },
+  );
 }
 
 export function taskTitleQuery(identifier: string) {

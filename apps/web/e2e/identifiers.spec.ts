@@ -95,7 +95,7 @@ test("a task moved to another project takes that project's next number, and its 
     name: "Rotate the certificates",
   });
   await expect(heading).toBeVisible();
-  const timeline = page.getByRole("region", { name: "Timeline" });
+  const timeline = page.getByRole("region", { name: "Activity" });
   await expect(timeline).toContainText(
     "Ada Admin moved the task from FROM-1 to INTO-2",
   );

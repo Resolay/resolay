@@ -132,7 +132,7 @@ test("a mention stores a person as @handle and a task as a link, and renders the
   await expect
     .poll(() => commentBodies(api, task.identifier))
     .toEqual([`@ada see [${target.identifier}](${link})`]);
-  const timeline = page.getByRole("region", { name: "Timeline" });
+  const timeline = page.getByRole("region", { name: "Activity" });
   await expect(timeline).toContainText("Ada Admin see");
   await expect(
     timeline.getByRole("link", { name: `${target.identifier} Mention target` }),

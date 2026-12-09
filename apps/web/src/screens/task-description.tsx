@@ -2,7 +2,7 @@ import { type TaskDetail, updateTaskRoute } from "@resolay/schema";
 import { isProblem } from "@resolay/sdk";
 import { type QueryClient, useQueryClient } from "@tanstack/react-query";
 import { type RefObject, useEffect, useRef, useState } from "react";
-import { api, taskQuery } from "../api.ts";
+import { api, showSavedTask, taskQuery } from "../api.ts";
 import {
   type DescriptionDraft,
   pendingSave,
@@ -15,6 +15,7 @@ import {
   startDraft,
 } from "../description-draft.ts";
 import { parseMarkdown, serializeMarkdown } from "../markdown/format.ts";
+import { inTurn } from "../task-writes.ts";
 import { Button } from "../ui/button.tsx";
 import { ErrorAlert } from "../ui/form-alert.tsx";
 import {
@@ -91,12 +92,18 @@ function descriptionSync({
   };
   const send = async (save: Save): Promise<DescriptionDraft> => {
     try {
-      const { task } = await api.request(updateTaskRoute, {
-        params: { ref: identifier },
-        headers: { "if-match": save.ifMatch },
-        body: { description: save.description },
+      const { task } = await inTurn(taskId, async () => {
+        const written = await api.request(updateTaskRoute, {
+          params: { ref: identifier },
+          headers: { "if-match": save.ifMatch },
+          body: { description: save.description },
+        });
+        showSavedTask(queryClient, written.task);
+        return written;
       });
-      void queryClient.invalidateQueries({ queryKey: ["tasks", identifier] });
+      void queryClient.invalidateQueries({
+        queryKey: ["tasks", task.identifier],
+      });
       return savedAs(snapshotOf(task), save.description);
     } catch (caught) {
       if (!isProblem(caught, "precondition-failed")) throw caught;
@@ -190,7 +197,7 @@ export function TaskDescription({
   }, [sync, version, description]);
 
   return (
-    <section aria-label="Description" className="mt-4">
+    <section aria-label="Description">
       <MarkdownEditor
         ref={editor}
         label={{ "aria-label": "Description" }}
