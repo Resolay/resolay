@@ -1,11 +1,20 @@
-import { logoutRoute } from "@resolay/schema";
+import { logoutRoute, type Project } from "@resolay/schema";
 import {
   useMutation,
   useQuery,
   useQueryClient,
   useSuspenseQuery,
 } from "@tanstack/react-query";
-import { Link, Outlet, useMatch, useNavigate } from "@tanstack/react-router";
+import {
+  type AnyRouter,
+  Link,
+  Outlet,
+  type ParsedLocation,
+  useMatch,
+  useNavigate,
+  useRouter,
+  useRouterState,
+} from "@tanstack/react-router";
 import {
   type MouseEvent,
   type ReactNode,
@@ -17,6 +26,7 @@ import {
 import {
   api,
   instanceQuery,
+  managesProject,
   meQuery,
   projectsQuery,
   unreadInboxCountQuery,
@@ -41,15 +51,26 @@ export function AppShell() {
   useEffect(() => {
     void renewPushAtStart(queryClient);
   }, [queryClient]);
+  const inSettings =
+    useMatch({
+      from: "/app/settings",
+      shouldThrow: false,
+      select: () => true,
+    }) ?? false;
+  const backToApp = useLastPageOutsideSettings();
   return (
     <CommandHost>
       {useWideEnoughForTheSidebar() ? (
         <div className="flex">
           <aside className="sticky top-0 flex h-dvh w-rail shrink-0 flex-col border-line border-r">
-            <WorkspaceSidebar
-              workspaceName={workspaceName}
-              actions={<ShellActions />}
-            />
+            {inSettings ? (
+              <SettingsNav backToApp={backToApp} actions={<ShellActions />} />
+            ) : (
+              <WorkspaceSidebar
+                workspaceName={workspaceName}
+                actions={<ShellActions />}
+              />
+            )}
           </aside>
           <main className="min-w-0 flex-1">
             <Outlet />
@@ -58,9 +79,39 @@ export function AppShell() {
       ) : (
         <>
           <header className="sticky top-0 z-30 flex h-12 items-center gap-1 border-line border-b bg-surface px-2">
-            <NavigationDrawer workspaceName={workspaceName} />
+            {inSettings ? (
+              <NavigationDrawer
+                title="Settings"
+                trigger={
+                  <button
+                    type="button"
+                    className="flex h-8 items-center gap-1 rounded-md px-2 text-[13px] font-semibold text-ink hover:bg-hover"
+                  >
+                    <Chevron className="rotate-90" />
+                    Settings
+                  </button>
+                }
+              >
+                <SettingsNav backToApp={backToApp} />
+              </NavigationDrawer>
+            ) : (
+              <NavigationDrawer
+                title={workspaceName}
+                trigger={
+                  <button
+                    type="button"
+                    aria-label="Open navigation"
+                    className="grid size-8 place-items-center rounded-md text-ink-muted hover:bg-hover hover:text-ink"
+                  >
+                    <MenuIcon />
+                  </button>
+                }
+              >
+                <WorkspaceSidebar workspaceName={workspaceName} />
+              </NavigationDrawer>
+            )}
             <span className="min-w-0 flex-1 truncate font-semibold">
-              {workspaceName}
+              {inSettings ? null : workspaceName}
             </span>
             <ShellActions />
           </header>
@@ -71,6 +122,31 @@ export function AppShell() {
       )}
     </CommandHost>
   );
+}
+
+type AppPage = Pick<ParsedLocation, "href" | "pathname" | "search" | "hash">;
+
+const home: AppPage = { href: "/", pathname: "/", search: {}, hash: "" };
+
+function useLastPageOutsideSettings(): AppPage {
+  const router = useRouter();
+  const location = useRouterState({
+    select: (state) => state.resolvedLocation,
+  });
+  const [lastOutside, setLastOutside] = useState(home);
+  if (
+    location !== undefined &&
+    location.href !== lastOutside.href &&
+    !isSettingsPage(router, location.pathname)
+  ) {
+    setLastOutside(location);
+  }
+  return lastOutside;
+}
+
+function isSettingsPage(router: AnyRouter, pathname: string): boolean {
+  const [matched] = router.getMatchedRoutes(pathname);
+  return matched.some((route) => route.id === "/app/settings");
 }
 
 const shellAction =
@@ -123,7 +199,15 @@ type Drawer =
   | { state: "open" }
   | { state: "closed"; focus: "trigger" | "page" };
 
-function NavigationDrawer({ workspaceName }: { workspaceName: string }) {
+function NavigationDrawer({
+  title,
+  trigger,
+  children,
+}: {
+  title: string;
+  trigger: ReactNode;
+  children: ReactNode;
+}) {
   const [drawer, setDrawer] = useState<Drawer>({
     state: "closed",
     focus: "trigger",
@@ -145,17 +229,9 @@ function NavigationDrawer({ workspaceName }: { workspaceName: string }) {
         )
       }
     >
-      <DialogTrigger asChild>
-        <button
-          type="button"
-          aria-label="Open navigation"
-          className="grid size-8 place-items-center rounded-md text-ink-muted hover:bg-hover hover:text-ink"
-        >
-          <MenuIcon />
-        </button>
-      </DialogTrigger>
+      <DialogTrigger asChild>{trigger}</DialogTrigger>
       <DrawerContent
-        title={workspaceName}
+        title={title}
         onClick={closeOnLinkChosen}
         onCloseAutoFocus={(event) => {
           if (drawer.state === "closed" && drawer.focus === "page") {
@@ -163,7 +239,7 @@ function NavigationDrawer({ workspaceName }: { workspaceName: string }) {
           }
         }}
       >
-        <WorkspaceSidebar workspaceName={workspaceName} />
+        {children}
       </DrawerContent>
     </Dialog>
   );
@@ -211,6 +287,9 @@ function MyTasksLink() {
   );
 }
 
+const sidebarHeading =
+  "mt-4 flex h-7 shrink-0 items-center px-2 text-xs font-medium text-ink-muted";
+
 const sidebarItem =
   "relative flex h-8 shrink-0 items-center gap-2 rounded-md px-2 text-[13px] font-medium text-ink-muted hover:bg-hover hover:text-ink aria-[current=page]:bg-tint aria-[current=page]:text-ink aria-[current=page]:before:absolute aria-[current=page]:before:inset-y-1.5 aria-[current=page]:before:left-0 aria-[current=page]:before:w-0.5 aria-[current=page]:before:rounded-full aria-[current=page]:before:bg-primary";
 
@@ -240,7 +319,7 @@ function ProjectNav() {
         aria-expanded={expanded}
         aria-controls={groupId}
         onClick={() => setExpanded(!expanded)}
-        className="mt-4 flex h-7 shrink-0 items-center gap-1 rounded-md px-2 text-xs font-medium text-ink-muted hover:bg-hover hover:text-ink"
+        className={`${sidebarHeading} gap-1 rounded-md hover:bg-hover hover:text-ink`}
       >
         Projects
         <Chevron className={expanded ? "" : "-rotate-90"} />
@@ -257,19 +336,110 @@ function ProjectNav() {
                   params={{ key: project.key }}
                   className={sidebarItem}
                 >
-                  <span
-                    aria-hidden
-                    className="grid size-4.5 shrink-0 place-items-center rounded border border-line text-[10px] font-semibold"
-                  >
-                    {Array.from(project.name)[0]?.toUpperCase()}
-                  </span>
-                  <span className="truncate">{project.name}</span>
+                  <ProjectName project={project} />
                 </Link>
               </li>
             ))}
           </ul>
         )}
       </div>
+    </>
+  );
+}
+
+function ProjectName({ project }: { project: Project }) {
+  return (
+    <>
+      <span
+        aria-hidden
+        className="grid size-4.5 shrink-0 place-items-center rounded border border-line text-[10px] font-semibold"
+      >
+        {Array.from(project.name)[0]?.toUpperCase()}
+      </span>
+      <span className="truncate">{project.name}</span>
+    </>
+  );
+}
+
+function SettingsNav({
+  backToApp,
+  actions = null,
+}: {
+  backToApp: AppPage;
+  actions?: ReactNode;
+}) {
+  const { data: me } = useSuspenseQuery(meQuery);
+  const { data: projects } = useSuspenseQuery(projectsQuery);
+  const managed = projects.filter((project) => managesProject(project, me));
+  return (
+    <nav
+      aria-label="Settings"
+      className="flex min-h-0 flex-1 flex-col gap-px overflow-y-auto p-2"
+    >
+      <div className="flex items-center gap-1">
+        <Link
+          to={backToApp.pathname}
+          search={backToApp.search}
+          hash={backToApp.hash}
+          activeOptions={{ exact: true }}
+          className={`${sidebarItem} min-w-0 flex-1`}
+        >
+          <Chevron className="rotate-90" />
+          Back to app
+        </Link>
+        {actions}
+      </div>
+      <SettingsSection title="Account">
+        <li>
+          <Link to="/settings/notifications" className={sidebarItem}>
+            Notifications
+          </Link>
+        </li>
+        <li>
+          <Link to="/settings/account/security" className={sidebarItem}>
+            Security &amp; access
+          </Link>
+        </li>
+      </SettingsSection>
+      {me.role === "admin" ? (
+        <SettingsSection title="Administration">
+          <li>
+            <Link to="/settings/security" className={sidebarItem}>
+              Security
+            </Link>
+          </li>
+        </SettingsSection>
+      ) : null}
+      {managed.length === 0 ? null : (
+        <SettingsSection title="Your projects">
+          {managed.map((project) => (
+            <li key={project.id}>
+              <Link
+                to="/projects/$key/settings"
+                params={{ key: project.key }}
+                className={sidebarItem}
+              >
+                <ProjectName project={project} />
+              </Link>
+            </li>
+          ))}
+        </SettingsSection>
+      )}
+    </nav>
+  );
+}
+
+function SettingsSection({
+  title,
+  children,
+}: {
+  title: string;
+  children: ReactNode;
+}) {
+  return (
+    <>
+      <h2 className={sidebarHeading}>{title}</h2>
+      <ul className="grid gap-px">{children}</ul>
     </>
   );
 }
@@ -308,18 +478,6 @@ function WorkspaceMenu({ workspaceName }: { workspaceName: string }) {
         <MenuItem asChild>
           <Link to="/settings/notifications">Settings</Link>
         </MenuItem>
-        <MenuItem asChild>
-          <Link to="/settings/account/security">Security &amp; access</Link>
-        </MenuItem>
-        {me.role === "admin" ? (
-          <>
-            <MenuSeparator />
-            <MenuLabel>Administration</MenuLabel>
-            <MenuItem asChild>
-              <Link to="/settings/security">Security</Link>
-            </MenuItem>
-          </>
-        ) : null}
         <MenuSeparator />
         <MenuItem onSelect={() => signOut.mutate()}>Sign out</MenuItem>
       </MenuContent>

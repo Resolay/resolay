@@ -216,8 +216,13 @@ const projectRoute = createRoute({
   },
 });
 
-const projectSettingsRoute = createRoute({
+const settingsRoute = createRoute({
   getParentRoute: () => appRoute,
+  id: "settings",
+});
+
+const projectSettingsRoute = createRoute({
+  getParentRoute: () => settingsRoute,
   path: "/projects/$key/settings",
   beforeLoad: async ({ context: { queryClient }, params }) => {
     const project = await findProject(queryClient, params.key);
@@ -249,7 +254,7 @@ const agentsRoute = createRoute({
 });
 
 const notificationsRoute = createRoute({
-  getParentRoute: () => appRoute,
+  getParentRoute: () => settingsRoute,
   path: "/settings/notifications",
   loader: ({ context: { queryClient } }) =>
     Promise.all([
@@ -261,7 +266,7 @@ const notificationsRoute = createRoute({
 });
 
 const securityAndAccessRoute = createRoute({
-  getParentRoute: () => appRoute,
+  getParentRoute: () => settingsRoute,
   path: "/settings/account/security",
   loader: ({ context: { queryClient } }) =>
     queryClient.ensureQueryData(personalApiKeysQuery),
@@ -269,10 +274,16 @@ const securityAndAccessRoute = createRoute({
 });
 
 const workspaceSecurityRoute = createRoute({
-  getParentRoute: () => appRoute,
+  getParentRoute: () => settingsRoute,
   path: "/settings/security",
   loader: ({ context: { queryClient } }) => loadWorkspaceSecurity(queryClient),
   component: WorkspaceSecurityScreen,
+});
+
+const unknownSettingsRoute = createRoute({
+  getParentRoute: () => settingsRoute,
+  path: "/settings/$",
+  component: NotFound,
 });
 
 const taskRoute = createRoute({
@@ -307,12 +318,15 @@ const routeTree = rootRoute.addChildren([
     ]),
     inboxRoute,
     projectRoute,
-    projectSettingsRoute,
     taskRoute,
     agentsRoute,
-    notificationsRoute,
-    securityAndAccessRoute,
-    workspaceSecurityRoute,
+    settingsRoute.addChildren([
+      notificationsRoute,
+      securityAndAccessRoute,
+      workspaceSecurityRoute,
+      projectSettingsRoute,
+      unknownSettingsRoute,
+    ]),
   ]),
 ]);
 

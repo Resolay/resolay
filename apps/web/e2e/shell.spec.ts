@@ -160,12 +160,15 @@ test("below 768 pixels a drawer replaces the sidebar: focus stays inside it, Esc
   await expect(drawer).toBeHidden();
   await expect(page).toHaveURL("/settings/notifications");
 
-  await trigger.click();
+  const settingsControl = page.getByRole("button", { name: "Settings" });
+  await settingsControl.click();
   await expect(drawer).toBeVisible();
   await page.setViewportSize({ width: 768, height: 844 });
   await expect(drawer).toBeHidden();
-  await expect(trigger).toBeHidden();
-  await expect(page.getByRole("navigation", { name: "Main" })).toBeVisible();
+  await expect(settingsControl).toBeHidden();
+  await expect(
+    page.getByRole("navigation", { name: "Settings" }),
+  ).toBeVisible();
 });
 
 test("a direct task link opens the task after signing in, and Sign out in the workspace menu returns to the sign-in page", async ({

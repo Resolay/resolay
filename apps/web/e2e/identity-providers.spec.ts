@@ -5,19 +5,23 @@ import { signedInApi } from "./api.ts";
 import { admin, serverUrl } from "./instance.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
-import { openWorkspaceMenu } from "./workspace-menu.ts";
+import { openSettings, openWorkspaceMenu } from "./workspace-menu.ts";
 
 test.use({ permissions: ["clipboard-read", "clipboard-write"] });
 
 async function openSecurity(page: Page) {
-  const menu = await openWorkspaceMenu(page);
-  await menu.getByRole("menuitem", { name: "Security", exact: true }).click();
+  const settings = await openSettings(page);
+  await settings.getByRole("link", { name: "Security", exact: true }).click();
   await expect(
     page.getByRole("heading", { name: "Security", exact: true, level: 1 }),
   ).toBeVisible();
 }
 
 async function signOut(page: Page) {
+  await page
+    .getByRole("navigation", { name: "Settings" })
+    .getByRole("link", { name: "Back to app" })
+    .click();
   const menu = await openWorkspaceMenu(page);
   await menu.getByRole("menuitem", { name: "Sign out" }).click();
   await expect(page.getByRole("button", { name: "Sign in" })).toBeVisible();
@@ -193,17 +197,15 @@ test("a person who is not a workspace admin sees no Security item, and the page 
   const reader = await newReader(api, project);
   await signIn(page, reader.credentials);
 
-  const menu = await openWorkspaceMenu(page);
-  await expect(menu.getByRole("menuitem", { name: "Settings" })).toBeVisible();
+  const settings = await openSettings(page);
   await expect(
-    menu.getByRole("menuitem", { name: "Security", exact: true }),
-  ).toHaveCount(0);
-  await expect(
-    menu.getByRole("menuitem", { name: "Security & access" }),
+    settings.getByRole("link", { name: "Security & access" }),
   ).toBeVisible();
-  await page.keyboard.press("Escape");
+  await expect(
+    settings.getByRole("link", { name: "Security", exact: true }),
+  ).toHaveCount(0);
 
   await page.goto("/settings/security");
   await expect(page.getByRole("heading", { name: "Not found" })).toBeVisible();
-  await expect(page.getByRole("navigation", { name: "Main" })).toBeVisible();
+  await expect(settings).toBeVisible();
 });
