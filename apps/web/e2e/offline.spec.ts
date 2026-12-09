@@ -164,6 +164,36 @@ test("after one online visit, My tasks and the Inbox open offline with their sav
   await expect(offlineBanner(page)).toBeHidden();
 });
 
+test("offline, My tasks > Assigned opens from its saved list, and the tabs that are not saved say so instead of showing an empty list", async ({
+  page,
+  context,
+}) => {
+  const title = `Stake the tomatoes ${randomBytes(4).toString("hex")}`;
+  const reader = await readerHolding(title);
+  await signInWithTheWorker(page, reader.credentials);
+  await expect(page.getByRole("link", { name: title })).toBeVisible();
+  const tabs = page.getByRole("navigation", { name: "My tasks" });
+  await tabs.getByRole("link", { name: "Activity" }).click();
+  await expect(page.getByText("No activity of yours yet")).toBeVisible();
+
+  await context.setOffline(true);
+  await page.goto("/my-tasks/assigned");
+  await expect(offlineBanner(page)).toBeVisible();
+  await expect(page.getByRole("link", { name: title })).toBeVisible();
+  for (const label of ["Created", "Subscribed", "Activity"]) {
+    await tabs.getByRole("link", { name: label }).click();
+    await expect(tabs.getByRole("link", { name: label })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+    await expect(page.getByText("Not available offline")).toBeVisible();
+    await expect(page.getByRole("link", { name: title })).toHaveCount(0);
+    await tabs.getByRole("link", { name: "Assigned" }).click();
+    await expect(page.getByRole("link", { name: title })).toBeVisible();
+    await expect(page.getByText("Not available offline")).toHaveCount(0);
+  }
+});
+
 test("a recently opened task page opens offline with its comments", async ({
   page,
   context,

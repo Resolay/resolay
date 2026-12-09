@@ -32,6 +32,7 @@ import {
 } from "@resolay/schema";
 import { createClient, isProblem, ProblemError } from "@resolay/sdk";
 import { type QueryClient, queryOptions } from "@tanstack/react-query";
+import { type MyTasksView, mergeByPriority, myTasksViews } from "./my-tasks.ts";
 
 export const offlineMessage = "You're offline. Showing saved data.";
 
@@ -72,14 +73,25 @@ export function statusesQuery(key: ProjectKey) {
   });
 }
 
-export const myTasksQuery = queryOptions({
-  queryKey: ["tasks", "my-tasks"],
-  queryFn: ({ signal }) =>
-    api.requestAll(listTasksRoute, {
-      query: { holder: "me", open: "true", sort: "priority", limit: 200 },
-      signal,
-    }),
-});
+export const myTasksQueryKey = ["tasks", "my-tasks"] as const;
+
+export function myTasksQuery(view: MyTasksView) {
+  return queryOptions({
+    queryKey: [...myTasksQueryKey, view],
+    queryFn: async ({ signal }) => {
+      const { requests } = myTasksViews[view];
+      const lists = await Promise.all(
+        requests.map((query) =>
+          api.requestAll(listTasksRoute, {
+            query: { ...query, limit: 200 },
+            signal,
+          }),
+        ),
+      );
+      return lists.length === 1 ? lists.flat() : mergeByPriority(lists);
+    },
+  });
+}
 
 export function projectTasksQuery(key: ProjectKey) {
   return queryOptions({
@@ -367,5 +379,6 @@ function refetchMeSoTheServiceWorkerSavesTheSignedInPerson(
 
 export function shouldRetry(failureCount: number, error: unknown): boolean {
   const clientError = error instanceof ProblemError && error.status < 500;
-  return !clientError && failureCount < 2;
+  const offline = navigator.onLine === false;
+  return !clientError && !offline && failureCount < 2;
 }

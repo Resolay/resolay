@@ -5,7 +5,7 @@ import {
   useQueryClient,
   useSuspenseQuery,
 } from "@tanstack/react-query";
-import { Link, Outlet, useNavigate } from "@tanstack/react-router";
+import { Link, Outlet, useMatch, useNavigate } from "@tanstack/react-router";
 import {
   type MouseEvent,
   useEffect,
@@ -133,15 +133,27 @@ function WorkspaceSidebar({ workspaceName }: { workspaceName: string }) {
         className="flex min-h-0 flex-1 flex-col gap-px overflow-y-auto"
       >
         <InboxLink />
-        <Link to="/my-tasks/assigned" className={sidebarItem}>
-          My tasks
-        </Link>
+        <MyTasksLink />
         <ProjectNav />
         <Link to="/agents" className={`mt-4 ${sidebarItem}`}>
           Agents
         </Link>
       </nav>
     </div>
+  );
+}
+
+function MyTasksLink() {
+  const onAnyTab =
+    useMatch({ from: "/app/my-tasks", shouldThrow: false }) !== undefined;
+  return (
+    <Link
+      to="/my-tasks/assigned"
+      aria-current={onAnyTab ? "page" : undefined}
+      className={sidebarItem}
+    >
+      My tasks
+    </Link>
   );
 }
 
