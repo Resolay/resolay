@@ -28,6 +28,7 @@ import { fieldErrors, textOf } from "../forms.ts";
 import { useActorNames } from "../names.ts";
 import { Button, buttonStyles } from "../ui/button.tsx";
 import { Dialog, DialogContent, DialogTrigger } from "../ui/dialog.tsx";
+import { EmptyState } from "../ui/empty-state.tsx";
 import { MarkdownField, SelectField } from "../ui/fields.tsx";
 import { ErrorAlert } from "../ui/form-alert.tsx";
 import { useMentionSource } from "../ui/markdown.tsx";
@@ -133,12 +134,9 @@ function ProjectTasks({
         </div>
       </div>
       {tasks.length === 0 ? (
-        <div className="mt-24 text-center">
-          <p className="font-medium">No tasks yet</p>
-          <p className="mt-1 text-ink-muted">
-            Create the first task of {project.name}.
-          </p>
-        </div>
+        <EmptyState title="No tasks yet">
+          Create the first task of {project.name}.
+        </EmptyState>
       ) : view === "board" ? (
         <Board groups={groups} />
       ) : (
