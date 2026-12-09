@@ -2,6 +2,7 @@ import {
   Comment,
   type Event,
   EventsPage,
+  ListedTask,
   Notification,
   type ProblemSlug,
   page,
@@ -172,14 +173,14 @@ export async function listTasks(
   workspace: Workspace,
   as: Credentials,
   query = "",
-): Promise<{ data: Task[]; nextCursor: string | null }> {
+): Promise<{ data: ListedTask[]; nextCursor: string | null }> {
   const sent = await send(workspace.app, "GET", `/api/v1/tasks?${query}`, {
     as,
   });
   expect(sent.status, JSON.stringify(sent.body)).toBe(200);
   const body = sent.body as { data: unknown[]; nextCursor: string | null };
   return {
-    data: body.data.map((row) => Task.parse(row)),
+    data: body.data.map((row) => ListedTask.parse(row)),
     nextCursor: body.nextCursor,
   };
 }

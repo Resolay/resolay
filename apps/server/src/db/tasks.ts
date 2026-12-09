@@ -7,6 +7,7 @@ import {
   type CreateTask,
   LabelGroupId,
   LabelId,
+  type ListedTask,
   type ProjectId,
   StatusId,
   type StatusType,
@@ -23,6 +24,7 @@ import {
   type ValidationIssue,
 } from "@resolay/schema";
 import {
+  type AnyColumn,
   and,
   asc,
   desc,
@@ -34,6 +36,7 @@ import {
   isNull,
   ne,
   notInArray,
+  or,
   type SQL,
   sql,
 } from "drizzle-orm";
@@ -130,15 +133,21 @@ const taskColumns = {
   archivedAt: task.archivedAt,
 };
 
-function tasksQuery(db: Queryable) {
+function tasksQuery<Extra extends Record<string, SQL | SQL.Aliased>>(
+  db: Queryable,
+  extra?: Extra,
+) {
   return db
-    .select(taskColumns)
+    .select({ ...taskColumns, ...(extra as Extra) })
     .from(task)
     .innerJoin(project, eq(project.id, task.projectId))
-    .innerJoin(status, eq(status.id, task.statusId));
+    .innerJoin(status, eq(status.id, task.statusId))
+    .$dynamic();
 }
 
-type TaskRow = Awaited<ReturnType<typeof tasksQuery>>[number];
+type TaskRow = Awaited<
+  ReturnType<typeof tasksQuery<Record<never, never>>>
+>[number];
 
 const isoOrNull = (date: Date | null) => date?.toISOString() ?? null;
 
@@ -1041,31 +1050,109 @@ export async function returnDelegatedTasks(
   );
 }
 
-const sortKeys = {
-  updatedAt: {
-    expression: sql`${task.updatedAt}`,
-    cursorKey: z.iso.datetime(),
-    keyOf: (row: TaskRow) => row.updatedAt.toISOString(),
-    param: (key: string | number) => sql`${key}::timestamptz`,
-  },
-  createdAt: {
-    expression: sql`${task.createdAt}`,
-    cursorKey: z.iso.datetime(),
-    keyOf: (row: TaskRow) => row.createdAt.toISOString(),
-    param: (key: string | number) => sql`${key}::timestamptz`,
-  },
-  priority: {
-    expression: sql`(CASE WHEN ${task.priority} = 0 THEN 5 ELSE ${task.priority} END)`,
-    cursorKey: z.int(),
-    keyOf: (row: TaskRow) => (row.priority === 0 ? 5 : row.priority),
-    param: (key: string | number) => sql`${key}::integer`,
-  },
-} as const;
+function myActivity(db: Queryable, viewer: ActorId) {
+  const action = (taskId: AnyColumn, at: AnyColumn) => ({
+    taskId: sql<TaskId>`${taskId}`.as("task_id"),
+    at: sql<Date>`${at}`.as("at"),
+  });
+  const actions = db
+    .select(action(task.id, task.createdAt))
+    .from(task)
+    .where(eq(task.creatorId, viewer))
+    .unionAll(
+      db
+        .select(action(taskChange.taskId, taskChange.createdAt))
+        .from(taskChange)
+        .where(eq(taskChange.actorId, viewer)),
+    )
+    .unionAll(
+      db
+        .select(action(comment.taskId, comment.createdAt))
+        .from(comment)
+        .where(and(eq(comment.authorId, viewer), isNull(comment.deletedAt))),
+    )
+    .unionAll(
+      db
+        .select(action(taskChange.taskId, taskChange.createdAt))
+        .from(taskChange)
+        .innerJoin(task, eq(task.id, taskChange.taskId))
+        .where(
+          and(
+            sql`${taskChange.changes} -> 'statusId' ->> 'from' IS NOT NULL`,
+            or(eq(task.assigneeId, viewer), eq(task.delegateId, viewer)),
+          ),
+        ),
+    )
+    .as("action");
+  return db
+    .select({
+      taskId: actions.taskId,
+      at: sql<Date>`max(${actions.at})`
+        .mapWith(taskChange.createdAt)
+        .as("my_activity_at"),
+    })
+    .from(actions)
+    .groupBy(actions.taskId)
+    .as("my_activity");
+}
 
-function sortOf(sort: TaskSort) {
+type MyActivity = ReturnType<typeof myActivity>;
+
+type ListedRow = TaskRow & { myActivityAt: Date | null };
+
+type SortKey = {
+  expression: SQL;
+  cursorKey: z.ZodType<string | number>;
+  keyOf: (row: ListedRow) => string | number;
+  param: (key: string | number) => SQL;
+};
+
+function instantKey(
+  expression: SQL,
+  instantOf: (row: ListedRow) => Date | null,
+): SortKey {
+  return {
+    expression,
+    cursorKey: z.iso.datetime(),
+    keyOf: (row) => {
+      const instant = instantOf(row);
+      if (instant === null) throw new Error("A sorted task has no sort key");
+      return instant.toISOString();
+    },
+    param: (key) => sql`${key}::timestamptz`,
+  };
+}
+
+type SortName = Exclude<TaskSort, `-${string}`>;
+
+function sortKeyOf(
+  name: SortName,
+  activity: MyActivity | null,
+): SortKey | null {
+  switch (name) {
+    case "updatedAt":
+      return instantKey(sql`${task.updatedAt}`, (row) => row.updatedAt);
+    case "createdAt":
+      return instantKey(sql`${task.createdAt}`, (row) => row.createdAt);
+    case "priority":
+      return {
+        expression: sql`(CASE WHEN ${task.priority} = 0 THEN 5 ELSE ${task.priority} END)`,
+        cursorKey: z.int(),
+        keyOf: (row) => (row.priority === 0 ? 5 : row.priority),
+        param: (key) => sql`${key}::integer`,
+      };
+    case "myActivityAt":
+      return (
+        activity && instantKey(sql`${activity.at}`, (row) => row.myActivityAt)
+      );
+  }
+}
+
+function sortOf(sort: TaskSort, activity: MyActivity | null) {
   const descending = sort.startsWith("-");
-  const name = (descending ? sort.slice(1) : sort) as keyof typeof sortKeys;
-  return { descending, key: sortKeys[name] };
+  const name = (descending ? sort.slice(1) : sort) as SortName;
+  const key = sortKeyOf(name, activity);
+  return key && { descending, key };
 }
 
 const TaskCursor = z.object({
@@ -1081,6 +1168,7 @@ type CursorStart =
 function decodeTaskCursor(
   cursor: string | undefined,
   sort: TaskSort,
+  key: SortKey,
 ): CursorStart {
   if (cursor === undefined) return { valid: true, after: null };
   const invalid: CursorStart = {
@@ -1101,12 +1189,18 @@ function decodeTaskCursor(
   }
   const parsed = TaskCursor.safeParse(decoded);
   if (!parsed.success || parsed.data.sort !== sort) return invalid;
-  const key = sortOf(sort).key.cursorKey.safeParse(parsed.data.key);
-  if (!key.success) return invalid;
-  return { valid: true, after: { key: key.data, id: parsed.data.id } };
+  const after = key.cursorKey.safeParse(parsed.data.key);
+  if (!after.success) return invalid;
+  return { valid: true, after: { key: after.data, id: parsed.data.id } };
 }
 
-export type TaskPage = { data: Task[]; nextCursor: string | null };
+export type TaskPage = { data: ListedTask[]; nextCursor: string | null };
+
+function toListedTask(row: ListedRow): ListedTask {
+  return row.myActivityAt === null
+    ? toTask(row)
+    : { ...toTask(row), myActivityAt: row.myActivityAt.toISOString() };
+}
 
 async function locateNamedTasks<Name extends string>(
   db: Queryable,
@@ -1150,7 +1244,23 @@ export async function listTasks(
   | { problem: "not-found" }
   | { problem: "validation"; errors: ValidationIssue[] }
 > {
-  const start = decodeTaskCursor(query.cursor, query.sort);
+  const activity =
+    query.activity === undefined ? null : myActivity(db, reader.id);
+  const sorted = sortOf(query.sort, activity);
+  if (!sorted) {
+    return {
+      problem: "validation",
+      errors: [
+        {
+          in: "query",
+          pointer: "/sort",
+          detail: `\`${query.sort}\` sorts only with \`activity\`.`,
+        },
+      ],
+    };
+  }
+  const { descending, key } = sorted;
+  const start = decodeTaskCursor(query.cursor, query.sort, key);
   if (!start.valid) return { problem: "validation", errors: start.errors };
   const named = await locateNamedTasks(db, reader, {
     parent: query.parent,
@@ -1172,9 +1282,14 @@ export async function listTasks(
   }
   const actorOf = (filter: ActorId | "me") =>
     filter === "me" ? reader.id : filter;
-  const { descending, key } = sortOf(query.sort);
   const after = start.after;
-  const rows = await tasksQuery(db)
+  const listed = tasksQuery(db, {
+    myActivityAt: activity ? activity.at : sql<null>`null`,
+  });
+  const rows = await (activity
+    ? listed.innerJoin(activity, eq(activity.taskId, task.id))
+    : listed
+  )
     .where(
       and(
         visibleTo(reader),
@@ -1242,6 +1357,9 @@ export async function listTasks(
                   ),
                 ),
             ),
+        query.creator === undefined
+          ? undefined
+          : eq(task.creatorId, actorOf(query.creator)),
         query.label === undefined
           ? undefined
           : exists(
@@ -1279,7 +1397,7 @@ export async function listTasks(
   const items = rows.slice(0, query.limit);
   const last = items.at(-1);
   return {
-    data: items.map(toTask),
+    data: items.map(toListedTask),
     nextCursor:
       rows.length > query.limit && last
         ? Buffer.from(

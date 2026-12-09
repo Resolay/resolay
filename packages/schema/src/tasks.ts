@@ -440,11 +440,13 @@ export const taskSorts = [
   "-createdAt",
   "priority",
   "-priority",
+  "myActivityAt",
+  "-myActivityAt",
 ] as const;
 
 export const TaskSort = z.enum(taskSorts).openapi("TaskSort", {
   description:
-    "A leading `-` sorts descending. `priority` puts urgent first and no priority last.",
+    "A leading `-` sorts descending. `priority` puts urgent first and no priority last. `myActivityAt` needs `activity`. Ties break by task ID in the same direction.",
 });
 export type TaskSort = z.infer<typeof TaskSort>;
 
@@ -467,6 +469,13 @@ export const TaskListQuery = PageQuery.extend({
   subscriber: ActorFilter.optional().openapi({
     description:
       "An actor ID, or `me`. `subscriber=me` lists the tasks the caller is subscribed to.",
+  }),
+  creator: ActorFilter.optional().openapi({
+    description: "An actor ID, or `me`. Keeps the tasks that actor created.",
+  }),
+  activity: z.literal("me").optional().openapi({
+    description:
+      "`me` keeps the tasks the caller created, changed or commented on, and the tasks the caller is the assignee or the delegate of whose status anyone changed. Each task then carries `myActivityAt`.",
   }),
   label: LabelId.optional(),
   parent: TaskRef.optional().openapi({
@@ -505,6 +514,14 @@ export const TaskListQuery = PageQuery.extend({
   sort: TaskSort.default("-updatedAt"),
 });
 export type TaskListQuery = z.infer<typeof TaskListQuery>;
+
+export const ListedTask = Task.extend({
+  myActivityAt: z.iso.datetime().optional().openapi({
+    description:
+      "Present with `activity` only: the time of the latest action that `activity` keeps the task for.",
+  }),
+});
+export type ListedTask = z.infer<typeof ListedTask>;
 
 export const TaskSummary = z
   .object({
@@ -706,7 +723,7 @@ export const listTasksRoute = createRoute({
     200: {
       description:
         "Tasks in the projects the caller belongs to, or in every project for a workspace admin, filtered and sorted.",
-      ...json(page(Task)),
+      ...json(page(ListedTask)),
     },
     400: validationResponse,
     401: unauthenticatedResponse,

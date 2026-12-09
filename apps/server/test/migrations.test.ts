@@ -7,6 +7,16 @@ import { drizzle } from "drizzle-orm/node-postgres";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { expect, test } from "vitest";
 import { createDatabase } from "./database.ts";
+import { createProject, setMember, setUpWorkspace } from "./fixtures.ts";
+import {
+  commentOn,
+  listTasks,
+  newTask,
+  patchTask,
+  person,
+  statusIdOf,
+  written,
+} from "./task-fixtures.ts";
 
 const migrationsFolder = fileURLToPath(new URL("../drizzle", import.meta.url));
 
@@ -271,4 +281,81 @@ test("the client credentials migration deletes agent tokens, gives each existing
       clientSecretCreatedAt: migrated?.client_secret_created_at.toISOString(),
     },
   ]);
+});
+
+test("the task list filters migration indexes tasks by creator and assignee, and changes and comments by author and time, and a database written by the previous release then lists by creator and activity", async () => {
+  const previous = await createDatabase("empty");
+  await migrate(drizzle({ client: previous.pool }), {
+    migrationsFolder: migrationsUpTo("0015_web_push"),
+  });
+  const workspace = await setUpWorkspace(previous);
+  const ada = await person(workspace, "ada");
+  const eng = await createProject(workspace, workspace.admin, "ENG");
+  await setMember(workspace, "ENG", ada.id);
+  const created = await newTask(workspace, ada.credentials, {
+    projectId: eng.id,
+    title: "Created by Ada",
+  });
+  const assigned = await newTask(workspace, workspace.admin, {
+    projectId: eng.id,
+    title: "Assigned to Ada",
+    assigneeId: ada.id,
+  });
+  written(
+    await patchTask(workspace, workspace.admin, assigned.identifier, {
+      statusId: await statusIdOf(workspace, "ENG", "started"),
+    }),
+  );
+  const commented = await newTask(workspace, workspace.admin, {
+    projectId: eng.id,
+    title: "Commented on by Ada",
+  });
+  const comment = await commentOn(
+    workspace,
+    ada.credentials,
+    commented.identifier,
+    "Seen.",
+  );
+
+  await migrate(drizzle({ client: previous.pool }), { migrationsFolder });
+
+  const indexes = await previous.pool.query(
+    "SELECT indexname, indexdef FROM pg_indexes WHERE indexname IN ('task_creator', 'task_assignee', 'task_change_actor', 'comment_author') ORDER BY indexname",
+  );
+  expect(indexes.rows).toEqual([
+    {
+      indexname: "comment_author",
+      indexdef:
+        "CREATE INDEX comment_author ON public.comment USING btree (author_id, created_at)",
+    },
+    {
+      indexname: "task_assignee",
+      indexdef:
+        "CREATE INDEX task_assignee ON public.task USING btree (assignee_id) WHERE (assignee_id IS NOT NULL)",
+    },
+    {
+      indexname: "task_change_actor",
+      indexdef:
+        "CREATE INDEX task_change_actor ON public.task_change USING btree (actor_id, created_at)",
+    },
+    {
+      indexname: "task_creator",
+      indexdef:
+        "CREATE INDEX task_creator ON public.task USING btree (creator_id)",
+    },
+  ]);
+  const listed = async (query: string) =>
+    (await listTasks(workspace, ada.credentials, query)).data.map((task) => [
+      task.title,
+      task.myActivityAt,
+    ]);
+  expect(await listed("creator=me")).toEqual([["Created by Ada", undefined]]);
+  const activity = await listed("activity=me&sort=-myActivityAt");
+  expect(activity.map(([title]) => title)).toEqual([
+    "Commented on by Ada",
+    "Assigned to Ada",
+    "Created by Ada",
+  ]);
+  expect(activity[0]?.[1]).toBe(comment.createdAt);
+  expect(activity[2]?.[1]).toBe(created.createdAt);
 });

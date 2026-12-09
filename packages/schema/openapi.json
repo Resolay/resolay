@@ -1822,6 +1822,55 @@
         },
         "additionalProperties": false
       },
+      "TaskIdentifier": {
+        "type": "string",
+        "pattern": "^([A-Z][A-Z0-9]{1,9})-([1-9][0-9]{0,8})$",
+        "example": "ENG-42"
+      },
+      "Priority": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 4,
+        "description": "0 none, 1 urgent, 2 high, 3 medium, 4 low."
+      },
+      "ChildCounts": {
+        "type": "object",
+        "properties": {
+          "triage": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "backlog": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "unstarted": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "started": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "completed": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "canceled": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "triage",
+          "backlog",
+          "unstarted",
+          "started",
+          "completed",
+          "canceled"
+        ],
+        "description": "The task's children counted by their status type."
+      },
       "Task": {
         "type": "object",
         "properties": {
@@ -1973,55 +2022,6 @@
           "archivedAt"
         ]
       },
-      "TaskIdentifier": {
-        "type": "string",
-        "pattern": "^([A-Z][A-Z0-9]{1,9})-([1-9][0-9]{0,8})$",
-        "example": "ENG-42"
-      },
-      "Priority": {
-        "type": "integer",
-        "minimum": 0,
-        "maximum": 4,
-        "description": "0 none, 1 urgent, 2 high, 3 medium, 4 low."
-      },
-      "ChildCounts": {
-        "type": "object",
-        "properties": {
-          "triage": {
-            "type": "integer",
-            "minimum": 0
-          },
-          "backlog": {
-            "type": "integer",
-            "minimum": 0
-          },
-          "unstarted": {
-            "type": "integer",
-            "minimum": 0
-          },
-          "started": {
-            "type": "integer",
-            "minimum": 0
-          },
-          "completed": {
-            "type": "integer",
-            "minimum": 0
-          },
-          "canceled": {
-            "type": "integer",
-            "minimum": 0
-          }
-        },
-        "required": [
-          "triage",
-          "backlog",
-          "unstarted",
-          "started",
-          "completed",
-          "canceled"
-        ],
-        "description": "The task's children counted by their status type."
-      },
       "TaskRef": {
         "anyOf": [
           {
@@ -2041,10 +2041,12 @@
           "createdAt",
           "-createdAt",
           "priority",
-          "-priority"
+          "-priority",
+          "myActivityAt",
+          "-myActivityAt"
         ],
         "default": "-updatedAt",
-        "description": "A leading `-` sorts descending. `priority` puts urgent first and no priority last."
+        "description": "A leading `-` sorts descending. `priority` puts urgent first and no priority last. `myActivityAt` needs `activity`. Ties break by task ID in the same direction."
       },
       "TaskWriteResult": {
         "type": "object",
@@ -13616,6 +13618,39 @@
           },
           {
             "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "me"
+                  ]
+                },
+                {
+                  "$ref": "#/components/schemas/ActorId"
+                }
+              ],
+              "description": "An actor ID, or `me`. Keeps the tasks that actor created."
+            },
+            "required": false,
+            "description": "An actor ID, or `me`. Keeps the tasks that actor created.",
+            "name": "creator",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "me"
+              ],
+              "description": "`me` keeps the tasks the caller created, changed or commented on, and the tasks the caller is the assignee or the delegate of whose status anyone changed. Each task then carries `myActivityAt`."
+            },
+            "required": false,
+            "description": "`me` keeps the tasks the caller created, changed or commented on, and the tasks the caller is the assignee or the delegate of whose status anyone changed. Each task then carries `myActivityAt`.",
+            "name": "activity",
+            "in": "query"
+          },
+          {
+            "schema": {
               "$ref": "#/components/schemas/LabelId"
             },
             "required": false,
@@ -13748,7 +13783,7 @@
               "$ref": "#/components/schemas/TaskSort"
             },
             "required": false,
-            "description": "A leading `-` sorts descending. `priority` puts urgent first and no priority last.",
+            "description": "A leading `-` sorts descending. `priority` puts urgent first and no priority last. `myActivityAt` needs `activity`. Ties break by task ID in the same direction.",
             "name": "sort",
             "in": "query"
           }
@@ -13764,7 +13799,21 @@
                     "data": {
                       "type": "array",
                       "items": {
-                        "$ref": "#/components/schemas/Task"
+                        "allOf": [
+                          {
+                            "$ref": "#/components/schemas/Task"
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "myActivityAt": {
+                                "type": "string",
+                                "format": "date-time",
+                                "description": "Present with `activity` only: the time of the latest action that `activity` keeps the task for."
+                              }
+                            }
+                          }
+                        ]
                       }
                     },
                     "nextCursor": {
