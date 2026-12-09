@@ -13,7 +13,13 @@ import {
   useSuspenseQuery,
 } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import {
+  type MouseEvent,
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+} from "react";
 import { api, inboxQuery } from "../api.ts";
 import { textOf } from "../forms.ts";
 import {
@@ -30,6 +36,7 @@ import { EmptyState } from "../ui/empty-state.tsx";
 import { ErrorAlert } from "../ui/form-alert.tsx";
 import { rows } from "../ui/section.tsx";
 import { TextField } from "../ui/text-field.tsx";
+import { useReturnFocus } from "../ui/use-return-focus.ts";
 import { useRowNavigation } from "../ui/use-row-navigation.ts";
 import { When } from "../ui/when.tsx";
 
@@ -96,6 +103,7 @@ export function InboxScreen() {
     ? everyGroup
     : everyGroup.filter((item) => item.snoozedUntilAt === null);
   const listRef = useRowNavigation<HTMLUListElement>();
+  const rememberOpened = useReturnFocus(listRef);
   const inbox = useInboxChanges();
   useReloadWhenASnoozeEnds(firstWakeAt(everyGroup));
   const [snoozing, setSnoozing] = useState<Focused | null>(null);
@@ -185,7 +193,8 @@ export function InboxScreen() {
             <InboxRow
               key={item.task.id}
               item={item}
-              onOpen={() => {
+              onOpen={(click) => {
+                rememberOpened(item.task.identifier, click);
                 if (item.readAt === null) inbox.update(item.id, { read: true });
               }}
             />
@@ -218,7 +227,7 @@ function InboxRow({
   onOpen,
 }: {
   item: Notification;
-  onOpen: () => void;
+  onOpen: (click: MouseEvent) => void;
 }) {
   const unread = item.readAt === null;
   return (

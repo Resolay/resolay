@@ -5,8 +5,8 @@ import {
 } from "@resolay/schema";
 import { isProblem } from "@resolay/sdk";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Link, useLocation } from "@tanstack/react-router";
-import { type RefObject, useEffect, useId, useRef, useState } from "react";
+import { Link } from "@tanstack/react-router";
+import { type RefObject, useId, useRef, useState } from "react";
 import { api } from "../api.ts";
 import type { Display } from "../display-options.ts";
 import { useActorNames } from "../names.ts";
@@ -22,6 +22,7 @@ import { PriorityIcon, priorities, priorityOf } from "./priority.tsx";
 import { rows as rowsStyle } from "./section.tsx";
 import { StatusDot } from "./status-dot.tsx";
 import { useOnline } from "./use-online.ts";
+import { useReturnFocus } from "./use-return-focus.ts";
 import { useRowNavigation } from "./use-row-navigation.ts";
 
 export type TaskPresentation = {
@@ -81,23 +82,6 @@ function useTaskWrite(region: RefObject<HTMLElement | null>): TaskWrite {
     change: (task, body) => write.mutate({ task, body }),
     problem,
   };
-}
-
-const openedRows = new Map<string, string>();
-
-function useReturnFocus(region: RefObject<HTMLElement | null>) {
-  const entry = useLocation({
-    select: (location) => location.state.__TSR_key ?? location.href,
-  });
-  useEffect(() => {
-    const identifier = openedRows.get(entry);
-    if (identifier === undefined) return;
-    openedRows.delete(entry);
-    region.current
-      ?.querySelector<HTMLElement>(`a[href="/tasks/${identifier}"]`)
-      ?.focus({ preventScroll: true });
-  }, [entry, region]);
-  return (identifier: string) => openedRows.set(entry, identifier);
 }
 
 const roleLabels: Record<HoldingRole, string> = {
@@ -279,7 +263,7 @@ type ItemProps = {
   row: TaskRowData;
   presentation: TaskPresentation;
   write: TaskWrite;
-  onOpen: (identifier: string) => void;
+  onOpen: ReturnType<typeof useReturnFocus>;
 };
 
 function TaskRow({ row, presentation, write, onOpen }: ItemProps) {
@@ -303,7 +287,7 @@ function TaskRow({ row, presentation, write, onOpen }: ItemProps) {
         data-row
         aria-labelledby={`${ids.identifier} ${ids.title}`}
         aria-describedby={describedBy(ids, row, presentation)}
-        onClick={() => onOpen(task.identifier)}
+        onClick={(click) => onOpen(task.identifier, click)}
         className={`flex min-w-0 flex-1 items-center ${stretchedLink}`}
       >
         <span id={ids.title} className="min-w-0 flex-1 truncate">
@@ -339,7 +323,7 @@ function TaskCard({ row, presentation, write, onOpen }: ItemProps) {
         params={{ identifier: task.identifier }}
         aria-labelledby={`${ids.identifier} ${ids.title}`}
         aria-describedby={describedBy(ids, row, presentation)}
-        onClick={() => onOpen(task.identifier)}
+        onClick={(click) => onOpen(task.identifier, click)}
         className={stretchedLink}
       >
         <span id={ids.title} className="line-clamp-2">

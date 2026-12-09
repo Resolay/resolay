@@ -107,7 +107,7 @@ test("an admin sets up a project, delegates a task with a note, and closes it af
   await link.click();
   await bob.getByLabel("Comment").fill("The copy reads well.");
   await bob.getByRole("button", { name: "Comment", exact: true }).click();
-  await expect(bob.getByRole("region", { name: "Timeline" })).toContainText(
+  await expect(bob.getByRole("region", { name: "Activity" })).toContainText(
     "The copy reads well.",
   );
   await bob.getByRole("button", { name: "Hand back" }).click();
@@ -136,7 +136,7 @@ test("an admin sets up a project, delegates a task with a note, and closes it af
 
   await ada.goto("/");
   await ada.getByRole("link", { name: identifier }).click();
-  await expect(ada.getByRole("region", { name: "Timeline" })).toContainText(
+  await expect(ada.getByRole("region", { name: "Activity" })).toContainText(
     "The copy reads well.",
   );
   await ada.getByRole("button", { name: "Status" }).click();
@@ -144,7 +144,7 @@ test("an admin sets up a project, delegates a task with a note, and closes it af
   await expect(ada.getByRole("button", { name: "Status" })).toContainText(
     "Done",
   );
-  await expect(ada.getByRole("region", { name: "Timeline" })).toContainText(
+  await expect(ada.getByRole("region", { name: "Activity" })).toContainText(
     "moved the task from Backlog to Done",
   );
 
