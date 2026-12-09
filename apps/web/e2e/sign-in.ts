@@ -8,5 +8,5 @@ export async function signIn(
   await page.getByLabel("Email").fill(credentials.email);
   await page.getByLabel("Password").fill(credentials.password);
   await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page.getByRole("heading", { name: "On me" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "My tasks" })).toBeVisible();
 }

@@ -1,5 +1,5 @@
 import { Dialog as RadixDialog } from "radix-ui";
-import type { ReactNode } from "react";
+import type { MouseEvent, ReactNode } from "react";
 
 export const Dialog = RadixDialog.Root;
 export const DialogTrigger = RadixDialog.Trigger;
@@ -34,6 +34,33 @@ export function DialogContent({
             {description}
           </RadixDialog.Description>
         )}
+        {children}
+      </RadixDialog.Content>
+    </RadixDialog.Portal>
+  );
+}
+
+export function DrawerContent({
+  title,
+  children,
+  onClick,
+  onCloseAutoFocus,
+}: {
+  title: string;
+  children: ReactNode;
+  onClick: (event: MouseEvent<HTMLDivElement>) => void;
+  onCloseAutoFocus: (event: Event) => void;
+}) {
+  return (
+    <RadixDialog.Portal>
+      <RadixDialog.Overlay className="fixed inset-0 z-40 bg-black/30" />
+      <RadixDialog.Content
+        aria-describedby={undefined}
+        className="fixed inset-y-0 left-0 z-50 flex w-[min(var(--spacing-rail),85vw)] flex-col border-line border-r bg-canvas shadow-xl"
+        onClick={onClick}
+        onCloseAutoFocus={onCloseAutoFocus}
+      >
+        <RadixDialog.Title className="sr-only">{title}</RadixDialog.Title>
         {children}
       </RadixDialog.Content>
     </RadixDialog.Portal>

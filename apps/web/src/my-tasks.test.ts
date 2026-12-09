@@ -7,7 +7,7 @@ import {
   Task,
 } from "@resolay/schema";
 import { expect, test } from "vitest";
-import { groupOnMe, projectKeysOf } from "./on-me.ts";
+import { groupMyTasks, projectKeysOf } from "./my-tasks.ts";
 
 const me = ActorId.parse("0190f6a0-0000-7000-8000-00000000000a");
 const teammate = ActorId.parse("0190f6a0-0000-7000-8000-00000000000b");
@@ -80,7 +80,7 @@ test("groups held tasks by status type, work in progress first, keeping the serv
     task(4, inProgress, mine),
   ];
 
-  const groups = groupOnMe(tasks, [backlog, todo, inProgress, review], me);
+  const groups = groupMyTasks(tasks, [backlog, todo, inProgress, review], me);
 
   expect(
     groups.map((group) => ({
@@ -105,14 +105,14 @@ test("groups held tasks by status type, work in progress first, keeping the serv
 });
 
 test("a task whose status is not loaded still shows, in its own group", () => {
-  const groups = groupOnMe([task(5, todo, mine)], [], me);
+  const groups = groupMyTasks([task(5, todo, mine)], [], me);
   expect(groups).toMatchObject([
     { label: "Other", rows: [{ status: null, role: "assignee" }] },
   ]);
 });
 
 test("nothing held means no groups", () => {
-  expect(groupOnMe([], [todo], me)).toEqual([]);
+  expect(groupMyTasks([], [todo], me)).toEqual([]);
 });
 
 test("statuses are needed only for the projects of held tasks", () => {

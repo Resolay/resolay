@@ -32,8 +32,10 @@ test("an admin sets up a project, delegates a task with a note, and closes it af
 
   const ada = await (await browser.newContext()).newPage();
   await signIn(ada, admin);
-  await ada.getByRole("button", { name: "Projects" }).click();
-  await ada.getByRole("menuitem", { name: project.name }).click();
+  await ada
+    .getByRole("navigation", { name: "Main" })
+    .getByRole("link", { name: project.name, exact: true })
+    .click();
   await expect(ada).toHaveURL(`/projects/${project.key}`);
   await ada.getByRole("link", { name: "Settings" }).click();
 

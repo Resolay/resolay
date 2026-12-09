@@ -7,8 +7,8 @@ export function NotFound() {
       <p className="mt-1 text-ink-muted">
         This page does not exist, or you cannot see it.
       </p>
-      <Link to="/" className="mt-4 font-medium underline">
-        Go to On me
+      <Link to="/my-tasks/assigned" className="mt-4 font-medium underline">
+        Go to My tasks
       </Link>
     </div>
   );

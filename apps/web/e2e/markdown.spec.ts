@@ -219,7 +219,7 @@ test("a description edit typed just before leaving the task is saved", async ({
   await page.getByRole("textbox", { name: "Description" }).click();
   await page.keyboard.press("ControlOrMeta+End");
   await page.keyboard.type(" Then leave.");
-  await page.getByRole("link", { name: "On me" }).click();
+  await page.getByRole("link", { name: "My tasks" }).click();
   await expect
     .poll(
       async () =>

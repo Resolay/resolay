@@ -1,21 +1,21 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { useSuspenseQueries, useSuspenseQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { meQuery, onMeQuery, projectsQuery, statusesQuery } from "../api.ts";
+import { meQuery, myTasksQuery, projectsQuery, statusesQuery } from "../api.ts";
 import {
-  groupOnMe,
+  groupMyTasks,
   type HoldingRole,
-  type OnMeGroup,
-  type OnMeRow,
+  type MyTaskGroup,
+  type MyTaskRow,
   projectKeysOf,
-} from "../on-me.ts";
+} from "../my-tasks.ts";
 import { PriorityIcon } from "../ui/priority.tsx";
 import { StatusDot } from "../ui/status-dot.tsx";
 import { useRowNavigation } from "../ui/use-row-navigation.ts";
 
-export async function loadOnMe(queryClient: QueryClient): Promise<void> {
+export async function loadMyTasks(queryClient: QueryClient): Promise<void> {
   const [tasks, projects] = await Promise.all([
-    queryClient.ensureQueryData(onMeQuery),
+    queryClient.ensureQueryData(myTasksQuery),
     queryClient.ensureQueryData(projectsQuery),
   ]);
   await Promise.all(
@@ -25,23 +25,31 @@ export async function loadOnMe(queryClient: QueryClient): Promise<void> {
   );
 }
 
-export function OnMeScreen() {
+export function MyTasksScreen() {
   const { data: me } = useSuspenseQuery(meQuery);
-  const { data: tasks } = useSuspenseQuery(onMeQuery);
+  const { data: tasks } = useSuspenseQuery(myTasksQuery);
   const { data: projects } = useSuspenseQuery(projectsQuery);
   const statuses = useSuspenseQueries({
     queries: projectKeysOf(tasks, projects).map(statusesQuery),
     combine: (results) => results.flatMap((result) => result.data),
   });
-  const groups = groupOnMe(tasks, statuses, me.id);
+  const groups = groupMyTasks(tasks, statuses, me.id);
   const listRef = useRowNavigation<HTMLDivElement>();
 
   return (
     <div className="mx-auto max-w-5xl px-4 py-6">
       <div className="flex items-baseline gap-2 px-2">
-        <h1 className="text-base font-semibold">On me</h1>
+        <h1 className="text-base font-semibold">My tasks</h1>
         <span className="text-ink-muted">{tasks.length}</span>
       </div>
+      <nav aria-label="My tasks" className="mt-3 flex gap-1 px-1">
+        <Link
+          to="/my-tasks/assigned"
+          className="rounded-md px-2 py-1 text-[13px] font-medium text-ink-muted hover:bg-hover hover:text-ink aria-[current=page]:bg-tint aria-[current=page]:text-ink"
+        >
+          Assigned
+        </Link>
+      </nav>
       {groups.length === 0 ? (
         <div className="mt-24 text-center">
           <p className="font-medium">Nothing on you</p>
@@ -50,7 +58,7 @@ export function OnMeScreen() {
           </p>
         </div>
       ) : (
-        <div ref={listRef} className="mt-4 grid gap-6">
+        <div ref={listRef} className="mt-4 grid grid-cols-1 gap-6">
           {groups.map((group) => (
             <TaskGroup key={group.label} group={group} />
           ))}
@@ -60,7 +68,7 @@ export function OnMeScreen() {
   );
 }
 
-function TaskGroup({ group }: { group: OnMeGroup }) {
+function TaskGroup({ group }: { group: MyTaskGroup }) {
   return (
     <section aria-label={group.label}>
       <h2 className="flex items-baseline gap-2 px-2 pb-1 text-[13px] font-medium text-ink-muted">
@@ -81,7 +89,7 @@ const roleLabels: Record<HoldingRole, string> = {
   delegate: "Delegate",
 };
 
-function TaskRow({ row: { task, status, role } }: { row: OnMeRow }) {
+function TaskRow({ row: { task, status, role } }: { row: MyTaskRow }) {
   return (
     <li className="border-line border-b last:border-b-0">
       <Link

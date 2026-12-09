@@ -108,9 +108,12 @@ describe("offlineRuleFor", () => {
     "/api/v1/tasks?holder=me&sort=priority&limit=200",
     "/api/v1/tasks?holder=me&open=false",
     "/api/v1/tasks?subscriber=me",
-  ])("the task list %s is not saved, because only On me is offline", (path) => {
-    expect(offlineRuleFor(get(path))).toBeNull();
-  });
+  ])(
+    "the task list %s is not saved, because only the Assigned list of My tasks is offline",
+    (path) => {
+      expect(offlineRuleFor(get(path))).toBeNull();
+    },
+  );
 
   test.each([
     "/api/v1/agents?limit=200",

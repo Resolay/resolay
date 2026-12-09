@@ -13587,10 +13587,10 @@
                   "$ref": "#/components/schemas/ActorId"
                 }
               ],
-              "description": "An actor ID, or `me`. `holder=me&open=true` is the caller's inbox."
+              "description": "An actor ID, or `me`. `holder=me&open=true` is the caller's My tasks > Assigned list."
             },
             "required": false,
-            "description": "An actor ID, or `me`. `holder=me&open=true` is the caller's inbox.",
+            "description": "An actor ID, or `me`. `holder=me&open=true` is the caller's My tasks > Assigned list.",
             "name": "holder",
             "in": "query"
           },

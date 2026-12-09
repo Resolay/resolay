@@ -5,6 +5,7 @@ import { signedInApi } from "./api.ts";
 import { admin, serverUrl } from "./instance.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
+import { openWorkspaceMenu } from "./workspace-menu.ts";
 
 test.use({
   locale: "en-US",
@@ -19,9 +20,9 @@ async function copied(page: Page, shown: Locator, label: string) {
   return page.evaluate<string>("navigator.clipboard.readText()");
 }
 
-async function openSecurityAndAccess(page: Page, displayName: string) {
-  await page.getByRole("button", { name: displayName }).click();
-  await page.getByRole("menuitem", { name: "Security & access" }).click();
+async function openSecurityAndAccess(page: Page) {
+  const menu = await openWorkspaceMenu(page);
+  await menu.getByRole("menuitem", { name: "Security & access" }).click();
   await expect(
     page.getByRole("heading", { name: "Security & access" }),
   ).toBeVisible();
@@ -64,7 +65,7 @@ test("a personal API key shows its secret once, works with the API, is stored no
   await page.goto("/sign-in");
   await page.waitForFunction("navigator.serviceWorker.controller !== null");
   await signIn(page, admin);
-  const keys = await openSecurityAndAccess(page, admin.displayName);
+  const keys = await openSecurityAndAccess(page);
   await expect(keys.getByText("No API keys.")).toBeVisible();
 
   const permissions = keys.getByRole("group", { name: "Permissions" });
@@ -156,7 +157,7 @@ test("a member is offered only the permissions a member holds, and a full access
   const { api, project } = await workspace();
   const reader = await newReader(api, project);
   await signIn(page, reader.credentials);
-  const keys = await openSecurityAndAccess(page, reader.user.displayName);
+  const keys = await openSecurityAndAccess(page);
 
   const permissions = keys.getByRole("group", { name: "Permissions" });
   await expect(permissions.getByRole("checkbox")).toHaveCount(3);

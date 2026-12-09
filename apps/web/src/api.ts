@@ -72,8 +72,8 @@ export function statusesQuery(key: ProjectKey) {
   });
 }
 
-export const onMeQuery = queryOptions({
-  queryKey: ["tasks", "on-me"],
+export const myTasksQuery = queryOptions({
+  queryKey: ["tasks", "my-tasks"],
   queryFn: ({ signal }) =>
     api.requestAll(listTasksRoute, {
       query: { holder: "me", open: "true", sort: "priority", limit: 200 },

@@ -21,9 +21,9 @@ import { AgentsScreen, loadAgents } from "./screens/agents.tsx";
 import { EmailUnsubscribeScreen } from "./screens/email-unsubscribe.tsx";
 import { InboxScreen } from "./screens/inbox.tsx";
 import { InviteScreen } from "./screens/invite.tsx";
+import { loadMyTasks, MyTasksScreen } from "./screens/my-tasks.tsx";
 import { NotFound } from "./screens/not-found.tsx";
 import { NotificationsScreen } from "./screens/notifications.tsx";
-import { loadOnMe, OnMeScreen } from "./screens/on-me.tsx";
 import { loadProject, ProjectScreen } from "./screens/project.tsx";
 import {
   loadProjectSettings,
@@ -118,11 +118,19 @@ const appRoute = createRoute({
   notFoundComponent: NotFound,
 });
 
-const onMeRoute = createRoute({
+const homeRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "/",
-  loader: ({ context: { queryClient } }) => loadOnMe(queryClient),
-  component: OnMeScreen,
+  beforeLoad: () => {
+    throw redirect({ to: "/my-tasks/assigned", replace: true });
+  },
+});
+
+const myTasksAssignedRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/my-tasks/assigned",
+  loader: ({ context: { queryClient } }) => loadMyTasks(queryClient),
+  component: MyTasksScreen,
 });
 
 const inboxRoute = createRoute({
@@ -246,7 +254,8 @@ const routeTree = rootRoute.addChildren([
   inviteRoute,
   emailUnsubscribeRoute,
   appRoute.addChildren([
-    onMeRoute,
+    homeRoute,
+    myTasksAssignedRoute,
     inboxRoute,
     projectRoute,
     projectSettingsRoute,
