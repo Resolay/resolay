@@ -13,6 +13,7 @@ import { signedInApi } from "./api.ts";
 import { admin, serverUrl } from "./instance.ts";
 import { newReader, type Reader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
+import { openWorkspaceMenu } from "./workspace-menu.ts";
 
 const offlineMessage = "You're offline. Showing saved data.";
 
@@ -135,7 +136,7 @@ test("the production build serves an installable app: a manifest with its icons,
   ).toBe(true);
 });
 
-test("after one online visit, On me and the Inbox open offline with their saved lists under the offline banner, which goes away back online", async ({
+test("after one online visit, My tasks and the Inbox open offline with their saved lists under the offline banner, which goes away back online", async ({
   page,
   context,
 }) => {
@@ -155,7 +156,7 @@ test("after one online visit, On me and the Inbox open offline with their saved 
   await expect(offlineBanner(page)).toBeVisible();
   await expect(notifications.getByRole("link", { name: title })).toBeVisible();
   await page.goto("/");
-  await expect(page.getByRole("heading", { name: "On me" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "My tasks" })).toBeVisible();
   await expect(page.getByRole("link", { name: title })).toBeVisible();
   await expect(offlineBanner(page)).toBeVisible();
 
@@ -226,8 +227,8 @@ test("signing out clears the person's saved data, so the next visit offline show
     .poll(() => savedOutsideTheAppShell(page))
     .toContain("/api/v1/tasks");
 
-  await page.getByRole("button", { name: reader.user.displayName }).click();
-  await page.getByRole("menuitem", { name: "Sign out" }).click();
+  const menu = await openWorkspaceMenu(page);
+  await menu.getByRole("menuitem", { name: "Sign out" }).click();
   await expect(page.getByRole("button", { name: "Sign in" })).toBeVisible();
   await expect
     .poll(() => savedOutsideTheAppShell(page))

@@ -2,8 +2,9 @@ import { expect, test } from "@playwright/test";
 import { createTaskRoute, listProjectsRoute, meRoute } from "@resolay/schema";
 import { signedInApi } from "./api.ts";
 import { admin, setupToken, workspaceName } from "./instance.ts";
+import { openWorkspaceMenu } from "./workspace-menu.ts";
 
-test("set up the workspace, sign out and back in, and find a task handed to you on me", async ({
+test("set up the workspace, sign out and back in, and find a task handed to you in My tasks", async ({
   page,
 }) => {
   await page.goto(`/setup#token=${setupToken}`);
@@ -14,13 +15,12 @@ test("set up the workspace, sign out and back in, and find a task handed to you 
   await page.getByLabel("Password").fill(admin.password);
   await page.getByRole("button", { name: "Create workspace" }).click();
 
-  await expect(page).toHaveURL("/");
-  await expect(page.getByRole("banner")).toContainText(workspaceName);
-  await expect(page.getByRole("heading", { name: "On me" })).toBeVisible();
+  await expect(page).toHaveURL("/my-tasks/assigned");
+  await expect(page.getByRole("heading", { name: "My tasks" })).toBeVisible();
   await expect(page.getByText("Nothing on you")).toBeVisible();
 
-  await page.getByRole("button", { name: admin.displayName }).click();
-  await page.getByRole("menuitem", { name: "Sign out" }).click();
+  const menu = await openWorkspaceMenu(page);
+  await menu.getByRole("menuitem", { name: "Sign out" }).click();
   await expect(page).toHaveURL("/sign-in");
 
   const api = await signedInApi(admin);
@@ -40,7 +40,7 @@ test("set up the workspace, sign out and back in, and find a task handed to you 
   await page.getByLabel("Password").fill(admin.password);
   await page.getByRole("button", { name: "Sign in" }).click();
 
-  await expect(page).toHaveURL("/");
+  await expect(page).toHaveURL("/my-tasks/assigned");
   const row = page.getByRole("link", { name: task.identifier });
   await expect(row).toContainText("Review the relay handbook");
   await expect(row).toContainText("Delegate");

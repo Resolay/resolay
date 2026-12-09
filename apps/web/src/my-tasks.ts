@@ -9,9 +9,13 @@ import type {
 
 export type HoldingRole = "assignee" | "delegate";
 
-export type OnMeRow = { task: Task; status: Status | null; role: HoldingRole };
+export type MyTaskRow = {
+  task: Task;
+  status: Status | null;
+  role: HoldingRole;
+};
 
-export type OnMeGroup = { label: string; rows: OnMeRow[] };
+export type MyTaskGroup = { label: string; rows: MyTaskRow[] };
 
 const groupOrder: { type: StatusType; label: string }[] = [
   { type: "started", label: "In progress" },
@@ -34,11 +38,11 @@ export function projectKeysOf(
     .map((project) => project.key);
 }
 
-export function groupOnMe(
+export function groupMyTasks(
   tasks: readonly Task[],
   statuses: readonly Status[],
   me: ActorId,
-): OnMeGroup[] {
+): MyTaskGroup[] {
   const statusById = new Map(statuses.map((status) => [status.id, status]));
   const rows = tasks.map((task) => ({
     task,

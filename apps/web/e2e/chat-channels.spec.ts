@@ -13,6 +13,7 @@ import {
 import { agentApi, signedInApi } from "./api.ts";
 import { admin } from "./instance.ts";
 import { signIn } from "./sign-in.ts";
+import { openWorkspaceMenu } from "./workspace-menu.ts";
 
 async function firstProject() {
   const api = await signedInApi(admin);
@@ -158,8 +159,8 @@ test("a personal Discord channel whose URL is gone stops posting and tells its c
     const asAgent = await agentApi(agent, "read tasks:write");
 
     await signIn(page, admin);
-    await page.getByRole("button", { name: admin.displayName }).click();
-    await page.getByRole("menuitem", { name: "Notifications" }).click();
+    const menu = await openWorkspaceMenu(page);
+    await menu.getByRole("menuitem", { name: "Settings" }).click();
     await expect(
       page.getByRole("heading", { name: "Notifications", exact: true }),
     ).toBeVisible();
