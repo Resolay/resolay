@@ -29,8 +29,10 @@ export type Workspace = TestDatabase & {
   admin: Credentials;
 };
 
-export async function setUpWorkspace(): Promise<Workspace> {
-  const testDatabase = await createDatabase();
+export async function setUpWorkspace(
+  migrated?: TestDatabase,
+): Promise<Workspace> {
+  const testDatabase = migrated ?? (await createDatabase());
   const app = appFor(testDatabase);
   const token = await prepareSetup(database(testDatabase.pool), null);
   const sent = await send(app, "POST", "/api/v1/setup", {

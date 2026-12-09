@@ -613,6 +613,44 @@ describe("list_tasks updatedAfter", () => {
   });
 });
 
+describe("list_tasks creator and activity", () => {
+  test("list_tasks takes creator and activity with the myActivityAt sort and answers what GET /api/v1/tasks answers", async () => {
+    const { workspace, mia, project, asCoder, mcp } = await team();
+    await postTask(workspace, asCoder, {
+      projectId: project.id,
+      title: "Coder's",
+    });
+    await postTask(workspace, mia.credentials, {
+      projectId: project.id,
+      title: "Mia's",
+    });
+    const cases: [Record<string, unknown>, string, string[]][] = [
+      [{ creator: "me" }, "creator=me", ["Coder's"]],
+      [{ creator: mia.id }, `creator=${mia.id}`, ["Mia's"]],
+      [
+        { activity: "me", sort: "-myActivityAt" },
+        "activity=me&sort=-myActivityAt",
+        ["Coder's"],
+      ],
+    ];
+    for (const [args, query, titles] of cases) {
+      const sent = await send(workspace.app, "GET", `/api/v1/tasks?${query}`, {
+        as: asCoder,
+      });
+      expect(sent.status, query).toBe(200);
+      const result = answered(await call(mcp, "list_tasks", args));
+      expect(result, query).toEqual(sent.body);
+      expect(
+        z
+          .object({ data: z.array(z.object({ title: z.string() })) })
+          .parse(result)
+          .data.map((task) => task.title),
+        query,
+      ).toEqual(titles);
+    }
+  });
+});
+
 async function notifiedPerson() {
   const members = await team();
   const { workspace, mia, project, asCoder, url } = members;

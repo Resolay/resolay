@@ -787,6 +787,10 @@ export const task = pgTable(
     index("task_parent")
       .on(table.parentId)
       .where(sql`${table.parentId} IS NOT NULL`),
+    index("task_creator").on(table.creatorId),
+    index("task_assignee")
+      .on(table.assigneeId)
+      .where(sql`${table.assigneeId} IS NOT NULL`),
   ],
 );
 
@@ -868,6 +872,7 @@ export const taskChange = pgTable(
     index("task_change_relay")
       .on(table.taskId, table.id)
       .where(sql`${table.relay}`),
+    index("task_change_actor").on(table.actorId, table.createdAt),
   ],
 );
 
@@ -918,6 +923,7 @@ export const comment = pgTable(
     ),
     check("comment_body_not_empty", sql`length(${table.body}) > 0`),
     index("comment_task").on(table.taskId, table.id),
+    index("comment_author").on(table.authorId, table.createdAt),
   ],
 );
 
