@@ -99,10 +99,12 @@ test("an admin sets up a project, delegates a task with a note, and closes it af
   await expect(adaRelay).toContainText("Please check the copy.");
 
   await bob.goto("/");
-  const row = bob.getByRole("link", { name: identifier });
-  await expect(row).toContainText("Write the launch notes");
-  await expect(row).toContainText("Delegate");
-  await row.click();
+  const link = bob.getByRole("link", { name: identifier });
+  await expect(link).toContainText("Write the launch notes");
+  await expect(bob.getByRole("listitem").filter({ has: link })).toContainText(
+    "Delegate",
+  );
+  await link.click();
   await bob.getByLabel("Comment").fill("The copy reads well.");
   await bob.getByRole("button", { name: "Comment", exact: true }).click();
   await expect(bob.getByRole("region", { name: "Timeline" })).toContainText(
@@ -155,7 +157,7 @@ test("an admin sets up a project, delegates a task with a note, and closes it af
     "Write the launch notes",
   );
   await expect(ada.getByRole("region", { name: "In Review" })).toBeVisible();
-  await ada.getByRole("link", { name: "List", exact: true }).click();
+  await ada.goto(`/projects/${project.key}?view=list`);
   await expect(
     ada.getByRole("region", { name: "Done" }).getByRole("link", {
       name: identifier,

@@ -19,15 +19,15 @@ export function MenuContent({
   );
 }
 
+export const menuItem =
+  "flex h-8 cursor-default select-none items-center gap-2 rounded-md px-2 text-ink outline-none data-highlighted:bg-hover";
+
 export function MenuItem({
   className = "",
   ...props
 }: ComponentProps<typeof DropdownMenu.Item>) {
   return (
-    <DropdownMenu.Item
-      className={`flex h-8 cursor-default select-none items-center gap-2 rounded-md px-2 text-ink outline-none data-highlighted:bg-hover ${className}`}
-      {...props}
-    />
+    <DropdownMenu.Item className={`${menuItem} ${className}`} {...props} />
   );
 }
 

@@ -1,13 +1,13 @@
 import {
   createTaskRoute,
+  type ListedTask,
   type Project,
   type ProjectId,
-  type Status,
-  type Task,
 } from "@resolay/schema";
 import type { QueryClient } from "@tanstack/react-query";
 import {
   useMutation,
+  useQuery,
   useQueryClient,
   useSuspenseQuery,
 } from "@tanstack/react-query";
@@ -23,226 +23,212 @@ import {
   projectsQuery,
   projectTasksQuery,
   statusesQuery,
+  viewPreferencesQuery,
 } from "../api.ts";
+import {
+  boardGrouping,
+  type Display,
+  type Grouping,
+  type Layout,
+  resolveDisplay,
+  sortOf,
+  storedDisplay,
+  untouched,
+} from "../display-options.ts";
 import { fieldErrors, textOf } from "../forms.ts";
-import { useActorNames } from "../names.ts";
+import {
+  groupRows,
+  localActivityDate,
+  taskRows,
+  withoutEmptyGroups,
+} from "../task-list.ts";
 import { Button, buttonStyles } from "../ui/button.tsx";
 import { Dialog, DialogContent, DialogTrigger } from "../ui/dialog.tsx";
+import { DisplayMenu } from "../ui/display-menu.tsx";
 import { EmptyState } from "../ui/empty-state.tsx";
 import { MarkdownField, SelectField } from "../ui/fields.tsx";
 import { ErrorAlert } from "../ui/form-alert.tsx";
+import { LoadError } from "../ui/load-error.tsx";
+import { LoadingRows } from "../ui/loading-rows.tsx";
 import { useMentionSource } from "../ui/markdown.tsx";
-import { PriorityIcon, priorities } from "../ui/priority.tsx";
-import { StatusDot } from "../ui/status-dot.tsx";
+import { priorities } from "../ui/priority.tsx";
+import { TaskBoard, TaskList } from "../ui/task-views.tsx";
 import { TextField } from "../ui/text-field.tsx";
-import { useRowNavigation } from "../ui/use-row-navigation.ts";
+import {
+  type DisplayOptions,
+  useDisplayOptions,
+} from "../ui/use-display-options.ts";
 import { NotFound } from "./not-found.tsx";
 
-export type ProjectView = "list" | "board";
+const allTasksOf = (project: Project) =>
+  ({ viewType: "allTasks", project: project.key }) as const;
 
 export async function loadProject(
   queryClient: QueryClient,
   project: Project,
 ): Promise<void> {
   await Promise.all([
-    queryClient.ensureQueryData(projectTasksQuery(project.key)),
+    queryClient
+      .ensureQueryData(viewPreferencesQuery(allTasksOf(project)))
+      .then((records) => {
+        const { viewOrdering } = resolveDisplay(
+          "allTasks",
+          storedDisplay(records),
+          untouched,
+        );
+        return queryClient
+          .ensureQueryData(projectTasksQuery(project.key, sortOf[viewOrdering]))
+          .catch(() => {});
+      }),
     queryClient.ensureQueryData(statusesQuery(project.key)),
     queryClient.ensureQueryData(actorsQuery),
     queryClient.ensureQueryData(membersQuery(project.key)),
   ]);
 }
 
-type StatusGroup = { status: Status; tasks: Task[] };
-
-function groupByStatus(
-  tasks: readonly Task[],
-  statuses: readonly Status[],
-): StatusGroup[] {
-  return [...statuses]
-    .sort((a, b) => a.position - b.position)
-    .map((status) => ({
-      status,
-      tasks: tasks.filter((task) => task.statusId === status.id),
-    }));
-}
-
 export function ProjectScreen({
   projectId,
-  view,
+  layout,
 }: {
   projectId: ProjectId | null;
-  view: ProjectView;
+  layout: Layout | undefined;
 }) {
   const { data: projects } = useSuspenseQuery(projectsQuery);
   const project =
     projectId === null ? undefined : projectById(projects, projectId);
   if (!project) return <NotFound />;
-  return <ProjectTasks project={project} view={view} />;
+  return <ProjectTasks key={project.id} project={project} layout={layout} />;
 }
 
 function ProjectTasks({
   project,
-  view,
+  layout,
 }: {
   project: Project;
-  view: ProjectView;
+  layout: Layout | undefined;
 }) {
-  const { data: me } = useSuspenseQuery(meQuery);
-  const { data: tasks } = useSuspenseQuery(projectTasksQuery(project.key));
-  const { data: statuses } = useSuspenseQuery(statusesQuery(project.key));
-  const groups = groupByStatus(tasks, statuses);
-  const viewTab =
-    "rounded-md px-2 py-1 text-[13px] font-medium text-ink-muted hover:bg-hover hover:text-ink aria-[current=page]:bg-hover aria-[current=page]:text-ink";
-
+  const navigate = useNavigate();
+  const saved = useDisplayOptions(
+    allTasksOf(project),
+    layout === undefined ? {} : { layout },
+  );
+  const options: DisplayOptions = {
+    ...saved,
+    change: (key, value) => {
+      if (key === "layout" && layout !== undefined) {
+        void navigate({
+          to: "/projects/$key",
+          params: { key: project.key },
+          search: {},
+          replace: true,
+        });
+      }
+      saved.change(key, value);
+    },
+  };
+  const tasks = useQuery(
+    projectTasksQuery(project.key, sortOf[options.display.viewOrdering]),
+  );
   return (
     <div className="px-4 py-6">
-      <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-2 px-2">
-        <span className="font-mono text-xs text-ink-muted">{project.key}</span>
-        <h1 className="text-base font-semibold">{project.name}</h1>
-        <span className="text-ink-muted">{tasks.length}</span>
-        <nav aria-label="Views" className="ml-4 flex gap-1">
-          <Link
-            to="/projects/$key"
-            params={{ key: project.key }}
-            search={{}}
-            activeOptions={{ includeSearch: true }}
-            className={viewTab}
-          >
-            List
-          </Link>
-          <Link
-            to="/projects/$key"
-            params={{ key: project.key }}
-            search={{ view: "board" }}
-            activeOptions={{ includeSearch: true }}
-            className={viewTab}
-          >
-            Board
-          </Link>
-        </nav>
-        <div className="ml-auto flex gap-2">
-          {managesProject(project, me) ? (
-            <Link
-              to="/projects/$key/settings"
-              params={{ key: project.key }}
-              className={buttonStyles("ghost")}
-            >
-              Settings
-            </Link>
-          ) : null}
-          <NewTask project={project} />
-        </div>
-      </div>
-      {tasks.length === 0 ? (
-        <EmptyState title="No tasks yet">
-          Create the first task of {project.name}.
-        </EmptyState>
-      ) : view === "board" ? (
-        <Board groups={groups} />
+      <ProjectTaskHeader
+        project={project}
+        count={tasks.data?.length}
+        options={options}
+      />
+      {tasks.data !== undefined ? (
+        <ProjectTaskResults
+          project={project}
+          tasks={tasks.data}
+          display={options.display}
+        />
+      ) : tasks.isError ? (
+        <LoadError error={tasks.error} onRetry={() => void tasks.refetch()} />
       ) : (
-        <TaskList groups={groups.filter((group) => group.tasks.length > 0)} />
+        <div className="mx-auto max-w-6xl">
+          <LoadingRows />
+        </div>
       )}
     </div>
   );
 }
 
-function TaskList({ groups }: { groups: StatusGroup[] }) {
-  const listRef = useRowNavigation<HTMLDivElement>();
+function ProjectTaskHeader({
+  project,
+  count,
+  options,
+}: {
+  project: Project;
+  count: number | undefined;
+  options: DisplayOptions;
+}) {
+  const { data: me } = useSuspenseQuery(meQuery);
   return (
-    <div ref={listRef} className="mx-auto mt-4 grid max-w-6xl gap-6">
-      {groups.map(({ status, tasks }) => (
-        <section key={status.id} aria-label={status.name}>
-          <h2 className="flex items-center gap-2 px-2 pb-1 text-[13px] font-medium text-ink-muted">
-            <StatusDot status={status} />
-            {status.name}
-            <span className="text-ink-faint">{tasks.length}</span>
-          </h2>
-          <ul className="overflow-hidden rounded-lg border border-line bg-surface">
-            {tasks.map((task) => (
-              <li
-                key={task.id}
-                className="border-line border-b last:border-b-0"
-              >
-                <TaskLink task={task} />
-              </li>
-            ))}
-          </ul>
-        </section>
-      ))}
+    <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-2 px-2">
+      <span className="font-mono text-xs text-ink-muted">{project.key}</span>
+      <h1 className="text-base font-semibold">{project.name}</h1>
+      {count === undefined ? null : (
+        <span className="text-ink-muted">{count}</span>
+      )}
+      <div className="ml-auto flex gap-2">
+        {managesProject(project, me) ? (
+          <Link
+            to="/projects/$key/settings"
+            params={{ key: project.key }}
+            className={buttonStyles("ghost")}
+          >
+            Settings
+          </Link>
+        ) : null}
+        <DisplayMenu options={options} />
+        <NewTask project={project} />
+      </div>
     </div>
   );
 }
 
-function TaskLink({ task }: { task: Task }) {
-  const actorName = useActorNames();
+function ProjectTaskResults({
+  project,
+  tasks,
+  display,
+}: {
+  project: Project;
+  tasks: ListedTask[];
+  display: Display;
+}) {
+  const { data: me } = useSuspenseQuery(meQuery);
+  const { data: statuses } = useSuspenseQuery(statusesQuery(project.key));
+  if (tasks.length === 0) {
+    return (
+      <EmptyState title="No tasks yet">
+        Create the first task of {project.name}.
+      </EmptyState>
+    );
+  }
+  const rows = taskRows(tasks, statuses, me.id);
+  const context = { statuses, activityDate: localActivityDate };
+  const presentation = (grouping: Grouping) => ({
+    fields: display,
+    statusInHeading: grouping === "status",
+    holder: "name" as const,
+  });
+  if (display.layout === "board") {
+    const grouping = boardGrouping(display.taskGrouping);
+    return (
+      <TaskBoard
+        groups={groupRows(rows, grouping, context)}
+        presentation={presentation(grouping)}
+      />
+    );
+  }
   return (
-    <Link
-      to="/tasks/$identifier"
-      params={{ identifier: task.identifier }}
-      data-row
-      className="flex h-10 items-center gap-3 px-3 text-[13px] outline-offset-[-2px] hover:bg-hover focus-visible:bg-hover"
-    >
-      <PriorityIcon priority={task.priority} />
-      <span className="w-20 shrink-0 font-mono text-xs text-ink-muted">
-        {task.identifier}
-      </span>
-      <span className="min-w-0 flex-1 truncate">{task.title}</span>
-      {task.isBlocked ? (
-        <span className="shrink-0 text-xs text-danger">Blocked</span>
-      ) : null}
-      <span className="w-32 shrink-0 truncate text-right text-xs text-ink-muted">
-        {task.holderId === null ? "Unassigned" : actorName(task.holderId)}
-      </span>
-    </Link>
-  );
-}
-
-function Board({ groups }: { groups: StatusGroup[] }) {
-  const actorName = useActorNames();
-  return (
-    <div className="mt-4 flex gap-3 overflow-x-auto px-2 pb-4">
-      {groups.map(({ status, tasks }) => (
-        <section
-          key={status.id}
-          aria-label={status.name}
-          className="flex w-72 shrink-0 flex-col gap-2 rounded-lg bg-hover/60 p-2"
-        >
-          <h2 className="flex items-center gap-2 px-1 text-[13px] font-medium">
-            <StatusDot status={status} />
-            {status.name}
-            <span className="text-ink-faint">{tasks.length}</span>
-          </h2>
-          <ul className="grid gap-2">
-            {tasks.map((task) => (
-              <li key={task.id}>
-                <Link
-                  to="/tasks/$identifier"
-                  params={{ identifier: task.identifier }}
-                  className="grid gap-1.5 rounded-md border border-line bg-surface p-2.5 text-[13px] shadow-xs hover:border-ink-faint"
-                >
-                  <span className="flex items-center gap-2">
-                    <span className="font-mono text-xs text-ink-muted">
-                      {task.identifier}
-                    </span>
-                    {task.isBlocked ? (
-                      <span className="text-xs text-danger">Blocked</span>
-                    ) : null}
-                  </span>
-                  <span className="line-clamp-2">{task.title}</span>
-                  <span className="flex items-center gap-2 text-xs text-ink-muted">
-                    <PriorityIcon priority={task.priority} />
-                    <span className="truncate">
-                      {task.holderId === null
-                        ? "Unassigned"
-                        : actorName(task.holderId)}
-                    </span>
-                  </span>
-                </Link>
-              </li>
-            ))}
-          </ul>
-        </section>
-      ))}
+    <div className="mx-auto max-w-6xl">
+      <TaskList
+        groups={withoutEmptyGroups(
+          groupRows(rows, display.taskGrouping, context),
+        )}
+        presentation={presentation(display.taskGrouping)}
+      />
     </div>
   );
 }

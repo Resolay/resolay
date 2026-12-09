@@ -17,6 +17,7 @@ import {
   pushSubscriptionsQuery,
   signedInUser,
 } from "./api.ts";
+import type { Layout } from "./display-options.ts";
 import {
   type AssignedSearch,
   assignedView,
@@ -185,8 +186,10 @@ const inboxRoute = createRoute({
 const projectRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "/projects/$key",
-  validateSearch: (search: Record<string, unknown>): { view?: "board" } =>
-    search.view === "board" ? { view: "board" } : {},
+  validateSearch: (search: Record<string, unknown>): { view?: Layout } =>
+    search.view === "board" || search.view === "list"
+      ? { view: search.view }
+      : {},
   beforeLoad: async ({ context: { queryClient }, params, search }) => {
     const project = await findProject(queryClient, params.key);
     if (project !== undefined && project.key !== params.key) {
@@ -207,7 +210,7 @@ const projectRoute = createRoute({
     return (
       <ProjectScreen
         projectId={projectRoute.useLoaderData()}
-        view={projectRoute.useSearch().view ?? "list"}
+        layout={projectRoute.useSearch().view}
       />
     );
   },

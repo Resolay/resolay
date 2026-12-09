@@ -41,12 +41,15 @@ test("set up the workspace, sign out and back in, and find a task handed to you 
   await page.getByRole("button", { name: "Sign in" }).click();
 
   await expect(page).toHaveURL("/my-tasks/assigned");
-  const row = page.getByRole("link", { name: task.identifier });
-  await expect(row).toContainText("Review the relay handbook");
+  const link = page.getByRole("link", { name: task.identifier });
+  const row = page.getByRole("listitem").filter({ has: link });
+  await expect(link).toContainText("Review the relay handbook");
   await expect(row).toContainText("Delegate");
-  await expect(row.getByRole("img", { name: "High" })).toBeVisible();
+  await expect(
+    row.getByRole("button", { name: "Priority: High" }),
+  ).toBeVisible();
 
-  await row.click();
+  await link.click();
   await expect(page).toHaveURL(`/tasks/${task.identifier}`);
   await expect(
     page.getByRole("heading", { name: "Review the relay handbook" }),

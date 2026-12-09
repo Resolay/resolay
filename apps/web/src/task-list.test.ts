@@ -1,0 +1,295 @@
+import {
+  ActorId,
+  ListedTask,
+  type Priority,
+  ProjectId,
+  Status,
+  type StatusType,
+} from "@resolay/schema";
+import { expect, test } from "vitest";
+import {
+  groupRows,
+  holdingRole,
+  mergeInSortOrder,
+  type TaskGroup,
+  taskRows,
+  uniqueById,
+  withoutEmptyGroups,
+} from "./task-list.ts";
+
+const me = ActorId.parse("0190f6a0-0000-7000-8000-00000000000a");
+const teammate = ActorId.parse("0190f6a0-0000-7000-8000-00000000000b");
+const engineering = ProjectId.parse("0190f6a0-0000-7000-8000-0000000000e1");
+const at = "2026-12-06T10:00:00.000Z";
+const utcDay = new Intl.DateTimeFormat("en-US", {
+  dateStyle: "medium",
+  timeZone: "UTC",
+});
+
+function status(n: number, type: StatusType, name: string): Status {
+  return Status.parse({
+    id: `0190f6a0-0000-7000-8000-0000000005${String(n).padStart(2, "0")}`,
+    projectId: engineering,
+    name,
+    type,
+    color: "#5e6ad2",
+    position: n,
+  });
+}
+
+const backlog = status(0, "backlog", "Backlog");
+const todo = status(1, "unstarted", "Todo");
+const inProgress = status(2, "started", "In Progress");
+const review = status(3, "started", "In Review");
+const done = status(4, "completed", "Done");
+const statuses = [review, done, backlog, todo, inProgress];
+
+function task(
+  n: number,
+  on: Status,
+  holding: { assigneeId: ActorId | null; delegateId: ActorId | null },
+  listed: {
+    priority?: Priority;
+    myActivityAt?: string;
+    updatedAt?: string;
+  } = {},
+): ListedTask {
+  return ListedTask.parse({
+    id: `0190f6a0-0000-7000-8000-0000000007${String(n).padStart(2, "0")}`,
+    identifier: `ENG-${n}`,
+    projectId: on.projectId,
+    number: n,
+    title: `Task ${n}`,
+    description: "",
+    statusId: on.id,
+    priority: 0,
+    ...holding,
+    parentId: null,
+    labelIds: [],
+    dueOn: null,
+    holderId: holding.delegateId ?? holding.assigneeId,
+    creatorId: me,
+    isBlocked: false,
+    childCounts: {
+      triage: 0,
+      backlog: 0,
+      unstarted: 0,
+      started: 0,
+      completed: 0,
+      canceled: 0,
+    },
+    version: 1,
+    createdAt: at,
+    updatedAt: at,
+    completedAt: null,
+    canceledAt: null,
+    archivedAt: null,
+    ...listed,
+  });
+}
+
+const mine = { assigneeId: me, delegateId: null };
+const handedToMe = { assigneeId: teammate, delegateId: me };
+const theirs = { assigneeId: teammate, delegateId: null };
+
+function shown<Row extends { task: ListedTask }>(groups: TaskGroup<Row>[]) {
+  return groups.map(({ heading, rows }) => ({
+    heading:
+      heading === null
+        ? null
+        : heading.kind === "status"
+          ? heading.status.name
+          : heading.label,
+    rows: rows.map((row) => row.task.identifier),
+  }));
+}
+
+function rowsOf(tasks: ListedTask[], known = statuses) {
+  return taskRows(tasks, known, me);
+}
+
+const handedOn = { assigneeId: me, delegateId: teammate };
+
+test.each([
+  ["assignee", "the viewer is the assignee", mine],
+  ["delegate", "the viewer is the delegate", handedToMe],
+  [
+    "assignee",
+    "the viewer is the assignee and someone else the delegate",
+    handedOn,
+  ],
+] as const)("the viewer is shown as the %s when %s", (role, _, holding) => {
+  expect(holdingRole(task(1, todo, holding), me)).toBe(role);
+});
+
+test("a viewer who is neither the assignee nor the delegate of a task, such as its creator, is shown with no role", () => {
+  expect(holdingRole(task(1, todo, theirs), me)).toBeNull();
+});
+
+test("each row offers the statuses of its own project in position order, for its status picker", () => {
+  const elsewhere = Status.parse({
+    ...todo,
+    id: "0190f6a0-0000-7000-8000-000000000599",
+    projectId: "0190f6a0-0000-7000-8000-0000000000e2",
+  });
+  expect(
+    rowsOf([task(1, todo, mine)], [...statuses, elsewhere]).map((row) =>
+      row.statusChoices.map((status) => status.name),
+    ),
+  ).toEqual([["Backlog", "Todo", "In Progress", "In Review", "Done"]]);
+});
+
+const context = { statuses, activityDate: utcDay };
+
+test("status groups follow the project's status positions and keep every status, so a board shows empty columns and a list leaves them out", () => {
+  const groups = groupRows(
+    rowsOf([task(1, todo, mine), task(2, review, theirs)]),
+    "status",
+    context,
+  );
+  expect(shown(groups)).toEqual([
+    { heading: "Backlog", rows: [] },
+    { heading: "Todo", rows: ["ENG-1"] },
+    { heading: "In Progress", rows: [] },
+    { heading: "In Review", rows: ["ENG-2"] },
+    { heading: "Done", rows: [] },
+  ]);
+  expect(shown(withoutEmptyGroups(groups))).toEqual([
+    { heading: "Todo", rows: ["ENG-1"] },
+    { heading: "In Review", rows: ["ENG-2"] },
+  ]);
+});
+
+test("priority groups run urgent, high, medium, low, then no priority, keeping the given order inside each", () => {
+  const groups = groupRows(
+    rowsOf([
+      task(1, todo, mine, { priority: 4 }),
+      task(2, todo, mine),
+      task(3, todo, mine, { priority: 1 }),
+      task(4, todo, mine, { priority: 4 }),
+    ]),
+    "priority",
+    context,
+  );
+  expect(shown(groups)).toEqual([
+    { heading: "Urgent", rows: ["ENG-3"] },
+    { heading: "High", rows: [] },
+    { heading: "Medium", rows: [] },
+    { heading: "Low", rows: ["ENG-1", "ENG-4"] },
+    { heading: "No priority", rows: ["ENG-2"] },
+  ]);
+});
+
+test("status type groups put work in progress first and completed work last, keeping the server's order inside a group", () => {
+  const groups = withoutEmptyGroups(
+    groupRows(
+      rowsOf([
+        task(1, backlog, mine),
+        task(6, done, mine),
+        task(2, review, handedToMe),
+        task(3, todo, mine),
+        task(4, inProgress, mine),
+      ]),
+      "statusType",
+      context,
+    ),
+  );
+  expect(shown(groups)).toEqual([
+    { heading: "In progress", rows: ["ENG-2", "ENG-4"] },
+    { heading: "Todo", rows: ["ENG-3"] },
+    { heading: "Backlog", rows: ["ENG-1"] },
+    { heading: "Done", rows: ["ENG-6"] },
+  ]);
+});
+
+test("a task whose status is not loaded still shows, in its own group", () => {
+  const groups = withoutEmptyGroups(
+    groupRows(rowsOf([task(5, todo, mine)], []), "statusType", context),
+  );
+  expect(groups).toMatchObject([
+    {
+      heading: { label: "Other" },
+      rows: [{ status: null, role: "assignee" }],
+    },
+  ]);
+});
+
+test("with no tasks a list has no groups under any grouping, so it shows its empty state", () => {
+  for (const grouping of [
+    "status",
+    "statusType",
+    "priority",
+    "activityDate",
+  ] as const) {
+    expect(withoutEmptyGroups(groupRows([], grouping, context))).toEqual([]);
+  }
+});
+
+test("without grouping, the tasks form one list with no heading, in the server's order", () => {
+  const groups = groupRows(
+    rowsOf([task(2, todo, theirs), task(1, backlog, mine)]),
+    "none",
+    context,
+  );
+  expect(shown(groups)).toEqual([{ heading: null, rows: ["ENG-2", "ENG-1"] }]);
+});
+
+test("activity groups are calendar days of the person's latest action in their time zone, newest day first, whatever the order of the tasks", () => {
+  const tokyoDay = new Intl.DateTimeFormat("en-US", {
+    dateStyle: "medium",
+    timeZone: "Asia/Tokyo",
+  });
+  const tasks = [
+    task(1, todo, mine, { myActivityAt: "2026-12-06T10:00:00.000Z" }),
+    task(3, todo, theirs, { myActivityAt: "2026-12-07T02:00:00.000Z" }),
+    task(2, todo, theirs, { myActivityAt: "2026-12-06T16:30:00.000Z" }),
+  ];
+
+  const groups = groupRows(rowsOf(tasks), "activityDate", {
+    statuses,
+    activityDate: tokyoDay,
+  });
+
+  expect(shown(groups)).toEqual([
+    { heading: "Dec 7, 2026", rows: ["ENG-3", "ENG-2"] },
+    { heading: "Dec 6, 2026", rows: ["ENG-1"] },
+  ]);
+});
+
+test("the assignee and delegate lists merge into one list without repeats, urgent first and no priority last, ties by task ID as the server sorts", () => {
+  const assigned = [
+    task(4, todo, mine, { priority: 1 }),
+    task(1, todo, mine, { priority: 3 }),
+    task(2, todo, mine),
+  ];
+  const delegated = [
+    task(3, todo, handedToMe, { priority: 1 }),
+    task(4, todo, mine, { priority: 1 }),
+    task(5, todo, handedToMe, { priority: 4 }),
+  ];
+
+  expect(
+    mergeInSortOrder([assigned, delegated], "priority").map(
+      (merged) => merged.identifier,
+    ),
+  ).toEqual(["ENG-3", "ENG-4", "ENG-1", "ENG-5", "ENG-2"]);
+});
+
+test("lists merged in a descending order put the latest first and break ties by descending task ID, as the server does", () => {
+  const later = "2026-12-07T10:00:00.000Z";
+  const assigned = [task(1, todo, mine), task(2, todo, mine)];
+  const delegated = [task(3, todo, handedToMe, { updatedAt: later })];
+
+  expect(
+    mergeInSortOrder([assigned, delegated], "-updatedAt").map(
+      (merged) => merged.identifier,
+    ),
+  ).toEqual(["ENG-3", "ENG-2", "ENG-1"]);
+});
+
+test("a task listed twice across pages is kept once, where it first appeared", () => {
+  const first = task(1, todo, mine);
+  expect(
+    uniqueById([first, task(2, todo, mine), { ...first, title: "again" }]),
+  ).toEqual([first, task(2, todo, mine)]);
+});

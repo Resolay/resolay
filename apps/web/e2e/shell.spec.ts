@@ -111,9 +111,11 @@ test("/ replaces its history entry with /my-tasks/assigned, which lists the open
     "aria-current",
     "page",
   );
-  const row = page.getByRole("link", { name: task.identifier });
-  await expect(row).toContainText(title);
-  await expect(row).toContainText("Assignee");
+  const link = page.getByRole("link", { name: task.identifier });
+  await expect(link).toContainText(title);
+  await expect(page.getByRole("listitem").filter({ has: link })).toContainText(
+    "Assignee",
+  );
 
   await page.goBack();
   await expect(page).toHaveURL("/inbox");

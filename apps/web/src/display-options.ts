@@ -1,0 +1,210 @@
+import type {
+  CreateViewPreferences,
+  ProjectKey,
+  TaskSort,
+  ViewPreferences,
+  ViewPreferencesType,
+  ViewPreferencesValues,
+  ViewType,
+} from "@resolay/schema";
+import { viewPreferencesOf } from "@resolay/schema";
+
+type Stored = Omit<ViewPreferencesValues, "viewOrderingDirection">;
+
+export type Display = {
+  [Key in keyof Stored]-?: Exclude<Stored[Key], undefined>;
+};
+export type Layout = Display["layout"];
+export type Grouping = Display["taskGrouping"];
+export type Ordering = Display["viewOrdering"];
+
+export type DisplayView =
+  | { viewType: "allTasks"; project: ProjectKey }
+  | { viewType: Exclude<ViewType, "allTasks"> };
+
+type Choices<Value> = readonly { value: Value; label: string }[];
+
+export type DisplayChoices = {
+  layout: Choices<Layout> | null;
+  taskGrouping: Choices<Grouping>;
+  viewOrdering: Choices<Ordering>;
+  showCompletedTasks: Choices<Display["showCompletedTasks"]> | null;
+};
+
+const shownFields = { fieldPriority: true, fieldAssignee: true } as const;
+
+const statusTypeGrouping = { value: "statusType", label: "Status" } as const;
+const priorityGrouping = { value: "priority", label: "Priority" } as const;
+const noGrouping = { value: "none", label: "No grouping" } as const;
+
+const orderings = [
+  { value: "priority", label: "Priority" },
+  { value: "dateUpdated", label: "Recently updated" },
+  { value: "dateCreated", label: "Newest created" },
+] as const;
+
+const myTasksChoices: DisplayChoices = {
+  layout: null,
+  taskGrouping: [statusTypeGrouping, priorityGrouping, noGrouping],
+  viewOrdering: orderings,
+  showCompletedTasks: [
+    { value: "all", label: "All" },
+    { value: "none", label: "None" },
+  ],
+};
+
+const openByStatusType: Display = {
+  layout: "list",
+  taskGrouping: "statusType",
+  viewOrdering: "priority",
+  showCompletedTasks: "none",
+  ...shownFields,
+};
+
+export const displayViews: Record<
+  ViewType,
+  { builtIn: Display; choices: DisplayChoices }
+> = {
+  allTasks: {
+    builtIn: {
+      layout: "list",
+      taskGrouping: "status",
+      viewOrdering: "priority",
+      showCompletedTasks: "all",
+      ...shownFields,
+    },
+    choices: {
+      layout: [
+        { value: "list", label: "List" },
+        { value: "board", label: "Board" },
+      ],
+      taskGrouping: [
+        { value: "status", label: "Status" },
+        priorityGrouping,
+        noGrouping,
+      ],
+      viewOrdering: orderings,
+      showCompletedTasks: null,
+    },
+  },
+  myTasks: {
+    builtIn: openByStatusType,
+    choices: myTasksChoices,
+  },
+  myTasksCreatedByMe: {
+    builtIn: {
+      layout: "list",
+      taskGrouping: "none",
+      viewOrdering: "dateCreated",
+      showCompletedTasks: "all",
+      ...shownFields,
+    },
+    choices: myTasksChoices,
+  },
+  myTasksSubscribedTo: {
+    builtIn: openByStatusType,
+    choices: myTasksChoices,
+  },
+  myTasksActivity: {
+    builtIn: {
+      layout: "list",
+      taskGrouping: "activityDate",
+      viewOrdering: "dateMyActivity",
+      showCompletedTasks: "all",
+      ...shownFields,
+    },
+    choices: {
+      ...myTasksChoices,
+      taskGrouping: [
+        statusTypeGrouping,
+        priorityGrouping,
+        { value: "activityDate", label: "Activity date" },
+        noGrouping,
+      ],
+      viewOrdering: [
+        ...orderings,
+        { value: "dateMyActivity", label: "Recent activity" },
+      ],
+    },
+  },
+};
+
+export const sortOf: Record<Ordering, TaskSort> = {
+  priority: "priority",
+  dateUpdated: "-updatedAt",
+  dateCreated: "-createdAt",
+  dateMyActivity: "-myActivityAt",
+};
+
+export function boardGrouping(grouping: Grouping): Grouping {
+  return grouping === "none" ? "status" : grouping;
+}
+
+export type StoredDisplay = {
+  personal: ViewPreferences | null;
+  shared: ViewPreferences | null;
+};
+
+export function storedDisplay(
+  records: readonly ViewPreferences[],
+): StoredDisplay {
+  return {
+    personal: records.find((record) => record.type === "user") ?? null,
+    shared: records.find((record) => record.type === "workspace") ?? null,
+  };
+}
+
+export type LocalDisplay = {
+  base: "personal" | "shared";
+  changes: Partial<Display>;
+};
+
+export const untouched: LocalDisplay = { base: "personal", changes: {} };
+
+function optionsOf(record: ViewPreferences | null): Partial<Display> {
+  if (record === null) return {};
+  const { viewOrderingDirection: _, ...options } = record.preferences;
+  return options as Partial<Display>;
+}
+
+export function resolveDisplay(
+  viewType: ViewType,
+  stored: StoredDisplay,
+  local: LocalDisplay,
+): Display {
+  return {
+    ...displayViews[viewType].builtIn,
+    ...optionsOf(stored.shared),
+    ...(local.base === "personal" ? optionsOf(stored.personal) : {}),
+    ...local.changes,
+  };
+}
+
+export function savable(
+  viewType: ViewType,
+  options: Partial<Display>,
+): Partial<Display> {
+  const taken = viewPreferencesOf[viewType].shape;
+  return Object.fromEntries(
+    Object.entries(options).filter(([key]) => key in taken),
+  );
+}
+
+export function personalSave(
+  viewType: ViewType,
+  stored: StoredDisplay,
+  local: LocalDisplay,
+): Partial<Display> {
+  return savable(viewType, {
+    ...(local.base === "personal" ? optionsOf(stored.personal) : {}),
+    ...local.changes,
+  });
+}
+
+export function creating(
+  view: DisplayView,
+  type: ViewPreferencesType,
+  preferences: Partial<Display>,
+): CreateViewPreferences {
+  return { ...view, type, preferences } as CreateViewPreferences;
+}
