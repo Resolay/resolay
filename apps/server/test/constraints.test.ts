@@ -343,6 +343,67 @@ describe("project constraints", () => {
   });
 });
 
+describe("view preferences constraints", () => {
+  async function viewPreferencesSetup() {
+    const { pool } = await setUpWorkspace();
+    const projectId = await insertProject(pool, "ENG");
+    const { rows } = await pool.query(
+      "SELECT actor_id FROM app_user WHERE break_glass",
+    );
+    const insert = (
+      type: string,
+      viewType: string,
+      scope: { projectId?: string; userId?: string },
+    ) =>
+      pool.query(
+        "INSERT INTO view_preferences (type, view_type, project_id, user_id) VALUES ($1, $2, $3, $4)",
+        [type, viewType, scope.projectId ?? null, scope.userId ?? null],
+      );
+    return { insert, projectId, userId: rows[0].actor_id as string };
+  }
+
+  test("a user record has its owner and a workspace record has none, a project's task view has its project and no other view has one, and types and view types are known", async () => {
+    const { insert, projectId, userId } = await viewPreferencesSetup();
+    await expect(insert("user", "myTasks", {})).rejects.toThrow(
+      /view_preferences_owner/,
+    );
+    await expect(insert("workspace", "myTasks", { userId })).rejects.toThrow(
+      /view_preferences_owner/,
+    );
+    await expect(insert("workspace", "allTasks", {})).rejects.toThrow(
+      /view_preferences_project/,
+    );
+    await expect(insert("workspace", "myTasks", { projectId })).rejects.toThrow(
+      /view_preferences_project/,
+    );
+    await expect(insert("organization", "myTasks", {})).rejects.toThrow(
+      /view_preferences_type/,
+    );
+    await expect(insert("workspace", "board", {})).rejects.toThrow(
+      /view_preferences_view_type/,
+    );
+  });
+
+  test("one record per person and view, and one shared default per view and scope, even where the scope is null", async () => {
+    const { insert, projectId, userId } = await viewPreferencesSetup();
+    await insert("workspace", "myTasks", {});
+    await expect(insert("workspace", "myTasks", {})).rejects.toThrow(
+      /view_preferences_scope/,
+    );
+    await insert("user", "myTasks", { userId });
+    await expect(insert("user", "myTasks", { userId })).rejects.toThrow(
+      /view_preferences_scope/,
+    );
+    await insert("workspace", "allTasks", { projectId });
+    await expect(
+      insert("workspace", "allTasks", { projectId }),
+    ).rejects.toThrow(/view_preferences_scope/);
+    await expect(
+      insert("user", "allTasks", { projectId, userId }),
+    ).resolves.toMatchObject({ rowCount: 1 });
+  });
+});
+
 async function taskSetup() {
   const workspace = await setUpWorkspace();
   const { pool } = workspace;

@@ -126,6 +126,12 @@ import {
   updateUserRoute,
 } from "./users.ts";
 import {
+  createViewPreferencesRoute,
+  deleteViewPreferencesRoute,
+  listViewPreferencesRoute,
+  updateViewPreferencesRoute,
+} from "./view-preferences.ts";
+import {
   createWebhookRoute,
   deleteWebhookRoute,
   getWebhookRoute,
@@ -241,6 +247,10 @@ export const contractRoutes = [
   createPushSubscriptionRoute,
   deletePushSubscriptionRoute,
   testPushSubscriptionsRoute,
+  listViewPreferencesRoute,
+  createViewPreferencesRoute,
+  updateViewPreferencesRoute,
+  deleteViewPreferencesRoute,
   listEventsRoute,
   listWebhooksRoute,
   createWebhookRoute,

@@ -2,7 +2,9 @@ import {
   archiveNotificationRoute,
   archiveReadNotificationsRoute,
   createTaskRoute,
+  createViewPreferencesRoute,
   deleteDependencyRoute,
+  deleteViewPreferencesRoute,
   getNotificationSettingsRoute,
   getTaskGraphRoute,
   getTaskRoute,
@@ -10,6 +12,7 @@ import {
   listProjectsRoute,
   listTaskSubscribersRoute,
   listTasksRoute,
+  listViewPreferencesRoute,
   loginRoute,
   logoutRoute,
   meRoute,
@@ -26,6 +29,8 @@ import {
   updateNotificationSettingsRoute,
   updateProjectRoute,
   updateTaskRoute,
+  updateViewPreferencesRoute,
+  type ViewPreferences,
 } from "@resolay/schema";
 import { afterEach, describe, expect, expectTypeOf, test, vi } from "vitest";
 import {
@@ -75,6 +80,7 @@ const ids = {
   agent: "0190f6a0-0000-7000-8000-000000000005",
   token: "0190f6a0-0000-7000-8000-000000000006",
   notification: "0190f6a0-0000-7000-8000-000000000007",
+  viewPreferences: "0190f6a0-0000-7000-8000-000000000008",
 };
 const at = "2026-12-06T10:00:00.000Z";
 
@@ -963,6 +969,77 @@ describe("notifications", () => {
         method: "PATCH",
         url: "/api/v1/me/notification-settings",
         body: { notificationChannelPreferences: { mobile: false } },
+      },
+    ]);
+  });
+});
+
+describe("view preferences", () => {
+  test("view preferences are created with POST, listed by view type and project, replaced with PATCH, and deleted with DELETE", async () => {
+    const preferences = { layout: "board", taskGrouping: "priority" } as const;
+    const record = {
+      id: ids.viewPreferences,
+      type: "user",
+      viewType: "allTasks",
+      projectId: ids.project,
+      preferences,
+      createdAt: at,
+      updatedAt: at,
+    };
+    const emptied = { ...record, preferences: {} };
+    const server = fakeServer(
+      json(record, 201),
+      json({ data: [record] }),
+      json(emptied),
+      new Response(null, { status: 204 }),
+    );
+    const client = createClient({ fetch: server.fetch });
+    const params = { id: ids.viewPreferences };
+    const created = {
+      type: "user",
+      viewType: "allTasks",
+      project: "ENG",
+    } as const;
+
+    const saved = await client.request(createViewPreferencesRoute, {
+      body: { ...created, preferences },
+    });
+    expect(saved).toEqual(record);
+    expectTypeOf(saved).toEqualTypeOf<ViewPreferences>();
+    const { data } = await client.request(listViewPreferencesRoute, {
+      query: { viewType: "allTasks", project: "ENG" },
+    });
+    expect(data).toEqual([record]);
+    expectTypeOf(data).toEqualTypeOf<ViewPreferences[]>();
+    const updated = await client.request(updateViewPreferencesRoute, {
+      params,
+      body: { preferences: {} },
+    });
+    expect(updated).toEqual(emptied);
+    expectTypeOf(updated).toEqualTypeOf<ViewPreferences>();
+    expect(
+      await client.request(deleteViewPreferencesRoute, { params }),
+    ).toBeUndefined();
+
+    expect(server.sent).toMatchObject([
+      {
+        method: "POST",
+        url: "/api/v1/view-preferences",
+        body: { ...created, preferences },
+      },
+      {
+        method: "GET",
+        url: "/api/v1/view-preferences?viewType=allTasks&project=ENG",
+      },
+      {
+        method: "PATCH",
+        url: `/api/v1/view-preferences/${ids.viewPreferences}`,
+        body: { preferences: {} },
+      },
+      {
+        method: "DELETE",
+        url: `/api/v1/view-preferences/${ids.viewPreferences}`,
+        body: undefined,
       },
     ]);
   });

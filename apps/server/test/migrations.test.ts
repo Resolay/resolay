@@ -6,6 +6,7 @@ import { Agent } from "@resolay/schema";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { expect, test } from "vitest";
+import { send } from "./client.ts";
 import { createDatabase } from "./database.ts";
 import { createProject, setMember, setUpWorkspace } from "./fixtures.ts";
 import {
@@ -358,4 +359,51 @@ test("the task list filters migration indexes tasks by creator and assignee, and
   ]);
   expect(activity[0]?.[1]).toBe(comment.createdAt);
   expect(activity[2]?.[1]).toBe(created.createdAt);
+});
+
+test("the view preferences migration adds an empty table to a database written by the previous release, which then saves and reads view preferences", async () => {
+  const previous = await createDatabase("empty");
+  await migrate(drizzle({ client: previous.pool }), {
+    migrationsFolder: migrationsUpTo("0016_task_list_filters"),
+  });
+  const workspace = await setUpWorkspace(previous);
+  const ada = await person(workspace, "ada");
+  const eng = await createProject(workspace, workspace.admin, "ENG");
+  await setMember(workspace, "ENG", ada.id);
+  await newTask(workspace, ada.credentials, {
+    projectId: eng.id,
+    title: "Written by the previous release",
+  });
+
+  await migrate(drizzle({ client: previous.pool }), { migrationsFolder });
+
+  const indexes = await previous.pool.query(
+    "SELECT indexname FROM pg_indexes WHERE tablename = 'view_preferences' ORDER BY indexname",
+  );
+  expect(indexes.rows.map((row) => row.indexname)).toEqual([
+    "view_preferences_pkey",
+    "view_preferences_scope",
+    "view_preferences_user",
+  ]);
+  const stored = await previous.pool.query(
+    "SELECT count(*)::int AS count FROM view_preferences",
+  );
+  expect(stored.rows).toEqual([{ count: 0 }]);
+  const saved = await send(workspace.app, "POST", "/api/v1/view-preferences", {
+    as: ada.credentials,
+    body: {
+      type: "workspace",
+      viewType: "allTasks",
+      project: "ENG",
+      preferences: { layout: "board" },
+    },
+  });
+  expect(saved.status, JSON.stringify(saved.body)).toBe(201);
+  const read = await send(
+    workspace.app,
+    "GET",
+    "/api/v1/view-preferences?viewType=allTasks&project=ENG",
+    { as: workspace.admin },
+  );
+  expect(read.body).toEqual({ data: [saved.body] });
 });

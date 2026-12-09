@@ -35,6 +35,7 @@ import { registerStatusRoutes } from "./routes/statuses.ts";
 import { registerTaskRoutes } from "./routes/tasks.ts";
 import { registerTokenRoutes } from "./routes/tokens.ts";
 import { registerUserRoutes } from "./routes/users.ts";
+import { registerViewPreferencesRoutes } from "./routes/view-preferences.ts";
 import { registerWebhookRoutes } from "./routes/webhooks.ts";
 import { registerWorkspaceRoutes } from "./routes/workspace.ts";
 import { serveWebApp, type WebApp } from "./web-app.ts";
@@ -104,6 +105,7 @@ export function createApp(dependencies: AppDependencies) {
   registerChatIntegrationRoutes(app, dependencies);
   registerNotificationRoutes(app, dependencies);
   registerPushSubscriptionRoutes(app, dependencies);
+  registerViewPreferencesRoutes(app, dependencies);
   registerSsoRoutes(app, dependencies);
   registerIdentityProviderRoutes(app, dependencies);
   app.all("/api/*", (c) => problem(c, "not-found"));
