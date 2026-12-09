@@ -17,7 +17,7 @@ test("set up the workspace, sign out and back in, and find a task handed to you 
 
   await expect(page).toHaveURL("/my-tasks/assigned");
   await expect(page.getByRole("heading", { name: "My tasks" })).toBeVisible();
-  await expect(page.getByText("Nothing on you")).toBeVisible();
+  await expect(page.getByText("No open tasks you hold")).toBeVisible();
 
   const menu = await openWorkspaceMenu(page);
   await menu.getByRole("menuitem", { name: "Sign out" }).click();

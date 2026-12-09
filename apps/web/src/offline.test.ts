@@ -108,6 +108,11 @@ describe("offlineRuleFor", () => {
     "/api/v1/tasks?holder=me&sort=priority&limit=200",
     "/api/v1/tasks?holder=me&open=false",
     "/api/v1/tasks?subscriber=me",
+    "/api/v1/tasks?subscriber=me&open=true&sort=priority&limit=200",
+    "/api/v1/tasks?creator=me&sort=-createdAt&limit=200",
+    "/api/v1/tasks?activity=me&sort=-myActivityAt&limit=200",
+    "/api/v1/tasks?assignee=me&open=true&sort=priority&limit=200",
+    "/api/v1/tasks?delegate=me&open=true&sort=priority&limit=200",
   ])(
     "the task list %s is not saved, because only the Assigned list of My tasks is offline",
     (path) => {

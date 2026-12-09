@@ -26,6 +26,7 @@ import {
 } from "../inbox.ts";
 import { Button } from "../ui/button.tsx";
 import { Dialog, DialogContent } from "../ui/dialog.tsx";
+import { EmptyState } from "../ui/empty-state.tsx";
 import { ErrorAlert } from "../ui/form-alert.tsx";
 import { rows } from "../ui/section.tsx";
 import { TextField } from "../ui/text-field.tsx";
@@ -175,12 +176,9 @@ export function InboxScreen() {
         <ErrorAlert error={inbox.error} />
       </div>
       {items.length === 0 ? (
-        <div className="mt-24 text-center">
-          <p className="font-medium">No notifications</p>
-          <p className="mt-1 text-ink-muted">
-            Activity on tasks you're subscribed to shows up here.
-          </p>
-        </div>
+        <EmptyState title="No notifications">
+          Activity on tasks you're subscribed to shows up here.
+        </EmptyState>
       ) : (
         <ul ref={listRef} aria-label="Notifications" className={`mt-4 ${rows}`}>
           {items.map((item) => (

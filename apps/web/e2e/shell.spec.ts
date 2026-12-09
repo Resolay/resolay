@@ -101,7 +101,12 @@ test("/ replaces its history entry with /my-tasks/assigned, which lists the open
     page.getByRole("heading", { name: "My tasks", level: 1 }),
   ).toBeVisible();
   const tabs = page.getByRole("navigation", { name: "My tasks" });
-  await expect(tabs.getByRole("link")).toHaveText(["Assigned"]);
+  await expect(tabs.getByRole("link")).toHaveText([
+    "Assigned",
+    "Created",
+    "Subscribed",
+    "Activity",
+  ]);
   await expect(tabs.getByRole("link", { name: "Assigned" })).toHaveAttribute(
     "aria-current",
     "page",

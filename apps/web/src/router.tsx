@@ -17,11 +17,21 @@ import {
   pushSubscriptionsQuery,
   signedInUser,
 } from "./api.ts";
+import {
+  type AssignedSearch,
+  assignedView,
+  type MyTasksView,
+} from "./my-tasks.ts";
 import { AgentsScreen, loadAgents } from "./screens/agents.tsx";
 import { EmailUnsubscribeScreen } from "./screens/email-unsubscribe.tsx";
 import { InboxScreen } from "./screens/inbox.tsx";
 import { InviteScreen } from "./screens/invite.tsx";
-import { loadMyTasks, MyTasksScreen } from "./screens/my-tasks.tsx";
+import {
+  loadMyTasks,
+  MyTasksError,
+  MyTasksLayout,
+  MyTasksList,
+} from "./screens/my-tasks.tsx";
 import { NotFound } from "./screens/not-found.tsx";
 import { NotificationsScreen } from "./screens/notifications.tsx";
 import { loadProject, ProjectScreen } from "./screens/project.tsx";
@@ -39,6 +49,7 @@ import {
   WorkspaceSecurityScreen,
 } from "./screens/workspace-security.tsx";
 import { AppShell } from "./shell/app-shell.tsx";
+import { LoadingRows } from "./ui/loading-rows.tsx";
 import { OfflineBanner } from "./ui/offline-banner.tsx";
 
 type RouterContext = { queryClient: QueryClient };
@@ -126,12 +137,42 @@ const homeRoute = createRoute({
   },
 });
 
-const myTasksAssignedRoute = createRoute({
+const myTasksRoute = createRoute({
   getParentRoute: () => appRoute,
-  path: "/my-tasks/assigned",
-  loader: ({ context: { queryClient } }) => loadMyTasks(queryClient),
-  component: MyTasksScreen,
+  id: "my-tasks",
+  component: MyTasksLayout,
 });
+
+const myTasksAssignedRoute = createRoute({
+  getParentRoute: () => myTasksRoute,
+  path: "/my-tasks/assigned",
+  validateSearch: (search: Record<string, unknown>): AssignedSearch =>
+    search.holder === "any" ? { holder: "any" } : {},
+  loaderDeps: ({ search }) => ({ view: assignedView(search) }),
+  loader: ({ context: { queryClient }, deps }) =>
+    loadMyTasks(queryClient, deps.view),
+  pendingComponent: LoadingRows,
+  errorComponent: MyTasksError,
+  component: function MyTasksAssignedRoute() {
+    return <MyTasksList view={myTasksAssignedRoute.useLoaderDeps().view} />;
+  },
+});
+
+function myTasksListRoute<Path extends `/my-tasks/${string}`>(
+  path: Path,
+  view: MyTasksView,
+) {
+  return createRoute({
+    getParentRoute: () => myTasksRoute,
+    path,
+    loader: ({ context: { queryClient } }) => loadMyTasks(queryClient, view),
+    pendingComponent: LoadingRows,
+    errorComponent: MyTasksError,
+    component: function MyTasksListRoute() {
+      return <MyTasksList view={view} />;
+    },
+  });
+}
 
 const inboxRoute = createRoute({
   getParentRoute: () => appRoute,
@@ -255,7 +296,12 @@ const routeTree = rootRoute.addChildren([
   emailUnsubscribeRoute,
   appRoute.addChildren([
     homeRoute,
-    myTasksAssignedRoute,
+    myTasksRoute.addChildren([
+      myTasksAssignedRoute,
+      myTasksListRoute("/my-tasks/created", "created"),
+      myTasksListRoute("/my-tasks/subscribed", "subscribed"),
+      myTasksListRoute("/my-tasks/activity", "activity"),
+    ]),
     inboxRoute,
     projectRoute,
     projectSettingsRoute,

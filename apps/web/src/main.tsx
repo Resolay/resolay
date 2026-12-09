@@ -1,6 +1,7 @@
 import { isProblem } from "@resolay/sdk";
 import {
   hashKey,
+  MutationCache,
   QueryCache,
   QueryClient,
   QueryClientProvider,
@@ -8,7 +9,7 @@ import {
 import { RouterProvider } from "@tanstack/react-router";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import { meQuery, shouldRetry } from "./api.ts";
+import { meQuery, myTasksQueryKey, shouldRetry } from "./api.ts";
 import { serviceWorkerOn } from "./browser-push.ts";
 import { createAppRouter } from "./router.tsx";
 import "./styles.css";
@@ -28,6 +29,13 @@ const queryClient: QueryClient = new QueryClient({
         void router.invalidate();
       }
     },
+  }),
+  mutationCache: new MutationCache({
+    onSuccess: () =>
+      queryClient.invalidateQueries({
+        queryKey: myTasksQueryKey,
+        refetchType: "none",
+      }),
   }),
 });
 
