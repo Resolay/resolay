@@ -5,7 +5,7 @@ import { signedInApi } from "./api.ts";
 import { admin, serverUrl } from "./instance.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
-import { openWorkspaceMenu } from "./workspace-menu.ts";
+import { openSettings } from "./workspace-menu.ts";
 
 test.use({
   locale: "en-US",
@@ -21,8 +21,8 @@ async function copied(page: Page, shown: Locator, label: string) {
 }
 
 async function openSecurityAndAccess(page: Page) {
-  const menu = await openWorkspaceMenu(page);
-  await menu.getByRole("menuitem", { name: "Security & access" }).click();
+  const settings = await openSettings(page);
+  await settings.getByRole("link", { name: "Security & access" }).click();
   await expect(
     page.getByRole("heading", { name: "Security & access" }),
   ).toBeVisible();

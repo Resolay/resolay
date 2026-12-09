@@ -29,7 +29,7 @@ export function SelectField({
         id={id}
         aria-invalid={error === undefined ? undefined : true}
         aria-describedby={error === undefined ? undefined : `${id}-message`}
-        className={`h-9 ${control}`}
+        className={`h-9 min-w-0 ${control}`}
         {...select}
       />
       <Message id={`${id}-message`} error={error} />

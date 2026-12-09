@@ -7,7 +7,7 @@ import {
 import { isProblem } from "@resolay/sdk";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { type RefObject, useId, useState } from "react";
+import { type RefObject, useId, useRef, useState } from "react";
 import { api } from "../api.ts";
 import type { Display } from "../display-options.ts";
 import { useActorNames } from "../names.ts";
@@ -38,27 +38,47 @@ type TaskWrite = {
   problem: string | null;
 };
 
+function focusIsLost(): boolean {
+  const focused = document.activeElement;
+  return focused === null || focused === document.body || !focused.isConnected;
+}
+
+function focusTheTask(container: HTMLElement, task: ListedTask) {
+  const links = [...container.querySelectorAll<HTMLElement>("a[href]")];
+  const moved = links.find(
+    (link) => link.getAttribute("href") === `/tasks/${task.identifier}`,
+  );
+  (moved ?? links[0])?.focus();
+}
+
 function focusAfterTheListMoves(
   region: RefObject<HTMLElement | null>,
   task: ListedTask,
-) {
-  requestAnimationFrame(() => {
-    const focused = document.activeElement;
-    if (focused !== null && focused !== document.body && focused.isConnected) {
-      return;
+): MutationObserver | null {
+  const container = region.current;
+  if (container === null) return null;
+  if (focusIsLost()) {
+    focusTheTask(container, task);
+    return null;
+  }
+  const focusedAtSettle = document.activeElement;
+  const listUpdated = new MutationObserver(() => {
+    if (focusIsLost()) {
+      listUpdated.disconnect();
+      focusTheTask(container, task);
+    } else if (document.activeElement !== focusedAtSettle) {
+      listUpdated.disconnect();
     }
-    const links = region.current?.querySelectorAll<HTMLElement>("a[href]");
-    const moved = [...(links ?? [])].find(
-      (link) => link.getAttribute("href") === `/tasks/${task.identifier}`,
-    );
-    (moved ?? links?.[0])?.focus();
   });
+  listUpdated.observe(container, { childList: true, subtree: true });
+  return listUpdated;
 }
 
 function useTaskWrite(region: RefObject<HTMLElement | null>): TaskWrite {
   const available = useOnline();
   const queryClient = useQueryClient();
   const [problem, setProblem] = useState<string | null>(null);
+  const followingFocus = useRef<MutationObserver | null>(null);
   const write = useMutation({
     mutationFn: ({ task, body }: { task: ListedTask; body: UpdateTask }) =>
       api.request(updateTaskRoute, {
@@ -75,7 +95,8 @@ function useTaskWrite(region: RefObject<HTMLElement | null>): TaskWrite {
       ),
     onSettled: async (_, __, { task }) => {
       await queryClient.invalidateQueries({ queryKey: ["tasks"] });
-      focusAfterTheListMoves(region, task);
+      followingFocus.current?.disconnect();
+      followingFocus.current = focusAfterTheListMoves(region, task);
     },
   });
   return {

@@ -177,7 +177,7 @@ export function ChatChannels({
       )}
       <ErrorAlert error={update.error ?? remove.error ?? ping.error} />
       <form
-        className="grid grid-cols-[8rem_1fr] items-start gap-x-2 gap-y-3"
+        className="grid grid-cols-[8rem_minmax(0,1fr)] items-start gap-x-2 gap-y-3"
         onSubmit={(event) => {
           event.preventDefault();
           const form = event.currentTarget;
