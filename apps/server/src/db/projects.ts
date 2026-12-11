@@ -2,6 +2,7 @@ import {
   type Actor,
   ActorSummary,
   type CreateProject,
+  defaultStatusColors,
   JoinedProject,
   type Project,
   ProjectId,
@@ -25,11 +26,11 @@ import {
 } from "./schema.ts";
 
 export const defaultStatuses = [
-  { name: "Backlog", type: "backlog", color: "#bec2c8" },
-  { name: "Todo", type: "unstarted", color: "#e2e2e2" },
-  { name: "In Progress", type: "started", color: "#f2c94c" },
-  { name: "Done", type: "completed", color: "#5e6ad2" },
-  { name: "Canceled", type: "canceled", color: "#95a2b3" },
+  { name: "Backlog", type: "backlog", color: defaultStatusColors.backlog },
+  { name: "Todo", type: "unstarted", color: defaultStatusColors.unstarted },
+  { name: "In Progress", type: "started", color: defaultStatusColors.started },
+  { name: "Done", type: "completed", color: defaultStatusColors.completed },
+  { name: "Canceled", type: "canceled", color: defaultStatusColors.canceled },
 ] as const satisfies readonly Pick<Status, "name" | "type" | "color">[];
 
 export const fallbackProjectKey = ProjectKey.parse("TASK");

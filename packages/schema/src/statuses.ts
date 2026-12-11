@@ -21,6 +21,15 @@ export const StatusType = z
   .openapi("StatusType");
 export type StatusType = z.infer<typeof StatusType>;
 
+export const defaultStatusColors = {
+  triage: "#82868e",
+  backlog: "#82868e",
+  unstarted: "#82868e",
+  started: "#ad8100",
+  completed: "#2e9e52",
+  canceled: "#82868e",
+} as const satisfies Record<StatusType, string>;
+
 export const StatusName = z.string().trim().min(1).max(50);
 
 export const StatusPosition = z.number().int().min(0).openapi({
