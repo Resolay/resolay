@@ -312,7 +312,10 @@ function TaskRow({ row, presentation, write, onOpen }: ItemProps) {
         onClick={(click) => onOpen(task.identifier, click)}
         className={`flex min-w-0 flex-1 items-center ${stretchedLink}`}
       >
-        <span id={ids.title} className="min-w-0 flex-1 truncate">
+        <span
+          id={ids.title}
+          className={`min-w-0 flex-1 truncate ${row.status?.type === "canceled" ? "text-ink-muted line-through" : ""}`}
+        >
           {task.title}
         </span>
       </Link>

@@ -1,0 +1,114 @@
+import { randomBytes } from "node:crypto";
+import { expect, type Page, test } from "@playwright/test";
+import {
+  createProjectRoute,
+  createTaskRoute,
+  listStatusesRoute,
+  type Project,
+  type StatusType,
+} from "@resolay/schema";
+import type { Client } from "@resolay/sdk";
+import { signedInApi } from "./api.ts";
+import { admin } from "./instance.ts";
+import { signIn } from "./sign-in.ts";
+
+async function newProject(api: Client): Promise<Project> {
+  const key = `S${randomBytes(3).toString("hex").toUpperCase()}`;
+  return api.request(createProjectRoute, {
+    body: { key, name: `Statuses ${key}` },
+  });
+}
+
+function rowOf(page: Page, title: string) {
+  return page
+    .getByRole("main")
+    .getByRole("listitem")
+    .filter({ hasText: title });
+}
+
+test("each default status shows the shape of its type in its stored color, Done is green, and a canceled task's title is muted and struck through", async ({
+  page,
+}) => {
+  const api = await signedInApi(admin);
+  const project = await newProject(api);
+  const { data: statuses } = await api.request(listStatusesRoute, {
+    params: { key: project.key },
+  });
+  for (const status of statuses) {
+    await api.request(createTaskRoute, {
+      body: {
+        projectId: project.id,
+        title: `Task in ${status.name}`,
+        statusId: status.id,
+      },
+    });
+  }
+
+  await signIn(page, admin);
+  await page.goto(`/projects/${project.key}`);
+
+  const shapes: Record<string, StatusType> = {
+    Backlog: "backlog",
+    Todo: "unstarted",
+    "In Progress": "started",
+    Done: "completed",
+    Canceled: "canceled",
+  };
+  for (const [name, type] of Object.entries(shapes)) {
+    const shape = rowOf(page, `Task in ${name}`).locator("[data-status-type]");
+    await expect(shape).toHaveAttribute("data-status-type", type);
+    await expect(shape).toHaveAttribute("aria-hidden", "true");
+  }
+  await expect(
+    rowOf(page, "Task in Done").locator("[data-status-type]"),
+  ).toHaveCSS("color", "rgb(46, 158, 82)");
+
+  const canceled = rowOf(page, "Task in Canceled");
+  const canceledTitle = canceled.getByText("Task in Canceled", { exact: true });
+  await expect(canceledTitle).toHaveCSS("text-decoration-line", "line-through");
+  const muted = await canceled
+    .getByText(/^S[0-9A-F]+-\d+$/)
+    .evaluate(
+      (identifier) =>
+        identifier.ownerDocument.defaultView?.getComputedStyle(identifier)
+          .color ?? "",
+    );
+  await expect(canceledTitle).toHaveCSS("color", muted);
+  await expect(
+    rowOf(page, "Task in Done").getByText("Task in Done", { exact: true }),
+  ).toHaveCSS("text-decoration-line", "none");
+});
+
+test("the Add status color starts at the default color of the chosen type and follows the type until a color is picked", async ({
+  page,
+}) => {
+  const api = await signedInApi(admin);
+  const project = await newProject(api);
+  await signIn(page, admin);
+  await page.goto(`/projects/${project.key}/settings`);
+
+  const type = page.getByLabel("Type", { exact: true });
+  const color = page.getByLabel("Color", { exact: true });
+  const addStatus = page.locator("form").filter({ has: type });
+  await expect(type).toHaveValue("started");
+  await expect(color).toHaveValue("#ad8100");
+  await type.selectOption("completed");
+  await expect(color).toHaveValue("#2e9e52");
+  await type.selectOption("backlog");
+  await expect(color).toHaveValue("#82868e");
+
+  await color.fill("#0e7397");
+  await type.selectOption("completed");
+  await expect(color).toHaveValue("#0e7397");
+
+  await addStatus.getByLabel("New status", { exact: true }).fill("Shipped");
+  await addStatus.getByRole("button", { name: "Add", exact: true }).click();
+  const added = page
+    .getByRole("listitem")
+    .filter({ hasText: "Shipped" })
+    .locator("[data-status-type]");
+  await expect(added).toHaveAttribute("data-status-type", "completed");
+  await expect(added).toHaveCSS("color", "rgb(14, 115, 151)");
+  await expect(type).toHaveValue("started");
+  await expect(color).toHaveValue("#ad8100");
+});

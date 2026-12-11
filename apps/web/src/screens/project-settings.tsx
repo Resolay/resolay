@@ -4,6 +4,7 @@ import {
   createLabelRoute,
   createProjectChatIntegrationRoute,
   createStatusRoute,
+  defaultStatusColors,
   deleteLabelRoute,
   deleteStatusRoute,
   type Project,
@@ -359,6 +360,8 @@ function Statuses({ project }: { project: Project }) {
     }),
   );
   const errors = fieldErrors(create.error);
+  const [newType, setNewType] = useState<StatusType>("started");
+  const [pickedColor, setPickedColor] = useState<string | null>(null);
   return (
     <Section title="Statuses">
       <ul className={rows}>
@@ -395,7 +398,13 @@ function Statuses({ project }: { project: Project }) {
         onSubmit={(event) => {
           event.preventDefault();
           const form = event.currentTarget;
-          create.mutate(new FormData(form), { onSuccess: () => form.reset() });
+          create.mutate(new FormData(form), {
+            onSuccess: () => {
+              form.reset();
+              setNewType("started");
+              setPickedColor(null);
+            },
+          });
         }}
       >
         <TextField
@@ -406,7 +415,12 @@ function Statuses({ project }: { project: Project }) {
           autoComplete="off"
           error={errors.get("/name")}
         />
-        <SelectField label="Type" name="type" defaultValue="started">
+        <SelectField
+          label="Type"
+          name="type"
+          value={newType}
+          onChange={(event) => setNewType(StatusType.parse(event.target.value))}
+        >
           {StatusType.options.map((type) => (
             <option key={type} value={type}>
               {statusTypeLabels[type]}
@@ -417,7 +431,8 @@ function Statuses({ project }: { project: Project }) {
           label="Color"
           name="color"
           type="color"
-          defaultValue="#5e6ad2"
+          value={pickedColor ?? defaultStatusColors[newType]}
+          onChange={(event) => setPickedColor(event.target.value)}
           className="h-9 w-full rounded-md border border-line bg-surface px-1"
         />
         <Button type="submit" variant="primary" disabled={create.isPending}>
