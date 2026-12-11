@@ -463,8 +463,9 @@ function WorkspaceMenu({ workspaceName }: { workspaceName: string }) {
         </button>
       </MenuTrigger>
       <MenuContent align="start">
-        <MenuLabel className="px-2 pt-1.5 font-semibold tracking-tight text-ink">
+        <MenuLabel className="flex items-center gap-1 px-2 pt-1.5 font-semibold tracking-tight text-ink">
           Resolay
+          <WordmarkStar />
         </MenuLabel>
         <MenuLabel>{me.email}</MenuLabel>
         <MenuSeparator />
@@ -475,6 +476,17 @@ function WorkspaceMenu({ workspaceName }: { workspaceName: string }) {
         <MenuItem onSelect={() => signOut.mutate()}>Sign out</MenuItem>
       </MenuContent>
     </Menu>
+  );
+}
+
+function WordmarkStar() {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden className="size-2.5 text-star">
+      <path
+        d="m12 2 2.94 6.26 6.86.74-5.13 4.62 1.44 6.76L12 16.9l-6.11 3.48 1.44-6.76L2.2 9l6.86-.74z"
+        fill="currentColor"
+      />
+    </svg>
   );
 }
 

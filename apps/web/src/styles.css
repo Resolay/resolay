@@ -12,6 +12,8 @@
   --color-primary: var(--primary);
   --color-primary-ink: var(--primary-ink);
   --color-focus: var(--focus);
+  --color-accent-text: var(--accent-text);
+  --color-star: var(--star);
   --color-danger: var(--danger);
   --color-danger-surface: var(--danger-surface);
   --spacing-rail: 14.5rem;
@@ -26,14 +28,16 @@
   --canvas: oklch(0.985 0 0);
   --surface: oklch(1 0 0);
   --hover: oklch(0.955 0.002 286);
-  --tint: var(--hover);
+  --tint: #e6effc;
   --line: oklch(0.92 0.004 286);
   --ink: oklch(0.21 0.006 286);
   --ink-muted: oklch(0.48 0.014 286);
   --ink-faint: oklch(0.66 0.014 286);
-  --primary: oklch(0.21 0.006 286);
-  --primary-ink: oklch(0.985 0 0);
-  --focus: oklch(0.58 0.19 265);
+  --primary: #082d5a;
+  --primary-ink: #ffffff;
+  --accent-text: #184c8d;
+  --focus: #184c8d;
+  --star: #edb333;
   --danger: oklch(0.52 0.2 27);
   --danger-surface: oklch(0.97 0.014 17);
 }
@@ -44,13 +48,16 @@
     --canvas: oklch(0.16 0.004 286);
     --surface: oklch(0.2 0.005 286);
     --hover: oklch(0.25 0.006 286);
+    --tint: #1c2a3c;
     --line: oklch(0.29 0.006 286);
     --ink: oklch(0.96 0.002 286);
     --ink-muted: oklch(0.72 0.012 286);
     --ink-faint: oklch(0.56 0.014 286);
-    --primary: oklch(0.96 0.002 286);
-    --primary-ink: oklch(0.18 0.005 286);
-    --focus: oklch(0.7 0.15 265);
+    --primary: #cae4ff;
+    --primary-ink: #082d5a;
+    --accent-text: #b0d5fe;
+    --focus: #b0d5fe;
+    --star: #f2cd64;
     --danger: oklch(0.72 0.17 25);
     --danger-surface: oklch(0.26 0.05 25);
   }
@@ -132,7 +139,7 @@
 
   .markdown a,
   .markdown .md-image {
-    @apply text-focus underline underline-offset-2;
+    @apply text-accent-text underline underline-offset-2;
   }
 
   .markdown .md-task {
