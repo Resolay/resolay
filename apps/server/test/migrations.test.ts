@@ -407,3 +407,48 @@ test("the view preferences migration adds an empty table to a database written b
   );
   expect(read.body).toEqual({ data: [saved.body] });
 });
+
+test("the status colors migration moves each status that still has its type's old default color to the new default, and keeps a chosen color and an old default on another type", async () => {
+  const { pool } = await createDatabase("empty");
+  const db = drizzle({ client: pool });
+  await migrate(db, {
+    migrationsFolder: migrationsUpTo("0017_view_preferences"),
+  });
+  const {
+    rows: [project],
+  } = await pool.query<{ id: string }>(
+    "INSERT INTO project_key (key, project_id) VALUES ('ENG', uuidv7()) RETURNING project_id AS id",
+  );
+  await pool.query(
+    "INSERT INTO project (id, key, name, next_number) VALUES ($1, 'ENG', 'Eng', 1)",
+    [project?.id],
+  );
+  await pool.query(
+    `INSERT INTO status (project_id, name, type, color, position) VALUES
+     ($1, 'Backlog', 'backlog', '#bec2c8', 0),
+     ($1, 'Todo', 'unstarted', '#e2e2e2', 1),
+     ($1, 'In Progress', 'started', '#f2c94c', 2),
+     ($1, 'Review', 'started', '#0e7397', 3),
+     ($1, 'Done', 'completed', '#5e6ad2', 4),
+     ($1, 'Shipped', 'completed', '#f2c94c', 5),
+     ($1, 'Canceled', 'canceled', '#95a2b3', 6),
+     ($1, 'Triage', 'triage', '#5e6ad2', 7)`,
+    [project?.id],
+  );
+
+  await migrate(db, { migrationsFolder });
+
+  const { rows } = await pool.query(
+    "SELECT name, color FROM status ORDER BY position",
+  );
+  expect(rows).toEqual([
+    { name: "Backlog", color: "#82868e" },
+    { name: "Todo", color: "#82868e" },
+    { name: "In Progress", color: "#ad8100" },
+    { name: "Review", color: "#0e7397" },
+    { name: "Done", color: "#2e9e52" },
+    { name: "Shipped", color: "#f2c94c" },
+    { name: "Canceled", color: "#82868e" },
+    { name: "Triage", color: "#5e6ad2" },
+  ]);
+});
