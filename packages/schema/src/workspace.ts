@@ -12,6 +12,11 @@ import { adminOnlyResponse } from "./users.ts";
 const workspaceGuidance =
   "Markdown that agents read before working in any project. Hand-off events carry it as `context.guidance.workspace`.";
 
+export const EventRetentionDays = z.number().int().min(1).max(3650).openapi({
+  description:
+    "Days the server keeps events and archived notifications. The next pruning run deletes older ones.",
+});
+
 export const Workspace = z
   .object({
     name: z.string(),
@@ -19,6 +24,7 @@ export const Workspace = z
       .string()
       .nullable()
       .openapi({ description: workspaceGuidance }),
+    eventRetentionDays: EventRetentionDays,
   })
   .openapi("Workspace");
 export type Workspace = z.infer<typeof Workspace>;
@@ -29,6 +35,7 @@ export const UpdateWorkspace = z
     agentGuidance: AgentGuidance.nullable().openapi({
       description: workspaceGuidance,
     }),
+    eventRetentionDays: EventRetentionDays,
   })
   .partial()
   .openapi("UpdateWorkspace");

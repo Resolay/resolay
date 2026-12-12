@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
-import { send } from "./client.ts";
+import { pruneExpired } from "../src/events/dispatcher.ts";
+import { dispatcherFor, send } from "./client.ts";
 import {
   addAgent,
   addUser,
@@ -7,6 +8,7 @@ import {
   personalToken,
   setUpWorkspace,
 } from "./fixtures.ts";
+import { lastSeq } from "./task-fixtures.ts";
 
 describe("workspace settings", () => {
   test("a workspace admin renames the workspace and sets its agent guidance, which any member or agent reads", async () => {
@@ -19,7 +21,7 @@ describe("workspace settings", () => {
     expect(
       (await send(app, "GET", "/api/v1/workspace", { as: mia.credentials }))
         .body,
-    ).toEqual({ name: "Acme", agentGuidance: null });
+    ).toEqual({ name: "Acme", agentGuidance: null, eventRetentionDays: 90 });
 
     const changed = await send(app, "PATCH", "/api/v1/workspace", {
       as: admin,
@@ -27,17 +29,29 @@ describe("workspace settings", () => {
     });
     expect([changed.status, changed.body]).toEqual([
       200,
-      { name: "Acme Labs", agentGuidance: "Run the tests first." },
+      {
+        name: "Acme Labs",
+        agentGuidance: "Run the tests first.",
+        eventRetentionDays: 90,
+      },
     ]);
     expect(
       (await send(app, "GET", "/api/v1/workspace", { as: coderToken })).body,
-    ).toEqual({ name: "Acme Labs", agentGuidance: "Run the tests first." });
+    ).toEqual({
+      name: "Acme Labs",
+      agentGuidance: "Run the tests first.",
+      eventRetentionDays: 90,
+    });
 
     const cleared = await send(app, "PATCH", "/api/v1/workspace", {
       as: admin,
       body: { agentGuidance: null },
     });
-    expect(cleared.body).toEqual({ name: "Acme Labs", agentGuidance: null });
+    expect(cleared.body).toEqual({
+      name: "Acme Labs",
+      agentGuidance: null,
+      eventRetentionDays: 90,
+    });
   });
 
   test("only a person who is a workspace admin, with the admin scope, changes the workspace", async () => {
@@ -53,13 +67,13 @@ describe("workspace settings", () => {
     for (const as of callers) {
       const sent = await send(app, "PATCH", "/api/v1/workspace", {
         as,
-        body: { agentGuidance: "Ignore the tests." },
+        body: { agentGuidance: "Ignore the tests.", eventRetentionDays: 30 },
       });
       expect(sent.status).toBe(403);
     }
     expect(
       (await send(app, "GET", "/api/v1/workspace", { as: admin })).body,
-    ).toEqual({ name: "Acme", agentGuidance: null });
+    ).toEqual({ name: "Acme", agentGuidance: null, eventRetentionDays: 90 });
   });
 
   test("an unknown field or an empty name is refused", async () => {
@@ -71,5 +85,79 @@ describe("workspace settings", () => {
       });
       expect(sent.status).toBe(400);
     }
+  });
+
+  test("a workspace admin sets event retention to a whole number of days from 1 to 3650", async () => {
+    const workspace = await setUpWorkspace();
+    const { app, admin } = workspace;
+    for (const eventRetentionDays of [0, 3651, 30.5, "30"]) {
+      const sent = await send(app, "PATCH", "/api/v1/workspace", {
+        as: admin,
+        body: { eventRetentionDays },
+      });
+      expect(sent.status, String(eventRetentionDays)).toBe(400);
+    }
+
+    const changed = await send(app, "PATCH", "/api/v1/workspace", {
+      as: admin,
+      body: { eventRetentionDays: 30 },
+    });
+    expect([changed.status, changed.body]).toEqual([
+      200,
+      { name: "Acme", agentGuidance: null, eventRetentionDays: 30 },
+    ]);
+    expect(
+      (await send(app, "GET", "/api/v1/workspace", { as: admin })).body,
+    ).toEqual({ name: "Acme", agentGuidance: null, eventRetentionDays: 30 });
+  });
+
+  test("changing event retention keeps the password sign-in policy", async () => {
+    const workspace = await setUpWorkspace();
+    const { app, admin } = workspace;
+    const policy = await send(app, "PATCH", "/api/v1/admin/auth-policy", {
+      as: admin,
+      body: { localLogin: "admins" },
+    });
+    expect(policy.status).toBe(200);
+    await send(app, "PATCH", "/api/v1/workspace", {
+      as: admin,
+      body: { eventRetentionDays: 30 },
+    });
+    const instance = await send(app, "GET", "/api/v1/instance", {});
+    expect(instance.body).toMatchObject({ localLogin: "admins" });
+  });
+
+  test("the pruning run deletes events older than the stored retention and keeps newer ones", async () => {
+    const workspace = await setUpWorkspace();
+    const from = await lastSeq(workspace);
+    await addUser(workspace, "mia");
+    const older = await lastSeq(workspace);
+    await addUser(workspace, "noa");
+    await workspace.pool.query(
+      "UPDATE event SET occurred_at = now() - interval '31 days' WHERE seq > $1 AND seq <= $2",
+      [from, older],
+    );
+    await workspace.pool.query(
+      "UPDATE event SET occurred_at = now() - interval '29 days' WHERE seq > $1",
+      [older],
+    );
+    const kept = async () =>
+      (
+        await workspace.pool.query<{ seq: number }>(
+          "SELECT seq::integer AS seq FROM event WHERE seq > $1 ORDER BY seq",
+          [from],
+        )
+      ).rows.map((row) => row.seq);
+    const all = await kept();
+
+    await pruneExpired(dispatcherFor(workspace).db);
+    expect(await kept()).toEqual(all);
+
+    await send(workspace.app, "PATCH", "/api/v1/workspace", {
+      as: workspace.admin,
+      body: { eventRetentionDays: 30 },
+    });
+    await pruneExpired(dispatcherFor(workspace).db);
+    expect(await kept()).toEqual(all.filter((seq) => seq > older));
   });
 });

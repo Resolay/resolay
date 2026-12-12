@@ -1092,11 +1092,18 @@
               "null"
             ],
             "description": "Markdown that agents read before working in any project. Hand-off events carry it as `context.guidance.workspace`."
+          },
+          "eventRetentionDays": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 3650,
+            "description": "Days the server keeps events and archived notifications. The next pruning run deletes older ones."
           }
         },
         "required": [
           "name",
-          "agentGuidance"
+          "agentGuidance",
+          "eventRetentionDays"
         ]
       },
       "UpdateWorkspace": {
@@ -1114,6 +1121,12 @@
             ],
             "maxLength": 20000,
             "description": "Markdown that agents read before working in any project. Hand-off events carry it as `context.guidance.workspace`."
+          },
+          "eventRetentionDays": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 3650,
+            "description": "Days the server keeps events and archived notifications. The next pruning run deletes older ones."
           }
         },
         "additionalProperties": false

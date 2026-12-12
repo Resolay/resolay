@@ -1,11 +1,24 @@
 import type { OpenAPIHono } from "@hono/zod-openapi";
-import { getWorkspaceRoute, updateWorkspaceRoute } from "@resolay/schema";
-import { one } from "../../db/client.ts";
+import {
+  getWorkspaceRoute,
+  updateWorkspaceRoute,
+  type Workspace,
+} from "@resolay/schema";
+import type { Queryable } from "../../db/client.ts";
 import { workspace } from "../../db/schema.ts";
+import { readWorkspace, updateWorkspaceSettings } from "../../db/workspace.ts";
 import type { AppDependencies } from "../app.ts";
 import { type AppEnv, authorize, authorizeHuman } from "../caller.ts";
 
-const shown = { name: workspace.name, agentGuidance: workspace.agentGuidance };
+async function shownWorkspace(db: Queryable): Promise<Workspace> {
+  const row = await readWorkspace(db);
+  if (!row) throw new Error("The workspace is not set up");
+  return {
+    name: row.name,
+    agentGuidance: row.agentGuidance,
+    eventRetentionDays: row.settings.eventRetentionDays,
+  };
+}
 
 export function registerWorkspaceRoutes(
   app: OpenAPIHono<AppEnv>,
@@ -14,17 +27,22 @@ export function registerWorkspaceRoutes(
   app.openapi(getWorkspaceRoute, async (c) => {
     const auth = authorize(c, "read");
     if ("denied" in auth) return auth.denied;
-    return c.json(one(await db.select(shown).from(workspace)), 200);
+    return c.json(await shownWorkspace(db), 200);
   });
 
   app.openapi(updateWorkspaceRoute, async (c) => {
     const auth = authorizeHuman(c, "admin");
     if ("denied" in auth) return auth.denied;
-    const change = c.req.valid("json");
-    const updated =
-      Object.keys(change).length === 0
-        ? await db.select(shown).from(workspace)
-        : await db.update(workspace).set(change).returning(shown);
-    return c.json(one(updated), 200);
+    const { eventRetentionDays, ...columns } = c.req.valid("json");
+    const updated = await db.transaction(async (tx) => {
+      if (Object.keys(columns).length > 0) {
+        await tx.update(workspace).set(columns);
+      }
+      if (eventRetentionDays !== undefined) {
+        await updateWorkspaceSettings(tx, { eventRetentionDays });
+      }
+      return shownWorkspace(tx);
+    });
+    return c.json(updated, 200);
   });
 }

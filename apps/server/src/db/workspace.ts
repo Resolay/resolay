@@ -1,26 +1,34 @@
-import { LocalLogin } from "@resolay/schema";
+import { EventRetentionDays, LocalLogin } from "@resolay/schema";
 import { z } from "zod";
 import type { Queryable } from "./client.ts";
 import { workspace } from "./schema.ts";
 
 export const WorkspaceSettings = z.object({
   localLogin: LocalLogin.default("all"),
-  eventRetentionDays: z.number().int().min(1).max(3650).default(90),
+  eventRetentionDays: EventRetentionDays.default(90),
 });
 export type WorkspaceSettings = z.infer<typeof WorkspaceSettings>;
 
 export const defaultWorkspaceSettings = WorkspaceSettings.parse({});
 
-export type WorkspaceRow = { name: string; settings: WorkspaceSettings };
+export type WorkspaceRow = {
+  name: string;
+  agentGuidance: string | null;
+  settings: WorkspaceSettings;
+};
 
 export async function readWorkspace(
   db: Queryable,
 ): Promise<WorkspaceRow | null> {
   const [row] = await db
-    .select({ name: workspace.name, settings: workspace.settings })
+    .select({
+      name: workspace.name,
+      agentGuidance: workspace.agentGuidance,
+      settings: workspace.settings,
+    })
     .from(workspace);
   return row
-    ? { name: row.name, settings: WorkspaceSettings.parse(row.settings) }
+    ? { ...row, settings: WorkspaceSettings.parse(row.settings) }
     : null;
 }
 
