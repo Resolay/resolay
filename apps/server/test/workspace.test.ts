@@ -8,7 +8,7 @@ import {
   personalToken,
   setUpWorkspace,
 } from "./fixtures.ts";
-import { lastSeq } from "./task-fixtures.ts";
+import { lastSeq, refused } from "./task-fixtures.ts";
 
 describe("workspace settings", () => {
   test("a workspace admin renames the workspace and sets its agent guidance, which any member or agent reads", async () => {
@@ -87,15 +87,24 @@ describe("workspace settings", () => {
     }
   });
 
-  test("a workspace admin sets event retention to a whole number of days from 1 to 3650", async () => {
+  test("a workspace admin sets event retention to a whole number of days from 1 to 3650, and any other value is refused with a message naming the range", async () => {
     const workspace = await setUpWorkspace();
     const { app, admin } = workspace;
-    for (const eventRetentionDays of [0, 3651, 30.5, "30"]) {
+    for (const eventRetentionDays of [0, 3651, 30.5, "30", null]) {
       const sent = await send(app, "PATCH", "/api/v1/workspace", {
         as: admin,
         body: { eventRetentionDays },
       });
-      expect(sent.status, String(eventRetentionDays)).toBe(400);
+      expect(
+        refused(sent, "validation").errors,
+        String(eventRetentionDays),
+      ).toEqual([
+        {
+          in: "body",
+          pointer: "/eventRetentionDays",
+          detail: "Use a whole number of days from 1 to 3650.",
+        },
+      ]);
     }
 
     const changed = await send(app, "PATCH", "/api/v1/workspace", {

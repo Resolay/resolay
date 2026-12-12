@@ -55,6 +55,10 @@ import {
   loadWorkspaceSecurity,
   WorkspaceSecurityScreen,
 } from "./screens/workspace-security.tsx";
+import {
+  loadWorkspaceSettings,
+  WorkspaceSettingsScreen,
+} from "./screens/workspace-settings.tsx";
 import { AppShell } from "./shell/app-shell.tsx";
 import { LoadingRows } from "./ui/loading-rows.tsx";
 import { OfflineBanner } from "./ui/offline-banner.tsx";
@@ -279,6 +283,13 @@ const securityAndAccessRoute = createRoute({
   component: SecurityAndAccessScreen,
 });
 
+const workspaceSettingsRoute = createRoute({
+  getParentRoute: () => settingsRoute,
+  path: "/settings/workspace",
+  loader: ({ context: { queryClient } }) => loadWorkspaceSettings(queryClient),
+  component: WorkspaceSettingsScreen,
+});
+
 const workspaceSecurityRoute = createRoute({
   getParentRoute: () => settingsRoute,
   path: "/settings/security",
@@ -346,6 +357,7 @@ const routeTree = rootRoute.addChildren([
     settingsRoute.addChildren([
       notificationsRoute,
       securityAndAccessRoute,
+      workspaceSettingsRoute,
       workspaceSecurityRoute,
       apiSettingsRoute,
       webhookRoute,

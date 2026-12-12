@@ -12,10 +12,17 @@ import { adminOnlyResponse } from "./users.ts";
 const workspaceGuidance =
   "Markdown that agents read before working in any project. Hand-off events carry it as `context.guidance.workspace`.";
 
-export const EventRetentionDays = z.number().int().min(1).max(3650).openapi({
-  description:
-    "Days the server keeps events and archived notifications. The next pruning run deletes older ones.",
-});
+const retentionRange = { error: "Use a whole number of days from 1 to 3650." };
+
+export const EventRetentionDays = z
+  .number(retentionRange)
+  .int(retentionRange)
+  .min(1, retentionRange)
+  .max(3650, retentionRange)
+  .openapi({
+    description:
+      "Days the server keeps events and archived notifications. The next pruning run deletes older ones.",
+  });
 
 export const Workspace = z
   .object({

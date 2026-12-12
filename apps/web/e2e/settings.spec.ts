@@ -11,6 +11,7 @@ function suffix() {
 }
 
 const administrationRoutes = [
+  "/settings/workspace",
   "/settings/security",
   "/settings/api",
   `/settings/api/webhooks/${randomUUID()}`,
@@ -122,7 +123,7 @@ test("a member's settings list their account pages and only the projects they ad
   );
 });
 
-test("a workspace admin's settings add Administration > Security and API and every project, each opens at its own URL, and Back to app returns to the page Settings was opened from", async ({
+test("a workspace admin's settings add Administration > Workspace, Security and API in that order and every project, each opens at its own URL, and Back to app returns to the page Settings was opened from", async ({
   page,
 }) => {
   const { project } = await workspace();
@@ -141,10 +142,16 @@ test("a workspace admin's settings add Administration > Security and API and eve
     "Administration",
     "Your projects",
   ]);
+  await expect(nav.getByRole("list").nth(1).getByRole("link")).toHaveText([
+    "Workspace",
+    "Security",
+    "API",
+  ]);
   await expect(nav.getByRole("link", { name: project.name })).toBeVisible();
 
   for (const [name, url, heading] of [
     ["Security & access", "/settings/account/security", "Security & access"],
+    ["Workspace", "/settings/workspace", "Workspace"],
     ["Security", "/settings/security", "Security"],
     ["API", "/settings/api", "API"],
     [project.name, `/projects/${project.key}/settings`, "Settings"],
