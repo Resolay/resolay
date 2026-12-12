@@ -93,7 +93,7 @@ export const ActorSummary = z
     handle: Handle,
     displayName: z.string(),
     ownerId: z.nullable(ActorId).openapi({
-      description: "The owner of an agent. Null for a person.",
+      description: "The person who created an agent. Null for a person.",
     }),
     deactivatedAt: z.iso.datetime().nullable(),
   })

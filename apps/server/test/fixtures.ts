@@ -1,14 +1,17 @@
 import {
+  CreateAgent,
   CreatedAgent,
   CreatedInvite,
   OAuthError,
   OAuthTokenResponse,
   Project,
   type ProjectRole,
+  User,
   type WorkspaceRole,
 } from "@resolay/schema";
 import { expect } from "vitest";
 import { prepareSetup } from "../src/auth/setup.ts";
+import { createAgent } from "../src/db/agents.ts";
 import { database } from "../src/db/client.ts";
 import {
   appFor,
@@ -49,6 +52,13 @@ export async function setUpWorkspace(
   });
   expect(sent.status).toBe(201);
   return { ...testDatabase, app, admin: session(sent) };
+}
+
+export async function adminId(workspace: Workspace): Promise<string> {
+  const sent = await send(workspace.app, "GET", "/api/v1/me", {
+    as: workspace.admin,
+  });
+  return User.parse(sent.body).id;
 }
 
 export async function invite(
@@ -119,14 +129,27 @@ export async function setMember(
 export async function addAgent(
   { app, admin }: Workspace,
   handle: string,
-  as: Credentials = admin,
 ): Promise<CreatedAgent> {
   const sent = await send(app, "POST", "/api/v1/agents", {
-    as,
+    as: admin,
     body: { handle, displayName: handle },
   });
   expect(sent.status).toBe(201);
   return CreatedAgent.parse(sent.body);
+}
+
+export async function addAgentCreatedBy(
+  { pool }: Workspace,
+  member: { id: string },
+  handle: string,
+): Promise<CreatedAgent> {
+  const created = await createAgent(
+    database(pool),
+    member.id,
+    CreateAgent.parse({ handle, displayName: handle }),
+  );
+  if (created === "handle-taken") throw new Error(`${handle} is taken`);
+  return { ...created.agent, clientSecret: created.clientSecret };
 }
 
 export const agentScopes = ["read", "tasks:write", "comments:write"];

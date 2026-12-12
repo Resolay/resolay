@@ -1,9 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { Label, LabelGroup, Status, Task, User } from "@resolay/schema";
+import { Label, LabelGroup, Status, Task } from "@resolay/schema";
 import { describe, expect, test } from "vitest";
 import { type Credentials, send } from "./client.ts";
 import {
   addAgent,
+  adminId,
   createProject,
   personalToken,
   setMember,
@@ -108,13 +109,6 @@ async function removeMember(
     { as: workspace.admin },
   );
   expect(sent.status).toBe(204);
-}
-
-async function adminId(workspace: Workspace): Promise<string> {
-  const sent = await send(workspace.app, "GET", "/api/v1/me", {
-    as: workspace.admin,
-  });
-  return User.parse(sent.body).id;
 }
 
 describe("creating and reading tasks", () => {

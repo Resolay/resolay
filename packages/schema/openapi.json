@@ -1415,7 +1415,7 @@
               "null"
             ],
             "format": "uuid",
-            "description": "The owner of an agent. Null for a person."
+            "description": "The person who created an agent. Null for a person."
           },
           "deactivatedAt": {
             "type": [
@@ -11271,7 +11271,7 @@
         ],
         "responses": {
           "200": {
-            "description": "The caller's agents. A workspace admin with the `admin` scope sees every agent.",
+            "description": "Every agent in the workspace.",
             "content": {
               "application/json": {
                 "schema": {
@@ -11319,7 +11319,7 @@
             }
           },
           "403": {
-            "description": "The caller is an agent, or the credentials lack the scope this needs.",
+            "description": "The caller is not a workspace admin, lacks the `admin` scope, or the origin does not match.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -11352,7 +11352,7 @@
         },
         "responses": {
           "201": {
-            "description": "The agent with its client secret. The caller is its owner. The agent trades its client ID and secret for access tokens at `POST /oauth/token`.",
+            "description": "The agent with its client secret. Its `ownerId` is the admin who created it. The agent trades its client ID and secret for access tokens at `POST /oauth/token`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -11382,7 +11382,7 @@
             }
           },
           "403": {
-            "description": "The caller is an agent, the credentials lack the `tasks:write` scope, or the origin does not match.",
+            "description": "The caller is not a workspace admin, lacks the `admin` scope, or the origin does not match.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -11457,7 +11457,7 @@
             }
           },
           "403": {
-            "description": "The caller is an agent, or the credentials lack the scope this needs.",
+            "description": "The caller is not a workspace admin, lacks the `admin` scope, or the origin does not match.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -11467,7 +11467,7 @@
             }
           },
           "404": {
-            "description": "No such agent, or the caller is neither its owner nor a workspace admin with the `admin` scope.",
+            "description": "No such agent.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -11540,7 +11540,7 @@
             }
           },
           "403": {
-            "description": "The caller is an agent, the credentials lack the `tasks:write` scope, or the origin does not match.",
+            "description": "The caller is not a workspace admin, lacks the `admin` scope, or the origin does not match.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -11550,7 +11550,7 @@
             }
           },
           "404": {
-            "description": "No such agent, or the caller is neither its owner nor a workspace admin with the `admin` scope.",
+            "description": "No such agent.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -11612,7 +11612,7 @@
             }
           },
           "403": {
-            "description": "The caller is an agent or used a token instead of a session, or the origin does not match.",
+            "description": "The caller is not a workspace admin, used a token instead of a session, or the origin does not match.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -11622,7 +11622,7 @@
             }
           },
           "404": {
-            "description": "No such agent, or the caller is neither its owner nor a workspace admin with the `admin` scope.",
+            "description": "No such agent.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -11725,7 +11725,7 @@
             }
           },
           "403": {
-            "description": "The caller is an agent, or the credentials lack the scope this needs.",
+            "description": "The caller is not a workspace admin, lacks the `admin` scope, or the origin does not match.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -11735,7 +11735,7 @@
             }
           },
           "404": {
-            "description": "No such agent, or the caller is neither its owner nor a workspace admin with the `admin` scope.",
+            "description": "No such agent.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -11798,7 +11798,7 @@
             }
           },
           "403": {
-            "description": "The caller is an agent or used a token instead of a session, or the origin does not match.",
+            "description": "The caller is not a workspace admin, used a token instead of a session, or the origin does not match.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -11808,7 +11808,7 @@
             }
           },
           "404": {
-            "description": "No such agent or active token, or the caller does not manage the agent.",
+            "description": "No such agent or active token.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -11873,7 +11873,7 @@
             }
           },
           "403": {
-            "description": "The caller is an agent, or the credentials lack the scope this needs.",
+            "description": "The caller is not a workspace admin, lacks the `admin` scope, or the origin does not match.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -11883,7 +11883,7 @@
             }
           },
           "404": {
-            "description": "No such agent, the caller does not manage it, or it has no webhook.",
+            "description": "No such agent, or it has no webhook.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -11966,7 +11966,7 @@
             }
           },
           "403": {
-            "description": "The caller is an agent, the credentials lack the `tasks:write` scope, or the origin does not match.",
+            "description": "The caller is not a workspace admin, lacks the `admin` scope, or the origin does not match.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -11976,7 +11976,7 @@
             }
           },
           "404": {
-            "description": "No such agent, or the caller is neither its owner nor a workspace admin with the `admin` scope.",
+            "description": "No such agent.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -12042,7 +12042,7 @@
             }
           },
           "403": {
-            "description": "The caller is an agent, the credentials lack the `tasks:write` scope, or the origin does not match.",
+            "description": "The caller is not a workspace admin, lacks the `admin` scope, or the origin does not match.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -12052,7 +12052,7 @@
             }
           },
           "404": {
-            "description": "No such agent, the caller does not manage it, or it has no webhook.",
+            "description": "No such agent, or it has no webhook.",
             "content": {
               "application/problem+json": {
                 "schema": {

@@ -11,7 +11,7 @@ function suffix() {
   return randomBytes(3).toString("hex").toUpperCase();
 }
 
-test("the sidebar lists Inbox, My tasks, the projects the person has joined and Agents, leaves out a project they have not joined, and reaches each page", async ({
+test("the sidebar lists Inbox, My tasks and the projects the person has joined, leaves out a project they have not joined, and reaches each page", async ({
   page,
 }) => {
   const { api, project } = await workspace();
@@ -30,7 +30,6 @@ test("the sidebar lists Inbox, My tasks, the projects the person has joined and 
       - list:
         - listitem:
           - link "${project.name}"
-      - link "Agents"
   `);
   await expect(nav.getByRole("link", { name: hidden.name })).toHaveCount(0);
   await expect(nav.getByRole("link", { name: "My tasks" })).toHaveAttribute(

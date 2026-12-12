@@ -62,8 +62,12 @@ export function agentsQuery(db: Queryable) {
 export async function findAgent(
   db: Queryable,
   id: string,
+  { lock = false } = {},
 ): Promise<Agent | null> {
-  const [row] = await agentsQuery(db).where(eq(agent.actorId, id));
+  const query = agentsQuery(db).where(eq(agent.actorId, id));
+  const [row] = lock
+    ? await query.for("no key update", { of: actor })
+    : await query;
   return row ? toAgent(row) : null;
 }
 

@@ -9,7 +9,7 @@ import {
 import { describe, expect, test } from "vitest";
 import { type Credentials, send } from "./client.ts";
 import {
-  addAgent,
+  addAgentCreatedBy,
   addUser,
   agentToken,
   createProject,
@@ -452,14 +452,14 @@ describe("the actor directory", () => {
     const workspace = await setUpWorkspace();
     const mia = await addUser(workspace, "mia");
     const noah = await addUser(workspace, "noah");
-    const coder = await addAgent(workspace, "coder", mia.credentials);
-    const retired = await addAgent(workspace, "retired", mia.credentials);
+    const coder = await addAgentCreatedBy(workspace, mia, "coder");
+    const retired = await addAgentCreatedBy(workspace, mia, "retired");
     await send(workspace.app, "PATCH", `/api/v1/users/${noah.id}`, {
       as: workspace.admin,
       body: { deactivated: true },
     });
     await send(workspace.app, "PATCH", `/api/v1/agents/${retired.id}`, {
-      as: mia.credentials,
+      as: workspace.admin,
       body: { deactivated: true },
     });
     const sent = await send(workspace.app, "GET", "/api/v1/actors", {
@@ -483,7 +483,7 @@ describe("the actor directory", () => {
     const workspace = await setUpWorkspace();
     const mia = await addUser(workspace, "mia");
     const noah = await addUser(workspace, "noah");
-    const coder = await addAgent(workspace, "coder", mia.credentials);
+    const coder = await addAgentCreatedBy(workspace, mia, "coder");
     const asCoder = await agentToken(workspace, coder);
     await send(workspace.app, "PATCH", `/api/v1/users/${noah.id}`, {
       as: workspace.admin,

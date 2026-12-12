@@ -37,7 +37,7 @@ import { database } from "../src/db/client.ts";
 import { fanOut } from "../src/events/dispatcher.ts";
 import { type Credentials, listen, send } from "./client.ts";
 import {
-  addAgent,
+  addAgentCreatedBy,
   agentToken,
   type ClientCredentials,
   createProject,
@@ -124,7 +124,7 @@ function answered(result: CallToolResult): unknown {
 async function team() {
   const workspace = await setUpWorkspace();
   const mia = await person(workspace, "mia");
-  const coder = await addAgent(workspace, "coder", mia.credentials);
+  const coder = await addAgentCreatedBy(workspace, mia, "coder");
   const project = await createProject(workspace, workspace.admin, "ENG");
   await setMember(workspace, "ENG", mia.id);
   await setMember(workspace, "ENG", coder.id);
