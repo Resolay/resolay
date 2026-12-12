@@ -11,6 +11,7 @@ import {
 } from "./client.ts";
 import { createDatabase } from "./database.ts";
 import {
+  addIdentityProvider,
   addUser,
   adminPassword,
   createProject,
@@ -119,6 +120,7 @@ describe("resolay-server admin", () => {
 
   test("set-policy reopens password sign-in for everyone", async () => {
     const workspace = await setUpWorkspace();
+    await addIdentityProvider(workspace);
     await send(workspace.app, "PATCH", "/api/v1/admin/auth-policy", {
       as: workspace.admin,
       body: { localLogin: "admins" },
@@ -130,6 +132,26 @@ describe("resolay-server admin", () => {
       "SELECT count(*)::int AS n FROM auth_audit WHERE action = 'set-policy'",
     );
     expect(rows[0].n).toBe(2);
+  });
+
+  test("set-policy refuses admins while no identity provider is enabled and keeps all, which stays accepted", async () => {
+    const workspace = await setUpWorkspace();
+    await addIdentityProvider(workspace, "corp", false);
+    await expect(
+      run(workspace.url, ["set-policy", "--local-login", "admins"]),
+    ).rejects.toThrow(
+      new UsageError(
+        "No identity provider is enabled, so members could not sign in. Enable one first, or keep --local-login all.",
+      ),
+    );
+    await run(workspace.url, ["set-policy", "--local-login", "all"]);
+    const instance = await send(workspace.app, "GET", "/api/v1/instance");
+    expect(instance.body).toMatchObject({ localLogin: "all" });
+
+    await addIdentityProvider(workspace, "other");
+    await run(workspace.url, ["set-policy", "--local-login", "admins"]);
+    const admins = await send(workspace.app, "GET", "/api/v1/instance");
+    expect(admins.body).toMatchObject({ localLogin: "admins" });
   });
 
   test("reset-password also revokes the user's personal access tokens", async () => {

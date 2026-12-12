@@ -11124,6 +11124,16 @@
                 }
               }
             }
+          },
+          "409": {
+            "description": "sign-in-lockout: localLogin admins needs at least one enabled identity provider, or members would have no way to sign in.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
         }
       }
@@ -19199,7 +19209,7 @@
             }
           },
           "409": {
-            "description": "Identities are linked to the provider, so its issuer cannot change.",
+            "description": "identity-provider-in-use: identities are linked to the provider, so its issuer cannot change. sign-in-lockout: disabling the only enabled provider while localLogin is admins would leave members no way to sign in.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -19275,7 +19285,7 @@
             }
           },
           "409": {
-            "description": "An active person would have no way to sign in without this provider: no identity at another provider and no password that the password policy accepts.",
+            "description": "sign-in-lockout: the provider is the only enabled one while localLogin is admins, so members would have no way to sign in. identity-provider-in-use: an active person would have no way to sign in without this provider, with no identity at another provider and no password that the password policy accepts.",
             "content": {
               "application/problem+json": {
                 "schema": {

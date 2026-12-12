@@ -97,6 +97,29 @@ export async function addUser(
   };
 }
 
+export async function addIdentityProvider(
+  { app, admin }: Workspace,
+  slug = "corp",
+  enabled = true,
+): Promise<string> {
+  const sent = await send(app, "POST", "/api/v1/admin/identity-providers", {
+    as: admin,
+    body: {
+      preset: "generic-oidc",
+      slug,
+      displayName: slug,
+      enabled,
+      fields: {
+        issuer: `https://${slug}.example.test/`,
+        clientId: "resolay-client",
+        clientSecret: "client-secret-value",
+      },
+    },
+  });
+  expect(sent.status).toBe(201);
+  return (sent.body as { id: string }).id;
+}
+
 export async function createProject(
   { app }: Workspace,
   as: Credentials,

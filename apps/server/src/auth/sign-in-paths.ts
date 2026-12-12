@@ -1,8 +1,13 @@
 import type { LocalLogin, WorkspaceRole } from "@resolay/schema";
-import { asc, inArray } from "drizzle-orm";
+import { and, asc, eq, inArray, ne } from "drizzle-orm";
 import type { Transaction } from "../db/client.ts";
-import { appUser, userIdentity } from "../db/schema.ts";
-import { defaultWorkspaceSettings, readWorkspace } from "../db/workspace.ts";
+import { appUser, identityProvider, userIdentity } from "../db/schema.ts";
+import {
+  defaultWorkspaceSettings,
+  readWorkspace,
+  updateWorkspaceSettings,
+  type WorkspaceSettings,
+} from "../db/workspace.ts";
 
 export type LinkedIdentityRef = { id: string; providerId: string };
 
@@ -22,9 +27,46 @@ export function canSignInWithout(
   return passwordAccepted || paths.identities.some((ref) => !removed(ref));
 }
 
-export async function localLoginOf(tx: Transaction): Promise<LocalLogin> {
-  const workspace = await readWorkspace(tx);
+export async function localLoginOf(
+  tx: Transaction,
+  { forUpdate = false } = {},
+): Promise<LocalLogin> {
+  const workspace = await readWorkspace(tx, { forUpdate });
   return (workspace?.settings ?? defaultWorkspaceSettings).localLogin;
+}
+
+export function lockLocalLogin(tx: Transaction): Promise<LocalLogin> {
+  return localLoginOf(tx, { forUpdate: true });
+}
+
+export async function applyLocalLogin(
+  tx: Transaction,
+  localLogin: LocalLogin,
+): Promise<WorkspaceSettings | "sign-in-lockout"> {
+  await lockLocalLogin(tx);
+  if (!(await membersCanSignIn(tx, localLogin))) return "sign-in-lockout";
+  return updateWorkspaceSettings(tx, { localLogin });
+}
+
+export async function membersCanSignIn(
+  tx: Transaction,
+  localLogin: LocalLogin,
+  withoutProviderId?: string,
+): Promise<boolean> {
+  if (localLogin === "all") return true;
+  const [enabled] = await tx
+    .select({ id: identityProvider.id })
+    .from(identityProvider)
+    .where(
+      and(
+        eq(identityProvider.enabled, true),
+        withoutProviderId === undefined
+          ? undefined
+          : ne(identityProvider.id, withoutProviderId),
+      ),
+    )
+    .limit(1);
+  return enabled !== undefined;
 }
 
 export async function lockSignInPaths(

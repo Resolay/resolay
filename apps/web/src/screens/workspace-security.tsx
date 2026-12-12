@@ -118,7 +118,7 @@ const passwordSignInChoices: {
   {
     value: "admins",
     label: "Admins only",
-    hint: "Members sign in through an identity provider. Admins can always use a password, so they keep access to these settings.",
+    hint: "Members sign in through an identity provider, so this needs at least one enabled. Admins can always use a password, so they keep access to these settings.",
   },
 ];
 
@@ -162,9 +162,11 @@ function LoginMethods() {
           </label>
         ))}
       </fieldset>
-      {chosen === "admins" && instance.ssoProviders.length === 0 ? (
+      {instance.localLogin === "admins" &&
+      instance.ssoProviders.length === 0 ? (
         <p className="text-[13px] text-danger">
-          No identity provider is enabled, so members cannot sign in.
+          No identity provider is enabled, so members cannot sign in. Enable
+          one, or choose Everyone.
         </p>
       ) : null}
       <ErrorAlert error={update.error} />

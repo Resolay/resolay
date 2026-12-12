@@ -11,8 +11,9 @@ import { and, asc, eq, gt, isNull } from "drizzle-orm";
 import { audit } from "../../auth/audit.ts";
 import {
   canSignInWithout,
-  localLoginOf,
+  lockLocalLogin,
   lockSignInPaths,
+  membersCanSignIn,
 } from "../../auth/sign-in-paths.ts";
 import {
   endpointFromFields,
@@ -36,6 +37,10 @@ import type { AppDependencies } from "../app.ts";
 import { type AppEnv, authorizeHuman, clientInfo } from "../caller.ts";
 import { decodeCursor, pageOf } from "../pagination.ts";
 import { problem, validationProblem } from "../problem.ts";
+
+function lastProviderDetail(change: "Disabling" | "Deleting"): string {
+  return `${change} this provider would leave members no way to sign in, because it is the only enabled identity provider and password sign-in is limited to admins.`;
+}
 
 export function registerIdentityProviderRoutes(
   app: OpenAPIHono<AppEnv>,
@@ -133,6 +138,7 @@ export function registerIdentityProviderRoutes(
     const { id } = c.req.valid("param");
     const change = c.req.valid("json");
     const updated = await db.transaction(async (tx) => {
+      const localLogin = await lockLocalLogin(tx);
       const [row] = await tx
         .select()
         .from(identityProvider)
@@ -140,6 +146,10 @@ export function registerIdentityProviderRoutes(
         .for("update");
       if (!row) return "not-found" as const;
       const current = parseProviderRow(row);
+      const disables = current.enabled && change.enabled === false;
+      if (disables && !(await membersCanSignIn(tx, localLogin, id))) {
+        return "sign-in-lockout" as const;
+      }
       const { issuer, clientId, clientSecret, scopes, claims } =
         change.config ?? {};
       if (issuer !== undefined && issuer !== current.config.issuer) {
@@ -189,6 +199,11 @@ export function registerIdentityProviderRoutes(
       return parseProviderRow(saved);
     });
     if (updated === "not-found") return problem(c, "not-found");
+    if (updated === "sign-in-lockout") {
+      return problem(c, "sign-in-lockout", {
+        detail: lastProviderDetail("Disabling"),
+      });
+    }
     if (updated === "issuer-in-use") {
       return problem(c, "identity-provider-in-use", {
         detail:
@@ -203,12 +218,19 @@ export function registerIdentityProviderRoutes(
     if ("denied" in auth) return auth.denied;
     const { id } = c.req.valid("param");
     const outcome = await db.transaction(async (tx) => {
+      const localLogin = await lockLocalLogin(tx);
       const [row] = await tx
-        .select({ slug: identityProvider.slug })
+        .select({
+          slug: identityProvider.slug,
+          enabled: identityProvider.enabled,
+        })
         .from(identityProvider)
         .where(eq(identityProvider.id, id))
         .for("update");
       if (!row) return { kind: "not-found" } as const;
+      if (row.enabled && !(await membersCanSignIn(tx, localLogin, id))) {
+        return { kind: "sign-in-lockout" } as const;
+      }
       const linkedUsers = await tx
         .selectDistinct({ id: userIdentity.userId })
         .from(userIdentity)
@@ -220,7 +242,6 @@ export function registerIdentityProviderRoutes(
         tx,
         linkedUsers.map((user) => user.id),
       );
-      const localLogin = await localLoginOf(tx);
       const stranded = [...paths.values()].filter(
         (account) =>
           !canSignInWithout(
@@ -247,6 +268,10 @@ export function registerIdentityProviderRoutes(
       case "stranding":
         return problem(c, "identity-provider-in-use", {
           detail: `Deleting this provider would leave ${outcome.stranded === 1 ? "1 person" : `${outcome.stranded} people`} with no way to sign in.`,
+        });
+      case "sign-in-lockout":
+        return problem(c, "sign-in-lockout", {
+          detail: lastProviderDetail("Deleting"),
         });
       case "deleted":
         return c.body(null, 204);

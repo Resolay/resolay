@@ -237,7 +237,7 @@ export const updateIdentityProviderRoute = createRoute({
     403: adminOnlyResponse,
     404: problemResponse("No such provider."),
     409: problemResponse(
-      "Identities are linked to the provider, so its issuer cannot change.",
+      "identity-provider-in-use: identities are linked to the provider, so its issuer cannot change. sign-in-lockout: disabling the only enabled provider while localLogin is admins would leave members no way to sign in.",
     ),
   },
 });
@@ -257,7 +257,7 @@ export const deleteIdentityProviderRoute = createRoute({
     403: adminOnlyResponse,
     404: problemResponse("No such provider."),
     409: problemResponse(
-      "An active person would have no way to sign in without this provider: no identity at another provider and no password that the password policy accepts.",
+      "sign-in-lockout: the provider is the only enabled one while localLogin is admins, so members would have no way to sign in. identity-provider-in-use: an active person would have no way to sign in without this provider, with no identity at another provider and no password that the password policy accepts.",
     ),
   },
 });

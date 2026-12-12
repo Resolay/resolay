@@ -19,14 +19,16 @@ export type WorkspaceRow = {
 
 export async function readWorkspace(
   db: Queryable,
+  { forUpdate = false } = {},
 ): Promise<WorkspaceRow | null> {
-  const [row] = await db
+  const query = db
     .select({
       name: workspace.name,
       agentGuidance: workspace.agentGuidance,
       settings: workspace.settings,
     })
     .from(workspace);
+  const [row] = forUpdate ? await query.for("update") : await query;
   return row
     ? { ...row, settings: WorkspaceSettings.parse(row.settings) }
     : null;
