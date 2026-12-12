@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { DatabaseConnectRetry } from "./db/startup-connection.ts";
 import {
   type EgressAllowList,
   EgressConfigError,
@@ -28,6 +29,12 @@ const Environment = z.object({
   RESOLAY_ROLE: unsetWhenEmpty(Role.default("all")),
   RESOLAY_EGRESS_ALLOW: z.string().optional(),
   RESOLAY_MIGRATE: z.enum(["on", "off"]).default("on"),
+  RESOLAY_DATABASE_CONNECT_ATTEMPTS: unsetWhenEmpty(
+    z.coerce.number().int().min(1).max(100).default(10),
+  ),
+  RESOLAY_DATABASE_CONNECT_WAIT_SECONDS: unsetWhenEmpty(
+    z.coerce.number().min(0).max(60).default(2),
+  ),
   RESOLAY_SMTP_URL: unsetWhenEmpty(
     z
       .url({
@@ -51,6 +58,7 @@ export type Config = {
   role: Role;
   egressAllow: EgressAllowList;
   migrateOnStart: boolean;
+  databaseConnectRetry: DatabaseConnectRetry;
   email: EmailConfig | null;
   port: number;
 };
@@ -102,6 +110,10 @@ export function parseConfig(environment: NodeJS.ProcessEnv): Config {
     role: parsed.data.RESOLAY_ROLE,
     egressAllow,
     migrateOnStart: parsed.data.RESOLAY_MIGRATE === "on",
+    databaseConnectRetry: {
+      attempts: parsed.data.RESOLAY_DATABASE_CONNECT_ATTEMPTS,
+      waitSeconds: parsed.data.RESOLAY_DATABASE_CONNECT_WAIT_SECONDS,
+    },
     email: emailConfigOf(
       parsed.data.RESOLAY_SMTP_URL,
       parsed.data.RESOLAY_EMAIL_FROM,

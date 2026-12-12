@@ -4,6 +4,7 @@ import { prepareSetup } from "./auth/setup.ts";
 import type { Config } from "./config.ts";
 import { database } from "./db/client.ts";
 import { migrateUnderLock } from "./db/migrations.ts";
+import { connectWithRetry } from "./db/startup-connection.ts";
 import { emailDelivery, emailDigestDelaySeconds } from "./email/digest.ts";
 import { startDispatcher } from "./events/dispatcher.ts";
 import { createApp } from "./http/app.ts";
@@ -21,6 +22,7 @@ export async function serve(config: Config): Promise<void> {
     connectionString: config.databaseUrl,
     connectionTimeoutMillis: databaseConnectTimeoutMs,
   });
+  await connectWithRetry(pool, config.databaseUrl, config.databaseConnectRetry);
   const db = database(pool);
   if (config.migrateOnStart) await migrateUnderLock(pool);
 

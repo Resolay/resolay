@@ -31,6 +31,7 @@ function configFor(url: string): Config {
     setupToken: null,
     trustedProxies: parseTrustedProxies(undefined),
     migrateOnStart: false,
+    databaseConnectRetry: { attempts: 1, waitSeconds: 0 },
     email: null,
     port: 0,
   };
