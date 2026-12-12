@@ -22,7 +22,7 @@ import {
   useSuspenseQuery,
 } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { type ReactNode, useState } from "react";
+import { useState } from "react";
 import {
   actorsQuery,
   agentWebhookQuery,
@@ -36,7 +36,6 @@ import {
 import { errorAt, fieldErrors, textOf } from "../forms.ts";
 import { ActorName } from "../ui/actor-name.tsx";
 import { Button } from "../ui/button.tsx";
-import { CopyButton } from "../ui/copy-button.tsx";
 import {
   Dialog,
   DialogClose,
@@ -45,7 +44,9 @@ import {
 } from "../ui/dialog.tsx";
 import { ErrorAlert, FormAlert } from "../ui/form-alert.tsx";
 import { row, rows, Section } from "../ui/section.tsx";
+import { ShownOnce } from "../ui/shown-once.tsx";
 import { TextField } from "../ui/text-field.tsx";
+import { useInvalidatingWrite } from "../ui/use-invalidating-write.ts";
 import { When } from "../ui/when.tsx";
 import {
   deliveriesRefreshIn,
@@ -114,23 +115,6 @@ function shownBy(webhook: WebhookSubscription): QueryKey[] {
   ];
 }
 
-function useWebhooksWrite<Input, Output>(
-  stale: readonly QueryKey[],
-  write: (input: Input) => Promise<Output>,
-) {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: write,
-    gcTime: 0,
-    onSuccess: () =>
-      Promise.all(
-        stale.map((queryKey) =>
-          queryClient.invalidateQueries({ queryKey, exact: true }),
-        ),
-      ),
-  });
-}
-
 function nameOf(webhook: WebhookSubscription): string {
   return webhook.description === "" ? webhook.url : webhook.description;
 }
@@ -150,7 +134,7 @@ function Webhooks() {
           delivery signed with the webhook's signing secret.
         </p>
         {created === null ? null : (
-          <ShownSecret secret={created.secret}>
+          <ShownOnce label="Signing secret" value={created.secret}>
             <Link
               to="/settings/api/webhooks/$id"
               params={{ id: created.id }}
@@ -158,7 +142,7 @@ function Webhooks() {
             >
               Open {nameOf(created)}
             </Link>
-          </ShownSecret>
+          </ShownOnce>
         )}
         {webhooks.length === 0 ? (
           <p className="text-[13px] text-ink-faint">No webhooks.</p>
@@ -249,31 +233,6 @@ function Status({ webhook }: { webhook: WebhookSubscription }) {
   return <span className={`text-[13px] ${statusTones[tone]}`}>{label}</span>;
 }
 
-function ShownSecret({
-  secret,
-  children,
-}: {
-  secret: string;
-  children?: ReactNode;
-}) {
-  return (
-    <div
-      role="status"
-      aria-label="Signing secret"
-      className="grid gap-2 rounded-md border border-line bg-hover/60 p-3 text-[13px]"
-    >
-      <p>Copy the signing secret now. You will not see it again.</p>
-      <div className="flex items-center gap-2">
-        <code className="min-w-0 flex-1 break-all font-mono text-xs">
-          {secret}
-        </code>
-        <CopyButton label="Copy signing secret" value={secret} />
-      </div>
-      {children}
-    </div>
-  );
-}
-
 function NewWebhookForm({
   onClose,
   onCreated,
@@ -281,7 +240,7 @@ function NewWebhookForm({
   onClose: () => void;
   onCreated: (webhook: WebhookWithSecret) => void;
 }) {
-  const create = useWebhooksWrite(
+  const create = useInvalidatingWrite(
     [webhooksQuery.queryKey],
     (body: CreateWebhook) => api.request(createWebhookRoute, { body }),
   );
@@ -483,7 +442,7 @@ function WebhookDetail({ webhook }: { webhook: WebhookSubscription }) {
 
 function EnabledSwitch({ webhook }: { webhook: WebhookSubscription }) {
   const enabled = webhook.disabledReason === null;
-  const update = useWebhooksWrite(
+  const update = useInvalidatingWrite(
     shownBy(webhook),
     (disabledReason: UpdateWebhook["disabledReason"]) =>
       api.request(updateWebhookRoute, {
@@ -576,7 +535,7 @@ function DeleteWebhook({ webhook }: { webhook: WebhookSubscription }) {
 }
 
 function EditWebhookForm({ webhook }: { webhook: WebhookSubscription }) {
-  const update = useWebhooksWrite(shownBy(webhook), (body: UpdateWebhook) =>
+  const update = useInvalidatingWrite(shownBy(webhook), (body: UpdateWebhook) =>
     api.request(updateWebhookRoute, { params: { id: webhook.id }, body }),
   );
   const errors = fieldErrors(update.error);
@@ -610,7 +569,7 @@ function EditWebhookForm({ webhook }: { webhook: WebhookSubscription }) {
 
 function SigningSecret({ webhook }: { webhook: WebhookSubscription }) {
   const [confirming, setConfirming] = useState(false);
-  const rotate = useWebhooksWrite([], () =>
+  const rotate = useInvalidatingWrite([], () =>
     api.request(rotateWebhookSecretRoute, { params: { id: webhook.id } }),
   );
   return (
@@ -620,12 +579,12 @@ function SigningSecret({ webhook }: { webhook: WebhookSubscription }) {
         secret. Resolay shows a secret only once, when it is made.
       </p>
       {rotate.data === undefined ? null : (
-        <ShownSecret secret={rotate.data.secret}>
+        <ShownOnce label="Signing secret" value={rotate.data.secret}>
           <p className="text-ink-muted">
             For the next 24 hours deliveries are signed with both the new and
             the old secret.
           </p>
-        </ShownSecret>
+        </ShownOnce>
       )}
       <div>
         <Dialog
@@ -686,7 +645,7 @@ function Deliveries({ webhook }: { webhook: WebhookSubscription }) {
       }),
   });
   const [notice, setNotice] = useState<string | null>(null);
-  const ping = useWebhooksWrite([deliveriesKey], () =>
+  const ping = useInvalidatingWrite([deliveriesKey], () =>
     api.request(pingWebhookRoute, { params: { id: webhook.id } }),
   );
   const shown = deliveries.data.pages.flat();
@@ -824,7 +783,7 @@ function ReplayForm({
   onQueued: (queued: number) => void;
 }) {
   const [fromSeq, setFromSeq] = useState("");
-  const replay = useWebhooksWrite(
+  const replay = useInvalidatingWrite(
     [webhookDeliveriesQuery(webhook.id).queryKey],
     (body: ReplayRequest) =>
       api.request(replayWebhookRoute, { params: { id: webhook.id }, body }),

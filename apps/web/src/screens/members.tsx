@@ -10,8 +10,6 @@ import { isProblem } from "@resolay/sdk";
 import {
   type QueryClient,
   type QueryKey,
-  useMutation,
-  useQueryClient,
   useSuspenseQuery,
 } from "@tanstack/react-query";
 import { type ComponentProps, type ReactNode, useRef, useState } from "react";
@@ -40,7 +38,6 @@ import {
   statusLabels,
 } from "../members.ts";
 import { Button } from "../ui/button.tsx";
-import { CopyButton } from "../ui/copy-button.tsx";
 import {
   Dialog,
   DialogClose,
@@ -51,7 +48,9 @@ import { SelectField } from "../ui/fields.tsx";
 import { ErrorAlert } from "../ui/form-alert.tsx";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "../ui/menu.tsx";
 import { rows, Section } from "../ui/section.tsx";
+import { ShownOnce } from "../ui/shown-once.tsx";
 import { TextField } from "../ui/text-field.tsx";
+import { useInvalidatingWrite } from "../ui/use-invalidating-write.ts";
 import { When } from "../ui/when.tsx";
 import { NotFound } from "./not-found.tsx";
 
@@ -84,7 +83,7 @@ const statusChoices: readonly Choice<MemberFilter["status"]>[] = [
   { value: "pending", label: statusLabels.pending },
 ];
 
-const inviteRoleChoices: readonly Choice<WorkspaceRole>[] = [
+const roleOptions: readonly Choice<WorkspaceRole>[] = [
   { value: "member", label: roleLabels.member },
   { value: "admin", label: roleLabels.admin },
 ];
@@ -278,23 +277,6 @@ function Name({ row }: { row: MemberRow }) {
   );
 }
 
-function useMembersWrite<Input, Output>(
-  stale: readonly QueryKey[],
-  write: (input: Input) => Promise<Output>,
-) {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: write,
-    gcTime: 0,
-    onSuccess: () =>
-      Promise.all(
-        stale.map((queryKey) =>
-          queryClient.invalidateQueries({ queryKey, exact: true }),
-        ),
-      ),
-  });
-}
-
 const shownPeople = [usersQuery.queryKey, actorsQuery.queryKey];
 
 function updateUser(user: User, body: UpdateUser) {
@@ -410,7 +392,7 @@ function dialogOf(
 }
 
 function ChangeRole({ user, onDone }: { user: User; onDone: () => void }) {
-  const update = useMembersWrite(shownPeople, (role: WorkspaceRole) =>
+  const update = useInvalidatingWrite(shownPeople, (role: WorkspaceRole) =>
     updateUser(user, { role }),
   );
   const errors = fieldErrors(update.error);
@@ -431,8 +413,11 @@ function ChangeRole({ user, onDone }: { user: User; onDone: () => void }) {
         defaultValue={user.role}
         error={errors.get("/role")}
       >
-        <option value="admin">{roleLabels.admin}</option>
-        <option value="member">{roleLabels.member}</option>
+        {roleOptions.map((choice) => (
+          <option key={choice.value} value={choice.value}>
+            {choice.label}
+          </option>
+        ))}
       </SelectField>
       {errors.size === 0 ? <ErrorAlert error={update.error} /> : null}
       <div className="flex justify-end gap-2">
@@ -458,7 +443,7 @@ function Confirm({
   write: () => Promise<unknown>;
   onDone: () => void;
 }) {
-  const mutation = useMembersWrite(stale, write);
+  const mutation = useInvalidatingWrite(stale, write);
   return (
     <div className="grid gap-4">
       <ErrorAlert error={mutation.error} />
@@ -502,7 +487,7 @@ function InviteDialog() {
 function InviteForm({ onDone }: { onDone: () => void }) {
   const { data: instance } = useSuspenseQuery(instanceQuery);
   const [role, setRole] = useState<WorkspaceRole>("member");
-  const create = useMembersWrite(
+  const create = useInvalidatingWrite(
     [invitesQuery.queryKey],
     (body: { email: string; role: WorkspaceRole }) =>
       api.request(createInviteRoute, { body }),
@@ -535,7 +520,7 @@ function InviteForm({ onDone }: { onDone: () => void }) {
       <div className="grid gap-1.5">
         <ChoiceField
           label="Invite as"
-          choices={inviteRoleChoices}
+          choices={roleOptions}
           value={role}
           onChange={setRole}
           error={errors.get("/role")}
@@ -565,19 +550,7 @@ function InviteForm({ onDone }: { onDone: () => void }) {
 function InviteLink({ url, onDone }: { url: string; onDone: () => void }) {
   return (
     <div className="grid gap-4">
-      <div
-        role="status"
-        aria-label="Invite link"
-        className="grid gap-2 rounded-md border border-line bg-hover/60 p-3 text-[13px]"
-      >
-        <p>Copy the invite link now. You will not see it again.</p>
-        <div className="flex items-center gap-2">
-          <code className="min-w-0 flex-1 break-all font-mono text-xs">
-            {url}
-          </code>
-          <CopyButton label="Copy invite link" value={url} />
-        </div>
-      </div>
+      <ShownOnce label="Invite link" value={url} />
       <div className="flex justify-end">
         <Button variant="primary" onClick={onDone}>
           Done

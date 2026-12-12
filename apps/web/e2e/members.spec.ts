@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { createInviteRoute, updateUserRoute } from "@resolay/schema";
 import { admin, serverUrl } from "./instance.ts";
+import { expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 
@@ -61,14 +62,6 @@ async function chooseAction(
 ) {
   await row.getByRole("button", { name: `Actions for ${name}` }).click();
   await page.getByRole("menuitem", { name: action, exact: true }).click();
-}
-
-async function expectNoHorizontalScroll(page: Page) {
-  expect(
-    await page.evaluate<boolean>(
-      "document.documentElement.scrollWidth <= document.documentElement.clientWidth",
-    ),
-  ).toBe(true);
 }
 
 test("an admin invites a member and copies the link shown once, and after the person accepts it they are listed as an active member with no pending invite left", async ({

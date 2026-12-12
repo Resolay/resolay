@@ -1,7 +1,8 @@
 import { randomBytes, randomUUID } from "node:crypto";
-import { expect, type Page, test } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 import { createProjectRoute, setProjectMemberRoute } from "@resolay/schema";
 import { admin } from "./instance.ts";
+import { expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { openWorkspaceMenu } from "./workspace-menu.ts";
@@ -17,14 +18,6 @@ const administrationRoutes = [
   "/settings/api",
   `/settings/api/webhooks/${randomUUID()}`,
 ];
-
-async function expectNoHorizontalScroll(page: Page) {
-  expect(
-    await page.evaluate<boolean>(
-      "document.documentElement.scrollWidth <= document.documentElement.clientWidth",
-    ),
-  ).toBe(true);
-}
 
 test("a member's settings list their account pages and only the projects they administer, with no Administration in the settings, the workspace menu or the command menu, no command menu or create buttons while Ctrl+K and C still open them, and the pages they may not manage or that do not exist are refused inside the settings", async ({
   page,
