@@ -150,6 +150,59 @@ describe("user administration", () => {
     }
   });
 
+  test("an admin cannot change their own role or deactivate themselves, and nothing changes", async () => {
+    const workspace = await setUpWorkspace();
+    const ada = await addUser(workspace, "ada", "admin");
+    const before = await send(workspace.app, "GET", "/api/v1/users", {
+      as: workspace.admin,
+    });
+    for (const change of [
+      { role: "member" },
+      { deactivated: true },
+      { role: "admin" },
+      { deactivated: false },
+    ]) {
+      const sent = await send(
+        workspace.app,
+        "PATCH",
+        `/api/v1/users/${ada.id}`,
+        { as: ada.credentials, body: change },
+      );
+      expect([sent.status, sent.body]).toMatchObject([
+        403,
+        { type: "urn:resolay:problem:forbidden" },
+      ]);
+    }
+    const after = await send(workspace.app, "GET", "/api/v1/users", {
+      as: workspace.admin,
+    });
+    expect(after.body).toEqual(before.body);
+  });
+
+  test("an admin changes another admin's role and deactivates them", async () => {
+    const workspace = await setUpWorkspace();
+    const ada = await addUser(workspace, "ada", "admin");
+    const noa = await addUser(workspace, "noa", "admin");
+    const demoted = await send(
+      workspace.app,
+      "PATCH",
+      `/api/v1/users/${noa.id}`,
+      { as: ada.credentials, body: { role: "member" } },
+    );
+    expect([demoted.status, User.parse(demoted.body).role]).toEqual([
+      200,
+      "member",
+    ]);
+    const deactivated = await send(
+      workspace.app,
+      "PATCH",
+      `/api/v1/users/${noa.id}`,
+      { as: ada.credentials, body: { deactivated: true } },
+    );
+    expect(deactivated.status).toBe(200);
+    expect(User.parse(deactivated.body).deactivatedAt).not.toBeNull();
+  });
+
   test("deactivating a user ends their sessions and personal access tokens", async () => {
     const workspace = await setUpWorkspace();
     const mia = await addUser(workspace, "mia");

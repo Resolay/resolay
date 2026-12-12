@@ -11028,7 +11028,7 @@
             }
           },
           "403": {
-            "description": "The caller is not a workspace admin, or the target is the break-glass admin.",
+            "description": "The caller is not a workspace admin, the target is the break-glass admin, or the caller is changing their own role or deactivating themselves.",
             "content": {
               "application/problem+json": {
                 "schema": {
