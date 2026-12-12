@@ -1,21 +1,14 @@
 import { randomBytes } from "node:crypto";
-import { expect, type Page, test } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 import { createProjectRoute, createTaskRoute } from "@resolay/schema";
 import { admin } from "./instance.ts";
+import { expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { openWorkspaceMenu } from "./workspace-menu.ts";
 
 function suffix() {
   return randomBytes(3).toString("hex").toUpperCase();
-}
-
-async function expectNoHorizontalScroll(page: Page) {
-  expect(
-    await page.evaluate<boolean>(
-      "document.documentElement.scrollWidth <= document.documentElement.clientWidth",
-    ),
-  ).toBe(true);
 }
 
 test("the sidebar lists Inbox, My tasks, the projects the person has joined and Agents, leaves out a project they have not joined, and reaches each page", async ({

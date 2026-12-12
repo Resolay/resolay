@@ -403,6 +403,11 @@ function SettingsNav({ backToApp }: { backToApp: AppPage }) {
             </Link>
           </li>
           <li>
+            <Link to="/settings/members" className={sidebarItem}>
+              Members
+            </Link>
+          </li>
+          <li>
             <Link to="/settings/security" className={sidebarItem}>
               Security
             </Link>

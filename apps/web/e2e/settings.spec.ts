@@ -1,7 +1,8 @@
 import { randomBytes, randomUUID } from "node:crypto";
-import { expect, type Page, test } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 import { createProjectRoute, setProjectMemberRoute } from "@resolay/schema";
 import { admin } from "./instance.ts";
+import { expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { openWorkspaceMenu } from "./workspace-menu.ts";
@@ -12,18 +13,11 @@ function suffix() {
 
 const administrationRoutes = [
   "/settings/workspace",
+  "/settings/members",
   "/settings/security",
   "/settings/api",
   `/settings/api/webhooks/${randomUUID()}`,
 ];
-
-async function expectNoHorizontalScroll(page: Page) {
-  expect(
-    await page.evaluate<boolean>(
-      "document.documentElement.scrollWidth <= document.documentElement.clientWidth",
-    ),
-  ).toBe(true);
-}
 
 test("a member's settings list their account pages and only the projects they administer, with no Administration in the settings, the workspace menu or the command menu, no command menu or create buttons while Ctrl+K and C still open them, and the pages they may not manage or that do not exist are refused inside the settings", async ({
   page,
@@ -123,7 +117,7 @@ test("a member's settings list their account pages and only the projects they ad
   );
 });
 
-test("a workspace admin's settings add Administration > Workspace, Security and API in that order and every project, each opens at its own URL, and Back to app returns to the page Settings was opened from", async ({
+test("a workspace admin's settings add Administration > Workspace, Members, Security and API in that order and every project, each opens at its own URL, and Back to app returns to the page Settings was opened from", async ({
   page,
 }) => {
   const { project } = await workspace();
@@ -144,6 +138,7 @@ test("a workspace admin's settings add Administration > Workspace, Security and 
   ]);
   await expect(nav.getByRole("list").nth(1).getByRole("link")).toHaveText([
     "Workspace",
+    "Members",
     "Security",
     "API",
   ]);
@@ -152,6 +147,7 @@ test("a workspace admin's settings add Administration > Workspace, Security and 
   for (const [name, url, heading] of [
     ["Security & access", "/settings/account/security", "Security & access"],
     ["Workspace", "/settings/workspace", "Workspace"],
+    ["Members", "/settings/members", "Members"],
     ["Security", "/settings/security", "Security"],
     ["API", "/settings/api", "API"],
     [project.name, `/projects/${project.key}/settings`, "Settings"],
