@@ -194,7 +194,7 @@ export const updateUserRoute = createRoute({
     400: validationResponse,
     401: unauthenticatedResponse,
     403: problemResponse(
-      "The caller is not a workspace admin, or the target is the break-glass admin.",
+      "The caller is not a workspace admin, the target is the break-glass admin, or the caller is changing their own role or deactivating themselves.",
     ),
     404: problemResponse("No such user."),
   },

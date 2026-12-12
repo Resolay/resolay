@@ -206,6 +206,10 @@ export function registerUserRoutes(
     if ("denied" in auth) return auth.denied;
     const { id } = c.req.valid("param");
     const change = c.req.valid("json");
+    const changesOwnRoleOrSuspension =
+      id === auth.user.id &&
+      (change.role !== undefined || change.deactivated !== undefined);
+    if (changesOwnRoleOrSuspension) return problem(c, "forbidden");
     const { result } = await transactWithEvents<
       | { outcome: "not-found" | "break-glass-protected" }
       | { outcome: "updated"; user: User }
