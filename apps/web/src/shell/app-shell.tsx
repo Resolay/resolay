@@ -398,6 +398,11 @@ function SettingsNav({ backToApp }: { backToApp: AppPage }) {
       {me.role === "admin" ? (
         <SettingsSection title="Administration">
           <li>
+            <Link to="/settings/workspace" className={sidebarItem}>
+              Workspace
+            </Link>
+          </li>
+          <li>
             <Link to="/settings/security" className={sidebarItem}>
               Security
             </Link>

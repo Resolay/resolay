@@ -1,7 +1,12 @@
 import type { Project } from "@resolay/schema";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { lazy, type Ref, Suspense } from "react";
-import { membersQuery, projectsQuery, projectTasksQuery } from "../api.ts";
+import {
+  actorsQuery,
+  membersQuery,
+  projectsQuery,
+  projectTasksQuery,
+} from "../api.ts";
 import type { Person, TaskOption } from "../markdown/suggest.ts";
 import { usePersonNames } from "../names.ts";
 
@@ -12,20 +17,41 @@ export type MentionSource = {
   personName: (handle: string) => string | undefined;
 };
 
-export function useMentionSource(project: Project): MentionSource {
-  const { data: members } = useSuspenseQuery(membersQuery(project.key));
+type MentionableActor = {
+  handle: string;
+  displayName: string;
+  deactivatedAt: string | null;
+};
+
+function useMentionsOf(
+  actors: readonly MentionableActor[],
+  tasks: readonly TaskOption[],
+): MentionSource {
   const { data: projects } = useSuspenseQuery(projectsQuery);
-  const { data: tasks = [] } = useQuery(
-    projectTasksQuery(project.key, "priority"),
-  );
   return {
-    people: members
-      .filter(({ actor }) => actor.deactivatedAt === null)
-      .map(({ actor }) => ({ handle: actor.handle, name: actor.displayName })),
-    tasks: tasks.map(({ identifier, title }) => ({ identifier, title })),
+    people: actors
+      .filter((actor) => actor.deactivatedAt === null)
+      .map((actor) => ({ handle: actor.handle, name: actor.displayName })),
+    tasks,
     projectKeys: projects.map(({ key }) => key),
     personName: usePersonNames(),
   };
+}
+
+export function useMentionSource(project: Project): MentionSource {
+  const { data: members } = useSuspenseQuery(membersQuery(project.key));
+  const { data: tasks = [] } = useQuery(
+    projectTasksQuery(project.key, "priority"),
+  );
+  return useMentionsOf(
+    members.map(({ actor }) => actor),
+    tasks.map(({ identifier, title }) => ({ identifier, title })),
+  );
+}
+
+export function useWorkspaceMentionSource(): MentionSource {
+  const { data: actors } = useSuspenseQuery(actorsQuery);
+  return useMentionsOf(actors, []);
 }
 
 export type MarkdownEditorHandle = {

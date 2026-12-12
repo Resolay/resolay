@@ -8,6 +8,7 @@ import {
   getTaskRoute,
   getTaskTimelineRoute,
   getWebhookRoute,
+  getWorkspaceRoute,
   instanceRoute,
   listActorsRoute,
   listAgentsRoute,
@@ -62,6 +63,11 @@ export const api = createClient({ fetch: apiFetch });
 export const instanceQuery = queryOptions({
   queryKey: ["instance"],
   queryFn: ({ signal }) => api.request(instanceRoute, { signal }),
+});
+
+export const workspaceQuery = queryOptions({
+  queryKey: ["workspace"],
+  queryFn: ({ signal }) => api.request(getWorkspaceRoute, { signal }),
 });
 
 export const meQuery = queryOptions({
