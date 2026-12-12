@@ -1,3 +1,4 @@
+import { ActorId } from "@resolay/schema";
 import type { QueryClient } from "@tanstack/react-query";
 import {
   createRootRouteWithContext,
@@ -23,7 +24,12 @@ import {
   assignedView,
   type MyTasksView,
 } from "./my-tasks.ts";
-import { AgentsScreen, loadAgents } from "./screens/agents.tsx";
+import {
+  AgentScreen,
+  ApplicationsScreen,
+  loadAgent,
+  loadApplications,
+} from "./screens/applications.tsx";
 import { EmailUnsubscribeScreen } from "./screens/email-unsubscribe.tsx";
 import { InboxScreen } from "./screens/inbox.tsx";
 import { InviteScreen } from "./screens/invite.tsx";
@@ -260,8 +266,16 @@ const projectSettingsRoute = createRoute({
 const agentsRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "/agents",
-  loader: ({ context: { queryClient } }) => loadAgents(queryClient),
-  component: AgentsScreen,
+  beforeLoad: ({ location }) => {
+    const agentId = ActorId.safeParse(location.hash);
+    throw agentId.success
+      ? redirect({
+          to: "/settings/applications/$id",
+          params: { id: agentId.data },
+          replace: true,
+        })
+      : redirect({ to: "/settings/applications", replace: true });
+  },
 });
 
 const notificationsRoute = createRoute({
@@ -310,6 +324,23 @@ const apiSettingsRoute = createRoute({
   path: "/settings/api",
   loader: ({ context: { queryClient } }) => loadApiSettings(queryClient),
   component: ApiSettingsScreen,
+});
+
+const applicationsRoute = createRoute({
+  getParentRoute: () => settingsRoute,
+  path: "/settings/applications",
+  loader: ({ context: { queryClient } }) => loadApplications(queryClient),
+  component: ApplicationsScreen,
+});
+
+const agentRoute = createRoute({
+  getParentRoute: () => settingsRoute,
+  path: "/settings/applications/$id",
+  loader: ({ context: { queryClient }, params }) =>
+    loadAgent(queryClient, params.id),
+  component: function AgentRoute() {
+    return <AgentScreen id={agentRoute.useParams().id} />;
+  },
 });
 
 const webhookRoute = createRoute({
@@ -370,6 +401,8 @@ const routeTree = rootRoute.addChildren([
       workspaceSecurityRoute,
       apiSettingsRoute,
       webhookRoute,
+      applicationsRoute,
+      agentRoute,
       projectSettingsRoute,
       unknownSettingsRoute,
     ]),

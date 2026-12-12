@@ -15,7 +15,7 @@ import {
 import { describe, expect, onTestFinished, test } from "vitest";
 import { listen, send } from "./client.ts";
 import {
-  addAgent,
+  addAgentCreatedBy,
   agentToken,
   createProject,
   setMember,
@@ -47,7 +47,7 @@ describe("the resolay CLI", () => {
   test("resolay mcp serves the tools over stdio with RESOLAY_URL and an agent's RESOLAY_CLIENT_ID and RESOLAY_CLIENT_SECRET", async () => {
     const workspace = await setUpWorkspace();
     const mia = await person(workspace, "mia");
-    const coder = await addAgent(workspace, "coder", mia.credentials);
+    const coder = await addAgentCreatedBy(workspace, mia, "coder");
     const project = await createProject(workspace, workspace.admin, "ENG");
     await setMember(workspace, "ENG", coder.id);
     await postTask(workspace, workspace.admin, {

@@ -214,7 +214,11 @@ function Owner({
   className?: string;
 }) {
   return webhook.filter.involvesOwner ? (
-    <Link to="/agents" hash={webhook.ownerId} className={className}>
+    <Link
+      to="/settings/applications/$id"
+      params={{ id: webhook.ownerId }}
+      className={className}
+    >
       <ActorName id={webhook.ownerId} />
     </Link>
   ) : (
@@ -428,7 +432,7 @@ function WebhookDetail({ webhook }: { webhook: WebhookSubscription }) {
               className="font-medium text-ink underline"
             />
             . It sends the events that involve the agent, and its URL is set on
-            the Agents page.
+            the Applications page.
           </p>
         ) : (
           <EditWebhookForm webhook={webhook} />

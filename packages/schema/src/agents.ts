@@ -1,15 +1,10 @@
 import { createRoute, z } from "@hono/zod-openapi";
 import { ActorId, Agent, DisplayName, Handle } from "./actors.ts";
-import {
-  authenticated,
-  humansOnlyResponse,
-  sessionOnly,
-  sessionOnlyResponse,
-  unauthenticatedResponse,
-} from "./auth.ts";
+import { authenticated, sessionOnly, unauthenticatedResponse } from "./auth.ts";
 import { PageQuery, page } from "./pagination.ts";
 import { problemResponse, validationResponse } from "./problem.ts";
 import { AgentToken, TokenId } from "./tokens.ts";
+import { adminOnlyResponse } from "./users.ts";
 import {
   egressBlockedResponse,
   WebhookSubscription,
@@ -63,12 +58,10 @@ const agentParams = z.object({ id: ActorId });
 
 const agentBody = { content: { "application/json": { schema: Agent } } };
 
-const notManagedResponse = problemResponse(
-  "No such agent, or the caller is neither its owner nor a workspace admin with the `admin` scope.",
-);
+const noAgentResponse = problemResponse("No such agent.");
 
-const humanWriteResponse = problemResponse(
-  "The caller is an agent, the credentials lack the `tasks:write` scope, or the origin does not match.",
+const adminSessionOnlyResponse = problemResponse(
+  "The caller is not a workspace admin, used a token instead of a session, or the origin does not match.",
 );
 
 export const listAgentsRoute = createRoute({
@@ -79,13 +72,12 @@ export const listAgentsRoute = createRoute({
   request: { query: PageQuery },
   responses: {
     200: {
-      description:
-        "The caller's agents. A workspace admin with the `admin` scope sees every agent.",
+      description: "Every agent in the workspace.",
       content: { "application/json": { schema: page(Agent) } },
     },
     400: validationResponse,
     401: unauthenticatedResponse,
-    403: humansOnlyResponse,
+    403: adminOnlyResponse,
   },
 });
 
@@ -103,12 +95,12 @@ export const createAgentRoute = createRoute({
   responses: {
     201: {
       description:
-        "The agent with its client secret. The caller is its owner. The agent trades its client ID and secret for access tokens at `POST /oauth/token`.",
+        "The agent with its client secret. Its `ownerId` is the admin who created it. The agent trades its client ID and secret for access tokens at `POST /oauth/token`.",
       content: { "application/json": { schema: CreatedAgent } },
     },
     400: validationResponse,
     401: unauthenticatedResponse,
-    403: humanWriteResponse,
+    403: adminOnlyResponse,
     409: problemResponse("A person or an agent already has the handle."),
   },
 });
@@ -123,8 +115,8 @@ export const getAgentRoute = createRoute({
     200: { description: "The agent.", ...agentBody },
     400: validationResponse,
     401: unauthenticatedResponse,
-    403: humansOnlyResponse,
-    404: notManagedResponse,
+    403: adminOnlyResponse,
+    404: noAgentResponse,
   },
 });
 
@@ -148,8 +140,8 @@ export const updateAgentRoute = createRoute({
     },
     400: validationResponse,
     401: unauthenticatedResponse,
-    403: humanWriteResponse,
-    404: notManagedResponse,
+    403: adminOnlyResponse,
+    404: noAgentResponse,
   },
 });
 
@@ -167,8 +159,8 @@ export const listAgentTokensRoute = createRoute({
     },
     400: validationResponse,
     401: unauthenticatedResponse,
-    403: humansOnlyResponse,
-    404: notManagedResponse,
+    403: adminOnlyResponse,
+    404: noAgentResponse,
   },
 });
 
@@ -186,8 +178,8 @@ export const rotateAgentSecretRoute = createRoute({
     },
     400: validationResponse,
     401: unauthenticatedResponse,
-    403: sessionOnlyResponse,
-    404: notManagedResponse,
+    403: adminSessionOnlyResponse,
+    404: noAgentResponse,
   },
 });
 
@@ -197,7 +189,7 @@ export const SetAgentWebhook = z
 export type SetAgentWebhook = z.infer<typeof SetAgentWebhook>;
 
 const noWebhookResponse = problemResponse(
-  "No such agent, the caller does not manage it, or it has no webhook.",
+  "No such agent, or it has no webhook.",
 );
 
 export const setAgentWebhookRoute = createRoute({
@@ -225,8 +217,8 @@ export const setAgentWebhookRoute = createRoute({
     },
     400: validationResponse,
     401: unauthenticatedResponse,
-    403: humanWriteResponse,
-    404: notManagedResponse,
+    403: adminOnlyResponse,
+    404: noAgentResponse,
     422: egressBlockedResponse,
   },
 });
@@ -244,7 +236,7 @@ export const getAgentWebhookRoute = createRoute({
     },
     400: validationResponse,
     401: unauthenticatedResponse,
-    403: humansOnlyResponse,
+    403: adminOnlyResponse,
     404: noWebhookResponse,
   },
 });
@@ -259,7 +251,7 @@ export const deleteAgentWebhookRoute = createRoute({
     204: { description: "The webhook and its deliveries are gone." },
     400: validationResponse,
     401: unauthenticatedResponse,
-    403: humanWriteResponse,
+    403: adminOnlyResponse,
     404: noWebhookResponse,
   },
 });
@@ -274,9 +266,7 @@ export const revokeAgentTokenRoute = createRoute({
     204: { description: "The token is revoked." },
     400: validationResponse,
     401: unauthenticatedResponse,
-    403: sessionOnlyResponse,
-    404: problemResponse(
-      "No such agent or active token, or the caller does not manage the agent.",
-    ),
+    403: adminSessionOnlyResponse,
+    404: problemResponse("No such agent or active token."),
   },
 });

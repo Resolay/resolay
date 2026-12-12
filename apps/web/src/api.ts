@@ -1,6 +1,7 @@
 import {
   type ActorId,
   type EventSeq,
+  getAgentRoute,
   getAgentWebhookRoute,
   getInviteRoute,
   getNotificationSettingsRoute,
@@ -369,6 +370,20 @@ export function webhookDeliveriesQuery(id: WebhookId) {
       ).data,
     initialPageParam: undefined as EventSeq | undefined,
     getNextPageParam: olderDeliveriesBefore,
+  });
+}
+
+export function agentQuery(id: ActorId) {
+  return queryOptions({
+    queryKey: ["agents", id],
+    queryFn: async ({ signal }) => {
+      try {
+        return await api.request(getAgentRoute, { params: { id }, signal });
+      } catch (error) {
+        if (isProblem(error, "not-found")) return null;
+        throw error;
+      }
+    },
   });
 }
 

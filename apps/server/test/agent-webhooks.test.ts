@@ -10,6 +10,7 @@ import { dispatchOnce } from "../src/events/dispatcher.ts";
 import { type Credentials, dispatcherFor, send } from "./client.ts";
 import {
   addAgent,
+  addAgentCreatedBy,
   agentToken,
   setMember,
   setUpWorkspace,
@@ -138,14 +139,13 @@ function involvedPer04(events: readonly Event[], agentId: string): number[] {
 }
 
 describe("an agent's webhook", () => {
-  test("the agent's owner sets its webhook URL: the first PUT creates a subscription that involves the agent and shows the secret once, a later PUT changes the URL and shows no secret", async () => {
+  test("a workspace admin sets an agent's webhook URL: the first PUT creates a subscription that involves the agent and shows the secret once, a later PUT changes the URL and shows no secret", async () => {
     const workspace = await setUpWorkspace();
-    const alice = await person(workspace, "alice");
-    const agent = await addAgent(workspace, "coder", alice.credentials);
+    const agent = await addAgent(workspace, "coder");
 
     const created = await setWebhook(
       workspace,
-      alice.credentials,
+      workspace.admin,
       agent.id,
       "http://127.0.0.1/coder",
     );
@@ -161,7 +161,7 @@ describe("an agent's webhook", () => {
 
     const changed = await setWebhook(
       workspace,
-      alice.credentials,
+      workspace.admin,
       agent.id,
       "http://127.0.0.1/coder-2",
     );
@@ -176,37 +176,34 @@ describe("an agent's webhook", () => {
       workspace.app,
       "GET",
       `/api/v1/agents/${agent.id}/webhook`,
-      { as: alice.credentials },
+      { as: workspace.admin },
     );
     expect(read.status).toBe(200);
     expect(read.body).not.toHaveProperty("secret");
     expect(WebhookSubscription.parse(read.body).id).toBe(withSecret.id);
   });
 
-  test("only the agent's owner or a workspace admin manages its webhook; another member gets 404 and the agent's own token gets 403", async () => {
+  test("only a workspace admin manages an agent's webhook; the member who created the agent before, another member and the agent's own token get 403", async () => {
     const workspace = await setUpWorkspace();
     const alice = await person(workspace, "alice");
     const bob = await person(workspace, "bob");
-    const agent = await addAgent(workspace, "coder", alice.credentials);
+    const agent = await addAgentCreatedBy(workspace, alice, "coder");
     const token = await agentToken(workspace, agent);
     const url = "http://127.0.0.1/coder";
 
-    expect(
-      (await setWebhook(workspace, bob.credentials, agent.id, url)).status,
-    ).toBe(404);
-    expect((await setWebhook(workspace, token, agent.id, url)).status).toBe(
-      403,
-    );
+    for (const as of [alice.credentials, bob.credentials, token]) {
+      expect((await setWebhook(workspace, as, agent.id, url)).status).toBe(403);
+      const read = await send(
+        workspace.app,
+        "GET",
+        `/api/v1/agents/${agent.id}/webhook`,
+        { as },
+      );
+      expect(read.status).toBe(403);
+    }
     expect(
       (await setWebhook(workspace, workspace.admin, agent.id, url)).status,
     ).toBe(201);
-    const asBob = await send(
-      workspace.app,
-      "GET",
-      `/api/v1/agents/${agent.id}/webhook`,
-      { as: bob.credentials },
-    );
-    expect(asBob.status).toBe(404);
   });
 
   test("a webhook URL on a blocked address is refused with 422", async () => {

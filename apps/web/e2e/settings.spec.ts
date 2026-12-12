@@ -17,6 +17,8 @@ const administrationRoutes = [
   "/settings/security",
   "/settings/api",
   `/settings/api/webhooks/${randomUUID()}`,
+  "/settings/applications",
+  `/settings/applications/${randomUUID()}`,
 ];
 
 test("a member's settings list their account pages and only the projects they administer, with no Administration in the settings, the workspace menu or the command menu, no command menu or create buttons while Ctrl+K and C still open them, and the pages they may not manage or that do not exist are refused inside the settings", async ({
@@ -117,7 +119,7 @@ test("a member's settings list their account pages and only the projects they ad
   );
 });
 
-test("a workspace admin's settings add Administration > Workspace, Members, Security and API in that order and every project, each opens at its own URL, and Back to app returns to the page Settings was opened from", async ({
+test("a workspace admin's settings add Administration > Workspace, Members, Security, API and Applications in that order and every project, each opens at its own URL, and Back to app returns to the page Settings was opened from", async ({
   page,
 }) => {
   const { project } = await workspace();
@@ -141,6 +143,7 @@ test("a workspace admin's settings add Administration > Workspace, Members, Secu
     "Members",
     "Security",
     "API",
+    "Applications",
   ]);
   await expect(nav.getByRole("link", { name: project.name })).toBeVisible();
 
@@ -150,6 +153,7 @@ test("a workspace admin's settings add Administration > Workspace, Members, Secu
     ["Members", "/settings/members", "Members"],
     ["Security", "/settings/security", "Security"],
     ["API", "/settings/api", "API"],
+    ["Applications", "/settings/applications", "Applications"],
     [project.name, `/projects/${project.key}/settings`, "Settings"],
     ["Notifications", "/settings/notifications", "Notifications"],
   ] as const) {

@@ -10,7 +10,7 @@ import {
   setUpWorkspace,
 } from "./fixtures.ts";
 
-const adminPath = /^\/api\/v1\/(invites|users|admin|webhooks)(\/|$)/;
+const adminPath = /^\/api\/v1\/(invites|users|admin|webhooks|agents)(\/|$)/;
 
 const adminRoutes = contractRoutes.filter(
   ({ method, path }) =>
@@ -49,6 +49,16 @@ const validBodies: Record<string, unknown> = {
   },
   updateIdentityProvider: { displayName: "Renamed" },
   deleteIdentityProvider: undefined,
+  listAgents: undefined,
+  createAgent: { handle: "spawned", displayName: "Spawned" },
+  getAgent: undefined,
+  updateAgent: { displayName: "Renamed" },
+  listAgentTokens: undefined,
+  revokeAgentToken: undefined,
+  rotateAgentSecret: undefined,
+  getAgentWebhook: undefined,
+  setAgentWebhook: { url: "https://hooks.example.test/agent" },
+  deleteAgentWebhook: undefined,
 };
 
 test("every admin route has a valid request in this boundary test", () => {
@@ -57,7 +67,7 @@ test("every admin route has a valid request in this boundary test", () => {
   );
 });
 
-test("a member session, a member token and an agent token get 403 from every invites, users, admin and webhooks route and from PATCH /workspace", async () => {
+test("a member session, a member token and an agent token get 403 from every invites, users, admin, webhooks and agents route and from PATCH /workspace", async () => {
   const workspace = await setUpWorkspace();
   const mia = await addUser(workspace, "mia");
   const coder = await addAgent(workspace, "coder");
@@ -71,7 +81,9 @@ test("a member session, a member token and an agent token get 403 from every inv
     ]),
   };
   for (const route of adminRoutes) {
-    const path = route.path.replace("{id}", randomUUID());
+    const path = route.path
+      .replace("{id}", coder.id)
+      .replace("{tokenId}", randomUUID());
     for (const [caller, as] of Object.entries(callers)) {
       const sent = await send(workspace.app, route.method.toUpperCase(), path, {
         as,

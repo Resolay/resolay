@@ -214,7 +214,7 @@ test("replaying from an event retention already removed offers to start from the
   await expect(replay.getByRole("alert")).toHaveCount(0);
 });
 
-test("an agent's webhook is listed with its agent as owner, links to the agent, and is edited only on the Agents page", async ({
+test("an agent's webhook is listed with its agent as owner, links to the agent, and is edited only on the Applications page", async ({
   page,
 }) => {
   const suffix = randomBytes(3).toString("hex");
@@ -239,16 +239,19 @@ test("an agent's webhook is listed with its agent as owner, links to the agent, 
   await listed.getByRole("link", { name: url }).click();
   await expect(page.getByRole("form", { name: "Edit webhook" })).toHaveCount(0);
   await expect(page.getByRole("region", { name: "Details" })).toContainText(
-    "its URL is set on the Agents page",
+    "its URL is set on the Applications page",
   );
   await page
     .getByRole("region", { name: "Details" })
     .getByRole("link", { name: new RegExp(`^Relay ${suffix}`) })
     .click();
-  await expect(page).toHaveURL(`/agents#${agent.id}`);
+  await expect(page).toHaveURL(`/settings/applications/${agent.id}`);
   await expect(
-    page.getByRole("region", { name: `Relay ${suffix}` }),
-  ).toBeInViewport();
+    page.getByRole("heading", { name: `Relay ${suffix}`, level: 1 }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("region", { name: "Webhook" }).getByLabel("Webhook URL"),
+  ).toHaveValue(url);
 });
 
 test("a member's settings have no API item, and the API pages show Not found inside the settings without asking for webhooks", async ({

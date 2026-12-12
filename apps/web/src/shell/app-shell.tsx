@@ -268,9 +268,6 @@ function WorkspaceSidebar({
         <InboxLink />
         <MyTasksLink />
         <ProjectNav />
-        <Link to="/agents" className={`mt-4 ${sidebarItem}`}>
-          Agents
-        </Link>
       </nav>
     </div>
   );
@@ -415,6 +412,11 @@ function SettingsNav({ backToApp }: { backToApp: AppPage }) {
           <li>
             <Link to="/settings/api" className={sidebarItem}>
               API
+            </Link>
+          </li>
+          <li>
+            <Link to="/settings/applications" className={sidebarItem}>
+              Applications
             </Link>
           </li>
         </SettingsSection>

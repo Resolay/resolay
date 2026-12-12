@@ -1,10 +1,10 @@
+import { randomBytes } from "node:crypto";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import {
   createAgentRoute,
   createCommentRoute,
   createTaskRoute,
   listAgentTokensRoute,
-  listProjectsRoute,
   listStatusesRoute,
   meRoute,
   setProjectMemberRoute,
@@ -12,13 +12,24 @@ import {
 } from "@resolay/schema";
 import { agentApi, signedInApi } from "./api.ts";
 import { admin } from "./instance.ts";
+import { expectNoHorizontalScroll } from "./layout.ts";
+import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
+import { openSettings } from "./workspace-menu.ts";
 
 test.use({
   locale: "en-US",
   timezoneId: "UTC",
   permissions: ["clipboard-read", "clipboard-write"],
 });
+
+function agentNamed(name: string) {
+  const suffix = randomBytes(3).toString("hex");
+  return {
+    displayName: `${name} ${suffix}`,
+    handle: `${name.toLowerCase()}-${suffix}`,
+  };
+}
 
 async function copied(page: Page, shown: Locator, label: string) {
   const button = shown.getByRole("button", { name: label });
@@ -27,16 +38,28 @@ async function copied(page: Page, shown: Locator, label: string) {
   return page.evaluate<string>("navigator.clipboard.readText()");
 }
 
-test("creating an agent shows its client ID and secret once", async ({
+test("an admin opens Administration > Applications after API, and creating an agent there shows its client ID and secret once", async ({
   page,
 }) => {
   await signIn(page, admin);
-  await page.getByRole("link", { name: "Agents" }).click();
-  await expect(page.getByRole("heading", { name: "Agents" })).toBeVisible();
+  const nav = await openSettings(page);
+  await expect(nav.getByRole("list").nth(1).getByRole("link")).toHaveText([
+    "Workspace",
+    "Members",
+    "Security",
+    "API",
+    "Applications",
+  ]);
+  await nav.getByRole("link", { name: "Applications" }).click();
+  await expect(page).toHaveURL("/settings/applications");
+  await expect(
+    page.getByRole("heading", { name: "Applications", level: 1 }),
+  ).toBeVisible();
 
+  const coder = agentNamed("Coder");
   const create = page.getByRole("region", { name: "New agent" });
-  await create.getByLabel("Name").fill("Coder");
-  await create.getByLabel("Handle").fill("coder");
+  await create.getByLabel("Name").fill(coder.displayName);
+  await create.getByLabel("Handle").fill(coder.handle);
   await create.getByRole("button", { name: "Create agent" }).click();
 
   const shown = create.getByRole("status");
@@ -49,27 +72,39 @@ test("creating an agent shows its client ID and secret once", async ({
   await expect(shown).toContainText(clientId);
   await expect(shown).toContainText(clientSecret);
   await expect(
-    page.getByRole("region", { name: "Coder" }).getByText("Owner: Ada Admin"),
-  ).toBeVisible();
+    page
+      .getByRole("list", { name: "Agents" })
+      .getByRole("listitem")
+      .filter({ hasText: coder.displayName }),
+  ).toContainText("Added by: Ada Admin");
   await agentApi({ clientId, clientSecret });
 
   await page.reload();
   await expect(
-    page
-      .getByRole("region", { name: "Coder" })
-      .getByRole("region", { name: "Client ID" }),
-  ).toContainText(clientId);
-  await expect(
     page.getByRole("region", { name: "New agent" }).getByRole("status"),
   ).toHaveCount(0);
   await expect(page.getByText(clientSecret)).toHaveCount(0);
+  await page.getByRole("link", { name: coder.displayName }).click();
+  await expect(
+    page.getByRole("heading", { name: coder.displayName, level: 1 }),
+  ).toBeVisible();
+  await expect(page.getByText("Added by: Ada Admin")).toBeVisible();
+  await expect(page.getByRole("region", { name: "Client ID" })).toContainText(
+    clientId,
+  );
+  await expect(page.getByText(clientSecret)).toHaveCount(0);
 });
 
-async function agentWithToken(displayName: string) {
+async function newAgent(name: string) {
   const api = await signedInApi(admin);
   const agent = await api.request(createAgentRoute, {
-    body: { handle: displayName.toLowerCase(), displayName },
+    body: agentNamed(name),
   });
+  return { api, agent };
+}
+
+async function agentWithToken(name: string) {
+  const { api, agent } = await newAgent(name);
   return { api, agent, asAgent: await agentApi(agent) };
 }
 
@@ -80,19 +115,19 @@ test("rotating the secret revokes every listed token and the old secret stops wo
 }) => {
   const { agent, asAgent } = await agentWithToken("Rotor");
   await signIn(page, admin);
-  await page.goto("/agents");
-  const rotor = page.getByRole("region", { name: "Rotor" });
-  const tokens = rotor.getByRole("region", { name: "Access tokens" });
+  await page.goto(`/settings/applications/${agent.id}`);
+  const clientIdRegion = page.getByRole("region", { name: "Client ID" });
+  const tokens = page.getByRole("region", { name: "Access tokens" });
   await expect(tokens.getByRole("button", revokeButtons)).toHaveCount(1);
 
-  await rotor.getByRole("button", { name: "Rotate secret" }).click();
+  await clientIdRegion.getByRole("button", { name: "Rotate secret" }).click();
   const dialog = page.getByRole("dialog", { name: "Rotate secret" });
   await expect(dialog).toContainText(
     "The current secret stops working at once, and every access token the agent holds is revoked.",
   );
   await dialog.getByRole("button", { name: "Rotate secret" }).click();
   await expect(dialog).toBeHidden();
-  const shown = rotor.getByRole("status");
+  const shown = clientIdRegion.getByRole("status");
   await expect(shown).toContainText(
     "Copy the client secret now. You will not see it again.",
   );
@@ -121,10 +156,8 @@ test("revoking a token removes it from the list and the token stops authenticati
   if (!issued) throw new Error("The agent got a token");
   const second = await agentApi(agent);
   await signIn(page, admin);
-  await page.goto("/agents");
-  const tokens = page
-    .getByRole("region", { name: "Revoker" })
-    .getByRole("region", { name: "Access tokens" });
+  await page.goto(`/settings/applications/${agent.id}`);
+  const tokens = page.getByRole("region", { name: "Access tokens" });
   await expect(tokens.getByRole("button", revokeButtons)).toHaveCount(2);
 
   await tokens
@@ -142,13 +175,10 @@ const time = new Intl.DateTimeFormat("en-US", {
   timeZone: "UTC",
 });
 
-test("an agent's access token list shows prefix, scopes, created, expires and last used", async ({
+test("an agent's access token list shows prefix, scopes, created, expires and last used, and scrolls inside its own box at 390 pixels", async ({
   page,
 }) => {
-  const api = await signedInApi(admin);
-  const agent = await api.request(createAgentRoute, {
-    body: { handle: "lister", displayName: "Lister" },
-  });
+  const { api, agent } = await newAgent("Lister");
   await (await agentApi(agent, "read")).request(meRoute);
   await agentApi(agent, "read");
   const listed = await api.requestAll(listAgentTokensRoute, {
@@ -160,9 +190,8 @@ test("an agent's access token list shows prefix, scopes, created, expires and la
   ]);
 
   await signIn(page, admin);
-  await page.goto("/agents");
+  await page.goto(`/settings/applications/${agent.id}`);
   const table = page
-    .getByRole("region", { name: "Lister" })
     .getByRole("region", { name: "Access tokens" })
     .getByRole("table");
   await expect(table.getByRole("columnheader")).toHaveText([
@@ -189,45 +218,102 @@ test("an agent's access token list shows prefix, scopes, created, expires and la
       "Revoke",
     ]);
   }
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(table).toBeVisible();
+  await expectNoHorizontalScroll(page);
 });
 
 test("setting an agent's webhook URL shows its signing secret once", async ({
   page,
 }) => {
-  const api = await signedInApi(admin);
-  await api.request(createAgentRoute, {
-    body: { handle: "hooked", displayName: "Hooked" },
-  });
+  const { agent } = await newAgent("Hooked");
   await signIn(page, admin);
-  await page.goto("/agents");
+  await page.goto(`/settings/applications/${agent.id}`);
 
-  const webhook = page
-    .getByRole("region", { name: "Hooked" })
-    .getByRole("region", { name: "Webhook" });
+  const webhook = page.getByRole("region", { name: "Webhook" });
   await webhook.getByLabel("Webhook URL").fill("http://127.0.0.1:9/hooked");
   await webhook.getByRole("button", { name: "Save" }).click();
   await expect(webhook.getByRole("status")).toContainText(/whsec_\S+/);
 
   await page.reload();
-  const reloaded = page
-    .getByRole("region", { name: "Hooked" })
-    .getByRole("region", { name: "Webhook" });
+  const reloaded = page.getByRole("region", { name: "Webhook" });
   await expect(reloaded.getByLabel("Webhook URL")).toHaveValue(
     "http://127.0.0.1:9/hooked",
   );
   await expect(reloaded.getByRole("status")).toHaveCount(0);
 });
 
+test("the old /agents address opens Administration > Applications and an old /agents#<id> link opens that agent's page, and the sidebar no longer lists Agents", async ({
+  page,
+}) => {
+  const { agent } = await newAgent("Moved");
+  await signIn(page, admin);
+  await expect(
+    page.getByRole("navigation", { name: "Main" }).getByRole("link", {
+      name: "Agents",
+    }),
+  ).toHaveCount(0);
+
+  await page.goto("/agents");
+  await expect(page).toHaveURL("/settings/applications");
+  await expect(
+    page.getByRole("heading", { name: "Applications", level: 1 }),
+  ).toBeVisible();
+
+  await page.goto(`/agents#${agent.id}`);
+  await expect(page).toHaveURL(`/settings/applications/${agent.id}`);
+  await expect(
+    page.getByRole("heading", { name: agent.displayName, level: 1 }),
+  ).toBeVisible();
+  await expect(
+    page
+      .getByRole("navigation", { name: "Settings" })
+      .getByRole("link", { name: "Applications" }),
+  ).toHaveAttribute("aria-current", "page");
+});
+
+test("a member sees no Applications item, /settings/applications and /agents show Not found inside the settings without asking for agents, and the API refuses the member's new agent with 403", async ({
+  page,
+}) => {
+  const { api, project } = await workspace();
+  const reader = await newReader(api, project);
+  const agentRequests: string[] = [];
+  page.on("request", (request) => {
+    const { pathname } = new URL(request.url());
+    if (pathname.startsWith("/api/v1/agents")) agentRequests.push(pathname);
+  });
+  await signIn(page, reader.credentials);
+  const nav = await openSettings(page);
+  await expect(
+    nav.getByRole("heading", { name: "Administration" }),
+  ).toHaveCount(0);
+  await expect(nav.getByRole("link", { name: "Applications" })).toHaveCount(0);
+
+  await page.goto("/settings/applications");
+  await expect(page.getByRole("heading", { name: "Not found" })).toBeVisible();
+  await expect(nav).toBeVisible();
+
+  await page.goto("/agents");
+  await expect(page).toHaveURL("/settings/applications");
+  await expect(page.getByRole("heading", { name: "Not found" })).toBeVisible();
+  await expect(nav).toBeVisible();
+  expect(agentRequests).toEqual([]);
+
+  await expect(
+    reader.api.request(createAgentRoute, {
+      body: agentNamed("Mine"),
+    }),
+  ).rejects.toMatchObject({ status: 403 });
+});
+
 test("a task shows its agent delegate with the agent's owner, and folds runs of progress updates into one row that opens, before and after close", async ({
   page,
 }) => {
-  const api = await signedInApi(admin);
+  const { api, project } = await workspace();
   const me = await api.request(meRoute);
-  const [project] = await api.requestAll(listProjectsRoute);
-  if (!project) throw new Error("Setup creates a first project");
-  const agent = await api.request(createAgentRoute, {
-    body: { handle: "planner", displayName: "Planner" },
-  });
+  const { agent } = await newAgent("Planner");
+  const planner = agent.displayName;
   await api.request(setProjectMemberRoute, {
     params: { key: project.key, actorId: agent.id },
     body: { role: "member" },
@@ -261,14 +347,14 @@ test("a task shows its agent delegate with the agent's owner, and folds runs of 
   await expect(
     page
       .getByRole("region", { name: "Properties" })
-      .getByText("Planner · agent of Ada Admin"),
+      .getByText(`${planner} · agent of Ada Admin`),
   ).toBeVisible();
 
   const timeline = page.getByRole("region", { name: "Activity" });
-  const run = timeline.getByText("Planner posted 3 progress updates");
+  const run = timeline.getByText(`${planner} posted 3 progress updates`);
   await expect(run).toBeVisible();
   await expect(
-    timeline.getByText("Planner posted a progress update"),
+    timeline.getByText(`${planner} posted a progress update`),
   ).toBeVisible();
   await expect(timeline.getByText("Looks good.")).toBeVisible();
   await expect(timeline.getByText("Drafting the plan.")).toBeHidden();
@@ -289,9 +375,9 @@ test("a task shows its agent delegate with the agent's owner, and folds runs of 
   await page.reload();
   const closed = page.getByRole("region", { name: "Activity" });
   await expect(
-    closed.getByText("Planner posted 3 progress updates"),
+    closed.getByText(`${planner} posted 3 progress updates`),
   ).toBeVisible();
   await expect(closed.getByText("Drafting the plan.")).toBeHidden();
-  await closed.getByText("Planner posted a progress update").click();
+  await closed.getByText(`${planner} posted a progress update`).click();
   await expect(closed.getByText("Waiting for review.")).toBeVisible();
 });
