@@ -96,7 +96,11 @@ test("a member's settings list their account pages and only the projects they ad
   await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog")).toHaveCount(0);
 
-  for (const refused of ["/settings/security", "/settings/nowhere"]) {
+  for (const refused of [
+    "/settings/security",
+    "/settings/api",
+    "/settings/nowhere",
+  ]) {
     await page.goto(refused);
     await expect(
       page.getByRole("heading", { name: "Not found" }),
@@ -113,7 +117,7 @@ test("a member's settings list their account pages and only the projects they ad
   );
 });
 
-test("a workspace admin's settings add Administration > Security and every project, each opens at its own URL, and Back to app returns to the page Settings was opened from", async ({
+test("a workspace admin's settings add Administration > Security and API and every project, each opens at its own URL, and Back to app returns to the page Settings was opened from", async ({
   page,
 }) => {
   const { project } = await workspace();
@@ -137,6 +141,7 @@ test("a workspace admin's settings add Administration > Security and every proje
   for (const [name, url, heading] of [
     ["Security & access", "/settings/account/security", "Security & access"],
     ["Security", "/settings/security", "Security"],
+    ["API", "/settings/api", "API"],
     [project.name, `/projects/${project.key}/settings`, "Settings"],
     ["Notifications", "/settings/notifications", "Notifications"],
   ] as const) {

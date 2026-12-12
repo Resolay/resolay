@@ -136,8 +136,9 @@ function NewAgent() {
 function AgentSection({ agent }: { agent: Agent }) {
   return (
     <section
+      id={agent.id}
       aria-label={agent.displayName}
-      className="grid gap-5 rounded-xl border border-line p-5"
+      className="grid scroll-mt-4 gap-5 rounded-xl border border-line p-5"
     >
       <header>
         <h2 className="text-base font-semibold">

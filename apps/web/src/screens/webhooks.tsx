@@ -1,0 +1,922 @@
+import {
+  type CreateWebhook,
+  createWebhookRoute,
+  deleteWebhookRoute,
+  type EventSeq,
+  pingWebhookRoute,
+  type ReplayRequest,
+  replayWebhookRoute,
+  rotateWebhookSecretRoute,
+  type UpdateWebhook,
+  updateWebhookRoute,
+  WebhookId,
+  type WebhookSubscription,
+  type WebhookWithSecret,
+} from "@resolay/schema";
+import {
+  type QueryClient,
+  type QueryKey,
+  useMutation,
+  useQueryClient,
+  useSuspenseInfiniteQuery,
+  useSuspenseQuery,
+} from "@tanstack/react-query";
+import { Link, useNavigate } from "@tanstack/react-router";
+import { type ReactNode, useState } from "react";
+import {
+  actorsQuery,
+  agentWebhookQuery,
+  api,
+  meQuery,
+  projectsQuery,
+  webhookDeliveriesQuery,
+  webhookQuery,
+  webhooksQuery,
+} from "../api.ts";
+import { errorAt, fieldErrors, textOf } from "../forms.ts";
+import { ActorName } from "../ui/actor-name.tsx";
+import { Button } from "../ui/button.tsx";
+import { CopyButton } from "../ui/copy-button.tsx";
+import {
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogTrigger,
+} from "../ui/dialog.tsx";
+import { ErrorAlert, FormAlert } from "../ui/form-alert.tsx";
+import { row, rows, Section } from "../ui/section.tsx";
+import { TextField } from "../ui/text-field.tsx";
+import { When } from "../ui/when.tsx";
+import {
+  deliveriesRefreshIn,
+  deliveryStateLabels,
+  eventOptionsWith,
+  projectOptionsWith,
+  prunedReplayOf,
+  type WebhookStatus,
+  webhookBodyOf,
+  webhookStatusOf,
+} from "../webhooks.ts";
+import { NotFound } from "./not-found.tsx";
+
+export async function loadApiSettings(queryClient: QueryClient): Promise<void> {
+  const me = await queryClient.ensureQueryData(meQuery);
+  if (me.role !== "admin") return;
+  await Promise.all([
+    queryClient.ensureQueryData(webhooksQuery),
+    queryClient.ensureQueryData(actorsQuery),
+  ]);
+}
+
+export function ApiSettingsScreen() {
+  const { data: me } = useSuspenseQuery(meQuery);
+  return me.role === "admin" ? <Webhooks /> : <NotFound />;
+}
+
+export async function loadWebhook(
+  queryClient: QueryClient,
+  id: string,
+): Promise<void> {
+  const me = await queryClient.ensureQueryData(meQuery);
+  const webhookId = WebhookId.safeParse(id);
+  if (me.role !== "admin" || !webhookId.success) return;
+  await Promise.all([
+    queryClient.ensureQueryData(webhookQuery(webhookId.data)),
+    queryClient.ensureQueryData(actorsQuery),
+    queryClient
+      .ensureInfiniteQueryData(webhookDeliveriesQuery(webhookId.data))
+      .catch(() => undefined),
+  ]);
+}
+
+export function WebhookScreen({ id }: { id: string }) {
+  const { data: me } = useSuspenseQuery(meQuery);
+  const webhookId = WebhookId.safeParse(id);
+  return me.role === "admin" && webhookId.success ? (
+    <WebhookOrNotFound id={webhookId.data} />
+  ) : (
+    <NotFound />
+  );
+}
+
+function WebhookOrNotFound({ id }: { id: WebhookId }) {
+  const { data: webhook } = useSuspenseQuery(webhookQuery(id));
+  return webhook === null ? <NotFound /> : <WebhookDetail webhook={webhook} />;
+}
+
+function shownBy(webhook: WebhookSubscription): QueryKey[] {
+  return [
+    webhooksQuery.queryKey,
+    webhookQuery(webhook.id).queryKey,
+    ...(webhook.filter.involvesOwner
+      ? [agentWebhookQuery(webhook.ownerId).queryKey]
+      : []),
+  ];
+}
+
+function useWebhooksWrite<Input, Output>(
+  stale: readonly QueryKey[],
+  write: (input: Input) => Promise<Output>,
+) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: write,
+    gcTime: 0,
+    onSuccess: () =>
+      Promise.all(
+        stale.map((queryKey) =>
+          queryClient.invalidateQueries({ queryKey, exact: true }),
+        ),
+      ),
+  });
+}
+
+function nameOf(webhook: WebhookSubscription): string {
+  return webhook.description === "" ? webhook.url : webhook.description;
+}
+
+function Webhooks() {
+  const { data: webhooks } = useSuspenseQuery(webhooksQuery);
+  const [creating, setCreating] = useState(false);
+  const [created, setCreated] = useState<WebhookWithSecret | null>(null);
+  return (
+    <div className="mx-auto grid max-w-3xl gap-10 px-6 py-8">
+      <header>
+        <h1 className="text-xl font-semibold tracking-tight">API</h1>
+      </header>
+      <Section title="Webhooks">
+        <p className="-mt-1 text-[13px] text-ink-muted">
+          Webhooks send this workspace's events to a URL as they happen, each
+          delivery signed with the webhook's signing secret.
+        </p>
+        {created === null ? null : (
+          <ShownSecret secret={created.secret}>
+            <Link
+              to="/settings/api/webhooks/$id"
+              params={{ id: created.id }}
+              className="font-medium underline"
+            >
+              Open {nameOf(created)}
+            </Link>
+          </ShownSecret>
+        )}
+        {webhooks.length === 0 ? (
+          <p className="text-[13px] text-ink-faint">No webhooks.</p>
+        ) : (
+          <ul aria-label="Webhooks" className={rows}>
+            {webhooks.map((webhook) => (
+              <WebhookRow key={webhook.id} webhook={webhook} />
+            ))}
+          </ul>
+        )}
+        {creating ? (
+          <NewWebhookForm
+            onClose={() => setCreating(false)}
+            onCreated={(webhook) => {
+              setCreated(webhook);
+              setCreating(false);
+            }}
+          />
+        ) : (
+          <div>
+            <Button
+              variant="primary"
+              onClick={() => {
+                setCreated(null);
+                setCreating(true);
+              }}
+            >
+              New webhook
+            </Button>
+          </div>
+        )}
+      </Section>
+    </div>
+  );
+}
+
+function WebhookRow({ webhook }: { webhook: WebhookSubscription }) {
+  return (
+    <li className={`${row} flex-wrap`}>
+      <div className="grid min-w-0 flex-1 basis-56 gap-0.5">
+        <Link
+          to="/settings/api/webhooks/$id"
+          params={{ id: webhook.id }}
+          className="break-words font-medium hover:underline"
+        >
+          {nameOf(webhook)}
+        </Link>
+        {webhook.description === "" ? null : (
+          <span className="break-all font-mono text-xs text-ink-muted">
+            {webhook.url}
+          </span>
+        )}
+      </div>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <span className="text-ink-muted">
+          <Owner webhook={webhook} />
+        </span>
+        <Status webhook={webhook} />
+      </div>
+    </li>
+  );
+}
+
+function Owner({
+  webhook,
+  className = "hover:underline",
+}: {
+  webhook: WebhookSubscription;
+  className?: string;
+}) {
+  return webhook.filter.involvesOwner ? (
+    <Link to="/agents" hash={webhook.ownerId} className={className}>
+      <ActorName id={webhook.ownerId} />
+    </Link>
+  ) : (
+    <ActorName id={webhook.ownerId} />
+  );
+}
+
+const statusTones: Record<WebhookStatus["tone"], string> = {
+  on: "text-ink",
+  off: "text-ink-muted",
+  stopped: "text-danger",
+};
+
+function Status({ webhook }: { webhook: WebhookSubscription }) {
+  const { label, tone } = webhookStatusOf(webhook.disabledReason);
+  return <span className={`text-[13px] ${statusTones[tone]}`}>{label}</span>;
+}
+
+function ShownSecret({
+  secret,
+  children,
+}: {
+  secret: string;
+  children?: ReactNode;
+}) {
+  return (
+    <div
+      role="status"
+      aria-label="Signing secret"
+      className="grid gap-2 rounded-md border border-line bg-hover/60 p-3 text-[13px]"
+    >
+      <p>Copy the signing secret now. You will not see it again.</p>
+      <div className="flex items-center gap-2">
+        <code className="min-w-0 flex-1 break-all font-mono text-xs">
+          {secret}
+        </code>
+        <CopyButton label="Copy signing secret" value={secret} />
+      </div>
+      {children}
+    </div>
+  );
+}
+
+function NewWebhookForm({
+  onClose,
+  onCreated,
+}: {
+  onClose: () => void;
+  onCreated: (webhook: WebhookWithSecret) => void;
+}) {
+  const create = useWebhooksWrite(
+    [webhooksQuery.queryKey],
+    (body: CreateWebhook) => api.request(createWebhookRoute, { body }),
+  );
+  const errors = fieldErrors(create.error);
+  return (
+    <form
+      aria-label="New webhook"
+      className="grid gap-4 rounded-xl border border-line p-5"
+      onSubmit={(event) => {
+        event.preventDefault();
+        create.mutate(webhookBodyOf(new FormData(event.currentTarget)), {
+          onSuccess: onCreated,
+        });
+      }}
+    >
+      <h3 className="text-[15px] font-semibold">New webhook</h3>
+      <WebhookFields
+        defaults={{ description: "", url: "", types: [], projectIds: [] }}
+        errors={errors}
+      />
+      {errors.size === 0 ? <ErrorAlert error={create.error} /> : null}
+      <div className="flex gap-2">
+        <Button type="submit" variant="primary" disabled={create.isPending}>
+          Create webhook
+        </Button>
+        <Button variant="ghost" onClick={onClose}>
+          Cancel
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+function WebhookFields({
+  defaults,
+  errors,
+}: {
+  defaults: {
+    description: string;
+    url: string;
+    types: readonly string[];
+    projectIds: readonly string[];
+  };
+  errors: ReadonlyMap<string, string>;
+}) {
+  const { data: projects } = useSuspenseQuery(projectsQuery);
+  return (
+    <>
+      <TextField
+        label="Label"
+        name="description"
+        maxLength={500}
+        defaultValue={defaults.description}
+        hint="Names the webhook in the list."
+        error={errors.get("/description")}
+      />
+      <TextField
+        label="URL"
+        name="url"
+        type="url"
+        required
+        spellCheck={false}
+        autoComplete="off"
+        placeholder="https://receiver.example.com/resolay"
+        defaultValue={defaults.url}
+        error={errors.get("/url")}
+      />
+      <CheckboxGroup
+        legend="Events"
+        hint="None checked sends every event."
+        name="types"
+        options={eventOptionsWith(defaults.types).map(({ pattern, label }) => ({
+          value: pattern,
+          label,
+          detail: pattern,
+        }))}
+        checked={defaults.types}
+        error={errorAt(errors, "/filter/types")}
+      />
+      <CheckboxGroup
+        legend="Projects"
+        hint="None checked sends the events of every project, and events outside projects."
+        name="projectIds"
+        options={projectOptionsWith(projects, defaults.projectIds).map(
+          ({ id, label, detail }) => ({ value: id, label, detail }),
+        )}
+        checked={defaults.projectIds}
+        error={errorAt(errors, "/filter/projectIds")}
+      />
+    </>
+  );
+}
+
+function CheckboxGroup({
+  legend,
+  hint,
+  name,
+  options,
+  checked,
+  error,
+}: {
+  legend: string;
+  hint: string;
+  name: string;
+  options: readonly { value: string; label: string; detail: string }[];
+  checked: readonly string[];
+  error: string | undefined;
+}) {
+  return (
+    <fieldset className="grid gap-2">
+      <legend className="text-[13px] font-medium">{legend}</legend>
+      <p
+        className={`-mt-1 text-xs ${error === undefined ? "text-ink-muted" : "text-danger"}`}
+      >
+        {error ?? hint}
+      </p>
+      <div className="grid gap-x-4 gap-y-1.5 sm:grid-cols-2">
+        {options.map((option) => (
+          <label
+            key={option.value}
+            className="flex min-w-0 items-baseline gap-2 text-[13px]"
+          >
+            <input
+              type="checkbox"
+              name={name}
+              value={option.value}
+              defaultChecked={checked.includes(option.value)}
+            />
+            <span className="min-w-0 break-words">
+              {option.label}{" "}
+              <span className="break-all font-mono text-xs text-ink-faint">
+                {option.detail}
+              </span>
+            </span>
+          </label>
+        ))}
+      </div>
+    </fieldset>
+  );
+}
+
+function WebhookDetail({ webhook }: { webhook: WebhookSubscription }) {
+  const { stoppedBecause } = webhookStatusOf(webhook.disabledReason);
+  return (
+    <div className="mx-auto grid max-w-3xl gap-10 px-6 py-8">
+      <header className="grid gap-3">
+        <nav aria-label="Breadcrumb">
+          <ol className="flex min-w-0 items-center gap-2 text-[13px] text-ink-muted">
+            <li className="flex items-center gap-2">
+              <Link to="/settings/api" className="hover:text-ink">
+                API
+              </Link>
+              <span aria-hidden>›</span>
+            </li>
+            <li aria-current="page">Webhook</li>
+          </ol>
+        </nav>
+        <div className="flex flex-wrap items-start gap-3">
+          <div className="grid min-w-0 flex-1 basis-64 gap-1">
+            <h1 className="break-words text-xl font-semibold tracking-tight">
+              {nameOf(webhook)}
+            </h1>
+            <p className="break-all font-mono text-xs text-ink-muted">
+              {webhook.url}
+            </p>
+            <p className="text-[13px] text-ink-muted">
+              Owner: <Owner webhook={webhook} />
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <EnabledSwitch webhook={webhook} />
+            <DeleteWebhook webhook={webhook} />
+          </div>
+        </div>
+        {stoppedBecause === null ? null : (
+          <FormAlert>{stoppedBecause}</FormAlert>
+        )}
+      </header>
+      <Section title="Details">
+        {webhook.filter.involvesOwner ? (
+          <p className="text-[13px] text-ink-muted">
+            This webhook belongs to the agent{" "}
+            <Owner
+              webhook={webhook}
+              className="font-medium text-ink underline"
+            />
+            . It sends the events that involve the agent, and its URL is set on
+            the Agents page.
+          </p>
+        ) : (
+          <EditWebhookForm webhook={webhook} />
+        )}
+      </Section>
+      <SigningSecret webhook={webhook} />
+      <Deliveries webhook={webhook} />
+    </div>
+  );
+}
+
+function EnabledSwitch({ webhook }: { webhook: WebhookSubscription }) {
+  const enabled = webhook.disabledReason === null;
+  const update = useWebhooksWrite(
+    shownBy(webhook),
+    (disabledReason: UpdateWebhook["disabledReason"]) =>
+      api.request(updateWebhookRoute, {
+        params: { id: webhook.id },
+        body: { disabledReason },
+      }),
+  );
+  return (
+    <>
+      <button
+        type="button"
+        role="switch"
+        aria-checked={enabled}
+        disabled={update.isPending}
+        onClick={() => update.mutate(enabled ? "paused" : null)}
+        className="inline-flex h-8 items-center gap-2 rounded-md px-2 text-[13px] font-medium hover:bg-hover"
+      >
+        Enabled
+        <span
+          aria-hidden
+          className={`flex h-4 w-7 items-center rounded-full p-0.5 transition-colors ${enabled ? "bg-focus" : "bg-line"}`}
+        >
+          <span
+            className={`size-3 rounded-full bg-surface shadow-sm transition-transform ${enabled ? "translate-x-3" : ""}`}
+          />
+        </span>
+      </button>
+      <ErrorAlert error={update.error} />
+    </>
+  );
+}
+
+function DeleteWebhook({ webhook }: { webhook: WebhookSubscription }) {
+  const [confirming, setConfirming] = useState(false);
+  const queryClient = useQueryClient();
+  const navigate = useNavigate();
+  const remove = useMutation({
+    mutationFn: () =>
+      api.request(deleteWebhookRoute, { params: { id: webhook.id } }),
+    onSuccess: async () => {
+      queryClient.setQueryData(webhooksQuery.queryKey, (listed) =>
+        listed?.filter(({ id }) => id !== webhook.id),
+      );
+      await navigate({ to: "/settings/api" });
+      queryClient.removeQueries({
+        queryKey: webhookQuery(webhook.id).queryKey,
+      });
+      if (webhook.filter.involvesOwner) {
+        await queryClient.invalidateQueries({
+          queryKey: agentWebhookQuery(webhook.ownerId).queryKey,
+        });
+      }
+    },
+  });
+  return (
+    <Dialog
+      open={confirming}
+      onOpenChange={(open) => {
+        setConfirming(open);
+        if (!open) remove.reset();
+      }}
+    >
+      <DialogTrigger asChild>
+        <Button variant="ghost">Delete</Button>
+      </DialogTrigger>
+      {confirming ? (
+        <DialogContent
+          title="Delete webhook"
+          description={`${nameOf(webhook)} stops receiving events, and its deliveries are removed.`}
+        >
+          <div className="grid gap-4">
+            <ErrorAlert error={remove.error} />
+            <div className="flex justify-end gap-2">
+              <DialogClose asChild>
+                <Button variant="ghost">Cancel</Button>
+              </DialogClose>
+              <Button
+                variant="primary"
+                disabled={remove.isPending}
+                onClick={() => remove.mutate()}
+              >
+                Delete
+              </Button>
+            </div>
+          </div>
+        </DialogContent>
+      ) : null}
+    </Dialog>
+  );
+}
+
+function EditWebhookForm({ webhook }: { webhook: WebhookSubscription }) {
+  const update = useWebhooksWrite(shownBy(webhook), (body: UpdateWebhook) =>
+    api.request(updateWebhookRoute, { params: { id: webhook.id }, body }),
+  );
+  const errors = fieldErrors(update.error);
+  return (
+    <form
+      aria-label="Edit webhook"
+      className="grid gap-4"
+      onSubmit={(event) => {
+        event.preventDefault();
+        update.mutate(webhookBodyOf(new FormData(event.currentTarget)));
+      }}
+    >
+      <WebhookFields
+        defaults={{ ...webhook, ...webhook.filter }}
+        errors={errors}
+      />
+      {errors.size === 0 ? <ErrorAlert error={update.error} /> : null}
+      <div className="flex items-center gap-3">
+        <Button type="submit" variant="primary" disabled={update.isPending}>
+          Save
+        </Button>
+        {update.isSuccess ? (
+          <p role="status" className="text-[13px] text-ink-muted">
+            Saved.
+          </p>
+        ) : null}
+      </div>
+    </form>
+  );
+}
+
+function SigningSecret({ webhook }: { webhook: WebhookSubscription }) {
+  const [confirming, setConfirming] = useState(false);
+  const rotate = useWebhooksWrite([], () =>
+    api.request(rotateWebhookSecretRoute, { params: { id: webhook.id } }),
+  );
+  return (
+    <Section title="Signing secret">
+      <p className="-mt-1 text-[13px] text-ink-muted">
+        Every delivery carries a Standard Webhooks signature made with this
+        secret. Resolay shows a secret only once, when it is made.
+      </p>
+      {rotate.data === undefined ? null : (
+        <ShownSecret secret={rotate.data.secret}>
+          <p className="text-ink-muted">
+            For the next 24 hours deliveries are signed with both the new and
+            the old secret.
+          </p>
+        </ShownSecret>
+      )}
+      <div>
+        <Dialog
+          open={confirming}
+          onOpenChange={(open) => {
+            setConfirming(open);
+            if (!open) rotate.reset();
+          }}
+        >
+          <DialogTrigger asChild>
+            <Button>Rotate secret</Button>
+          </DialogTrigger>
+          {confirming ? (
+            <DialogContent
+              title="Rotate signing secret"
+              description="Resolay makes a new signing secret. For 24 hours every delivery is signed with both the new and the old secret, then with the new one only."
+            >
+              <div className="grid gap-4">
+                <ErrorAlert error={rotate.error} />
+                <div className="flex justify-end gap-2">
+                  <DialogClose asChild>
+                    <Button variant="ghost">Cancel</Button>
+                  </DialogClose>
+                  <Button
+                    variant="primary"
+                    disabled={rotate.isPending}
+                    onClick={() =>
+                      rotate.mutate(undefined, {
+                        onSuccess: () => setConfirming(false),
+                      })
+                    }
+                  >
+                    Rotate secret
+                  </Button>
+                </div>
+              </div>
+            </DialogContent>
+          ) : null}
+        </Dialog>
+      </div>
+    </Section>
+  );
+}
+
+const cell = "px-3 py-1.5 font-normal";
+
+function Deliveries({ webhook }: { webhook: WebhookSubscription }) {
+  const [awaitedSeq, setAwaitedSeq] = useState<EventSeq | null>(null);
+  const deliveriesKey = webhookDeliveriesQuery(webhook.id).queryKey;
+  const deliveries = useSuspenseInfiniteQuery({
+    ...webhookDeliveriesQuery(webhook.id),
+    refetchInterval: (query) =>
+      deliveriesRefreshIn({
+        shown: query.state.data?.pages.flat() ?? [],
+        awaitedSeq,
+        sending: webhook.disabledReason === null,
+        now: Date.now(),
+      }),
+  });
+  const [notice, setNotice] = useState<string | null>(null);
+  const ping = useWebhooksWrite([deliveriesKey], () =>
+    api.request(pingWebhookRoute, { params: { id: webhook.id } }),
+  );
+  const shown = deliveries.data.pages.flat();
+  return (
+    <Section title="Deliveries">
+      <div className="flex flex-wrap items-center gap-2">
+        <Button
+          disabled={ping.isPending}
+          onClick={() =>
+            ping.mutate(undefined, {
+              onSuccess: ({ seq }) => {
+                setAwaitedSeq(seq);
+                setNotice(`Ping queued as event ${seq}.`);
+              },
+            })
+          }
+        >
+          Send ping
+        </Button>
+        <ReplayDialog
+          webhook={webhook}
+          onQueued={(queued) =>
+            setNotice(
+              `Replay queued ${queued} ${queued === 1 ? "delivery" : "deliveries"}.`,
+            )
+          }
+        />
+      </div>
+      {notice === null ? null : (
+        <p role="status" className="text-[13px] text-ink-muted">
+          {notice}
+        </p>
+      )}
+      <ErrorAlert error={ping.error} />
+      {shown.length === 0 ? (
+        <p className="text-[13px] text-ink-faint">No deliveries yet.</p>
+      ) : (
+        <div className={`${rows} overflow-x-auto`}>
+          <table className="w-full whitespace-nowrap text-left text-[13px]">
+            <thead className="text-xs text-ink-muted">
+              <tr className="border-line border-b">
+                <th className={cell}>Event</th>
+                <th className={cell}>State</th>
+                <th className={cell}>Attempts</th>
+                <th className={cell}>Last status</th>
+                <th className={cell}>Last error</th>
+                <th className={cell}>Next attempt</th>
+              </tr>
+            </thead>
+            <tbody>
+              {shown.map((delivery) => (
+                <tr
+                  key={delivery.eventSeq}
+                  className="border-line border-b last:border-b-0"
+                >
+                  <td className={`${cell} font-mono text-xs`}>
+                    {delivery.eventSeq}
+                  </td>
+                  <td
+                    className={`${cell} ${delivery.state === "dead" ? "text-danger" : ""}`}
+                  >
+                    {deliveryStateLabels[delivery.state]}
+                  </td>
+                  <td className={cell}>{delivery.attempt}</td>
+                  <td className={`${cell} font-mono text-xs`}>
+                    {delivery.lastStatus}
+                  </td>
+                  <td
+                    className={`${cell} min-w-48 whitespace-normal break-words text-ink-muted`}
+                  >
+                    {delivery.lastError}
+                  </td>
+                  <td className={cell}>
+                    {delivery.state === "pending" ? (
+                      <When at={delivery.nextAttemptAt} />
+                    ) : null}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {deliveries.hasNextPage ? (
+        <div>
+          <Button
+            variant="ghost"
+            disabled={deliveries.isFetchingNextPage}
+            onClick={() => deliveries.fetchNextPage()}
+          >
+            Show older deliveries
+          </Button>
+        </div>
+      ) : null}
+    </Section>
+  );
+}
+
+function ReplayDialog({
+  webhook,
+  onQueued,
+}: {
+  webhook: WebhookSubscription;
+  onQueued: (queued: number) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogTrigger asChild>
+        <Button>Replay…</Button>
+      </DialogTrigger>
+      {open ? (
+        <DialogContent
+          title="Replay deliveries"
+          description="Resolay sends this webhook's events in the range again, with their original webhook-id."
+        >
+          <ReplayForm
+            webhook={webhook}
+            onQueued={(queued) => {
+              setOpen(false);
+              onQueued(queued);
+            }}
+          />
+        </DialogContent>
+      ) : null}
+    </Dialog>
+  );
+}
+
+function ReplayForm({
+  webhook,
+  onQueued,
+}: {
+  webhook: WebhookSubscription;
+  onQueued: (queued: number) => void;
+}) {
+  const [fromSeq, setFromSeq] = useState("");
+  const replay = useWebhooksWrite(
+    [webhookDeliveriesQuery(webhook.id).queryKey],
+    (body: ReplayRequest) =>
+      api.request(replayWebhookRoute, { params: { id: webhook.id }, body }),
+  );
+  const errors = fieldErrors(replay.error);
+  return (
+    <form
+      className="grid gap-4"
+      onSubmit={(event) => {
+        event.preventDefault();
+        const toSeq = textOf(new FormData(event.currentTarget), "toSeq");
+        replay.mutate(
+          {
+            fromSeq: Number(fromSeq),
+            ...(toSeq === "" ? {} : { toSeq: Number(toSeq) }),
+          },
+          { onSuccess: ({ queued }) => onQueued(queued) },
+        );
+      }}
+    >
+      <div className="grid gap-3 sm:grid-cols-2">
+        <TextField
+          label="From event"
+          name="fromSeq"
+          type="number"
+          inputMode="numeric"
+          min={1}
+          step={1}
+          required
+          value={fromSeq}
+          onChange={(event) => setFromSeq(event.currentTarget.value)}
+          error={errors.get("/fromSeq")}
+        />
+        <TextField
+          label="To event"
+          name="toSeq"
+          type="number"
+          inputMode="numeric"
+          min={1}
+          step={1}
+          hint="Empty replays through the latest event."
+          error={errors.get("/toSeq")}
+        />
+      </div>
+      <ReplayProblem
+        error={replay.error}
+        hasFieldErrors={errors.size > 0}
+        onStartFrom={(oldestSeq) => {
+          setFromSeq(String(oldestSeq));
+          replay.reset();
+        }}
+      />
+      <div className="flex justify-end gap-2">
+        <DialogClose asChild>
+          <Button variant="ghost">Cancel</Button>
+        </DialogClose>
+        <Button type="submit" variant="primary" disabled={replay.isPending}>
+          Replay
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+function ReplayProblem({
+  error,
+  hasFieldErrors,
+  onStartFrom,
+}: {
+  error: Error | null;
+  hasFieldErrors: boolean;
+  onStartFrom: (oldestSeq: EventSeq) => void;
+}) {
+  const pruned = prunedReplayOf(error);
+  if (pruned === null)
+    return hasFieldErrors ? null : <ErrorAlert error={error} />;
+  const { oldestSeq } = pruned;
+  if (oldestSeq === null) {
+    return (
+      <FormAlert>
+        Retention removed every event, so none can be replayed.
+      </FormAlert>
+    );
+  }
+  return (
+    <FormAlert>
+      <span className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        Retention removed the events before event {oldestSeq}.
+        <Button onClick={() => onStartFrom(oldestSeq)}>
+          Start from event {oldestSeq}
+        </Button>
+      </span>
+    </FormAlert>
+  );
+}

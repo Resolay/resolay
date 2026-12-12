@@ -402,6 +402,11 @@ function SettingsNav({ backToApp }: { backToApp: AppPage }) {
               Security
             </Link>
           </li>
+          <li>
+            <Link to="/settings/api" className={sidebarItem}>
+              API
+            </Link>
+          </li>
         </SettingsSection>
       ) : null}
       {managed.length === 0 ? null : (
