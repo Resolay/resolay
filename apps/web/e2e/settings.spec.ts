@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { expect, type Page, test } from "@playwright/test";
 import { createProjectRoute, setProjectMemberRoute } from "@resolay/schema";
 import { admin } from "./instance.ts";
@@ -9,6 +9,12 @@ import { openWorkspaceMenu } from "./workspace-menu.ts";
 function suffix() {
   return randomBytes(3).toString("hex").toUpperCase();
 }
+
+const administrationRoutes = [
+  "/settings/security",
+  "/settings/api",
+  `/settings/api/webhooks/${randomUUID()}`,
+];
 
 async function expectNoHorizontalScroll(page: Page) {
   expect(
@@ -56,6 +62,9 @@ test("a member's settings list their account pages and only the projects they ad
         - listitem:
           - link "${administered.name}"
   `);
+  await expect(
+    nav.getByRole("heading", { name: "Administration" }),
+  ).toHaveCount(0);
   await expect(page.getByRole("navigation", { name: "Main" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Command menu" })).toHaveCount(
     0,
@@ -96,11 +105,7 @@ test("a member's settings list their account pages and only the projects they ad
   await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog")).toHaveCount(0);
 
-  for (const refused of [
-    "/settings/security",
-    "/settings/api",
-    "/settings/nowhere",
-  ]) {
+  for (const refused of [...administrationRoutes, "/settings/nowhere"]) {
     await page.goto(refused);
     await expect(
       page.getByRole("heading", { name: "Not found" }),
