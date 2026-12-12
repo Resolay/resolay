@@ -15,11 +15,12 @@ import { and, asc, eq, gt, isNull, sql } from "drizzle-orm";
 import { audit } from "../../auth/audit.ts";
 import { hashPassword, randomUrlToken, sha256 } from "../../auth/secrets.ts";
 import { startSession } from "../../auth/sessions.ts";
+import { applyLocalLogin } from "../../auth/sign-in-paths.ts";
 import { one, type Queryable } from "../../db/client.ts";
 import { deactivateActor } from "../../db/deactivation.ts";
 import { actor, appUser, invite } from "../../db/schema.ts";
 import { createUser, toUser, usersQuery } from "../../db/users.ts";
-import { readWorkspace, updateWorkspaceSettings } from "../../db/workspace.ts";
+import { readWorkspace } from "../../db/workspace.ts";
 import { actorChanged, actorCreated } from "../../events/actor-events.ts";
 import { transactWithEvents } from "../../events/log.ts";
 import type { AppDependencies } from "../app.ts";
@@ -258,7 +259,8 @@ export function registerUserRoutes(
     if ("denied" in auth) return auth.denied;
     const { localLogin } = c.req.valid("json");
     const settings = await db.transaction(async (tx) => {
-      const updated = await updateWorkspaceSettings(tx, { localLogin });
+      const updated = await applyLocalLogin(tx, localLogin);
+      if (updated === "sign-in-lockout") return updated;
       await audit(tx, {
         action: "set-policy",
         outcome: "success",
@@ -268,6 +270,12 @@ export function registerUserRoutes(
       });
       return updated;
     });
+    if (settings === "sign-in-lockout") {
+      return problem(c, "sign-in-lockout", {
+        detail:
+          "No identity provider is enabled, so members could not sign in. Enable one first.",
+      });
+    }
     return c.json({ localLogin: settings.localLogin }, 200);
   });
 }

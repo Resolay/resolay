@@ -4,6 +4,7 @@ import { passwordHashOptions } from "../src/auth/secrets.ts";
 import { failureLimit } from "../src/auth/throttle.ts";
 import { send, session } from "./client.ts";
 import {
+  addIdentityProvider,
   addUser,
   adminPassword,
   memberPassword,
@@ -168,6 +169,7 @@ describe("the local login policy", () => {
     const workspace = await setUpWorkspace();
     const { app, admin } = workspace;
     await addUser(workspace, "mia");
+    await addIdentityProvider(workspace);
     const policy = await send(app, "PATCH", "/api/v1/admin/auth-policy", {
       as: admin,
       body: { localLogin: "admins" },

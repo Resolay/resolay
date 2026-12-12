@@ -56,6 +56,10 @@ export const problemCatalog = {
     status: 409,
     title: "Linked identities depend on this identity provider",
   },
+  "sign-in-lockout": {
+    status: 409,
+    title: "Members would have no way to sign in",
+  },
   "project-key-taken": { status: 409, title: "Project key already in use" },
   "name-taken": { status: 409, title: "Name already in use here" },
   "idempotency-key-in-use": {

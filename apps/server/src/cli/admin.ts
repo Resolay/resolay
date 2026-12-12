@@ -15,6 +15,7 @@ import { audit } from "../auth/audit.ts";
 import { hashPassword, randomBase62 } from "../auth/secrets.ts";
 import { endAccessOf } from "../auth/sessions.ts";
 import { bootstrapWorkspace } from "../auth/setup.ts";
+import { applyLocalLogin } from "../auth/sign-in-paths.ts";
 import type { Config } from "../config.ts";
 import { type Database, database } from "../db/client.ts";
 import { deactivateActor } from "../db/deactivation.ts";
@@ -26,7 +27,7 @@ import {
   toUser,
   usersQuery,
 } from "../db/users.ts";
-import { readWorkspace, updateWorkspaceSettings } from "../db/workspace.ts";
+import { readWorkspace } from "../db/workspace.ts";
 import { actorChanged, actorCreated } from "../events/actor-events.ts";
 import { systemActor, transactWithEvents } from "../events/log.ts";
 import { rotateVapidKeyCommand, rotateVapidKeys } from "../push/vapid.ts";
@@ -225,14 +226,21 @@ async function setPolicy(db: Database, values: Values): Promise<void> {
       "Setup is not complete, so there is no policy to set.",
     );
   }
-  await db.transaction(async (tx) => {
-    await updateWorkspaceSettings(tx, { localLogin });
+  const applied = await db.transaction(async (tx) => {
+    const updated = await applyLocalLogin(tx, localLogin);
+    if (updated === "sign-in-lockout") return updated;
     await audit(tx, {
       action: "set-policy",
       outcome: "success",
       detail: { localLogin, via: "shell" },
     });
+    return updated;
   });
+  if (applied === "sign-in-lockout") {
+    throw new UsageError(
+      "No identity provider is enabled, so members could not sign in. Enable one first, or keep --local-login all.",
+    );
+  }
   report([`Password sign-in is now open to: ${localLogin}.`]);
 }
 

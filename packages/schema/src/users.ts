@@ -219,5 +219,8 @@ export const updateAuthPolicyRoute = createRoute({
     400: validationResponse,
     401: unauthenticatedResponse,
     403: adminOnlyResponse,
+    409: problemResponse(
+      "sign-in-lockout: localLogin admins needs at least one enabled identity provider, or members would have no way to sign in.",
+    ),
   },
 });

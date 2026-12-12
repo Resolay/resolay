@@ -8,6 +8,7 @@ import {
 import { describe, expect, test } from "vitest";
 import { send } from "./client.ts";
 import {
+  addIdentityProvider,
   addUser,
   invite,
   memberPassword,
@@ -332,6 +333,7 @@ describe("personal access tokens", () => {
   test("under the admins-only policy a member invite cannot be accepted with a password", async () => {
     const workspace = await setUpWorkspace();
     const token = await invite(workspace, "mia@example.com");
+    await addIdentityProvider(workspace);
     await send(workspace.app, "PATCH", "/api/v1/admin/auth-policy", {
       as: workspace.admin,
       body: { localLogin: "admins" },

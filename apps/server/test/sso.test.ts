@@ -1058,6 +1058,7 @@ describe.each(presetsUnderTest)("single sign-on with $name", (subject) => {
 
   test("deleting a provider counts a member's password only when the password policy accepts it", async () => {
     const workspace = await workspaceWithSso();
+    await addProvider(workspace, "corp-two");
     await addUser(workspace, "mia");
     idp.signInAs({
       sub: "idp-mia",

@@ -3,6 +3,7 @@ import { pruneExpired } from "../src/events/dispatcher.ts";
 import { dispatcherFor, send } from "./client.ts";
 import {
   addAgent,
+  addIdentityProvider,
   addUser,
   agentToken,
   personalToken,
@@ -123,6 +124,7 @@ describe("workspace settings", () => {
   test("changing event retention keeps the password sign-in policy", async () => {
     const workspace = await setUpWorkspace();
     const { app, admin } = workspace;
+    await addIdentityProvider(workspace);
     const policy = await send(app, "PATCH", "/api/v1/admin/auth-policy", {
       as: admin,
       body: { localLogin: "admins" },
