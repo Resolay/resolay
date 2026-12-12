@@ -1,0 +1,588 @@
+import {
+  createInviteRoute,
+  deleteInviteRoute,
+  type UpdateUser,
+  type User,
+  updateUserRoute,
+  WorkspaceRole,
+} from "@resolay/schema";
+import { isProblem } from "@resolay/sdk";
+import {
+  type QueryClient,
+  type QueryKey,
+  useMutation,
+  useQueryClient,
+  useSuspenseQuery,
+} from "@tanstack/react-query";
+import { type ComponentProps, type ReactNode, useRef, useState } from "react";
+import {
+  actorsQuery,
+  api,
+  instanceQuery,
+  invitesQuery,
+  meQuery,
+  usersQuery,
+} from "../api.ts";
+import { fieldErrors, textOf } from "../forms.ts";
+import {
+  actionLabels,
+  actionsOf,
+  everyMember,
+  filterMembers,
+  type MemberAction,
+  type MemberFilter,
+  type MemberRow,
+  type MemberStatus,
+  memberRowsOf,
+  nameOf,
+  roleLabels,
+  roleOf,
+  statusLabels,
+} from "../members.ts";
+import { Button } from "../ui/button.tsx";
+import { CopyButton } from "../ui/copy-button.tsx";
+import {
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogTrigger,
+} from "../ui/dialog.tsx";
+import { SelectField } from "../ui/fields.tsx";
+import { ErrorAlert } from "../ui/form-alert.tsx";
+import { Menu, MenuContent, MenuItem, MenuTrigger } from "../ui/menu.tsx";
+import { rows, Section } from "../ui/section.tsx";
+import { TextField } from "../ui/text-field.tsx";
+import { When } from "../ui/when.tsx";
+import { NotFound } from "./not-found.tsx";
+
+export async function loadMembers(queryClient: QueryClient): Promise<void> {
+  const me = await queryClient.ensureQueryData(meQuery);
+  if (me.role !== "admin") return;
+  await Promise.all([
+    queryClient.ensureQueryData(usersQuery),
+    queryClient.ensureQueryData(invitesQuery),
+  ]);
+}
+
+export function MembersScreen() {
+  const { data: me } = useSuspenseQuery(meQuery);
+  return me.role === "admin" ? <Members me={me} /> : <NotFound />;
+}
+
+type Choice<Value extends string> = { value: Value; label: string };
+
+const roleChoices: readonly Choice<MemberFilter["role"]>[] = [
+  { value: "any", label: "All roles" },
+  { value: "admin", label: roleLabels.admin },
+  { value: "member", label: roleLabels.member },
+];
+
+const statusChoices: readonly Choice<MemberFilter["status"]>[] = [
+  { value: "any", label: "All statuses" },
+  { value: "active", label: statusLabels.active },
+  { value: "suspended", label: statusLabels.suspended },
+  { value: "pending", label: statusLabels.pending },
+];
+
+const inviteRoleChoices: readonly Choice<WorkspaceRole>[] = [
+  { value: "member", label: roleLabels.member },
+  { value: "admin", label: roleLabels.admin },
+];
+
+function ChoiceField<Value extends string>({
+  choices,
+  value,
+  onChange,
+  ...field
+}: Omit<ComponentProps<typeof SelectField>, "value" | "onChange"> & {
+  choices: readonly Choice<Value>[];
+  value: Value;
+  onChange: (value: Value) => void;
+}) {
+  return (
+    <SelectField
+      value={value}
+      onChange={(event) => {
+        const chosen = choices.find(
+          (choice) => choice.value === event.currentTarget.value,
+        );
+        if (chosen !== undefined) onChange(chosen.value);
+      }}
+      {...field}
+    >
+      {choices.map((choice) => (
+        <option key={choice.value} value={choice.value}>
+          {choice.label}
+        </option>
+      ))}
+    </SelectField>
+  );
+}
+
+function Members({ me }: { me: User }) {
+  const { data: users } = useSuspenseQuery(usersQuery);
+  const { data: invites } = useSuspenseQuery(invitesQuery);
+  const [filter, setFilter] = useState(everyMember);
+  const shown = filterMembers(memberRowsOf(users, invites, me), filter);
+  return (
+    <div className="mx-auto grid max-w-3xl gap-10 px-6 py-8">
+      <header>
+        <h1 className="text-xl font-semibold tracking-tight">Members</h1>
+      </header>
+      <Section title="Members and invites">
+        <div className="@container grid gap-3">
+          <div className="flex flex-wrap items-end gap-3">
+            <div className="min-w-0 flex-1 basis-full @xl:basis-48">
+              <TextField
+                label="Search"
+                type="search"
+                placeholder="Search by name or email"
+                autoComplete="off"
+                spellCheck={false}
+                value={filter.query}
+                onChange={(event) =>
+                  setFilter({ ...filter, query: event.currentTarget.value })
+                }
+              />
+            </div>
+            <ChoiceField
+              label="Role"
+              choices={roleChoices}
+              value={filter.role}
+              onChange={(role) => setFilter({ ...filter, role })}
+            />
+            <ChoiceField
+              label="Status"
+              choices={statusChoices}
+              value={filter.status}
+              onChange={(status) => setFilter({ ...filter, status })}
+            />
+            <InviteDialog />
+          </div>
+          {shown.length === 0 ? (
+            <p className="text-[13px] text-ink-faint">No members match.</p>
+          ) : (
+            <MembersTable shown={shown} />
+          )}
+        </div>
+      </Section>
+    </div>
+  );
+}
+
+const cell = "px-2 py-2 font-normal @xl:px-3";
+const wideOnly = "hidden @xl:table-cell";
+
+const statusTones: Record<MemberStatus, string> = {
+  active: "text-ink",
+  suspended: "text-ink-muted",
+  pending: "text-ink-muted",
+};
+
+function keyOf(row: MemberRow): string {
+  return row.kind === "person" ? row.user.id : row.invite.id;
+}
+
+function MembersTable({ shown }: { shown: readonly MemberRow[] }) {
+  return (
+    <div className={`${rows} overflow-x-auto`}>
+      <table aria-label="Members" className="w-full text-left text-[13px]">
+        <thead className="text-xs text-ink-muted">
+          <tr className="border-line border-b">
+            <th className={cell}>Name</th>
+            <th className={cell}>Role</th>
+            <th className={cell}>Status</th>
+            <th className={`${cell} ${wideOnly}`}>Joined</th>
+            <th className={cell}>
+              <span className="sr-only">Actions</span>
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {shown.map((row) => (
+            <tr
+              key={keyOf(row)}
+              className="border-line border-b align-top last:border-b-0"
+            >
+              <td className={`${cell} wrap-anywhere`}>
+                <Name row={row} />
+              </td>
+              <td className={cell}>{roleLabels[roleOf(row)]}</td>
+              <td className={`${cell} ${statusTones[row.status]}`}>
+                {statusLabels[row.status]}
+              </td>
+              <td className={`${cell} ${wideOnly}`}>
+                {row.kind === "person" ? (
+                  <When at={row.user.createdAt} />
+                ) : (
+                  <span className="text-xs text-ink-faint">
+                    Expires <When at={row.invite.expiresAt} />
+                  </span>
+                )}
+              </td>
+              <td className={`${cell} w-px py-1 text-right`}>
+                <RowActions row={row} />
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function EmailAddress({ email }: { email: string }) {
+  const at = email.lastIndexOf("@");
+  return (
+    <>
+      {email.slice(0, at)}
+      <wbr />
+      {email.slice(at)}
+    </>
+  );
+}
+
+function Name({ row }: { row: MemberRow }) {
+  if (row.kind === "invite") {
+    return (
+      <span className="font-medium">
+        <EmailAddress email={row.invite.email} />
+      </span>
+    );
+  }
+  const { user, lock } = row;
+  return (
+    <>
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+        <span className="font-medium">{user.displayName}</span>
+        {lock === "break-glass" ? (
+          <span className="whitespace-nowrap rounded border border-line px-1.5 text-[11px] text-ink-muted">
+            Break-glass admin
+          </span>
+        ) : null}
+      </div>
+      <div className="mt-0.5 text-xs text-ink-muted">@{user.handle}</div>
+      <div className="mt-0.5 text-xs text-ink-muted">
+        <EmailAddress email={user.email} />
+      </div>
+      {lock === "break-glass" ? (
+        <p className="mt-0.5 w-0 min-w-full text-xs text-ink-muted">
+          Changes only through{" "}
+          <code className="font-mono">
+            resolay-server admin transfer-break-glass
+          </code>
+          .
+        </p>
+      ) : null}
+    </>
+  );
+}
+
+function useMembersWrite<Input, Output>(
+  stale: readonly QueryKey[],
+  write: (input: Input) => Promise<Output>,
+) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: write,
+    gcTime: 0,
+    onSuccess: () =>
+      Promise.all(
+        stale.map((queryKey) =>
+          queryClient.invalidateQueries({ queryKey, exact: true }),
+        ),
+      ),
+  });
+}
+
+const shownPeople = [usersQuery.queryKey, actorsQuery.queryKey];
+
+function updateUser(user: User, body: UpdateUser) {
+  return api.request(updateUserRoute, { params: { id: user.id }, body });
+}
+
+function RowActions({ row }: { row: MemberRow }) {
+  const trigger = useRef<HTMLButtonElement>(null);
+  const [acting, setActing] = useState<MemberAction | null>(null);
+  const actions = actionsOf(row);
+  if (actions.length === 0) return null;
+  const dialog =
+    acting === null ? null : dialogOf(acting, () => setActing(null));
+  return (
+    <>
+      <Menu>
+        <MenuTrigger asChild>
+          <button
+            ref={trigger}
+            type="button"
+            aria-label={`Actions for ${nameOf(row)}`}
+            className="grid size-8 place-items-center rounded-md text-base text-ink-muted hover:bg-hover hover:text-ink"
+          >
+            <span aria-hidden>⋯</span>
+          </button>
+        </MenuTrigger>
+        <MenuContent align="end">
+          {actions.map((action) => (
+            <MenuItem key={action.kind} onSelect={() => setActing(action)}>
+              {actionLabels[action.kind]}
+            </MenuItem>
+          ))}
+        </MenuContent>
+      </Menu>
+      <Dialog
+        open={dialog !== null}
+        onOpenChange={(open) => {
+          if (!open) setActing(null);
+        }}
+      >
+        {dialog === null ? null : (
+          <DialogContent
+            title={dialog.title}
+            description={dialog.description}
+            onCloseAutoFocus={(event) => {
+              event.preventDefault();
+              trigger.current?.focus();
+            }}
+          >
+            {dialog.body}
+          </DialogContent>
+        )}
+      </Dialog>
+    </>
+  );
+}
+
+function dialogOf(
+  action: MemberAction,
+  onDone: () => void,
+): { title: string; description: string; body: ReactNode } {
+  switch (action.kind) {
+    case "change-role":
+      return {
+        title: "Change role",
+        description: `Choose the workspace role of ${action.user.displayName}. Admins manage the workspace settings and every project.`,
+        body: <ChangeRole user={action.user} onDone={onDone} />,
+      };
+    case "suspend":
+      return {
+        title: "Suspend user",
+        description: `${action.user.displayName} loses access immediately. Their sessions and personal API keys end, and tasks delegated to them return to their assignees.`,
+        body: (
+          <Confirm
+            confirm="Suspend"
+            stale={shownPeople}
+            write={() => updateUser(action.user, { deactivated: true })}
+            onDone={onDone}
+          />
+        ),
+      };
+    case "unsuspend":
+      return {
+        title: "Unsuspend user",
+        description: `${action.user.displayName} can sign in again.`,
+        body: (
+          <Confirm
+            confirm="Unsuspend"
+            stale={shownPeople}
+            write={() => updateUser(action.user, { deactivated: false })}
+            onDone={onDone}
+          />
+        ),
+      };
+    case "revoke":
+      return {
+        title: "Revoke invite",
+        description: `The invite link for ${action.invite.email} stops working.`,
+        body: (
+          <Confirm
+            confirm="Revoke"
+            stale={[invitesQuery.queryKey]}
+            write={() =>
+              api.request(deleteInviteRoute, {
+                params: { id: action.invite.id },
+              })
+            }
+            onDone={onDone}
+          />
+        ),
+      };
+  }
+}
+
+function ChangeRole({ user, onDone }: { user: User; onDone: () => void }) {
+  const update = useMembersWrite(shownPeople, (role: WorkspaceRole) =>
+    updateUser(user, { role }),
+  );
+  const errors = fieldErrors(update.error);
+  return (
+    <form
+      className="grid gap-4"
+      onSubmit={(event) => {
+        event.preventDefault();
+        const form = new FormData(event.currentTarget);
+        update.mutate(WorkspaceRole.parse(textOf(form, "role")), {
+          onSuccess: onDone,
+        });
+      }}
+    >
+      <SelectField
+        label="Role"
+        name="role"
+        defaultValue={user.role}
+        error={errors.get("/role")}
+      >
+        <option value="admin">{roleLabels.admin}</option>
+        <option value="member">{roleLabels.member}</option>
+      </SelectField>
+      {errors.size === 0 ? <ErrorAlert error={update.error} /> : null}
+      <div className="flex justify-end gap-2">
+        <DialogClose asChild>
+          <Button variant="ghost">Cancel</Button>
+        </DialogClose>
+        <Button type="submit" variant="primary" disabled={update.isPending}>
+          Save
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+function Confirm({
+  confirm,
+  stale,
+  write,
+  onDone,
+}: {
+  confirm: string;
+  stale: readonly QueryKey[];
+  write: () => Promise<unknown>;
+  onDone: () => void;
+}) {
+  const mutation = useMembersWrite(stale, write);
+  return (
+    <div className="grid gap-4">
+      <ErrorAlert error={mutation.error} />
+      <div className="flex justify-end gap-2">
+        <DialogClose asChild>
+          <Button variant="ghost">Cancel</Button>
+        </DialogClose>
+        <Button
+          variant="primary"
+          disabled={mutation.isPending}
+          onClick={() => mutation.mutate(undefined, { onSuccess: onDone })}
+        >
+          {confirm}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+function InviteDialog() {
+  const [open, setOpen] = useState(false);
+  return (
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogTrigger asChild>
+        <Button variant="primary" className="ml-auto">
+          Invite
+        </Button>
+      </DialogTrigger>
+      {open ? (
+        <DialogContent
+          title="Invite"
+          description="Resolay makes an invite link for you to share. It works for 7 days."
+        >
+          <InviteForm onDone={() => setOpen(false)} />
+        </DialogContent>
+      ) : null}
+    </Dialog>
+  );
+}
+
+function InviteForm({ onDone }: { onDone: () => void }) {
+  const { data: instance } = useSuspenseQuery(instanceQuery);
+  const [role, setRole] = useState<WorkspaceRole>("member");
+  const create = useMembersWrite(
+    [invitesQuery.queryKey],
+    (body: { email: string; role: WorkspaceRole }) =>
+      api.request(createInviteRoute, { body }),
+  );
+  if (create.data !== undefined) {
+    return <InviteLink url={create.data.url} onDone={onDone} />;
+  }
+  const errors = fieldErrors(create.error);
+  const emailError = isProblem(create.error, "email-taken")
+    ? "A person with this email is already a member."
+    : errors.get("/email");
+  return (
+    <form
+      className="grid gap-4"
+      onSubmit={(event) => {
+        event.preventDefault();
+        const email = textOf(new FormData(event.currentTarget), "email");
+        create.mutate({ email, role });
+      }}
+    >
+      <TextField
+        label="Email"
+        name="email"
+        type="email"
+        required
+        autoComplete="off"
+        spellCheck={false}
+        error={emailError}
+      />
+      <div className="grid gap-1.5">
+        <ChoiceField
+          label="Invite as"
+          choices={inviteRoleChoices}
+          value={role}
+          onChange={setRole}
+          error={errors.get("/role")}
+        />
+        {instance.localLogin === "admins" && role === "member" ? (
+          <p className="text-xs text-ink-muted">
+            Password sign-in is limited to admins, so this member must sign in
+            through single sign-on.
+          </p>
+        ) : null}
+      </div>
+      {errors.size === 0 && emailError === undefined ? (
+        <ErrorAlert error={create.error} />
+      ) : null}
+      <div className="flex justify-end gap-2">
+        <DialogClose asChild>
+          <Button variant="ghost">Cancel</Button>
+        </DialogClose>
+        <Button type="submit" variant="primary" disabled={create.isPending}>
+          Create invite
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+function InviteLink({ url, onDone }: { url: string; onDone: () => void }) {
+  return (
+    <div className="grid gap-4">
+      <div
+        role="status"
+        aria-label="Invite link"
+        className="grid gap-2 rounded-md border border-line bg-hover/60 p-3 text-[13px]"
+      >
+        <p>Copy the invite link now. You will not see it again.</p>
+        <div className="flex items-center gap-2">
+          <code className="min-w-0 flex-1 break-all font-mono text-xs">
+            {url}
+          </code>
+          <CopyButton label="Copy invite link" value={url} />
+        </div>
+      </div>
+      <div className="flex justify-end">
+        <Button variant="primary" onClick={onDone}>
+          Done
+        </Button>
+      </div>
+    </div>
+  );
+}

@@ -27,6 +27,7 @@ import { AgentsScreen, loadAgents } from "./screens/agents.tsx";
 import { EmailUnsubscribeScreen } from "./screens/email-unsubscribe.tsx";
 import { InboxScreen } from "./screens/inbox.tsx";
 import { InviteScreen } from "./screens/invite.tsx";
+import { loadMembers, MembersScreen } from "./screens/members.tsx";
 import {
   loadMyTasks,
   MyTasksError,
@@ -290,6 +291,13 @@ const workspaceSettingsRoute = createRoute({
   component: WorkspaceSettingsScreen,
 });
 
+const membersRoute = createRoute({
+  getParentRoute: () => settingsRoute,
+  path: "/settings/members",
+  loader: ({ context: { queryClient } }) => loadMembers(queryClient),
+  component: MembersScreen,
+});
+
 const workspaceSecurityRoute = createRoute({
   getParentRoute: () => settingsRoute,
   path: "/settings/security",
@@ -358,6 +366,7 @@ const routeTree = rootRoute.addChildren([
       notificationsRoute,
       securityAndAccessRoute,
       workspaceSettingsRoute,
+      membersRoute,
       workspaceSecurityRoute,
       apiSettingsRoute,
       webhookRoute,

@@ -16,6 +16,7 @@ import {
   listDeliveriesRoute,
   listIdentityProviderPresetsRoute,
   listIdentityProvidersRoute,
+  listInvitesRoute,
   listLabelGroupsRoute,
   listLabelsRoute,
   listMyChatIntegrationsRoute,
@@ -28,6 +29,7 @@ import {
   listTaskSubscribersRoute,
   listTasksRoute,
   listTokensRoute,
+  listUsersRoute,
   listViewPreferencesRoute,
   listWebhooksRoute,
   meRoute,
@@ -326,6 +328,18 @@ export const webhooksQuery = queryOptions({
   queryKey: ["admin", "webhooks"],
   queryFn: ({ signal }) =>
     api.requestAll(listWebhooksRoute, { query: { limit: 200 }, signal }),
+});
+
+export const usersQuery = queryOptions({
+  queryKey: ["admin", "users"],
+  queryFn: ({ signal }) =>
+    api.requestAll(listUsersRoute, { query: { limit: 200 }, signal }),
+});
+
+export const invitesQuery = queryOptions({
+  queryKey: ["admin", "invites"],
+  queryFn: ({ signal }) =>
+    api.requestAll(listInvitesRoute, { query: { limit: 200 }, signal }),
 });
 
 export function webhookQuery(id: WebhookId) {
