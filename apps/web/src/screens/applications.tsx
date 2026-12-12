@@ -122,7 +122,7 @@ function AgentRow({ agent }: { agent: Agent }) {
         <span className="break-all text-ink-muted">@{agent.handle}</span>
       </div>
       <span className="text-ink-muted">
-        Owner: <ActorName id={agent.ownerId} />
+        Added by: <ActorName id={agent.ownerId} />
       </span>
     </li>
   );
@@ -218,7 +218,7 @@ function AgentDetail({ agent }: { agent: Agent }) {
             <p className="break-words text-[13px]">{agent.description}</p>
           )}
           <p className="text-[13px] text-ink-muted">
-            Owner: <ActorName id={agent.ownerId} />
+            Added by: <ActorName id={agent.ownerId} />
           </p>
         </div>
       </header>

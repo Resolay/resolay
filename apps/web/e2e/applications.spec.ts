@@ -76,7 +76,7 @@ test("an admin opens Administration > Applications after API, and creating an ag
       .getByRole("list", { name: "Agents" })
       .getByRole("listitem")
       .filter({ hasText: coder.displayName }),
-  ).toContainText("Owner: Ada Admin");
+  ).toContainText("Added by: Ada Admin");
   await agentApi({ clientId, clientSecret });
 
   await page.reload();
@@ -88,6 +88,7 @@ test("an admin opens Administration > Applications after API, and creating an ag
   await expect(
     page.getByRole("heading", { name: coder.displayName, level: 1 }),
   ).toBeVisible();
+  await expect(page.getByText("Added by: Ada Admin")).toBeVisible();
   await expect(page.getByRole("region", { name: "Client ID" })).toContainText(
     clientId,
   );
