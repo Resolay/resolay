@@ -1,15 +1,18 @@
 import {
   type ActorId,
+  type EventSeq,
   getAgentWebhookRoute,
   getInviteRoute,
   getNotificationSettingsRoute,
   getProjectRoute,
   getTaskRoute,
   getTaskTimelineRoute,
+  getWebhookRoute,
   instanceRoute,
   listActorsRoute,
   listAgentsRoute,
   listAgentTokensRoute,
+  listDeliveriesRoute,
   listIdentityProviderPresetsRoute,
   listIdentityProvidersRoute,
   listLabelGroupsRoute,
@@ -25,6 +28,7 @@ import {
   listTasksRoute,
   listTokensRoute,
   listViewPreferencesRoute,
+  listWebhooksRoute,
   meRoute,
   type Project,
   type ProjectId,
@@ -32,13 +36,19 @@ import {
   type Task,
   type TaskSort,
   type User,
+  type WebhookId,
 } from "@resolay/schema";
 import { createClient, isProblem, ProblemError } from "@resolay/sdk";
-import { type QueryClient, queryOptions } from "@tanstack/react-query";
+import {
+  infiniteQueryOptions,
+  type QueryClient,
+  queryOptions,
+} from "@tanstack/react-query";
 import { forgetComposeDraft } from "./compose-draft.ts";
 import { type Display, type DisplayView, sortOf } from "./display-options.ts";
 import { type MyTasksView, myTasksRequests } from "./my-tasks.ts";
 import { mergeInSortOrder, uniqueById } from "./task-list.ts";
+import { deliveriesPageSize, olderDeliveriesBefore } from "./webhooks.ts";
 
 export const offlineMessage = "You're offline. Showing saved data.";
 
@@ -305,6 +315,42 @@ export const identityProviderPresetsQuery = queryOptions({
   queryFn: async ({ signal }) =>
     (await api.request(listIdentityProviderPresetsRoute, { signal })).data,
 });
+
+export const webhooksQuery = queryOptions({
+  queryKey: ["admin", "webhooks"],
+  queryFn: ({ signal }) =>
+    api.requestAll(listWebhooksRoute, { query: { limit: 200 }, signal }),
+});
+
+export function webhookQuery(id: WebhookId) {
+  return queryOptions({
+    queryKey: ["admin", "webhook", id],
+    queryFn: async ({ signal }) => {
+      try {
+        return await api.request(getWebhookRoute, { params: { id }, signal });
+      } catch (error) {
+        if (isProblem(error, "not-found")) return null;
+        throw error;
+      }
+    },
+  });
+}
+
+export function webhookDeliveriesQuery(id: WebhookId) {
+  return infiniteQueryOptions({
+    queryKey: ["admin", "webhook", id, "deliveries"],
+    queryFn: async ({ signal, pageParam }) =>
+      (
+        await api.request(listDeliveriesRoute, {
+          params: { id },
+          query: { limit: deliveriesPageSize, beforeSeq: pageParam },
+          signal,
+        })
+      ).data,
+    initialPageParam: undefined as EventSeq | undefined,
+    getNextPageParam: olderDeliveriesBefore,
+  });
+}
 
 export function agentTokensQuery(id: ActorId) {
   return queryOptions({

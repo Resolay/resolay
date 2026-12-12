@@ -1,0 +1,283 @@
+import { randomBytes } from "node:crypto";
+import { once } from "node:events";
+import { createServer, type IncomingHttpHeaders } from "node:http";
+import type { AddressInfo } from "node:net";
+import { expect, type Page, test } from "@playwright/test";
+import {
+  createAgentRoute,
+  createWebhookRoute,
+  problemType,
+  setAgentWebhookRoute,
+  updateWebhookRoute,
+} from "@resolay/schema";
+import type { Client } from "@resolay/sdk";
+import { signedInApi } from "./api.ts";
+import { admin } from "./instance.ts";
+import { newReader, workspace } from "./people.ts";
+import { signIn } from "./sign-in.ts";
+import { openSettings } from "./workspace-menu.ts";
+
+test.use({ permissions: ["clipboard-read", "clipboard-write"] });
+
+async function startReceiver() {
+  const received: { path: string; headers: IncomingHttpHeaders }[] = [];
+  const server = createServer((request, response) => {
+    request.resume();
+    request.on("end", () => {
+      received.push({ path: request.url ?? "", headers: request.headers });
+      response.writeHead(204).end();
+    });
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const { port } = server.address() as AddressInfo;
+  return {
+    origin: `http://127.0.0.1:${port}`,
+    received,
+    close: () => {
+      server.closeAllConnections();
+      server.close();
+    },
+  };
+}
+
+async function pausedWebhook(
+  api: Client,
+  body: { url: string; description?: string },
+) {
+  const created = await api.request(createWebhookRoute, { body });
+  return api.request(updateWebhookRoute, {
+    params: { id: created.id },
+    body: { disabledReason: "paused" },
+  });
+}
+
+async function copiedSecret(page: Page) {
+  const shown = page.getByRole("status", { name: "Signing secret" });
+  await expect(shown).toContainText(/whsec_\S+/);
+  const button = shown.getByRole("button", { name: "Copy signing secret" });
+  await button.click();
+  await expect(button).toHaveText("Copied");
+  const copied = await page.evaluate<string>("navigator.clipboard.readText()");
+  await expect(shown.locator("code")).toHaveText(copied);
+  return copied;
+}
+
+test("an admin creates a webhook to a local receiver and sees its signing secret once, a ping is delivered, the webhook is disabled and enabled again, edited, its secret rotated, a range replayed, and it is deleted", async ({
+  page,
+}) => {
+  const receiver = await startReceiver();
+  try {
+    const suffix = randomBytes(3).toString("hex");
+    const label = `Deploys ${suffix}`;
+    const url = `${receiver.origin}/hooks/${suffix}`;
+    await signIn(page, admin);
+    const nav = await openSettings(page);
+    await nav.getByRole("link", { name: "API", exact: true }).click();
+    await expect(page).toHaveURL("/settings/api");
+    await expect(
+      page.getByRole("heading", { name: "API", level: 1 }),
+    ).toBeVisible();
+
+    const webhooks = page.getByRole("region", { name: "Webhooks" });
+    await webhooks.getByRole("button", { name: "New webhook" }).click();
+    const form = page.getByRole("form", { name: "New webhook" });
+    await form.getByRole("textbox", { name: "Label" }).fill(label);
+    await form.getByRole("textbox", { name: "URL" }).fill(url);
+    await form.getByRole("checkbox", { name: /^Tasks / }).check();
+    await form.getByRole("button", { name: "Create webhook" }).click();
+    const firstSecret = await copiedSecret(page);
+
+    const listed = webhooks
+      .getByRole("list", { name: "Webhooks" })
+      .getByRole("listitem")
+      .filter({ hasText: label });
+    await expect(listed).toContainText(url);
+    await expect(listed).toContainText(admin.displayName);
+    await expect(listed).toContainText("Enabled");
+
+    await webhooks.getByRole("link", { name: `Open ${label}` }).click();
+    await expect(page).toHaveURL(/\/settings\/api\/webhooks\/[0-9a-f-]{36}$/);
+    await expect(
+      page.getByRole("heading", { name: label, level: 1 }),
+    ).toBeVisible();
+    await expect(
+      nav.getByRole("link", { name: "API", exact: true }),
+    ).toHaveAttribute("aria-current", "page");
+    await expect(page.getByText(firstSecret)).toHaveCount(0);
+
+    const deliveries = page.getByRole("region", { name: "Deliveries" });
+    await deliveries.getByRole("button", { name: "Send ping" }).click();
+    const queued = deliveries.getByRole("status");
+    await expect(queued).toHaveText(/^Ping queued as event \d+\.$/);
+    const seq = (await queued.textContent())?.match(/\d+/)?.[0] ?? "";
+    const pinged = deliveries
+      .getByRole("row")
+      .filter({ has: page.getByRole("cell", { name: seq, exact: true }) });
+    await expect(pinged).toContainText("Succeeded", { timeout: 20_000 });
+    expect(receiver.received.map(({ path }) => path)).toContain(
+      `/hooks/${suffix}`,
+    );
+    expect(receiver.received[0]?.headers["webhook-signature"]).toMatch(/^v1,/);
+
+    const enabled = page.getByRole("switch", { name: "Enabled" });
+    await expect(enabled).toHaveAttribute("aria-checked", "true");
+    await enabled.click();
+    await expect(enabled).toHaveAttribute("aria-checked", "false");
+    await page.reload();
+    await expect(enabled).toHaveAttribute("aria-checked", "false");
+    await enabled.click();
+    await expect(enabled).toHaveAttribute("aria-checked", "true");
+
+    const edit = page.getByRole("form", { name: "Edit webhook" });
+    await expect(edit.getByRole("checkbox", { name: /^Tasks / })).toBeChecked();
+    await edit.getByRole("textbox", { name: "Label" }).fill(`${label} renamed`);
+    await edit.getByRole("button", { name: "Save" }).click();
+    await expect(edit.getByRole("status")).toHaveText("Saved.");
+    await expect(
+      page.getByRole("heading", { name: `${label} renamed`, level: 1 }),
+    ).toBeVisible();
+
+    await page
+      .getByRole("region", { name: "Signing secret" })
+      .getByRole("button", { name: "Rotate secret" })
+      .click();
+    const rotate = page.getByRole("dialog", { name: "Rotate signing secret" });
+    await expect(rotate).toContainText(
+      "For 24 hours every delivery is signed with both the new and the old secret",
+    );
+    await rotate.getByRole("button", { name: "Rotate secret" }).click();
+    await expect(rotate).toHaveCount(0);
+    const rotatedSecret = await copiedSecret(page);
+    expect(rotatedSecret).not.toBe(firstSecret);
+    await expect(
+      page.getByRole("status", { name: "Signing secret" }),
+    ).toContainText(
+      "For the next 24 hours deliveries are signed with both the new and the old secret.",
+    );
+
+    await deliveries.getByRole("button", { name: "Replay…" }).click();
+    const replay = page.getByRole("dialog", { name: "Replay deliveries" });
+    await replay.getByLabel("From event").fill(seq);
+    await replay.getByLabel("To event").fill(seq);
+    await replay.getByRole("button", { name: "Replay", exact: true }).click();
+    await expect(replay).toHaveCount(0);
+    await expect(deliveries.getByRole("status")).toHaveText(
+      "Replay queued 1 delivery.",
+    );
+    await expect(pinged).toContainText("Succeeded", { timeout: 20_000 });
+
+    await page.getByRole("button", { name: "Delete", exact: true }).click();
+    const confirm = page.getByRole("dialog", { name: "Delete webhook" });
+    await confirm.getByRole("button", { name: "Delete" }).click();
+    await expect(page).toHaveURL("/settings/api");
+    await expect(
+      page.getByRole("listitem").filter({ hasText: label }),
+    ).toHaveCount(0);
+  } finally {
+    receiver.close();
+  }
+});
+
+test("replaying from an event retention already removed offers to start from the oldest event the server kept", async ({
+  page,
+}) => {
+  const suffix = randomBytes(3).toString("hex");
+  const api = await signedInApi(admin);
+  const webhook = await pausedWebhook(api, {
+    url: `http://127.0.0.1:9/pruned/${suffix}`,
+    description: `Pruned ${suffix}`,
+  });
+  await page.route(`**/api/v1/webhooks/${webhook.id}/replay`, (route) =>
+    route.fulfill({
+      status: 410,
+      contentType: "application/problem+json",
+      body: JSON.stringify({
+        type: problemType("events-pruned"),
+        title: "Retention already pruned the requested events",
+        status: 410,
+        oldestSeq: 4321,
+      }),
+    }),
+  );
+  await signIn(page, admin);
+  await page.goto(`/settings/api/webhooks/${webhook.id}`);
+  await page.getByRole("button", { name: "Replay…" }).click();
+  const replay = page.getByRole("dialog", { name: "Replay deliveries" });
+  await replay.getByLabel("From event").fill("1");
+  await replay.getByRole("button", { name: "Replay", exact: true }).click();
+  await expect(replay.getByRole("alert")).toContainText(
+    "Retention removed the events before event 4321.",
+  );
+  await replay.getByRole("button", { name: "Start from event 4321" }).click();
+  await expect(replay.getByLabel("From event")).toHaveValue("4321");
+  await expect(replay.getByRole("alert")).toHaveCount(0);
+});
+
+test("an agent's webhook is listed with its agent as owner, links to the agent, and is edited only on the Agents page", async ({
+  page,
+}) => {
+  const suffix = randomBytes(3).toString("hex");
+  const api = await signedInApi(admin);
+  const agent = await api.request(createAgentRoute, {
+    body: { handle: `relay-${suffix}`, displayName: `Relay ${suffix}` },
+  });
+  const url = `http://127.0.0.1:9/agent/${suffix}`;
+  const agentWebhook = await api.request(setAgentWebhookRoute, {
+    params: { id: agent.id },
+    body: { url },
+  });
+  await api.request(updateWebhookRoute, {
+    params: { id: agentWebhook.id },
+    body: { disabledReason: "paused" },
+  });
+  await signIn(page, admin);
+  await page.goto("/settings/api");
+  const listed = page.getByRole("listitem").filter({ hasText: url });
+  await expect(listed).toContainText(`Relay ${suffix}`);
+
+  await listed.getByRole("link", { name: url }).click();
+  await expect(page.getByRole("form", { name: "Edit webhook" })).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "Details" })).toContainText(
+    "its URL is set on the Agents page",
+  );
+  await page
+    .getByRole("region", { name: "Details" })
+    .getByRole("link", { name: new RegExp(`^Relay ${suffix}`) })
+    .click();
+  await expect(page).toHaveURL(`/agents#${agent.id}`);
+  await expect(
+    page.getByRole("region", { name: `Relay ${suffix}` }),
+  ).toBeInViewport();
+});
+
+test("a member's settings have no API item, and the API pages show Not found inside the settings without asking for webhooks", async ({
+  page,
+}) => {
+  const { api, project } = await workspace();
+  const webhook = await pausedWebhook(api, {
+    url: "http://127.0.0.1:9/member-check",
+  });
+  const reader = await newReader(api, project);
+  const webhookRequests: string[] = [];
+  page.on("request", (request) => {
+    const { pathname } = new URL(request.url());
+    if (pathname.startsWith("/api/v1/webhooks")) webhookRequests.push(pathname);
+  });
+  await signIn(page, reader.credentials);
+  const nav = await openSettings(page);
+  await expect(nav.getByRole("link", { name: "API", exact: true })).toHaveCount(
+    0,
+  );
+  for (const refused of [
+    "/settings/api",
+    `/settings/api/webhooks/${webhook.id}`,
+  ]) {
+    await page.goto(refused);
+    await expect(
+      page.getByRole("heading", { name: "Not found" }),
+    ).toBeVisible();
+    await expect(nav).toBeVisible();
+  }
+  expect(webhookRequests).toEqual([]);
+});

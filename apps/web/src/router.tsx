@@ -46,6 +46,12 @@ import { SetupScreen } from "./screens/setup.tsx";
 import { SignInScreen } from "./screens/sign-in.tsx";
 import { loadTask, TaskScreen } from "./screens/task.tsx";
 import {
+  ApiSettingsScreen,
+  loadApiSettings,
+  loadWebhook,
+  WebhookScreen,
+} from "./screens/webhooks.tsx";
+import {
   loadWorkspaceSecurity,
   WorkspaceSecurityScreen,
 } from "./screens/workspace-security.tsx";
@@ -280,6 +286,23 @@ const workspaceSecurityRoute = createRoute({
   component: WorkspaceSecurityScreen,
 });
 
+const apiSettingsRoute = createRoute({
+  getParentRoute: () => settingsRoute,
+  path: "/settings/api",
+  loader: ({ context: { queryClient } }) => loadApiSettings(queryClient),
+  component: ApiSettingsScreen,
+});
+
+const webhookRoute = createRoute({
+  getParentRoute: () => settingsRoute,
+  path: "/settings/api/webhooks/$id",
+  loader: ({ context: { queryClient }, params }) =>
+    loadWebhook(queryClient, params.id),
+  component: function WebhookRoute() {
+    return <WebhookScreen id={webhookRoute.useParams().id} />;
+  },
+});
+
 const unknownSettingsRoute = createRoute({
   getParentRoute: () => settingsRoute,
   path: "/settings/$",
@@ -324,6 +347,8 @@ const routeTree = rootRoute.addChildren([
       notificationsRoute,
       securityAndAccessRoute,
       workspaceSecurityRoute,
+      apiSettingsRoute,
+      webhookRoute,
       projectSettingsRoute,
       unknownSettingsRoute,
     ]),
