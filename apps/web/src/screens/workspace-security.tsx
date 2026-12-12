@@ -6,6 +6,8 @@ import {
   type IdentityProvider,
   type IdentityProviderPreset,
   type JitProvisioning,
+  type LocalLogin,
+  updateAuthPolicyRoute,
   updateIdentityProviderRoute,
 } from "@resolay/schema";
 import {
@@ -19,6 +21,7 @@ import {
   api,
   identityProviderPresetsQuery,
   identityProvidersQuery,
+  instanceQuery,
   meQuery,
 } from "../api.ts";
 import { errorAt, fieldErrors, textOf } from "../forms.ts";
@@ -42,6 +45,7 @@ import { SelectField } from "../ui/fields.tsx";
 import { ErrorAlert } from "../ui/form-alert.tsx";
 import { Section } from "../ui/section.tsx";
 import { TextField } from "../ui/text-field.tsx";
+import { useInvalidatingWrite } from "../ui/use-invalidating-write.ts";
 import { NotFound } from "./not-found.tsx";
 
 export async function loadWorkspaceSecurity(
@@ -70,6 +74,7 @@ function IdentityProviders() {
       <header>
         <h1 className="text-xl font-semibold tracking-tight">Security</h1>
       </header>
+      <LoginMethods />
       <Section title="Connected identity providers">
         {providers.length === 0 ? (
           <p className="text-[13px] text-ink-faint">No identity providers.</p>
@@ -100,19 +105,77 @@ function IdentityProviders() {
   );
 }
 
-function useProvidersWrite<Input, Output>(
-  write: (input: Input) => Promise<Output>,
-) {
+const passwordSignInChoices: {
+  value: LocalLogin;
+  label: string;
+  hint: string;
+}[] = [
+  {
+    value: "all",
+    label: "Everyone",
+    hint: "Members and admins may sign in with a password.",
+  },
+  {
+    value: "admins",
+    label: "Admins only",
+    hint: "Members sign in through an identity provider. Admins can always use a password, so they keep access to these settings.",
+  },
+];
+
+function LoginMethods() {
+  const { data: instance } = useSuspenseQuery(instanceQuery);
   const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: write,
-    gcTime: 0,
-    onSuccess: () =>
-      queryClient.invalidateQueries({
-        queryKey: identityProvidersQuery.queryKey,
-      }),
+  const [chosen, choose] = useState(instance.localLogin);
+  const update = useMutation({
+    mutationFn: (localLogin: LocalLogin) =>
+      api.request(updateAuthPolicyRoute, { body: { localLogin } }),
+    onSuccess: ({ localLogin }) =>
+      queryClient.setQueryData(
+        instanceQuery.queryKey,
+        (current) => current && { ...current, localLogin },
+      ),
+    onError: () => choose(instance.localLogin),
   });
+  return (
+    <Section title="Login methods">
+      <fieldset className="grid gap-3">
+        <legend className="mb-3 text-[13px] font-medium">
+          Password sign-in
+        </legend>
+        {passwordSignInChoices.map(({ value, label, hint }) => (
+          <label key={value} className="flex items-start gap-2">
+            <input
+              type="radio"
+              name="localLogin"
+              value={value}
+              checked={chosen === value}
+              onChange={() => {
+                choose(value);
+                update.mutate(value);
+              }}
+              className="mt-1"
+            />
+            <span className="grid gap-0.5">
+              <span className="text-[13px] font-medium">{label}</span>
+              <span className="text-xs text-ink-muted">{hint}</span>
+            </span>
+          </label>
+        ))}
+      </fieldset>
+      {chosen === "admins" && instance.ssoProviders.length === 0 ? (
+        <p className="text-[13px] text-danger">
+          No identity provider is enabled, so members cannot sign in.
+        </p>
+      ) : null}
+      <ErrorAlert error={update.error} />
+    </Section>
+  );
 }
+
+const shownProviders = [
+  identityProvidersQuery.queryKey,
+  instanceQuery.queryKey,
+];
 
 function settingsInputsOf(form: FormData): ProviderSettingsInputs {
   return {
@@ -143,8 +206,10 @@ function NewProviderForm({
 }) {
   const [preset, setPreset] = useState(firstPreset);
   const [slug, setSlug] = useState("");
-  const create = useProvidersWrite((body: CreateProviderBody) =>
-    api.request(createIdentityProviderRoute, { body }),
+  const create = useInvalidatingWrite(
+    shownProviders,
+    (body: CreateProviderBody) =>
+      api.request(createIdentityProviderRoute, { body }),
   );
   const errors = fieldErrors(create.error);
   return (
@@ -296,11 +361,13 @@ function EditProviderForm({
   onClose: () => void;
 }) {
   const [replacingSecret, setReplacingSecret] = useState(false);
-  const update = useProvidersWrite((body: UpdateProviderBody) =>
-    api.request(updateIdentityProviderRoute, {
-      params: { id: provider.id },
-      body,
-    }),
+  const update = useInvalidatingWrite(
+    shownProviders,
+    (body: UpdateProviderBody) =>
+      api.request(updateIdentityProviderRoute, {
+        params: { id: provider.id },
+        body,
+      }),
   );
   const errors = fieldErrors(update.error);
   return (
@@ -393,7 +460,7 @@ function EditProviderForm({
 
 function DeleteProvider({ provider }: { provider: IdentityProvider }) {
   const [confirming, setConfirming] = useState(false);
-  const remove = useProvidersWrite(() =>
+  const remove = useInvalidatingWrite(shownProviders, () =>
     api.request(deleteIdentityProviderRoute, { params: { id: provider.id } }),
   );
   return (
