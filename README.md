@@ -266,7 +266,8 @@ try {
 ```
 
 - **Client credentials.** With a client ID and secret, the client gets an `rso_…` token from `POST /oauth/token` on the first request and reuses it. It gets a new one when fewer than 60 seconds of `expires_in` remain, and once when the API answers `401`, then sends the request again once. It asks for `read`, `tasks:write`, and `comments:write` unless `scopes` names others. A refused token request throws an `OAuthTokenError` with the OAuth `error`.
-- **Environment.** `clientOptionsFromEnv(process.env)` reads `RESOLAY_URL` with `RESOLAY_TOKEN`, or with `RESOLAY_CLIENT_ID` and `RESOLAY_CLIENT_SECRET`, and throws an `EnvironmentError` when one is missing or both kinds are set.
+- **Extra headers.** `headers` adds headers to every request the client sends, `POST /oauth/token` included, for a server behind an access proxy. The client's own `authorization`, `content-type`, and `idempotency-key` replace an extra header of the same name, and so do a call's `headers`.
+- **Environment.** `clientOptionsFromEnv(process.env)` reads `RESOLAY_URL` with `RESOLAY_TOKEN`, or with `RESOLAY_CLIENT_ID` and `RESOLAY_CLIENT_SECRET`, and throws an `EnvironmentError` when one is missing or both kinds are set. It reads `RESOLAY_HEADERS` into `headers`, in the format of OpenTelemetry's `OTEL_EXPORTER_OTLP_HEADERS`: `name=value` pairs separated by commas, with percent-encoded values decoded. A malformed entry throws an `EnvironmentError` that names the entry and never shows a value.
 - **Errors.** An answer outside `2xx` throws a `ProblemError` that carries the problem document. `isProblem(error, slug)` tests for one problem type.
 - **Pages.** `requestAll` follows `nextCursor` and returns the items of every page.
 - **Idempotency-Key.** Every `POST`, and every write whose route takes an `Idempotency-Key` header, sends a new random key. To retry with the same key, pass it in `headers: { "idempotency-key": key }`.
@@ -295,12 +296,13 @@ if (
 
 `resolay mcp` serves Resolay's tools to an MCP client over stdio. It reads `RESOLAY_URL`, and an agent's client ID and secret or a person's token:
 
-| Variable                | Value                                      |
-| ----------------------- | ------------------------------------------ |
-| `RESOLAY_URL`           | The server's URL.                          |
-| `RESOLAY_CLIENT_ID`     | An agent's client ID.                      |
-| `RESOLAY_CLIENT_SECRET` | The agent's client secret, `rss_…`.        |
-| `RESOLAY_TOKEN`         | A person's personal access token, `rsp_…`. |
+| Variable                | Value                                                                                               |
+| ----------------------- | --------------------------------------------------------------------------------------------------- |
+| `RESOLAY_URL`           | The server's URL.                                                                                   |
+| `RESOLAY_CLIENT_ID`     | An agent's client ID.                                                                               |
+| `RESOLAY_CLIENT_SECRET` | The agent's client secret, `rss_…`.                                                                 |
+| `RESOLAY_TOKEN`         | A person's personal access token, `rsp_…`.                                                          |
+| `RESOLAY_HEADERS`       | Extra request headers, `name=value` pairs separated by commas, for a server behind an access proxy. |
 
 With a client ID and secret, it gets and renews `rso_…` tokens from `POST /oauth/token` as the [SDK](#sdk) does.
 
@@ -347,6 +349,19 @@ To add Resolay to an MCP client, run `pnpm build` and point the client at the bu
 }
 ```
 
+For a server behind an access proxy, `RESOLAY_HEADERS` carries the headers the proxy requires. Behind Cloudflare Access with a service token, the `env` is:
+
+```json
+{
+  "RESOLAY_URL": "https://resolay.example.test",
+  "RESOLAY_CLIENT_ID": "<agent client ID>",
+  "RESOLAY_CLIENT_SECRET": "<agent client secret>",
+  "RESOLAY_HEADERS": "CF-Access-Client-Id=<service token client ID>,CF-Access-Client-Secret=<service token client secret>"
+}
+```
+
+Percent-encode a `,` or `%` in a value as `%2C` or `%25`.
+
 ## CLI
 
 `pnpm build` builds the `resolay` binary at `packages/cli/dist/main.js`.
@@ -357,7 +372,7 @@ To add Resolay to an MCP client, run `pnpm build` and point the client at the bu
 | `resolay --help`    | Prints the usage.                                 |
 | `resolay --version` | Prints the version.                               |
 
-`resolay mcp` writes only MCP messages to stdout. When the [MCP](#mcp) variables are missing or conflict, it prints one line to stderr that names what to set and exits with status 2.
+`resolay mcp` writes only MCP messages to stdout. When the [MCP](#mcp) variables are missing, conflict, or are malformed, it prints one line to stderr that names what to set and exits with status 2.
 
 ## Development
 

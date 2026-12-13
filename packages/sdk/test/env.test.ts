@@ -70,3 +70,81 @@ describe("clientOptionsFromEnv", () => {
     );
   });
 });
+
+describe("RESOLAY_HEADERS", () => {
+  const withHeaders = (list: string | undefined) =>
+    clientOptionsFromEnv({
+      RESOLAY_URL: url,
+      RESOLAY_TOKEN: "rsp_secret",
+      RESOLAY_HEADERS: list,
+    });
+
+  test("name=value pairs separated by commas become the client's extra headers, trimmed and percent-decoded", () => {
+    expect(
+      withHeaders(
+        " CF-Access-Client-Id = id.access , CF-Access-Client-Secret=a%2Cb%3Dc%20d ",
+      ),
+    ).toEqual({
+      baseUrl: url,
+      token: "rsp_secret",
+      headers: {
+        "CF-Access-Client-Id": "id.access",
+        "CF-Access-Client-Secret": "a,b=c d",
+      },
+    });
+  });
+
+  test.each([
+    ["unset", undefined],
+    ["empty", ""],
+    ["blank", "  "],
+  ])("%s means no extra headers", (_, list) => {
+    expect(withHeaders(list)).toEqual({ baseUrl: url, token: "rsp_secret" });
+  });
+
+  const secret = "s3cr3t-proxy-value";
+
+  test.each([
+    [
+      "an entry without =",
+      `X-Ok=1,${secret}`,
+      "Write RESOLAY_HEADERS entry 2 as name=value.",
+    ],
+    [
+      "an empty entry",
+      `X-Ok=${secret},,X-Other=2`,
+      "Write RESOLAY_HEADERS entry 2 as name=value.",
+    ],
+    [
+      "an empty name",
+      ` =${secret}`,
+      "Give RESOLAY_HEADERS entry 1 a valid header name.",
+    ],
+    [
+      "a name that is not a header token",
+      `CF-Access-Client-Secret: ${secret}=x`,
+      "Give RESOLAY_HEADERS entry 1 a valid header name.",
+    ],
+    [
+      "a value with bad percent-encoding",
+      `X-Ok=1,CF-Access-Client-Secret=${secret}%zz`,
+      "Fix the percent-encoding of the value of CF-Access-Client-Secret in RESOLAY_HEADERS entry 2.",
+    ],
+    [
+      "a value that decodes to a line break",
+      `CF-Access-Client-Secret=${secret}%0D%0AX-Injected: 1`,
+      "The value of CF-Access-Client-Secret in RESOLAY_HEADERS entry 1 is not a valid header value.",
+    ],
+    [
+      "a value outside Latin-1",
+      `CF-Access-Client-Secret=${secret}%E2%9C%93`,
+      "The value of CF-Access-Client-Secret in RESOLAY_HEADERS entry 1 is not a valid header value.",
+    ],
+  ])(
+    "%s is an EnvironmentError that names the entry and never shows a value",
+    (_, list, message) => {
+      expect(() => withHeaders(list)).toThrow(new EnvironmentError(message));
+      expect(message).not.toContain(secret);
+    },
+  );
+});

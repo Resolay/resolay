@@ -27,6 +27,45 @@ function credentialOrFix(
   return `${credentialsToSet}.`;
 }
 
+function fetchAcceptsHeader(name: string, value: string): boolean {
+  try {
+    new Headers([[name, value]]);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function headersFromEnv(list: string): Record<string, string> {
+  const headers: Record<string, string> = {};
+  for (const [index, entry] of list.split(",").entries()) {
+    const position = `RESOLAY_HEADERS entry ${index + 1}`;
+    const equals = entry.indexOf("=");
+    if (equals === -1) {
+      throw new EnvironmentError(`Write ${position} as name=value.`);
+    }
+    const name = entry.slice(0, equals).trim();
+    if (!fetchAcceptsHeader(name, "")) {
+      throw new EnvironmentError(`Give ${position} a valid header name.`);
+    }
+    let value: string;
+    try {
+      value = decodeURIComponent(entry.slice(equals + 1).trim());
+    } catch {
+      throw new EnvironmentError(
+        `Fix the percent-encoding of the value of ${name} in ${position}.`,
+      );
+    }
+    if (!fetchAcceptsHeader(name, value)) {
+      throw new EnvironmentError(
+        `The value of ${name} in ${position} is not a valid header value.`,
+      );
+    }
+    headers[name] = value;
+  }
+  return headers;
+}
+
 export function clientOptionsFromEnv(
   env: Readonly<Record<string, string | undefined>>,
 ): ClientOptions {
@@ -35,6 +74,7 @@ export function clientOptionsFromEnv(
     RESOLAY_TOKEN: token = "",
     RESOLAY_CLIENT_ID: clientId = "",
     RESOLAY_CLIENT_SECRET: clientSecret = "",
+    RESOLAY_HEADERS: headerList = "",
   } = env;
   const credential = credentialOrFix(token, clientId, clientSecret);
   if (typeof credential === "string") {
@@ -43,5 +83,9 @@ export function clientOptionsFromEnv(
     );
   }
   if (!baseUrl) throw new EnvironmentError(setUrl);
-  return { baseUrl, ...credential };
+  return {
+    baseUrl,
+    ...credential,
+    ...(headerList.trim() ? { headers: headersFromEnv(headerList) } : {}),
+  };
 }

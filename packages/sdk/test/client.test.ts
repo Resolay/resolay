@@ -133,6 +133,11 @@ function task(number: number) {
   };
 }
 
+const proxyHeaders = {
+  "cf-access-client-id": "id.access",
+  "cf-access-client-secret": "proxy-secret",
+};
+
 const uuid =
   /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
@@ -250,6 +255,39 @@ describe("request", () => {
     expect(
       server.sent.map((each) => [each.url, each.headers.get("authorization")]),
     ).toEqual([["/api/v1/me", "Bearer rsp_secret"]]);
+  });
+
+  test("client-wide headers go on every request, under the client's own headers and the call's headers", async () => {
+    const server = fakeServer(json(me), json({ task: task(7), change: null }));
+    const client = createClient({
+      token: "rsp_secret",
+      fetch: server.fetch,
+      headers: {
+        ...proxyHeaders,
+        authorization: "Bearer from-extra-headers",
+        "content-type": "text/plain",
+        "idempotency-key": "from-extra-headers",
+        "if-match": '"0"',
+      },
+    });
+
+    await client.request(meRoute);
+    await client.request(updateTaskRoute, {
+      params: { ref: "ENG-7" },
+      headers: { "if-match": '"1"' },
+      body: { title: "Renamed" },
+    });
+
+    const [read, update] = server.sent;
+    for (const sent of [read, update]) {
+      expect(Object.fromEntries(sent?.headers ?? [])).toMatchObject(
+        proxyHeaders,
+      );
+      expect(sent?.headers.get("authorization")).toBe("Bearer rsp_secret");
+    }
+    expect(update?.headers.get("content-type")).toBe("application/json");
+    expect(update?.headers.get("idempotency-key")).toMatch(uuid);
+    expect(update?.headers.get("if-match")).toBe('"1"');
   });
 
   test("rejects a body that does not match the route's schema", async () => {
@@ -394,7 +432,10 @@ describe("client credentials", () => {
 
   function agentServer(
     answers: { tokens: (Response | Promise<Response>)[]; api?: Response[] },
-    options: { clientSecret?: string; scopes?: Scope[] } = {},
+    options: { clientSecret?: string; scopes?: Scope[] } & Pick<
+      ClientOptions,
+      "headers"
+    > = {},
   ) {
     const tokenRequests: Exchange[] = [];
     const apiRequests: Exchange[] = [];
@@ -434,6 +475,32 @@ describe("client credentials", () => {
       grant_type: "client_credentials",
       scope: "read tasks:write comments:write",
     });
+  });
+
+  test("client-wide headers go on the token request and the API request, under the token request's own headers", async () => {
+    const server = agentServer(
+      { tokens: [issued(1)], api: [json(me)] },
+      {
+        headers: {
+          ...proxyHeaders,
+          authorization: "Bearer from-extra-headers",
+          "content-type": "text/plain",
+        },
+      },
+    );
+    await server.client.request(meRoute);
+    const [tokenRequest] = server.tokenRequests;
+    const [apiRequest] = server.apiRequests;
+    for (const request of [tokenRequest, apiRequest]) {
+      expect(Object.fromEntries(request?.headers ?? [])).toMatchObject(
+        proxyHeaders,
+      );
+    }
+    expect(tokenRequest?.headers.get("authorization")).toMatch(/^Basic /);
+    expect(tokenRequest?.headers.get("content-type")).toBe(
+      "application/x-www-form-urlencoded",
+    );
+    expect(server.bearers()).toEqual(["Bearer rso_1"]);
   });
 
   test("it form-urlencodes the client ID and secret inside HTTP Basic", async () => {
