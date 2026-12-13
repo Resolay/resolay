@@ -18,6 +18,8 @@ resolay mcp reads RESOLAY_URL, and RESOLAY_TOKEN or the agent's client pair:
   RESOLAY_TOKEN          A person's personal access token, rsp_…
   RESOLAY_CLIENT_ID      An agent's client ID.
   RESOLAY_CLIENT_SECRET  The agent's client secret, rss_…
+  RESOLAY_HEADERS        Extra request headers, name=value pairs separated by
+                         commas, for a server behind an access proxy.
 `;
 
 class UsageError extends Error {}

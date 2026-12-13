@@ -70,6 +70,7 @@ type PersonalToken = {
 export type ClientOptions = {
   baseUrl?: string;
   fetch?: typeof fetch;
+  headers?: Record<string, string>;
 } & (PersonalToken | (ClientCredentials & { token?: never }));
 
 export type Client = {
@@ -159,8 +160,25 @@ async function problemOf(response: Response): Promise<ProblemError> {
   });
 }
 
+function underExtraHeaders(
+  send: typeof fetch,
+  extraHeaders: Headers,
+): typeof fetch {
+  return (input, init) => {
+    const headers = new Headers(extraHeaders);
+    for (const [name, value] of new Headers(init?.headers)) {
+      headers.set(name, value);
+    }
+    return send(input, { ...init, headers });
+  };
+}
+
 export function createClient(options: ClientOptions = {}): Client {
-  const { token, fetch: send = globalThis.fetch } = options;
+  const { token } = options;
+  const send = underExtraHeaders(
+    options.fetch ?? globalThis.fetch,
+    new Headers(options.headers),
+  );
   const baseUrl = (options.baseUrl ?? "").replace(/\/+$/, "");
   const bearer = token === undefined ? null : `Bearer ${token}`;
   const authorize: Authorize =
