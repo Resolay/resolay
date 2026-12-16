@@ -23,7 +23,6 @@ export const Instance = z
   .object({
     setupComplete: z.boolean(),
     workspaceName: z.string().nullable(),
-    localLogin: LocalLogin,
     ssoProviders: z.array(SsoProviderSummary).openapi({
       description:
         "Enabled single sign-on providers. Sign in at `/api/v1/auth/sso/{slug}/start`.",
@@ -125,9 +124,7 @@ export const loginRoute = createRoute({
     },
     400: validationResponse,
     401: problemResponse("The email or password is wrong."),
-    403: problemResponse(
-      "Password sign-in is limited to admins, or the origin does not match.",
-    ),
+    403: problemResponse("The origin does not match."),
     429: problemResponse(
       "Too many failed sign-ins from this address. Retry after the `Retry-After` header.",
     ),

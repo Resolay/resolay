@@ -352,7 +352,7 @@ test.describe("with password sign-in limited to admins", () => {
     page,
   }) => {
     await signIn(page, admin);
-    await page.route("**/api/v1/instance", async (route) => {
+    await page.route("**/api/v1/workspace", async (route) => {
       const response = await route.fetch();
       await route.fulfill({
         response,

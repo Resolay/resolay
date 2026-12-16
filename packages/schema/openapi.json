@@ -269,9 +269,6 @@
               "null"
             ]
           },
-          "localLogin": {
-            "$ref": "#/components/schemas/LocalLogin"
-          },
           "ssoProviders": {
             "type": "array",
             "items": {
@@ -294,17 +291,9 @@
         "required": [
           "setupComplete",
           "workspaceName",
-          "localLogin",
           "ssoProviders",
           "emailConfigured",
           "vapidPublicKey"
-        ]
-      },
-      "LocalLogin": {
-        "type": "string",
-        "enum": [
-          "all",
-          "admins"
         ]
       },
       "SsoProviderSummary": {
@@ -1080,6 +1069,13 @@
           "localLogin"
         ]
       },
+      "LocalLogin": {
+        "type": "string",
+        "enum": [
+          "all",
+          "admins"
+        ]
+      },
       "Workspace": {
         "type": "object",
         "properties": {
@@ -1098,12 +1094,16 @@
             "minimum": 1,
             "maximum": 3650,
             "description": "Days the server keeps events and archived notifications. The next pruning run deletes older ones."
+          },
+          "localLogin": {
+            "$ref": "#/components/schemas/LocalLogin"
           }
         },
         "required": [
           "name",
           "agentGuidance",
-          "eventRetentionDays"
+          "eventRetentionDays",
+          "localLogin"
         ]
       },
       "UpdateWorkspace": {
@@ -9788,7 +9788,7 @@
             }
           },
           "403": {
-            "description": "Password sign-in is limited to admins, or the origin does not match.",
+            "description": "The origin does not match.",
             "content": {
               "application/problem+json": {
                 "schema": {

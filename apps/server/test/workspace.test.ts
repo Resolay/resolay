@@ -22,7 +22,12 @@ describe("workspace settings", () => {
     expect(
       (await send(app, "GET", "/api/v1/workspace", { as: mia.credentials }))
         .body,
-    ).toEqual({ name: "Acme", agentGuidance: null, eventRetentionDays: 90 });
+    ).toEqual({
+      name: "Acme",
+      agentGuidance: null,
+      eventRetentionDays: 90,
+      localLogin: "all",
+    });
 
     const changed = await send(app, "PATCH", "/api/v1/workspace", {
       as: admin,
@@ -34,6 +39,7 @@ describe("workspace settings", () => {
         name: "Acme Labs",
         agentGuidance: "Run the tests first.",
         eventRetentionDays: 90,
+        localLogin: "all",
       },
     ]);
     expect(
@@ -42,6 +48,7 @@ describe("workspace settings", () => {
       name: "Acme Labs",
       agentGuidance: "Run the tests first.",
       eventRetentionDays: 90,
+      localLogin: "all",
     });
 
     const cleared = await send(app, "PATCH", "/api/v1/workspace", {
@@ -52,6 +59,7 @@ describe("workspace settings", () => {
       name: "Acme Labs",
       agentGuidance: null,
       eventRetentionDays: 90,
+      localLogin: "all",
     });
   });
 
@@ -74,12 +82,21 @@ describe("workspace settings", () => {
     }
     expect(
       (await send(app, "GET", "/api/v1/workspace", { as: admin })).body,
-    ).toEqual({ name: "Acme", agentGuidance: null, eventRetentionDays: 90 });
+    ).toEqual({
+      name: "Acme",
+      agentGuidance: null,
+      eventRetentionDays: 90,
+      localLogin: "all",
+    });
   });
 
-  test("an unknown field or an empty name is refused", async () => {
+  test("an unknown field, an empty name, or the read-only password sign-in policy is refused", async () => {
     const workspace = await setUpWorkspace();
-    for (const body of [{ settings: {} }, { name: " " }]) {
+    for (const body of [
+      { settings: {} },
+      { name: " " },
+      { localLogin: "admins" },
+    ]) {
       const sent = await send(workspace.app, "PATCH", "/api/v1/workspace", {
         as: workspace.admin,
         body,
@@ -114,11 +131,21 @@ describe("workspace settings", () => {
     });
     expect([changed.status, changed.body]).toEqual([
       200,
-      { name: "Acme", agentGuidance: null, eventRetentionDays: 30 },
+      {
+        name: "Acme",
+        agentGuidance: null,
+        eventRetentionDays: 30,
+        localLogin: "all",
+      },
     ]);
     expect(
       (await send(app, "GET", "/api/v1/workspace", { as: admin })).body,
-    ).toEqual({ name: "Acme", agentGuidance: null, eventRetentionDays: 30 });
+    ).toEqual({
+      name: "Acme",
+      agentGuidance: null,
+      eventRetentionDays: 30,
+      localLogin: "all",
+    });
   });
 
   test("changing event retention keeps the password sign-in policy", async () => {
@@ -130,12 +157,13 @@ describe("workspace settings", () => {
       body: { localLogin: "admins" },
     });
     expect(policy.status).toBe(200);
-    await send(app, "PATCH", "/api/v1/workspace", {
+    const changed = await send(app, "PATCH", "/api/v1/workspace", {
       as: admin,
       body: { eventRetentionDays: 30 },
     });
-    const instance = await send(app, "GET", "/api/v1/instance", {});
-    expect(instance.body).toMatchObject({ localLogin: "admins" });
+    expect(changed.body).toMatchObject({ localLogin: "admins" });
+    const read = await send(app, "GET", "/api/v1/workspace", { as: admin });
+    expect(read.body).toMatchObject({ localLogin: "admins" });
   });
 
   test("the pruning run deletes events older than the stored retention and keeps newer ones", async () => {

@@ -68,60 +68,51 @@ function AcceptInvite({
     },
   });
   const errors = fieldErrors(accept.error);
-  const passwordAllowed =
-    instance.localLogin === "all" || invite.role === "admin";
 
   return (
     <AuthCard
       title={`Join ${instance.workspaceName ?? "Resolay"}`}
       description={`You were invited as ${invite.email}${invite.role === "admin" ? ", an admin" : ""}.`}
     >
-      {passwordAllowed ? null : (
-        <p className="text-ink-muted">
-          Sign in with single sign-on to accept this invite.
-        </p>
-      )}
       <SingleSignOnLinks providers={instance.ssoProviders} />
-      {passwordAllowed ? (
-        <form
-          className="grid gap-4"
-          onSubmit={(event) => {
-            event.preventDefault();
-            accept.mutate(new FormData(event.currentTarget));
-          }}
-        >
-          <TextField
-            label="Your name"
-            name="displayName"
-            required
-            maxLength={100}
-            autoComplete="name"
-            error={errors.get("/displayName")}
-          />
-          <TextField
-            label="Handle"
-            name="handle"
-            required
-            autoComplete="username"
-            hint="Lowercase letters, digits, hyphens, and underscores."
-            error={errors.get("/handle")}
-          />
-          <TextField
-            label="Password"
-            name="password"
-            type="password"
-            required
-            minLength={12}
-            autoComplete="new-password"
-            hint="At least 12 characters."
-            error={errors.get("/password")}
-          />
-          <ErrorAlert error={accept.error} />
-          <Button type="submit" variant="primary" disabled={accept.isPending}>
-            Create account
-          </Button>
-        </form>
-      ) : null}
+      <form
+        className="grid gap-4"
+        onSubmit={(event) => {
+          event.preventDefault();
+          accept.mutate(new FormData(event.currentTarget));
+        }}
+      >
+        <TextField
+          label="Your name"
+          name="displayName"
+          required
+          maxLength={100}
+          autoComplete="name"
+          error={errors.get("/displayName")}
+        />
+        <TextField
+          label="Handle"
+          name="handle"
+          required
+          autoComplete="username"
+          hint="Lowercase letters, digits, hyphens, and underscores."
+          error={errors.get("/handle")}
+        />
+        <TextField
+          label="Password"
+          name="password"
+          type="password"
+          required
+          minLength={12}
+          autoComplete="new-password"
+          hint="At least 12 characters."
+          error={errors.get("/password")}
+        />
+        <ErrorAlert error={accept.error} />
+        <Button type="submit" variant="primary" disabled={accept.isPending}>
+          Create account
+        </Button>
+      </form>
     </AuthCard>
   );
 }

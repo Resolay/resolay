@@ -54,6 +54,14 @@ export async function setUpWorkspace(
   return { ...testDatabase, app, admin: session(sent) };
 }
 
+export async function localLoginNow({
+  app,
+  admin,
+}: Workspace): Promise<unknown> {
+  const read = await send(app, "GET", "/api/v1/workspace", { as: admin });
+  return (read.body as { localLogin: unknown }).localLogin;
+}
+
 export async function adminId(workspace: Workspace): Promise<string> {
   const sent = await send(workspace.app, "GET", "/api/v1/me", {
     as: workspace.admin,

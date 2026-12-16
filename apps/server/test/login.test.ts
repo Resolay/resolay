@@ -1,8 +1,8 @@
 import { User } from "@resolay/schema";
-import { describe, expect, test } from "vitest";
-import { passwordHashOptions } from "../src/auth/secrets.ts";
+import { describe, expect, test, vi } from "vitest";
+import { passwordHashOptions, verifyPassword } from "../src/auth/secrets.ts";
 import { failureLimit } from "../src/auth/throttle.ts";
-import { send, session } from "./client.ts";
+import { publicUrl, send, session, type TestApp } from "./client.ts";
 import {
   addIdentityProvider,
   addUser,
@@ -10,7 +10,14 @@ import {
   memberPassword,
   personalToken,
   setUpWorkspace,
+  type Workspace,
 } from "./fixtures.ts";
+
+vi.mock("../src/auth/secrets.ts", async (importOriginal) => {
+  const secrets =
+    await importOriginal<typeof import("../src/auth/secrets.ts")>();
+  return { ...secrets, verifyPassword: vi.fn(secrets.verifyPassword) };
+});
 
 const login = (email: string, password: string) => ({
   body: { email, password },
@@ -49,25 +56,6 @@ describe("password sign-in", () => {
     expect(cookie).toMatch(/SameSite=Lax/);
     const me = await send(app, "GET", "/api/v1/me", { as: session(sent) });
     expect(me.status).toBe(200);
-  });
-
-  test("a wrong password and an unknown email get the same answer", async () => {
-    const { app } = await setUpWorkspace();
-    const wrong = await send(
-      app,
-      "POST",
-      "/api/v1/auth/login",
-      login("root@example.com", "not the password"),
-    );
-    const unknown = await send(
-      app,
-      "POST",
-      "/api/v1/auth/login",
-      login("nobody@example.com", "not the password"),
-    );
-    expect(wrong.status).toBe(401);
-    expect(unknown.status).toBe(401);
-    expect(wrong.body).toEqual(unknown.body);
   });
 
   test(`a parallel burst of wrong passwords records at most ${failureLimit} failures and blocks the rest`, async () => {
@@ -164,35 +152,193 @@ describe("password sign-in", () => {
   });
 });
 
-describe("the local login policy", () => {
-  test("admins-only refuses members and still admits admins", async () => {
-    const workspace = await setUpWorkspace();
-    const { app, admin } = workspace;
-    await addUser(workspace, "mia");
-    await addIdentityProvider(workspace);
-    const policy = await send(app, "PATCH", "/api/v1/admin/auth-policy", {
-      as: admin,
-      body: { localLogin: "admins" },
-    });
-    expect(policy.body).toEqual({ localLogin: "admins" });
+async function adminsOnly(workspace: Workspace): Promise<void> {
+  await addIdentityProvider(workspace);
+  const policy = await send(
+    workspace.app,
+    "PATCH",
+    "/api/v1/admin/auth-policy",
+    { as: workspace.admin, body: { localLogin: "admins" } },
+  );
+  expect(policy.body).toEqual({ localLogin: "admins" });
+}
 
-    const member = await send(
-      app,
-      "POST",
-      "/api/v1/auth/login",
-      login("mia@example.com", memberPassword),
-    );
-    expect(member.status).toBe(403);
-    expect(member.body).toMatchObject({
-      type: "urn:resolay:problem:local-login-disabled",
+async function rawLogin(app: TestApp, email: string, password: string) {
+  const response = await app.request("/api/v1/auth/login", {
+    method: "POST",
+    headers: { "content-type": "application/json", origin: publicUrl.origin },
+    body: JSON.stringify({ email, password }),
+  });
+  return {
+    status: response.status,
+    headers: [...response.headers],
+    body: await response.text(),
+  };
+}
+
+async function loginAudit(workspace: Workspace, email: string) {
+  const { rows } = await workspace.pool.query(
+    "SELECT outcome, user_id, detail->>'reason' AS reason FROM auth_audit WHERE action = 'login' AND detail->>'email' = $1",
+    [email],
+  );
+  return rows;
+}
+
+async function workspaceWithEveryFailureCause() {
+  const workspace = await setUpWorkspace();
+  const member = await addUser(workspace, "mia", "member", "mia@example.test");
+  const suspended = await addUser(
+    workspace,
+    "sam",
+    "admin",
+    "sam@example.test",
+  );
+  const passwordless = await addUser(
+    workspace,
+    "pat",
+    "admin",
+    "pat@example.test",
+  );
+  await send(workspace.app, "PATCH", `/api/v1/users/${suspended.id}`, {
+    as: workspace.admin,
+    body: { deactivated: true },
+  });
+  await workspace.pool.query(
+    "UPDATE app_user SET password_hash = NULL WHERE actor_id = $1",
+    [passwordless.id],
+  );
+  await adminsOnly(workspace);
+  return {
+    workspace,
+    causes: [
+      {
+        cause: "an unknown email",
+        email: "nobody@example.test",
+        password: memberPassword,
+        audit: { outcome: "failure", user_id: null, reason: null },
+      },
+      {
+        cause: "a wrong password",
+        email: "mia@example.test",
+        password: "not the password",
+        audit: { outcome: "failure", user_id: member.id, reason: null },
+      },
+      {
+        cause: "an account without a password",
+        email: "pat@example.test",
+        password: memberPassword,
+        audit: { outcome: "failure", user_id: passwordless.id, reason: null },
+      },
+      {
+        cause: "a suspended account",
+        email: "sam@example.test",
+        password: memberPassword,
+        audit: {
+          outcome: "denied",
+          user_id: suspended.id,
+          reason: "deactivated",
+        },
+      },
+      {
+        cause: "a member while password sign-in is admins-only",
+        email: "mia@example.test",
+        password: memberPassword,
+        audit: {
+          outcome: "denied",
+          user_id: member.id,
+          reason: "local-login-disabled",
+        },
+      },
+    ],
+  };
+}
+
+describe("a refused password sign-in", () => {
+  test("every cause gets the same status, headers, and body bytes, checks the password once, and audits the real reason", async () => {
+    const { workspace, causes } = await workspaceWithEveryFailureCause();
+    const answers = [];
+    for (const { cause, email, password, audit } of causes) {
+      vi.mocked(verifyPassword).mockClear();
+      const answer = await rawLogin(workspace.app, email, password);
+      expect(vi.mocked(verifyPassword), cause).toHaveBeenCalledOnce();
+      const audited = await loginAudit(workspace, email);
+      expect(audited.at(-1), cause).toEqual(audit);
+      answers.push({ cause, answer });
+    }
+    for (const { cause, answer } of answers) {
+      expect(answer.status, cause).toBe(401);
+      expect(answer.headers, cause).toEqual(answers[0]?.answer.headers);
+      expect(answer.body, cause).toBe(answers[0]?.answer.body);
+    }
+    expect(answers[0]?.answer.headers).toContainEqual([
+      "content-type",
+      "application/problem+json",
+    ]);
+    expect(
+      answers[0]?.answer.headers.some(([name]) => name === "set-cookie"),
+    ).toBe(false);
+    expect(JSON.parse(answers[0]?.answer.body ?? "")).toMatchObject({
+      type: "urn:resolay:problem:invalid-credentials",
     });
+  });
+
+  test(`every cause counts toward the limit of ${failureLimit} failures`, async () => {
+    const { workspace, causes } = await workspaceWithEveryFailureCause();
+    for (const { cause, email, password } of causes) {
+      for (let attempt = 0; attempt < failureLimit; attempt++) {
+        const sent = await rawLogin(workspace.app, email, password);
+        expect(sent.status, cause).toBe(401);
+      }
+      const blocked = await rawLogin(workspace.app, email, password);
+      expect(blocked.status, cause).toBe(429);
+      await workspace.pool.query("DELETE FROM auth_audit");
+    }
+  });
+});
+
+describe("the local login policy", () => {
+  test("admins-only still admits admins", async () => {
+    const workspace = await setUpWorkspace();
+    await adminsOnly(workspace);
     const root = await send(
-      app,
+      workspace.app,
       "POST",
       "/api/v1/auth/login",
       login("root@example.com", adminPassword),
     );
     expect(root.status).toBe(200);
+  });
+
+  test("the unauthenticated instance answer is the same under either policy and names no policy", async () => {
+    const workspace = await setUpWorkspace();
+    const everyone = await send(workspace.app, "GET", "/api/v1/instance");
+    await adminsOnly(workspace);
+    const admins = await send(workspace.app, "GET", "/api/v1/instance");
+    expect(Object.keys(everyone.body as object).sort()).toEqual([
+      "emailConfigured",
+      "setupComplete",
+      "ssoProviders",
+      "vapidPublicKey",
+      "workspaceName",
+    ]);
+    expect(admins.body).toEqual({
+      ...(everyone.body as object),
+      ssoProviders: expect.any(Array),
+    });
+  });
+
+  test("a signed-in caller reads the policy from the workspace", async () => {
+    const workspace = await setUpWorkspace();
+    const mia = await addUser(workspace, "mia", "member", "mia@example.test");
+    const before = await send(workspace.app, "GET", "/api/v1/workspace", {
+      as: mia.credentials,
+    });
+    expect(before.body).toMatchObject({ localLogin: "all" });
+    await adminsOnly(workspace);
+    const after = await send(workspace.app, "GET", "/api/v1/workspace", {
+      as: mia.credentials,
+    });
+    expect(after.body).toMatchObject({ localLogin: "admins" });
   });
 
   test("members cannot change the policy", async () => {

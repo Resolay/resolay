@@ -23,6 +23,7 @@ import {
   identityProvidersQuery,
   instanceQuery,
   meQuery,
+  workspaceQuery,
 } from "../api.ts";
 import { errorAt, fieldErrors, textOf } from "../forms.ts";
 import {
@@ -56,6 +57,7 @@ export async function loadWorkspaceSecurity(
   await Promise.all([
     queryClient.ensureQueryData(identityProvidersQuery),
     queryClient.ensureQueryData(identityProviderPresetsQuery),
+    queryClient.ensureQueryData(workspaceQuery),
   ]);
 }
 
@@ -124,17 +126,18 @@ const passwordSignInChoices: {
 
 function LoginMethods() {
   const { data: instance } = useSuspenseQuery(instanceQuery);
+  const { data: workspace } = useSuspenseQuery(workspaceQuery);
   const queryClient = useQueryClient();
-  const [chosen, choose] = useState(instance.localLogin);
+  const [chosen, choose] = useState(workspace.localLogin);
   const update = useMutation({
     mutationFn: (localLogin: LocalLogin) =>
       api.request(updateAuthPolicyRoute, { body: { localLogin } }),
     onSuccess: ({ localLogin }) =>
       queryClient.setQueryData(
-        instanceQuery.queryKey,
+        workspaceQuery.queryKey,
         (current) => current && { ...current, localLogin },
       ),
-    onError: () => choose(instance.localLogin),
+    onError: () => choose(workspace.localLogin),
   });
   return (
     <Section title="Login methods">
@@ -162,7 +165,7 @@ function LoginMethods() {
           </label>
         ))}
       </fieldset>
-      {instance.localLogin === "admins" &&
+      {workspace.localLogin === "admins" &&
       instance.ssoProviders.length === 0 ? (
         <p className="text-[13px] text-danger">
           No identity provider is enabled, so members cannot sign in. Enable

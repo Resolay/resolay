@@ -17,13 +17,20 @@ export type SignInPaths = {
   identities: readonly LinkedIdentityRef[];
 };
 
+export function passwordSignInAllowed(
+  role: WorkspaceRole,
+  localLogin: LocalLogin,
+): boolean {
+  return localLogin === "all" || role === "admin";
+}
+
 export function canSignInWithout(
   paths: SignInPaths,
   localLogin: LocalLogin,
   removed: (identity: LinkedIdentityRef) => boolean,
 ): boolean {
   const passwordAccepted =
-    paths.hasPassword && (localLogin === "all" || paths.role === "admin");
+    paths.hasPassword && passwordSignInAllowed(paths.role, localLogin);
   return passwordAccepted || paths.identities.some((ref) => !removed(ref));
 }
 

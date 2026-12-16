@@ -2,6 +2,7 @@ import type { OpenAPIHono } from "@hono/zod-openapi";
 import {
   Instance,
   instanceRoute,
+  type LocalLogin,
   loginRoute,
   logoutRoute,
   meRoute,
@@ -9,16 +10,20 @@ import {
   setupRoute,
   type User,
 } from "@resolay/schema";
-import { and, asc, eq, isNull } from "drizzle-orm";
+import { asc, eq } from "drizzle-orm";
 import { audit } from "../../auth/audit.ts";
 import { hashPassword, verifyPassword } from "../../auth/secrets.ts";
 import { endSession, startSession } from "../../auth/sessions.ts";
 import { bootstrapWorkspace } from "../../auth/setup.ts";
+import {
+  localLoginOf,
+  passwordSignInAllowed,
+} from "../../auth/sign-in-paths.ts";
 import { type Attempt, blockedForSeconds } from "../../auth/throttle.ts";
 import { joinedProjects } from "../../db/projects.ts";
 import { actor, appUser, identityProvider } from "../../db/schema.ts";
-import { toUser, userColumns } from "../../db/users.ts";
-import { defaultWorkspaceSettings, readWorkspace } from "../../db/workspace.ts";
+import { toUser, type UserRow, userColumns } from "../../db/users.ts";
+import { readWorkspace } from "../../db/workspace.ts";
 import { readVapidKeys } from "../../push/vapid.ts";
 import type { AppDependencies } from "../app.ts";
 import {
@@ -38,8 +43,32 @@ function passwordHashForUnknownUser(): Promise<string> {
 
 type LoginAttempt =
   | { outcome: "blocked"; blockedFor: number }
-  | { outcome: "invalid" | "local-login-disabled" }
+  | { outcome: "invalid" }
   | { outcome: "signed-in"; user: User; sessionId: string };
+
+type LoginAccount = UserRow & { passwordHash: string | null };
+
+type LoginVerdict =
+  | { outcome: "success"; account: LoginAccount }
+  | { outcome: "failure" }
+  | { outcome: "denied"; reason: "deactivated" | "local-login-disabled" };
+
+function loginVerdict(
+  account: LoginAccount | undefined,
+  hashMatches: boolean,
+  localLogin: LocalLogin,
+): LoginVerdict {
+  if (!account || account.passwordHash === null || !hashMatches) {
+    return { outcome: "failure" };
+  }
+  if (account.deactivatedAt !== null) {
+    return { outcome: "denied", reason: "deactivated" };
+  }
+  if (!passwordSignInAllowed(account.role, localLogin)) {
+    return { outcome: "denied", reason: "local-login-disabled" };
+  }
+  return { outcome: "success", account };
+}
 
 export function registerAuthRoutes(
   app: OpenAPIHono<AppEnv>,
@@ -62,7 +91,6 @@ export function registerAuthRoutes(
       Instance.parse({
         setupComplete: current !== null,
         workspaceName: current?.name ?? null,
-        localLogin: (current?.settings ?? defaultWorkspaceSettings).localLogin,
         ssoProviders,
         emailConfigured,
         vapidPublicKey: vapidKeys?.publicKey ?? null,
@@ -101,35 +129,32 @@ export function registerAuthRoutes(
         .select({ ...userColumns, passwordHash: appUser.passwordHash })
         .from(appUser)
         .innerJoin(actor, eq(actor.id, appUser.actorId))
-        .where(and(eq(appUser.email, email), isNull(actor.deactivatedAt)));
-      const storedHash = account?.passwordHash ?? null;
-      const hashMatches = await verifyPassword(
-        storedHash ?? (await passwordHashForUnknownUser()),
-        password,
-      );
-      const record = (outcome: "failure" | "denied" | "success", extra = {}) =>
-        audit(tx, {
-          action: "login",
-          outcome,
-          userId: account?.id ?? null,
-          ip: client.ip,
-          detail: { ...throttled.detail, ...extra },
-        });
-      if (!account || storedHash === null || !hashMatches) {
-        await record("failure");
-        return { outcome: "invalid" };
-      }
-      const workspace = await readWorkspace(tx);
-      if (
-        workspace?.settings.localLogin === "admins" &&
-        account.role !== "admin"
-      ) {
-        await record("denied", { reason: "local-login-disabled" });
-        return { outcome: "local-login-disabled" };
-      }
-      await record("success");
-      const sessionId = await startSession(tx, account.id, client);
-      return { outcome: "signed-in", user: toUser(account), sessionId };
+        .where(eq(appUser.email, email));
+      const [hashMatches, localLogin] = await Promise.all([
+        verifyPassword(
+          account?.passwordHash ?? (await passwordHashForUnknownUser()),
+          password,
+        ),
+        localLoginOf(tx),
+      ]);
+      const verdict = loginVerdict(account, hashMatches, localLogin);
+      await audit(tx, {
+        action: "login",
+        outcome: verdict.outcome,
+        userId: account?.id ?? null,
+        ip: client.ip,
+        detail: {
+          ...throttled.detail,
+          ...(verdict.outcome === "denied" && { reason: verdict.reason }),
+        },
+      });
+      if (verdict.outcome !== "success") return { outcome: "invalid" };
+      const sessionId = await startSession(tx, verdict.account.id, client);
+      return {
+        outcome: "signed-in",
+        user: toUser(verdict.account),
+        sessionId,
+      };
     });
     switch (attempt.outcome) {
       case "blocked":
@@ -137,8 +162,6 @@ export function registerAuthRoutes(
         return problem(c, "too-many-attempts");
       case "invalid":
         return problem(c, "invalid-credentials");
-      case "local-login-disabled":
-        return problem(c, "local-login-disabled");
       case "signed-in":
         setSessionCookie(c, attempt.sessionId, publicUrl);
         return c.json(attempt.user, 200);
