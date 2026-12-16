@@ -466,6 +466,7 @@ test("the command menu finds tasks by title and by current or earlier identifier
   await (await openWorkspaceMenu(page))
     .getByRole("menuitem", { name: "Sign out" })
     .click();
+  await expect(page).toHaveURL(/\/sign-in/);
   await signIn(page, outsider.credentials);
   await page.keyboard.press("Control+k");
   await menu.getByRole("combobox").fill(word);
