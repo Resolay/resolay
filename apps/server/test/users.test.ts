@@ -1,9 +1,11 @@
 import {
   CreatedPersonalAccessToken,
   InvitePreview,
+  type LocalLogin,
   PersonalAccessToken,
   page,
   User,
+  type WorkspaceRole,
 } from "@resolay/schema";
 import { describe, expect, test } from "vitest";
 import { send, type TestApp } from "./client.ts";
@@ -106,6 +108,62 @@ describe("invites", () => {
     });
     expect(sent.status).toBe(403);
   });
+
+  type PreviewCase = [
+    role: WorkspaceRole,
+    localLogin: LocalLogin,
+    providerEnabled: boolean,
+    breakGlass: boolean,
+    passwordSignIn: boolean,
+  ];
+
+  test.each<PreviewCase>([
+    ["member", "all", false, false, true],
+    ["member", "all", false, true, true],
+    ["member", "all", true, false, true],
+    ["member", "all", true, true, true],
+    ["member", "admins", true, false, false],
+    ["member", "admins", true, true, false],
+    ["admin", "all", false, false, true],
+    ["admin", "all", false, true, true],
+    ["admin", "all", true, false, false],
+    ["admin", "all", true, true, true],
+    ["admin", "admins", true, false, false],
+    ["admin", "admins", true, true, true],
+  ])(
+    "an invite with role %s under localLogin %s with a provider enabled %s and break-glass %s previews passwordSignIn %s, and accepting it with a password agrees",
+    async (role, localLogin, providerEnabled, breakGlass, passwordSignIn) => {
+      const workspace = await setUpWorkspace();
+      const token = await invite(workspace, "invitee@example.test", role);
+      if (providerEnabled) await addIdentityProvider(workspace);
+      if (localLogin === "admins") {
+        const limited = await send(
+          workspace.app,
+          "PATCH",
+          "/api/v1/admin/auth-policy",
+          { as: workspace.admin, body: { localLogin } },
+        );
+        expect(limited.status).toBe(200);
+      }
+      const { app } = breakGlass ? duringBreakGlass(workspace) : workspace;
+      const preview = await send(app, "GET", `/api/v1/invite-tokens/${token}`);
+      expect(InvitePreview.parse(preview.body)).toMatchObject({
+        role,
+        passwordSignIn,
+      });
+      const accepted = await send(
+        app,
+        "POST",
+        `/api/v1/invite-tokens/${token}/accept`,
+        account("invitee"),
+      );
+      expect([accepted.status, accepted.body]).toMatchObject(
+        passwordSignIn
+          ? [201, { role }]
+          : [403, { type: "urn:resolay:problem:local-login-disabled" }],
+      );
+    },
+  );
 
   test("a withdrawn invite stops working", async () => {
     const workspace = await setUpWorkspace();

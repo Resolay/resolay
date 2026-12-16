@@ -1,14 +1,13 @@
 import { randomBytes } from "node:crypto";
 import { expect, type Page, test } from "@playwright/test";
 import {
-  createIdentityProviderRoute,
   createInviteRoute,
-  deleteIdentityProviderRoute,
+  InvitePreview,
   listIdentityProvidersRoute,
   updateAuthPolicyRoute,
 } from "@resolay/schema";
-import type { Client } from "@resolay/sdk";
 import { answered, signedInApi } from "./api.ts";
+import { withEnabledProvider } from "./enabled-provider.ts";
 import { admin } from "./instance.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
@@ -31,40 +30,7 @@ async function openLoginMethods(page: Page) {
   };
 }
 
-async function addEnabledProvider(api: Client) {
-  const suffix = randomBytes(4).toString("hex");
-  const displayName = `Login methods SSO ${suffix}`;
-  const { id } = await api.request(createIdentityProviderRoute, {
-    body: {
-      preset: "generic-oidc",
-      slug: `login-methods-${suffix}`,
-      displayName,
-      fields: {
-        issuer: "https://login-methods.example.test",
-        clientId: "login-methods",
-        clientSecret: "login-methods-secret",
-      },
-    },
-  });
-  return { id, displayName };
-}
-
-async function withEnabledProvider(
-  run: (setup: { api: Client; displayName: string }) => Promise<void>,
-) {
-  const api = await signedInApi(admin);
-  const provider = await addEnabledProvider(api);
-  try {
-    await run({ api, displayName: provider.displayName });
-  } finally {
-    await api.request(updateAuthPolicyRoute, { body: { localLogin: "all" } });
-    await api.request(deleteIdentityProviderRoute, {
-      params: { id: provider.id },
-    });
-  }
-}
-
-test("an admin limits password sign-in to admins, the choice survives a reload, a member invite asks for single sign-on, and an admin invite shows the password form", async ({
+test("an admin limits password sign-in to admins, the choice survives a reload, a member invite's preview offers no password and its page asks for single sign-on, and during break-glass an admin invite's preview offers a password and its page shows the password form", async ({
   page,
   browser,
 }) => {
@@ -90,21 +56,34 @@ test("an admin limits password sign-in to admins, the choice survives a reload, 
         });
         const visitor = await browser.newPage();
         try {
+          const previewed = answered(
+            visitor,
+            "GET",
+            /^\/api\/v1\/invite-tokens\/[^/]+$/,
+          );
           await visitor.goto(invite.url);
+          const preview = InvitePreview.parse(await (await previewed).json());
+          expect(preview).toMatchObject({
+            role,
+            passwordSignIn: role === "admin",
+          });
           await expect(
             visitor.getByRole("heading", { name: /^Join / }),
           ).toBeVisible();
           const createAccount = visitor.getByRole("button", {
             name: "Create account",
           });
+          const password = visitor.getByLabel("Password");
           const askForSingleSignOn = visitor.getByText(
             "Sign in with single sign-on to accept this invite.",
           );
           if (role === "member") {
             await expect(askForSingleSignOn).toBeVisible();
             await expect(createAccount).toHaveCount(0);
+            await expect(password).toHaveCount(0);
           } else {
             await expect(createAccount).toBeVisible();
+            await expect(password).toBeVisible();
             await expect(askForSingleSignOn).toHaveCount(0);
           }
         } finally {

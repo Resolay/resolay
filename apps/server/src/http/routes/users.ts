@@ -141,7 +141,11 @@ export function registerUserRoutes(
     const [row] = await pendingInviteByToken(db, token);
     if (!row) return problem(c, "not-found");
     const { email, role, expiresAt } = toInvite(row);
-    return c.json({ email, role, expiresAt }, 200);
+    const passwordSignIn = passwordSignInAllowed(
+      role,
+      await passwordPolicyOf(db, breakGlass),
+    );
+    return c.json({ email, role, expiresAt, passwordSignIn }, 200);
   });
 
   app.openapi(acceptInviteRoute, async (c) => {

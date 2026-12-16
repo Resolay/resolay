@@ -38,7 +38,12 @@ export const CreatedInvite = Invite.extend({
 export type CreatedInvite = z.infer<typeof CreatedInvite>;
 
 export const InvitePreview = z
-  .object({ email: Email, role: WorkspaceRole, expiresAt: z.iso.datetime() })
+  .object({
+    email: Email,
+    role: WorkspaceRole,
+    expiresAt: z.iso.datetime(),
+    passwordSignIn: z.boolean(),
+  })
   .openapi("InvitePreview");
 export type InvitePreview = z.infer<typeof InvitePreview>;
 

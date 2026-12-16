@@ -75,11 +75,7 @@ function AcceptInvite({
       description={`You were invited as ${invite.email}${invite.role === "admin" ? ", an admin" : ""}.`}
     >
       <SingleSignOnLinks providers={instance.ssoProviders} />
-      {invite.role === "member" && !instance.passwordSignIn ? (
-        <p className="text-[13px] text-ink-muted">
-          Sign in with single sign-on to accept this invite.
-        </p>
-      ) : (
+      {invite.passwordSignIn ? (
         <form
           className="grid gap-4"
           onSubmit={(event) => {
@@ -118,6 +114,10 @@ function AcceptInvite({
             Create account
           </Button>
         </form>
+      ) : (
+        <p className="text-[13px] text-ink-muted">
+          Sign in with single sign-on to accept this invite.
+        </p>
       )}
     </AuthCard>
   );
