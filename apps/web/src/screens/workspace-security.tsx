@@ -6,16 +6,10 @@ import {
   type IdentityProvider,
   type IdentityProviderPreset,
   type JitProvisioning,
-  type LocalLogin,
   updateAuthPolicyRoute,
   updateIdentityProviderRoute,
 } from "@resolay/schema";
-import {
-  type QueryClient,
-  useMutation,
-  useQueryClient,
-  useSuspenseQuery,
-} from "@tanstack/react-query";
+import { type QueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { Fragment, useId, useState } from "react";
 import {
   api,
@@ -109,87 +103,53 @@ function IdentityProviders() {
   );
 }
 
-const passwordSignInChoices: {
-  value: LocalLogin;
-  label: string;
-  hint: string;
-}[] = [
-  {
-    value: "all",
-    label: "Everyone",
-    hint: "Members may sign in with a password.",
-  },
-  {
-    value: "admins",
-    label: "Admins only",
-    hint: "Members sign in through an identity provider, so this needs at least one enabled. Admins use a password only during break-glass.",
-  },
-];
+const passwordSignInHint =
+  "Admins and members may sign in with a password. While it is off, everyone signs in through an identity provider.";
 
-function adminPasswordRule(breakGlass: boolean, providerEnabled: boolean) {
-  if (breakGlass) {
-    return "Break-glass is on, so admins can sign in with a password until RESOLAY_BREAK_GLASS is off again.";
-  }
-  if (providerEnabled) {
-    return "Admins sign in through an identity provider. They can use a password only while the server runs with RESOLAY_BREAK_GLASS=on.";
-  }
-  return "No identity provider is enabled, so admins sign in with a password.";
-}
+const passwordSignInNeedsProvider =
+  "Enable an identity provider before turning password sign-in off.";
+
+const shownPasswordSignIn = [
+  authPolicyQuery.queryKey,
+  workspaceQuery.queryKey,
+  instanceQuery.queryKey,
+];
 
 function LoginMethods() {
   const { data: instance } = useSuspenseQuery(instanceQuery);
-  const { data: workspace } = useSuspenseQuery(workspaceQuery);
   const { data: policy } = useSuspenseQuery(authPolicyQuery);
-  const queryClient = useQueryClient();
-  const [chosen, choose] = useState(workspace.localLogin);
-  const update = useMutation({
-    mutationFn: (localLogin: LocalLogin) =>
-      api.request(updateAuthPolicyRoute, { body: { localLogin } }),
-    onSuccess: (saved) => {
-      queryClient.setQueryData(authPolicyQuery.queryKey, saved);
-      queryClient.setQueryData(
-        workspaceQuery.queryKey,
-        (current) => current && { ...current, localLogin: saved.localLogin },
-      );
-    },
-    onError: () => choose(workspace.localLogin),
-  });
+  const update = useInvalidatingWrite(
+    shownPasswordSignIn,
+    (passwordSignIn: boolean) =>
+      api.request(updateAuthPolicyRoute, { body: { passwordSignIn } }),
+  );
+  const [chosen, choose] = useState<boolean | null>(null);
+  const shownOn = chosen ?? policy.passwordSignIn;
+  const keptOn = policy.passwordSignIn && instance.ssoProviders.length === 0;
+  const hintId = useId();
   return (
     <Section title="Login methods">
-      <fieldset className="grid gap-3">
-        <legend className="mb-3 text-[13px] font-medium">
+      <div className="grid gap-1">
+        <label className="flex items-center gap-2 text-[13px] font-medium">
+          <input
+            type="checkbox"
+            role="switch"
+            aria-checked={shownOn}
+            checked={shownOn}
+            disabled={keptOn || chosen !== null}
+            onChange={(event) => {
+              const on = event.currentTarget.checked;
+              choose(on);
+              update.mutate(on, { onSettled: () => choose(null) });
+            }}
+            aria-describedby={hintId}
+          />
           Password sign-in
-        </legend>
-        {passwordSignInChoices.map(({ value, label, hint }) => (
-          <label key={value} className="flex items-start gap-2">
-            <input
-              type="radio"
-              name="localLogin"
-              value={value}
-              checked={chosen === value}
-              onChange={() => {
-                choose(value);
-                update.mutate(value);
-              }}
-              className="mt-1"
-            />
-            <span className="grid gap-0.5">
-              <span className="text-[13px] font-medium">{label}</span>
-              <span className="text-xs text-ink-muted">{hint}</span>
-            </span>
-          </label>
-        ))}
-      </fieldset>
-      <p className="text-[13px] text-ink-muted">
-        {adminPasswordRule(policy.breakGlass, instance.ssoProviders.length > 0)}
-      </p>
-      {workspace.localLogin === "admins" &&
-      instance.ssoProviders.length === 0 ? (
-        <p className="text-[13px] text-danger">
-          No identity provider is enabled, so members cannot sign in. Enable
-          one, or choose Everyone.
+        </label>
+        <p id={hintId} className="text-xs text-ink-muted">
+          {keptOn ? passwordSignInNeedsProvider : passwordSignInHint}
         </p>
-      ) : null}
+      </div>
       <ErrorAlert error={update.error} />
     </Section>
   );
@@ -197,7 +157,7 @@ function LoginMethods() {
 
 const shownProviders = [
   identityProvidersQuery.queryKey,
-  instanceQuery.queryKey,
+  ...shownPasswordSignIn,
 ];
 
 function settingsInputsOf(form: FormData): ProviderSettingsInputs {
@@ -227,6 +187,7 @@ function NewProviderForm({
   firstPreset: IdentityProviderPreset;
   onClose: () => void;
 }) {
+  const { data: policy } = useSuspenseQuery(authPolicyQuery);
   const [preset, setPreset] = useState(firstPreset);
   const [slug, setSlug] = useState("");
   const create = useInvalidatingWrite(
@@ -248,8 +209,16 @@ function NewProviderForm({
             textOf(form, `fields.${name}`),
           ]),
         );
+        const passwordSignIn = form.has("passwordSignIn");
+        const body = createBodyOf(preset, {
+          ...settingsInputsOf(form),
+          slug,
+          fields,
+        });
         create.mutate(
-          createBodyOf(preset, { ...settingsInputsOf(form), slug, fields }),
+          passwordSignIn === policy.passwordSignIn
+            ? body
+            : { ...body, passwordSignIn },
           { onSuccess: onClose },
         );
       }}
@@ -320,6 +289,12 @@ function NewProviderForm({
           configPointer=""
         />
       </Fragment>
+      <CheckboxField
+        label="Password sign-in"
+        name="passwordSignIn"
+        defaultChecked={policy.passwordSignIn}
+        hint={`${passwordSignInHint} Turning it off needs this provider or another to be enabled.`}
+      />
       {errors.size === 0 ? <ErrorAlert error={create.error} /> : null}
       <div className="flex gap-2">
         <Button type="submit" variant="primary" disabled={create.isPending}>

@@ -8,8 +8,8 @@ import {
   meRoute,
   Scope,
   setupRoute,
+  signInWithLinkRoute,
   type User,
-  useSignInLinkRoute,
 } from "@resolay/schema";
 import { asc, eq } from "drizzle-orm";
 import { audit } from "../../auth/audit.ts";
@@ -180,7 +180,7 @@ export function registerAuthRoutes(
     return c.json({ email: toUser(account).email }, 200);
   });
 
-  app.openapi(useSignInLinkRoute, async (c) => {
+  app.openapi(signInWithLinkRoute, async (c) => {
     const { token } = c.req.valid("param");
     const client = clientInfo(c);
     const attempt = await db.transaction(

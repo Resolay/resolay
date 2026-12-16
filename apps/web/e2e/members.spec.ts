@@ -1,12 +1,10 @@
 import { randomBytes } from "node:crypto";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { createInviteRoute, updateUserRoute } from "@resolay/schema";
-import { withEnabledProvider } from "./enabled-provider.ts";
 import { admin, serverUrl } from "./instance.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
-import { holdingSignInPolicy } from "./sign-in-policy-lock.ts";
 
 test.use({ permissions: ["clipboard-read", "clipboard-write"] });
 
@@ -231,42 +229,6 @@ test("changing a member's role to Admin lists them as an admin", async ({
   await expect(roleOf(rowOf(table, reader.user.email))).toHaveText("Admin");
 });
 
-test("while an identity provider is enabled, choosing Admin for a member who cannot use single sign-on warns that they can sign in with a password only during break-glass, choosing Member hides the warning, and Save still promotes them", async ({
-  page,
-}) => {
-  await holdingSignInPolicy(() =>
-    withEnabledProvider(async ({ api }) => {
-      const { project } = await workspace();
-      const reader = await newReader(api, project);
-      const name = reader.user.displayName;
-      await signIn(page, admin, { at: "/sign-in/password" });
-      const table = await openMembers(page);
-      const row = rowOf(table, reader.user.email);
-      await expect(roleOf(row)).toHaveText("Member");
-
-      await chooseAction(page, row, name, "Change role…");
-      const dialog = page.getByRole("dialog", { name: "Change role" });
-      const role = dialog.getByLabel("Role", { exact: true });
-      const warning = dialog.getByText(
-        `${name} cannot sign in with single sign-on. As an admin, they can sign in with a password only while break-glass is on.`,
-        { exact: true },
-      );
-      await expect(role).toHaveValue("member");
-      await expect(warning).toHaveCount(0);
-      await role.selectOption({ label: "Admin" });
-      await expect(warning).toBeVisible();
-      await role.selectOption({ label: "Member" });
-      await expect(warning).toHaveCount(0);
-
-      await role.selectOption({ label: "Admin" });
-      await expect(warning).toBeVisible();
-      await dialog.getByRole("button", { name: "Save" }).click();
-      await expect(dialog).toHaveCount(0);
-      await expect(roleOf(row)).toHaveText("Admin");
-    }),
-  );
-});
-
 test("the break-glass admin's row carries a badge and the command that changes it, and offers no actions", async ({
   page,
 }) => {
@@ -383,10 +345,10 @@ test("inviting the email of a person who already has an account shows the error 
   );
 });
 
-test.describe("with password sign-in limited to admins", () => {
+test.describe("with password sign-in off", () => {
   test.use({ serviceWorkers: "block" });
 
-  test("inviting a member notes that they must sign in through single sign-on, and inviting an admin does not", async ({
+  test("inviting a member or an admin notes that they sign in through single sign-on", async ({
     page,
   }) => {
     await signIn(page, admin);
@@ -394,21 +356,28 @@ test.describe("with password sign-in limited to admins", () => {
       const response = await route.fetch();
       await route.fulfill({
         response,
-        json: { ...(await response.json()), localLogin: "admins" },
+        json: { ...(await response.json()), passwordSignIn: false },
       });
     });
     await openMembers(page);
     const dialog = await openInvite(page);
     const note = dialog.getByText(
-      "Password sign-in is limited to admins, so this member must sign in through single sign-on.",
+      "Password sign-in is off, so they sign in through single sign-on.",
     );
     await expect(note).toBeVisible();
     const role = dialog.getByLabel("Invite as", { exact: true });
     await role.selectOption({ label: "Admin" });
-    await expect(note).toHaveCount(0);
-    await role.selectOption({ label: "Member" });
     await expect(note).toBeVisible();
   });
+});
+
+test("with password sign-in on, the invite dialog adds no sign-in note", async ({
+  page,
+}) => {
+  await signIn(page, admin);
+  await openMembers(page);
+  const dialog = await openInvite(page);
+  await expect(dialog.getByText("Password sign-in is off")).toHaveCount(0);
 });
 
 test("at 390 pixels wide the Members page does not scroll sideways, shows each person's email under their name, and a row's actions open", async ({

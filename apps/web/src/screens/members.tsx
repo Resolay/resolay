@@ -1,7 +1,6 @@
 import {
   createInviteRoute,
   deleteInviteRoute,
-  type ManagedUser,
   type UpdateUser,
   type User,
   updateUserRoute,
@@ -17,7 +16,6 @@ import { type ComponentProps, type ReactNode, useRef, useState } from "react";
 import {
   actorsQuery,
   api,
-  instanceQuery,
   invitesQuery,
   meQuery,
   usersQuery,
@@ -35,7 +33,6 @@ import {
   type MemberStatus,
   memberRowsOf,
   nameOf,
-  promotionNeedsBreakGlass,
   roleLabels,
   roleOf,
   statusLabels,
@@ -395,25 +392,12 @@ function dialogOf(
   }
 }
 
-function ChangeRole({
-  user,
-  onDone,
-}: {
-  user: ManagedUser;
-  onDone: () => void;
-}) {
-  const { data: instance } = useSuspenseQuery(instanceQuery);
+function ChangeRole({ user, onDone }: { user: User; onDone: () => void }) {
   const [role, setRole] = useState(user.role);
   const update = useInvalidatingWrite(shownPeople, (role: WorkspaceRole) =>
     updateUser(user, { role }),
   );
   const errors = fieldErrors(update.error);
-  const warned = promotionNeedsBreakGlass({
-    from: user.role,
-    to: role,
-    singleSignOn: user.singleSignOn,
-    providerEnabled: instance.ssoProviders.length > 0,
-  });
   return (
     <form
       className="grid gap-4"
@@ -422,21 +406,13 @@ function ChangeRole({
         update.mutate(role, { onSuccess: onDone });
       }}
     >
-      <div className="grid gap-1.5">
-        <ChoiceField
-          label="Role"
-          choices={roleOptions}
-          value={role}
-          onChange={setRole}
-          error={errors.get("/role")}
-        />
-        {warned ? (
-          <p className="text-xs text-ink-muted">
-            {user.displayName} cannot sign in with single sign-on. As an admin,
-            they can sign in with a password only while break-glass is on.
-          </p>
-        ) : null}
-      </div>
+      <ChoiceField
+        label="Role"
+        choices={roleOptions}
+        value={role}
+        onChange={setRole}
+        error={errors.get("/role")}
+      />
       {errors.size === 0 ? <ErrorAlert error={update.error} /> : null}
       <div className="flex justify-end gap-2">
         <DialogClose asChild>
@@ -543,12 +519,11 @@ function InviteForm({ onDone }: { onDone: () => void }) {
           onChange={setRole}
           error={errors.get("/role")}
         />
-        {workspace.localLogin === "admins" && role === "member" ? (
+        {workspace.passwordSignIn ? null : (
           <p className="text-xs text-ink-muted">
-            Password sign-in is limited to admins, so this member must sign in
-            through single sign-on.
+            Password sign-in is off, so they sign in through single sign-on.
           </p>
-        ) : null}
+        )}
       </div>
       {errors.size === 0 && emailError === undefined ? (
         <ErrorAlert error={create.error} />

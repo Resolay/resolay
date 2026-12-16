@@ -51,6 +51,7 @@ import { Pending, RouteError } from "./screens/route-error.tsx";
 import { SecurityAndAccessScreen } from "./screens/security-and-access.tsx";
 import { SetupScreen } from "./screens/setup.tsx";
 import { SignInScreen } from "./screens/sign-in.tsx";
+import { SignInLinkScreen } from "./screens/sign-in-link.tsx";
 import { loadTask, TaskScreen } from "./screens/task.tsx";
 import {
   ApiSettingsScreen,
@@ -112,28 +113,14 @@ const signInRoute = createRoute({
   validateSearch: signInSearch,
   beforeLoad: leaveSignInPage,
   component: function SignInRoute() {
-    return (
-      <SignInScreen
-        redirect={signInRoute.useSearch().redirect}
-        alwaysShowPassword={false}
-      />
-    );
+    return <SignInScreen redirect={signInRoute.useSearch().redirect} />;
   },
 });
 
-const passwordSignInRoute = createRoute({
+const signInLinkRoute = createRoute({
   getParentRoute: () => rootRoute,
-  path: "/sign-in/password",
-  validateSearch: signInSearch,
-  beforeLoad: leaveSignInPage,
-  component: function PasswordSignInRoute() {
-    return (
-      <SignInScreen
-        redirect={passwordSignInRoute.useSearch().redirect}
-        alwaysShowPassword
-      />
-    );
-  },
+  path: "/sign-in/link",
+  component: SignInLinkScreen,
 });
 
 const inviteRoute = createRoute({
@@ -407,7 +394,7 @@ const taskRoute = createRoute({
 const routeTree = rootRoute.addChildren([
   setupRoute,
   signInRoute,
-  passwordSignInRoute,
+  signInLinkRoute,
   inviteRoute,
   emailUnsubscribeRoute,
   appRoute.addChildren([

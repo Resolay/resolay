@@ -2,60 +2,60 @@ import { randomBytes } from "node:crypto";
 import { expect, type Page, test } from "@playwright/test";
 import {
   createInviteRoute,
+  deleteIdentityProviderRoute,
   InvitePreview,
   listIdentityProvidersRoute,
   updateAuthPolicyRoute,
 } from "@resolay/schema";
 import { answered, signedInApi } from "./api.ts";
+import { breakGlassLink } from "./break-glass.ts";
 import { withEnabledProvider } from "./enabled-provider.ts";
 import { admin } from "./instance.ts";
-import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { holdingSignInPolicy } from "./sign-in-policy-lock.ts";
 import { openSettings } from "./workspace-menu.ts";
 
-async function openLoginMethods(page: Page) {
-  await signIn(page, admin, { at: "/sign-in/password" });
+async function openSecurity(page: Page) {
+  await signIn(page, admin);
   const nav = await openSettings(page);
   await nav.getByRole("link", { name: "Security", exact: true }).click();
   const section = page.getByRole("region", {
     name: "Login methods",
     exact: true,
   });
-  const choices = section.getByRole("group", { name: "Password sign-in" });
   return {
     section,
-    everyone: choices.getByRole("radio", { name: /^Everyone/ }),
-    adminsOnly: choices.getByRole("radio", { name: /^Admins only/ }),
+    passwordSignIn: section.getByRole("switch", { name: "Password sign-in" }),
   };
 }
 
-test("an admin limits password sign-in to admins, the choice survives a reload, a member invite's preview offers no password and its page asks for single sign-on, and during break-glass an admin invite's preview offers a password and its page shows the password form", async ({
+test("an admin turns password sign-in off, the choice survives a reload, invites for members and admins alike ask for single sign-on, and the sign-in page has no password form", async ({
   page,
   browser,
 }) => {
   await holdingSignInPolicy(() =>
-    withEnabledProvider(async ({ api }) => {
-      const { everyone, adminsOnly } = await openLoginMethods(page);
-      await expect(everyone).toBeChecked();
+    withEnabledProvider(async ({ api, displayName }) => {
+      const { passwordSignIn } = await openSecurity(page);
+      await expect(passwordSignIn).toBeChecked();
+      await expect(passwordSignIn).toBeEnabled();
 
       const saved = answered(page, "PATCH", /^\/api\/v1\/admin\/auth-policy$/);
-      await adminsOnly.check();
+      await passwordSignIn.uncheck();
       const response = await saved;
       expect([response.status(), await response.json()]).toEqual([
         200,
-        { localLogin: "admins", breakGlass: true },
+        { passwordSignIn: false },
       ]);
       await page.reload();
-      await expect(adminsOnly).toBeChecked();
+      await expect(passwordSignIn).not.toBeChecked();
 
       const suffix = randomBytes(4).toString("hex");
-      for (const role of ["member", "admin"] as const) {
-        const invite = await api.request(createInviteRoute, {
-          body: { email: `${role}-${suffix}@example.test`, role },
-        });
-        const visitor = await browser.newPage();
-        try {
+      const visitor = await browser.newPage();
+      try {
+        for (const role of ["member", "admin"] as const) {
+          const invite = await api.request(createInviteRoute, {
+            body: { email: `${role}-${suffix}@example.test`, role },
+          });
           const previewed = answered(
             visitor,
             "GET",
@@ -63,115 +63,31 @@ test("an admin limits password sign-in to admins, the choice survives a reload, 
           );
           await visitor.goto(invite.url);
           const preview = InvitePreview.parse(await (await previewed).json());
-          expect(preview).toMatchObject({
-            role,
-            passwordSignIn: role === "admin",
-          });
+          expect(preview).toMatchObject({ role, passwordSignIn: false });
           await expect(
-            visitor.getByRole("heading", { name: /^Join / }),
+            visitor.getByText(
+              "Sign in with single sign-on to accept this invite.",
+            ),
           ).toBeVisible();
-          const createAccount = visitor.getByRole("button", {
-            name: "Create account",
-          });
-          const password = visitor.getByLabel("Password");
-          const askForSingleSignOn = visitor.getByText(
-            "Sign in with single sign-on to accept this invite.",
-          );
-          if (role === "member") {
-            await expect(askForSingleSignOn).toBeVisible();
-            await expect(createAccount).toHaveCount(0);
-            await expect(password).toHaveCount(0);
-          } else {
-            await expect(createAccount).toBeVisible();
-            await expect(password).toBeVisible();
-            await expect(askForSingleSignOn).toHaveCount(0);
-          }
-        } finally {
-          await visitor.close();
+          await expect(visitor.getByLabel("Password")).toHaveCount(0);
         }
-      }
-    }),
-  );
-});
 
-test("under Admins only with a provider enabled the sign-in page has no password field and names no policy, and on the password page a member's right password gets the same message as a wrong one", async ({
-  page,
-}) => {
-  await holdingSignInPolicy(() =>
-    withEnabledProvider(async ({ api, displayName }) => {
-      const { project } = await workspace();
-      const member = await newReader(api, project);
-      await api.request(updateAuthPolicyRoute, {
-        body: { localLogin: "admins" },
-      });
-      await page.goto("/sign-in");
-      const body = page.locator("body");
-      await expect(
-        page.getByRole("link", { name: `Continue with ${displayName}` }),
-      ).toBeVisible();
-      await expect(page.getByLabel("Password")).toHaveCount(0);
-      await expect(page.getByRole("button", { name: "Sign in" })).toHaveCount(
-        0,
-      );
-      await expect(body).not.toContainText(/admin|break-glass|password/i);
-
-      await page.goto("/sign-in/password");
-      await expect(body).not.toContainText(/admin|break-glass/i);
-      const alert = page.getByRole("alert");
-      const attempt = async (password: string) => {
-        await page.getByLabel("Email").fill(member.credentials.email);
-        await page.getByLabel("Password").fill(password);
-        const refused = answered(page, "POST", /^\/api\/v1\/auth\/login$/);
-        await page.getByRole("button", { name: "Sign in" }).click();
-        expect((await refused).status()).toBe(401);
-      };
-      await attempt("not the member password");
-      await expect(alert).toBeVisible();
-      const wrongPassword = await alert.textContent();
-      await attempt(member.credentials.password);
-      await expect(alert).toHaveText(wrongPassword ?? "");
-      await expect(body).not.toContainText(/admin|break-glass/i);
-    }),
-  );
-});
-
-test("during break-glass an admin signs in on the password page and sees the notice on every page, and a member does not", async ({
-  page,
-  browser,
-}) => {
-  const notice =
-    "Break-glass is on. Admins can sign in with a password. Set RESOLAY_BREAK_GLASS=off and restart the server when you are done.";
-  await holdingSignInPolicy(() =>
-    withEnabledProvider(async ({ api }) => {
-      const { project } = await workspace();
-      const member = await newReader(api, project);
-      await api.request(updateAuthPolicyRoute, {
-        body: { localLogin: "admins" },
-      });
-      const { section } = await openLoginMethods(page);
-      await expect(page.getByText(notice)).toBeVisible();
-      await expect(section).toContainText(
-        "Break-glass is on, so admins can sign in with a password until RESOLAY_BREAK_GLASS is off again.",
-      );
-      await page.goto("/");
-      await expect(
-        page.getByRole("heading", { name: "My tasks" }),
-      ).toBeVisible();
-      await expect(page.getByText(notice)).toBeVisible();
-
-      await api.request(updateAuthPolicyRoute, { body: { localLogin: "all" } });
-      const memberPage = await browser.newPage();
-      try {
-        await signIn(memberPage, member.credentials);
-        await expect(memberPage.getByText(notice)).toHaveCount(0);
+        await visitor.goto("/sign-in");
+        await expect(
+          visitor.getByRole("link", { name: `Continue with ${displayName}` }),
+        ).toBeVisible();
+        await expect(visitor.getByLabel("Password")).toHaveCount(0);
+        await expect(
+          visitor.getByRole("button", { name: "Sign in" }),
+        ).toHaveCount(0);
       } finally {
-        await memberPage.close();
+        await visitor.close();
       }
     }),
   );
 });
 
-test("Admins only is refused while no identity provider is enabled, the section shows why, and Everyone stays chosen", async ({
+test("while no identity provider is enabled the switch stays on, cannot be turned off, and says why", async ({
   page,
 }) => {
   await holdingSignInPolicy(async () => {
@@ -179,33 +95,25 @@ test("Admins only is refused while no identity provider is enabled, the section 
     const providers = await api.requestAll(listIdentityProvidersRoute);
     expect(providers.filter(({ enabled }) => enabled)).toEqual([]);
 
-    const { section, everyone, adminsOnly } = await openLoginMethods(page);
-    await expect(section).toContainText(
-      "Members sign in through an identity provider, so this needs at least one enabled.",
+    const { section, passwordSignIn } = await openSecurity(page);
+    await expect(passwordSignIn).toBeChecked();
+    await expect(passwordSignIn).toBeDisabled();
+    await expect(passwordSignIn).toHaveAccessibleDescription(
+      "Enable an identity provider before turning password sign-in off.",
     );
-    await expect(everyone).toBeChecked();
-    const refused = answered(page, "PATCH", /^\/api\/v1\/admin\/auth-policy$/);
-    await adminsOnly.click();
-    expect((await refused).status()).toBe(409);
-    await expect(section.getByRole("alert")).toHaveText(
-      "No identity provider is enabled, so members could not sign in. Enable one first.",
-    );
-    await expect(everyone).toBeChecked();
-    await expect(adminsOnly).not.toBeChecked();
-    await page.reload();
-    await expect(everyone).toBeChecked();
+    await expect(section).not.toContainText(/break-glass|admins only/i);
   });
 });
 
-test("under Admins only, disabling or deleting the last enabled identity provider is refused and the screen shows why", async ({
+test("while password sign-in is off, disabling or deleting the last enabled identity provider is refused and the screen shows why", async ({
   page,
 }) => {
   await holdingSignInPolicy(() =>
-    withEnabledProvider(async ({ api, displayName }) => {
-      await api.request(updateAuthPolicyRoute, {
-        body: { localLogin: "admins" },
-      });
-      await openLoginMethods(page);
+    withEnabledProvider(async ({ displayName }) => {
+      const { passwordSignIn } = await openSecurity(page);
+      await passwordSignIn.uncheck();
+      await expect(passwordSignIn).not.toBeChecked();
+      await expect(passwordSignIn).toBeEnabled();
       const provider = page.getByRole("region", { name: displayName });
       await expect(
         provider.getByText("OpenID Connect · Enabled"),
@@ -218,12 +126,9 @@ test("under Admins only, disabling or deleting the last enabled identity provide
       await edit.getByLabel("Enabled", { exact: true }).uncheck();
       await edit.getByRole("button", { name: "Save" }).click();
       await expect(edit.getByRole("alert")).toHaveText(
-        "Disabling this provider would leave members no way to sign in, because it is the only enabled identity provider and password sign-in is limited to admins.",
+        "Disabling this provider would leave members no way to sign in, because it is the only enabled identity provider and password sign-in is off.",
       );
       await edit.getByRole("button", { name: "Cancel" }).click();
-      await expect(
-        provider.getByText("OpenID Connect · Enabled"),
-      ).toBeVisible();
 
       await provider.getByRole("button", { name: "Delete" }).click();
       const dialog = page.getByRole("dialog", {
@@ -231,7 +136,7 @@ test("under Admins only, disabling or deleting the last enabled identity provide
       });
       await dialog.getByRole("button", { name: "Delete" }).click();
       await expect(dialog.getByRole("alert")).toHaveText(
-        "Deleting this provider would leave members no way to sign in, because it is the only enabled identity provider and password sign-in is limited to admins.",
+        "Deleting this provider would leave members no way to sign in, because it is the only enabled identity provider and password sign-in is off.",
       );
       await dialog.getByRole("button", { name: "Cancel" }).click();
       await expect(dialog).toBeHidden();
@@ -243,35 +148,102 @@ test("under Admins only, disabling or deleting the last enabled identity provide
   );
 });
 
-test.describe("a workspace already limited to admins with no enabled provider", () => {
-  test.use({ serviceWorkers: "block" });
-
-  test("shows a warning, and choosing Everyone clears it", async ({ page }) => {
-    await holdingSignInPolicy(async () => {
-      await page.route("**/api/v1/instance", async (route) => {
-        const response = await route.fetch();
-        await route.fulfill({
-          response,
-          json: { ...(await response.json()), ssoProviders: [] },
-        });
-      });
-      await page.route("**/api/v1/workspace", async (route) => {
-        const response = await route.fetch();
-        await route.fulfill({
-          response,
-          json: { ...(await response.json()), localLogin: "admins" },
-        });
-      });
-      const { section, everyone, adminsOnly } = await openLoginMethods(page);
-      const warning = section.getByText(
-        "No identity provider is enabled, so members cannot sign in. Enable one, or choose Everyone.",
+test("adding an identity provider with password sign-in unchecked adds it and turns password sign-in off together", async ({
+  page,
+}) => {
+  await holdingSignInPolicy(async () => {
+    const api = await signedInApi(admin);
+    const slug = `added-${randomBytes(4).toString("hex")}`;
+    try {
+      const { passwordSignIn } = await openSecurity(page);
+      await expect(passwordSignIn).toBeDisabled();
+      await page.getByRole("button", { name: "Add identity provider" }).click();
+      const form = page.getByRole("form", { name: "New identity provider" });
+      await form
+        .getByLabel("Provider", { exact: true })
+        .selectOption({ label: "OpenID Connect" });
+      await form.getByLabel("Slug", { exact: true }).fill(slug);
+      await form.getByLabel("Display name", { exact: true }).fill(slug);
+      await form
+        .getByLabel("Issuer URL", { exact: true })
+        .fill("https://added.example.test");
+      await form.getByLabel("Client ID", { exact: true }).fill("added-client");
+      await form
+        .getByLabel("Client secret", { exact: true })
+        .fill("added-client-secret");
+      const choice = form.getByLabel("Password sign-in", { exact: true });
+      await expect(choice).toBeChecked();
+      await choice.uncheck();
+      const created = answered(
+        page,
+        "POST",
+        /^\/api\/v1\/admin\/identity-providers$/,
       );
-      await expect(adminsOnly).toBeChecked();
-      await expect(warning).toBeVisible();
-      const saved = answered(page, "PATCH", /^\/api\/v1\/admin\/auth-policy$/);
-      await everyone.check();
-      expect((await saved).status()).toBe(200);
-      await expect(warning).toHaveCount(0);
-    });
+      await form.getByRole("button", { name: "Add identity provider" }).click();
+      expect((await created).status()).toBe(201);
+      await expect(page.getByRole("region", { name: slug })).toBeVisible();
+      await expect(passwordSignIn).not.toBeChecked();
+      await expect(passwordSignIn).toBeEnabled();
+    } finally {
+      await api.request(updateAuthPolicyRoute, {
+        body: { passwordSignIn: true },
+      });
+      const providers = await api.requestAll(listIdentityProvidersRoute);
+      for (const provider of providers.filter((p) => p.slug === slug)) {
+        await api.request(deleteIdentityProviderRoute, {
+          params: { id: provider.id },
+        });
+      }
+    }
   });
+});
+
+test("a break-glass link opens a page naming the admin, signs in only when its button is pressed, even while password sign-in is off, and works once", async ({
+  page,
+  browser,
+}) => {
+  await holdingSignInPolicy(() =>
+    withEnabledProvider(async ({ api }) => {
+      await api.request(updateAuthPolicyRoute, {
+        body: { passwordSignIn: false },
+      });
+      const link = await breakGlassLink(admin.email);
+      expect(new URL(link).pathname).toBe("/sign-in/link");
+
+      const signInAs = page.getByRole("button", {
+        name: `Sign in as ${admin.email}`,
+      });
+      await page.goto(link);
+      await expect(
+        page.getByRole("heading", { name: "Sign in with a link" }),
+      ).toBeVisible();
+      await expect(signInAs).toBeVisible();
+      await page.reload();
+      await expect(signInAs).toBeVisible();
+
+      const used = answered(page, "POST", /^\/api\/v1\/sign-in-links\/[^/]+$/);
+      await signInAs.click();
+      expect((await used).status()).toBe(200);
+      await expect(
+        page.getByRole("heading", { name: "My tasks" }),
+      ).toBeVisible();
+
+      const again = await browser.newPage();
+      try {
+        await again.goto(link);
+        await expect(
+          again.getByRole("heading", {
+            name: "This sign-in link does not work",
+          }),
+        ).toBeVisible();
+        await expect(
+          again.getByText(
+            "It is unknown, already used, or expired. Ask the server operator for a new one.",
+          ),
+        ).toBeVisible();
+      } finally {
+        await again.close();
+      }
+    }),
+  );
 });

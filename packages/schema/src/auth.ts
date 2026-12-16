@@ -160,10 +160,10 @@ export const getSignInLinkRoute = createRoute({
   },
 });
 
-export const useSignInLinkRoute = createRoute({
+export const signInWithLinkRoute = createRoute({
   method: "post",
   path: "/api/v1/sign-in-links/{token}",
-  operationId: "useSignInLink",
+  operationId: "signInWithLink",
   request: { params: signInLinkParams },
   responses: {
     200: {
