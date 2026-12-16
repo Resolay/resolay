@@ -19,6 +19,7 @@ import {
 import { Fragment, useId, useState } from "react";
 import {
   api,
+  authPolicyQuery,
   identityProviderPresetsQuery,
   identityProvidersQuery,
   instanceQuery,
@@ -58,6 +59,7 @@ export async function loadWorkspaceSecurity(
     queryClient.ensureQueryData(identityProvidersQuery),
     queryClient.ensureQueryData(identityProviderPresetsQuery),
     queryClient.ensureQueryData(workspaceQuery),
+    queryClient.ensureQueryData(authPolicyQuery),
   ]);
 }
 
@@ -115,28 +117,41 @@ const passwordSignInChoices: {
   {
     value: "all",
     label: "Everyone",
-    hint: "Members and admins may sign in with a password.",
+    hint: "Members may sign in with a password.",
   },
   {
     value: "admins",
     label: "Admins only",
-    hint: "Members sign in through an identity provider, so this needs at least one enabled. Admins can always use a password, so they keep access to these settings.",
+    hint: "Members sign in through an identity provider, so this needs at least one enabled. Admins use a password only during break-glass.",
   },
 ];
+
+function adminPasswordRule(breakGlass: boolean, providerEnabled: boolean) {
+  if (breakGlass) {
+    return "Break-glass is on, so admins can sign in with a password until RESOLAY_BREAK_GLASS is off again.";
+  }
+  if (providerEnabled) {
+    return "Admins sign in through an identity provider. They can use a password only while the server runs with RESOLAY_BREAK_GLASS=on.";
+  }
+  return "No identity provider is enabled, so admins sign in with a password.";
+}
 
 function LoginMethods() {
   const { data: instance } = useSuspenseQuery(instanceQuery);
   const { data: workspace } = useSuspenseQuery(workspaceQuery);
+  const { data: policy } = useSuspenseQuery(authPolicyQuery);
   const queryClient = useQueryClient();
   const [chosen, choose] = useState(workspace.localLogin);
   const update = useMutation({
     mutationFn: (localLogin: LocalLogin) =>
       api.request(updateAuthPolicyRoute, { body: { localLogin } }),
-    onSuccess: ({ localLogin }) =>
+    onSuccess: (saved) => {
+      queryClient.setQueryData(authPolicyQuery.queryKey, saved);
       queryClient.setQueryData(
         workspaceQuery.queryKey,
-        (current) => current && { ...current, localLogin },
-      ),
+        (current) => current && { ...current, localLogin: saved.localLogin },
+      );
+    },
     onError: () => choose(workspace.localLogin),
   });
   return (
@@ -165,6 +180,9 @@ function LoginMethods() {
           </label>
         ))}
       </fieldset>
+      <p className="text-[13px] text-ink-muted">
+        {adminPasswordRule(policy.breakGlass, instance.ssoProviders.length > 0)}
+      </p>
       {workspace.localLogin === "admins" &&
       instance.ssoProviders.length === 0 ? (
         <p className="text-[13px] text-danger">

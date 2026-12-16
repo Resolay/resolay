@@ -22,6 +22,7 @@ import {
 import {
   addUser,
   adminPassword,
+  duringBreakGlass,
   invite,
   memberPassword,
   personalToken,
@@ -495,7 +496,7 @@ describe.each(presetsUnderTest)("single sign-on with $name", (subject) => {
 
   test("an admin is not linked by email and is told to link from settings", async () => {
     const workspace = await workspaceWithSso(jitForAll);
-    await addUser(workspace, "ada", "admin");
+    await addUser(duringBreakGlass(workspace), "ada", "admin");
     idp.signInAs({
       sub: "idp-ada",
       email: "ada@example.com",
@@ -555,11 +556,11 @@ describe.each(presetsUnderTest)("single sign-on with $name", (subject) => {
     ).toBe(1);
   });
 
-  test("an admin links a provider from settings and then signs in with it", async () => {
+  test("an admin signed in during break-glass links a provider from settings and then signs in with it", async () => {
     const workspace = await workspaceWithSso();
-    const ada = await addUser(workspace, "ada", "admin");
+    const ada = await addUser(duringBreakGlass(workspace), "ada", "admin");
     const adaSession = await passwordSession(
-      workspace,
+      duringBreakGlass(workspace),
       "ada@example.com",
       memberPassword,
     );
@@ -587,7 +588,7 @@ describe.each(presetsUnderTest)("single sign-on with $name", (subject) => {
 
   test("linking starts with a POST from a browser session on this origin", async () => {
     const workspace = await workspaceWithSso();
-    const ada = await addUser(workspace, "ada", "admin");
+    const ada = await addUser(duringBreakGlass(workspace), "ada", "admin");
     const path = "/api/v1/me/identities/corp/link";
     const token = await personalToken(workspace, ada.credentials, ["read"]);
     const withToken = await send(workspace.app, "POST", path, { as: token });
@@ -628,7 +629,7 @@ describe.each(presetsUnderTest)("single sign-on with $name", (subject) => {
 
   test("a GET start with link=1 signs in, and never links to the browser's session", async () => {
     const workspace = await workspaceWithSso();
-    const ada = await addUser(workspace, "ada", "admin");
+    const ada = await addUser(duringBreakGlass(workspace), "ada", "admin");
     idp.signInAs({
       sub: "idp-attacker",
       email: "attacker@elsewhere.example",
@@ -644,7 +645,7 @@ describe.each(presetsUnderTest)("single sign-on with $name", (subject) => {
 
   test("a link callback must arrive with the session that started it", async () => {
     const workspace = await workspaceWithSso();
-    const ada = await addUser(workspace, "ada", "admin");
+    const ada = await addUser(duringBreakGlass(workspace), "ada", "admin");
     const mia = await addUser(workspace, "mia");
     idp.signInAs({
       sub: "idp-ada",
@@ -985,10 +986,10 @@ describe.each(presetsUnderTest)("single sign-on with $name", (subject) => {
     expect(await identitiesOf(workspace, miaSession)).toHaveLength(1);
   });
 
-  test("under the admins-only password policy, a member's password is no other way to sign in, an admin's is", async () => {
+  test("a member's password under the admins-only policy, and an admin's password while break-glass is off, are no other way to sign in", async () => {
     const workspace = await workspaceWithSso();
     await addUser(workspace, "mia");
-    await addUser(workspace, "ada", "admin");
+    await addUser(duringBreakGlass(workspace), "ada", "admin");
     idp.signInAs({
       sub: "idp-mia",
       email: "mia@example.com",
@@ -997,7 +998,7 @@ describe.each(presetsUnderTest)("single sign-on with $name", (subject) => {
     const miaSession = (await ssoRoundTrip(workspace.app))
       .credentials as Credentials;
     const adaSession = await passwordSession(
-      workspace,
+      duringBreakGlass(workspace),
       "ada@example.com",
       memberPassword,
     );
@@ -1019,13 +1020,17 @@ describe.each(presetsUnderTest)("single sign-on with $name", (subject) => {
     expect(await identitiesOf(workspace, miaSession)).toHaveLength(1);
 
     const [adaIdentity] = await identitiesOf(workspace, adaSession);
-    const unlinked = await send(
-      workspace.app,
-      "DELETE",
-      `/api/v1/me/identities/${adaIdentity?.id}`,
-      { as: adaSession },
-    );
-    expect(unlinked.status).toBe(204);
+    const unlinkAda = (app: TestApp) =>
+      send(app, "DELETE", `/api/v1/me/identities/${adaIdentity?.id}`, {
+        as: adaSession,
+      });
+    const refusedAda = await unlinkAda(workspace.app);
+    expect(refusedAda.status).toBe(409);
+    expect(refusedAda.body).toMatchObject({
+      type: "urn:resolay:problem:last-sign-in-method",
+    });
+    expect(await identitiesOf(workspace, adaSession)).toHaveLength(1);
+    expect((await unlinkAda(duringBreakGlass(workspace).app)).status).toBe(204);
   });
 
   test("deleting a provider is refused while it is someone's only way to sign in", async () => {
@@ -1078,6 +1083,30 @@ describe.each(presetsUnderTest)("single sign-on with $name", (subject) => {
     expect(login.status).toBe(200);
   });
 
+  test("deleting a provider counts an admin's password only during break-glass or when no other provider stays enabled", async () => {
+    const workspace = await workspaceWithSso();
+    await addProvider(workspace, "corp-two");
+    await addUser(duringBreakGlass(workspace), "ada", "admin");
+    const adaSession = await passwordSession(
+      duringBreakGlass(workspace),
+      "ada@example.com",
+      memberPassword,
+    );
+    idp.signInAs({ sub: "idp-ada", email: "ada@example.com" });
+    await ssoRoundTrip(workspace.app, { as: adaSession, link: true });
+
+    expectProviderInUse(await deleteProvider(workspace, "corp"));
+    expect(
+      (await deleteProvider(duringBreakGlass(workspace), "corp")).status,
+    ).toBe(204);
+
+    await addProvider(workspace, "corp");
+    await ssoRoundTrip(workspace.app, { as: adaSession, link: true });
+    expectProviderInUse(await deleteProvider(workspace, "corp"));
+    expect((await deleteProvider(workspace, "corp-two")).status).toBe(204);
+    expect((await deleteProvider(workspace, "corp")).status).toBe(204);
+  });
+
   test("the instance lists enabled providers, and a disabled one cannot start a sign-in", async () => {
     const workspace = await workspaceWithSso();
     const instance = await send(workspace.app, "GET", "/api/v1/instance");
@@ -1110,7 +1139,7 @@ describe.each(presetsUnderTest)("single sign-on with $name", (subject) => {
     expect(start.status).toBe(404);
   });
 
-  test("sign-in never changes a role, and password sign-in still works for the break-glass admin", async () => {
+  test("sign-in never changes a role, and the break-glass admin signs in with a password only during break-glass", async () => {
     const workspace = await workspaceWithSso(jitForAll);
     const mia = await addUser(workspace, "mia");
     idp.signInAs({
@@ -1126,9 +1155,11 @@ describe.each(presetsUnderTest)("single sign-on with $name", (subject) => {
       );
       expect(user).toMatchObject({ id: mia.id, role: "member" });
     }
-    const root = await send(workspace.app, "POST", "/api/v1/auth/login", {
-      body: { email: "root@example.com", password: adminPassword },
-    });
-    expect(root.status).toBe(200);
+    const rootLogin = (app: TestApp) =>
+      send(app, "POST", "/api/v1/auth/login", {
+        body: { email: "root@example.com", password: adminPassword },
+      });
+    expect((await rootLogin(workspace.app)).status).toBe(401);
+    expect((await rootLogin(duringBreakGlass(workspace).app)).status).toBe(200);
   });
 });

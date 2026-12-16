@@ -24,6 +24,7 @@ const validBodies: Record<string, unknown> = {
   deleteInvite: undefined,
   listUsers: undefined,
   updateUser: { role: "admin" },
+  getAuthPolicy: undefined,
   updateAuthPolicy: { localLogin: "admins" },
   updateWorkspace: { name: "Renamed" },
   listWebhooks: undefined,

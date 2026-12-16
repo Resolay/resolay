@@ -27,6 +27,10 @@ export const Instance = z
       description:
         "Enabled single sign-on providers. Sign in at `/api/v1/auth/sso/{slug}/start`.",
     }),
+    passwordSignIn: z.boolean().openapi({
+      description:
+        "Whether members may sign in with a password: password sign-in is open to everyone, or no identity provider is enabled.",
+    }),
     emailConfigured: z.boolean().openapi({
       description:
         "Whether the server sends email notifications. The email channel is off while it is false.",

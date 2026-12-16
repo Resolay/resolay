@@ -60,6 +60,7 @@ function startServer(
       RESOLAY_SETUP_TOKEN: setupToken,
       RESOLAY_EGRESS_ALLOW: "127.0.0.1",
       RESOLAY_SECRET_KEY: secretKey,
+      RESOLAY_BREAK_GLASS: "on",
       PORT: serverUrl.port,
     },
     stdio: ["ignore", "pipe", "pipe"],

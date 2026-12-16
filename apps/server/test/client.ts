@@ -28,7 +28,11 @@ export function appFor(
   overrides: Partial<
     Pick<
       AppDependencies,
-      "egressAllow" | "webApp" | "emailConfigured" | "trustedProxies"
+      | "egressAllow"
+      | "webApp"
+      | "emailConfigured"
+      | "trustedProxies"
+      | "breakGlass"
     >
   > = {},
 ): TestApp {
@@ -41,6 +45,7 @@ export function appFor(
     egressAllow: loopbackAllowed,
     webApp: null,
     emailConfigured: false,
+    breakGlass: false,
     ...overrides,
   });
 }

@@ -67,6 +67,7 @@ async function runRotateCommand(testDatabase: TestDatabase): Promise<string> {
     setupToken: null,
     trustedProxies: parseTrustedProxies(undefined),
     migrateOnStart: false,
+    breakGlass: false,
     databaseConnectRetry: { attempts: 1, waitSeconds: 0 },
     email: null,
     port: 0,

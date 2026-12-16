@@ -49,6 +49,7 @@ export type AppDependencies = {
   egressAllow: EgressAllowList;
   webApp: WebApp | null;
   emailConfigured: boolean;
+  breakGlass: boolean;
 };
 
 export function createApp(dependencies: AppDependencies) {

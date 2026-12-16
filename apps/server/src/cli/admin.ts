@@ -241,7 +241,11 @@ async function setPolicy(db: Database, values: Values): Promise<void> {
       "No identity provider is enabled, so members could not sign in. Enable one first, or keep --local-login all.",
     );
   }
-  report([`Password sign-in is now open to: ${localLogin}.`]);
+  report([
+    localLogin === "all"
+      ? "Members may now sign in with a password."
+      : "Members now sign in through single sign-on.",
+  ]);
 }
 
 async function transferBreakGlass(db: Database, values: Values): Promise<void> {

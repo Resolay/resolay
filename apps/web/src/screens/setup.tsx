@@ -44,7 +44,7 @@ export function SetupScreen() {
   return (
     <AuthCard
       title="Set up Resolay"
-      description="Name your workspace and create its first admin. This admin always signs in with a password."
+      description="Name your workspace and create its first admin. This admin signs in with a password. Once an identity provider is enabled, admins use a password only during break-glass."
     >
       <form
         className="grid gap-4"

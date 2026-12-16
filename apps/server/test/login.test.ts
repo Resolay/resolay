@@ -6,7 +6,9 @@ import { publicUrl, send, session, type TestApp } from "./client.ts";
 import {
   addIdentityProvider,
   addUser,
+  adminId,
   adminPassword,
+  duringBreakGlass,
   memberPassword,
   personalToken,
   setUpWorkspace,
@@ -162,7 +164,15 @@ async function adminsOnly(workspace: Workspace): Promise<void> {
     "/api/v1/admin/auth-policy",
     { as: workspace.admin, body: { localLogin: "admins" } },
   );
-  expect(policy.body).toEqual({ localLogin: "admins" });
+  expect(policy.body).toEqual({ localLogin: "admins", breakGlass: false });
+}
+
+async function lastLoginDetail(workspace: Workspace, email: string) {
+  const { rows } = await workspace.pool.query(
+    "SELECT outcome, detail FROM auth_audit WHERE action = 'login' AND detail->>'email' = $1 ORDER BY id DESC LIMIT 1",
+    [email],
+  );
+  return rows[0];
 }
 
 async function rawLogin(app: TestApp, email: string, password: string) {
@@ -189,6 +199,12 @@ async function loginAudit(workspace: Workspace, email: string) {
 async function workspaceWithEveryFailureCause() {
   const workspace = await setUpWorkspace();
   const member = await addUser(workspace, "mia", "member", "mia@example.test");
+  const otherAdmin = await addUser(
+    workspace,
+    "ada",
+    "admin",
+    "ada@example.test",
+  );
   const suspended = await addUser(
     workspace,
     "sam",
@@ -251,6 +267,27 @@ async function workspaceWithEveryFailureCause() {
           reason: "local-login-disabled",
         },
       },
+      {
+        cause: "an admin while break-glass is off and a provider is enabled",
+        email: "ada@example.test",
+        password: memberPassword,
+        audit: {
+          outcome: "denied",
+          user_id: otherAdmin.id,
+          reason: "break-glass-off",
+        },
+      },
+      {
+        cause:
+          "the break-glass admin while break-glass is off and a provider is enabled",
+        email: "root@example.com",
+        password: adminPassword,
+        audit: {
+          outcome: "denied",
+          user_id: await adminId(workspace),
+          reason: "break-glass-off",
+        },
+      },
     ],
   };
 }
@@ -295,38 +332,129 @@ describe("a refused password sign-in", () => {
       expect(blocked.status, cause).toBe(429);
       await workspace.pool.query("DELETE FROM auth_audit");
     }
-  });
+  }, 30_000);
 });
 
 describe("the local login policy", () => {
-  test("admins-only still admits admins", async () => {
+  test("during break-glass an admin and the break-glass admin sign in with a password under either policy, audited as break-glass", async () => {
     const workspace = await setUpWorkspace();
-    await adminsOnly(workspace);
-    const root = await send(
-      workspace.app,
-      "POST",
-      "/api/v1/auth/login",
-      login("root@example.com", adminPassword),
-    );
-    expect(root.status).toBe(200);
+    await addUser(workspace, "ada", "admin", "ada@example.test");
+    await addIdentityProvider(workspace);
+    const breakGlass = duringBreakGlass(workspace);
+    for (const localLogin of ["all", "admins"] as const) {
+      await send(breakGlass.app, "PATCH", "/api/v1/admin/auth-policy", {
+        as: workspace.admin,
+        body: { localLogin },
+      });
+      for (const [email, password] of [
+        ["ada@example.test", memberPassword],
+        ["root@example.com", adminPassword],
+      ] as const) {
+        vi.mocked(verifyPassword).mockClear();
+        const sent = await send(
+          breakGlass.app,
+          "POST",
+          "/api/v1/auth/login",
+          login(email, password),
+        );
+        expect(sent.status, `${email} under ${localLogin}`).toBe(200);
+        expect(vi.mocked(verifyPassword)).toHaveBeenCalledOnce();
+        expect(await lastLoginDetail(workspace, email)).toEqual({
+          outcome: "success",
+          detail: { email, breakGlass: true },
+        });
+      }
+    }
   });
 
-  test("the unauthenticated instance answer is the same under either policy and names no policy", async () => {
+  test("with no identity provider enabled an admin signs in with a password while break-glass is off, not audited as break-glass", async () => {
     const workspace = await setUpWorkspace();
-    const everyone = await send(workspace.app, "GET", "/api/v1/instance");
-    await adminsOnly(workspace);
-    const admins = await send(workspace.app, "GET", "/api/v1/instance");
-    expect(Object.keys(everyone.body as object).sort()).toEqual([
+    await addUser(workspace, "ada", "admin", "ada@example.test");
+    await addIdentityProvider(workspace, "dormant", false);
+    for (const [email, password] of [
+      ["ada@example.test", memberPassword],
+      ["root@example.com", adminPassword],
+    ] as const) {
+      const sent = await send(
+        workspace.app,
+        "POST",
+        "/api/v1/auth/login",
+        login(email, password),
+      );
+      expect(sent.status, email).toBe(200);
+      expect(await lastLoginDetail(workspace, email)).toEqual({
+        outcome: "success",
+        detail: { email },
+      });
+    }
+  });
+
+  test("a member's password sign-in during break-glass is not audited as break-glass", async () => {
+    const workspace = await setUpWorkspace();
+    await addUser(workspace, "mia", "member", "mia@example.test");
+    await addIdentityProvider(workspace);
+    const sent = await send(
+      duringBreakGlass(workspace).app,
+      "POST",
+      "/api/v1/auth/login",
+      login("mia@example.test", memberPassword),
+    );
+    expect(sent.status).toBe(200);
+    expect(await lastLoginDetail(workspace, "mia@example.test")).toEqual({
+      outcome: "success",
+      detail: { email: "mia@example.test" },
+    });
+  });
+
+  test("the unauthenticated instance answer names no policy and says only whether members may use a password, the same during break-glass", async () => {
+    const workspace = await setUpWorkspace();
+    const instance = async () => {
+      const [off, on] = await Promise.all(
+        [workspace, duringBreakGlass(workspace)].map(({ app }) =>
+          send(app, "GET", "/api/v1/instance"),
+        ),
+      );
+      expect(on?.body).toEqual(off?.body);
+      return off?.body as Record<string, unknown>;
+    };
+    const noProvider = await instance();
+    expect(Object.keys(noProvider).sort()).toEqual([
       "emailConfigured",
+      "passwordSignIn",
       "setupComplete",
       "ssoProviders",
       "vapidPublicKey",
       "workspaceName",
     ]);
-    expect(admins.body).toEqual({
-      ...(everyone.body as object),
+    expect(noProvider.passwordSignIn).toBe(true);
+    await addIdentityProvider(workspace, "first");
+    expect((await instance()).passwordSignIn).toBe(true);
+    await adminsOnly(workspace);
+    const admins = await instance();
+    expect(admins).toEqual({
+      ...noProvider,
       ssoProviders: expect.any(Array),
+      passwordSignIn: false,
     });
+    await workspace.pool.query("UPDATE identity_provider SET enabled = false");
+    expect((await instance()).passwordSignIn).toBe(true);
+  });
+
+  test("an admin reads the policy and whether break-glass is on", async () => {
+    const workspace = await setUpWorkspace();
+    const read = (app: TestApp) =>
+      send(app, "GET", "/api/v1/admin/auth-policy", { as: workspace.admin });
+    const off = await read(workspace.app);
+    expect([off.status, off.body]).toEqual([
+      200,
+      { localLogin: "all", breakGlass: false },
+    ]);
+    await adminsOnly(workspace);
+    const on = await read(duringBreakGlass(workspace).app);
+    expect([on.status, on.body]).toEqual([
+      200,
+      { localLogin: "admins", breakGlass: true },
+    ]);
   });
 
   test("a signed-in caller reads the policy from the workspace", async () => {

@@ -2,13 +2,13 @@ import type { OpenAPIHono } from "@hono/zod-openapi";
 import {
   Instance,
   instanceRoute,
-  type LocalLogin,
   loginRoute,
   logoutRoute,
   meRoute,
   Scope,
   setupRoute,
   type User,
+  WorkspaceRole,
 } from "@resolay/schema";
 import { asc, eq } from "drizzle-orm";
 import { audit } from "../../auth/audit.ts";
@@ -16,14 +16,16 @@ import { hashPassword, verifyPassword } from "../../auth/secrets.ts";
 import { endSession, startSession } from "../../auth/sessions.ts";
 import { bootstrapWorkspace } from "../../auth/setup.ts";
 import {
-  localLoginOf,
+  allowedOnlyByBreakGlass,
+  type PasswordPolicy,
+  passwordPolicyOf,
   passwordSignInAllowed,
 } from "../../auth/sign-in-paths.ts";
 import { type Attempt, enforceFailureLimits } from "../../auth/throttle.ts";
 import { joinedProjects } from "../../db/projects.ts";
 import { actor, appUser, identityProvider } from "../../db/schema.ts";
 import { toUser, type UserRow, userColumns } from "../../db/users.ts";
-import { readWorkspace } from "../../db/workspace.ts";
+import { defaultWorkspaceSettings, readWorkspace } from "../../db/workspace.ts";
 import { readVapidKeys } from "../../push/vapid.ts";
 import type { AppDependencies } from "../app.ts";
 import {
@@ -49,14 +51,17 @@ type LoginAttempt =
 type LoginAccount = UserRow & { passwordHash: string | null };
 
 type LoginVerdict =
-  | { outcome: "success"; account: LoginAccount }
+  | { outcome: "success"; account: LoginAccount; breakGlass: boolean }
   | { outcome: "failure" }
-  | { outcome: "denied"; reason: "deactivated" | "local-login-disabled" };
+  | {
+      outcome: "denied";
+      reason: "deactivated" | "local-login-disabled" | "break-glass-off";
+    };
 
 function loginVerdict(
   account: LoginAccount | undefined,
   hashMatches: boolean,
-  localLogin: LocalLogin,
+  policy: PasswordPolicy,
 ): LoginVerdict {
   if (!account || account.passwordHash === null || !hashMatches) {
     return { outcome: "failure" };
@@ -64,15 +69,23 @@ function loginVerdict(
   if (account.deactivatedAt !== null) {
     return { outcome: "denied", reason: "deactivated" };
   }
-  if (!passwordSignInAllowed(account.role, localLogin)) {
-    return { outcome: "denied", reason: "local-login-disabled" };
+  if (!passwordSignInAllowed(account.role, policy)) {
+    return {
+      outcome: "denied",
+      reason:
+        account.role === "admin" ? "break-glass-off" : "local-login-disabled",
+    };
   }
-  return { outcome: "success", account };
+  return {
+    outcome: "success",
+    account,
+    breakGlass: allowedOnlyByBreakGlass(account.role, policy),
+  };
 }
 
 export function registerAuthRoutes(
   app: OpenAPIHono<AppEnv>,
-  { db, publicUrl, secretKey, emailConfigured }: AppDependencies,
+  { db, publicUrl, secretKey, emailConfigured, breakGlass }: AppDependencies,
 ): void {
   app.openapi(instanceRoute, async (c) => {
     const [vapidKeys, current, ssoProviders] = await Promise.all([
@@ -87,11 +100,19 @@ export function registerAuthRoutes(
         .where(eq(identityProvider.enabled, true))
         .orderBy(asc(identityProvider.displayName)),
     ]);
+    const policyWithoutBreakGlass: PasswordPolicy = {
+      localLogin: (current?.settings ?? defaultWorkspaceSettings).localLogin,
+      breakGlass: false,
+      providerEnabled: ssoProviders.length > 0,
+    };
     return c.json(
       Instance.parse({
         setupComplete: current !== null,
         workspaceName: current?.name ?? null,
         ssoProviders,
+        passwordSignIn: WorkspaceRole.options.some((role) =>
+          passwordSignInAllowed(role, policyWithoutBreakGlass),
+        ),
         emailConfigured,
         vapidPublicKey: vapidKeys?.publicKey ?? null,
       }),
@@ -130,14 +151,14 @@ export function registerAuthRoutes(
         .from(appUser)
         .innerJoin(actor, eq(actor.id, appUser.actorId))
         .where(eq(appUser.email, email));
-      const [hashMatches, localLogin] = await Promise.all([
+      const [hashMatches, policy] = await Promise.all([
         verifyPassword(
           account?.passwordHash ?? (await passwordHashForUnknownUser()),
           password,
         ),
-        localLoginOf(tx),
+        passwordPolicyOf(tx, breakGlass),
       ]);
-      const verdict = loginVerdict(account, hashMatches, localLogin);
+      const verdict = loginVerdict(account, hashMatches, policy);
       await audit(tx, {
         action: "login",
         outcome: verdict.outcome,
@@ -146,6 +167,8 @@ export function registerAuthRoutes(
         detail: {
           ...throttled.detail,
           ...(verdict.outcome === "denied" && { reason: verdict.reason }),
+          ...(verdict.outcome === "success" &&
+            verdict.breakGlass && { breakGlass: true }),
         },
       });
       if (verdict.outcome !== "success") return { outcome: "invalid" };

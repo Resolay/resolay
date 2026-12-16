@@ -16,10 +16,13 @@ import { holdingSignInPolicy } from "./sign-in-policy-lock.ts";
 import { openSettings } from "./workspace-menu.ts";
 
 async function openLoginMethods(page: Page) {
-  await signIn(page, admin);
+  await signIn(page, admin, { at: "/sign-in/password" });
   const nav = await openSettings(page);
   await nav.getByRole("link", { name: "Security", exact: true }).click();
-  const section = page.getByRole("region", { name: "Login methods" });
+  const section = page.getByRole("region", {
+    name: "Login methods",
+    exact: true,
+  });
   const choices = section.getByRole("group", { name: "Password sign-in" });
   return {
     section,
@@ -61,7 +64,7 @@ async function withEnabledProvider(
   }
 }
 
-test("an admin limits password sign-in to admins, the choice survives a reload, and an invite page shows a member and an admin the same password form", async ({
+test("an admin limits password sign-in to admins, the choice survives a reload, a member invite asks for single sign-on, and an admin invite shows the password form", async ({
   page,
   browser,
 }) => {
@@ -75,7 +78,7 @@ test("an admin limits password sign-in to admins, the choice survives a reload, 
       const response = await saved;
       expect([response.status(), await response.json()]).toEqual([
         200,
-        { localLogin: "admins" },
+        { localLogin: "admins", breakGlass: true },
       ]);
       await page.reload();
       await expect(adminsOnly).toBeChecked();
@@ -91,9 +94,19 @@ test("an admin limits password sign-in to admins, the choice survives a reload, 
           await expect(
             visitor.getByRole("heading", { name: /^Join / }),
           ).toBeVisible();
-          await expect(
-            visitor.getByRole("button", { name: "Create account" }),
-          ).toBeVisible();
+          const createAccount = visitor.getByRole("button", {
+            name: "Create account",
+          });
+          const askForSingleSignOn = visitor.getByText(
+            "Sign in with single sign-on to accept this invite.",
+          );
+          if (role === "member") {
+            await expect(askForSingleSignOn).toBeVisible();
+            await expect(createAccount).toHaveCount(0);
+          } else {
+            await expect(createAccount).toBeVisible();
+            await expect(askForSingleSignOn).toHaveCount(0);
+          }
         } finally {
           await visitor.close();
         }
@@ -102,11 +115,11 @@ test("an admin limits password sign-in to admins, the choice survives a reload, 
   );
 });
 
-test("under Admins only the sign-in page names no policy, and a member's right password gets the same message as a wrong one", async ({
+test("under Admins only with a provider enabled the sign-in page has no password field and names no policy, and on the password page a member's right password gets the same message as a wrong one", async ({
   page,
 }) => {
   await holdingSignInPolicy(() =>
-    withEnabledProvider(async ({ api }) => {
+    withEnabledProvider(async ({ api, displayName }) => {
       const { project } = await workspace();
       const member = await newReader(api, project);
       await api.request(updateAuthPolicyRoute, {
@@ -114,12 +127,17 @@ test("under Admins only the sign-in page names no policy, and a member's right p
       });
       await page.goto("/sign-in");
       const body = page.locator("body");
-      await expect(page.getByRole("button", { name: "Sign in" })).toBeVisible();
-      await expect(body).not.toContainText(
-        "Password sign-in is open to workspace admins only.",
+      await expect(
+        page.getByRole("link", { name: `Continue with ${displayName}` }),
+      ).toBeVisible();
+      await expect(page.getByLabel("Password")).toHaveCount(0);
+      await expect(page.getByRole("button", { name: "Sign in" })).toHaveCount(
+        0,
       );
-      await expect(body).not.toContainText(/admin/i);
+      await expect(body).not.toContainText(/admin|break-glass|password/i);
 
+      await page.goto("/sign-in/password");
+      await expect(body).not.toContainText(/admin|break-glass/i);
       const alert = page.getByRole("alert");
       const attempt = async (password: string) => {
         await page.getByLabel("Email").fill(member.credentials.email);
@@ -133,7 +151,43 @@ test("under Admins only the sign-in page names no policy, and a member's right p
       const wrongPassword = await alert.textContent();
       await attempt(member.credentials.password);
       await expect(alert).toHaveText(wrongPassword ?? "");
-      await expect(body).not.toContainText(/admin/i);
+      await expect(body).not.toContainText(/admin|break-glass/i);
+    }),
+  );
+});
+
+test("during break-glass an admin signs in on the password page and sees the notice on every page, and a member does not", async ({
+  page,
+  browser,
+}) => {
+  const notice =
+    "Break-glass is on. Admins can sign in with a password. Set RESOLAY_BREAK_GLASS=off and restart the server when you are done.";
+  await holdingSignInPolicy(() =>
+    withEnabledProvider(async ({ api }) => {
+      const { project } = await workspace();
+      const member = await newReader(api, project);
+      await api.request(updateAuthPolicyRoute, {
+        body: { localLogin: "admins" },
+      });
+      const { section } = await openLoginMethods(page);
+      await expect(page.getByText(notice)).toBeVisible();
+      await expect(section).toContainText(
+        "Break-glass is on, so admins can sign in with a password until RESOLAY_BREAK_GLASS is off again.",
+      );
+      await page.goto("/");
+      await expect(
+        page.getByRole("heading", { name: "My tasks" }),
+      ).toBeVisible();
+      await expect(page.getByText(notice)).toBeVisible();
+
+      await api.request(updateAuthPolicyRoute, { body: { localLogin: "all" } });
+      const memberPage = await browser.newPage();
+      try {
+        await signIn(memberPage, member.credentials);
+        await expect(memberPage.getByText(notice)).toHaveCount(0);
+      } finally {
+        await memberPage.close();
+      }
     }),
   );
 });

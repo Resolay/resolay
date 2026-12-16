@@ -18,8 +18,8 @@ import { z } from "zod";
 import { audit } from "../../auth/audit.ts";
 import {
   canSignInWithout,
-  localLoginOf,
   lockSignInPaths,
+  passwordPolicyOf,
 } from "../../auth/sign-in-paths.ts";
 import {
   authorizationRequest,
@@ -59,7 +59,7 @@ type FlowCookie = z.infer<typeof FlowCookie>;
 const denyDetail: Record<SsoDenyReason, string> = {
   "password-only": "This account signs in with its password only.",
   "link-from-settings":
-    "Sign in with your password, then link this provider from your settings.",
+    "Sign in another way, then link this provider from your settings. With no other way in, ask the server operator for break-glass access.",
   deactivated: "This account is deactivated.",
   "invite-required": "Ask an admin for an invite.",
   "email-in-use":
@@ -114,7 +114,7 @@ function toLinkedIdentity(row: LinkedIdentityRow): LinkedIdentity {
 
 export function registerSsoRoutes(
   app: OpenAPIHono<AppEnv>,
-  { db, publicUrl, secretKey }: AppDependencies,
+  { db, publicUrl, secretKey, breakGlass }: AppDependencies,
 ): void {
   const appHome = new URL("/", publicUrl).href;
   const discover = discoveryCache();
@@ -310,8 +310,8 @@ export function registerSsoRoutes(
       const paths = (await lockSignInPaths(tx, [userId])).get(userId);
       const target = paths?.identities.find((identity) => identity.id === id);
       if (!paths || !target) return "not-found" as const;
-      const localLogin = await localLoginOf(tx);
-      if (!canSignInWithout(paths, localLogin, (ref) => ref.id === id)) {
+      const policy = await passwordPolicyOf(tx, breakGlass);
+      if (!canSignInWithout(paths, policy, (ref) => ref.id === id)) {
         return "last-sign-in-method" as const;
       }
       await tx.delete(userIdentity).where(eq(userIdentity.id, id));

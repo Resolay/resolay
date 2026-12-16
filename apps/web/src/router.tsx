@@ -93,18 +93,46 @@ const setupRoute = createRoute({
   component: SetupScreen,
 });
 
+const signInSearch = (search: Record<string, unknown>) =>
+  typeof search.redirect === "string" ? { redirect: search.redirect } : {};
+
+async function leaveSignInPage({
+  context: { queryClient },
+}: {
+  context: RouterContext;
+}) {
+  const instance = await queryClient.ensureQueryData(instanceQuery);
+  if (!instance.setupComplete) throw redirect({ to: "/setup" });
+  if (await signedInUser(queryClient)) throw redirect({ to: "/" });
+}
+
 const signInRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/sign-in",
-  validateSearch: (search: Record<string, unknown>) =>
-    typeof search.redirect === "string" ? { redirect: search.redirect } : {},
-  beforeLoad: async ({ context: { queryClient } }) => {
-    const instance = await queryClient.ensureQueryData(instanceQuery);
-    if (!instance.setupComplete) throw redirect({ to: "/setup" });
-    if (await signedInUser(queryClient)) throw redirect({ to: "/" });
-  },
+  validateSearch: signInSearch,
+  beforeLoad: leaveSignInPage,
   component: function SignInRoute() {
-    return <SignInScreen redirect={signInRoute.useSearch().redirect} />;
+    return (
+      <SignInScreen
+        redirect={signInRoute.useSearch().redirect}
+        alwaysShowPassword={false}
+      />
+    );
+  },
+});
+
+const passwordSignInRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/sign-in/password",
+  validateSearch: signInSearch,
+  beforeLoad: leaveSignInPage,
+  component: function PasswordSignInRoute() {
+    return (
+      <SignInScreen
+        redirect={passwordSignInRoute.useSearch().redirect}
+        alwaysShowPassword
+      />
+    );
   },
 });
 
@@ -379,6 +407,7 @@ const taskRoute = createRoute({
 const routeTree = rootRoute.addChildren([
   setupRoute,
   signInRoute,
+  passwordSignInRoute,
   inviteRoute,
   emailUnsubscribeRoute,
   appRoute.addChildren([

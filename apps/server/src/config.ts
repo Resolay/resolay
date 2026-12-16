@@ -29,6 +29,7 @@ const Environment = z.object({
   RESOLAY_ROLE: unsetWhenEmpty(Role.default("all")),
   RESOLAY_EGRESS_ALLOW: z.string().optional(),
   RESOLAY_MIGRATE: z.enum(["on", "off"]).default("on"),
+  RESOLAY_BREAK_GLASS: unsetWhenEmpty(z.enum(["on", "off"]).default("off")),
   RESOLAY_DATABASE_CONNECT_ATTEMPTS: unsetWhenEmpty(
     z.coerce.number().int().min(1).max(100).default(10),
   ),
@@ -58,6 +59,7 @@ export type Config = {
   role: Role;
   egressAllow: EgressAllowList;
   migrateOnStart: boolean;
+  breakGlass: boolean;
   databaseConnectRetry: DatabaseConnectRetry;
   email: EmailConfig | null;
   port: number;
@@ -110,6 +112,7 @@ export function parseConfig(environment: NodeJS.ProcessEnv): Config {
     role: parsed.data.RESOLAY_ROLE,
     egressAllow,
     migrateOnStart: parsed.data.RESOLAY_MIGRATE === "on",
+    breakGlass: parsed.data.RESOLAY_BREAK_GLASS === "on",
     databaseConnectRetry: {
       attempts: parsed.data.RESOLAY_DATABASE_CONNECT_ATTEMPTS,
       waitSeconds: parsed.data.RESOLAY_DATABASE_CONNECT_WAIT_SECONDS,
