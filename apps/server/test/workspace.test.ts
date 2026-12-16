@@ -3,11 +3,11 @@ import { pruneExpired } from "../src/events/dispatcher.ts";
 import { dispatcherFor, send } from "./client.ts";
 import {
   addAgent,
-  addIdentityProvider,
   addUser,
   agentToken,
   personalToken,
   setUpWorkspace,
+  turnPasswordSignInOff,
 } from "./fixtures.ts";
 import { lastSeq, refused } from "./task-fixtures.ts";
 
@@ -26,7 +26,7 @@ describe("workspace settings", () => {
       name: "Acme",
       agentGuidance: null,
       eventRetentionDays: 90,
-      localLogin: "all",
+      passwordSignIn: true,
     });
 
     const changed = await send(app, "PATCH", "/api/v1/workspace", {
@@ -39,7 +39,7 @@ describe("workspace settings", () => {
         name: "Acme Labs",
         agentGuidance: "Run the tests first.",
         eventRetentionDays: 90,
-        localLogin: "all",
+        passwordSignIn: true,
       },
     ]);
     expect(
@@ -48,7 +48,7 @@ describe("workspace settings", () => {
       name: "Acme Labs",
       agentGuidance: "Run the tests first.",
       eventRetentionDays: 90,
-      localLogin: "all",
+      passwordSignIn: true,
     });
 
     const cleared = await send(app, "PATCH", "/api/v1/workspace", {
@@ -59,7 +59,7 @@ describe("workspace settings", () => {
       name: "Acme Labs",
       agentGuidance: null,
       eventRetentionDays: 90,
-      localLogin: "all",
+      passwordSignIn: true,
     });
   });
 
@@ -86,16 +86,16 @@ describe("workspace settings", () => {
       name: "Acme",
       agentGuidance: null,
       eventRetentionDays: 90,
-      localLogin: "all",
+      passwordSignIn: true,
     });
   });
 
-  test("an unknown field, an empty name, or the read-only password sign-in policy is refused", async () => {
+  test("an unknown field, an empty name, or the read-only password sign-in switch is refused", async () => {
     const workspace = await setUpWorkspace();
     for (const body of [
       { settings: {} },
       { name: " " },
-      { localLogin: "admins" },
+      { passwordSignIn: false },
     ]) {
       const sent = await send(workspace.app, "PATCH", "/api/v1/workspace", {
         as: workspace.admin,
@@ -135,7 +135,7 @@ describe("workspace settings", () => {
         name: "Acme",
         agentGuidance: null,
         eventRetentionDays: 30,
-        localLogin: "all",
+        passwordSignIn: true,
       },
     ]);
     expect(
@@ -144,26 +144,21 @@ describe("workspace settings", () => {
       name: "Acme",
       agentGuidance: null,
       eventRetentionDays: 30,
-      localLogin: "all",
+      passwordSignIn: true,
     });
   });
 
-  test("changing event retention keeps the password sign-in policy", async () => {
+  test("changing event retention keeps the password sign-in switch", async () => {
     const workspace = await setUpWorkspace();
     const { app, admin } = workspace;
-    await addIdentityProvider(workspace);
-    const policy = await send(app, "PATCH", "/api/v1/admin/auth-policy", {
-      as: admin,
-      body: { localLogin: "admins" },
-    });
-    expect(policy.status).toBe(200);
+    await turnPasswordSignInOff(workspace);
     const changed = await send(app, "PATCH", "/api/v1/workspace", {
       as: admin,
       body: { eventRetentionDays: 30 },
     });
-    expect(changed.body).toMatchObject({ localLogin: "admins" });
+    expect(changed.body).toMatchObject({ passwordSignIn: false });
     const read = await send(app, "GET", "/api/v1/workspace", { as: admin });
-    expect(read.body).toMatchObject({ localLogin: "admins" });
+    expect(read.body).toMatchObject({ passwordSignIn: false });
   });
 
   test("the pruning run deletes events older than the stored retention and keeps newer ones", async () => {

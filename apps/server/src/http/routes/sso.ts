@@ -19,7 +19,7 @@ import { audit } from "../../auth/audit.ts";
 import {
   canSignInWithout,
   lockSignInPaths,
-  passwordPolicyOf,
+  passwordSignInOf,
 } from "../../auth/sign-in-paths.ts";
 import {
   authorizationRequest,
@@ -114,7 +114,7 @@ function toLinkedIdentity(row: LinkedIdentityRow): LinkedIdentity {
 
 export function registerSsoRoutes(
   app: OpenAPIHono<AppEnv>,
-  { db, publicUrl, secretKey, breakGlass }: AppDependencies,
+  { db, publicUrl, secretKey }: AppDependencies,
 ): void {
   const appHome = new URL("/", publicUrl).href;
   const discover = discoveryCache();
@@ -310,8 +310,8 @@ export function registerSsoRoutes(
       const paths = (await lockSignInPaths(tx, [userId])).get(userId);
       const target = paths?.identities.find((identity) => identity.id === id);
       if (!paths || !target) return "not-found" as const;
-      const policy = await passwordPolicyOf(tx, breakGlass);
-      if (!canSignInWithout(paths, policy, (ref) => ref.id === id)) {
+      const passwordSignIn = await passwordSignInOf(tx);
+      if (!canSignInWithout(paths, passwordSignIn, (ref) => ref.id === id)) {
         return "last-sign-in-method" as const;
       }
       await tx.delete(userIdentity).where(eq(userIdentity.id, id));

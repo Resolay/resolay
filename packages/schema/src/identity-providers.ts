@@ -152,6 +152,10 @@ export const CreateIdentityProvider = z
     jit: JitProvisioning.default({ enabled: false, allowedDomains: [] }),
     scopes: OidcScopes.optional(),
     claims: ClaimMapping.partial().optional(),
+    passwordSignIn: z.boolean().optional().openapi({
+      description:
+        "Turns password sign-in on or off together with adding the provider. Turning it off needs an enabled provider, which may be this one. Omit it to keep the current setting.",
+    }),
   })
   .openapi("CreateIdentityProvider");
 export type CreateIdentityProvider = z.infer<typeof CreateIdentityProvider>;

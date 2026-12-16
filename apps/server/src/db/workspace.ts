@@ -1,10 +1,10 @@
-import { EventRetentionDays, LocalLogin } from "@resolay/schema";
+import { EventRetentionDays, PasswordSignIn } from "@resolay/schema";
 import { z } from "zod";
 import type { Queryable } from "./client.ts";
 import { workspace } from "./schema.ts";
 
 export const WorkspaceSettings = z.object({
-  localLogin: LocalLogin.default("all"),
+  passwordSignIn: PasswordSignIn.default(true),
   eventRetentionDays: EventRetentionDays.default(90),
 });
 export type WorkspaceSettings = z.infer<typeof WorkspaceSettings>;

@@ -10,11 +10,13 @@ import {
 import { and, asc, eq, gt, isNull } from "drizzle-orm";
 import { audit } from "../../auth/audit.ts";
 import {
+  applyPasswordSignIn,
   canSignInWithout,
-  lockLocalLogin,
+  lastProviderDetail,
+  lockPasswordSignIn,
   lockSignInPaths,
   membersCanSignIn,
-  passwordPolicyOf,
+  noProviderEnabled,
 } from "../../auth/sign-in-paths.ts";
 import {
   endpointFromFields,
@@ -39,13 +41,11 @@ import { type AppEnv, authorizeHuman, clientInfo } from "../caller.ts";
 import { decodeCursor, pageOf } from "../pagination.ts";
 import { problem, validationProblem } from "../problem.ts";
 
-function lastProviderDetail(change: "Disabling" | "Deleting"): string {
-  return `${change} this provider would leave members no way to sign in, because it is the only enabled identity provider and password sign-in is limited to admins.`;
-}
+class SignInLockout extends Error {}
 
 export function registerIdentityProviderRoutes(
   app: OpenAPIHono<AppEnv>,
-  { db, publicUrl, secretKey, breakGlass }: AppDependencies,
+  { db, publicUrl, secretKey }: AppDependencies,
 ): void {
   app.openapi(listIdentityProviderPresetsRoute, (c) => {
     const auth = authorizeHuman(c, "admin");
@@ -97,8 +97,10 @@ export function registerIdentityProviderRoutes(
         ...request.claims,
       }),
     };
+    const { passwordSignIn } = request;
     try {
       const created = await db.transaction(async (tx) => {
+        await lockPasswordSignIn(tx);
         const row = one(
           await tx
             .insert(identityProvider)
@@ -122,12 +124,26 @@ export function registerIdentityProviderRoutes(
           ip: clientInfo(c).ip,
           detail: { change: "create", slug: row.slug },
         });
+        if (passwordSignIn !== undefined) {
+          const applied = await applyPasswordSignIn(tx, passwordSignIn);
+          if (applied === "sign-in-lockout") throw new SignInLockout();
+          await audit(tx, {
+            action: "set-policy",
+            outcome: "success",
+            userId: auth.user.id,
+            ip: clientInfo(c).ip,
+            detail: { passwordSignIn },
+          });
+        }
         return parseProviderRow(row);
       });
       return c.json(toIdentityProvider(created, publicUrl), 201);
     } catch (error) {
       if (isUniqueViolation(error, uniqueConstraint.identityProviderSlug)) {
         return problem(c, "slug-taken");
+      }
+      if (error instanceof SignInLockout) {
+        return problem(c, "sign-in-lockout", { detail: noProviderEnabled });
       }
       throw error;
     }
@@ -139,7 +155,7 @@ export function registerIdentityProviderRoutes(
     const { id } = c.req.valid("param");
     const change = c.req.valid("json");
     const updated = await db.transaction(async (tx) => {
-      const localLogin = await lockLocalLogin(tx);
+      const passwordSignIn = await lockPasswordSignIn(tx);
       const [row] = await tx
         .select()
         .from(identityProvider)
@@ -148,7 +164,7 @@ export function registerIdentityProviderRoutes(
       if (!row) return "not-found" as const;
       const current = parseProviderRow(row);
       const disables = current.enabled && change.enabled === false;
-      if (disables && !(await membersCanSignIn(tx, localLogin, id))) {
+      if (disables && !(await membersCanSignIn(tx, passwordSignIn, id))) {
         return "sign-in-lockout" as const;
       }
       const { issuer, clientId, clientSecret, scopes, claims } =
@@ -219,7 +235,7 @@ export function registerIdentityProviderRoutes(
     if ("denied" in auth) return auth.denied;
     const { id } = c.req.valid("param");
     const outcome = await db.transaction(async (tx) => {
-      const localLogin = await lockLocalLogin(tx);
+      const passwordSignIn = await lockPasswordSignIn(tx);
       const [row] = await tx
         .select({
           slug: identityProvider.slug,
@@ -229,7 +245,7 @@ export function registerIdentityProviderRoutes(
         .where(eq(identityProvider.id, id))
         .for("update");
       if (!row) return { kind: "not-found" } as const;
-      if (row.enabled && !(await membersCanSignIn(tx, localLogin, id))) {
+      if (row.enabled && !(await membersCanSignIn(tx, passwordSignIn, id))) {
         return { kind: "sign-in-lockout" } as const;
       }
       const linkedUsers = await tx
@@ -243,12 +259,13 @@ export function registerIdentityProviderRoutes(
         tx,
         linkedUsers.map((user) => user.id),
       );
-      const policy = await passwordPolicyOf(tx, breakGlass, {
-        withoutProviderId: id,
-      });
       const stranded = [...paths.values()].filter(
         (account) =>
-          !canSignInWithout(account, policy, (ref) => ref.providerId === id),
+          !canSignInWithout(
+            account,
+            passwordSignIn,
+            (ref) => ref.providerId === id,
+          ),
       ).length;
       if (stranded > 0) return { kind: "stranding", stranded } as const;
       await tx.delete(identityProvider).where(eq(identityProvider.id, id));

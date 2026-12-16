@@ -1,53 +1,17 @@
-import { describe, expect, test, vi } from "vitest";
-import { runAdmin, UsageError } from "../src/cli/admin.ts";
-import type { Config } from "../src/config.ts";
-import { parseTrustedProxies } from "../src/http/client-address.ts";
-import {
-  appFor,
-  loopbackAllowed,
-  publicUrl,
-  secretKey,
-  send,
-} from "./client.ts";
+import { describe, expect, test } from "vitest";
+import { UsageError } from "../src/cli/admin.ts";
+import { runAdminCommand as run } from "./admin-run.ts";
+import { appFor, send } from "./client.ts";
 import { createDatabase } from "./database.ts";
 import {
-  addIdentityProvider,
   addUser,
   adminPassword,
   createProject,
-  localLoginNow,
   personalToken,
   setMember,
   setUpWorkspace,
 } from "./fixtures.ts";
 import { newTask, person, readTask } from "./task-fixtures.ts";
-
-function configFor(url: string): Config {
-  return {
-    databaseUrl: url,
-    publicUrl,
-    secretKey,
-    role: "all",
-    egressAllow: loopbackAllowed,
-    setupToken: null,
-    trustedProxies: parseTrustedProxies(undefined),
-    migrateOnStart: false,
-    breakGlass: false,
-    databaseConnectRetry: { attempts: 1, waitSeconds: 0 },
-    email: null,
-    port: 0,
-  };
-}
-
-async function run(url: string, argv: string[]): Promise<string> {
-  const write = vi.spyOn(process.stdout, "write").mockReturnValue(true);
-  try {
-    await runAdmin(configFor(url), argv);
-    return write.mock.calls.map(([chunk]) => String(chunk)).join("");
-  } finally {
-    write.mockRestore();
-  }
-}
 
 function printedPassword(output: string): string {
   return /Password: (\S+)/.exec(output)?.[1] ?? "";
@@ -119,39 +83,6 @@ describe("resolay-server admin", () => {
       },
     );
     expect(newPassword.status).toBe(200);
-  });
-
-  test("set-policy reopens password sign-in for everyone", async () => {
-    const workspace = await setUpWorkspace();
-    await addIdentityProvider(workspace);
-    await send(workspace.app, "PATCH", "/api/v1/admin/auth-policy", {
-      as: workspace.admin,
-      body: { localLogin: "admins" },
-    });
-    await run(workspace.url, ["set-policy", "--local-login", "all"]);
-    expect(await localLoginNow(workspace)).toBe("all");
-    const { rows } = await workspace.pool.query(
-      "SELECT count(*)::int AS n FROM auth_audit WHERE action = 'set-policy'",
-    );
-    expect(rows[0].n).toBe(2);
-  });
-
-  test("set-policy refuses admins while no identity provider is enabled and keeps all, which stays accepted", async () => {
-    const workspace = await setUpWorkspace();
-    await addIdentityProvider(workspace, "corp", false);
-    await expect(
-      run(workspace.url, ["set-policy", "--local-login", "admins"]),
-    ).rejects.toThrow(
-      new UsageError(
-        "No identity provider is enabled, so members could not sign in. Enable one first, or keep --local-login all.",
-      ),
-    );
-    await run(workspace.url, ["set-policy", "--local-login", "all"]);
-    expect(await localLoginNow(workspace)).toBe("all");
-
-    await addIdentityProvider(workspace, "other");
-    await run(workspace.url, ["set-policy", "--local-login", "admins"]);
-    expect(await localLoginNow(workspace)).toBe("admins");
   });
 
   test("reset-password also revokes the user's personal access tokens", async () => {
@@ -262,11 +193,11 @@ describe("resolay-server admin", () => {
     ]);
   });
 
-  test("set-policy before setup is refused instead of silently doing nothing", async () => {
+  test("break-glass before setup is refused, as no admin exists yet", async () => {
     const { url } = await createDatabase();
     await expect(
-      run(url, ["set-policy", "--local-login", "admins"]),
-    ).rejects.toThrow(UsageError);
+      run(url, ["break-glass", "--email", "ops@example.com"]),
+    ).rejects.toThrow(new UsageError("No user has the email ops@example.com."));
   });
 
   test("invalid input is a usage error", async () => {

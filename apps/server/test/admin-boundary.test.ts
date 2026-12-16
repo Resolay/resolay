@@ -25,7 +25,7 @@ const validBodies: Record<string, unknown> = {
   listUsers: undefined,
   updateUser: { role: "admin" },
   getAuthPolicy: undefined,
-  updateAuthPolicy: { localLogin: "admins" },
+  updateAuthPolicy: { passwordSignIn: true },
   updateWorkspace: { name: "Renamed" },
   listWebhooks: undefined,
   createWebhook: { url: "https://hooks.example.test/resolay" },

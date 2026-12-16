@@ -17,21 +17,14 @@ import { audit } from "../../auth/audit.ts";
 import { hashPassword, randomUrlToken, sha256 } from "../../auth/secrets.ts";
 import { startSession } from "../../auth/sessions.ts";
 import {
-  applyLocalLogin,
-  localLoginOf,
-  passwordPolicyOf,
-  passwordSignInAllowed,
+  applyPasswordSignIn,
+  noProviderEnabled,
+  passwordSignInOf,
 } from "../../auth/sign-in-paths.ts";
 import { one, type Queryable } from "../../db/client.ts";
 import { deactivateActor } from "../../db/deactivation.ts";
 import { actor, appUser, invite } from "../../db/schema.ts";
-import {
-  createUser,
-  managedUsersQuery,
-  toManagedUser,
-  toUser,
-  usersQuery,
-} from "../../db/users.ts";
+import { createUser, toUser, usersQuery } from "../../db/users.ts";
 import { actorChanged, actorCreated } from "../../events/actor-events.ts";
 import { transactWithEvents } from "../../events/log.ts";
 import type { AppDependencies } from "../app.ts";
@@ -82,7 +75,7 @@ function pendingInviteByToken(db: Queryable, token: string) {
 
 export function registerUserRoutes(
   app: OpenAPIHono<AppEnv>,
-  { db, publicUrl, breakGlass }: AppDependencies,
+  { db, publicUrl }: AppDependencies,
 ): void {
   app.openapi(listInvitesRoute, async (c) => {
     const auth = authorizeHuman(c, "admin");
@@ -144,13 +137,12 @@ export function registerUserRoutes(
 
   app.openapi(getInviteRoute, async (c) => {
     const { token } = c.req.valid("param");
-    const [[row], policy] = await Promise.all([
+    const [[row], passwordSignIn] = await Promise.all([
       pendingInviteByToken(db, token),
-      passwordPolicyOf(db, breakGlass),
+      passwordSignInOf(db),
     ]);
     if (!row) return problem(c, "not-found");
     const { email, role, expiresAt } = toInvite(row);
-    const passwordSignIn = passwordSignInAllowed(role, policy);
     return c.json({ email, role, expiresAt, passwordSignIn }, 200);
   });
 
@@ -164,8 +156,7 @@ export function registerUserRoutes(
       async (tx) => {
         const [row] = await pendingInviteByToken(tx, token).for("update");
         if (!row) return { result: { outcome: "not-found" }, events: [] };
-        const policy = await passwordPolicyOf(tx, breakGlass);
-        if (!passwordSignInAllowed(row.role, policy)) {
+        if (!(await passwordSignInOf(tx))) {
           return { result: { outcome: "local-login-disabled" }, events: [] };
         }
         const created = await createUser(tx, {
@@ -207,11 +198,11 @@ export function registerUserRoutes(
     const { limit, cursor } = c.req.valid("query");
     const start = decodeCursor(cursor);
     if (!start.valid) return problem(c, "validation", { errors: start.errors });
-    const rows = await managedUsersQuery(db)
+    const rows = await usersQuery(db)
       .where(start.after ? gt(actor.id, start.after) : undefined)
       .orderBy(asc(actor.id))
       .limit(limit + 1);
-    return c.json(pageOf(rows, limit, toManagedUser), 200);
+    return c.json(pageOf(rows, limit, toUser), 200);
   });
 
   app.openapi(updateUserRoute, async (c) => {
@@ -269,31 +260,28 @@ export function registerUserRoutes(
   app.openapi(getAuthPolicyRoute, async (c) => {
     const auth = authorizeHuman(c, "admin");
     if ("denied" in auth) return auth.denied;
-    return c.json({ localLogin: await localLoginOf(db), breakGlass }, 200);
+    return c.json({ passwordSignIn: await passwordSignInOf(db) }, 200);
   });
 
   app.openapi(updateAuthPolicyRoute, async (c) => {
     const auth = authorizeHuman(c, "admin");
     if ("denied" in auth) return auth.denied;
-    const { localLogin } = c.req.valid("json");
+    const { passwordSignIn } = c.req.valid("json");
     const settings = await db.transaction(async (tx) => {
-      const updated = await applyLocalLogin(tx, localLogin);
+      const updated = await applyPasswordSignIn(tx, passwordSignIn);
       if (updated === "sign-in-lockout") return updated;
       await audit(tx, {
         action: "set-policy",
         outcome: "success",
         userId: auth.user.id,
         ip: clientInfo(c).ip,
-        detail: { localLogin },
+        detail: { passwordSignIn },
       });
       return updated;
     });
     if (settings === "sign-in-lockout") {
-      return problem(c, "sign-in-lockout", {
-        detail:
-          "No identity provider is enabled, so members could not sign in. Enable one first.",
-      });
+      return problem(c, "sign-in-lockout", { detail: noProviderEnabled });
     }
-    return c.json({ localLogin: settings.localLogin, breakGlass }, 200);
+    return c.json({ passwordSignIn: settings.passwordSignIn }, 200);
   });
 }

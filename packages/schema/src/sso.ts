@@ -214,7 +214,9 @@ export const createIdentityProviderRoute = createRoute({
     400: validationResponse,
     401: unauthenticatedResponse,
     403: adminOnlyResponse,
-    409: problemResponse("Another provider has this slug."),
+    409: problemResponse(
+      "slug-taken: another provider has this slug. sign-in-lockout: passwordSignIn is false and no provider would be enabled, this one included.",
+    ),
   },
 });
 
@@ -237,7 +239,7 @@ export const updateIdentityProviderRoute = createRoute({
     403: adminOnlyResponse,
     404: problemResponse("No such provider."),
     409: problemResponse(
-      "identity-provider-in-use: identities are linked to the provider, so its issuer cannot change. sign-in-lockout: disabling the only enabled provider while localLogin is admins would leave members no way to sign in.",
+      "identity-provider-in-use: identities are linked to the provider, so its issuer cannot change. sign-in-lockout: disabling the only enabled provider while password sign-in is off would leave members no way to sign in.",
     ),
   },
 });
@@ -257,7 +259,7 @@ export const deleteIdentityProviderRoute = createRoute({
     403: adminOnlyResponse,
     404: problemResponse("No such provider."),
     409: problemResponse(
-      "sign-in-lockout: the provider is the only enabled one while localLogin is admins, so members would have no way to sign in. identity-provider-in-use: an active person would have no way to sign in without this provider, with no identity at another provider and no password that the password policy accepts.",
+      "sign-in-lockout: the provider is the only enabled one while password sign-in is off, so members would have no way to sign in. identity-provider-in-use: an active person would have no way to sign in without this provider, with no identity at another provider and no password while password sign-in is on.",
     ),
   },
 });

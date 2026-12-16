@@ -1,8 +1,8 @@
 import { createRoute, z } from "@hono/zod-openapi";
 import {
   authenticated,
-  LocalLogin,
   missingScopeResponse,
+  PasswordSignIn,
   unauthenticatedResponse,
   WorkspaceName,
 } from "./auth.ts";
@@ -33,7 +33,7 @@ export const Workspace = z
       .nullable()
       .openapi({ description: workspaceGuidance }),
     eventRetentionDays: EventRetentionDays,
-    localLogin: LocalLogin,
+    passwordSignIn: PasswordSignIn,
   })
   .openapi("Workspace");
 export type Workspace = z.infer<typeof Workspace>;
