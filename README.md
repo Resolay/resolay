@@ -40,7 +40,7 @@ Open that URL to create the workspace and its first admin in the web app, or pas
 docker compose exec resolay resolay-server admin create --email you@example.com --handle you
 ```
 
-The first admin is the break-glass account. It signs in with its password, never through single sign-on, and the API cannot demote or deactivate it. Once an identity provider is enabled, it signs in only during [break-glass](#break-glass). Everyone else joins through invites (`POST /api/v1/invites`), which an admin shares as a link valid for 7 days.
+The first admin is the break-glass account. It never signs in through single sign-on, and the API cannot demote or deactivate it. It signs in with its password while password sign-in is on, and otherwise through a one-time [break-glass](#break-glass) link. Everyone else joins through invites (`POST /api/v1/invites`), which an admin shares as a link valid for 7 days.
 
 Setup also creates a first project named after the workspace, with the break-glass admin as its project admin. Its key is the first three letters and digits of the workspace name, such as `ACM` for Acme. When those do not form a valid key, the key is `TASK`.
 
@@ -48,30 +48,34 @@ Setup also creates a first project named after the workspace, with the break-gla
 
 Run these with `docker compose exec resolay` in front. Each one writes an audit record.
 
-| Command                                             | Effect                                                                                   |
-| --------------------------------------------------- | ---------------------------------------------------------------------------------------- |
-| `resolay-server admin create --email E --handle H`  | Creates an admin. Before setup, creates the workspace and its break-glass admin.         |
-| `resolay-server admin reset-password --email E`     | Sets a new password, ends the user's sessions, and revokes their personal access tokens. |
-| `resolay-server admin set-policy --local-login all` | Lets members sign in with a password again.                                              |
-| `resolay-server admin transfer-break-glass --to E`  | Makes another user with a password the break-glass admin, in place of the current one.   |
-| `resolay-server admin deactivate --email E`         | Deactivates any user, the break-glass admin included, and ends their access.             |
-| `resolay-server admin rotate-vapid-key`             | Replaces the Web Push key pair and deletes every push subscription.                      |
+| Command                                            | Effect                                                                                   |
+| -------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| `resolay-server admin create --email E --handle H` | Creates an admin. Before setup, creates the workspace and its break-glass admin.         |
+| `resolay-server admin reset-password --email E`    | Sets a new password, ends the user's sessions, and revokes their personal access tokens. |
+| `resolay-server admin break-glass --email E`       | Prints a one-time sign-in link for the active admin E. See [Break-glass](#break-glass).  |
+| `resolay-server admin transfer-break-glass --to E` | Makes another user with a password the break-glass admin, in place of the current one.   |
+| `resolay-server admin deactivate --email E`        | Deactivates any user, the break-glass admin included, and ends their access.             |
+| `resolay-server admin rotate-vapid-key`            | Replaces the Web Push key pair and deletes every push subscription.                      |
 
 `create` and `reset-password` print a generated password, or read one from stdin with `--password-stdin`.
 
+### Password sign-in
+
+**Password sign-in** under **Settings > Security** is one switch for the whole workspace. While it is on, admins and members alike sign in with a password. While it is off, everyone signs in through an identity provider. It can be off only while an identity provider is enabled, so Resolay refuses to turn it off with none enabled, and refuses to disable or delete the last enabled provider while it is off. A new install has it on. The form that adds an identity provider offers the same choice and applies it together with the new provider.
+
 ### Break-glass
 
-Admins sign in with a password while no identity provider is enabled, so a new install, and one that never adds single sign-on, keeps working. Once a provider is enabled, admins sign in through single sign-on, and a password works for them only while the server runs with `RESOLAY_BREAK_GLASS=on`. Disabling or deleting the last provider opens admin password sign-in again. Members follow the **Password sign-in** choice under **Settings > Security** either way.
+When no admin can sign in, an operator with shell access to the server prints a sign-in link for an admin. The server keeps running.
 
-When no admin can sign in through single sign-on:
+1. Run the command in the server container:
+   - Compose: `docker compose exec resolay resolay-server admin break-glass --email you@example.com`
+   - Kubernetes: `kubectl exec deploy/<deployment> -- resolay-server admin break-glass --email you@example.com`
+2. Open the printed link in a browser within 5 minutes. The page names the admin it signs in as. Press **Sign in as …** to sign in.
+3. Fix what is broken, such as the identity provider or the password sign-in switch under **Settings > Security**.
 
-1. Set `RESOLAY_BREAK_GLASS=on` and restart the server. With Compose, run `export RESOLAY_BREAK_GLASS=on` and `docker compose up --detach`. On Kubernetes, set the variable on the Deployment, which rolls the pods.
-2. Open `<RESOLAY_PUBLIC_URL>/sign-in/password` and sign in as an admin.
-3. Fix what is broken, such as the identity provider under **Settings > Security**.
-4. Sign out. Turning break-glass off does not end the sessions it opened.
-5. Remove the variable or set it to `off`, and restart the server again.
+A link signs in only an active admin, checked both when it is printed and when it is used, and it works while password sign-in is off and whether or not the admin has a password. It works once. Opening the page does not use it, only the button does, so a chat or mail preview cannot spend it. A new link for the same admin replaces the previous one. The server stores only a hash of it. An unknown, used, or expired link shows one message.
 
-While it is on, every page shows admins a notice. Each start of a process that serves the API with it on writes a `set-policy` record to the audit log, and each admin sign-in that only break-glass allowed writes a `login` record with `breakGlass: true`.
+The audit log records each link printed as a `break-glass` record, each sign-in through a link as a `login` record with `via: "sign-in-link"`, and each refused link as a `login` record with the same `via` and, when the link belonged to someone, a `reason`: `expired`, `not-admin`, or `deactivated`.
 
 ### Configuration
 
@@ -85,7 +89,6 @@ While it is on, every page shows admins a notice. Each start of a process that s
 | `RESOLAY_ROLE`                          | no       | `all` (default) runs the API and the dispatcher that sends webhooks, chat notifications, email, and push. `api` or `worker` runs one of them, to split processes.                                                                                                                                                                                                                                                                        |
 | `RESOLAY_EGRESS_ALLOW`                  | no       | Private-network destinations webhooks and chat notifications may reach. See below.                                                                                                                                                                                                                                                                                                                                                       |
 | `RESOLAY_MIGRATE`                       | no       | `on` (default) or `off`.                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| `RESOLAY_BREAK_GLASS`                   | no       | `off` (default) or `on`. `on` lets admins sign in with a password while an identity provider is enabled. See [Break-glass](#break-glass).                                                                                                                                                                                                                                                                                                |
 | `RESOLAY_DATABASE_CONNECT_ATTEMPTS`     | no       | Connection attempts at start, 1 to 100, `10` by default. `1` turns the retry off.                                                                                                                                                                                                                                                                                                                                                        |
 | `RESOLAY_DATABASE_CONNECT_WAIT_SECONDS` | no       | Seconds between attempts, 0 to 60, `2` by default.                                                                                                                                                                                                                                                                                                                                                                                       |
 | `RESOLAY_SMTP_URL`                      | no       | SMTP server for email notifications, `smtps://user:password@host:465`, or `smtp://` to upgrade with STARTTLS when the server offers it. Unread notifications go out as one email per person once the oldest is 15 minutes old.                                                                                                                                                                                                           |
@@ -97,8 +100,9 @@ While it is on, every page shows admins a notice. Each start of a process that s
 The server serves the web app at `RESOLAY_PUBLIC_URL`. Paths under `/api/` belong to the API, and an unknown API path answers `404` with a problem document. The web app has these pages:
 
 - **Setup.** `/setup#token=…` creates the workspace and its first admin, then signs the admin in. When the link has no token, or the server rejects it, the page asks for the token.
-- **Sign in.** `/sign-in` shows each enabled single sign-on provider as a **Continue with** button. It takes an email and a password when members may sign in with one, which is when password sign-in is open to everyone or no identity provider is enabled. `/sign-in/password` always takes an email and a password, for an admin during [break-glass](#break-glass).
-- **Invites.** `/invite#token=…` shows the invited email and creates the account from a name, a handle, and a password. When members may not sign in with a password, a member invite asks for single sign-on instead. An admin invite takes a password only when admins may sign in with one.
+- **Sign in.** `/sign-in` shows each enabled single sign-on provider as a **Continue with** button. It takes an email and a password while [password sign-in](#password-sign-in) is on.
+- **Sign-in link.** `/sign-in/link#token=…` opens a [break-glass](#break-glass) link. It names the admin it signs in as, and **Sign in as …** signs in.
+- **Invites.** `/invite#token=…` shows the invited email and creates the account from a name, a handle, and a password. While password sign-in is off, the invite asks for single sign-on instead.
 - **Email unsubscribe.** `/email-unsubscribe?token=…` is the unsubscribe link of a notification email. It needs no sign-in. **Unsubscribe** turns off notification emails, and **Settings > Notifications** turns them back on.
 - **Push notifications.** **Settings > Notifications** has **Turn on push notifications**, a list of your devices with **Remove**, and **Send a test push**. Push needs `https`. On iPhone and iPad it works only after **Add to Home Screen**. A lost `RESOLAY_SECRET_KEY` turns push off until `resolay-server admin rotate-vapid-key`, after which each browser registers again when it next opens Resolay.
 - **My tasks.** `/` opens `/my-tasks/assigned`, whose **Assigned** tab lists the open tasks you hold, grouped by status type and sorted by priority. Each row says whether you hold the task as its assignee or as its delegate. Press `j` or `k` to move between rows, and `Enter` to open one.
@@ -106,7 +110,7 @@ The server serves the web app at `RESOLAY_PUBLIC_URL`. Paths under `/api/` belon
 - **Task.** `/tasks/{identifier}` shows the task with its status, priority, assignee, delegate, and labels, each changed from its menu. **Delegate to…** hands the task to another member with an optional note, and **Hand back** returns it to the assignee. **Move to project…** moves the task to another project you can see, and the page then shows it under its new identifier. Its sub-tasks move along when all of them are in the task's project, not counting archived ones. An agent assignee or delegate shows its owner, as in "Coder · agent of Ada". The relay trail lists every change of the assignee or the delegate with its note. The activity list merges the task's history and comments, and the comment box adds a comment. A run of `agent_progress` comments shows as one row, such as "Coder posted 3 progress updates", which opens to show each one, before and after the task closes.
 - **Project settings.** `/projects/{key}/settings` is for project admins and workspace admins. It renames the project and changes its key. A new key changes the identifier of every task in the project, and old identifiers and links keep working. A key that another project uses or used before is refused on the form. The page also adds and removes members and changes their roles, adds, orders, and deletes statuses, and adds label groups and labels. Deleting a status moves its tasks to a status you choose.
 - **Security & access.** `/settings/account/security`, under **Account** in the settings, creates personal API keys with a name, full access or only the permissions you pick, and an expiration, then shows the key once. It lists your keys with their prefix, permissions, and last use, and **Revoke** stops a key at once.
-- **Security.** `/settings/security` is for workspace admins, who open it from **Administration > Security** in the settings. **Login methods** chooses whether members may sign in with a password, **Everyone** or **Admins only**, and says when admins may. It lists the single sign-on identity providers with each one's redirect URI, and adds, edits, and deletes them. The add form shows the redirect URI as you type the slug, so you can register it at the provider before you save. The client secret never shows again, and **Replace secret** sets a new one.
+- **Security.** `/settings/security` is for workspace admins, who open it from **Administration > Security** in the settings. **Login methods** has the **Password sign-in** switch, which says why it cannot be turned off while no identity provider is enabled. It lists the single sign-on identity providers with each one's redirect URI, and adds, edits, and deletes them. The add form shows the redirect URI as you type the slug, so you can register it at the provider before you save. The client secret never shows again, and **Replace secret** sets a new one.
 - **API.** `/settings/api` is for workspace admins, who open it from **Administration > API** in the settings. Its **Webhooks** section lists every webhook with its label, URL, owner, and status. An agent's webhook links to the agent, and its URL is set on the Applications page. **New webhook** takes a label, a URL, the events, and the projects to send, then shows the signing secret once. Each webhook's page edits those fields, turns it on and off with **Enabled**, says why Resolay disabled it after failures or a `410 Gone`, and deletes it. **Rotate secret** shows the new secret once, and both secrets sign deliveries for 24 hours. **Deliveries** lists the newest deliveries first, with older ones on request. **Send ping** queues a test event and shows its number, and **Replay…** sends a range of events again. When retention already removed the first event asked for, it offers the oldest event kept.
 - **Applications.** `/settings/applications` is for workspace admins, who open it from **Administration > Applications** in the settings. It lists every agent. **Create agent** takes a name, a handle, and a description, then shows the agent's client ID and client secret once. Each agent shows the person who added it, its client ID with **Rotate secret**, its live access tokens with **Revoke**, and its webhook URL. A new webhook's signing secret shows once. `/agents` opens this page.
 
@@ -181,13 +185,13 @@ The sign-in page starts at `GET /api/v1/auth/sso/<slug>/start`, and `GET /api/v1
 
 1. An identity already linked to this provider signs in its user, unless the user is deactivated.
 2. A trusted email that belongs to a member links the identity and signs the member in. Admins are refused and link the provider from their settings instead. The break-glass admin never signs in through single sign-on.
-3. A trusted email with a pending invite creates the account with the invite's role. This works with JIT off, and it is how invited members join when password sign-in is limited to admins.
+3. A trusted email with a pending invite creates the account with the invite's role. This works with JIT off, and it is how invited people join while password sign-in is off.
 4. With JIT on, a new member account is created. When `jit.allowedDomains` is not empty, only a trusted email in one of those domains qualifies. JIT never creates a second account for an email that already has one.
 5. Anything else is refused with `403` and a `reason`, such as `invite-required`.
 
 `emailTrust` decides which emails are trusted: `claim` trusts the provider's `email_verified`, `always` trusts every email, and `never` trusts none. Sign-in never changes a role.
 
-A signed-in person links another provider from a browser session with `POST /api/v1/me/identities/<slug>/link`. The answer is `{ "authorizationUrl": "…" }`. Send the browser there, and the callback links the identity only when it arrives with the same session. The break-glass admin is refused before any redirect. `GET /api/v1/me/identities` lists links, and `DELETE /api/v1/me/identities/{id}` removes one from a browser session. Resolay refuses to remove the last way into an account: another identity, or a password that the password policy accepts.
+A signed-in person links another provider from a browser session with `POST /api/v1/me/identities/<slug>/link`. The answer is `{ "authorizationUrl": "…" }`. Send the browser there, and the callback links the identity only when it arrives with the same session. The break-glass admin is refused before any redirect. `GET /api/v1/me/identities` lists links, and `DELETE /api/v1/me/identities/{id}` removes one from a browser session. Resolay refuses to remove the last way into an account: another identity, or a password while password sign-in is on.
 
 Identity subjects belong to the provider's issuer, so a provider's `config.issuer` cannot change while identities are linked to it. Add a new provider instead. Deleting a provider removes its linked identities, and it is refused with `409 identity-provider-in-use` while it is the only way in for an active person.
 
