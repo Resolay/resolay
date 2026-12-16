@@ -144,13 +144,13 @@ export function registerUserRoutes(
 
   app.openapi(getInviteRoute, async (c) => {
     const { token } = c.req.valid("param");
-    const [row] = await pendingInviteByToken(db, token);
+    const [[row], policy] = await Promise.all([
+      pendingInviteByToken(db, token),
+      passwordPolicyOf(db, breakGlass),
+    ]);
     if (!row) return problem(c, "not-found");
     const { email, role, expiresAt } = toInvite(row);
-    const passwordSignIn = passwordSignInAllowed(
-      role,
-      await passwordPolicyOf(db, breakGlass),
-    );
+    const passwordSignIn = passwordSignInAllowed(role, policy);
     return c.json({ email, role, expiresAt, passwordSignIn }, 200);
   });
 
