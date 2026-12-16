@@ -305,16 +305,23 @@ describe("user administration", () => {
     expect(seen.sort()).toEqual(["a1", "a2", "a3", "a4", "root"]);
   });
 
-  test("the users list says which people have a linked single sign-on identity, and lists a person with two linked identities once", async () => {
+  test("the users list says which people can use single sign-on: a linked identity counts only on an enabled provider, and a person with two linked identities is listed once", async () => {
     const workspace = await setUpWorkspace();
     const corp = await addIdentityProvider(workspace, "corp");
     const partner = await addIdentityProvider(workspace, "partner");
+    const retired = await addIdentityProvider(workspace, "retired", false);
     await addUser(workspace, "mia", "member", "mia@example.test");
     const lin = await addUser(workspace, "lin", "member", "lin@example.test");
-    for (const providerId of [corp, partner]) {
+    const kai = await addUser(workspace, "kai", "member", "kai@example.test");
+    const links: [string, string][] = [
+      [lin.id, corp],
+      [lin.id, partner],
+      [kai.id, retired],
+    ];
+    for (const [userId, providerId] of links) {
       await workspace.pool.query(
-        "INSERT INTO user_identity (user_id, provider_id, subject) VALUES ($1, $2, 'idp-lin')",
-        [lin.id, providerId],
+        "INSERT INTO user_identity (user_id, provider_id, subject) VALUES ($1, $2, $3)",
+        [userId, providerId, `idp-${userId}`],
       );
     }
     const sent = await send(workspace.app, "GET", "/api/v1/users", {
@@ -322,15 +329,16 @@ describe("user administration", () => {
     });
     const listed = page(ManagedUser)
       .parse(sent.body)
-      .data.map(({ handle, identityLinked }) => [handle, identityLinked]);
+      .data.map(({ handle, singleSignOn }) => [handle, singleSignOn]);
     expect(listed.sort()).toEqual([
+      ["kai", false],
       ["lin", true],
       ["mia", false],
       ["root", false],
     ]);
   });
 
-  test("whether a person's identity is linked appears only in the admin users list, not in /me or /actors", async () => {
+  test("whether a person can use single sign-on appears only in the admin users list, not in /me or /actors", async () => {
     const workspace = await setUpWorkspace();
     const providerId = await addIdentityProvider(workspace);
     const lin = await addUser(workspace, "lin", "member", "lin@example.test");
@@ -352,7 +360,7 @@ describe("user administration", () => {
     expect([me.status, actor.status, actors.status]).toEqual([200, 200, 200]);
     expect(bodies).toContainEqual(expect.objectContaining({ handle: "lin" }));
     for (const body of bodies) {
-      expect(body).not.toHaveProperty("identityLinked");
+      expect(body).not.toHaveProperty("singleSignOn");
     }
   });
 

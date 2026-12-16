@@ -115,15 +115,15 @@ export function actionsOf(row: MemberRow): MemberAction[] {
 export function promotionNeedsBreakGlass({
   from,
   to,
-  identityLinked,
+  singleSignOn,
   providerEnabled,
 }: {
   from: WorkspaceRole;
   to: WorkspaceRole;
-  identityLinked: boolean;
+  singleSignOn: boolean;
   providerEnabled: boolean;
 }): boolean {
   return (
-    from === "member" && to === "admin" && !identityLinked && providerEnabled
+    from === "member" && to === "admin" && !singleSignOn && providerEnabled
   );
 }

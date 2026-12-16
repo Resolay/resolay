@@ -231,7 +231,7 @@ test("changing a member's role to Admin lists them as an admin", async ({
   await expect(roleOf(rowOf(table, reader.user.email))).toHaveText("Admin");
 });
 
-test("while an identity provider is enabled, choosing Admin for a member with no linked single sign-on identity warns that they can sign in with a password only during break-glass, choosing Member hides the warning, and Save still promotes them", async ({
+test("while an identity provider is enabled, choosing Admin for a member who cannot use single sign-on warns that they can sign in with a password only during break-glass, choosing Member hides the warning, and Save still promotes them", async ({
   page,
 }) => {
   await holdingSignInPolicy(() =>
@@ -248,7 +248,7 @@ test("while an identity provider is enabled, choosing Admin for a member with no
       const dialog = page.getByRole("dialog", { name: "Change role" });
       const role = dialog.getByLabel("Role", { exact: true });
       const warning = dialog.getByText(
-        `${name} has no linked single sign-on identity. As an admin, they can sign in with a password only while break-glass is on.`,
+        `${name} cannot sign in with single sign-on. As an admin, they can sign in with a password only while break-glass is on.`,
         { exact: true },
       );
       await expect(role).toHaveValue("member");

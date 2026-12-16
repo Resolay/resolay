@@ -32,7 +32,7 @@ function person(
     breakGlass: false,
     createdAt: "2026-12-01T09:00:00.000Z",
     deactivatedAt: null,
-    identityLinked: false,
+    singleSignOn: false,
     ...fields,
   });
 }
@@ -226,11 +226,11 @@ describe("promotionNeedsBreakGlass", () => {
   const passwordOnlyPromotion = {
     from: "member",
     to: "admin",
-    identityLinked: false,
+    singleSignOn: false,
     providerEnabled: true,
   } as const;
 
-  test("promoting a member with no linked identity to admin while an identity provider is enabled leaves them a password only during break-glass", () => {
+  test("promoting a member who cannot use single sign-on to admin while an identity provider is enabled leaves them a password only during break-glass", () => {
     expect(promotionNeedsBreakGlass(passwordOnlyPromotion)).toBe(true);
   });
 
@@ -243,11 +243,11 @@ describe("promotionNeedsBreakGlass", () => {
     ).toBe(false);
   });
 
-  test("a member with a linked identity keeps single sign-on as an admin, so the promotion needs no break-glass", () => {
+  test("a member who can use single sign-on keeps it as an admin, so the promotion needs no break-glass", () => {
     expect(
       promotionNeedsBreakGlass({
         ...passwordOnlyPromotion,
-        identityLinked: true,
+        singleSignOn: true,
       }),
     ).toBe(false);
   });

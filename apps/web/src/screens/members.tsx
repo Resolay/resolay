@@ -411,7 +411,7 @@ function ChangeRole({
   const warned = promotionNeedsBreakGlass({
     from: user.role,
     to: role,
-    identityLinked: user.identityLinked,
+    singleSignOn: user.singleSignOn,
     providerEnabled: instance.ssoProviders.length > 0,
   });
   return (
@@ -432,9 +432,8 @@ function ChangeRole({
         />
         {warned ? (
           <p className="text-xs text-ink-muted">
-            {user.displayName} has no linked single sign-on identity. As an
-            admin, they can sign in with a password only while break-glass is
-            on.
+            {user.displayName} cannot sign in with single sign-on. As an admin,
+            they can sign in with a password only while break-glass is on.
           </p>
         ) : null}
       </div>

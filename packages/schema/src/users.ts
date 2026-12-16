@@ -51,8 +51,9 @@ export const AcceptInvite = NewAccount.openapi("AcceptInvite");
 export type AcceptInvite = z.infer<typeof AcceptInvite>;
 
 export const ManagedUser = User.extend({
-  identityLinked: z.boolean().openapi({
-    description: "Whether the person has a linked single sign-on identity.",
+  singleSignOn: z.boolean().openapi({
+    description:
+      "Whether the person has a linked identity on an enabled identity provider.",
   }),
 }).openapi("ManagedUser");
 export type ManagedUser = z.infer<typeof ManagedUser>;

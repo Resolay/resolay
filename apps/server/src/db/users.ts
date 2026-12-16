@@ -7,7 +7,13 @@ import {
 } from "@resolay/schema";
 import { eq, sql } from "drizzle-orm";
 import { isUniqueViolation, one, type Queryable } from "./client.ts";
-import { actor, appUser, uniqueConstraint, userIdentity } from "./schema.ts";
+import {
+  actor,
+  appUser,
+  identityProvider,
+  uniqueConstraint,
+  userIdentity,
+} from "./schema.ts";
 
 export const userColumns = {
   id: actor.id,
@@ -47,19 +53,19 @@ export function usersQuery(db: Queryable) {
     .innerJoin(actor, eq(actor.id, appUser.actorId));
 }
 
-const identityLinked = sql<boolean>`exists(select 1 from ${userIdentity} where ${userIdentity.userId} = ${actor.id})`;
+const singleSignOn = sql<boolean>`exists(select 1 from ${userIdentity} inner join ${identityProvider} on ${identityProvider.id} = ${userIdentity.providerId} where ${userIdentity.userId} = ${actor.id} and ${identityProvider.enabled})`;
 
 export function managedUsersQuery(db: Queryable) {
   return db
-    .select({ ...userColumns, identityLinked })
+    .select({ ...userColumns, singleSignOn })
     .from(appUser)
     .innerJoin(actor, eq(actor.id, appUser.actorId));
 }
 
 export function toManagedUser(
-  row: UserRow & { identityLinked: boolean },
+  row: UserRow & { singleSignOn: boolean },
 ): ManagedUser {
-  return { ...toUser(row), identityLinked: row.identityLinked };
+  return { ...toUser(row), singleSignOn: row.singleSignOn };
 }
 
 export async function findUser(

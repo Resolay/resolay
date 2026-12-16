@@ -1064,13 +1064,13 @@
           {
             "type": "object",
             "properties": {
-              "identityLinked": {
+              "singleSignOn": {
                 "type": "boolean",
-                "description": "Whether the person has a linked single sign-on identity."
+                "description": "Whether the person has a linked identity on an enabled identity provider."
               }
             },
             "required": [
-              "identityLinked"
+              "singleSignOn"
             ]
           }
         ]
