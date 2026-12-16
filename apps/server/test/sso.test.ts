@@ -518,7 +518,7 @@ describe.each(presetsUnderTest)("single sign-on with $name", (subject) => {
     const attempt = await ssoRoundTrip(workspace.app);
     expectDenied(attempt, "password-only");
     expect(attempt.body).toMatchObject({
-      detail: "This account signs in with its password only.",
+      detail: "This account does not sign in through single sign-on.",
     });
     expect(await rowCount(workspace, "user_identity")).toBe(0);
     const { rows } = await workspace.pool.query(
@@ -1126,7 +1126,7 @@ describe.each(presetsUnderTest)("single sign-on with $name", (subject) => {
     expect(start.status).toBe(404);
   });
 
-  test("sign-in never changes a role, and the break-glass admin signs in with a password only while password sign-in is on", async () => {
+  test("sign-in never changes a role, and the break-glass admin's password works only while password sign-in is on", async () => {
     const workspace = await workspaceWithSso(jitForAll);
     const mia = await addUser(workspace, "mia");
     idp.signInAs({

@@ -105,7 +105,11 @@ describe("resolay-server admin", () => {
     );
     await expect(
       run(workspace.url, ["transfer-break-glass", "--to", "mia@example.com"]),
-    ).rejects.toThrow(/Unlink them first/);
+    ).rejects.toThrow(
+      new UsageError(
+        "mia@example.com has linked single sign-on identities, and the break-glass admin never signs in through single sign-on. Unlink them first.",
+      ),
+    );
     const { rows: users } = await workspace.pool.query(
       "SELECT email FROM app_user WHERE break_glass",
     );

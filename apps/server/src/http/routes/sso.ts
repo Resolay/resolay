@@ -57,7 +57,7 @@ const FlowCookie = OidcFlow.extend({
 type FlowCookie = z.infer<typeof FlowCookie>;
 
 const denyDetail: Record<SsoDenyReason, string> = {
-  "password-only": "This account signs in with its password only.",
+  "password-only": "This account does not sign in through single sign-on.",
   "link-from-settings":
     "Sign in another way, then link this provider from your settings. With no other way in, ask the server operator for break-glass access.",
   deactivated: "This account is deactivated.",

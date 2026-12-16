@@ -281,7 +281,7 @@ async function transferBreakGlass(db: Database, values: Values): Promise<void> {
         .limit(1);
       if (linked) {
         return refuse(
-          `${email} has linked single sign-on identities, and the break-glass admin signs in with its password only. Unlink them first.`,
+          `${email} has linked single sign-on identities, and the break-glass admin never signs in through single sign-on. Unlink them first.`,
         );
       }
       const [previousRow] = await usersQuery(tx).where(
