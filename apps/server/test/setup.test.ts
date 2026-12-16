@@ -35,6 +35,7 @@ describe("first-run setup", () => {
       setupComplete: false,
       workspaceName: null,
       ssoProviders: [],
+      passwordSignIn: true,
       emailConfigured: false,
       vapidPublicKey: null,
     });

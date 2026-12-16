@@ -3,6 +3,7 @@ import {
   type EventSeq,
   getAgentRoute,
   getAgentWebhookRoute,
+  getAuthPolicyRoute,
   getInviteRoute,
   getNotificationSettingsRoute,
   getProjectRoute,
@@ -71,6 +72,12 @@ export const instanceQuery = queryOptions({
 export const workspaceQuery = queryOptions({
   queryKey: ["workspace"],
   queryFn: ({ signal }) => api.request(getWorkspaceRoute, { signal }),
+});
+
+export const authPolicyQuery = queryOptions({
+  queryKey: ["auth-policy"],
+  queryFn: ({ signal }) => api.request(getAuthPolicyRoute, { signal }),
+  staleTime: Number.POSITIVE_INFINITY,
 });
 
 export const meQuery = queryOptions({

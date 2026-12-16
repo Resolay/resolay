@@ -276,6 +276,10 @@
             },
             "description": "Enabled single sign-on providers. Sign in at `/api/v1/auth/sso/{slug}/start`."
           },
+          "passwordSignIn": {
+            "type": "boolean",
+            "description": "Whether members may sign in with a password: password sign-in is open to everyone, or no identity provider is enabled."
+          },
           "emailConfigured": {
             "type": "boolean",
             "description": "Whether the server sends email notifications. The email channel is off while it is false."
@@ -292,6 +296,7 @@
           "setupComplete",
           "workspaceName",
           "ssoProviders",
+          "passwordSignIn",
           "emailConfigured",
           "vapidPublicKey"
         ]
@@ -1059,6 +1064,32 @@
         }
       },
       "AuthPolicy": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/UpdateAuthPolicy"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "breakGlass": {
+                "type": "boolean",
+                "description": "Whether the server runs with RESOLAY_BREAK_GLASS=on. While it is on, admins may sign in with a password. While it is off, they may only when no identity provider is enabled."
+              }
+            },
+            "required": [
+              "breakGlass"
+            ]
+          }
+        ]
+      },
+      "LocalLogin": {
+        "type": "string",
+        "enum": [
+          "all",
+          "admins"
+        ]
+      },
+      "UpdateAuthPolicy": {
         "type": "object",
         "properties": {
           "localLogin": {
@@ -1067,13 +1098,6 @@
         },
         "required": [
           "localLogin"
-        ]
-      },
-      "LocalLogin": {
-        "type": "string",
-        "enum": [
-          "all",
-          "admins"
         ]
       },
       "Workspace": {
@@ -10851,7 +10875,7 @@
             }
           },
           "403": {
-            "description": "Password sign-in is limited to admins and the invite is for a member, or the origin does not match.",
+            "description": "local-login-disabled: the password policy does not accept a password for the invite's role. A member needs password sign-in open to everyone, and an admin needs RESOLAY_BREAK_GLASS=on, unless no identity provider is enabled. Otherwise the origin does not match.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -11064,6 +11088,49 @@
       }
     },
     "/api/v1/admin/auth-policy": {
+      "get": {
+        "operationId": "getAuthPolicy",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The policy in force.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthPolicy"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is not a workspace admin, lacks the `admin` scope, or the origin does not match.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
       "patch": {
         "operationId": "updateAuthPolicy",
         "security": [
@@ -11079,7 +11146,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/AuthPolicy"
+                "$ref": "#/components/schemas/UpdateAuthPolicy"
               }
             }
           }

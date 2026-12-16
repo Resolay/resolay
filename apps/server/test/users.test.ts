@@ -6,10 +6,11 @@ import {
   User,
 } from "@resolay/schema";
 import { describe, expect, test } from "vitest";
-import { send } from "./client.ts";
+import { send, type TestApp } from "./client.ts";
 import {
   addIdentityProvider,
   addUser,
+  duringBreakGlass,
   invite,
   memberPassword,
   personalToken,
@@ -348,6 +349,27 @@ describe("personal access tokens", () => {
     expect(sent.body).toMatchObject({
       type: "urn:resolay:problem:local-login-disabled",
     });
+  });
+
+  test("with a provider enabled an admin invite is accepted with a password only during break-glass", async () => {
+    const workspace = await setUpWorkspace();
+    const token = await invite(workspace, "ada@example.com", "admin");
+    await addIdentityProvider(workspace);
+    const accept = (app: TestApp) =>
+      send(
+        app,
+        "POST",
+        `/api/v1/invite-tokens/${token}/accept`,
+        account("ada"),
+      );
+    const refused = await accept(workspace.app);
+    expect(refused.status).toBe(403);
+    expect(refused.body).toMatchObject({
+      type: "urn:resolay:problem:local-login-disabled",
+    });
+    const accepted = await accept(duringBreakGlass(workspace).app);
+    expect(accepted.status).toBe(201);
+    expect(accepted.body).toMatchObject({ role: "admin" });
   });
 
   test("an admin's token without the admin scope cannot use admin routes", async () => {

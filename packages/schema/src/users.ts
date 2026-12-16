@@ -51,9 +51,17 @@ export const UpdateUser = z
   .openapi("UpdateUser");
 export type UpdateUser = z.infer<typeof UpdateUser>;
 
-export const AuthPolicy = z
+export const UpdateAuthPolicy = z
   .object({ localLogin: LocalLogin })
-  .openapi("AuthPolicy");
+  .openapi("UpdateAuthPolicy");
+export type UpdateAuthPolicy = z.infer<typeof UpdateAuthPolicy>;
+
+export const AuthPolicy = UpdateAuthPolicy.extend({
+  breakGlass: z.boolean().openapi({
+    description:
+      "Whether the server runs with RESOLAY_BREAK_GLASS=on. While it is on, admins may sign in with a password. While it is off, they may only when no identity provider is enabled.",
+  }),
+}).openapi("AuthPolicy");
 export type AuthPolicy = z.infer<typeof AuthPolicy>;
 
 export const adminOnlyResponse = problemResponse(
@@ -149,7 +157,7 @@ export const acceptInviteRoute = createRoute({
     },
     400: validationResponse,
     403: problemResponse(
-      "Password sign-in is limited to admins and the invite is for a member, or the origin does not match.",
+      "local-login-disabled: the password policy does not accept a password for the invite's role. A member needs password sign-in open to everyone, and an admin needs RESOLAY_BREAK_GLASS=on, unless no identity provider is enabled. Otherwise the origin does not match.",
     ),
     404: problemResponse("The link is unknown, used, or expired."),
     409: problemResponse("The handle or email is already in use."),
@@ -200,6 +208,21 @@ export const updateUserRoute = createRoute({
   },
 });
 
+export const getAuthPolicyRoute = createRoute({
+  method: "get",
+  path: "/api/v1/admin/auth-policy",
+  operationId: "getAuthPolicy",
+  security: authenticated,
+  responses: {
+    200: {
+      description: "The policy in force.",
+      content: { "application/json": { schema: AuthPolicy } },
+    },
+    401: unauthenticatedResponse,
+    403: adminOnlyResponse,
+  },
+});
+
 export const updateAuthPolicyRoute = createRoute({
   method: "patch",
   path: "/api/v1/admin/auth-policy",
@@ -208,7 +231,7 @@ export const updateAuthPolicyRoute = createRoute({
   request: {
     body: {
       required: true,
-      content: { "application/json": { schema: AuthPolicy } },
+      content: { "application/json": { schema: UpdateAuthPolicy } },
     },
   },
   responses: {

@@ -75,44 +75,50 @@ function AcceptInvite({
       description={`You were invited as ${invite.email}${invite.role === "admin" ? ", an admin" : ""}.`}
     >
       <SingleSignOnLinks providers={instance.ssoProviders} />
-      <form
-        className="grid gap-4"
-        onSubmit={(event) => {
-          event.preventDefault();
-          accept.mutate(new FormData(event.currentTarget));
-        }}
-      >
-        <TextField
-          label="Your name"
-          name="displayName"
-          required
-          maxLength={100}
-          autoComplete="name"
-          error={errors.get("/displayName")}
-        />
-        <TextField
-          label="Handle"
-          name="handle"
-          required
-          autoComplete="username"
-          hint="Lowercase letters, digits, hyphens, and underscores."
-          error={errors.get("/handle")}
-        />
-        <TextField
-          label="Password"
-          name="password"
-          type="password"
-          required
-          minLength={12}
-          autoComplete="new-password"
-          hint="At least 12 characters."
-          error={errors.get("/password")}
-        />
-        <ErrorAlert error={accept.error} />
-        <Button type="submit" variant="primary" disabled={accept.isPending}>
-          Create account
-        </Button>
-      </form>
+      {invite.role === "member" && !instance.passwordSignIn ? (
+        <p className="text-[13px] text-ink-muted">
+          Sign in with single sign-on to accept this invite.
+        </p>
+      ) : (
+        <form
+          className="grid gap-4"
+          onSubmit={(event) => {
+            event.preventDefault();
+            accept.mutate(new FormData(event.currentTarget));
+          }}
+        >
+          <TextField
+            label="Your name"
+            name="displayName"
+            required
+            maxLength={100}
+            autoComplete="name"
+            error={errors.get("/displayName")}
+          />
+          <TextField
+            label="Handle"
+            name="handle"
+            required
+            autoComplete="username"
+            hint="Lowercase letters, digits, hyphens, and underscores."
+            error={errors.get("/handle")}
+          />
+          <TextField
+            label="Password"
+            name="password"
+            type="password"
+            required
+            minLength={12}
+            autoComplete="new-password"
+            hint="At least 12 characters."
+            error={errors.get("/password")}
+          />
+          <ErrorAlert error={accept.error} />
+          <Button type="submit" variant="primary" disabled={accept.isPending}>
+            Create account
+          </Button>
+        </form>
+      )}
     </AuthCard>
   );
 }

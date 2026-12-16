@@ -1,6 +1,6 @@
 import type { LocalLogin, WorkspaceRole } from "@resolay/schema";
 import { and, asc, eq, inArray, ne } from "drizzle-orm";
-import type { Transaction } from "../db/client.ts";
+import type { Queryable, Transaction } from "../db/client.ts";
 import { appUser, identityProvider, userIdentity } from "../db/schema.ts";
 import {
   defaultWorkspaceSettings,
@@ -17,25 +17,55 @@ export type SignInPaths = {
   identities: readonly LinkedIdentityRef[];
 };
 
+export type PasswordPolicy = {
+  localLogin: LocalLogin;
+  breakGlass: boolean;
+  providerEnabled: boolean;
+};
+
 export function passwordSignInAllowed(
   role: WorkspaceRole,
-  localLogin: LocalLogin,
+  { localLogin, breakGlass, providerEnabled }: PasswordPolicy,
 ): boolean {
-  return localLogin === "all" || role === "admin";
+  return role === "admin"
+    ? breakGlass || !providerEnabled
+    : localLogin === "all";
+}
+
+export function allowedOnlyByBreakGlass(
+  role: WorkspaceRole,
+  policy: PasswordPolicy,
+): boolean {
+  return (
+    passwordSignInAllowed(role, policy) &&
+    !passwordSignInAllowed(role, { ...policy, breakGlass: false })
+  );
 }
 
 export function canSignInWithout(
   paths: SignInPaths,
-  localLogin: LocalLogin,
+  policy: PasswordPolicy,
   removed: (identity: LinkedIdentityRef) => boolean,
 ): boolean {
   const passwordAccepted =
-    paths.hasPassword && passwordSignInAllowed(paths.role, localLogin);
+    paths.hasPassword && passwordSignInAllowed(paths.role, policy);
   return passwordAccepted || paths.identities.some((ref) => !removed(ref));
 }
 
+export async function passwordPolicyOf(
+  db: Queryable,
+  breakGlass: boolean,
+  { withoutProviderId }: { withoutProviderId?: string } = {},
+): Promise<PasswordPolicy> {
+  const [localLogin, providerEnabled] = await Promise.all([
+    localLoginOf(db),
+    anyProviderEnabled(db, withoutProviderId),
+  ]);
+  return { localLogin, breakGlass, providerEnabled };
+}
+
 export async function localLoginOf(
-  tx: Transaction,
+  tx: Queryable,
   { forUpdate = false } = {},
 ): Promise<LocalLogin> {
   const workspace = await readWorkspace(tx, { forUpdate });
@@ -60,8 +90,16 @@ export async function membersCanSignIn(
   localLogin: LocalLogin,
   withoutProviderId?: string,
 ): Promise<boolean> {
-  if (localLogin === "all") return true;
-  const [enabled] = await tx
+  return (
+    localLogin === "all" || (await anyProviderEnabled(tx, withoutProviderId))
+  );
+}
+
+async function anyProviderEnabled(
+  db: Queryable,
+  withoutProviderId: string | undefined,
+): Promise<boolean> {
+  const [enabled] = await db
     .select({ id: identityProvider.id })
     .from(identityProvider)
     .where(

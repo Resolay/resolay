@@ -3,6 +3,7 @@ import {
   acceptInviteRoute,
   createInviteRoute,
   deleteInviteRoute,
+  getAuthPolicyRoute,
   getInviteRoute,
   Invite,
   listInvitesRoute,
@@ -18,6 +19,7 @@ import { startSession } from "../../auth/sessions.ts";
 import {
   applyLocalLogin,
   localLoginOf,
+  passwordPolicyOf,
   passwordSignInAllowed,
 } from "../../auth/sign-in-paths.ts";
 import { one, type Queryable } from "../../db/client.ts";
@@ -74,7 +76,7 @@ function pendingInviteByToken(db: Queryable, token: string) {
 
 export function registerUserRoutes(
   app: OpenAPIHono<AppEnv>,
-  { db, publicUrl }: AppDependencies,
+  { db, publicUrl, breakGlass }: AppDependencies,
 ): void {
   app.openapi(listInvitesRoute, async (c) => {
     const auth = authorizeHuman(c, "admin");
@@ -152,7 +154,8 @@ export function registerUserRoutes(
       async (tx) => {
         const [row] = await pendingInviteByToken(tx, token).for("update");
         if (!row) return { result: { outcome: "not-found" }, events: [] };
-        if (!passwordSignInAllowed(row.role, await localLoginOf(tx))) {
+        const policy = await passwordPolicyOf(tx, breakGlass);
+        if (!passwordSignInAllowed(row.role, policy)) {
           return { result: { outcome: "local-login-disabled" }, events: [] };
         }
         const created = await createUser(tx, {
@@ -253,6 +256,12 @@ export function registerUserRoutes(
     return c.json(result.user, 200);
   });
 
+  app.openapi(getAuthPolicyRoute, async (c) => {
+    const auth = authorizeHuman(c, "admin");
+    if ("denied" in auth) return auth.denied;
+    return c.json({ localLogin: await localLoginOf(db), breakGlass }, 200);
+  });
+
   app.openapi(updateAuthPolicyRoute, async (c) => {
     const auth = authorizeHuman(c, "admin");
     if ("denied" in auth) return auth.denied;
@@ -275,6 +284,6 @@ export function registerUserRoutes(
           "No identity provider is enabled, so members could not sign in. Enable one first.",
       });
     }
-    return c.json({ localLogin: settings.localLogin }, 200);
+    return c.json({ localLogin: settings.localLogin, breakGlass }, 200);
   });
 }

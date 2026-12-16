@@ -394,7 +394,7 @@ describe("sign-in lockout", () => {
     await addIdentityProvider(workspace);
     const sent = await setLocalLogin(workspace, "admins");
     expect(sent.status).toBe(200);
-    expect(sent.body).toEqual({ localLogin: "admins" });
+    expect(sent.body).toEqual({ localLogin: "admins", breakGlass: false });
   });
 
   test("setting admins again when it is already admins is refused once no provider is enabled", async () => {
@@ -412,7 +412,7 @@ describe("sign-in lockout", () => {
     const workspace = await setUpWorkspace();
     const sent = await setLocalLogin(workspace, "all");
     expect(sent.status).toBe(200);
-    expect(sent.body).toEqual({ localLogin: "all" });
+    expect(sent.body).toEqual({ localLogin: "all", breakGlass: false });
   });
 
   test("under admins-only, disabling the last enabled provider is refused and it stays enabled", async () => {

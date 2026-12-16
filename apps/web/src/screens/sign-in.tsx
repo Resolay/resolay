@@ -12,7 +12,13 @@ import { Button, buttonStyles } from "../ui/button.tsx";
 import { ErrorAlert } from "../ui/form-alert.tsx";
 import { TextField } from "../ui/text-field.tsx";
 
-export function SignInScreen({ redirect }: { redirect: string | undefined }) {
+export function SignInScreen({
+  redirect,
+  alwaysShowPassword,
+}: {
+  redirect: string | undefined;
+  alwaysShowPassword: boolean;
+}) {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const { data: instance } = useSuspenseQuery(instanceQuery);
@@ -34,34 +40,36 @@ export function SignInScreen({ redirect }: { redirect: string | undefined }) {
   return (
     <AuthCard title={`Sign in to ${instance.workspaceName ?? "Resolay"}`}>
       <SingleSignOnLinks providers={instance.ssoProviders} />
-      <form
-        className="grid gap-4"
-        onSubmit={(event) => {
-          event.preventDefault();
-          signIn.mutate(new FormData(event.currentTarget));
-        }}
-      >
-        <TextField
-          label="Email"
-          name="email"
-          type="email"
-          required
-          autoComplete="email"
-          error={errors.get("/email")}
-        />
-        <TextField
-          label="Password"
-          name="password"
-          type="password"
-          required
-          autoComplete="current-password"
-          error={errors.get("/password")}
-        />
-        <ErrorAlert error={signIn.error} />
-        <Button type="submit" variant="primary" disabled={signIn.isPending}>
-          Sign in
-        </Button>
-      </form>
+      {alwaysShowPassword || instance.passwordSignIn ? (
+        <form
+          className="grid gap-4"
+          onSubmit={(event) => {
+            event.preventDefault();
+            signIn.mutate(new FormData(event.currentTarget));
+          }}
+        >
+          <TextField
+            label="Email"
+            name="email"
+            type="email"
+            required
+            autoComplete="email"
+            error={errors.get("/email")}
+          />
+          <TextField
+            label="Password"
+            name="password"
+            type="password"
+            required
+            autoComplete="current-password"
+            error={errors.get("/password")}
+          />
+          <ErrorAlert error={signIn.error} />
+          <Button type="submit" variant="primary" disabled={signIn.isPending}>
+            Sign in
+          </Button>
+        </form>
+      ) : null}
     </AuthCard>
   );
 }

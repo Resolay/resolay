@@ -54,6 +54,10 @@ export async function setUpWorkspace(
   return { ...testDatabase, app, admin: session(sent) };
 }
 
+export function duringBreakGlass(workspace: Workspace): Workspace {
+  return { ...workspace, app: appFor(workspace, { breakGlass: true }) };
+}
+
 export async function localLoginNow({
   app,
   admin,

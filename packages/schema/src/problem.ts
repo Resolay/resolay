@@ -28,7 +28,7 @@ export const problemCatalog = {
   "invalid-setup-token": { status: 403, title: "Invalid setup token" },
   "local-login-disabled": {
     status: 403,
-    title: "Password sign-in is limited to admins",
+    title: "Password sign-in is not available for this invite",
   },
   "break-glass-protected": {
     status: 403,

@@ -14,6 +14,7 @@ import {
   lockLocalLogin,
   lockSignInPaths,
   membersCanSignIn,
+  passwordPolicyOf,
 } from "../../auth/sign-in-paths.ts";
 import {
   endpointFromFields,
@@ -44,7 +45,7 @@ function lastProviderDetail(change: "Disabling" | "Deleting"): string {
 
 export function registerIdentityProviderRoutes(
   app: OpenAPIHono<AppEnv>,
-  { db, publicUrl, secretKey }: AppDependencies,
+  { db, publicUrl, secretKey, breakGlass }: AppDependencies,
 ): void {
   app.openapi(listIdentityProviderPresetsRoute, (c) => {
     const auth = authorizeHuman(c, "admin");
@@ -242,13 +243,12 @@ export function registerIdentityProviderRoutes(
         tx,
         linkedUsers.map((user) => user.id),
       );
+      const policy = await passwordPolicyOf(tx, breakGlass, {
+        withoutProviderId: id,
+      });
       const stranded = [...paths.values()].filter(
         (account) =>
-          !canSignInWithout(
-            account,
-            localLogin,
-            (ref) => ref.providerId === id,
-          ),
+          !canSignInWithout(account, policy, (ref) => ref.providerId === id),
       ).length;
       if (stranded > 0) return { kind: "stranding", stranded } as const;
       await tx.delete(identityProvider).where(eq(identityProvider.id, id));
