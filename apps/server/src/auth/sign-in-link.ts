@@ -2,6 +2,7 @@ import { and, eq, gt, sql } from "drizzle-orm";
 import { one, type Queryable } from "../db/client.ts";
 import { actor, signInLink } from "../db/schema.ts";
 import { type UserRow, usersQuery } from "../db/users.ts";
+import type { AuditEntry } from "./audit.ts";
 import { randomUrlToken, sha256 } from "./secrets.ts";
 
 export const signInLinkLifetimeMinutes = 5;
@@ -13,6 +14,24 @@ export type SignInLinkUse =
   | { outcome: "unknown" }
   | { outcome: "refused"; userId: string; reason: SignInLinkRefusal }
   | { outcome: "accepted"; account: UserRow };
+
+export function signInLinkAudit(
+  used: SignInLinkUse,
+): Pick<AuditEntry, "outcome" | "userId" | "detail"> {
+  const via = { via: "sign-in-link" };
+  switch (used.outcome) {
+    case "unknown":
+      return { outcome: "failure", userId: null, detail: via };
+    case "refused":
+      return {
+        outcome: used.reason === "expired" ? "failure" : "denied",
+        userId: used.userId,
+        detail: { ...via, reason: used.reason },
+      };
+    case "accepted":
+      return { outcome: "success", userId: used.account.id, detail: via };
+  }
+}
 
 export function signInLinkUrl(publicUrl: URL, token: string): string {
   return new URL(`/sign-in/link#token=${token}`, publicUrl).toString();

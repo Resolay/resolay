@@ -38,7 +38,7 @@ export async function updateWorkspaceSettings(
   db: Queryable,
   change: Partial<WorkspaceSettings>,
 ): Promise<WorkspaceSettings> {
-  const current = await readWorkspace(db);
+  const current = await readWorkspace(db, { forUpdate: true });
   const settings = WorkspaceSettings.parse({ ...current?.settings, ...change });
   await db.update(workspace).set({ settings });
   return settings;

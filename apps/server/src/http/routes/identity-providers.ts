@@ -100,7 +100,6 @@ export function registerIdentityProviderRoutes(
     const { passwordSignIn } = request;
     try {
       const created = await db.transaction(async (tx) => {
-        await lockPasswordSignIn(tx);
         const row = one(
           await tx
             .insert(identityProvider)
@@ -125,15 +124,11 @@ export function registerIdentityProviderRoutes(
           detail: { change: "create", slug: row.slug },
         });
         if (passwordSignIn !== undefined) {
-          const applied = await applyPasswordSignIn(tx, passwordSignIn);
-          if (applied === "sign-in-lockout") throw new SignInLockout();
-          await audit(tx, {
-            action: "set-policy",
-            outcome: "success",
+          const applied = await applyPasswordSignIn(tx, passwordSignIn, {
             userId: auth.user.id,
             ip: clientInfo(c).ip,
-            detail: { passwordSignIn },
           });
+          if (applied === "sign-in-lockout") throw new SignInLockout();
         }
         return parseProviderRow(row);
       });

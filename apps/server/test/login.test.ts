@@ -427,7 +427,7 @@ describe("the password sign-in switch", () => {
     expect(await passwordSignInNow(workspace)).toBe(true);
   });
 
-  test("the unauthenticated instance answer names no policy and says only whether password sign-in is on", async () => {
+  test("the unauthenticated instance answer says whether password sign-in is on", async () => {
     const workspace = await setUpWorkspace();
     const instance = async () =>
       (await send(workspace.app, "GET", "/api/v1/instance")).body as Record<

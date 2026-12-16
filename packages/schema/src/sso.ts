@@ -152,7 +152,7 @@ export const unlinkIdentityRoute = createRoute({
     ),
     404: problemResponse("No such identity belongs to the caller."),
     409: problemResponse(
-      "The caller has no other identity and no password that the password policy accepts, so unlinking would lock the account out.",
+      "The caller has no other identity, and no password while password sign-in is on, so unlinking would lock the account out.",
     ),
   },
 });

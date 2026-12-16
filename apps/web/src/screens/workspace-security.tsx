@@ -52,7 +52,6 @@ export async function loadWorkspaceSecurity(
   await Promise.all([
     queryClient.ensureQueryData(identityProvidersQuery),
     queryClient.ensureQueryData(identityProviderPresetsQuery),
-    queryClient.ensureQueryData(workspaceQuery),
     queryClient.ensureQueryData(authPolicyQuery),
   ]);
 }
@@ -157,6 +156,11 @@ function LoginMethods() {
 
 const shownProviders = [
   identityProvidersQuery.queryKey,
+  instanceQuery.queryKey,
+];
+
+const shownNewProvider = [
+  identityProvidersQuery.queryKey,
   ...shownPasswordSignIn,
 ];
 
@@ -188,10 +192,11 @@ function NewProviderForm({
   onClose: () => void;
 }) {
   const { data: policy } = useSuspenseQuery(authPolicyQuery);
+  const [passwordSignInWhenOpened] = useState(policy.passwordSignIn);
   const [preset, setPreset] = useState(firstPreset);
   const [slug, setSlug] = useState("");
   const create = useInvalidatingWrite(
-    shownProviders,
+    shownNewProvider,
     (body: CreateProviderBody) =>
       api.request(createIdentityProviderRoute, { body }),
   );
@@ -216,7 +221,7 @@ function NewProviderForm({
           fields,
         });
         create.mutate(
-          passwordSignIn === policy.passwordSignIn
+          passwordSignIn === passwordSignInWhenOpened
             ? body
             : { ...body, passwordSignIn },
           { onSuccess: onClose },
@@ -292,7 +297,7 @@ function NewProviderForm({
       <CheckboxField
         label="Password sign-in"
         name="passwordSignIn"
-        defaultChecked={policy.passwordSignIn}
+        defaultChecked={passwordSignInWhenOpened}
         hint={`${passwordSignInHint} Turning it off needs this provider or another to be enabled.`}
       />
       {errors.size === 0 ? <ErrorAlert error={create.error} /> : null}

@@ -1,19 +1,11 @@
 import { createPublicKey } from "node:crypto";
 import { Instance } from "@resolay/schema";
 import { describe, expect, test, vi } from "vitest";
-import { runAdmin } from "../src/cli/admin.ts";
-import type { Config } from "../src/config.ts";
 import { database } from "../src/db/client.ts";
-import { parseTrustedProxies } from "../src/http/client-address.ts";
 import { preparePushKeys } from "../src/push/vapid.ts";
 import { open, parseSecretKey, type SecretKey } from "../src/secret-box.ts";
-import {
-  appFor,
-  loopbackAllowed,
-  publicUrl,
-  secretKey,
-  send,
-} from "./client.ts";
+import { runAdminCommand } from "./admin-run.ts";
+import { appFor, secretKey, send } from "./client.ts";
 import { createDatabase, type TestDatabase } from "./database.ts";
 import {
   deviceOf,
@@ -57,27 +49,8 @@ async function startWritingStderr(
   }
 }
 
-async function runRotateCommand(testDatabase: TestDatabase): Promise<string> {
-  const config: Config = {
-    databaseUrl: testDatabase.url,
-    publicUrl,
-    secretKey,
-    role: "all",
-    egressAllow: loopbackAllowed,
-    setupToken: null,
-    trustedProxies: parseTrustedProxies(undefined),
-    migrateOnStart: false,
-    databaseConnectRetry: { attempts: 1, waitSeconds: 0 },
-    email: null,
-    port: 0,
-  };
-  const write = vi.spyOn(process.stdout, "write").mockReturnValue(true);
-  try {
-    await runAdmin(config, ["rotate-vapid-key"]);
-    return write.mock.calls.map(([chunk]) => String(chunk)).join("");
-  } finally {
-    write.mockRestore();
-  }
+function runRotateCommand(testDatabase: TestDatabase): Promise<string> {
+  return runAdminCommand(testDatabase.url, ["rotate-vapid-key"]);
 }
 
 describe("VAPID keys", () => {

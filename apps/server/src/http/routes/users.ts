@@ -267,18 +267,12 @@ export function registerUserRoutes(
     const auth = authorizeHuman(c, "admin");
     if ("denied" in auth) return auth.denied;
     const { passwordSignIn } = c.req.valid("json");
-    const settings = await db.transaction(async (tx) => {
-      const updated = await applyPasswordSignIn(tx, passwordSignIn);
-      if (updated === "sign-in-lockout") return updated;
-      await audit(tx, {
-        action: "set-policy",
-        outcome: "success",
+    const settings = await db.transaction((tx) =>
+      applyPasswordSignIn(tx, passwordSignIn, {
         userId: auth.user.id,
         ip: clientInfo(c).ip,
-        detail: { passwordSignIn },
-      });
-      return updated;
-    });
+      }),
+    );
     if (settings === "sign-in-lockout") {
       return problem(c, "sign-in-lockout", { detail: noProviderEnabled });
     }

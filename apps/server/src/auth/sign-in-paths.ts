@@ -7,6 +7,7 @@ import {
   updateWorkspaceSettings,
   type WorkspaceSettings,
 } from "../db/workspace.ts";
+import { audit } from "./audit.ts";
 
 export const noProviderEnabled =
   "No identity provider is enabled, so with password sign-in off members could not sign in. Enable one first.";
@@ -46,9 +47,16 @@ export function lockPasswordSignIn(tx: Transaction): Promise<boolean> {
 export async function applyPasswordSignIn(
   tx: Transaction,
   passwordSignIn: boolean,
+  by: { userId: string; ip: string | null },
 ): Promise<WorkspaceSettings | "sign-in-lockout"> {
   await lockPasswordSignIn(tx);
   if (!(await membersCanSignIn(tx, passwordSignIn))) return "sign-in-lockout";
+  await audit(tx, {
+    action: "set-policy",
+    outcome: "success",
+    ...by,
+    detail: { passwordSignIn },
+  });
   return updateWorkspaceSettings(tx, { passwordSignIn });
 }
 

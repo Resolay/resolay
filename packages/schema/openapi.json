@@ -10623,7 +10623,7 @@
             }
           },
           "409": {
-            "description": "The caller has no other identity and no password that the password policy accepts, so unlinking would lock the account out.",
+            "description": "The caller has no other identity, and no password while password sign-in is on, so unlinking would lock the account out.",
             "content": {
               "application/problem+json": {
                 "schema": {

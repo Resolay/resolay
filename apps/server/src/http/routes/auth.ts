@@ -16,7 +16,11 @@ import { audit } from "../../auth/audit.ts";
 import { hashPassword, verifyPassword } from "../../auth/secrets.ts";
 import { endSession, startSession } from "../../auth/sessions.ts";
 import { bootstrapWorkspace } from "../../auth/setup.ts";
-import { signInLinkAdmin, useSignInLink } from "../../auth/sign-in-link.ts";
+import {
+  signInLinkAdmin,
+  signInLinkAudit,
+  useSignInLink,
+} from "../../auth/sign-in-link.ts";
 import { passwordSignInOf } from "../../auth/sign-in-paths.ts";
 import { type Attempt, enforceFailureLimits } from "../../auth/throttle.ts";
 import { joinedProjects } from "../../db/projects.ts";
@@ -186,41 +190,18 @@ export function registerAuthRoutes(
     const attempt = await db.transaction(
       async (tx): Promise<SignInLinkAttempt> => {
         const used = await useSignInLink(tx, token);
-        const via = { via: "sign-in-link" };
-        switch (used.outcome) {
-          case "unknown":
-            await audit(tx, {
-              action: "login",
-              outcome: "failure",
-              ip: client.ip,
-              detail: via,
-            });
-            return { outcome: "unusable" };
-          case "refused":
-            await audit(tx, {
-              action: "login",
-              outcome: used.reason === "expired" ? "failure" : "denied",
-              userId: used.userId,
-              ip: client.ip,
-              detail: { ...via, reason: used.reason },
-            });
-            return { outcome: "unusable" };
-          case "accepted": {
-            await audit(tx, {
-              action: "login",
-              outcome: "success",
-              userId: used.account.id,
-              ip: client.ip,
-              detail: via,
-            });
-            const sessionId = await startSession(tx, used.account.id, client);
-            return {
-              outcome: "signed-in",
-              user: toUser(used.account),
-              sessionId,
-            };
-          }
-        }
+        await audit(tx, {
+          action: "login",
+          ip: client.ip,
+          ...signInLinkAudit(used),
+        });
+        if (used.outcome !== "accepted") return { outcome: "unusable" };
+        const sessionId = await startSession(tx, used.account.id, client);
+        return {
+          outcome: "signed-in",
+          user: toUser(used.account),
+          sessionId,
+        };
       },
     );
     if (attempt.outcome === "unusable") return problem(c, "not-found");

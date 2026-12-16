@@ -224,18 +224,18 @@ async function breakGlass(
   values: Values,
 ): Promise<void> {
   const email = parseOption(Email, "email", values.email);
-  const issued = await db.transaction(async (tx) => {
+  const token = await db.transaction(async (tx) => {
     const [account] = await usersQuery(tx)
       .where(eq(appUser.email, email))
       .for("update");
-    if (!account) return { refused: `No user has the email ${email}.` };
+    if (!account) throw new UsageError(`No user has the email ${email}.`);
     switch (adminRefusal(account)) {
       case "deactivated":
-        return { refused: `${email} is deactivated.` };
+        throw new UsageError(`${email} is deactivated.`);
       case "not-admin":
-        return {
-          refused: `${email} is not an admin. Sign-in links are for admins only.`,
-        };
+        throw new UsageError(
+          `${email} is not an admin. Sign-in links are for admins only.`,
+        );
     }
     const token = await issueSignInLink(tx, account.id);
     await audit(tx, {
@@ -244,12 +244,11 @@ async function breakGlass(
       userId: account.id,
       detail: { via: "shell" },
     });
-    return { token };
+    return token;
   });
-  if ("refused" in issued) throw new UsageError(issued.refused);
   report([
     `Sign-in link for ${email}, valid for ${signInLinkLifetimeMinutes} minutes and usable once:`,
-    signInLinkUrl(publicUrl, issued.token),
+    signInLinkUrl(publicUrl, token),
   ]);
 }
 
