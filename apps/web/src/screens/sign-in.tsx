@@ -61,11 +61,6 @@ export function SignInScreen({ redirect }: { redirect: string | undefined }) {
         <Button type="submit" variant="primary" disabled={signIn.isPending}>
           Sign in
         </Button>
-        {instance.localLogin === "admins" ? (
-          <p className="text-xs text-ink-muted">
-            Password sign-in is open to workspace admins only.
-          </p>
-        ) : null}
       </form>
     </AuthCard>
   );

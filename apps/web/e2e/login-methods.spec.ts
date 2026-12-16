@@ -10,6 +10,7 @@ import {
 import type { Client } from "@resolay/sdk";
 import { answered, signedInApi } from "./api.ts";
 import { admin } from "./instance.ts";
+import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { holdingSignInPolicy } from "./sign-in-policy-lock.ts";
 import { openSettings } from "./workspace-menu.ts";
@@ -60,7 +61,7 @@ async function withEnabledProvider(
   }
 }
 
-test("an admin limits password sign-in to admins, after which a member's invite asks for single sign-on while an admin's invite keeps the password form", async ({
+test("an admin limits password sign-in to admins, the choice survives a reload, and an invite page shows a member and an admin the same password form", async ({
   page,
   browser,
 }) => {
@@ -80,10 +81,7 @@ test("an admin limits password sign-in to admins, after which a member's invite 
       await expect(adminsOnly).toBeChecked();
 
       const suffix = randomBytes(4).toString("hex");
-      for (const [role, passwordAllowed] of [
-        ["member", false],
-        ["admin", true],
-      ] as const) {
+      for (const role of ["member", "admin"] as const) {
         const invite = await api.request(createInviteRoute, {
           body: { email: `${role}-${suffix}@example.test`, role },
         });
@@ -94,17 +92,48 @@ test("an admin limits password sign-in to admins, after which a member's invite 
             visitor.getByRole("heading", { name: /^Join / }),
           ).toBeVisible();
           await expect(
-            visitor.getByText(
-              "Sign in with single sign-on to accept this invite.",
-            ),
-          ).toHaveCount(passwordAllowed ? 0 : 1);
-          await expect(
             visitor.getByRole("button", { name: "Create account" }),
-          ).toHaveCount(passwordAllowed ? 1 : 0);
+          ).toBeVisible();
         } finally {
           await visitor.close();
         }
       }
+    }),
+  );
+});
+
+test("under Admins only the sign-in page names no policy, and a member's right password gets the same message as a wrong one", async ({
+  page,
+}) => {
+  await holdingSignInPolicy(() =>
+    withEnabledProvider(async ({ api }) => {
+      const { project } = await workspace();
+      const member = await newReader(api, project);
+      await api.request(updateAuthPolicyRoute, {
+        body: { localLogin: "admins" },
+      });
+      await page.goto("/sign-in");
+      const body = page.locator("body");
+      await expect(page.getByRole("button", { name: "Sign in" })).toBeVisible();
+      await expect(body).not.toContainText(
+        "Password sign-in is open to workspace admins only.",
+      );
+      await expect(body).not.toContainText(/admin/i);
+
+      const alert = page.getByRole("alert");
+      const attempt = async (password: string) => {
+        await page.getByLabel("Email").fill(member.credentials.email);
+        await page.getByLabel("Password").fill(password);
+        const refused = answered(page, "POST", /^\/api\/v1\/auth\/login$/);
+        await page.getByRole("button", { name: "Sign in" }).click();
+        expect((await refused).status()).toBe(401);
+      };
+      await attempt("not the member password");
+      await expect(alert).toBeVisible();
+      const wrongPassword = await alert.textContent();
+      await attempt(member.credentials.password);
+      await expect(alert).toHaveText(wrongPassword ?? "");
+      await expect(body).not.toContainText(/admin/i);
     }),
   );
 });
@@ -190,11 +219,14 @@ test.describe("a workspace already limited to admins with no enabled provider", 
         const response = await route.fetch();
         await route.fulfill({
           response,
-          json: {
-            ...(await response.json()),
-            localLogin: "admins",
-            ssoProviders: [],
-          },
+          json: { ...(await response.json()), ssoProviders: [] },
+        });
+      });
+      await page.route("**/api/v1/workspace", async (route) => {
+        const response = await route.fetch();
+        await route.fulfill({
+          response,
+          json: { ...(await response.json()), localLogin: "admins" },
         });
       });
       const { section, everyone, adminsOnly } = await openLoginMethods(page);

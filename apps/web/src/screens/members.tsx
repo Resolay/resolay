@@ -16,10 +16,10 @@ import { type ComponentProps, type ReactNode, useRef, useState } from "react";
 import {
   actorsQuery,
   api,
-  instanceQuery,
   invitesQuery,
   meQuery,
   usersQuery,
+  workspaceQuery,
 } from "../api.ts";
 import { fieldErrors, textOf } from "../forms.ts";
 import {
@@ -60,6 +60,7 @@ export async function loadMembers(queryClient: QueryClient): Promise<void> {
   await Promise.all([
     queryClient.ensureQueryData(usersQuery),
     queryClient.ensureQueryData(invitesQuery),
+    queryClient.ensureQueryData(workspaceQuery),
   ]);
 }
 
@@ -485,7 +486,7 @@ function InviteDialog() {
 }
 
 function InviteForm({ onDone }: { onDone: () => void }) {
-  const { data: instance } = useSuspenseQuery(instanceQuery);
+  const { data: workspace } = useSuspenseQuery(workspaceQuery);
   const [role, setRole] = useState<WorkspaceRole>("member");
   const create = useInvalidatingWrite(
     [invitesQuery.queryKey],
@@ -525,7 +526,7 @@ function InviteForm({ onDone }: { onDone: () => void }) {
           onChange={setRole}
           error={errors.get("/role")}
         />
-        {instance.localLogin === "admins" && role === "member" ? (
+        {workspace.localLogin === "admins" && role === "member" ? (
           <p className="text-xs text-ink-muted">
             Password sign-in is limited to admins, so this member must sign in
             through single sign-on.

@@ -8,6 +8,7 @@ import { send } from "./client.ts";
 import {
   addIdentityProvider,
   addUser,
+  localLoginNow,
   setUpWorkspace,
   type Workspace,
 } from "./fixtures.ts";
@@ -366,11 +367,6 @@ const disablesLast =
   "Disabling this provider would leave members no way to sign in, because it is the only enabled identity provider and password sign-in is limited to admins.";
 const deletesLast =
   "Deleting this provider would leave members no way to sign in, because it is the only enabled identity provider and password sign-in is limited to admins.";
-
-async function localLoginNow(workspace: Workspace): Promise<unknown> {
-  const instance = await send(workspace.app, "GET", "/api/v1/instance");
-  return (instance.body as { localLogin: unknown }).localLogin;
-}
 
 async function enabledProviderCount(workspace: Workspace): Promise<number> {
   const { rows } = await workspace.pool.query(

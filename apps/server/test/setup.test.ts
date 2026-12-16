@@ -34,7 +34,6 @@ describe("first-run setup", () => {
     expect(Instance.parse(sent.body)).toEqual({
       setupComplete: false,
       workspaceName: null,
-      localLogin: "all",
       ssoProviders: [],
       emailConfigured: false,
       vapidPublicKey: null,

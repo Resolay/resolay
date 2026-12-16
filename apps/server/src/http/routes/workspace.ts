@@ -17,6 +17,7 @@ async function shownWorkspace(db: Queryable): Promise<Workspace> {
     name: row.name,
     agentGuidance: row.agentGuidance,
     eventRetentionDays: row.settings.eventRetentionDays,
+    localLogin: row.settings.localLogin,
   };
 }
 

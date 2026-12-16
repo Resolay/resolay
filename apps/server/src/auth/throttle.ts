@@ -1,4 +1,4 @@
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, ne, sql } from "drizzle-orm";
 import type { Transaction } from "../db/client.ts";
 import { authAudit } from "../db/schema.ts";
 import { limitedForSeconds } from "../db/sliding-window.ts";
@@ -21,7 +21,7 @@ export async function blockedForSeconds(
     at: authAudit.at,
     counted: and(
       eq(authAudit.action, action),
-      eq(authAudit.outcome, "failure"),
+      ne(authAudit.outcome, "success"),
       sql`${authAudit.detail} @> ${JSON.stringify(detail)}::jsonb`,
       sql`${authAudit.ip} IS NOT DISTINCT FROM ${ip}::inet`,
     ),

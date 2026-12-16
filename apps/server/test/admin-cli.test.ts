@@ -15,6 +15,7 @@ import {
   addUser,
   adminPassword,
   createProject,
+  localLoginNow,
   personalToken,
   setMember,
   setUpWorkspace,
@@ -127,8 +128,7 @@ describe("resolay-server admin", () => {
       body: { localLogin: "admins" },
     });
     await run(workspace.url, ["set-policy", "--local-login", "all"]);
-    const instance = await send(workspace.app, "GET", "/api/v1/instance");
-    expect(instance.body).toMatchObject({ localLogin: "all" });
+    expect(await localLoginNow(workspace)).toBe("all");
     const { rows } = await workspace.pool.query(
       "SELECT count(*)::int AS n FROM auth_audit WHERE action = 'set-policy'",
     );
@@ -146,13 +146,11 @@ describe("resolay-server admin", () => {
       ),
     );
     await run(workspace.url, ["set-policy", "--local-login", "all"]);
-    const instance = await send(workspace.app, "GET", "/api/v1/instance");
-    expect(instance.body).toMatchObject({ localLogin: "all" });
+    expect(await localLoginNow(workspace)).toBe("all");
 
     await addIdentityProvider(workspace, "other");
     await run(workspace.url, ["set-policy", "--local-login", "admins"]);
-    const admins = await send(workspace.app, "GET", "/api/v1/instance");
-    expect(admins.body).toMatchObject({ localLogin: "admins" });
+    expect(await localLoginNow(workspace)).toBe("admins");
   });
 
   test("reset-password also revokes the user's personal access tokens", async () => {
