@@ -373,7 +373,16 @@ export const authAudit = pgTable(
     ip: inet(),
     detail: jsonb().notNull().default({}).$type<Record<string, unknown>>(),
   },
-  (table) => [index("auth_audit_action_at").on(table.action, table.at)],
+  (table) => [
+    index("auth_audit_action_at").on(table.action, table.at),
+    index("auth_audit_action_ip_at").on(table.action, table.ip, table.at),
+    index("auth_audit_login_email_at")
+      .on(sql`(${table.detail} ->> 'email')`, table.at)
+      .where(sql`${table.action} = 'login'`),
+    index("auth_audit_client_auth_client_id_at")
+      .on(sql`(${table.detail} ->> 'clientId')`, table.at)
+      .where(sql`${table.action} = 'client-auth'`),
+  ],
 );
 
 const seq = () => bigint({ mode: "number" });

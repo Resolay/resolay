@@ -19,7 +19,7 @@ import {
   localLoginOf,
   passwordSignInAllowed,
 } from "../../auth/sign-in-paths.ts";
-import { type Attempt, blockedForSeconds } from "../../auth/throttle.ts";
+import { type Attempt, enforceFailureLimits } from "../../auth/throttle.ts";
 import { joinedProjects } from "../../db/projects.ts";
 import { actor, appUser, identityProvider } from "../../db/schema.ts";
 import { toUser, type UserRow, userColumns } from "../../db/users.ts";
@@ -123,7 +123,7 @@ export function registerAuthRoutes(
     const client = clientInfo(c);
     const throttled: Attempt = { action: "login", detail: { email } };
     const attempt = await db.transaction(async (tx): Promise<LoginAttempt> => {
-      const blockedFor = await blockedForSeconds(tx, throttled, client.ip);
+      const blockedFor = await enforceFailureLimits(tx, throttled, client.ip);
       if (blockedFor !== null) return { outcome: "blocked", blockedFor };
       const [account] = await tx
         .select({ ...userColumns, passwordHash: appUser.passwordHash })

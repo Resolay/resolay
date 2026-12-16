@@ -1,7 +1,7 @@
 import { User } from "@resolay/schema";
 import { describe, expect, test, vi } from "vitest";
 import { passwordHashOptions, verifyPassword } from "../src/auth/secrets.ts";
-import { failureLimit } from "../src/auth/throttle.ts";
+import { failureLimits } from "../src/auth/throttle.ts";
 import { publicUrl, send, session, type TestApp } from "./client.ts";
 import {
   addIdentityProvider,
@@ -18,6 +18,8 @@ vi.mock("../src/auth/secrets.ts", async (importOriginal) => {
     await importOriginal<typeof import("../src/auth/secrets.ts")>();
   return { ...secrets, verifyPassword: vi.fn(secrets.verifyPassword) };
 });
+
+const failureLimit = failureLimits["account-ip"];
 
 const login = (email: string, password: string) => ({
   body: { email, password },

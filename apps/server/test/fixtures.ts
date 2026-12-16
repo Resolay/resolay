@@ -199,10 +199,15 @@ export function requestToken(
   { app }: Pick<Workspace, "app">,
   client: ClientCredentials,
   fields: Record<string, string>,
+  peer?: string,
 ): Promise<Sent> {
-  return sendForm(app, "/oauth/token", fields, {
-    authorization: basicAuthorization(client),
-  });
+  return sendForm(
+    app,
+    "/oauth/token",
+    fields,
+    { authorization: basicAuthorization(client) },
+    peer,
+  );
 }
 
 export async function agentToken(
