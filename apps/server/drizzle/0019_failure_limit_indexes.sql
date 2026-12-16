@@ -1,0 +1,3 @@
+CREATE INDEX "auth_audit_action_ip_at" ON "auth_audit" USING btree ("action","ip","at");--> statement-breakpoint
+CREATE INDEX "auth_audit_login_email_at" ON "auth_audit" USING btree (("detail" ->> 'email'),"at") WHERE "auth_audit"."action" = 'login';--> statement-breakpoint
+CREATE INDEX "auth_audit_client_auth_client_id_at" ON "auth_audit" USING btree (("detail" ->> 'clientId'),"at") WHERE "auth_audit"."action" = 'client-auth';

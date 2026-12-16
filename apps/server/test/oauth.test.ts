@@ -1,7 +1,7 @@
 import { AgentClientSecret, OAuthTokenResponse } from "@resolay/schema";
 import { describe, expect, test } from "vitest";
 import { sha256 } from "../src/auth/secrets.ts";
-import { failureLimit } from "../src/auth/throttle.ts";
+import { failureLimits } from "../src/auth/throttle.ts";
 import {
   accessTokenLifetimeDays,
   accessTokenPrefix,
@@ -22,6 +22,8 @@ import {
 } from "./fixtures.ts";
 
 const grant = { grant_type: "client_credentials", scope: "read" };
+
+const failureLimit = failureLimits["account-ip"];
 
 async function meStatus(workspace: Workspace, as: Credentials) {
   return (await send(workspace.app, "GET", "/api/v1/me", { as })).status;

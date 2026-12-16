@@ -134,6 +134,13 @@
       "when": 1796992474746,
       "tag": "0018_status_colors",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1797426818294,
+      "tag": "0019_failure_limit_indexes",
+      "breakpoints": true
     }
   ]
 }

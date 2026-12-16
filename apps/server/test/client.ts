@@ -26,7 +26,10 @@ export type TestApp = ReturnType<typeof createApp>;
 export function appFor(
   { pool }: Pick<TestDatabase, "pool">,
   overrides: Partial<
-    Pick<AppDependencies, "egressAllow" | "webApp" | "emailConfigured">
+    Pick<
+      AppDependencies,
+      "egressAllow" | "webApp" | "emailConfigured" | "trustedProxies"
+    >
   > = {},
 ): TestApp {
   return createApp({
@@ -67,6 +70,12 @@ export async function listen(app: TestApp): Promise<string> {
   return `http://127.0.0.1:${port}`;
 }
 
+function fromPeer(peer: string | undefined) {
+  return peer === undefined
+    ? undefined
+    : { incoming: { socket: { remoteAddress: peer } } };
+}
+
 export type Credentials =
   | { kind: "anonymous" }
   | { kind: "session"; sessionId: string }
@@ -88,6 +97,7 @@ export async function send(
     body?: unknown;
     origin?: string | null;
     headers?: Record<string, string>;
+    peer?: string;
   } = {},
 ): Promise<Sent> {
   const as = options.as ?? { kind: "anonymous" };
@@ -101,13 +111,17 @@ export async function send(
     headers.set("cookie", `${sessionCookieName}=${as.sessionId}`);
   }
   if (as.kind === "token") headers.set("authorization", `Bearer ${as.secret}`);
-  const response = await app.request(path, {
-    method,
-    headers,
-    ...(options.body === undefined
-      ? {}
-      : { body: JSON.stringify(options.body) }),
-  });
+  const response = await app.request(
+    path,
+    {
+      method,
+      headers,
+      ...(options.body === undefined
+        ? {}
+        : { body: JSON.stringify(options.body) }),
+    },
+    fromPeer(options.peer),
+  );
   const text = await response.text();
   const cookie = new RegExp(`${sessionCookieName}=([^;]*)`).exec(
     response.headers.get("set-cookie") ?? "",
@@ -125,15 +139,20 @@ export async function sendForm(
   path: string,
   fields: Record<string, string>,
   headers: Record<string, string> = {},
+  peer?: string,
 ): Promise<Sent> {
-  const response = await app.request(path, {
-    method: "POST",
-    headers: {
-      "content-type": "application/x-www-form-urlencoded",
-      ...headers,
+  const response = await app.request(
+    path,
+    {
+      method: "POST",
+      headers: {
+        "content-type": "application/x-www-form-urlencoded",
+        ...headers,
+      },
+      body: new URLSearchParams(fields).toString(),
     },
-    body: new URLSearchParams(fields).toString(),
-  });
+    fromPeer(peer),
+  );
   const text = await response.text();
   return {
     status: response.status,

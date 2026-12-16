@@ -13,7 +13,7 @@ import type { Context } from "hono";
 import { audit } from "../../auth/audit.ts";
 import { grantScopes } from "../../auth/scopes.ts";
 import { sameHash, sha256 } from "../../auth/secrets.ts";
-import { type Attempt, blockedForSeconds } from "../../auth/throttle.ts";
+import { type Attempt, enforceFailureLimits } from "../../auth/throttle.ts";
 import { issueAccessToken, revokeAccessToken } from "../../auth/tokens.ts";
 import type { Database, Transaction } from "../../db/client.ts";
 import { actor, agent } from "../../db/schema.ts";
@@ -115,7 +115,7 @@ async function authenticateClient(
     action: "client-auth",
     detail: { clientId: presented.clientId },
   };
-  const blockedFor = await blockedForSeconds(tx, attempt, ip);
+  const blockedFor = await enforceFailureLimits(tx, attempt, ip);
   if (blockedFor !== null) {
     return {
       error: "invalid_client",

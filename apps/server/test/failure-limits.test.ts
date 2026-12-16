@@ -1,0 +1,427 @@
+import { describe, expect, test, vi } from "vitest";
+import { failureLimits, failureWindowMinutes } from "../src/auth/throttle.ts";
+import { parseTrustedProxies } from "../src/http/client-address.ts";
+import { appFor, type Sent, send, type TestApp } from "./client.ts";
+import {
+  addAgent,
+  adminPassword,
+  oauthRefused,
+  requestToken,
+  setUpWorkspace,
+  type Workspace,
+} from "./fixtures.ts";
+
+const secretChecks = vi.hoisted(() => ({ passwords: 0, clientSecrets: 0 }));
+
+vi.mock("../src/auth/secrets.ts", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("../src/auth/secrets.ts")>();
+  return {
+    ...actual,
+    verifyPassword: (...args: Parameters<typeof actual.verifyPassword>) => {
+      secretChecks.passwords++;
+      return actual.verifyPassword(...args);
+    },
+    sameHash: (...args: Parameters<typeof actual.sameHash>) => {
+      secretChecks.clientSecrets++;
+      return actual.sameHash(...args);
+    },
+  };
+});
+
+const slow = { timeout: 120_000 };
+const grant = { grant_type: "client_credentials", scope: "read" };
+const rootEmail = "root@example.com";
+const unknownEmail = "nobody@example.test";
+const unknownClientId = "f".repeat(32);
+
+const visitor = (n: number) => `2001:db8::${n.toString(16)}`;
+
+function signIn(
+  app: TestApp,
+  email: string,
+  password: string,
+  options: { peer?: string; headers?: Record<string, string> } = {},
+): Promise<Sent> {
+  return send(app, "POST", "/api/v1/auth/login", {
+    body: { email, password },
+    ...options,
+  });
+}
+
+async function failSignIns(
+  app: TestApp,
+  attempts: {
+    email: string;
+    peer: string;
+    headers?: Record<string, string>;
+  }[],
+): Promise<void> {
+  for (const { email, ...from } of attempts) {
+    expect((await signIn(app, email, "wrong password", from)).status).toBe(401);
+  }
+}
+
+async function failClientAuths(
+  workspace: Workspace,
+  attempts: { clientId: string; peer: string }[],
+): Promise<void> {
+  for (const { clientId, peer } of attempts) {
+    oauthRefused(
+      await requestToken(
+        workspace,
+        { clientId, clientSecret: "rss_wrong" },
+        grant,
+        peer,
+      ),
+      401,
+      "invalid_client",
+    );
+  }
+}
+
+function answer(sent: Sent) {
+  return { status: sent.status, headers: [...sent.headers], body: sent.body };
+}
+
+async function ageFailures(workspace: Workspace, minutes: number) {
+  await workspace.pool.query(
+    "UPDATE auth_audit SET at = now() - make_interval(mins => $1) WHERE outcome = 'failure'",
+    [minutes],
+  );
+}
+
+async function blockRows(workspace: Workspace) {
+  const { rows } = await workspace.pool.query(
+    "SELECT action, user_id, host(ip) AS ip, detail FROM auth_audit WHERE outcome = 'denied' ORDER BY at",
+  );
+  return rows;
+}
+
+function spread<T>(count: number, entry: (n: number) => T): T[] {
+  return Array.from({ length: count }, (_, n) => entry(n));
+}
+
+describe("password sign-in failure limits", () => {
+  test(
+    `after ${failureLimits.account} failures for one email from any mix of addresses, the next attempt is refused with the same 429 whether or not the account exists, and the right password is not checked`,
+    slow,
+    async () => {
+      const workspace = await setUpWorkspace();
+      for (const [email, offset] of [
+        [rootEmail, 0],
+        [unknownEmail, 1000],
+      ] as const) {
+        await failSignIns(
+          workspace.app,
+          spread(failureLimits.account, (n) => ({
+            email,
+            peer: visitor(offset + n),
+          })),
+        );
+      }
+      await ageFailures(workspace, 5);
+      const checksBefore = secretChecks.passwords;
+      const existing = await signIn(workspace.app, rootEmail, adminPassword, {
+        peer: visitor(2000),
+      });
+      const unknown = await signIn(workspace.app, unknownEmail, adminPassword, {
+        peer: visitor(2001),
+      });
+      expect(secretChecks.passwords).toBe(checksBefore);
+      expect(existing.status).toBe(429);
+      expect(existing.body).toMatchObject({ title: expect.any(String) });
+      expect(existing.headers.get("retry-after")).toBe(
+        String((failureWindowMinutes - 5) * 60),
+      );
+      expect(answer(existing)).toEqual(answer(unknown));
+    },
+  );
+
+  test(
+    `after ${failureLimits.ip} failures across many emails from one address, that address is refused while another address signs in`,
+    slow,
+    async () => {
+      const workspace = await setUpWorkspace();
+      const spraying = visitor(1);
+      await failSignIns(
+        workspace.app,
+        spread(failureLimits.ip, (n) => ({
+          email: `person${n}@example.test`,
+          peer: spraying,
+        })),
+      );
+      const blocked = await signIn(workspace.app, rootEmail, adminPassword, {
+        peer: spraying,
+      });
+      expect(blocked.status).toBe(429);
+      const elsewhere = await signIn(workspace.app, rootEmail, adminPassword, {
+        peer: visitor(2),
+      });
+      expect(elsewhere.status).toBe(200);
+    },
+  );
+
+  test(
+    "a block ends once the failures behind it are older than the window",
+    slow,
+    async () => {
+      const workspace = await setUpWorkspace();
+      await failSignIns(
+        workspace.app,
+        spread(failureLimits.account, (n) => ({
+          email: rootEmail,
+          peer: visitor(n),
+        })),
+      );
+      const blocked = await signIn(workspace.app, rootEmail, adminPassword, {
+        peer: visitor(500),
+      });
+      expect(blocked.status).toBe(429);
+      await ageFailures(workspace, failureWindowMinutes + 1);
+      const signedIn = await signIn(workspace.app, rootEmail, adminPassword, {
+        peer: visitor(500),
+      });
+      expect(signedIn.status).toBe(200);
+    },
+  );
+
+  test(
+    "the refusals of one block write one denied audit row per limit that fired, with the submitted email and no account",
+    slow,
+    async () => {
+      const workspace = await setUpWorkspace();
+      const peer = visitor(1);
+      await failSignIns(
+        workspace.app,
+        spread(failureLimits["account-ip"], () => ({ email: rootEmail, peer })),
+      );
+      for (let refused = 0; refused < 100; refused++) {
+        const sent = await signIn(workspace.app, rootEmail, adminPassword, {
+          peer,
+        });
+        expect(sent.status).toBe(429);
+      }
+      expect(await blockRows(workspace)).toEqual([
+        {
+          action: "login",
+          user_id: null,
+          ip: peer,
+          detail: {
+            email: rootEmail,
+            reason: "too-many-attempts",
+            limit: "account-ip",
+          },
+        },
+      ]);
+    },
+  );
+});
+
+describe("token endpoint failure limits", () => {
+  test(
+    `after ${failureLimits.account} failures for one client ID from any mix of addresses, the next attempt is refused with the same 429 whether or not the client exists, and the right secret is not checked`,
+    slow,
+    async () => {
+      const workspace = await setUpWorkspace();
+      const coder = await addAgent(workspace, "coder");
+      for (const [clientId, offset] of [
+        [coder.clientId, 0],
+        [unknownClientId, 1000],
+      ] as const) {
+        await failClientAuths(
+          workspace,
+          spread(failureLimits.account, (n) => ({
+            clientId,
+            peer: visitor(offset + n),
+          })),
+        );
+      }
+      await ageFailures(workspace, 5);
+      const checksBefore = secretChecks.clientSecrets;
+      const existing = await requestToken(
+        workspace,
+        coder,
+        grant,
+        visitor(2000),
+      );
+      const unknown = await requestToken(
+        workspace,
+        { clientId: unknownClientId, clientSecret: coder.clientSecret },
+        grant,
+        visitor(2001),
+      );
+      expect(secretChecks.clientSecrets).toBe(checksBefore);
+      expect([existing.status, existing.body]).toEqual([
+        429,
+        {
+          error: "invalid_client",
+          error_description: "Too many failed attempts",
+        },
+      ]);
+      expect(existing.headers.get("retry-after")).toBe(
+        String((failureWindowMinutes - 5) * 60),
+      );
+      expect(answer(existing)).toEqual(answer(unknown));
+    },
+  );
+
+  test(
+    `after ${failureLimits.ip} failures across many client IDs from one address, that address is refused while another address gets a token`,
+    slow,
+    async () => {
+      const workspace = await setUpWorkspace();
+      const coder = await addAgent(workspace, "coder");
+      const spraying = visitor(1);
+      await failClientAuths(
+        workspace,
+        spread(failureLimits.ip, (n) => ({
+          clientId: n.toString(16).padStart(32, "0"),
+          peer: spraying,
+        })),
+      );
+      expect(
+        (await requestToken(workspace, coder, grant, spraying)).status,
+      ).toBe(429);
+      expect(
+        (await requestToken(workspace, coder, grant, visitor(2))).status,
+      ).toBe(200);
+    },
+  );
+
+  test(
+    "denied rows neither extend a block nor multiply: 100 refusals write one row, and the block ends with its failures",
+    slow,
+    async () => {
+      const workspace = await setUpWorkspace();
+      const coder = await addAgent(workspace, "coder");
+      await failClientAuths(
+        workspace,
+        spread(failureLimits.account, (n) => ({
+          clientId: coder.clientId,
+          peer: visitor(n),
+        })),
+      );
+      for (let refused = 0; refused < 100; refused++) {
+        const sent = await requestToken(workspace, coder, grant, visitor(500));
+        expect(sent.status).toBe(429);
+      }
+      expect(await blockRows(workspace)).toEqual([
+        {
+          action: "client-auth",
+          user_id: null,
+          ip: visitor(500),
+          detail: {
+            clientId: coder.clientId,
+            reason: "too-many-attempts",
+            limit: "account",
+          },
+        },
+      ]);
+      await ageFailures(workspace, failureWindowMinutes + 1);
+      expect(
+        (await requestToken(workspace, coder, grant, visitor(500))).status,
+      ).toBe(200);
+    },
+  );
+});
+
+describe("failure limits and the client address", () => {
+  const proxy = "192.0.2.1";
+
+  async function behindProxy() {
+    return appFor(await setUpWorkspace(), {
+      trustedProxies: parseTrustedProxies(proxy),
+    });
+  }
+
+  test(
+    "behind a trusted proxy, visitors with different X-Forwarded-For addresses are counted separately",
+    slow,
+    async () => {
+      const app = await behindProxy();
+      const via = (address: string) => ({
+        peer: proxy,
+        headers: { "x-forwarded-for": address },
+      });
+      await failSignIns(
+        app,
+        spread(failureLimits["account-ip"], () => ({
+          email: rootEmail,
+          ...via("203.0.113.10"),
+        })),
+      );
+      expect(
+        (await signIn(app, rootEmail, adminPassword, via("203.0.113.10")))
+          .status,
+      ).toBe(429);
+      expect(
+        (await signIn(app, rootEmail, adminPassword, via("203.0.113.20")))
+          .status,
+      ).toBe(200);
+    },
+  );
+
+  test(
+    "from an untrusted peer a forged X-Forwarded-For is ignored and the peer address is counted",
+    slow,
+    async () => {
+      const app = await behindProxy();
+      const peer = "198.51.100.7";
+      await failSignIns(
+        app,
+        spread(failureLimits["account-ip"], (n) => ({
+          email: rootEmail,
+          peer,
+          headers: { "x-forwarded-for": `203.0.113.${n + 1}` },
+        })),
+      );
+      const blocked = await signIn(app, rootEmail, adminPassword, {
+        peer,
+        headers: { "x-forwarded-for": "203.0.113.200" },
+      });
+      expect(blocked.status).toBe(429);
+    },
+  );
+});
+
+test(
+  "sign-in failures and client authentication failures from one address count in separate buckets",
+  slow,
+  async () => {
+    const workspace = await setUpWorkspace();
+    const coder = await addAgent(workspace, "coder");
+    const shared = visitor(1);
+    await failClientAuths(
+      workspace,
+      spread(failureLimits.ip, (n) => ({
+        clientId: n.toString(16).padStart(32, "0"),
+        peer: shared,
+      })),
+    );
+    expect((await requestToken(workspace, coder, grant, shared)).status).toBe(
+      429,
+    );
+    expect(
+      (await signIn(workspace.app, rootEmail, adminPassword, { peer: shared }))
+        .status,
+    ).toBe(200);
+    await failSignIns(
+      workspace.app,
+      spread(failureLimits["account-ip"], () => ({
+        email: rootEmail,
+        peer: visitor(2),
+      })),
+    );
+    expect(
+      (
+        await signIn(workspace.app, rootEmail, adminPassword, {
+          peer: visitor(2),
+        })
+      ).status,
+    ).toBe(429);
+    expect(
+      (await requestToken(workspace, coder, grant, visitor(2))).status,
+    ).toBe(200);
+  },
+);

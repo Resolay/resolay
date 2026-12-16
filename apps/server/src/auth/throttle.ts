@@ -1,31 +1,101 @@
-import { and, eq, ne, sql } from "drizzle-orm";
+import { and, desc, eq, isNull, ne, or, type SQL, sql } from "drizzle-orm";
 import type { Transaction } from "../db/client.ts";
 import { authAudit } from "../db/schema.ts";
-import { limitedForSeconds } from "../db/sliding-window.ts";
+import {
+  lockWindowKey,
+  windowFullForSeconds,
+  withinWindow,
+} from "../db/sliding-window.ts";
+import { audit } from "./audit.ts";
 
-export const failureLimit = 10;
+export const failureLimits = {
+  "account-ip": 10,
+  account: 30,
+  ip: 100,
+} as const;
+
+type FailureLimit = keyof typeof failureLimits;
+
 export const failureWindowMinutes = 15;
+
+const blockReason = "too-many-attempts";
 
 export type Attempt =
   | { action: "login"; detail: { email: string } }
   | { action: "client-auth"; detail: { clientId: string } };
 
-export async function blockedForSeconds(
+function accountOf(attempt: Attempt): { field: string; value: string } {
+  return attempt.action === "login"
+    ? { field: "email", value: attempt.detail.email }
+    : { field: "clientId", value: attempt.detail.clientId };
+}
+
+const refusedAttempt = and(
+  ne(authAudit.outcome, "success"),
+  sql`${authAudit.detail} ->> 'reason' IS DISTINCT FROM ${blockReason}`,
+);
+
+async function recordBlock(
   tx: Transaction,
-  { action, detail }: Attempt,
+  attempt: Attempt,
+  ip: string | null,
+  limit: FailureLimit,
+  sameKey: SQL | undefined,
+): Promise<void> {
+  const block = { reason: blockReason, limit };
+  const [latest] = await tx
+    .select({ reason: sql<string | null>`${authAudit.detail} ->> 'reason'` })
+    .from(authAudit)
+    .where(
+      and(
+        sameKey,
+        or(
+          refusedAttempt,
+          sql`${authAudit.detail} @> ${JSON.stringify(block)}::jsonb`,
+        ),
+        withinWindow(authAudit.at, failureWindowMinutes),
+      ),
+    )
+    .orderBy(desc(authAudit.at))
+    .limit(1);
+  if (latest?.reason === blockReason) return;
+  await audit(tx, {
+    action: attempt.action,
+    outcome: "denied",
+    ip,
+    detail: { ...attempt.detail, ...block },
+  });
+}
+
+export async function enforceFailureLimits(
+  tx: Transaction,
+  attempt: Attempt,
   ip: string | null,
 ): Promise<number | null> {
-  return limitedForSeconds(tx, {
-    lockKey: `${action}:${Object.values(detail).join()}:${ip ?? ""}`,
-    table: authAudit,
-    at: authAudit.at,
-    counted: and(
-      eq(authAudit.action, action),
-      ne(authAudit.outcome, "success"),
-      sql`${authAudit.detail} @> ${JSON.stringify(detail)}::jsonb`,
-      sql`${authAudit.ip} IS NOT DISTINCT FROM ${ip}::inet`,
-    ),
-    limit: failureLimit,
-    minutes: failureWindowMinutes,
-  });
+  const { field, value } = accountOf(attempt);
+  await lockWindowKey(tx, `${attempt.action}:account:${value}`);
+  await lockWindowKey(tx, `${attempt.action}:ip:${ip ?? ""}`);
+  const sameAction = eq(authAudit.action, attempt.action);
+  const sameAccount = sql`${authAudit.detail} ->> ${sql.raw(`'${field}'`)} = ${value}`;
+  const sameIp =
+    ip === null ? isNull(authAudit.ip) : sql`${authAudit.ip} = ${ip}::inet`;
+  const keys: [FailureLimit, SQL | undefined][] = [
+    ["account-ip", and(sameAction, sameAccount, sameIp)],
+    ["account", and(sameAction, sameAccount)],
+    ["ip", and(sameAction, sameIp)],
+  ];
+  let retryAfter: number | null = null;
+  for (const [limit, sameKey] of keys) {
+    const blockedFor = await windowFullForSeconds(tx, {
+      table: authAudit,
+      at: authAudit.at,
+      counted: and(sameKey, refusedAttempt),
+      limit: failureLimits[limit],
+      minutes: failureWindowMinutes,
+    });
+    if (blockedFor === null) continue;
+    await recordBlock(tx, attempt, ip, limit, sameKey);
+    retryAfter = Math.max(retryAfter ?? 0, blockedFor);
+  }
+  return retryAfter;
 }
