@@ -2,6 +2,7 @@ import {
   CreatedPersonalAccessToken,
   InvitePreview,
   type LocalLogin,
+  ManagedUser,
   PersonalAccessToken,
   page,
   User,
@@ -302,6 +303,57 @@ describe("user administration", () => {
       cursor = body.nextCursor;
     } while (cursor);
     expect(seen.sort()).toEqual(["a1", "a2", "a3", "a4", "root"]);
+  });
+
+  test("the users list says which people have a linked single sign-on identity, and lists a person with two linked identities once", async () => {
+    const workspace = await setUpWorkspace();
+    const corp = await addIdentityProvider(workspace, "corp");
+    const partner = await addIdentityProvider(workspace, "partner");
+    await addUser(workspace, "mia", "member", "mia@example.test");
+    const lin = await addUser(workspace, "lin", "member", "lin@example.test");
+    for (const providerId of [corp, partner]) {
+      await workspace.pool.query(
+        "INSERT INTO user_identity (user_id, provider_id, subject) VALUES ($1, $2, 'idp-lin')",
+        [lin.id, providerId],
+      );
+    }
+    const sent = await send(workspace.app, "GET", "/api/v1/users", {
+      as: workspace.admin,
+    });
+    const listed = page(ManagedUser)
+      .parse(sent.body)
+      .data.map(({ handle, identityLinked }) => [handle, identityLinked]);
+    expect(listed.sort()).toEqual([
+      ["lin", true],
+      ["mia", false],
+      ["root", false],
+    ]);
+  });
+
+  test("whether a person's identity is linked appears only in the admin users list, not in /me or /actors", async () => {
+    const workspace = await setUpWorkspace();
+    const providerId = await addIdentityProvider(workspace);
+    const lin = await addUser(workspace, "lin", "member", "lin@example.test");
+    await workspace.pool.query(
+      "INSERT INTO user_identity (user_id, provider_id, subject) VALUES ($1, $2, 'idp-lin')",
+      [lin.id, providerId],
+    );
+    const as = lin.credentials;
+    const me = await send(workspace.app, "GET", "/api/v1/me", { as });
+    const actor = await send(workspace.app, "GET", `/api/v1/actors/${lin.id}`, {
+      as,
+    });
+    const actors = await send(workspace.app, "GET", "/api/v1/actors", { as });
+    const bodies = [
+      me.body,
+      actor.body,
+      ...(actors.body as { data: unknown[] }).data,
+    ];
+    expect([me.status, actor.status, actors.status]).toEqual([200, 200, 200]);
+    expect(bodies).toContainEqual(expect.objectContaining({ handle: "lin" }));
+    for (const body of bodies) {
+      expect(body).not.toHaveProperty("identityLinked");
+    }
   });
 
   test("an unknown cursor is a validation error", async () => {

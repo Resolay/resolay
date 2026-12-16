@@ -1,11 +1,11 @@
-import type { Invite, User, WorkspaceRole } from "@resolay/schema";
+import type { Invite, ManagedUser, User, WorkspaceRole } from "@resolay/schema";
 
 export type Lock = null | "break-glass" | "self";
 
 export type MemberRow =
   | {
       kind: "person";
-      user: User;
+      user: ManagedUser;
       status: "active" | "suspended";
       lock: Lock;
     }
@@ -31,7 +31,7 @@ function lockOf(user: User, me: Pick<User, "id">): Lock {
 }
 
 export function memberRowsOf(
-  users: readonly User[],
+  users: readonly ManagedUser[],
   invites: readonly Invite[],
   me: Pick<User, "id">,
 ): MemberRow[] {
@@ -90,7 +90,7 @@ export function filterMembers(
 }
 
 export type MemberAction =
-  | { kind: "change-role"; user: User }
+  | { kind: "change-role"; user: ManagedUser }
   | { kind: "suspend"; user: User }
   | { kind: "unsuspend"; user: User }
   | { kind: "revoke"; invite: Invite };
@@ -110,4 +110,20 @@ export function actionsOf(row: MemberRow): MemberAction[] {
     { kind: "change-role", user },
     { kind: row.status === "active" ? "suspend" : "unsuspend", user },
   ];
+}
+
+export function promotionNeedsBreakGlass({
+  from,
+  to,
+  identityLinked,
+  providerEnabled,
+}: {
+  from: WorkspaceRole;
+  to: WorkspaceRole;
+  identityLinked: boolean;
+  providerEnabled: boolean;
+}): boolean {
+  return (
+    from === "member" && to === "admin" && !identityLinked && providerEnabled
+  );
 }

@@ -1056,6 +1056,25 @@
           "password"
         ]
       },
+      "ManagedUser": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/User"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "identityLinked": {
+                "type": "boolean",
+                "description": "Whether the person has a linked single sign-on identity."
+              }
+            },
+            "required": [
+              "identityLinked"
+            ]
+          }
+        ]
+      },
       "UpdateUser": {
         "type": "object",
         "properties": {
@@ -10955,7 +10974,7 @@
                     "data": {
                       "type": "array",
                       "items": {
-                        "$ref": "#/components/schemas/User"
+                        "$ref": "#/components/schemas/ManagedUser"
                       }
                     },
                     "nextCursor": {

@@ -1,10 +1,12 @@
 import { randomBytes } from "node:crypto";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { createInviteRoute, updateUserRoute } from "@resolay/schema";
+import { withEnabledProvider } from "./enabled-provider.ts";
 import { admin, serverUrl } from "./instance.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
+import { holdingSignInPolicy } from "./sign-in-policy-lock.ts";
 
 test.use({ permissions: ["clipboard-read", "clipboard-write"] });
 
@@ -227,6 +229,42 @@ test("changing a member's role to Admin lists them as an admin", async ({
 
   await page.reload();
   await expect(roleOf(rowOf(table, reader.user.email))).toHaveText("Admin");
+});
+
+test("while an identity provider is enabled, choosing Admin for a member with no linked single sign-on identity warns that they can sign in with a password only during break-glass, choosing Member hides the warning, and Save still promotes them", async ({
+  page,
+}) => {
+  await holdingSignInPolicy(() =>
+    withEnabledProvider(async ({ api }) => {
+      const { project } = await workspace();
+      const reader = await newReader(api, project);
+      const name = reader.user.displayName;
+      await signIn(page, admin, { at: "/sign-in/password" });
+      const table = await openMembers(page);
+      const row = rowOf(table, reader.user.email);
+      await expect(roleOf(row)).toHaveText("Member");
+
+      await chooseAction(page, row, name, "Change role…");
+      const dialog = page.getByRole("dialog", { name: "Change role" });
+      const role = dialog.getByLabel("Role", { exact: true });
+      const warning = dialog.getByText(
+        `${name} has no linked single sign-on identity. As an admin, they can sign in with a password only while break-glass is on.`,
+        { exact: true },
+      );
+      await expect(role).toHaveValue("member");
+      await expect(warning).toHaveCount(0);
+      await role.selectOption({ label: "Admin" });
+      await expect(warning).toBeVisible();
+      await role.selectOption({ label: "Member" });
+      await expect(warning).toHaveCount(0);
+
+      await role.selectOption({ label: "Admin" });
+      await expect(warning).toBeVisible();
+      await dialog.getByRole("button", { name: "Save" }).click();
+      await expect(dialog).toHaveCount(0);
+      await expect(roleOf(row)).toHaveText("Admin");
+    }),
+  );
 });
 
 test("the break-glass admin's row carries a badge and the command that changes it, and offers no actions", async ({

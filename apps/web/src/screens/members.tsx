@@ -1,10 +1,11 @@
 import {
   createInviteRoute,
   deleteInviteRoute,
+  type ManagedUser,
   type UpdateUser,
   type User,
   updateUserRoute,
-  WorkspaceRole,
+  type WorkspaceRole,
 } from "@resolay/schema";
 import { isProblem } from "@resolay/sdk";
 import {
@@ -16,6 +17,7 @@ import { type ComponentProps, type ReactNode, useRef, useState } from "react";
 import {
   actorsQuery,
   api,
+  instanceQuery,
   invitesQuery,
   meQuery,
   usersQuery,
@@ -33,6 +35,7 @@ import {
   type MemberStatus,
   memberRowsOf,
   nameOf,
+  promotionNeedsBreakGlass,
   roleLabels,
   roleOf,
   statusLabels,
@@ -392,34 +395,49 @@ function dialogOf(
   }
 }
 
-function ChangeRole({ user, onDone }: { user: User; onDone: () => void }) {
+function ChangeRole({
+  user,
+  onDone,
+}: {
+  user: ManagedUser;
+  onDone: () => void;
+}) {
+  const { data: instance } = useSuspenseQuery(instanceQuery);
+  const [role, setRole] = useState(user.role);
   const update = useInvalidatingWrite(shownPeople, (role: WorkspaceRole) =>
     updateUser(user, { role }),
   );
   const errors = fieldErrors(update.error);
+  const warned = promotionNeedsBreakGlass({
+    from: user.role,
+    to: role,
+    identityLinked: user.identityLinked,
+    providerEnabled: instance.ssoProviders.length > 0,
+  });
   return (
     <form
       className="grid gap-4"
       onSubmit={(event) => {
         event.preventDefault();
-        const form = new FormData(event.currentTarget);
-        update.mutate(WorkspaceRole.parse(textOf(form, "role")), {
-          onSuccess: onDone,
-        });
+        update.mutate(role, { onSuccess: onDone });
       }}
     >
-      <SelectField
-        label="Role"
-        name="role"
-        defaultValue={user.role}
-        error={errors.get("/role")}
-      >
-        {roleOptions.map((choice) => (
-          <option key={choice.value} value={choice.value}>
-            {choice.label}
-          </option>
-        ))}
-      </SelectField>
+      <div className="grid gap-1.5">
+        <ChoiceField
+          label="Role"
+          choices={roleOptions}
+          value={role}
+          onChange={setRole}
+          error={errors.get("/role")}
+        />
+        {warned ? (
+          <p className="text-xs text-ink-muted">
+            {user.displayName} has no linked single sign-on identity. As an
+            admin, they can sign in with a password only while break-glass is
+            on.
+          </p>
+        ) : null}
+      </div>
       {errors.size === 0 ? <ErrorAlert error={update.error} /> : null}
       <div className="flex justify-end gap-2">
         <DialogClose asChild>

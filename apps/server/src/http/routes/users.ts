@@ -25,7 +25,13 @@ import {
 import { one, type Queryable } from "../../db/client.ts";
 import { deactivateActor } from "../../db/deactivation.ts";
 import { actor, appUser, invite } from "../../db/schema.ts";
-import { createUser, toUser, usersQuery } from "../../db/users.ts";
+import {
+  createUser,
+  managedUsersQuery,
+  toManagedUser,
+  toUser,
+  usersQuery,
+} from "../../db/users.ts";
 import { actorChanged, actorCreated } from "../../events/actor-events.ts";
 import { transactWithEvents } from "../../events/log.ts";
 import type { AppDependencies } from "../app.ts";
@@ -201,11 +207,11 @@ export function registerUserRoutes(
     const { limit, cursor } = c.req.valid("query");
     const start = decodeCursor(cursor);
     if (!start.valid) return problem(c, "validation", { errors: start.errors });
-    const rows = await usersQuery(db)
+    const rows = await managedUsersQuery(db)
       .where(start.after ? gt(actor.id, start.after) : undefined)
       .orderBy(asc(actor.id))
       .limit(limit + 1);
-    return c.json(pageOf(rows, limit, toUser), 200);
+    return c.json(pageOf(rows, limit, toManagedUser), 200);
   });
 
   app.openapi(updateUserRoute, async (c) => {
