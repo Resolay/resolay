@@ -25,7 +25,13 @@ import {
 import { one, type Queryable } from "../../db/client.ts";
 import { deactivateActor } from "../../db/deactivation.ts";
 import { actor, appUser, invite } from "../../db/schema.ts";
-import { createUser, toUser, usersQuery } from "../../db/users.ts";
+import {
+  createUser,
+  managedUsersQuery,
+  toManagedUser,
+  toUser,
+  usersQuery,
+} from "../../db/users.ts";
 import { actorChanged, actorCreated } from "../../events/actor-events.ts";
 import { transactWithEvents } from "../../events/log.ts";
 import type { AppDependencies } from "../app.ts";
@@ -138,10 +144,14 @@ export function registerUserRoutes(
 
   app.openapi(getInviteRoute, async (c) => {
     const { token } = c.req.valid("param");
-    const [row] = await pendingInviteByToken(db, token);
+    const [[row], policy] = await Promise.all([
+      pendingInviteByToken(db, token),
+      passwordPolicyOf(db, breakGlass),
+    ]);
     if (!row) return problem(c, "not-found");
     const { email, role, expiresAt } = toInvite(row);
-    return c.json({ email, role, expiresAt }, 200);
+    const passwordSignIn = passwordSignInAllowed(role, policy);
+    return c.json({ email, role, expiresAt, passwordSignIn }, 200);
   });
 
   app.openapi(acceptInviteRoute, async (c) => {
@@ -197,11 +207,11 @@ export function registerUserRoutes(
     const { limit, cursor } = c.req.valid("query");
     const start = decodeCursor(cursor);
     if (!start.valid) return problem(c, "validation", { errors: start.errors });
-    const rows = await usersQuery(db)
+    const rows = await managedUsersQuery(db)
       .where(start.after ? gt(actor.id, start.after) : undefined)
       .orderBy(asc(actor.id))
       .limit(limit + 1);
-    return c.json(pageOf(rows, limit, toUser), 200);
+    return c.json(pageOf(rows, limit, toManagedUser), 200);
   });
 
   app.openapi(updateUserRoute, async (c) => {

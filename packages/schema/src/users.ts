@@ -38,12 +38,25 @@ export const CreatedInvite = Invite.extend({
 export type CreatedInvite = z.infer<typeof CreatedInvite>;
 
 export const InvitePreview = z
-  .object({ email: Email, role: WorkspaceRole, expiresAt: z.iso.datetime() })
+  .object({
+    email: Email,
+    role: WorkspaceRole,
+    expiresAt: z.iso.datetime(),
+    passwordSignIn: z.boolean(),
+  })
   .openapi("InvitePreview");
 export type InvitePreview = z.infer<typeof InvitePreview>;
 
 export const AcceptInvite = NewAccount.openapi("AcceptInvite");
 export type AcceptInvite = z.infer<typeof AcceptInvite>;
+
+export const ManagedUser = User.extend({
+  singleSignOn: z.boolean().openapi({
+    description:
+      "Whether the person has a linked identity on an enabled identity provider.",
+  }),
+}).openapi("ManagedUser");
+export type ManagedUser = z.infer<typeof ManagedUser>;
 
 export const UpdateUser = z
   .object({ role: WorkspaceRole, deactivated: z.boolean() })
@@ -173,7 +186,7 @@ export const listUsersRoute = createRoute({
   responses: {
     200: {
       description: "Every user, active or deactivated.",
-      content: { "application/json": { schema: page(User) } },
+      content: { "application/json": { schema: page(ManagedUser) } },
     },
     400: validationResponse,
     401: unauthenticatedResponse,

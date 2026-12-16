@@ -1023,12 +1023,16 @@
           "expiresAt": {
             "type": "string",
             "format": "date-time"
+          },
+          "passwordSignIn": {
+            "type": "boolean"
           }
         },
         "required": [
           "email",
           "role",
-          "expiresAt"
+          "expiresAt",
+          "passwordSignIn"
         ]
       },
       "AcceptInvite": {
@@ -1050,6 +1054,25 @@
           "handle",
           "displayName",
           "password"
+        ]
+      },
+      "ManagedUser": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/User"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "singleSignOn": {
+                "type": "boolean",
+                "description": "Whether the person has a linked identity on an enabled identity provider."
+              }
+            },
+            "required": [
+              "singleSignOn"
+            ]
+          }
         ]
       },
       "UpdateUser": {
@@ -10951,7 +10974,7 @@
                     "data": {
                       "type": "array",
                       "items": {
-                        "$ref": "#/components/schemas/User"
+                        "$ref": "#/components/schemas/ManagedUser"
                       }
                     },
                     "nextCursor": {

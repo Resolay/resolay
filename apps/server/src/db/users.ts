@@ -1,12 +1,19 @@
 import {
   type Email,
   type Handle,
+  type ManagedUser,
   User,
   type WorkspaceRole,
 } from "@resolay/schema";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { isUniqueViolation, one, type Queryable } from "./client.ts";
-import { actor, appUser, uniqueConstraint } from "./schema.ts";
+import {
+  actor,
+  appUser,
+  identityProvider,
+  uniqueConstraint,
+  userIdentity,
+} from "./schema.ts";
 
 export const userColumns = {
   id: actor.id,
@@ -44,6 +51,21 @@ export function usersQuery(db: Queryable) {
     .select(userColumns)
     .from(appUser)
     .innerJoin(actor, eq(actor.id, appUser.actorId));
+}
+
+const singleSignOn = sql<boolean>`exists(select 1 from ${userIdentity} inner join ${identityProvider} on ${identityProvider.id} = ${userIdentity.providerId} where ${userIdentity.userId} = ${actor.id} and ${identityProvider.enabled})`;
+
+export function managedUsersQuery(db: Queryable) {
+  return db
+    .select({ ...userColumns, singleSignOn })
+    .from(appUser)
+    .innerJoin(actor, eq(actor.id, appUser.actorId));
+}
+
+export function toManagedUser(
+  row: UserRow & { singleSignOn: boolean },
+): ManagedUser {
+  return { ...toUser(row), singleSignOn: row.singleSignOn };
 }
 
 export async function findUser(

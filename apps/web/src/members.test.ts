@@ -1,4 +1,4 @@
-import { Invite, User } from "@resolay/schema";
+import { Invite, ManagedUser } from "@resolay/schema";
 import { describe, expect, test } from "vitest";
 import {
   actionsOf,
@@ -8,6 +8,7 @@ import {
   type MemberRow,
   memberRowsOf,
   nameOf,
+  promotionNeedsBreakGlass,
 } from "./members.ts";
 
 function person(
@@ -20,8 +21,8 @@ function person(
     breakGlass: boolean;
     deactivatedAt: string | null;
   }> = {},
-): User {
-  return User.parse({
+): ManagedUser {
+  return ManagedUser.parse({
     id: `0190f6a0-0000-7000-8000-00000000000${n}`,
     kind: "human",
     handle: `person-${n}`,
@@ -31,6 +32,7 @@ function person(
     breakGlass: false,
     createdAt: "2026-12-01T09:00:00.000Z",
     deactivatedAt: null,
+    singleSignOn: false,
     ...fields,
   });
 }
@@ -76,7 +78,7 @@ const otto = person(4, {
 const adminInvite = invite(1, { email: "boss@example.test", role: "admin" });
 const memberInvite = invite(2, { email: "new.hire@example.test" });
 
-function rowsSeenBy(me: User): MemberRow[] {
+function rowsSeenBy(me: ManagedUser): MemberRow[] {
   return memberRowsOf(
     [ada, grace, linus, otto],
     [adminInvite, memberInvite],
@@ -217,5 +219,49 @@ describe("actionsOf", () => {
 
   test("an invite can be revoked", () => {
     expect(actionKinds("boss@example.test")).toEqual(["revoke"]);
+  });
+});
+
+describe("promotionNeedsBreakGlass", () => {
+  const passwordOnlyPromotion = {
+    from: "member",
+    to: "admin",
+    singleSignOn: false,
+    providerEnabled: true,
+  } as const;
+
+  test("promoting a member who cannot use single sign-on to admin while an identity provider is enabled leaves them a password only during break-glass", () => {
+    expect(promotionNeedsBreakGlass(passwordOnlyPromotion)).toBe(true);
+  });
+
+  test("with no identity provider enabled an admin signs in with a password at any time, so the promotion needs no break-glass", () => {
+    expect(
+      promotionNeedsBreakGlass({
+        ...passwordOnlyPromotion,
+        providerEnabled: false,
+      }),
+    ).toBe(false);
+  });
+
+  test("a member who can use single sign-on keeps it as an admin, so the promotion needs no break-glass", () => {
+    expect(
+      promotionNeedsBreakGlass({
+        ...passwordOnlyPromotion,
+        singleSignOn: true,
+      }),
+    ).toBe(false);
+  });
+
+  test("keeping a member a member, keeping an admin an admin, or making an admin a member is no promotion", () => {
+    for (const [from, to] of [
+      ["member", "member"],
+      ["admin", "admin"],
+      ["admin", "member"],
+    ] as const) {
+      expect(
+        promotionNeedsBreakGlass({ ...passwordOnlyPromotion, from, to }),
+        `${from} to ${to}`,
+      ).toBe(false);
+    }
   });
 });
