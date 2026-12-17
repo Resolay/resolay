@@ -529,7 +529,7 @@ describe("labels on tasks", () => {
       );
       expect(rows).toEqual([]);
     }
-  });
+  }, 20_000);
 
   test("a label moves only into a group of its own scope", async () => {
     const { workspace, label, move } = await labelledWorkspace();
@@ -1065,7 +1065,7 @@ describe("converting project labels into a workspace-wide label", () => {
         );
       }
     }
-  });
+  }, 20_000);
 
   test("renaming a project label onto a workspace label's name stays name-taken even with replaceProjectLabels", async () => {
     const { workspace, eng, projectLabel, createWide, labelIdsOf } =

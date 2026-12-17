@@ -26,14 +26,27 @@ function freePort(): Promise<number> {
   });
 }
 
+const connectionsPerWorker = 50;
+
 export default async function startPostgres(project: TestProject) {
   const port = await freePort();
+  const maxConnections = Math.max(
+    100,
+    connectionsPerWorker * project.globalConfig.maxWorkers,
+  );
   const cluster = new EmbeddedPostgres({
     databaseDir: mkdtempSync(join(tmpdir(), "resolay-test-")),
     user: "resolay",
     password: "resolay",
     port,
     persistent: false,
+    initdbFlags: [
+      "--encoding=UTF8",
+      "--locale=C",
+      "--locale-provider=builtin",
+      "--builtin-locale=C.UTF-8",
+    ],
+    postgresFlags: ["-c", `max_connections=${maxConnections}`],
     onLog: () => {},
   });
   await cluster.initialise();
