@@ -40,6 +40,12 @@ export default async function startPostgres(project: TestProject) {
     password: "resolay",
     port,
     persistent: false,
+    initdbFlags: [
+      "--encoding=UTF8",
+      "--locale=C",
+      "--locale-provider=builtin",
+      "--builtin-locale=C.UTF-8",
+    ],
     postgresFlags: ["-c", `max_connections=${maxConnections}`],
     onLog: () => {},
   });

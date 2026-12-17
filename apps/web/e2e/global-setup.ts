@@ -33,6 +33,12 @@ async function startPostgres() {
     password: "resolay",
     port,
     persistent: false,
+    initdbFlags: [
+      "--encoding=UTF8",
+      "--locale=C",
+      "--locale-provider=builtin",
+      "--builtin-locale=C.UTF-8",
+    ],
     onLog: () => {},
   });
   await cluster.initialise();
