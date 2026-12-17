@@ -1,5 +1,6 @@
 import type { OpenAPIHono } from "@hono/zod-openapi";
 import {
+  getSignInLinkRoute,
   Instance,
   instanceRoute,
   loginRoute,
@@ -7,8 +8,8 @@ import {
   meRoute,
   Scope,
   setupRoute,
+  signInWithLinkRoute,
   type User,
-  WorkspaceRole,
 } from "@resolay/schema";
 import { asc, eq } from "drizzle-orm";
 import { audit } from "../../auth/audit.ts";
@@ -16,11 +17,11 @@ import { hashPassword, verifyPassword } from "../../auth/secrets.ts";
 import { endSession, startSession } from "../../auth/sessions.ts";
 import { bootstrapWorkspace } from "../../auth/setup.ts";
 import {
-  allowedOnlyByBreakGlass,
-  type PasswordPolicy,
-  passwordPolicyOf,
-  passwordSignInAllowed,
-} from "../../auth/sign-in-paths.ts";
+  signInLinkAdmin,
+  signInLinkAudit,
+  useSignInLink,
+} from "../../auth/sign-in-link.ts";
+import { passwordSignInOf } from "../../auth/sign-in-paths.ts";
 import { type Attempt, enforceFailureLimits } from "../../auth/throttle.ts";
 import { joinedProjects } from "../../db/projects.ts";
 import { actor, appUser, identityProvider } from "../../db/schema.ts";
@@ -51,17 +52,14 @@ type LoginAttempt =
 type LoginAccount = UserRow & { passwordHash: string | null };
 
 type LoginVerdict =
-  | { outcome: "success"; account: LoginAccount; breakGlass: boolean }
+  | { outcome: "success"; account: LoginAccount }
   | { outcome: "failure" }
-  | {
-      outcome: "denied";
-      reason: "deactivated" | "local-login-disabled" | "break-glass-off";
-    };
+  | { outcome: "denied"; reason: "deactivated" | "local-login-disabled" };
 
 function loginVerdict(
   account: LoginAccount | undefined,
   hashMatches: boolean,
-  policy: PasswordPolicy,
+  passwordSignIn: boolean,
 ): LoginVerdict {
   if (!account || account.passwordHash === null || !hashMatches) {
     return { outcome: "failure" };
@@ -69,23 +67,19 @@ function loginVerdict(
   if (account.deactivatedAt !== null) {
     return { outcome: "denied", reason: "deactivated" };
   }
-  if (!passwordSignInAllowed(account.role, policy)) {
-    return {
-      outcome: "denied",
-      reason:
-        account.role === "admin" ? "break-glass-off" : "local-login-disabled",
-    };
+  if (!passwordSignIn) {
+    return { outcome: "denied", reason: "local-login-disabled" };
   }
-  return {
-    outcome: "success",
-    account,
-    breakGlass: allowedOnlyByBreakGlass(account.role, policy),
-  };
+  return { outcome: "success", account };
 }
+
+type SignInLinkAttempt =
+  | { outcome: "unusable" }
+  | { outcome: "signed-in"; user: User; sessionId: string };
 
 export function registerAuthRoutes(
   app: OpenAPIHono<AppEnv>,
-  { db, publicUrl, secretKey, emailConfigured, breakGlass }: AppDependencies,
+  { db, publicUrl, secretKey, emailConfigured }: AppDependencies,
 ): void {
   app.openapi(instanceRoute, async (c) => {
     const [vapidKeys, current, ssoProviders] = await Promise.all([
@@ -100,19 +94,13 @@ export function registerAuthRoutes(
         .where(eq(identityProvider.enabled, true))
         .orderBy(asc(identityProvider.displayName)),
     ]);
-    const policyWithoutBreakGlass: PasswordPolicy = {
-      localLogin: (current?.settings ?? defaultWorkspaceSettings).localLogin,
-      breakGlass: false,
-      providerEnabled: ssoProviders.length > 0,
-    };
     return c.json(
       Instance.parse({
         setupComplete: current !== null,
         workspaceName: current?.name ?? null,
         ssoProviders,
-        passwordSignIn: WorkspaceRole.options.some((role) =>
-          passwordSignInAllowed(role, policyWithoutBreakGlass),
-        ),
+        passwordSignIn: (current?.settings ?? defaultWorkspaceSettings)
+          .passwordSignIn,
         emailConfigured,
         vapidPublicKey: vapidKeys?.publicKey ?? null,
       }),
@@ -151,14 +139,14 @@ export function registerAuthRoutes(
         .from(appUser)
         .innerJoin(actor, eq(actor.id, appUser.actorId))
         .where(eq(appUser.email, email));
-      const [hashMatches, policy] = await Promise.all([
+      const [hashMatches, passwordSignIn] = await Promise.all([
         verifyPassword(
           account?.passwordHash ?? (await passwordHashForUnknownUser()),
           password,
         ),
-        passwordPolicyOf(tx, breakGlass),
+        passwordSignInOf(tx),
       ]);
-      const verdict = loginVerdict(account, hashMatches, policy);
+      const verdict = loginVerdict(account, hashMatches, passwordSignIn);
       await audit(tx, {
         action: "login",
         outcome: verdict.outcome,
@@ -167,8 +155,6 @@ export function registerAuthRoutes(
         detail: {
           ...throttled.detail,
           ...(verdict.outcome === "denied" && { reason: verdict.reason }),
-          ...(verdict.outcome === "success" &&
-            verdict.breakGlass && { breakGlass: true }),
         },
       });
       if (verdict.outcome !== "success") return { outcome: "invalid" };
@@ -189,6 +175,38 @@ export function registerAuthRoutes(
         setSessionCookie(c, attempt.sessionId, publicUrl);
         return c.json(attempt.user, 200);
     }
+  });
+
+  app.openapi(getSignInLinkRoute, async (c) => {
+    const { token } = c.req.valid("param");
+    const account = await signInLinkAdmin(db, token);
+    if (!account) return problem(c, "not-found");
+    return c.json({ email: toUser(account).email }, 200);
+  });
+
+  app.openapi(signInWithLinkRoute, async (c) => {
+    const { token } = c.req.valid("param");
+    const client = clientInfo(c);
+    const attempt = await db.transaction(
+      async (tx): Promise<SignInLinkAttempt> => {
+        const used = await useSignInLink(tx, token);
+        await audit(tx, {
+          action: "login",
+          ip: client.ip,
+          ...signInLinkAudit(used),
+        });
+        if (used.outcome !== "accepted") return { outcome: "unusable" };
+        const sessionId = await startSession(tx, used.account.id, client);
+        return {
+          outcome: "signed-in",
+          user: toUser(used.account),
+          sessionId,
+        };
+      },
+    );
+    if (attempt.outcome === "unusable") return problem(c, "not-found");
+    setSessionCookie(c, attempt.sessionId, publicUrl);
+    return c.json(attempt.user, 200);
   });
 
   app.openapi(logoutRoute, async (c) => {

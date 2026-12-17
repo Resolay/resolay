@@ -54,16 +54,23 @@ export async function setUpWorkspace(
   return { ...testDatabase, app, admin: session(sent) };
 }
 
-export function duringBreakGlass(workspace: Workspace): Workspace {
-  return { ...workspace, app: appFor(workspace, { breakGlass: true }) };
-}
-
-export async function localLoginNow({
+export async function passwordSignInNow({
   app,
   admin,
 }: Workspace): Promise<unknown> {
   const read = await send(app, "GET", "/api/v1/workspace", { as: admin });
-  return (read.body as { localLogin: unknown }).localLogin;
+  return (read.body as { passwordSignIn: unknown }).passwordSignIn;
+}
+
+export async function turnPasswordSignInOff(
+  workspace: Workspace,
+): Promise<void> {
+  await addIdentityProvider(workspace, "switch-off");
+  const sent = await send(workspace.app, "PATCH", "/api/v1/admin/auth-policy", {
+    as: workspace.admin,
+    body: { passwordSignIn: false },
+  });
+  expect(sent.body).toEqual({ passwordSignIn: false });
 }
 
 export async function adminId(workspace: Workspace): Promise<string> {

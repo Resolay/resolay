@@ -4,7 +4,6 @@ import {
   DisplayName,
   Email,
   Handle,
-  LocalLogin,
   Password,
   WorkspaceName,
 } from "@resolay/schema";
@@ -15,7 +14,12 @@ import { audit } from "../auth/audit.ts";
 import { hashPassword, randomBase62 } from "../auth/secrets.ts";
 import { endAccessOf } from "../auth/sessions.ts";
 import { bootstrapWorkspace } from "../auth/setup.ts";
-import { applyLocalLogin } from "../auth/sign-in-paths.ts";
+import {
+  adminRefusal,
+  issueSignInLink,
+  signInLinkLifetimeMinutes,
+  signInLinkUrl,
+} from "../auth/sign-in-link.ts";
 import type { Config } from "../config.ts";
 import { type Database, database } from "../db/client.ts";
 import { deactivateActor } from "../db/deactivation.ts";
@@ -36,7 +40,7 @@ import type { SecretKey } from "../secret-box.ts";
 export const adminCommands = [
   "resolay-server admin create --email <email> --handle <handle> [--display-name <name>] [--workspace-name <name>] [--password-stdin]",
   "resolay-server admin reset-password --email <email> [--password-stdin]",
-  "resolay-server admin set-policy --local-login <all|admins>",
+  "resolay-server admin break-glass --email <email>",
   "resolay-server admin transfer-break-glass --to <email>",
   "resolay-server admin deactivate --email <email>",
   rotateVapidKeyCommand,
@@ -52,7 +56,6 @@ const options = {
   "display-name": { type: "string" },
   "workspace-name": { type: "string" },
   "password-stdin": { type: "boolean" },
-  "local-login": { type: "string" },
   to: { type: "string" },
 } as const;
 
@@ -106,8 +109,8 @@ export async function runAdmin(
         return await createAdmin(db, values);
       case "reset-password":
         return await resetPassword(db, values);
-      case "set-policy":
-        return await setPolicy(db, values);
+      case "break-glass":
+        return await breakGlass(db, config.publicUrl, values);
       case "transfer-break-glass":
         return await transferBreakGlass(db, values);
       case "deactivate":
@@ -215,36 +218,37 @@ async function resetPassword(db: Database, values: Values): Promise<void> {
   ]);
 }
 
-async function setPolicy(db: Database, values: Values): Promise<void> {
-  const localLogin = parseOption(
-    LocalLogin,
-    "local-login",
-    values["local-login"],
-  );
-  if (!(await readWorkspace(db))) {
-    throw new UsageError(
-      "Setup is not complete, so there is no policy to set.",
-    );
-  }
-  const applied = await db.transaction(async (tx) => {
-    const updated = await applyLocalLogin(tx, localLogin);
-    if (updated === "sign-in-lockout") return updated;
+async function breakGlass(
+  db: Database,
+  publicUrl: URL,
+  values: Values,
+): Promise<void> {
+  const email = parseOption(Email, "email", values.email);
+  const token = await db.transaction(async (tx) => {
+    const [account] = await usersQuery(tx)
+      .where(eq(appUser.email, email))
+      .for("update");
+    if (!account) throw new UsageError(`No user has the email ${email}.`);
+    switch (adminRefusal(account)) {
+      case "deactivated":
+        throw new UsageError(`${email} is deactivated.`);
+      case "not-admin":
+        throw new UsageError(
+          `${email} is not an admin. Sign-in links are for admins only.`,
+        );
+    }
+    const token = await issueSignInLink(tx, account.id);
     await audit(tx, {
-      action: "set-policy",
+      action: "break-glass",
       outcome: "success",
-      detail: { localLogin, via: "shell" },
+      userId: account.id,
+      detail: { via: "shell" },
     });
-    return updated;
+    return token;
   });
-  if (applied === "sign-in-lockout") {
-    throw new UsageError(
-      "No identity provider is enabled, so members could not sign in. Enable one first, or keep --local-login all.",
-    );
-  }
   report([
-    localLogin === "all"
-      ? "Members may now sign in with a password."
-      : "Members now sign in through single sign-on.",
+    `Sign-in link for ${email}, valid for ${signInLinkLifetimeMinutes} minutes and usable once:`,
+    signInLinkUrl(publicUrl, token),
   ]);
 }
 
@@ -277,7 +281,7 @@ async function transferBreakGlass(db: Database, values: Values): Promise<void> {
         .limit(1);
       if (linked) {
         return refuse(
-          `${email} has linked single sign-on identities, and the break-glass admin signs in with its password only. Unlink them first.`,
+          `${email} has linked single sign-on identities, and the break-glass admin never signs in through single sign-on. Unlink them first.`,
         );
       }
       const [previousRow] = await usersQuery(tx).where(

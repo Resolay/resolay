@@ -1,6 +1,5 @@
 import { serve as serveHttp } from "@hono/node-server";
 import pg from "pg";
-import { recordBreakGlassAtStart } from "./auth/break-glass.ts";
 import { prepareSetup } from "./auth/setup.ts";
 import type { Config } from "./config.ts";
 import { database } from "./db/client.ts";
@@ -37,7 +36,6 @@ export async function serve(config: Config): Promise<void> {
 
   const { secretKey, egressAllow, trustedProxies } = config;
   await preparePushKeys(db, secretKey);
-  await recordBreakGlassAtStart(db, config);
 
   const webApp = await loadWebApp(builtWebAppIndex());
   if (!webApp) {
@@ -71,7 +69,6 @@ export async function serve(config: Config): Promise<void> {
             egressAllow,
             webApp,
             emailConfigured: config.email !== null,
-            breakGlass: config.breakGlass,
           }).fetch,
           port: config.port,
         });

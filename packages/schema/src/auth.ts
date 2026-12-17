@@ -16,8 +16,10 @@ export const authenticated = [{ bearerAuth: [] }, { sessionCookie: [] }];
 
 export const sessionOnly = [{ sessionCookie: [] }];
 
-export const LocalLogin = z.enum(["all", "admins"]).openapi("LocalLogin");
-export type LocalLogin = z.infer<typeof LocalLogin>;
+export const PasswordSignIn = z.boolean().openapi({
+  description:
+    "Whether people may sign in with a password. While it is off, admins and members alike sign in through an identity provider, and an admin with no other way in uses a sign-in link from the server CLI.",
+});
 
 export const Instance = z
   .object({
@@ -27,10 +29,7 @@ export const Instance = z
       description:
         "Enabled single sign-on providers. Sign in at `/api/v1/auth/sso/{slug}/start`.",
     }),
-    passwordSignIn: z.boolean().openapi({
-      description:
-        "Whether members may sign in with a password: password sign-in is open to everyone, or no identity provider is enabled.",
-    }),
+    passwordSignIn: PasswordSignIn,
     emailConfigured: z.boolean().openapi({
       description:
         "Whether the server sends email notifications. The email channel is off while it is false.",
@@ -132,6 +131,48 @@ export const loginRoute = createRoute({
     429: problemResponse(
       "Too many failed sign-ins from this address. Retry after the `Retry-After` header.",
     ),
+  },
+});
+
+export const SignInLinkPreview = z
+  .object({ email: Email })
+  .openapi("SignInLinkPreview");
+export type SignInLinkPreview = z.infer<typeof SignInLinkPreview>;
+
+const signInLinkParams = z.object({ token: z.string().min(1) });
+
+const unusableSignInLinkResponse = problemResponse(
+  "The link is unknown, used, or expired, or its admin is no longer an active admin.",
+);
+
+export const getSignInLinkRoute = createRoute({
+  method: "get",
+  path: "/api/v1/sign-in-links/{token}",
+  operationId: "getSignInLink",
+  request: { params: signInLinkParams },
+  responses: {
+    200: {
+      description:
+        "The admin this sign-in link signs in as. Reading it does not use the link.",
+      content: { "application/json": { schema: SignInLinkPreview } },
+    },
+    404: unusableSignInLinkResponse,
+  },
+});
+
+export const signInWithLinkRoute = createRoute({
+  method: "post",
+  path: "/api/v1/sign-in-links/{token}",
+  operationId: "signInWithLink",
+  request: { params: signInLinkParams },
+  responses: {
+    200: {
+      description:
+        "Signed in. The link is used up, and the response sets a session cookie.",
+      ...userBody,
+    },
+    403: problemResponse("The origin does not match."),
+    404: unusableSignInLinkResponse,
   },
 });
 

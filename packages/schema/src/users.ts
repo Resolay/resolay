@@ -2,8 +2,8 @@ import { createRoute, z } from "@hono/zod-openapi";
 import { ActorId, Email, User, WorkspaceRole } from "./actors.ts";
 import {
   authenticated,
-  LocalLogin,
   NewAccount,
+  PasswordSignIn,
   unauthenticatedResponse,
 } from "./auth.ts";
 import { PageQuery, page } from "./pagination.ts";
@@ -42,7 +42,7 @@ export const InvitePreview = z
     email: Email,
     role: WorkspaceRole,
     expiresAt: z.iso.datetime(),
-    passwordSignIn: z.boolean(),
+    passwordSignIn: PasswordSignIn,
   })
   .openapi("InvitePreview");
 export type InvitePreview = z.infer<typeof InvitePreview>;
@@ -50,31 +50,15 @@ export type InvitePreview = z.infer<typeof InvitePreview>;
 export const AcceptInvite = NewAccount.openapi("AcceptInvite");
 export type AcceptInvite = z.infer<typeof AcceptInvite>;
 
-export const ManagedUser = User.extend({
-  singleSignOn: z.boolean().openapi({
-    description:
-      "Whether the person has a linked identity on an enabled identity provider.",
-  }),
-}).openapi("ManagedUser");
-export type ManagedUser = z.infer<typeof ManagedUser>;
-
 export const UpdateUser = z
   .object({ role: WorkspaceRole, deactivated: z.boolean() })
   .partial()
   .openapi("UpdateUser");
 export type UpdateUser = z.infer<typeof UpdateUser>;
 
-export const UpdateAuthPolicy = z
-  .object({ localLogin: LocalLogin })
-  .openapi("UpdateAuthPolicy");
-export type UpdateAuthPolicy = z.infer<typeof UpdateAuthPolicy>;
-
-export const AuthPolicy = UpdateAuthPolicy.extend({
-  breakGlass: z.boolean().openapi({
-    description:
-      "Whether the server runs with RESOLAY_BREAK_GLASS=on. While it is on, admins may sign in with a password. While it is off, they may only when no identity provider is enabled.",
-  }),
-}).openapi("AuthPolicy");
+export const AuthPolicy = z
+  .object({ passwordSignIn: PasswordSignIn })
+  .openapi("AuthPolicy");
 export type AuthPolicy = z.infer<typeof AuthPolicy>;
 
 export const adminOnlyResponse = problemResponse(
@@ -170,7 +154,7 @@ export const acceptInviteRoute = createRoute({
     },
     400: validationResponse,
     403: problemResponse(
-      "local-login-disabled: the password policy does not accept a password for the invite's role. A member needs password sign-in open to everyone, and an admin needs RESOLAY_BREAK_GLASS=on, unless no identity provider is enabled. Otherwise the origin does not match.",
+      "local-login-disabled: password sign-in is off, so the invite is accepted through single sign-on. Otherwise the origin does not match.",
     ),
     404: problemResponse("The link is unknown, used, or expired."),
     409: problemResponse("The handle or email is already in use."),
@@ -186,7 +170,7 @@ export const listUsersRoute = createRoute({
   responses: {
     200: {
       description: "Every user, active or deactivated.",
-      content: { "application/json": { schema: page(ManagedUser) } },
+      content: { "application/json": { schema: page(User) } },
     },
     400: validationResponse,
     401: unauthenticatedResponse,
@@ -244,7 +228,7 @@ export const updateAuthPolicyRoute = createRoute({
   request: {
     body: {
       required: true,
-      content: { "application/json": { schema: UpdateAuthPolicy } },
+      content: { "application/json": { schema: AuthPolicy } },
     },
   },
   responses: {
@@ -256,7 +240,7 @@ export const updateAuthPolicyRoute = createRoute({
     401: unauthenticatedResponse,
     403: adminOnlyResponse,
     409: problemResponse(
-      "sign-in-lockout: localLogin admins needs at least one enabled identity provider, or members would have no way to sign in.",
+      "sign-in-lockout: turning password sign-in off needs at least one enabled identity provider, or members would have no way to sign in.",
     ),
   },
 });

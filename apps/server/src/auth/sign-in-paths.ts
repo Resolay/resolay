@@ -1,4 +1,3 @@
-import type { LocalLogin, WorkspaceRole } from "@resolay/schema";
 import { and, asc, eq, inArray, ne } from "drizzle-orm";
 import type { Queryable, Transaction } from "../db/client.ts";
 import { appUser, identityProvider, userIdentity } from "../db/schema.ts";
@@ -8,91 +7,65 @@ import {
   updateWorkspaceSettings,
   type WorkspaceSettings,
 } from "../db/workspace.ts";
+import { audit } from "./audit.ts";
+
+export const noProviderEnabled =
+  "No identity provider is enabled, so with password sign-in off members could not sign in. Enable one first.";
+
+export function lastProviderDetail(change: "Disabling" | "Deleting"): string {
+  return `${change} this provider would leave members no way to sign in, because it is the only enabled identity provider and password sign-in is off.`;
+}
 
 export type LinkedIdentityRef = { id: string; providerId: string };
 
 export type SignInPaths = {
-  role: WorkspaceRole;
   hasPassword: boolean;
   identities: readonly LinkedIdentityRef[];
 };
 
-export type PasswordPolicy = {
-  localLogin: LocalLogin;
-  breakGlass: boolean;
-  providerEnabled: boolean;
-};
-
-export function passwordSignInAllowed(
-  role: WorkspaceRole,
-  { localLogin, breakGlass, providerEnabled }: PasswordPolicy,
-): boolean {
-  return role === "admin"
-    ? breakGlass || !providerEnabled
-    : localLogin === "all";
-}
-
-export function allowedOnlyByBreakGlass(
-  role: WorkspaceRole,
-  policy: PasswordPolicy,
-): boolean {
-  return (
-    passwordSignInAllowed(role, policy) &&
-    !passwordSignInAllowed(role, { ...policy, breakGlass: false })
-  );
-}
-
 export function canSignInWithout(
   paths: SignInPaths,
-  policy: PasswordPolicy,
+  passwordSignIn: boolean,
   removed: (identity: LinkedIdentityRef) => boolean,
 ): boolean {
-  const passwordAccepted =
-    paths.hasPassword && passwordSignInAllowed(paths.role, policy);
+  const passwordAccepted = paths.hasPassword && passwordSignIn;
   return passwordAccepted || paths.identities.some((ref) => !removed(ref));
 }
 
-export async function passwordPolicyOf(
+export async function passwordSignInOf(
   db: Queryable,
-  breakGlass: boolean,
-  { withoutProviderId }: { withoutProviderId?: string } = {},
-): Promise<PasswordPolicy> {
-  const [localLogin, providerEnabled] = await Promise.all([
-    localLoginOf(db),
-    anyProviderEnabled(db, withoutProviderId),
-  ]);
-  return { localLogin, breakGlass, providerEnabled };
-}
-
-export async function localLoginOf(
-  tx: Queryable,
   { forUpdate = false } = {},
-): Promise<LocalLogin> {
-  const workspace = await readWorkspace(tx, { forUpdate });
-  return (workspace?.settings ?? defaultWorkspaceSettings).localLogin;
+): Promise<boolean> {
+  const workspace = await readWorkspace(db, { forUpdate });
+  return (workspace?.settings ?? defaultWorkspaceSettings).passwordSignIn;
 }
 
-export function lockLocalLogin(tx: Transaction): Promise<LocalLogin> {
-  return localLoginOf(tx, { forUpdate: true });
+export function lockPasswordSignIn(tx: Transaction): Promise<boolean> {
+  return passwordSignInOf(tx, { forUpdate: true });
 }
 
-export async function applyLocalLogin(
+export async function applyPasswordSignIn(
   tx: Transaction,
-  localLogin: LocalLogin,
+  passwordSignIn: boolean,
+  by: { userId: string; ip: string | null },
 ): Promise<WorkspaceSettings | "sign-in-lockout"> {
-  await lockLocalLogin(tx);
-  if (!(await membersCanSignIn(tx, localLogin))) return "sign-in-lockout";
-  return updateWorkspaceSettings(tx, { localLogin });
+  await lockPasswordSignIn(tx);
+  if (!(await membersCanSignIn(tx, passwordSignIn))) return "sign-in-lockout";
+  await audit(tx, {
+    action: "set-policy",
+    outcome: "success",
+    ...by,
+    detail: { passwordSignIn },
+  });
+  return updateWorkspaceSettings(tx, { passwordSignIn });
 }
 
 export async function membersCanSignIn(
   tx: Transaction,
-  localLogin: LocalLogin,
+  passwordSignIn: boolean,
   withoutProviderId?: string,
 ): Promise<boolean> {
-  return (
-    localLogin === "all" || (await anyProviderEnabled(tx, withoutProviderId))
-  );
+  return passwordSignIn || (await anyProviderEnabled(tx, withoutProviderId));
 }
 
 async function anyProviderEnabled(
@@ -120,11 +93,7 @@ export async function lockSignInPaths(
 ): Promise<Map<string, SignInPaths>> {
   if (userIds.length === 0) return new Map();
   const accounts = await tx
-    .select({
-      id: appUser.actorId,
-      role: appUser.role,
-      passwordHash: appUser.passwordHash,
-    })
+    .select({ id: appUser.actorId, passwordHash: appUser.passwordHash })
     .from(appUser)
     .where(inArray(appUser.actorId, [...userIds]))
     .orderBy(asc(appUser.actorId))
@@ -141,7 +110,6 @@ export async function lockSignInPaths(
     accounts.map((account) => [
       account.id,
       {
-        role: account.role,
         hasPassword: account.passwordHash !== null,
         identities: identities.filter(
           (identity) => identity.userId === account.id,

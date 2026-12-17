@@ -12,13 +12,7 @@ import { Button, buttonStyles } from "../ui/button.tsx";
 import { ErrorAlert } from "../ui/form-alert.tsx";
 import { TextField } from "../ui/text-field.tsx";
 
-export function SignInScreen({
-  redirect,
-  alwaysShowPassword,
-}: {
-  redirect: string | undefined;
-  alwaysShowPassword: boolean;
-}) {
+export function SignInScreen({ redirect }: { redirect: string | undefined }) {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const { data: instance } = useSuspenseQuery(instanceQuery);
@@ -40,7 +34,7 @@ export function SignInScreen({
   return (
     <AuthCard title={`Sign in to ${instance.workspaceName ?? "Resolay"}`}>
       <SingleSignOnLinks providers={instance.ssoProviders} />
-      {alwaysShowPassword || instance.passwordSignIn ? (
+      {instance.passwordSignIn ? (
         <form
           className="grid gap-4"
           onSubmit={(event) => {

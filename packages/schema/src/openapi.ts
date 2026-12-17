@@ -17,6 +17,7 @@ import {
 } from "./agents.ts";
 import {
   createTokenRoute,
+  getSignInLinkRoute,
   instanceRoute,
   listTokensRoute,
   loginRoute,
@@ -24,6 +25,7 @@ import {
   revokeTokenRoute,
   sessionCookieName,
   setupRoute,
+  signInWithLinkRoute,
 } from "./auth.ts";
 import {
   createMyChatIntegrationRoute,
@@ -170,6 +172,8 @@ export const contractRoutes = [
   setupRoute,
   loginRoute,
   logoutRoute,
+  getSignInLinkRoute,
+  signInWithLinkRoute,
   ssoStartRoute,
   ssoCallbackRoute,
   meRoute,

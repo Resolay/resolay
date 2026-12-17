@@ -7,11 +7,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import EmbeddedPostgres from "embedded-postgres";
-import { secretKeyVariable, serverUrl, setupToken } from "./instance.ts";
+import {
+  databaseUrlVariable,
+  secretKeyVariable,
+  serverEntry,
+  serverUrl,
+  setupToken,
+} from "./instance.ts";
 
-const serverEntry = fileURLToPath(
-  new URL("../../server/dist/cli/main.js", import.meta.url),
-);
 const webIndex = fileURLToPath(new URL("../dist/index.html", import.meta.url));
 
 function claimPort(wanted: number): Promise<number> {
@@ -66,7 +69,6 @@ function startServer(
       RESOLAY_SETUP_TOKEN: setupToken,
       RESOLAY_EGRESS_ALLOW: "127.0.0.1",
       RESOLAY_SECRET_KEY: secretKey,
-      RESOLAY_BREAK_GLASS: "on",
       PORT: serverUrl.port,
     },
     stdio: ["ignore", "pipe", "pipe"],
@@ -109,6 +111,7 @@ export default async function globalSetup() {
   const postgres = await startPostgres();
   const secretKey = randomBytes(32).toString("base64");
   process.env[secretKeyVariable] = secretKey;
+  process.env[databaseUrlVariable] = postgres.url;
   const server = startServer(postgres.url, secretKey);
   const stop = async () => {
     await stopProcess(server.process);

@@ -7,6 +7,7 @@ import {
   getInviteRoute,
   getNotificationSettingsRoute,
   getProjectRoute,
+  getSignInLinkRoute,
   getTaskRoute,
   getTaskTimelineRoute,
   getWebhookRoute,
@@ -460,6 +461,14 @@ export async function findProject(
 
 export function managesProject(project: Project, me: User): boolean {
   return project.myRole === "admin" || me.role === "admin";
+}
+
+export function signInLinkQuery(token: string) {
+  return queryOptions({
+    queryKey: ["sign-in-links", token],
+    queryFn: ({ signal }) =>
+      api.request(getSignInLinkRoute, { params: { token }, signal }),
+  });
 }
 
 export function inviteQuery(token: string) {

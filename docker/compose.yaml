@@ -13,7 +13,6 @@ services:
       RESOLAY_ROLE:
       RESOLAY_SMTP_URL:
       RESOLAY_EMAIL_FROM:
-      RESOLAY_BREAK_GLASS:
     ports:
       - "3000:3000"
     depends_on:

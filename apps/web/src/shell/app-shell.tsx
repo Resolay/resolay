@@ -33,7 +33,6 @@ import {
 } from "../api.ts";
 import { renewPushAtStart } from "../browser-push.ts";
 import { forgetComposeDraft } from "../compose-draft.ts";
-import { BreakGlassBanner } from "../ui/break-glass-banner.tsx";
 import { Dialog, DialogTrigger, DrawerContent } from "../ui/dialog.tsx";
 import { KeystoneMark } from "../ui/keystone-mark.tsx";
 import {
@@ -62,7 +61,6 @@ export function AppShell() {
   const backToApp = useLastPageOutsideSettings();
   return (
     <CommandHost>
-      <BreakGlassBanner />
       {useWideEnoughForTheSidebar() ? (
         <div className="flex">
           <aside className="sticky top-0 flex h-dvh w-rail shrink-0 flex-col border-line border-r">

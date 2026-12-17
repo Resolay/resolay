@@ -452,3 +452,31 @@ test("the status colors migration moves each status that still has its type's ol
     { name: "Triage", color: "#5e6ad2" },
   ]);
 });
+
+test.each([
+  [{ localLogin: "admins", eventRetentionDays: 30 }, false],
+  [{ localLogin: "all", eventRetentionDays: 30 }, true],
+  [{ eventRetentionDays: 30 }, true],
+])(
+  "the password sign-in switch migration turns stored settings %j into passwordSignIn %s, drops localLogin, and keeps the other settings",
+  async (settings, passwordSignIn) => {
+    const { pool } = await createDatabase("empty");
+    const db = drizzle({ client: pool });
+    await migrate(db, {
+      migrationsFolder: migrationsUpTo("0019_failure_limit_indexes"),
+    });
+    await pool.query(
+      "INSERT INTO workspace (name, settings) VALUES ('Acme', $1)",
+      [settings],
+    );
+
+    await migrate(db, { migrationsFolder });
+
+    const { rows } = await pool.query<{ settings: unknown }>(
+      "SELECT settings FROM workspace",
+    );
+    expect(rows).toEqual([
+      { settings: { passwordSignIn, eventRetentionDays: 30 } },
+    ]);
+  },
+);

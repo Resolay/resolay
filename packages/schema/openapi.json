@@ -278,7 +278,7 @@
           },
           "passwordSignIn": {
             "type": "boolean",
-            "description": "Whether members may sign in with a password: password sign-in is open to everyone, or no identity provider is enabled."
+            "description": "Whether people may sign in with a password. While it is off, admins and members alike sign in through an identity provider, and an admin with no other way in uses a sign-in link from the server CLI."
           },
           "emailConfigured": {
             "type": "boolean",
@@ -537,6 +537,17 @@
         "required": [
           "email",
           "password"
+        ]
+      },
+      "SignInLinkPreview": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "$ref": "#/components/schemas/Email"
+          }
+        },
+        "required": [
+          "email"
         ]
       },
       "SsoDeniedProblem": {
@@ -1025,7 +1036,8 @@
             "format": "date-time"
           },
           "passwordSignIn": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Whether people may sign in with a password. While it is off, admins and members alike sign in through an identity provider, and an admin with no other way in uses a sign-in link from the server CLI."
           }
         },
         "required": [
@@ -1056,25 +1068,6 @@
           "password"
         ]
       },
-      "ManagedUser": {
-        "allOf": [
-          {
-            "$ref": "#/components/schemas/User"
-          },
-          {
-            "type": "object",
-            "properties": {
-              "singleSignOn": {
-                "type": "boolean",
-                "description": "Whether the person has a linked identity on an enabled identity provider."
-              }
-            },
-            "required": [
-              "singleSignOn"
-            ]
-          }
-        ]
-      },
       "UpdateUser": {
         "type": "object",
         "properties": {
@@ -1087,40 +1080,15 @@
         }
       },
       "AuthPolicy": {
-        "allOf": [
-          {
-            "$ref": "#/components/schemas/UpdateAuthPolicy"
-          },
-          {
-            "type": "object",
-            "properties": {
-              "breakGlass": {
-                "type": "boolean",
-                "description": "Whether the server runs with RESOLAY_BREAK_GLASS=on. While it is on, admins may sign in with a password. While it is off, they may only when no identity provider is enabled."
-              }
-            },
-            "required": [
-              "breakGlass"
-            ]
-          }
-        ]
-      },
-      "LocalLogin": {
-        "type": "string",
-        "enum": [
-          "all",
-          "admins"
-        ]
-      },
-      "UpdateAuthPolicy": {
         "type": "object",
         "properties": {
-          "localLogin": {
-            "$ref": "#/components/schemas/LocalLogin"
+          "passwordSignIn": {
+            "type": "boolean",
+            "description": "Whether people may sign in with a password. While it is off, admins and members alike sign in through an identity provider, and an admin with no other way in uses a sign-in link from the server CLI."
           }
         },
         "required": [
-          "localLogin"
+          "passwordSignIn"
         ]
       },
       "Workspace": {
@@ -1142,15 +1110,16 @@
             "maximum": 3650,
             "description": "Days the server keeps events and archived notifications. The next pruning run deletes older ones."
           },
-          "localLogin": {
-            "$ref": "#/components/schemas/LocalLogin"
+          "passwordSignIn": {
+            "type": "boolean",
+            "description": "Whether people may sign in with a password. While it is off, admins and members alike sign in through an identity provider, and an admin with no other way in uses a sign-in link from the server CLI."
           }
         },
         "required": [
           "name",
           "agentGuidance",
           "eventRetentionDays",
-          "localLogin"
+          "passwordSignIn"
         ]
       },
       "UpdateWorkspace": {
@@ -9518,6 +9487,10 @@
                 "maxLength": 100
               }
             }
+          },
+          "passwordSignIn": {
+            "type": "boolean",
+            "description": "Turns password sign-in on or off together with adding the provider. Turning it off needs an enabled provider, which may be this one. Omit it to keep the current setting."
           }
         },
         "required": [
@@ -9866,6 +9839,90 @@
           },
           "403": {
             "description": "The origin does not match.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/sign-in-links/{token}": {
+      "get": {
+        "operationId": "getSignInLink",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true,
+            "name": "token",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The admin this sign-in link signs in as. Reading it does not use the link.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignInLinkPreview"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The link is unknown, used, or expired, or its admin is no longer an active admin.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "signInWithLink",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true,
+            "name": "token",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Signed in. The link is used up, and the response sets a session cookie.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/User"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The origin does not match.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The link is unknown, used, or expired, or its admin is no longer an active admin.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -10566,7 +10623,7 @@
             }
           },
           "409": {
-            "description": "The caller has no other identity and no password that the password policy accepts, so unlinking would lock the account out.",
+            "description": "The caller has no other identity, and no password while password sign-in is on, so unlinking would lock the account out.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -10898,7 +10955,7 @@
             }
           },
           "403": {
-            "description": "local-login-disabled: the password policy does not accept a password for the invite's role. A member needs password sign-in open to everyone, and an admin needs RESOLAY_BREAK_GLASS=on, unless no identity provider is enabled. Otherwise the origin does not match.",
+            "description": "local-login-disabled: password sign-in is off, so the invite is accepted through single sign-on. Otherwise the origin does not match.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -10974,7 +11031,7 @@
                     "data": {
                       "type": "array",
                       "items": {
-                        "$ref": "#/components/schemas/ManagedUser"
+                        "$ref": "#/components/schemas/User"
                       }
                     },
                     "nextCursor": {
@@ -11169,7 +11226,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/UpdateAuthPolicy"
+                "$ref": "#/components/schemas/AuthPolicy"
               }
             }
           }
@@ -11216,7 +11273,7 @@
             }
           },
           "409": {
-            "description": "sign-in-lockout: localLogin admins needs at least one enabled identity provider, or members would have no way to sign in.",
+            "description": "sign-in-lockout: turning password sign-in off needs at least one enabled identity provider, or members would have no way to sign in.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -19204,7 +19261,7 @@
             }
           },
           "409": {
-            "description": "Another provider has this slug.",
+            "description": "slug-taken: another provider has this slug. sign-in-lockout: passwordSignIn is false and no provider would be enabled, this one included.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -19299,7 +19356,7 @@
             }
           },
           "409": {
-            "description": "identity-provider-in-use: identities are linked to the provider, so its issuer cannot change. sign-in-lockout: disabling the only enabled provider while localLogin is admins would leave members no way to sign in.",
+            "description": "identity-provider-in-use: identities are linked to the provider, so its issuer cannot change. sign-in-lockout: disabling the only enabled provider while password sign-in is off would leave members no way to sign in.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -19375,7 +19432,7 @@
             }
           },
           "409": {
-            "description": "sign-in-lockout: the provider is the only enabled one while localLogin is admins, so members would have no way to sign in. identity-provider-in-use: an active person would have no way to sign in without this provider, with no identity at another provider and no password that the password policy accepts.",
+            "description": "sign-in-lockout: the provider is the only enabled one while password sign-in is off, so members would have no way to sign in. identity-provider-in-use: an active person would have no way to sign in without this provider, with no identity at another provider and no password while password sign-in is on.",
             "content": {
               "application/problem+json": {
                 "schema": {

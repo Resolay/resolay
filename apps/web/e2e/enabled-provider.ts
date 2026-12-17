@@ -34,7 +34,9 @@ export async function withEnabledProvider(
   try {
     await run({ api, displayName: provider.displayName });
   } finally {
-    await api.request(updateAuthPolicyRoute, { body: { localLogin: "all" } });
+    await api.request(updateAuthPolicyRoute, {
+      body: { passwordSignIn: true },
+    });
     await api.request(deleteIdentityProviderRoute, {
       params: { id: provider.id },
     });

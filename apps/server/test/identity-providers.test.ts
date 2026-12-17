@@ -8,7 +8,7 @@ import { send } from "./client.ts";
 import {
   addIdentityProvider,
   addUser,
-  localLoginNow,
+  passwordSignInNow,
   setUpWorkspace,
   type Workspace,
 } from "./fixtures.ts";
@@ -324,10 +324,10 @@ describe("identity provider administration", () => {
   });
 });
 
-function setLocalLogin(workspace: Workspace, localLogin: "all" | "admins") {
+function setPasswordSignIn(workspace: Workspace, passwordSignIn: boolean) {
   return send(workspace.app, "PATCH", "/api/v1/admin/auth-policy", {
     as: workspace.admin,
-    body: { localLogin },
+    body: { passwordSignIn },
   });
 }
 
@@ -362,11 +362,32 @@ function expectLockout(
 }
 
 const noProviderEnabled =
-  "No identity provider is enabled, so members could not sign in. Enable one first.";
+  "No identity provider is enabled, so with password sign-in off members could not sign in. Enable one first.";
 const disablesLast =
-  "Disabling this provider would leave members no way to sign in, because it is the only enabled identity provider and password sign-in is limited to admins.";
+  "Disabling this provider would leave members no way to sign in, because it is the only enabled identity provider and password sign-in is off.";
 const deletesLast =
-  "Deleting this provider would leave members no way to sign in, because it is the only enabled identity provider and password sign-in is limited to admins.";
+  "Deleting this provider would leave members no way to sign in, because it is the only enabled identity provider and password sign-in is off.";
+
+function addProviderWithPasswordSignIn(
+  workspace: Workspace,
+  { enabled, passwordSignIn }: { enabled: boolean; passwordSignIn: boolean },
+) {
+  return send(workspace.app, "POST", "/api/v1/admin/identity-providers", {
+    as: workspace.admin,
+    body: {
+      preset: "generic-oidc",
+      slug: "corp",
+      displayName: "Corp",
+      enabled,
+      passwordSignIn,
+      fields: {
+        issuer: "https://corp.example.test/",
+        clientId: "resolay-client",
+        clientSecret: "client-secret-value",
+      },
+    },
+  });
+}
 
 async function enabledProviderCount(workspace: Workspace): Promise<number> {
   const { rows } = await workspace.pool.query(
@@ -376,62 +397,118 @@ async function enabledProviderCount(workspace: Workspace): Promise<number> {
 }
 
 describe("sign-in lockout", () => {
-  test("admins-only password sign-in is refused while no identity provider exists", async () => {
+  test("turning password sign-in off is refused while no identity provider exists", async () => {
     const workspace = await setUpWorkspace();
-    expectLockout(await setLocalLogin(workspace, "admins"), noProviderEnabled);
-    expect(await localLoginNow(workspace)).toBe("all");
+    expectLockout(await setPasswordSignIn(workspace, false), noProviderEnabled);
+    expect(await passwordSignInNow(workspace)).toBe(true);
   });
 
-  test("admins-only password sign-in is refused when the only provider is disabled", async () => {
+  test("turning password sign-in off is refused when the only provider is disabled", async () => {
     const workspace = await setUpWorkspace();
     await addIdentityProvider(workspace, "corp", false);
-    expectLockout(await setLocalLogin(workspace, "admins"), noProviderEnabled);
-    expect(await localLoginNow(workspace)).toBe("all");
+    expectLockout(await setPasswordSignIn(workspace, false), noProviderEnabled);
+    expect(await passwordSignInNow(workspace)).toBe(true);
   });
 
-  test("admins-only password sign-in is accepted with one enabled provider", async () => {
+  test("turning password sign-in off is accepted with one enabled provider", async () => {
     const workspace = await setUpWorkspace();
     await addIdentityProvider(workspace);
-    const sent = await setLocalLogin(workspace, "admins");
+    const sent = await setPasswordSignIn(workspace, false);
     expect(sent.status).toBe(200);
-    expect(sent.body).toEqual({ localLogin: "admins", breakGlass: false });
+    expect(sent.body).toEqual({ passwordSignIn: false });
   });
 
-  test("setting admins again when it is already admins is refused once no provider is enabled", async () => {
+  test("adding an enabled provider with password sign-in off applies both in one step, audited as both", async () => {
+    const workspace = await setUpWorkspace();
+    const sent = await addProviderWithPasswordSignIn(workspace, {
+      enabled: true,
+      passwordSignIn: false,
+    });
+    expect(sent.status).toBe(201);
+    expect(await passwordSignInNow(workspace)).toBe(false);
+    const { rows } = await workspace.pool.query(
+      "SELECT action, detail FROM auth_audit WHERE action IN ('identity-provider-change', 'set-policy') ORDER BY id",
+    );
+    expect(rows).toEqual([
+      {
+        action: "identity-provider-change",
+        detail: { change: "create", slug: "corp" },
+      },
+      { action: "set-policy", detail: { passwordSignIn: false } },
+    ]);
+  });
+
+  test("adding a disabled provider with password sign-in off is refused, and neither the provider nor the switch changes", async () => {
+    const workspace = await setUpWorkspace();
+    expectLockout(
+      await addProviderWithPasswordSignIn(workspace, {
+        enabled: false,
+        passwordSignIn: false,
+      }),
+      noProviderEnabled,
+    );
+    expect(await passwordSignInNow(workspace)).toBe(true);
+    const { rows } = await workspace.pool.query(
+      "SELECT count(*)::int AS n FROM identity_provider",
+    );
+    expect(rows[0].n).toBe(0);
+  });
+
+  test("adding a provider with password sign-in on turns a switch that is off back on", async () => {
+    const workspace = await setUpWorkspace();
+    await addIdentityProvider(workspace, "first");
+    await setPasswordSignIn(workspace, false);
+    const sent = await addProviderWithPasswordSignIn(workspace, {
+      enabled: false,
+      passwordSignIn: true,
+    });
+    expect(sent.status).toBe(201);
+    expect(await passwordSignInNow(workspace)).toBe(true);
+  });
+
+  test("adding a provider without passwordSignIn leaves the switch as it is", async () => {
+    const workspace = await setUpWorkspace();
+    await addIdentityProvider(workspace);
+    await setPasswordSignIn(workspace, false);
+    await addIdentityProvider(workspace, "other", false);
+    expect(await passwordSignInNow(workspace)).toBe(false);
+  });
+
+  test("turning password sign-in off again is refused once no provider is enabled", async () => {
     const workspace = await setUpWorkspace();
     const id = await addIdentityProvider(workspace);
-    expect((await setLocalLogin(workspace, "admins")).status).toBe(200);
+    expect((await setPasswordSignIn(workspace, false)).status).toBe(200);
     await workspace.pool.query(
       "UPDATE identity_provider SET enabled = false WHERE id = $1",
       [id],
     );
-    expectLockout(await setLocalLogin(workspace, "admins"), noProviderEnabled);
+    expectLockout(await setPasswordSignIn(workspace, false), noProviderEnabled);
   });
 
-  test("password sign-in for everyone is always accepted, even with no provider", async () => {
+  test("turning password sign-in on is always accepted, even with no provider", async () => {
     const workspace = await setUpWorkspace();
-    const sent = await setLocalLogin(workspace, "all");
+    const sent = await setPasswordSignIn(workspace, true);
     expect(sent.status).toBe(200);
-    expect(sent.body).toEqual({ localLogin: "all", breakGlass: false });
+    expect(sent.body).toEqual({ passwordSignIn: true });
   });
 
-  test("under admins-only, disabling the last enabled provider is refused and it stays enabled", async () => {
+  test("while password sign-in is off, disabling the last enabled provider is refused and it stays enabled", async () => {
     const workspace = await setUpWorkspace();
     const id = await addIdentityProvider(workspace);
-    await setLocalLogin(workspace, "admins");
+    await setPasswordSignIn(workspace, false);
     expectLockout(await setEnabled(workspace, id, false), disablesLast);
     expect(await enabledProviderCount(workspace)).toBe(1);
   });
 
-  test("under admins-only, deleting the last enabled provider is refused and it stays", async () => {
+  test("while password sign-in is off, deleting the last enabled provider is refused and it stays", async () => {
     const workspace = await setUpWorkspace();
     const id = await addIdentityProvider(workspace);
-    await setLocalLogin(workspace, "admins");
+    await setPasswordSignIn(workspace, false);
     expectLockout(await deleteProvider(workspace, id), deletesLast);
     expect(await enabledProviderCount(workspace)).toBe(1);
   });
 
-  test("under password sign-in for everyone, the last enabled provider can be disabled and deleted", async () => {
+  test("while password sign-in is on, the last enabled provider can be disabled and deleted", async () => {
     const workspace = await setUpWorkspace();
     const id = await addIdentityProvider(workspace);
     expect((await setEnabled(workspace, id, false)).status).toBe(200);
@@ -439,19 +516,19 @@ describe("sign-in lockout", () => {
     expect((await deleteProvider(workspace, id)).status).toBe(204);
   });
 
-  test("under admins-only, a provider can be disabled or deleted while another enabled provider remains", async () => {
+  test("while password sign-in is off, a provider can be disabled or deleted while another enabled provider remains", async () => {
     const workspace = await setUpWorkspace();
     const first = await addIdentityProvider(workspace, "corp");
     const second = await addIdentityProvider(workspace, "other");
     const third = await addIdentityProvider(workspace, "third");
-    await setLocalLogin(workspace, "admins");
+    await setPasswordSignIn(workspace, false);
     expect((await setEnabled(workspace, first, false)).status).toBe(200);
     expect((await deleteProvider(workspace, second)).status).toBe(204);
     expectLockout(await setEnabled(workspace, third, false), disablesLast);
     expect((await deleteProvider(workspace, first)).status).toBe(204);
   });
 
-  test("deleting the last enabled provider under admins-only is refused as sign-in-lockout before the per-person check counts stranded people", async () => {
+  test("deleting the last enabled provider while password sign-in is off is refused as sign-in-lockout before the per-person check counts stranded people", async () => {
     const workspace = await setUpWorkspace();
     const id = await addIdentityProvider(workspace);
     const mia = await addUser(workspace, "mia");
@@ -463,42 +540,42 @@ describe("sign-in lockout", () => {
       "INSERT INTO user_identity (user_id, provider_id, subject) VALUES ($1, $2, 'idp-mia')",
       [mia.id, id],
     );
-    await setLocalLogin(workspace, "admins");
+    await setPasswordSignIn(workspace, false);
     expectLockout(await deleteProvider(workspace, id), deletesLast);
   });
 
-  test("racing the admins-only policy against disabling the last provider lets exactly one through", async () => {
+  test("racing password sign-in off against disabling the last provider lets exactly one through", async () => {
     const workspace = await setUpWorkspace();
     const id = await addIdentityProvider(workspace);
     for (let round = 0; round < 10; round++) {
-      await setLocalLogin(workspace, "all");
+      await setPasswordSignIn(workspace, true);
       await setEnabled(workspace, id, true);
       const [policy, disable] = await Promise.all([
-        setLocalLogin(workspace, "admins"),
+        setPasswordSignIn(workspace, false),
         setEnabled(workspace, id, false),
       ]);
       expect([policy.status, disable.status].sort()).toEqual([200, 409]);
       const lockedOut =
-        (await localLoginNow(workspace)) === "admins" &&
+        (await passwordSignInNow(workspace)) === false &&
         (await enabledProviderCount(workspace)) === 0;
       expect(lockedOut).toBe(false);
     }
   });
 
-  test("racing the admins-only policy against deleting the last provider lets exactly one through", async () => {
+  test("racing password sign-in off against deleting the last provider lets exactly one through", async () => {
     const workspace = await setUpWorkspace();
     for (let round = 0; round < 10; round++) {
-      await setLocalLogin(workspace, "all");
+      await setPasswordSignIn(workspace, true);
       const id = await addIdentityProvider(workspace, `corp-${round}`);
       const [policy, deleted] = await Promise.all([
-        setLocalLogin(workspace, "admins"),
+        setPasswordSignIn(workspace, false),
         deleteProvider(workspace, id),
       ]);
       expect([policy.status, deleted.status].sort()).toEqual(
         deleted.status === 204 ? [204, 409] : [200, 409],
       );
       if (deleted.status === 409) {
-        await setLocalLogin(workspace, "all");
+        await setPasswordSignIn(workspace, true);
         expect((await deleteProvider(workspace, id)).status).toBe(204);
       }
     }

@@ -46,4 +46,9 @@ events=$(curl --silent --show-error --fail --cookie "$cookies" "$base/api/v1/eve
 echo "events: $events"
 grep --quiet '"type":"actor.created"' <<<"$events"
 
-"${compose[@]}" exec -T resolay resolay-server admin set-policy --local-login all
+printed=$("${compose[@]}" exec -T resolay resolay-server admin break-glass --email admin@example.com)
+link=$(grep --only-matching --max-count=1 'http[^ ]*#token=[^ ]*' <<<"$printed")
+echo "printed sign-in link: ${link%%#*}#token=…"
+signed_in=$(curl --silent --show-error --fail --header "origin: $base" \
+  --request POST "$base/api/v1/sign-in-links/${link#*#token=}")
+grep --quiet '"email":"admin@example.com"' <<<"$signed_in"

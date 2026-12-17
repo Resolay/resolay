@@ -280,6 +280,24 @@ export const invite = pgTable(
   ],
 );
 
+export const signInLink = pgTable(
+  "sign_in_link",
+  {
+    userId: uuid()
+      .primaryKey()
+      .references(() => appUser.actorId, { onDelete: "cascade" }),
+    tokenHash: bytea().notNull().unique("sign_in_link_token_hash_unique"),
+    createdAt: instant().notNull().defaultNow(),
+    expiresAt: instant().notNull(),
+  },
+  (table) => [
+    check(
+      "sign_in_link_expires_after_creation",
+      sql`${table.expiresAt} > ${table.createdAt}`,
+    ),
+  ],
+);
+
 export const identityProvider = pgTable(
   "identity_provider",
   {
@@ -351,6 +369,7 @@ export type AuthAction =
   | "reset-password"
   | "set-policy"
   | "transfer-break-glass"
+  | "break-glass"
   | "deactivate"
   | "user-update"
   | "sso-login"
