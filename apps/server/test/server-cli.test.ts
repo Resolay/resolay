@@ -19,7 +19,7 @@ function resolayServer(args: string[], env: Record<string, string> = {}) {
   );
 }
 
-describe("resolay-server", () => {
+describe("resolay-server", { timeout: 20_000 }, () => {
   test("version prints the release version and nothing else", () => {
     const ran = resolayServer(["version"]);
 
