@@ -47,13 +47,18 @@ jobs:
         if: runner.environment != 'github-hosted'
         run: |
           pnpm --filter @resolay/web exec playwright install --only-shell chromium
-          packages=$(pnpm --filter @resolay/web exec playwright install-deps --dry-run chromium | sed -n 's/.*--no-install-recommends \([^"]*\).*/\1/p')
-          test -n "$packages"
           libs=$RUNNER_TEMP/chromium-libs
           mkdir -p "$libs/lists/partial" "$libs/cache/archives/partial" "$libs/root"
-          apt=(apt-get -o "Dir::State::Lists=$libs/lists" -o "Dir::Cache=$libs/cache" -o Debug::NoLocking=1)
-          "${apt[@]}" update
-          "${apt[@]}" install --download-only --yes --no-install-recommends $packages
+          export APT_CONFIG=$libs/apt.conf
+          printf 'Dir::State::Lists "%s/lists";\nDir::Cache "%s/cache";\nDebug::NoLocking "true";\n' "$libs" "$libs" > "$APT_CONFIG"
+          apt-get update
+          report=$(pnpm --filter @resolay/web exec playwright install-deps --dry-run chromium 2>&1) || true
+          echo "$report"
+          grep -qE '^(All system dependencies are installed|Missing system dependencies)' <<<"$report"
+          packages=$(grep -oP '^  \K[^ ]+$' <<<"$report" || true)
+          if [ -n "$packages" ]; then
+            apt-get install --download-only --yes --no-install-recommends $packages
+          fi
           shopt -s nullglob
           for deb in "$libs"/cache/archives/*.deb; do dpkg-deb --extract "$deb" "$libs/root"; done
           arch=$(uname -m)-linux-gnu
