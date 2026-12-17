@@ -82,16 +82,43 @@ jobs:
           push: true
           cache-from: type=gha
       - name: GitHub release with the image reference
+        uses: actions/github-script@v9
         env:
-          GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
           VERSION: ${{ steps.metadata.outputs.version }}
           DIGEST: ${{ steps.build.outputs.digest }}
-        run: |
-          if ! gh release view "$TAG" >/dev/null 2>&1; then
-            gh release create "$TAG" --verify-tag --generate-notes --title "$TAG"
-          fi
-          notes=$(gh release view "$TAG" --json body --jq .body)
-          notes=${notes%%$'\n\n## Image\n'*}
-          printf '%s\n\n## Image\n\n    %s\n' "$notes" "ghcr.io/resolay/resolay:$VERSION@$DIGEST" >"$RUNNER_TEMP/release-notes.md"
-          gh release edit "$TAG" --notes-file "$RUNNER_TEMP/release-notes.md"
+        with:
+          script: |
+            const { TAG: tag, VERSION: version, DIGEST: digest } = process.env;
+            const { owner, repo } = context.repo;
+            const imageSection = "\n\n## Image\n";
+            const withImage = (notes) =>
+              `${notes.split(imageSection)[0].trimEnd()}${imageSection}\n    ghcr.io/resolay/resolay:${version}@${digest}\n`;
+            const existing = await github.rest.repos
+              .getReleaseByTag({ owner, repo, tag })
+              .then(({ data }) => data)
+              .catch((error) => {
+                if (error.status === 404) return null;
+                throw error;
+              });
+            if (existing) {
+              await github.rest.repos.updateRelease({
+                owner,
+                repo,
+                release_id: existing.id,
+                body: withImage(existing.body ?? ""),
+              });
+              return;
+            }
+            const { data: generated } = await github.rest.repos.generateReleaseNotes({
+              owner,
+              repo,
+              tag_name: tag,
+            });
+            await github.rest.repos.createRelease({
+              owner,
+              repo,
+              tag_name: tag,
+              name: tag,
+              body: withImage(generated.body),
+            });
