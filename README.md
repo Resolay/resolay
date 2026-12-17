@@ -16,6 +16,8 @@ docker compose up --detach
 curl http://localhost:3000/readyz
 ```
 
+`docker/compose.yaml` runs the `latest` image. Pin a release such as `0.1.0` or `0.1` instead. [RELEASING.md](RELEASING.md) lists the image tags and how versions change. The first line of the server's log names its version, and `resolay-server version` prints it.
+
 The server applies pending database migrations on start, under a Postgres advisory lock, so several replicas can start at once. Set `RESOLAY_MIGRATE=off` to skip this and migrate separately.
 
 Before it migrates or reads anything, the server waits for the database. It retries a connection that is refused, times out, cannot resolve or reach the host, or meets a Postgres that is starting up or out of connection slots. By default it makes 10 attempts 2 seconds apart, 18 seconds of waiting in all, and logs each failure with the host, port, and database name. It stops at once on a wrong password, a missing database, or a TLS error. When the attempts run out, the server exits with a non-zero status.
@@ -28,7 +30,7 @@ Before it migrates or reads anything, the server waits for the database. It retr
 
 ### First run
 
-Until the workspace exists, the server prints one line on start:
+Until the workspace exists, the server prints a setup line on start:
 
 ```
 Setup: http://localhost:3000/setup#token=…
