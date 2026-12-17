@@ -20,15 +20,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm lint
       - run: pnpm typecheck
-      - name: Show the CPUs and memory this job gets
-        run: |
-          echo "nproc: $(nproc)"
-          node -p '"availableParallelism: " + os.availableParallelism()'
-          grep . /sys/fs/cgroup/cpu.max /sys/fs/cgroup/memory.max /proc/loadavg || true
-      - run: pnpm test
-      - name: Show CPU throttling, pressure and load after the tests
-        if: always()
-        run: grep . /sys/fs/cgroup/cpu.stat /sys/fs/cgroup/cpu.pressure /sys/fs/cgroup/memory.peak /proc/loadavg || true
+      - run: pnpm test --maxWorkers=3
       - name: OpenAPI document matches the schema
         run: |
           pnpm --filter @resolay/schema openapi
