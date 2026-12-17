@@ -62,7 +62,16 @@ jobs:
           shopt -s nullglob
           for deb in "$libs"/cache/archives/*.deb; do dpkg-deb --extract "$deb" "$libs/root"; done
           arch=$(uname -m)-linux-gnu
-          echo "LD_LIBRARY_PATH=$libs/root/usr/lib/$arch:$libs/root/lib/$arch" >> "$GITHUB_ENV"
+          export LD_LIBRARY_PATH=$libs/root/usr/lib/$arch:$libs/root/lib/$arch
+          if ldd "$HOME"/.cache/ms-playwright/chromium_headless_shell-*/chrome-headless-shell-linux64/chrome-headless-shell | grep 'not found'; then
+            exit 1
+          fi
+          printf '<?xml version="1.0"?>\n<fontconfig><dir>%s/root/usr/share/fonts</dir><cachedir>%s/fontconfig</cachedir></fontconfig>\n' "$libs" "$libs" > "$libs/fonts.conf"
+          {
+            echo "LD_LIBRARY_PATH=$LD_LIBRARY_PATH"
+            echo "FONTCONFIG_FILE=$libs/fonts.conf"
+            echo "DEBUG=pw:browser"
+          } >> "$GITHUB_ENV"
       - run: pnpm e2e
       - uses: actions/upload-artifact@v7
         if: failure()
