@@ -20,7 +20,15 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm lint
       - run: pnpm typecheck
+      - name: Show the CPUs and memory this job gets
+        run: |
+          echo "nproc: $(nproc)"
+          node -p '"availableParallelism: " + os.availableParallelism()'
+          grep . /sys/fs/cgroup/cpu.max /sys/fs/cgroup/memory.max /proc/loadavg || true
       - run: pnpm test
+      - name: Show CPU throttling, pressure and load after the tests
+        if: always()
+        run: grep . /sys/fs/cgroup/cpu.stat /sys/fs/cgroup/cpu.pressure /sys/fs/cgroup/memory.peak /proc/loadavg || true
       - name: OpenAPI document matches the schema
         run: |
           pnpm --filter @resolay/schema openapi
@@ -46,7 +54,7 @@ jobs:
       - name: Install Chromium and its system libraries without root
         if: runner.environment != 'github-hosted'
         run: |
-          pnpm --filter @resolay/web exec playwright install --only-shell chromium
+          pnpm --filter @resolay/web exec playwright install chromium
           libs=$RUNNER_TEMP/chromium-libs
           mkdir -p "$libs/lists/partial" "$libs/cache/archives/partial" "$libs/root"
           export APT_CONFIG=$libs/apt.conf
@@ -63,14 +71,14 @@ jobs:
           for deb in "$libs"/cache/archives/*.deb; do dpkg-deb --extract "$deb" "$libs/root"; done
           arch=$(uname -m)-linux-gnu
           export LD_LIBRARY_PATH=$libs/root/usr/lib/$arch:$libs/root/lib/$arch
-          if ldd "$HOME"/.cache/ms-playwright/chromium_headless_shell-*/chrome-headless-shell-linux64/chrome-headless-shell | grep 'not found'; then
+          browsers=$HOME/.cache/ms-playwright
+          if ldd "$browsers"/chromium-*/chrome-linux64/chrome "$browsers"/chromium_headless_shell-*/chrome-headless-shell-linux64/chrome-headless-shell | grep 'not found'; then
             exit 1
           fi
           printf '<?xml version="1.0"?>\n<fontconfig><dir>%s/root/usr/share/fonts</dir><cachedir>%s/fontconfig</cachedir></fontconfig>\n' "$libs" "$libs" > "$libs/fonts.conf"
           {
             echo "LD_LIBRARY_PATH=$LD_LIBRARY_PATH"
             echo "FONTCONFIG_FILE=$libs/fonts.conf"
-            echo "DEBUG=pw:browser"
           } >> "$GITHUB_ENV"
       - run: pnpm e2e
       - uses: actions/upload-artifact@v7
