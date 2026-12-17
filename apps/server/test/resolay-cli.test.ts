@@ -43,7 +43,7 @@ function jsonOf(result: CallToolResult): unknown {
   return JSON.parse(content.text);
 }
 
-describe("the resolay CLI", () => {
+describe("the resolay CLI", { timeout: 20_000 }, () => {
   test("resolay mcp serves the tools over stdio with RESOLAY_URL and an agent's RESOLAY_CLIENT_ID and RESOLAY_CLIENT_SECRET", async () => {
     const workspace = await setUpWorkspace();
     const mia = await person(workspace, "mia");

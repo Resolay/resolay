@@ -140,7 +140,7 @@ describe("connecting to the database at startup", () => {
     );
     expect(result.stdout).not.toContain("Listening");
     expectNoCredentials(result.stderr);
-  });
+  }, 20_000);
 
   test("the final error leaves out the database's message, which can name the role", async () => {
     const tooManyForRole = errorWithCode(

@@ -1,15 +1,24 @@
 #!/usr/bin/env node
 import { parseConfig } from "../config.ts";
 import { serve } from "../serve.ts";
+import { serverVersion } from "../version.ts";
 import { adminCommands, runAdmin, UsageError } from "./admin.ts";
 
-const commands = ["resolay-server serve", ...adminCommands];
+const commands = [
+  "resolay-server serve",
+  "resolay-server version",
+  ...adminCommands,
+];
 
 async function main(argv: readonly string[]): Promise<void> {
   const [command, ...rest] = argv;
   switch (command) {
     case "serve":
+      process.stdout.write(`Resolay ${serverVersion()}\n`);
       return serve(parseConfig(process.env));
+    case "version":
+      process.stdout.write(`${serverVersion()}\n`);
+      return;
     case "admin":
       return runAdmin(parseConfig(process.env), rest);
     default:
