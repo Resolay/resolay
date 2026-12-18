@@ -211,12 +211,13 @@ export function requestToken(
   client: ClientCredentials,
   fields: Record<string, string>,
   peer?: string,
+  headers: Record<string, string> = {},
 ): Promise<Sent> {
   return sendForm(
     app,
     "/oauth/token",
     fields,
-    { authorization: basicAuthorization(client) },
+    { ...headers, authorization: basicAuthorization(client) },
     peer,
   );
 }

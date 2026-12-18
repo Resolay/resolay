@@ -148,6 +148,13 @@
       "when": 1797445126976,
       "tag": "0020_password_switch_sign_in_link",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1797624469634,
+      "tag": "0021_failure_limit_address_index",
+      "breakpoints": true
     }
   ]
 }

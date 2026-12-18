@@ -380,6 +380,10 @@ export type AuthAction =
 
 export type AuthOutcome = "success" | "failure" | "denied";
 
+export function failureLimitAddress(ip: AnyPgColumn | SQL): SQL {
+  return sql`(CASE WHEN ${ip} << '::ffff:0.0.0.0/96'::inet THEN replace(host(${ip}), '::ffff:', '')::inet WHEN family(${ip}) = 6 THEN network(set_masklen(${ip}, 64))::inet ELSE ${ip} END)`;
+}
+
 export const authAudit = pgTable(
   "auth_audit",
   {
@@ -394,7 +398,11 @@ export const authAudit = pgTable(
   },
   (table) => [
     index("auth_audit_action_at").on(table.action, table.at),
-    index("auth_audit_action_ip_at").on(table.action, table.ip, table.at),
+    index("auth_audit_action_failure_address_at").on(
+      table.action,
+      failureLimitAddress(table.ip),
+      table.at,
+    ),
     index("auth_audit_login_email_at")
       .on(sql`(${table.detail} ->> 'email')`, table.at)
       .where(sql`${table.action} = 'login'`),
