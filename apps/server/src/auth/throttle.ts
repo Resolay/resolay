@@ -1,6 +1,6 @@
-import { and, desc, eq, isNull, ne, or, type SQL, sql } from "drizzle-orm";
+import { and, desc, eq, ne, or, type SQL, sql } from "drizzle-orm";
 import type { Transaction } from "../db/client.ts";
-import { authAudit } from "../db/schema.ts";
+import { authAudit, failureLimitAddress } from "../db/schema.ts";
 import {
   lockWindowKey,
   windowFullForSeconds,
@@ -74,11 +74,16 @@ export async function enforceFailureLimits(
 ): Promise<number | null> {
   const { field, value } = accountOf(attempt);
   await lockWindowKey(tx, `${attempt.action}:account:${value}`);
-  await lockWindowKey(tx, `${attempt.action}:ip:${ip ?? ""}`);
+  const clientKey = failureLimitAddress(sql`${ip}::inet`);
+  await lockWindowKey(
+    tx,
+    sql`${`${attempt.action}:ip:`} || coalesce(${clientKey}::text, '')`,
+  );
   const sameAction = eq(authAudit.action, attempt.action);
   const sameAccount = sql`${authAudit.detail} ->> ${sql.raw(`'${field}'`)} = ${value}`;
+  const rowKey = failureLimitAddress(authAudit.ip);
   const sameIp =
-    ip === null ? isNull(authAudit.ip) : sql`${authAudit.ip} = ${ip}::inet`;
+    ip === null ? sql`${rowKey} IS NULL` : sql`${rowKey} = ${clientKey}`;
   const keys: [FailureLimit, SQL | undefined][] = [
     ["account-ip", and(sameAction, sameAccount, sameIp)],
     ["account", and(sameAction, sameAccount)],

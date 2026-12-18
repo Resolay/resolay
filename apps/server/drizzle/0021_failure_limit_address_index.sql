@@ -1,0 +1,2 @@
+DROP INDEX "auth_audit_action_ip_at";--> statement-breakpoint
+CREATE INDEX "auth_audit_action_failure_address_at" ON "auth_audit" USING btree ("action",(CASE WHEN "ip" << '::ffff:0.0.0.0/96'::inet THEN replace(host("ip"), '::ffff:', '')::inet WHEN family("ip") = 6 THEN network(set_masklen("ip", 64))::inet ELSE "ip" END),"at");

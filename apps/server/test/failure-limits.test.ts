@@ -5,6 +5,7 @@ import { appFor, type Sent, send, type TestApp } from "./client.ts";
 import {
   addAgent,
   adminPassword,
+  type ClientCredentials,
   oauthRefused,
   requestToken,
   setUpWorkspace,
@@ -35,7 +36,7 @@ const rootEmail = "root@example.com";
 const unknownEmail = "nobody@example.test";
 const unknownClientId = "f".repeat(32);
 
-const visitor = (n: number) => `2001:db8::${n.toString(16)}`;
+const visitor = (n: number) => `2001:db8:${n.toString(16)}::1`;
 
 function signIn(
   app: TestApp,
@@ -330,20 +331,119 @@ describe("failure limits and the client address", () => {
   const proxy = "192.0.2.1";
 
   async function behindProxy() {
-    return appFor(await setUpWorkspace(), {
+    const workspace = await setUpWorkspace();
+    const app = appFor(workspace, {
       trustedProxies: parseTrustedProxies(proxy),
     });
+    return { workspace, app };
   }
 
+  const via = (address: string) => ({
+    peer: proxy,
+    headers: { "x-forwarded-for": address },
+  });
+
+  const rootSignInVia = async (app: TestApp, address: string) =>
+    (await signIn(app, rootEmail, adminPassword, via(address))).status;
+
+  const inOne64 = (n: number) => `2001:db8:0:64:${n.toString(16)}::${n + 1}`;
+  const inAnother64 = "2001:db8:0:65::1";
+
   test(
-    "behind a trusted proxy, visitors with different X-Forwarded-For addresses are counted separately",
+    `failures from ${failureLimits["account-ip"]} different addresses in one IPv6 /64 reach the account-ip limit: another address in that /64 gets 429, and an address in a different /64 still signs in`,
     slow,
     async () => {
-      const app = await behindProxy();
-      const via = (address: string) => ({
-        peer: proxy,
-        headers: { "x-forwarded-for": address },
-      });
+      const { workspace, app } = await behindProxy();
+      await failSignIns(
+        app,
+        spread(failureLimits["account-ip"], (n) => ({
+          email: rootEmail,
+          ...via(inOne64(n)),
+        })),
+      );
+      const neighbour = "2001:db8:0:64:ffff:ffff:ffff:fffe";
+      expect(await rootSignInVia(app, neighbour)).toBe(429);
+      expect(await rootSignInVia(app, inAnother64)).toBe(200);
+      expect(await blockRows(workspace)).toEqual([
+        {
+          action: "login",
+          user_id: null,
+          ip: neighbour,
+          detail: {
+            email: rootEmail,
+            reason: "too-many-attempts",
+            limit: "account-ip",
+          },
+        },
+      ]);
+    },
+  );
+
+  test(
+    `failures from ${failureLimits.ip} different addresses in one IPv6 /64 across many emails reach the ip limit, and an address in a different /64 still signs in`,
+    slow,
+    async () => {
+      const { app } = await behindProxy();
+      await failSignIns(
+        app,
+        spread(failureLimits.ip, (n) => ({
+          email: `person${n}@example.test`,
+          ...via(inOne64(n)),
+        })),
+      );
+      expect(await rootSignInVia(app, inOne64(500))).toBe(429);
+      expect(await rootSignInVia(app, inAnother64)).toBe(200);
+    },
+  );
+
+  test(
+    "an IPv4-mapped IPv6 address is counted with its IPv4 address, not with other mapped addresses",
+    slow,
+    async () => {
+      const { app } = await behindProxy();
+      await failSignIns(
+        app,
+        spread(failureLimits["account-ip"], (n) => ({
+          email: rootEmail,
+          ...via(n % 2 === 0 ? "198.51.100.7" : "::ffff:198.51.100.7"),
+        })),
+      );
+      expect(await rootSignInVia(app, "198.51.100.7")).toBe(429);
+      expect(await rootSignInVia(app, "::ffff:198.51.100.7")).toBe(429);
+      expect(await rootSignInVia(app, "::ffff:198.51.100.8")).toBe(200);
+    },
+  );
+
+  test(
+    `client authentication failures from ${failureLimits["account-ip"]} different addresses in one IPv6 /64 reach the account-ip limit: another address in that /64 gets 429, and an address in a different /64 still gets a token`,
+    slow,
+    async () => {
+      const { workspace, app } = await behindProxy();
+      const coder = await addAgent(workspace, "coder");
+      const tokenVia = (client: ClientCredentials, address: string) =>
+        requestToken({ app }, client, grant, proxy, {
+          "x-forwarded-for": address,
+        });
+      for (let n = 0; n < failureLimits["account-ip"]; n++) {
+        oauthRefused(
+          await tokenVia(
+            { clientId: coder.clientId, clientSecret: "rss_wrong" },
+            inOne64(n),
+          ),
+          401,
+          "invalid_client",
+        );
+      }
+      expect((await tokenVia(coder, inOne64(500))).status).toBe(429);
+      expect((await tokenVia(coder, inAnother64)).status).toBe(200);
+    },
+  );
+
+  test(
+    "behind a trusted proxy, visitors with different X-Forwarded-For addresses are counted separately, even neighbouring IPv4 addresses",
+    slow,
+    async () => {
+      const { app } = await behindProxy();
       await failSignIns(
         app,
         spread(failureLimits["account-ip"], () => ({
@@ -351,14 +451,8 @@ describe("failure limits and the client address", () => {
           ...via("203.0.113.10"),
         })),
       );
-      expect(
-        (await signIn(app, rootEmail, adminPassword, via("203.0.113.10")))
-          .status,
-      ).toBe(429);
-      expect(
-        (await signIn(app, rootEmail, adminPassword, via("203.0.113.20")))
-          .status,
-      ).toBe(200);
+      expect(await rootSignInVia(app, "203.0.113.10")).toBe(429);
+      expect(await rootSignInVia(app, "203.0.113.11")).toBe(200);
     },
   );
 
@@ -366,7 +460,7 @@ describe("failure limits and the client address", () => {
     "from an untrusted peer a forged X-Forwarded-For is ignored and the peer address is counted",
     slow,
     async () => {
-      const app = await behindProxy();
+      const { app } = await behindProxy();
       const peer = "198.51.100.7";
       await failSignIns(
         app,

@@ -12,7 +12,7 @@ export type SlidingWindow = {
 
 export async function lockWindowKey(
   tx: Transaction,
-  lockKey: string,
+  lockKey: string | SQL,
 ): Promise<void> {
   await tx.execute(
     sql`SELECT pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))`,
