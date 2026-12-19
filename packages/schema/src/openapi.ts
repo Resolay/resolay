@@ -15,6 +15,7 @@ import {
   setAgentWebhookRoute,
   updateAgentRoute,
 } from "./agents.ts";
+import { listAuditEntriesRoute, listAuditEntryTypesRoute } from "./audit.ts";
 import {
   createTokenRoute,
   getSignInLinkRoute,
@@ -54,6 +55,7 @@ import {
   updateLabelGroupRoute,
   updateLabelRoute,
 } from "./labels.ts";
+import { mcpReadOnlyRoute, mcpRoute } from "./mcp.ts";
 import { meRoute } from "./me.ts";
 import {
   archiveNotificationRoute,
@@ -69,6 +71,7 @@ import {
   updateNotificationSettingsRoute,
 } from "./notifications.ts";
 import { oauthRevokeRoute, oauthTokenRoute } from "./oauth.ts";
+import { bodyTooLargeResponse } from "./problem.ts";
 import {
   createProjectRoute,
   getProjectRoute,
@@ -279,6 +282,8 @@ export const contractRoutes = [
   createIdentityProviderRoute,
   updateIdentityProviderRoute,
   deleteIdentityProviderRoute,
+  listAuditEntriesRoute,
+  listAuditEntryTypesRoute,
 ] as const;
 
 const componentsSeenNullableFirst = { ActorRef, DueOn, HandoffComment };
@@ -307,6 +312,16 @@ export function openApiDocument(): ReturnType<
     registry.register(name, schema);
   }
   for (const route of [...contractRoutes, oauthTokenRoute, oauthRevokeRoute]) {
+    registry.registerPath(
+      "request" in route && "body" in route.request
+        ? {
+            ...route,
+            responses: { ...route.responses, 413: bodyTooLargeResponse },
+          }
+        : route,
+    );
+  }
+  for (const route of [mcpRoute, mcpReadOnlyRoute]) {
     registry.registerPath(route);
   }
   return new OpenApiGeneratorV31(registry.definitions).generateDocument(

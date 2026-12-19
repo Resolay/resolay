@@ -231,7 +231,7 @@ export const rotateWebhookSecretRoute = createRoute({
   responses: {
     200: {
       description:
-        "The new secret. Deliveries carry signatures from both secrets for 24 hours.",
+        "The new secret. For 24 hours the previous secret also signs deliveries when the server can open it.",
       ...json(WebhookWithSecret),
     },
     400: validationResponse,

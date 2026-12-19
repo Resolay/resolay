@@ -218,8 +218,41 @@ At the end, also when a step fails, the script:
 
 It keeps the two identity providers, so their redirect URIs stay valid, and the accounts of the two new people, because no API removes an account. An admin can suspend them under **Settings > Members**.
 
-Ctrl+C, `SIGTERM` and `SIGHUP` stop the steps and a running command, and the script restores before it exits with code 1. Wait for it: it can take half a minute. Once the run has started to turn password sign-in off, the restore always writes the earlier value again, also when it cannot read the current one. When the request that turns it off got no answer within 30 seconds, the restore still writes the earlier value, but the report says `NOT RESTORED`, because that request may still arrive. Check **Settings > Security** then. A closed terminal or pipe does not stop the restore: only the progress lines are lost. If the process is killed outright, or the report says `NOT RESTORED`, sign in with a break-glass sign-in link and turn **Password sign-in** on under **Settings > Security**.
+Ctrl+C, `SIGTERM` and `SIGHUP` stop the steps and a running command, and the script restores before it exits with code 1. Wait for it: it can take half a minute. Once the run has started to turn password sign-in off, the restore always writes the earlier value again, also when it cannot read the current one. When the request that turns it off got no answer from Resolay confirming it within 30 seconds, the restore still writes the earlier value, but the report says `NOT RESTORED`, because that request may still arrive. Check **Settings > Security** then. While password sign-in is not confirmed back on, the restore keeps the second admin's identities at the checklist providers, so that admin can still sign in, and the report lists them as kept. Unlink them under **Settings > Security & access** once password sign-in is on. A closed terminal or pipe does not stop the restore: only the progress lines are lost. If the process is killed outright, or the report says `NOT RESTORED`, sign in with a break-glass sign-in link and turn **Password sign-in** on under **Settings > Security**.
 
 ### The CI run
 
 `apps/web/e2e/authentik-checklist.spec.ts` runs the script in the `e2e` job against a server it starts, a local identity provider whose login pages have Authentik's stages and field names, and a proxy that admits only requests with the service token values. It checks a run where every step passes, runs where a step fails, an interrupted run, a failed break-glass command, a redirected API request, and failed preflights.
+
+## Upgrade test
+
+`scripts/upgrade-test.sh` upgrades from earlier releases to the image built from a commit. `node scripts/upgrade-start-points.ts` lists the start points: the newest patch of each minor release that the commit descends from, without a release tagged on the commit itself. With `GITHUB_REPOSITORY` and `GITHUB_TOKEN` set, a tag counts only when its GitHub release is published, because a failed release leaves a tag without an image. For each start point the script:
+
+1. Pulls the release's image, starts it with the compose stack on an empty database, checks that it reports the release's version, and runs `scripts/upgrade-seed.ts`. The seed reads the server's OpenAPI document and seeds each section, then writes a manifest: the credentials, what each caller reads back, and the event log. A section may be skipped only when the start point, `UPGRADE_START_POINT`, is older than the release that first offers the section's routes. Otherwise a missing route fails the seed.
+2. Stops the server, inserts two identities of one person at one identity provider with the SQL that `scripts/upgrade-identity-fixture.ts` prints, and dumps the database with `pg_dump -Fc`.
+3. Removes the stack and restores the dump as [Backup and restore](docs/operating/backup-and-restore.md#restore) does, with the commands of its steps 2, 3, 4, 6 and 10: `resolay` must be the only database of that name, the dump goes into `resolay_restore` with `pg_restore --exit-on-error --single-transaction`, one transaction renames it into place, and `resolay_before_restore` is dropped after the check passes.
+4. Starts the image under test on the restored database with the same `RESOLAY_SECRET_KEY`, checks the container's image ID and version, and waits until `/readyz` answers `ready`. For start points before the identity migration, it then reads from the database that the migration marked only the later of the two identities; for 0.3.0, the fixture writes those flags before the dump and the test verifies they are preserved. It also and opens the identity provider's sealed client secret with the server's own code and the same key.
+5. Runs `scripts/upgrade-check.ts` with the manifest. Each caller signs in with its seeded credential and reads every seeded record back with the same values; a field that the release did not return may be new. Both seeded identities are still linked, and unlinking the earlier one leaves the later one. The pending invitation token resolves to its seeded preview. A task is created in each project with the next identifier and read back with its event. A hand-off and comments are written, one of them with the seeded personal access token, and read back with their events. Each webhook delivers the hand-off and admin comment signed with its seeded secret, each chat integration posts its ping to its sealed URL, and the event log continues from the seeded events without a gap.
+
+Each run uses its own compose project and removes only what it created. Docker picks the server's port on the loopback interface, and both servers keep `http://localhost:3000` as their `RESOLAY_PUBLIC_URL`. In GitHub Actions the image under test must have the ID that the build step reported, `UPGRADE_IMAGE_UNDER_TEST_ID`, and the script also removes projects that an earlier attempt of the same run left behind.
+
+The `image` job in [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs it on every change and in every release run. A commit that descends from no published release passes with a notice. In CI, the run fails when any published release's tag is missing from the history merged into the commit, even when other start points remain, because the test would then skip that release. A pull request is tested as merged into `main`, so it has every tag. A branch that is tested on its own and is behind `main` must merge `main` first, and a checkout needs the full history and the tags.
+
+To run it on your machine, build the image, give it a local name, and sign in to `ghcr.io` so that Docker can pull the release images. Arguments replace the computed start points:
+
+```sh
+docker build --file docker/Dockerfile --tag resolay-upgrade:under-test .
+UPGRADE_IMAGE_UNDER_TEST=resolay-upgrade:under-test bash scripts/upgrade-test.sh 0.2.0
+```
+
+The seed and the check also run against servers that you start yourself. Set `RESOLAY_URL`, `UPGRADE_RECEIVER_URL`, and `UPGRADE_MANIFEST` for both and `RESOLAY_SETUP_TOKEN` for the seed. `UPGRADE_RECEIVER_LISTEN` sets the receiver's local address in the same forms as `AGENT_E2E_RECEIVER_LISTEN`. The server must list the receiver's host in `RESOLAY_EGRESS_ALLOW`, and both servers need the same `RESOLAY_PUBLIC_URL`. When `RESOLAY_URL` differs from it, set `RESOLAY_PUBLIC_URL` for the scripts too, so that their requests carry the origin the server expects. Set `UPGRADE_START_POINT` to the seeded release's version for both; without it every section must run.
+
+Between the seed and the dump, insert the two identities that the check expects. The script prints one SQL statement for the seeded database, built from the manifest:
+
+```sh
+set -o pipefail
+UPGRADE_MANIFEST=manifest.json node --conditions=@resolay/source scripts/upgrade-identity-fixture.ts \
+  | docker compose --file docker/compose.yaml exec -T db psql --set ON_ERROR_STOP=1 -U resolay -d resolay
+```
+
+The order is: seed, stop the server, this insert, dump, restore, start the new server, check.

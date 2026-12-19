@@ -224,12 +224,21 @@ importers:
       '@hono/zod-openapi':
         specifier: 1.6.4
         version: 1.6.4(hono@4.13.23)(zod@4.6.7)
+      '@modelcontextprotocol/sdk':
+        specifier: 1.32.2
+        version: 1.32.2(zod@4.6.7)
       '@node-rs/argon2':
         specifier: 2.2.2
         version: 2.2.2
+      '@resolay/mcp':
+        specifier: workspace:*
+        version: link:../../packages/mcp
       '@resolay/schema':
         specifier: workspace:*
         version: link:../../packages/schema
+      '@resolay/sdk':
+        specifier: workspace:*
+        version: link:../../packages/sdk
       '@resolay/web':
         specifier: workspace:*
         version: link:../web
@@ -255,15 +264,6 @@ importers:
         specifier: 4.6.7
         version: 4.6.7
     devDependencies:
-      '@modelcontextprotocol/sdk':
-        specifier: 1.32.2
-        version: 1.32.2(zod@4.6.7)
-      '@resolay/mcp':
-        specifier: workspace:*
-        version: link:../../packages/mcp
-      '@resolay/sdk':
-        specifier: workspace:*
-        version: link:../../packages/sdk
       '@types/pg':
         specifier: 8.23.1
         version: 8.23.1
