@@ -5,6 +5,8 @@ import { templateDatabase } from "./postgres.global.ts";
 
 export type TestDatabase = { url: string; pool: pg.Pool };
 
+const idleConnectionKeptForMilliseconds = 1_000;
+
 const openPools: pg.Pool[] = [];
 afterAll(async () => {
   await Promise.all(
@@ -26,7 +28,10 @@ export async function createDatabase(
     await admin.end();
   }
   const url = adminUrl.replace(/\/postgres$/, `/${name}`);
-  const pool = new pg.Pool({ connectionString: url });
+  const pool = new pg.Pool({
+    connectionString: url,
+    idleTimeoutMillis: idleConnectionKeptForMilliseconds,
+  });
   openPools.push(pool);
   return { url, pool };
 }
