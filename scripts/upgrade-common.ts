@@ -53,7 +53,6 @@ export type HandOffTarget = {
 };
 
 export type Manifest = {
-  sections: string[];
   callers: Partial<Record<CallerName, Credential>>;
   snapshots: Snapshot[];
   webhooks: WebhookEndpoint[];
@@ -304,7 +303,7 @@ function bearerCaller(
 
 const loginPath: (typeof loginRoute)["path"] = "/api/v1/auth/login";
 const oauthTokenPath: (typeof oauthTokenRoute)["path"] = "/oauth/token";
-export const mePath: (typeof meRoute)["path"] = "/api/v1/me";
+const mePath: (typeof meRoute)["path"] = "/api/v1/me";
 const agentScopes: readonly Scope[] = ["read", "tasks:write", "comments:write"];
 
 async function agentAccessToken(

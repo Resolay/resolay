@@ -1108,7 +1108,6 @@ try {
   ok(`the admin reads ${events.length} events`);
 
   writeManifest(manifestPath, {
-    sections: parts.map(({ section }) => section),
     callers: Object.fromEntries(
       [...world.signedIn].map(([name, { credential }]) => [name, credential]),
     ),
