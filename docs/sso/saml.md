@@ -39,7 +39,7 @@ Resolay stores the entity ID when you create the provider. The ACS URL follows `
 
 Okta's statement names match Resolay's default attribute names, so `attributes` can stay `{ "email": "email", "name": "name" }`.
 
-With an email NameID, a person whose email changes in Okta arrives as a new identity. Resolay does not connect that identity to the person's existing account.
+The Okta username or email used as the NameID must be one people cannot change themselves. With an email NameID, a person whose email changes in Okta arrives as a new identity. Resolay does not connect that identity to the person's existing account.
 
 ### Start sign-in from Resolay for Okta tiles
 
@@ -72,10 +72,10 @@ These steps follow Authentik 2026.11.
    - **NameID Property Mapping**: empty.
    - **EntityID/Issuer override**: empty.
    - **Service Provider Binding**: **Post**. The form selects it by default.
-   - **Default NameID Policy**: **Email address**.
+   - **Default NameID Policy**: **Persistent**.
 6. Click **Create Application**.
 
-Resolay sends no `NameIDPolicy` in its authentication request. Authentik uses **Default NameID Policy** to decide the NameID for sign-ins started from Resolay or from the Authentik tile. With **Unspecified**, Authentik falls back to the persistent identifier, the user's hashed ID.
+Resolay requests no particular NameID format. Authentik uses **Default NameID Policy** to decide the NameID for sign-ins started from Resolay or from the Authentik tile. With **Persistent**, both carry the same NameID, the user's hashed ID. Resolay links this stable NameID as the user's subject.
 
 Authentik's default mappings send the email and the name under URI names. Use these attribute names in Resolay:
 
@@ -94,7 +94,7 @@ https://auth.example.com/api/v3/providers/saml/<provider id>/metadata/?download
 
 `<provider id>` is the number at the end of the provider's page address in the Admin interface. Authentik's **Copy download URL** copies `https://auth.example.com/application/saml/<application slug>/metadata/`, which redirects to the URL above. Resolay does not follow redirects, so use the URL above.
 
-Authentik warns that people can change their own email address by default. With an email NameID, a person whose email changes arrives as a new identity. Resolay does not connect that identity to the person's existing account.
+Authentik users can change their own email address, and emails are not unique by default. An email NameID can therefore let one user arrive with another user's subject, which Resolay resolves before checking email trust. Use the persistent NameID and keep the email and name attribute mappings.
 
 ### Start sign-in from Resolay for Authentik tiles
 

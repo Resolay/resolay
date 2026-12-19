@@ -308,7 +308,7 @@ export const samlAcsRoute = createRoute({
   },
   responses: {
     302: redirectResponse(
-      `A sign-in goes to the app and sets the session cookie, or, when refused, goes to \`/sign-in?denied={reason}\`. An accepted response that answers a link goes to \`/api/v1/auth/saml/{slug}/link\`, which finishes the link with the session cookie. A refused one goes to \`${accountSecurityPath}?link={slug}&result={reason}\`, or to \`/sign-in?denied=session-changed\` when the session that started the link has ended. The provider must sign both the response and its assertion with RSA-SHA256, RSA-SHA512, or RSA-PSS with SHA-256 (\`sha256-rsa-MGF1\`), using SHA-256 or SHA-512 digests. The response and its assertion must name this route as destination and recipient, name this provider's metadata URL as audience, be at most 5 minutes old, and be posted once. A response that answers a request must arrive in the browser that started it (\`state-mismatch\` otherwise). A response that answers no request is accepted only while the provider allows sign-in started at the identity provider (\`unsolicited-response\` otherwise). Any other failed check is \`response-refused\`.`,
+      `A sign-in goes to the app and sets the session cookie, or, when refused, goes to \`/sign-in?denied={reason}\`. An accepted response that answers a link goes to \`/api/v1/auth/saml/{slug}/link\`, which finishes the link with the session cookie. A refused one goes to \`${accountSecurityPath}?link={slug}&result={reason}\`, or to \`/sign-in?denied=session-changed\` when the session that started the link has ended. The provider must sign both the response and its assertion with RSA-SHA256, RSA-SHA512, or RSA-PSS with SHA-256 (\`sha256-rsa-MGF1\`), using SHA-256 or SHA-512 digests. The response must name this route as destination, and the assertion must name it as recipient. The assertion's audience must be the provider's stored \`config.spEntityId\`, which equals the metadata URL until \`RESOLAY_PUBLIC_URL\` changes. The assertion's \`IssueInstant\` must be at most 5 minutes old, and the assertion must be posted once. A response that answers a request must arrive in the browser that started it (\`state-mismatch\` otherwise). A response that answers no request is accepted only while the provider allows sign-in started at the identity provider (\`unsolicited-response\` otherwise). Any other failed check is \`response-refused\`.`,
     ),
     400: validationResponse,
   },
@@ -353,7 +353,7 @@ export const samlMetadataRoute = createRoute({
   responses: {
     200: {
       description:
-        "The service provider metadata for this provider: the entity ID, which is this URL, the assertion consumer service with the HTTP-POST binding, and the email address name ID format. It is not signed.",
+        "The service provider metadata for this provider: the stored config.spEntityId, which equals this URL until RESOLAY_PUBLIC_URL changes, the assertion consumer service with the HTTP-POST binding, and the email address name ID format. It is not signed.",
       content: { [samlMetadataMediaType]: { schema: z.string() } },
     },
     400: validationResponse,

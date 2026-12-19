@@ -6,7 +6,7 @@ People can sign in through an OpenID Connect provider. Admins add providers with
 - [Generic OIDC](generic-oidc.md)
 - [SAML](saml.md)
 
-Workspace admins also add, edit, and delete providers in the web app under **Administration > Security**. [Password sign-in](../sign-in/password.md) describes the switch that makes single sign-on the only way in.
+Workspace admins can add, edit, and delete OpenID Connect providers in the web app under **Administration > Security**. The web app displays and deletes SAML providers; add and edit them through the API. [Password sign-in](../sign-in/password.md) describes the switch that makes single sign-on the only way in.
 
 ## Redirect URI
 
@@ -30,7 +30,7 @@ OpenID Connect sign-in starts at `GET /api/v1/auth/sso/<slug>/start`. See [SAML 
 
 Before these rules, the callback refuses a sign-in with `state-mismatch` when the provider answers a different sign-in than the one the browser started, and with `provider-disabled` when the provider is no longer enabled. These refusals also go to `/sign-in?denied=<reason>`.
 
-`emailTrust` decides which emails are trusted: `claim` trusts the provider's `email_verified`, `always` trusts every email, and `never` trusts none. Sign-in never changes a role.
+`emailTrust` decides which emails are trusted: `claim` trusts the provider's `email_verified` for OpenID Connect only, `always` trusts every email, and `never` trusts none. SAML accepts `never` or `always`. Sign-in never changes a role.
 
 ## Sign-in methods
 
@@ -40,4 +40,4 @@ The auth audit log records every sign-in as `sso-login` and every link as `sso-l
 
 ## Change or delete a provider
 
-Identity subjects belong to the provider's issuer, so a provider's `config.issuer` cannot change while identities are linked to it. Add a new provider instead. Deleting a provider removes its linked identities. Resolay refuses it with `409 identity-provider-in-use` while an active person linked to it has no identity at another enabled provider, and no password while password sign-in is on.
+Identity subjects belong to the provider's issuer, so an OpenID Connect provider's `config.issuer` and a SAML provider's `config.idpEntityId` cannot change while identities are linked to the provider. Add a new provider instead. Deleting a provider removes its linked identities. Resolay refuses it with `409 identity-provider-in-use` while an active person linked to it has no identity at another enabled provider, and no password while password sign-in is on.

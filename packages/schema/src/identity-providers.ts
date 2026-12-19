@@ -231,7 +231,7 @@ export const SamlIdentityProvider = z
     }),
     metadataUrl: z.url().openapi({
       description:
-        "Serves the service provider metadata. It is also the entity ID and the audience to register at the identity provider.",
+        "Serves the service provider metadata. Register the stored config.spEntityId as the entity ID and audience at the identity provider. It equals this URL until RESOLAY_PUBLIC_URL changes.",
     }),
   })
   .openapi("SamlIdentityProvider");
