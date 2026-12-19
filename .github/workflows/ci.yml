@@ -91,14 +91,26 @@ jobs:
 
   image:
     runs-on: ${{ vars.CI_RUNNER_DOCKER || 'ubuntu-latest' }}
+    permissions:
+      contents: read
+      packages: read
     steps:
-      - uses: actions/checkout@v7
+      - name: Check out with the full history and the release tags, which name the upgrade test's start points
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
       - uses: docker/setup-buildx-action@v4
-      - uses: docker/build-push-action@v7
+      - name: Build the image, also under a tag of this run that the upgrade test starts
+        id: build
+        uses: docker/build-push-action@v7
         with:
           context: .
           file: docker/Dockerfile
-          tags: ghcr.io/resolay/resolay:latest
+          tags: |
+            ghcr.io/resolay/resolay:latest
+            resolay-upgrade:under-test-${{ github.run_id }}-${{ github.run_attempt }}
           load: true
           push: false
           cache-from: type=gha
@@ -118,6 +130,50 @@ jobs:
           AGENT_OUTAGE_ACTIVITY_SECONDS: "10"
           AGENT_OUTAGE_RETRY_WAIT_SECONDS: "30"
         run: bash scripts/agent-outage.sh
+      - name: Upgrade test, keep the registry sign-in in a directory that only this job uses
+        run: |
+          job_config=$RUNNER_TEMP/upgrade-docker-config
+          shared_config=${DOCKER_CONFIG:-$HOME/.docker}
+          active_context=$(docker context show)
+          mkdir -m 700 "$job_config"
+          (umask 077 && printf '{"auths":{"registry.invalid":{}}}\n' > "$job_config/config.json")
+          for kept in cli-plugins contexts; do
+            if [ -e "$shared_config/$kept" ]; then
+              ln -s "$shared_config/$kept" "$job_config/$kept"
+            fi
+          done
+          if [ -z "${DOCKER_HOST:-}" ] && [ -z "${DOCKER_CONTEXT:-}" ] && [ "$active_context" != default ]; then
+            echo "DOCKER_CONTEXT=$active_context" >> "$GITHUB_ENV"
+          fi
+          {
+            echo "DOCKER_CONFIG=$job_config"
+            echo "UPGRADE_DOCKER_CONFIG=$job_config"
+          } >> "$GITHUB_ENV"
+      - name: Upgrade test, sign in to ghcr.io to pull the start point images
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Upgrade test, the sign-in is stored in this job's config.json and in no credential helper
+        run: |
+          config=$UPGRADE_DOCKER_CONFIG/config.json
+          if grep --quiet --extended-regexp '"(credsStore|credHelpers)"' "$config" || ! grep --quiet '"ghcr.io"' "$config"; then
+            echo "::error::docker login did not store the ghcr.io sign-in in $config. A credential helper would hold it outside this job."
+            exit 1
+          fi
+      - name: Upgrade test, from the newest patch of each earlier minor release to the image built from this commit
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          UPGRADE_IMAGE_UNDER_TEST: resolay-upgrade:under-test-${{ github.run_id }}-${{ github.run_attempt }}
+          UPGRADE_IMAGE_UNDER_TEST_ID: ${{ steps.build.outputs.imageid }} ${{ steps.build.outputs.digest }}
+        run: bash scripts/upgrade-test.sh
+      - name: Upgrade test, sign out of ghcr.io in this job's directory only
+        if: always() && env.UPGRADE_DOCKER_CONFIG != ''
+        run: docker --config "$UPGRADE_DOCKER_CONFIG" logout ghcr.io || true
+      - name: Drop this run's image tag
+        if: always() && steps.build.outcome == 'success'
+        run: docker image rm "resolay-upgrade:under-test-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" || true
 
   publish:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'

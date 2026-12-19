@@ -489,14 +489,14 @@ describe("sign-in lockout", () => {
     expect(sent.status).toBe(201);
     expect(await passwordSignInNow(workspace)).toBe(false);
     const { rows } = await workspace.pool.query(
-      "SELECT action, detail FROM auth_audit WHERE action IN ('identity-provider-change', 'set-policy') ORDER BY id",
+      "SELECT action, detail FROM auth_audit WHERE action IN ('identityProviderChange', 'setPolicy') ORDER BY id",
     );
     expect(rows).toEqual([
       {
-        action: "identity-provider-change",
+        action: "identityProviderChange",
         detail: { change: "create", slug: "corp" },
       },
-      { action: "set-policy", detail: { passwordSignIn: false } },
+      { action: "setPolicy", detail: { passwordSignIn: false } },
     ]);
   });
 
