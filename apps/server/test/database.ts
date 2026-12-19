@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import pg from "pg";
-import { afterAll, inject } from "vitest";
+import { afterAll, expect, inject } from "vitest";
 import { templateDatabase } from "./postgres.global.ts";
 
 export type TestDatabase = { url: string; pool: pg.Pool };
@@ -26,7 +26,13 @@ export async function createDatabase(
     await admin.end();
   }
   const url = adminUrl.replace(/\/postgres$/, `/${name}`);
-  const pool = new pg.Pool({ connectionString: url });
+  const pool = new pg.Pool({
+    connectionString: url,
+    application_name: (expect.getState().testPath ?? "?")
+      .split("/")
+      .slice(-1)[0]
+      ?.slice(0, 60),
+  });
   openPools.push(pool);
   return { url, pool };
 }

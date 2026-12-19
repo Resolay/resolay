@@ -59,5 +59,60 @@ export default async function startPostgres(project: TestProject) {
   await migrateUnderLock(template);
   await template.end();
   project.provide("postgresAdminUrl", adminUrl);
-  return () => cluster.stop();
+  const probe = new pg.Client({
+    connectionString: adminUrl,
+    application_name: "peak-probe",
+  });
+  await probe.connect();
+  let running = true;
+  let peak = 0;
+  let crowded = 0;
+  let peakRows: unknown[] = [];
+  const histogram = new Map<number, number>();
+  const loop = (async () => {
+    while (running) {
+      const { rows } = await probe.query(
+        `select coalesce(nullif(application_name, ''), '?') as app, state, count(*)::int as n
+         from pg_stat_activity where backend_type = 'client backend'
+         group by 1, 2 order by 3 desc`,
+      );
+      const total = rows.reduce(
+        (sum: number, row: { n: number }) => sum + row.n,
+        0,
+      );
+      const bucket = Math.floor(total / 10) * 10;
+      histogram.set(bucket, (histogram.get(bucket) ?? 0) + 1);
+      if (total > peak) {
+        peak = total;
+        peakRows = rows;
+      }
+      if (total >= 60 && crowded < 40) {
+        crowded += 1;
+        console.error(
+          "peak-probe crowded",
+          new Date().toISOString(),
+          total,
+          JSON.stringify(rows),
+        );
+      }
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+  })().catch((error) => console.error("peak-probe failed", error));
+  return async () => {
+    running = false;
+    await loop;
+    await probe.end();
+    console.error(
+      "peak-probe",
+      JSON.stringify({
+        maxConnections,
+        globalMaxWorkers: project.globalConfig.maxWorkers,
+        projectMaxWorkers: project.config.maxWorkers,
+        peak,
+        histogram: [...histogram].sort((a, b) => a[0] - b[0]),
+        peakRows,
+      }),
+    );
+    await cluster.stop();
+  };
 }
