@@ -17,6 +17,7 @@ import {
   listAgentsRoute,
   listAgentTokensRoute,
   listDeliveriesRoute,
+  listIdentitiesRoute,
   listIdentityProviderPresetsRoute,
   listIdentityProvidersRoute,
   listInvitesRoute,
@@ -286,6 +287,20 @@ export const notificationSettingsQuery = queryOptions({
   queryKey: ["me", "notification-settings"],
   queryFn: ({ signal }) =>
     api.request(getNotificationSettingsRoute, { signal }),
+});
+
+export const hasPasswordQuery = queryOptions({
+  queryKey: ["me", "has-password"],
+  queryFn: async ({ signal }) => {
+    const me = await api.request(meRoute, { signal });
+    return me.kind === "human" && me.hasPassword;
+  },
+});
+
+export const linkedIdentitiesQuery = queryOptions({
+  queryKey: ["me", "identities"],
+  queryFn: ({ signal }) =>
+    api.requestAll(listIdentitiesRoute, { query: { limit: 200 }, signal }),
 });
 
 export const personalApiKeysQuery = queryOptions({

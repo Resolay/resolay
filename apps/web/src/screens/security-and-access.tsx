@@ -1,17 +1,30 @@
 import {
   type CreatePersonalAccessToken,
   createTokenRoute,
+  type IdentityLinkResult,
+  type LinkedIdentity,
+  linkIdentityRoute,
   type PersonalAccessToken,
   revokeTokenRoute,
+  type SsoProviderSummary,
   scopesHeldBy,
+  unlinkIdentityRoute,
 } from "@resolay/schema";
 import {
+  type QueryClient,
   useMutation,
   useQueryClient,
   useSuspenseQuery,
 } from "@tanstack/react-query";
 import { useId, useState } from "react";
-import { api, meQuery, personalApiKeysQuery } from "../api.ts";
+import {
+  api,
+  hasPasswordQuery,
+  instanceQuery,
+  linkedIdentitiesQuery,
+  meQuery,
+  personalApiKeysQuery,
+} from "../api.ts";
 import { fieldErrors, textOf } from "../forms.ts";
 import {
   type Access,
@@ -20,16 +33,36 @@ import {
   expiryChoices,
   scopeLabels,
 } from "../personal-api-keys.ts";
+import {
+  linkResultNotice,
+  signInMethodsOf,
+  type Unlink,
+} from "../sign-in-methods.ts";
 import { Button } from "../ui/button.tsx";
 import { CopyButton } from "../ui/copy-button.tsx";
 import { Dialog, DialogContent, DialogTrigger } from "../ui/dialog.tsx";
 import { SelectField } from "../ui/fields.tsx";
-import { ErrorAlert } from "../ui/form-alert.tsx";
-import { rows, Section } from "../ui/section.tsx";
+import { ErrorAlert, FormAlert } from "../ui/form-alert.tsx";
+import { row, rows, Section } from "../ui/section.tsx";
 import { TextField } from "../ui/text-field.tsx";
 import { When } from "../ui/when.tsx";
 
-export function SecurityAndAccessScreen() {
+export type LinkResultSearch = { link?: string; result?: IdentityLinkResult };
+
+export function loadSecurityAndAccess(queryClient: QueryClient) {
+  return Promise.all([
+    queryClient.ensureQueryData(personalApiKeysQuery),
+    queryClient.ensureQueryData(instanceQuery),
+    queryClient.ensureQueryData(hasPasswordQuery),
+    queryClient.ensureQueryData(linkedIdentitiesQuery),
+  ]);
+}
+
+export function SecurityAndAccessScreen({
+  linkResult,
+}: {
+  linkResult: LinkResultSearch;
+}) {
   return (
     <div className="mx-auto grid max-w-3xl gap-10 px-6 py-8">
       <header>
@@ -40,6 +73,13 @@ export function SecurityAndAccessScreen() {
           Manage your account security and access.
         </p>
       </header>
+      <Section title="Sign-in methods">
+        <p className="-mt-2 text-[13px] text-ink-muted">
+          The ways you can sign in to your account.
+        </p>
+        <LinkResult search={linkResult} />
+        <SignInMethodList />
+      </Section>
       <Section title="Personal API keys">
         <p className="-mt-2 text-[13px] text-ink-muted">
           Create API keys for your account with specific permissions.
@@ -307,6 +347,195 @@ function RevokeKey({ apiKey }: { apiKey: PersonalAccessToken }) {
               onClick={() => revoke.mutate()}
             >
               Revoke
+            </Button>
+          </div>
+        </DialogContent>
+      ) : null}
+    </Dialog>
+  );
+}
+
+function useProviderName(): (slug: string) => string {
+  const { data: instance } = useSuspenseQuery(instanceQuery);
+  const { data: identities } = useSuspenseQuery(linkedIdentitiesQuery);
+  return (slug) =>
+    [
+      ...instance.ssoProviders,
+      ...identities.map((linked) => linked.provider),
+    ].find((provider) => provider.slug === slug)?.displayName ?? slug;
+}
+
+function LinkResult({ search }: { search: LinkResultSearch }) {
+  const providerName = useProviderName();
+  if (search.link === undefined || search.result === undefined) return null;
+  const notice = linkResultNotice(search.result, providerName(search.link));
+  return notice.tone === "success" ? (
+    <p
+      role="status"
+      className="rounded-md border border-line bg-hover/60 px-3 py-2 text-[13px]"
+    >
+      {notice.text}
+    </p>
+  ) : (
+    <FormAlert>{notice.text}</FormAlert>
+  );
+}
+
+function SignInMethodList() {
+  const { data: me } = useSuspenseQuery(meQuery);
+  const { data: instance } = useSuspenseQuery(instanceQuery);
+  const { data: hasPassword } = useSuspenseQuery(hasPasswordQuery);
+  const { data: identities } = useSuspenseQuery(linkedIdentitiesQuery);
+  const methods = signInMethodsOf({
+    hasPassword,
+    passwordSignIn: instance.passwordSignIn,
+    breakGlass: me.breakGlass,
+    identities,
+    enabledProviders: instance.ssoProviders,
+  });
+  return (
+    <ul className={rows} aria-label="Sign-in methods">
+      {methods.password === null ? null : (
+        <li className={row}>
+          <div className="grid min-w-0 flex-1 gap-0.5">
+            <span className="font-medium">Password</span>
+            {methods.password.counts ? null : (
+              <span className="text-xs text-ink-muted">
+                Password sign-in is off in this workspace, so your password does
+                not sign you in.
+              </span>
+            )}
+          </div>
+        </li>
+      )}
+      {methods.identities.map(({ identity, unlink }) => (
+        <IdentityRow key={identity.id} identity={identity} unlink={unlink} />
+      ))}
+      {methods.linkable.map((provider) => (
+        <li key={provider.slug} className={row}>
+          <span className="min-w-0 flex-1 font-medium">
+            {provider.displayName}
+          </span>
+          <LinkProvider provider={provider} />
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function IdentityRow({
+  identity,
+  unlink,
+}: {
+  identity: LinkedIdentity;
+  unlink: Unlink;
+}) {
+  const reasonId = useId();
+  return (
+    <li className={row}>
+      <div className="grid min-w-0 flex-1 gap-0.5">
+        <span className="font-medium">{identity.provider.displayName}</span>
+        <span className="flex flex-wrap gap-x-3 text-xs text-ink-muted">
+          {identity.emailAtLink === null ? null : (
+            <span>{identity.emailAtLink}</span>
+          )}
+          <span>
+            Linked <When at={identity.linkedAt} />
+          </span>
+          <span>
+            Last sign-in{" "}
+            {identity.lastLoginAt === null ? (
+              <span className="text-ink-faint">Not yet</span>
+            ) : (
+              <When at={identity.lastLoginAt} />
+            )}
+          </span>
+        </span>
+        {unlink.allowed ? null : (
+          <span id={reasonId} className="text-xs text-ink-muted">
+            {unlink.reason}
+          </span>
+        )}
+      </div>
+      {unlink.allowed ? (
+        <UnlinkIdentity identity={identity} />
+      ) : (
+        <Button
+          variant="ghost"
+          disabled
+          aria-label={`Unlink ${identity.provider.displayName}`}
+          aria-describedby={reasonId}
+        >
+          Unlink
+        </Button>
+      )}
+    </li>
+  );
+}
+
+function LinkProvider({ provider }: { provider: SsoProviderSummary }) {
+  const link = useMutation({
+    mutationFn: async () => {
+      const { authorizationUrl } = await api.request(linkIdentityRoute, {
+        params: { slug: provider.slug },
+      });
+      window.location.assign(authorizationUrl);
+    },
+  });
+  return (
+    <div className="grid justify-items-end gap-1">
+      <Button
+        aria-label={`Link ${provider.displayName}`}
+        disabled={link.isPending || link.isSuccess}
+        onClick={() => link.mutate()}
+      >
+        Link
+      </Button>
+      <ErrorAlert error={link.error} />
+    </div>
+  );
+}
+
+function UnlinkIdentity({ identity }: { identity: LinkedIdentity }) {
+  const queryClient = useQueryClient();
+  const [confirming, setConfirming] = useState(false);
+  const name = identity.provider.displayName;
+  const unlink = useMutation({
+    mutationFn: () =>
+      api.request(unlinkIdentityRoute, { params: { id: identity.id } }),
+    onSuccess: () => {
+      setConfirming(false);
+      return queryClient.invalidateQueries({
+        queryKey: linkedIdentitiesQuery.queryKey,
+      });
+    },
+  });
+  return (
+    <Dialog
+      open={confirming}
+      onOpenChange={(open) => {
+        setConfirming(open);
+        if (!open) unlink.reset();
+      }}
+    >
+      <DialogTrigger asChild>
+        <Button variant="ghost" aria-label={`Unlink ${name}`}>
+          Unlink
+        </Button>
+      </DialogTrigger>
+      {confirming ? (
+        <DialogContent
+          title={`Unlink ${name}`}
+          description={`You will no longer sign in with ${identity.emailAtLink ?? "this identity"} at ${name}.`}
+        >
+          <div className="grid gap-4">
+            <ErrorAlert error={unlink.error} />
+            <Button
+              variant="primary"
+              disabled={unlink.isPending}
+              onClick={() => unlink.mutate()}
+            >
+              Unlink
             </Button>
           </div>
         </DialogContent>

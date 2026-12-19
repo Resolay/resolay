@@ -96,7 +96,12 @@ const user = {
   deactivatedAt: null,
 };
 
-const me = { ...user, scopes: ["read", "admin"], projects: [] };
+const me = {
+  ...user,
+  scopes: ["read", "admin"],
+  projects: [],
+  hasPassword: true,
+};
 
 function task(number: number) {
   return {
