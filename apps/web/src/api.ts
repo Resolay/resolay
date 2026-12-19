@@ -78,24 +78,29 @@ function theWorkerSaves(
   return offlineRuleFor(request) !== null;
 }
 
+let answersFromTheNetwork = 0;
+
 export const apiFetch: typeof fetch = async (input, init) => {
   const isWrite = (init?.method ?? "GET") !== "GET";
   if (isWrite && connectivity.current() === "offline") {
     throw new Error(offlineMessage);
   }
+  const answersWhenSent = answersFromTheNetwork;
   let response: Response;
   try {
     response = await fetch(input, init);
   } catch (error) {
     if (!(error instanceof TypeError)) throw error;
-    connectivity.observe({ kind: "network-failure" });
+    if (answersFromTheNetwork === answersWhenSent) {
+      connectivity.observe({ kind: "network-failure" });
+    }
     throw isWrite ? new Error(offlineMessage) : error;
   }
-  connectivity.observe(
-    evidenceOf(response, {
-      answeredByTheSavingWorker: theWorkerSaves(input, init),
-    }),
-  );
+  const evidence = evidenceOf(response, {
+    answeredByTheSavingWorker: theWorkerSaves(input, init),
+  });
+  if (evidence.kind === "network-answer") answersFromTheNetwork += 1;
+  connectivity.observe(evidence);
   return response;
 };
 

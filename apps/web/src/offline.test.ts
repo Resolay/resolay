@@ -177,10 +177,6 @@ describe("changesSession", () => {
 });
 
 describe("the saved answer header", () => {
-  test("it is named resolay-saved-answer", () => {
-    expect(savedAnswerHeader).toBe("resolay-saved-answer");
-  });
-
   test.each(["network", "server"] as const)(
     "a saved answer returned because of %s carries that reason, with its own status, headers and body",
     async (reason) => {

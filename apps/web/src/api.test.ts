@@ -99,6 +99,23 @@ describe("apiFetch", () => {
     expect(connectivity.current()).toBe("online");
   });
 
+  test("a request that fails after a later request got an answer from the network does not count as offline", async () => {
+    inABrowser();
+    let failTheSlowRequest = (_: TypeError) => {};
+    theNetwork(
+      () =>
+        new Promise<Response>((_, reject) => {
+          failTheSlowRequest = reject;
+        }),
+    );
+    const slow = apiFetch(tasksUrl).catch((error) => error);
+    answers(200);
+    await apiFetch(tasksUrl);
+    failTheSlowRequest(new TypeError("Failed to fetch"));
+    expect(await slow).toBeInstanceOf(TypeError);
+    expect(connectivity.current()).toBe("online");
+  });
+
   test("an aborted request is not a network failure", async () => {
     inABrowser();
     theNetwork(() =>

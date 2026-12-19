@@ -50,26 +50,18 @@ export function evidenceOf(
     : { kind: "saved-answer", reason };
 }
 
-export type ConnectivityStore = {
-  current: () => Connectivity;
-  observe: (evidence: Evidence) => void;
-  subscribe: (notify: () => void) => () => void;
-};
-
-export function createConnectivity(
-  browserIsOnline: () => boolean,
-): ConnectivityStore {
+export function createConnectivity(browserIsOnline: () => boolean) {
   let reach: Reach = "reachable";
   const subscribers = new Set<() => void>();
   return {
-    current: () => connectivityOf(browserIsOnline(), reach),
-    observe: (evidence) => {
+    current: (): Connectivity => connectivityOf(browserIsOnline(), reach),
+    observe: (evidence: Evidence): void => {
       const next = reachAfter(reach, evidence);
       if (next === reach) return;
       reach = next;
       for (const notify of subscribers) notify();
     },
-    subscribe: (notify) => {
+    subscribe: (notify: () => void): (() => void) => {
       subscribers.add(notify);
       return () => subscribers.delete(notify);
     },

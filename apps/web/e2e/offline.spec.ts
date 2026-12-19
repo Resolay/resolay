@@ -496,6 +496,12 @@ test.describe("when the worker's own requests fail", () => {
     await page.keyboard.press("ControlOrMeta+Enter");
     await expect(page.getByRole("alert")).toHaveText(offlineMessage);
     expect(writesThatLeftThePage).toEqual([]);
+    await page.evaluate(
+      `fetch(${JSON.stringify(createTaskRoute.path)}, { method: "POST" }).catch(() => {})`,
+    );
+    expect(writesThatLeftThePage).toEqual([
+      new URL(createTaskRoute.path, serverUrl).href,
+    ]);
 
     await context.unroute(everyRequest, dropTheNetwork);
     await page
