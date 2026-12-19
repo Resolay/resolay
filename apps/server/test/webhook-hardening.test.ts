@@ -1,6 +1,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { type AddressInfo, createServer, type Socket } from "node:net";
 import { WebhookWithSecret } from "@resolay/schema";
+import { Webhook } from "standardwebhooks";
 import { afterAll, describe, expect, test } from "vitest";
 import { database } from "../src/db/client.ts";
 import {
@@ -15,7 +16,7 @@ import {
   systemActor,
   transactWithEvents,
 } from "../src/events/log.ts";
-import { open, seal } from "../src/secret-box.ts";
+import { open, parseSecretKey, seal } from "../src/secret-box.ts";
 import { dispatcherFor, loopbackAllowed, secretKey, send } from "./client.ts";
 import { addUser, setUpWorkspace, type Workspace } from "./fixtures.ts";
 import { startReceiver } from "./receiver.ts";
@@ -173,6 +174,53 @@ describe("webhook hardening", () => {
     expect(
       String(delivery?.headers["webhook-signature"]).split(" "),
     ).toHaveLength(1);
+  });
+
+  test("after a rotation, a previous secret sealed under another key is left out: the delivery succeeds with the current secret's signature alone and the stored previous secret stays as it was", async () => {
+    const workspace = await setUpWorkspace();
+    const receiver = await startReceiver();
+    const hook = await subscribe(workspace, receiver.url);
+    const lostKey = parseSecretKey(randomBytes(32).toString("base64"));
+    if (lostKey === null) throw new Error("the lost key did not parse");
+    const sealedUnderLostKey = seal(lostKey, hook.secret);
+    await workspace.pool.query(
+      "UPDATE webhook_subscription SET signing_secret = $1 WHERE id = $2",
+      [sealedUnderLostKey, hook.id],
+    );
+    const rotated = WebhookWithSecret.parse(
+      (
+        await send(
+          workspace.app,
+          "POST",
+          `/api/v1/webhooks/${hook.id}/rotate-secret`,
+          { as: workspace.admin },
+        )
+      ).body,
+    );
+    await addUser(workspace, "mia");
+    await dispatchOnce(dispatcherFor(workspace));
+    const [delivery] = await receiver.waitFor(1);
+    expect(
+      String(delivery?.headers["webhook-signature"]).split(" "),
+    ).toHaveLength(1);
+    const headers = Object.fromEntries(
+      Object.entries(delivery?.headers ?? {}).map(([name, value]) => [
+        name,
+        String(value),
+      ]),
+    );
+    const body = delivery?.body ?? "";
+    expect(() =>
+      new Webhook(rotated.secret).verify(body, headers),
+    ).not.toThrow();
+    expect(() => new Webhook(hook.secret).verify(body, headers)).toThrow();
+    const { rows } = await workspace.pool.query(
+      "SELECT d.state, s.previous_secret FROM webhook_delivery d JOIN webhook_subscription s ON s.id = d.subscription_id WHERE s.id = $1",
+      [hook.id],
+    );
+    expect(rows).toEqual([
+      { state: "succeeded", previous_secret: sealedUnderLostKey },
+    ]);
   });
 
   test("a huge Retry-After is capped and the attempt still counts", async () => {
