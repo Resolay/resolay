@@ -291,6 +291,9 @@ test("giving the password after another session turned it on says it is already 
   const section = await openTwoFactor(page);
   await expect(section.getByText("Off", { exact: true })).toBeVisible();
   await turnOnTwoFactor(reader);
+  await page.route("**/api/v1/me/totp", (route) =>
+    route.request().method() === "GET" ? route.abort() : route.fallback(),
+  );
 
   const dialog = await startTurningOn(
     page,
@@ -303,6 +306,10 @@ test("giving the password after another session turned it on says it is already 
   await expect(dialog.getByRole("button")).toHaveText(["Continue"]);
   await dialog.getByRole("button", { name: "Continue" }).click();
   await expect(dialog).toHaveCount(0);
+  await expect(section).toContainText("Turned on");
+  await expect(section.getByText("Off", { exact: true })).toHaveCount(0);
+  await page.unrouteAll();
+  await page.reload();
   await expect(section).toContainText("10 recovery codes left");
 });
 
@@ -560,9 +567,21 @@ test("an admin resets a member's two-factor authentication from Members, the row
   await expect(dialog).toHaveAccessibleDescription(
     `${name} signs in with their password alone and can turn two-factor authentication on again. Their recovery codes stop working.`,
   );
+  const answerReleased = Promise.withResolvers<void>();
+  await page.route("**/api/v1/users/*/totp", async (route) => {
+    const response = await route.fetch();
+    await answerReleased.promise;
+    await route.fulfill({ response });
+  });
+  await page.route("**/api/v1/users?*", (route) => route.abort());
   await dialog.getByRole("button", { name: "Reset", exact: true }).click();
+  await expect(dialog.getByRole("button", { name: "Cancel" })).toBeDisabled();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeVisible();
+  answerReleased.resolve();
   await expect(dialog).toHaveCount(0);
   await expect(twoFactor).toHaveText("Off");
+  await page.unrouteAll();
   await expect(actions).toBeFocused();
   await actions.click();
   await expect(page.getByRole("menuitem")).toHaveText([

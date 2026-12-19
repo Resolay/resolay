@@ -11,9 +11,16 @@ import { isProblem } from "@resolay/sdk";
 import {
   type QueryClient,
   type QueryKey,
+  useQueryClient,
   useSuspenseQuery,
 } from "@tanstack/react-query";
-import { type ComponentProps, type ReactNode, useRef, useState } from "react";
+import {
+  type ComponentProps,
+  type ReactNode,
+  type RefObject,
+  useRef,
+  useState,
+} from "react";
 import {
   actorsQuery,
   api,
@@ -37,6 +44,7 @@ import {
   roleLabels,
   roleOf,
   statusLabels,
+  withoutTwoFactor,
 } from "../members.ts";
 import { Button } from "../ui/button.tsx";
 import {
@@ -299,10 +307,16 @@ function updateUser(user: User, body: UpdateUser) {
 function RowActions({ row }: { row: MemberRow }) {
   const trigger = useRef<HTMLButtonElement>(null);
   const [acting, setActing] = useState<MemberAction | null>(null);
+  const answerOnItsWay = useRef(false);
   const actions = actionsOf(row);
   if (actions.length === 0) return null;
+  const stayOpenForTheAnswer = (event: Event) => {
+    if (answerOnItsWay.current) event.preventDefault();
+  };
   const dialog =
-    acting === null ? null : dialogOf(acting, () => setActing(null));
+    acting === null
+      ? null
+      : dialogOf(acting, () => setActing(null), answerOnItsWay);
   return (
     <>
       <Menu>
@@ -334,6 +348,8 @@ function RowActions({ row }: { row: MemberRow }) {
           <DialogContent
             title={dialog.title}
             description={dialog.description}
+            onEscapeKeyDown={stayOpenForTheAnswer}
+            onInteractOutside={stayOpenForTheAnswer}
             onCloseAutoFocus={(event) => {
               event.preventDefault();
               trigger.current?.focus();
@@ -350,6 +366,7 @@ function RowActions({ row }: { row: MemberRow }) {
 function dialogOf(
   action: MemberAction,
   onDone: () => void,
+  answerOnItsWay: RefObject<boolean>,
 ): { title: string; description: string; body: ReactNode } {
   switch (action.kind) {
     case "change-role":
@@ -367,6 +384,7 @@ function dialogOf(
             confirm="Suspend"
             stale={shownPeople}
             write={() => updateUser(action.user, { deactivated: true })}
+            answerOnItsWay={answerOnItsWay}
             onDone={onDone}
           />
         ),
@@ -380,6 +398,7 @@ function dialogOf(
             confirm="Unsuspend"
             stale={shownPeople}
             write={() => updateUser(action.user, { deactivated: false })}
+            answerOnItsWay={answerOnItsWay}
             onDone={onDone}
           />
         ),
@@ -392,11 +411,15 @@ function dialogOf(
           <Confirm
             confirm="Reset"
             stale={[usersQuery.queryKey]}
-            write={() =>
-              api.request(resetUserTotpRoute, {
+            write={async (queryClient) => {
+              await api.request(resetUserTotpRoute, {
                 params: { id: action.user.id },
-              })
-            }
+              });
+              queryClient.setQueryData(usersQuery.queryKey, (users) =>
+                users?.map((user) => withoutTwoFactor(user, action.user.id)),
+              );
+            }}
+            answerOnItsWay={answerOnItsWay}
             onDone={onDone}
           />
         ),
@@ -414,6 +437,7 @@ function dialogOf(
                 params: { id: action.invite.id },
               })
             }
+            answerOnItsWay={answerOnItsWay}
             onDone={onDone}
           />
         ),
@@ -459,25 +483,40 @@ function Confirm({
   confirm,
   stale,
   write,
+  answerOnItsWay,
   onDone,
 }: {
   confirm: string;
   stale: readonly QueryKey[];
-  write: () => Promise<unknown>;
+  write: (queryClient: QueryClient) => Promise<unknown>;
+  answerOnItsWay: RefObject<boolean>;
   onDone: () => void;
 }) {
-  const mutation = useInvalidatingWrite(stale, write);
+  const queryClient = useQueryClient();
+  const mutation = useInvalidatingWrite(stale, async () => {
+    try {
+      return await write(queryClient);
+    } finally {
+      answerOnItsWay.current = false;
+    }
+  });
   return (
     <div className="grid gap-4">
       <ErrorAlert error={mutation.error} />
       <div className="flex justify-end gap-2">
         <DialogClose asChild>
-          <Button variant="ghost">Cancel</Button>
+          <Button variant="ghost" disabled={mutation.isPending}>
+            Cancel
+          </Button>
         </DialogClose>
         <Button
           variant="primary"
           disabled={mutation.isPending}
-          onClick={() => mutation.mutate(undefined, { onSuccess: onDone })}
+          onClick={() => {
+            if (answerOnItsWay.current) return;
+            answerOnItsWay.current = true;
+            mutation.mutate(undefined, { onSuccess: onDone });
+          }}
         >
           {confirm}
         </Button>

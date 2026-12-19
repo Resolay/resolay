@@ -35,6 +35,10 @@ export const statusAfter = {
     recoveryCodes: readonly string[],
   ): TotpStatus | undefined =>
     shown && { ...shown, recoveryCodesRemaining: recoveryCodes.length },
+  foundOn: (shown: TotpStatus | undefined): TotpStatus =>
+    shown?.enabled
+      ? shown
+      : { enabled: true, createdAt: null, recoveryCodesRemaining: 0 },
   disable: (): TotpStatus => ({
     enabled: false,
     createdAt: null,

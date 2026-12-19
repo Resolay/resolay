@@ -88,7 +88,7 @@ type WriteEffect<Output> = {
 export function useTotpWrite<Input, Output>(
   hold: TwoFactorHold,
   write: (input: Input) => Promise<Output>,
-  { issuesRecoveryCodes, statusAfter }: WriteEffect<Output>,
+  { issuesRecoveryCodes, statusAfter: statusAfterSuccess }: WriteEffect<Output>,
 ) {
   const queryClient = useQueryClient();
   const revalidate = () => {
@@ -101,16 +101,18 @@ export function useTotpWrite<Input, Output>(
     gcTime: 0,
     onSuccess: (answer) => {
       if (!issuesRecoveryCodes) hold.release();
-      if (statusAfter) {
+      if (statusAfterSuccess) {
         queryClient.setQueryData(totpQuery.queryKey, (shown) =>
-          statusAfter(answer, shown),
+          statusAfterSuccess(answer, shown),
         );
       }
       revalidate();
     },
     onError: (error) => {
       hold.release();
-      if (isProblem(error, "totp-enabled")) revalidate();
+      if (!isProblem(error, "totp-enabled")) return;
+      queryClient.setQueryData(totpQuery.queryKey, statusAfter.foundOn);
+      revalidate();
     },
   });
   return {

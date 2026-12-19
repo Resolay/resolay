@@ -423,8 +423,9 @@ function AuthenticatorApp() {
     };
   const OpenedDialog = opened === null ? null : twoFactorDialogs[opened];
   useLayoutEffect(() => {
-    const openerGone = opener.current !== null && !opener.current.isConnected;
-    if (openerGone && document.activeElement === document.body) {
+    if (opener.current === null || opener.current.isConnected) return;
+    opener.current = null;
+    if (document.activeElement === document.body) {
       actions.current?.querySelector("button")?.focus();
     }
   });

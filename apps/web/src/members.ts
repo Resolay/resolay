@@ -114,3 +114,10 @@ export function actionsOf(row: MemberRow): MemberAction[] {
     ...(user.totpEnabled ? [{ kind: "reset-two-factor", user } as const] : []),
   ];
 }
+
+export function withoutTwoFactor(
+  user: ListedUser,
+  resetId: string,
+): ListedUser {
+  return user.id === resetId ? { ...user, totpEnabled: false } : user;
+}

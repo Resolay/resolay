@@ -8,6 +8,7 @@ import {
   type MemberRow,
   memberRowsOf,
   nameOf,
+  withoutTwoFactor,
 } from "./members.ts";
 
 function person(
@@ -238,6 +239,16 @@ describe("actionsOf", () => {
       ["change-role", "suspend", "reset-two-factor"],
       ["change-role", "unsuspend", "reset-two-factor"],
     ]);
+  });
+
+  test("a reset shows that person's two-factor authentication off and leaves everyone else as they were", () => {
+    const tess = person(5, { handle: "tess", totpEnabled: true });
+    const sam = person(6, { handle: "sam", totpEnabled: true });
+    expect(withoutTwoFactor(tess, tess.id)).toEqual({
+      ...tess,
+      totpEnabled: false,
+    });
+    expect(withoutTwoFactor(sam, tess.id)).toBe(sam);
   });
 
   test("two-factor authentication on the break-glass admin's row or the signed-in admin's own row is not offered for reset", () => {

@@ -173,6 +173,17 @@ describe("statusAfter", () => {
     expect(statusAfter.regenerate(undefined, codes)).toBeUndefined();
   });
 
+  test("finding it already on shows it on, with the date and count unknown until refreshed, and keeps a status that already says on", () => {
+    expect(statusAfter.foundOn(statusAfter.disable())).toEqual({
+      enabled: true,
+      createdAt: null,
+      recoveryCodesRemaining: 0,
+    });
+    expect(statusAfter.foundOn(undefined)).toMatchObject({ enabled: true });
+    const shown = statusAfter.enable(codes, turnedOn);
+    expect(statusAfter.foundOn(shown)).toBe(shown);
+  });
+
   test("turning off shows it off with no recovery codes", () => {
     expect(statusAfter.disable()).toEqual({
       enabled: false,
