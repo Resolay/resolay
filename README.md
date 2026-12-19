@@ -409,12 +409,14 @@ pnpm lint
 pnpm typecheck
 pnpm test
 pnpm --filter @resolay/schema openapi   # regenerate packages/schema/openapi.json
+pnpm --filter @resolay/mcp tools   # regenerate packages/mcp/tools.json
+pnpm api:check   # compare both with the previous release
 pnpm --filter @resolay/server db:generate   # generate a migration after changing apps/server/src/db/schema.ts
 pnpm build   # build the packages, the server, and the web app
 pnpm e2e   # run the Playwright tests in apps/web/e2e against the build
 ```
 
-CI fails when `openapi.json` or the migrations differ from what these commands generate.
+CI fails when `openapi.json`, `tools.json`, or the migrations differ from what these commands generate, and when the API or the MCP tools break compatibility with the previous release. [API stability](docs/api-stability.md) says what may change and how an item is deprecated.
 
 `pnpm e2e` starts an embedded Postgres and the built server on port 4319. Set `RESOLAY_E2E_PORT` to use another port. Install the browser once with `pnpm --filter @resolay/web exec playwright install chromium`. To run one file, name it, as in `pnpm e2e first-run`.
 

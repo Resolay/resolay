@@ -20,6 +20,7 @@
     "format": "biome check --write .",
     "typecheck": "tsc -b",
     "test": "vitest run",
+    "api:check": "node scripts/api-check.ts",
     "build": "tsc -b packages/schema packages/sdk packages/mcp packages/cli apps/server && pnpm --filter @resolay/web build",
     "e2e": "pnpm --filter @resolay/web e2e"
   },
