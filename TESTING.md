@@ -130,14 +130,17 @@ The script writes the record as JSON, whether the test passes or fails, and prin
 
 ## Upgrade test
 
-`scripts/upgrade-test.sh` upgrades from earlier releases to the image built from a commit. `node scripts/upgrade-start-points.ts` lists the start points: the newest patch of each minor release that the commit descends from, without a release tagged on the commit itself. For each start point the script:
+`scripts/upgrade-test.sh` upgrades from earlier releases to the image built from a commit. `node scripts/upgrade-start-points.ts` lists the start points: the newest patch of each minor release that the commit descends from, without a release tagged on the commit itself. With `GITHUB_REPOSITORY` and `GITHUB_TOKEN` set, a tag counts only when its GitHub release is published, because a failed release leaves a tag without an image. For each start point the script:
 
-1. Starts the release's image with the compose stack on an empty database and runs `scripts/upgrade-seed.ts`. The seed reads the server's OpenAPI document, seeds each section whose routes that release offers, and writes a manifest: the credentials, what each caller reads back, and the event log.
-2. Dumps the database with `pg_dump -Fc`, removes the stack, and restores the dump into a new Postgres volume with `pg_restore`.
-3. Starts the image under test on the restored database with the same `RESOLAY_SECRET_KEY` and waits until `/readyz` answers `ready`.
-4. Runs `scripts/upgrade-check.ts` with the manifest. Each caller signs in with its seeded credential and reads every seeded record back with the same values; a field that the release did not return may be new. A hand-off and comments are written, each webhook delivers them signed with its seeded secret, each chat integration posts to its sealed URL, and the event log continues from the seeded events without a gap.
+1. Pulls the release's image, starts it with the compose stack on an empty database, checks that it reports the release's version, and runs `scripts/upgrade-seed.ts`. The seed reads the server's OpenAPI document and seeds each section, then writes a manifest: the credentials, what each caller reads back, and the event log. A section may be skipped only when the start point, `UPGRADE_START_POINT`, is older than the release that first offers the section's routes. Otherwise a missing route fails the seed.
+2. Stops the server, inserts two identities of one person at one identity provider with the SQL that `scripts/upgrade-identity-fixture.ts` prints, and dumps the database with `pg_dump -Fc`.
+3. Removes the stack and restores the dump as [Backup and restore](docs/operating/backup-and-restore.md#restore) does: into a new database with `pg_restore --exit-on-error --single-transaction`, which is then renamed into place.
+4. Starts the image under test on the restored database with the same `RESOLAY_SECRET_KEY`, checks the container's image ID and version, and waits until `/readyz` answers `ready`.
+5. Runs `scripts/upgrade-check.ts` with the manifest. Each caller signs in with its seeded credential and reads every seeded record back with the same values; a field that the release did not return may be new. Both seeded identities are still linked, and unlinking the earlier one leaves the later one. A hand-off and comments are written, one of them with the seeded personal access token, and read back with their events. Each webhook delivers them signed with its seeded secret, each chat integration posts its ping to its sealed URL, and the event log continues from the seeded events without a gap.
 
-The `image` job in [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs it on every change and in every release run. A commit that descends from no release passes with a notice.
+Each run uses its own compose project, free ports, and an image tag of its own, and removes only what it created.
+
+The `image` job in [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs it on every change and in every release run. A commit that descends from no published release passes with a notice. In CI, an empty list fails while an earlier release is published, since the checkout then lacks the tags.
 
 To run it on your machine, build the image, give it a local name, and sign in to `ghcr.io` so that Docker can pull the release images. Arguments replace the computed start points:
 

@@ -6,3 +6,5 @@ playwright-report/
 .env
 .claude/settings.local.json
 .claude/worktrees/
+*.dump
+*.dump.partial

@@ -10,45 +10,103 @@ The key seals identity provider client secrets, webhook signing secrets, chat in
 
 ## Back up
 
+A dump holds every task, every password hash, and every sealed secret. Keep dumps in a directory outside the repository that only you can read:
+
 ```sh
-docker compose exec -T db pg_dump -U resolay -Fc resolay > resolay-$(date +%F).dump
+backups=$HOME/resolay-backups
+mkdir -p -m 700 "$backups"
 ```
+
+Write each dump under a new name, and give it its final name only after `pg_dump` succeeds:
+
+```sh
+dump=$backups/resolay-$(date -u +%Y%m%dT%H%M%SZ).dump
+(umask 077 && docker compose exec -T db pg_dump -U resolay -Fc resolay > "$dump.partial") && mv "$dump.partial" "$dump"
+```
+
+A file that ends in `.partial` is a failed dump. Delete it and run the backup again.
 
 `-T` keeps the binary dump intact. Use the `db` container's `pg_dump`, which matches the server's major version. A `pg_dump` older than the server refuses to run.
 
+Check that the dump lists its contents:
+
+```sh
+docker compose exec -T db pg_restore --list < "$dump" | head
+```
+
 ## Restore
 
-1. Stop Resolay and make sure the database is running:
+Restore into a new database beside the one in use, check it, and only then switch. The database in use stays untouched until you remove it in the last step.
+
+1. Make sure the database server is running, and set `dump` to the file to restore:
+
+   ```sh
+   docker compose up --detach --wait db
+   dump=$HOME/resolay-backups/resolay-20261219T120000Z.dump
+   ```
+
+2. Restore the dump into a new database, in one transaction:
+
+   ```sh
+   docker compose exec -T db createdb -U resolay resolay_restore
+   docker compose exec -T db pg_restore --exit-on-error --single-transaction -U resolay -d resolay_restore < "$dump"
+   ```
+
+   If `pg_restore` fails, nothing was restored. Remove the new database with `docker compose exec -T db dropdb -U resolay resolay_restore`, fix the cause, and repeat this step.
+
+3. Check the restored copy with a second server on port 3001. `RESOLAY_ROLE=api` serves the API without sending webhooks, chat posts, email, or push from the copy. Use the `RESOLAY_SECRET_KEY` and the Resolay version that you will run after the restore, because this server migrates the copy:
+
+   ```sh
+   docker compose run --detach --name resolay-restore-check --publish 3001:3000 \
+     --env DATABASE_URL="postgres://resolay:$POSTGRES_PASSWORD@db:5432/resolay_restore" \
+     --env RESOLAY_ROLE=api resolay
+   curl --fail http://localhost:3001/readyz
+   docker compose exec -T db psql -U resolay -d resolay_restore \
+     --command 'SELECT count(*) AS users FROM app_user' \
+     --command 'SELECT count(*) AS tasks, max(updated_at) AS last_change FROM task'
+   docker rm --force resolay-restore-check
+   ```
+
+   `/readyz` answers `{"status":"ready"}` once the migrations are done; repeat the `curl` until it does. The counts and the last change must match what you expect from the time of the backup.
+
+4. Switch to the restored database. The database that was in use is kept as `resolay_before_restore`:
 
    ```sh
    docker compose stop resolay
-   docker compose up --detach --wait db
+   docker compose exec -T db psql -U resolay -d postgres \
+     --command 'ALTER DATABASE resolay RENAME TO resolay_before_restore' \
+     --command 'ALTER DATABASE resolay_restore RENAME TO resolay'
+   docker compose up --detach --wait
+   curl --fail http://localhost:3000/readyz
    ```
 
-2. Drop and recreate the database, so that no table from a newer version survives beside the restored migration history. Then restore the dump:
+   Start Resolay with the same `RESOLAY_SECRET_KEY` and the same `RESOLAY_PUBLIC_URL` as before. Another public URL breaks the redirect URI that each identity provider has registered.
+
+5. Sign in and open a project and a task. To go back instead, stop `resolay`, rename `resolay` to `resolay_restore` and `resolay_before_restore` to `resolay` the same way, and start it again.
+
+6. When the restored database has proven right, remove the old one:
 
    ```sh
-   docker compose exec -T db dropdb -U resolay resolay
-   docker compose exec -T db createdb -U resolay resolay
-   docker compose exec -T db pg_restore -U resolay -d resolay < resolay-2026-12-19.dump
+   docker compose exec -T db dropdb -U resolay resolay_before_restore
    ```
 
-3. Start Resolay with the same `RESOLAY_SECRET_KEY` and the same `RESOLAY_PUBLIC_URL`:
-
-   ```sh
-   docker compose up --detach
-   ```
-
-   Another public URL breaks the redirect URI that each identity provider has registered.
+On a new host the steps are the same. The empty database that the first start created becomes `resolay_before_restore`.
 
 ## Restore without the key
 
-Restore as above with a new `RESOLAY_SECRET_KEY`. Resolay starts, and then:
+Restore as above with a new `RESOLAY_SECRET_KEY`. Resolay starts, and what the old key sealed no longer opens. Then:
 
-- Re-enter each identity provider's client secret.
-- Re-enter each chat integration's URL.
-- Rotate each webhook's secret and give the new secret to its receiver. Deliveries to that webhook fail for 24 hours after the rotation, while the secret it replaced still signs beside the new one, and are retried after that.
-- Replace the push key pair:
+- **Sign in.** Single sign-on fails until each identity provider's client secret is entered again. An admin with a password signs in with it while password sign-in is on. Otherwise print a one-time sign-in link for an admin, as in [Break-glass](../../README.md#break-glass):
+
+  ```sh
+  docker compose exec resolay resolay-server admin break-glass --email you@example.com
+  ```
+
+- **Identity providers.** Re-enter each identity provider's client secret under **Settings > Security**.
+- **Webhooks.** Rotate each webhook's secret twice in a row, and give the second secret to its receiver. After one rotation the lost secret still signs beside the new one for 24 hours, and every delivery fails while it cannot be opened. The second rotation replaces it.
+- **Chat integrations.** Re-enter each chat integration's URL. A project's integration is re-entered by someone who manages the project. A personal integration can only be re-entered by the person who owns it, so ask each person to re-enter theirs.
+- **Receivers that the server turned off.** A webhook or chat integration whose deliveries kept failing gets the `disabledReason` `failing`. After its secret or URL is entered again, set `disabledReason` to `null` to resume it. A webhook then continues from where it stopped. To send events again that failed for good, call `POST /api/v1/webhooks/{id}/replay` with `fromSeq`, and `toSeq` to end the range. A chat integration posts only events from then on.
+- **Push.** Replace the push key pair:
 
   ```sh
   docker compose exec resolay resolay-server admin rotate-vapid-key
@@ -81,7 +139,7 @@ Restore as above with a new `RESOLAY_SECRET_KEY`. Resolay starts, and then:
    pnpm build
    ```
 
-Downgrades are not supported. To go back, restore the backup you took before the upgrade into the old version.
+Downgrades are not supported. To go back, set the image to the old release and [restore](#restore) the backup you took before the upgrade.
 
 ## The Postgres volume
 
