@@ -49,6 +49,7 @@ const validBodies: Record<string, unknown> = {
     },
   },
   updateIdentityProvider: { displayName: "Renamed" },
+  refreshIdentityProviderMetadata: undefined,
   deleteIdentityProvider: undefined,
   listAgents: undefined,
   createAgent: { handle: "spawned", displayName: "Spawned" },
