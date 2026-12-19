@@ -31,6 +31,7 @@ import {
   skipEmailOfUnread,
 } from "../db/notifications.ts";
 import {
+  actor,
   appUser,
   comment,
   instanceEmail,
@@ -124,12 +125,14 @@ export async function queueEmailDigests(
   const due = await db
     .select({ userId: appUser.actorId })
     .from(appUser)
+    .innerJoin(actor, eq(actor.id, appUser.actorId))
     .leftJoin(
       notificationSettings,
       eq(notificationSettings.userId, appUser.actorId),
     )
     .where(
       and(
+        isNull(actor.deactivatedAt),
         sql`coalesce((${notificationSettings.channelPreferences} ->> 'email')::boolean, true)`,
         oldestUnemailedPastDelay(db, appUser.actorId, digestDelaySeconds),
       ),
