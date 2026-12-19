@@ -127,3 +127,23 @@ The script writes the record as JSON, whether the test passes or fails, and prin
 - `chain` lists every delivered event in seq order. Its `arrivedBy` is `live` while the receiver was up, `replay` for an outage event that first arrived after the replay call at attempt 1, and `retry` for every other outage event.
 - `attemptHistogram` counts outage events by the `resolay-delivery-attempt` of their first arrival. A replayed event starts again at attempt 1.
 - `counts.duplicates` counts further copies of events that had already arrived, such as those that the replay sent again.
+
+## Upgrade test
+
+`scripts/upgrade-test.sh` upgrades from earlier releases to the image built from a commit. `node scripts/upgrade-start-points.ts` lists the start points: the newest patch of each minor release that the commit descends from, without a release tagged on the commit itself. For each start point the script:
+
+1. Starts the release's image with the compose stack on an empty database and runs `scripts/upgrade-seed.ts`. The seed reads the server's OpenAPI document, seeds each section whose routes that release offers, and writes a manifest: the credentials, what each caller reads back, and the event log.
+2. Dumps the database with `pg_dump -Fc`, removes the stack, and restores the dump into a new Postgres volume with `pg_restore`.
+3. Starts the image under test on the restored database with the same `RESOLAY_SECRET_KEY` and waits until `/readyz` answers `ready`.
+4. Runs `scripts/upgrade-check.ts` with the manifest. Each caller signs in with its seeded credential and reads every seeded record back with the same values; a field that the release did not return may be new. A hand-off and comments are written, each webhook delivers them signed with its seeded secret, each chat integration posts to its sealed URL, and the event log continues from the seeded events without a gap.
+
+The `image` job in [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs it on every change and in every release run. A commit that descends from no release passes with a notice.
+
+To run it on your machine, build the image, give it a local name, and sign in to `ghcr.io` so that Docker can pull the release images. Arguments replace the computed start points:
+
+```sh
+docker build --file docker/Dockerfile --tag resolay-upgrade:under-test .
+UPGRADE_IMAGE_UNDER_TEST=resolay-upgrade:under-test bash scripts/upgrade-test.sh 0.2.0
+```
+
+The seed and the check also run against servers that you start yourself. Set `RESOLAY_URL`, `UPGRADE_RECEIVER_URL`, and `UPGRADE_MANIFEST` for both and `RESOLAY_SETUP_TOKEN` for the seed. `UPGRADE_RECEIVER_LISTEN` sets the receiver's local address in the same forms as `AGENT_E2E_RECEIVER_LISTEN`. The server must list the receiver's host in `RESOLAY_EGRESS_ALLOW`, and both servers need the same `RESOLAY_PUBLIC_URL`.

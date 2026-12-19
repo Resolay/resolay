@@ -1,0 +1,5 @@
+services:
+  resolay:
+    image: ${UPGRADE_IMAGE:?set UPGRADE_IMAGE to the image to start}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"

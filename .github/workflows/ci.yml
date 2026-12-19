@@ -85,8 +85,14 @@ jobs:
 
   image:
     runs-on: ${{ vars.CI_RUNNER_DOCKER || 'ubuntu-latest' }}
+    permissions:
+      contents: read
+      packages: read
     steps:
-      - uses: actions/checkout@v7
+      - name: Check out with the full history and the release tags, which name the upgrade test's start points
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
       - uses: docker/setup-buildx-action@v4
       - uses: docker/build-push-action@v7
         with:
@@ -112,6 +118,16 @@ jobs:
           AGENT_OUTAGE_ACTIVITY_SECONDS: "10"
           AGENT_OUTAGE_RETRY_WAIT_SECONDS: "30"
         run: bash scripts/agent-outage.sh
+      - name: Upgrade test, sign in to ghcr.io to pull the start point images
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Upgrade test, from the newest patch of each earlier minor release to the image built from this commit
+        run: |
+          docker tag ghcr.io/resolay/resolay:latest resolay-upgrade:under-test
+          UPGRADE_IMAGE_UNDER_TEST=resolay-upgrade:under-test bash scripts/upgrade-test.sh
 
   publish:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
