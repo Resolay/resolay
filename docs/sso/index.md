@@ -1,8 +1,9 @@
 # Single sign-on
 
-People can sign in through an OpenID Connect provider. Admins add providers with `POST /api/v1/admin/identity-providers`, choosing a preset: `authentik-oidc` for Authentik, or `generic-oidc` for any provider that supports the authorization code flow with PKCE and a client secret. `GET /api/v1/admin/identity-provider-presets` lists the fields each preset asks for. The client secret is stored encrypted under `RESOLAY_SECRET_KEY` and never returned.
+People can sign in through an OpenID Connect provider. Admins add providers with `POST /api/v1/admin/identity-providers`, choosing a preset: `authentik-oidc` for Authentik, `okta-oidc` for Okta, or `generic-oidc` for any provider that supports the authorization code flow with PKCE and a client secret. `GET /api/v1/admin/identity-provider-presets` lists the fields each preset asks for. The client secret is stored encrypted under `RESOLAY_SECRET_KEY` and never returned.
 
 - [Authentik](authentik.md)
+- [Okta](okta.md)
 - [Generic OIDC](generic-oidc.md)
 
 Workspace admins also add, edit, and delete providers in the web app under **Administration > Security**. [Password sign-in](../sign-in/password.md) describes the switch that makes single sign-on the only way in.

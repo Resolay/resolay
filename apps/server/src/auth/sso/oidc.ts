@@ -51,7 +51,9 @@ async function discover(
       issuer,
       provider.config.clientId,
       clientSecret,
-      undefined,
+      provider.config.tokenEndpointAuthMethod === "client_secret_basic"
+        ? client.ClientSecretBasic(clientSecret)
+        : client.ClientSecretPost(clientSecret),
       {
         [client.customFetch]: checkedFetch(egressAllow, providerRequestLimits),
         execute:
@@ -75,8 +77,18 @@ export function discoveryCache(egressAllow: EgressAllowList) {
     provider: OidcProvider,
     clientSecret: string,
   ): Promise<Discovered> => {
-    const { issuer, clientId, clientSecret: sealed } = provider.config;
-    const inputs = JSON.stringify([issuer, clientId, sealed]);
+    const {
+      issuer,
+      clientId,
+      clientSecret: sealed,
+      tokenEndpointAuthMethod,
+    } = provider.config;
+    const inputs = JSON.stringify([
+      issuer,
+      clientId,
+      sealed,
+      tokenEndpointAuthMethod,
+    ]);
     const cached = entries.get(provider.id);
     if (cached?.inputs === inputs && cached.expiresAt > Date.now()) {
       return { ok: true, configuration: cached.configuration };
