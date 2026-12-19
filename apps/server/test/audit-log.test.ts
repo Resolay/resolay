@@ -965,6 +965,36 @@ describe("GET /audit-entries filters", () => {
     }
   });
 
+  test("createdAfter and createdBefore refuse year 0000 and more than six fractional-second digits", async () => {
+    const workspace = await setUpWorkspace();
+    for (const filter of ["createdAfter", "createdBefore"]) {
+      for (const timestamp of [
+        "0001-01-01T00:00:00Z",
+        `${yesterday}T12:00:00.123456Z`,
+      ]) {
+        await auditPage(
+          workspace,
+          `?${new URLSearchParams({ [filter]: timestamp })}`,
+        );
+      }
+      for (const timestamp of [
+        "0000-01-01T00:00:00Z",
+        `${yesterday}T12:00:00.1234567Z`,
+      ]) {
+        const sent = await send(
+          workspace.app,
+          "GET",
+          `/api/v1/audit-entries?${new URLSearchParams({ [filter]: timestamp })}`,
+          { as: workspace.admin },
+        );
+        refusedAsInvalid(sent);
+        expect(sent.body).toMatchObject({
+          errors: [{ in: "query", pointer: `/${filter}` }],
+        });
+      }
+    }
+  });
+
   test("hideSignIns leaves out successful login and ssoLogin entries and keeps every other entry", async () => {
     const { workspace, ids } = await filterWorkspace();
     const all = await listed(workspace, "");
@@ -1188,13 +1218,23 @@ test("an entry older than 90 days is never listed even when no dispatcher has pr
 });
 
 test("listing and pruning keep entries for 2160 elapsed hours across a daylight saving change", async () => {
-  const workspace = await setUpWorkspace();
   const month = new Date().getUTCMonth();
   const lastMonth = month || 12;
   const nextMonth = ((month + 1) % 12) + 1;
-  await workspace.pool.query("SELECT set_config('TimeZone', $1, false)", [
-    `STD0DST,M${lastMonth}.1.0,M${nextMonth}.1.0`,
-  ]);
+  const timeZone = `STD0DST,M${lastMonth}.1.0,M${nextMonth}.1.0`;
+  const testDatabase = await createDatabase(
+    "migrated",
+    `-c TimeZone=${timeZone}`,
+  );
+  const settings: Promise<string>[] = [];
+  testDatabase.pool.on("connect", (client) => {
+    settings.push(
+      client
+        .query<{ zone: string }>("SELECT current_setting('TimeZone') AS zone")
+        .then(({ rows }) => rows[0]?.zone ?? ""),
+    );
+  });
+  const workspace = await setUpWorkspace(testDatabase);
   const { rows } = await workspace.pool.query<{ id: string }>(
     "INSERT INTO auth_audit (at, action, outcome) VALUES (now() - interval '2160 hours 30 minutes', 'logout', 'success'), (now() - interval '2159 hours 30 minutes', 'logout', 'success') RETURNING id",
   );
@@ -1205,6 +1245,8 @@ test("listing and pruning keep entries for 2160 elapsed hours across a daylight 
     "SELECT id FROM auth_audit WHERE action = 'logout'",
   );
   expect(remaining.rows).toEqual([kept]);
+  expect(settings.length).toBeGreaterThan(0);
+  expect(await Promise.all(settings)).toEqual(settings.map(() => timeZone));
 });
 
 test(

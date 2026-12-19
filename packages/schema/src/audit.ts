@@ -86,6 +86,7 @@ const AuditEntryTypeList = z
 
 const AuditTimestamp = z.iso
   .datetime({ offset: true })
+  .regex(/^(?!0000)\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-])/)
   .regex(
     /(?:Z|\+(?:(?:0\d|1[0-3]):[0-5]\d|14:00)|-(?:(?:0\d|1[01]):[0-5]\d|12:00))$/,
   )
@@ -106,7 +107,7 @@ export const AuditEntryQuery = PageQuery.extend({
   }),
   createdAfter: AuditTimestamp.optional().openapi({
     description:
-      "Keeps the entries created after this time, given with `Z` or a UTC offset from `-12:00` through `+14:00`. Percent-encode the offset sign in the query string, as in `%2B09:00`.",
+      "Keeps the entries created after this time, given with a year from 0001 onward, at most six fractional-second digits, and `Z` or a UTC offset from `-12:00` through `+14:00`. Percent-encode the offset sign in the query string, as in `%2B09:00`.",
   }),
   createdBefore: AuditTimestamp.optional().openapi({
     description:
@@ -130,7 +131,7 @@ export const listAuditEntriesRoute = createRoute({
   responses: {
     200: {
       description:
-        "The audit entries of the last 90 days, newest first. Older entries are deleted.",
+        "The audit entries of the last 90 days, newest first. Older entries are left out.",
       content: { "application/json": { schema: page(AuditEntry) } },
     },
     400: validationResponse,
