@@ -97,6 +97,8 @@ The audit log records each link printed as a `break-glass` record, each sign-in 
 | `RESOLAY_EMAIL_FROM`                    | no       | The `From` of notification emails, an address or `Name <address>`. With neither set, email is off.                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | `PORT`                                  | no       | HTTP port, `3000` by default.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 
+The server reads a request body of at most 1 MiB, and of at most 16 KiB under `/oauth/`. It answers a larger one with `413` and a `body-too-large` problem document that carries the limit as `maxBytes`, and stops reading. A reverse proxy in front may set a lower limit of its own.
+
 ## Web app
 
 The server serves the web app at `RESOLAY_PUBLIC_URL`. Paths under `/api/` belong to the API, and an unknown API path answers `404` with a problem document. The web app has these pages:

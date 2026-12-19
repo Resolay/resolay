@@ -19,6 +19,7 @@ import {
 } from "./caller.ts";
 import type { TrustedProxies } from "./client-address.ts";
 import { problem, validationHook } from "./problem.ts";
+import { requestBodyLimit } from "./request-body-limit.ts";
 import { registerAgentRoutes } from "./routes/agents.ts";
 import { registerAuthRoutes } from "./routes/auth.ts";
 import { registerChatIntegrationRoutes } from "./routes/chat-integrations.ts";
@@ -63,6 +64,8 @@ export function createApp(dependencies: AppDependencies) {
     process.stderr.write(`${error.stack ?? error}\n`);
     return problem(c, "internal");
   });
+
+  app.use(requestBodyLimit);
 
   app.openapi(healthzRoute, (c) => c.json({ status: "ok" as const }, 200));
 
