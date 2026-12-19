@@ -65,6 +65,49 @@ export function changesSession(request: OfflineRequest): boolean {
   return sessionRoutes.test(new URL(request.url).pathname);
 }
 
+export const savedAnswerHeader = "resolay-saved-answer";
+
+export type SavedAnswerReason = "network" | "server";
+
+export function isServerError(status: number): boolean {
+  return status >= 500 && status <= 599;
+}
+
+function withHeaders(
+  response: Response,
+  change: (headers: Headers) => void,
+): Response {
+  const headers = new Headers(response.headers);
+  change(headers);
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
+}
+
+export function savedAnswerBecause(
+  saved: Response,
+  reason: SavedAnswerReason,
+): Response {
+  return withHeaders(saved, (headers) =>
+    headers.set(savedAnswerHeader, reason),
+  );
+}
+
+export function withoutSavedAnswerHeader(response: Response): Response {
+  return response.headers.has(savedAnswerHeader)
+    ? withHeaders(response, (headers) => headers.delete(savedAnswerHeader))
+    : response;
+}
+
+export function savedAnswerReasonOf(
+  response: Response,
+): SavedAnswerReason | null {
+  const reason = response.headers.get(savedAnswerHeader);
+  return reason === "network" || reason === "server" ? reason : null;
+}
+
 export function openTask(
   order: readonly string[],
   ref: string,

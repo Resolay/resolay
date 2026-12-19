@@ -1,10 +1,15 @@
 import { describe, expect, test } from "vitest";
 import {
   changesSession,
+  isServerError,
   type OfflineRequest,
   offlineRuleFor,
   offlineTaskLimit,
   openTask,
+  savedAnswerBecause,
+  savedAnswerHeader,
+  savedAnswerReasonOf,
+  withoutSavedAnswerHeader,
 } from "./offline.ts";
 
 function get(path: string, headers: HeadersInit = {}): OfflineRequest {
@@ -169,6 +174,69 @@ describe("changesSession", () => {
   ])("%s keeps the session", (path) => {
     expect(changesSession(get(path))).toBe(false);
   });
+});
+
+describe("the saved answer header", () => {
+  test("it is named resolay-saved-answer", () => {
+    expect(savedAnswerHeader).toBe("resolay-saved-answer");
+  });
+
+  test.each(["network", "server"] as const)(
+    "a saved answer returned because of %s carries that reason, with its own status, headers and body",
+    async (reason) => {
+      const saved = Response.json(
+        { title: "Pack the tent" },
+        { status: 200, headers: { etag: '"7"' } },
+      );
+      const marked = savedAnswerBecause(saved, reason);
+      expect(savedAnswerReasonOf(marked)).toBe(reason);
+      expect(marked.status).toBe(200);
+      expect(marked.headers.get("etag")).toBe('"7"');
+      expect(await marked.json()).toEqual({ title: "Pack the tent" });
+    },
+  );
+
+  test("an answer from the network loses the header, so a server or proxy cannot claim to be a saved answer", async () => {
+    const forged = Response.json(
+      { title: "Pack the tent" },
+      { status: 503, headers: { [savedAnswerHeader]: "network", etag: '"7"' } },
+    );
+    const stripped = withoutSavedAnswerHeader(forged);
+    expect(savedAnswerReasonOf(stripped)).toBeNull();
+    expect(stripped.status).toBe(503);
+    expect(stripped.headers.get("etag")).toBe('"7"');
+    expect(await stripped.json()).toEqual({ title: "Pack the tent" });
+  });
+
+  test("an answer from the network without the header is passed on as it is", () => {
+    const response = new Response(null, { status: 204 });
+    expect(withoutSavedAnswerHeader(response)).toBe(response);
+  });
+
+  test.each(["", "Network", "proxy", "network, server"])(
+    "the value %j is no reason, and an absent header is none either",
+    (value) => {
+      expect(
+        savedAnswerReasonOf(
+          new Response(null, { headers: { [savedAnswerHeader]: value } }),
+        ),
+      ).toBeNull();
+      expect(savedAnswerReasonOf(new Response(null))).toBeNull();
+    },
+  );
+});
+
+describe("isServerError", () => {
+  test.each([500, 502, 503, 599])("%i is a server error", (status) => {
+    expect(isServerError(status)).toBe(true);
+  });
+
+  test.each([200, 304, 401, 404, 499, 600])(
+    "%i is not a server error",
+    (status) => {
+      expect(isServerError(status)).toBe(false);
+    },
+  );
 });
 
 describe("openTask", () => {

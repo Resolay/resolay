@@ -23,6 +23,7 @@ import {
   statusesQuery,
   viewPreferencesQuery,
 } from "../api.ts";
+import { connectivity } from "../connectivity.ts";
 import {
   type Display,
   resolveDisplay,
@@ -149,7 +150,7 @@ function HolderIsMe() {
 
 export function MyTasksError({ error }: ErrorComponentProps) {
   const router = useRouter();
-  if (!navigator.onLine) {
+  if (connectivity.current() === "offline") {
     return (
       <div className="grid justify-items-center">
         <EmptyState title="Not available offline">

@@ -2,9 +2,13 @@ import type { Instance, PushPayload } from "@resolay/schema";
 import {
   apiCacheName,
   changesSession,
+  isServerError,
   type OfflineRule,
   offlineRuleFor,
   openTask,
+  type SavedAnswerReason,
+  savedAnswerBecause,
+  withoutSavedAnswerHeader,
 } from "./offline.ts";
 import {
   pushChannelOf,
@@ -64,7 +68,13 @@ self.addEventListener("fetch", (event) => {
   if (request.method !== "GET") return;
   if (request.mode === "navigate") {
     if (!url.pathname.startsWith("/api/")) {
-      event.respondWith(fetch(request).catch(() => fromPrecache(appShell)));
+      event.respondWith(
+        fetch(request).then(
+          (response) =>
+            isServerError(response.status) ? fromPrecache(appShell) : response,
+          () => fromPrecache(appShell),
+        ),
+      );
     }
     return;
   }
@@ -146,14 +156,25 @@ async function networkFirst(
   const startedIn = session;
   let response: Response;
   try {
-    response = await fetch(request);
+    response = withoutSavedAnswerHeader(await fetch(request));
   } catch (error) {
-    const saved = await caches.match(request, { cacheName: apiCacheName });
-    if (saved === undefined) throw error;
+    const saved = await savedAnswer(request, "network");
+    if (saved === null) throw error;
     return saved;
+  }
+  if (isServerError(response.status)) {
+    return (await savedAnswer(request, "server")) ?? response;
   }
   event.waitUntil(save(request, response.clone(), rule, startedIn));
   return response;
+}
+
+async function savedAnswer(
+  request: Request,
+  reason: SavedAnswerReason,
+): Promise<Response | null> {
+  const saved = await caches.match(request, { cacheName: apiCacheName });
+  return saved === undefined ? null : savedAnswerBecause(saved, reason);
 }
 
 function save(

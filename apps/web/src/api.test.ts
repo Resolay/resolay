@@ -1,6 +1,8 @@
 import { ProblemError } from "@resolay/sdk";
-import { afterEach, expect, test, vi } from "vitest";
-import { shouldRetry } from "./api.ts";
+import { afterEach, describe, expect, test, vi } from "vitest";
+import { apiFetch, offlineMessage, shouldRetry } from "./api.ts";
+import { connectivity } from "./connectivity.ts";
+import { savedAnswerHeader } from "./offline.ts";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -31,4 +33,113 @@ test("a client error is not retried", () => {
     code: "not-found",
   });
   expect(shouldRetry(0, notFound)).toBe(false);
+});
+
+describe("apiFetch", () => {
+  const tasksUrl = "/api/v1/tasks?holder=me";
+  const comment = { method: "POST", body: "{}" };
+
+  function inABrowser({ onLine = true, controlled = true } = {}) {
+    vi.stubGlobal("navigator", {
+      onLine,
+      serviceWorker: { controller: controlled ? {} : null },
+    });
+    vi.stubGlobal("location", { href: "https://resolay.example.test/" });
+  }
+
+  function theNetwork(answer: () => Promise<Response>) {
+    const send = vi.fn(answer);
+    vi.stubGlobal("fetch", send);
+    return send;
+  }
+
+  const answers = (status: number, headers: HeadersInit = {}) =>
+    theNetwork(async () => new Response(null, { status, headers }));
+  const fails = () =>
+    theNetwork(() => Promise.reject(new TypeError("Failed to fetch")));
+
+  afterEach(async () => {
+    inABrowser();
+    answers(200);
+    await apiFetch("/api/v1/instance");
+  });
+
+  test("a write is not sent while navigator.onLine is false, and fails with the offline message", async () => {
+    inABrowser({ onLine: false });
+    const send = answers(201);
+    await expect(apiFetch(tasksUrl, comment)).rejects.toThrow(offlineMessage);
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  test("a write whose fetch fails at the network level fails with the offline message, and the next write is not sent", async () => {
+    inABrowser();
+    const send = fails();
+    await expect(apiFetch(tasksUrl, comment)).rejects.toThrow(offlineMessage);
+    expect(connectivity.current()).toBe("offline");
+    await expect(apiFetch(tasksUrl, comment)).rejects.toThrow(offlineMessage);
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  test("a read whose fetch fails at the network level fails with the browser's error, counts as offline, and is not retried", async () => {
+    inABrowser();
+    fails();
+    const failure = await apiFetch(tasksUrl).catch((error) => error);
+    expect(failure).toBeInstanceOf(TypeError);
+    expect(connectivity.current()).toBe("offline");
+    expect(shouldRetry(0, failure)).toBe(false);
+  });
+
+  test("a read is still sent after a network failure, and any answer from the network ends the offline state", async () => {
+    inABrowser();
+    fails();
+    await apiFetch(tasksUrl).catch(() => {});
+    const send = answers(404);
+    await apiFetch(tasksUrl);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(connectivity.current()).toBe("online");
+  });
+
+  test("an aborted request is not a network failure", async () => {
+    inABrowser();
+    theNetwork(() =>
+      Promise.reject(new DOMException("The request was aborted", "AbortError")),
+    );
+    await expect(apiFetch(tasksUrl)).rejects.toThrow("The request was aborted");
+    expect(connectivity.current()).toBe("online");
+  });
+
+  test("a saved answer the worker served after a network failure counts as offline", async () => {
+    inABrowser();
+    answers(200, { [savedAnswerHeader]: "network" });
+    await apiFetch(tasksUrl);
+    expect(connectivity.current()).toBe("offline");
+  });
+
+  test("a saved answer the worker served after a 5xx counts as server-not-responding, writes are still sent, and a non-5xx answer ends it", async () => {
+    inABrowser();
+    answers(200, { [savedAnswerHeader]: "server" });
+    await apiFetch(tasksUrl);
+    expect(connectivity.current()).toBe("server-not-responding");
+    const send = answers(503);
+    await apiFetch(tasksUrl, comment);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(connectivity.current()).toBe("server-not-responding");
+    answers(201);
+    await apiFetch(tasksUrl, comment);
+    expect(connectivity.current()).toBe("online");
+  });
+
+  test.each([
+    ["on a route the worker does not save", "/api/v1/me/tokens", {}, true],
+    ["on a write", tasksUrl, comment, true],
+    ["on a page no worker controls", tasksUrl, {}, false],
+  ])(
+    "the saved answer header is ignored %s",
+    async (_, url, init, controlled) => {
+      inABrowser({ controlled });
+      answers(200, { [savedAnswerHeader]: "network" });
+      await apiFetch(url, init);
+      expect(connectivity.current()).toBe("online");
+    },
+  );
 });

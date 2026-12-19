@@ -52,17 +52,52 @@ import {
   queryOptions,
 } from "@tanstack/react-query";
 import { forgetComposeDraft } from "./compose-draft.ts";
+import { connectivity, evidenceOf } from "./connectivity.ts";
 import { type Display, type DisplayView, sortOf } from "./display-options.ts";
 import { type MyTasksView, myTasksRequests } from "./my-tasks.ts";
+import { offlineRuleFor } from "./offline.ts";
 import { mergeInSortOrder, uniqueById } from "./task-list.ts";
 import { deliveriesPageSize, olderDeliveriesBefore } from "./webhooks.ts";
 
 export const offlineMessage = "You're offline. Showing saved data.";
 
-export const apiFetch: typeof fetch = (input, init) =>
-  (init?.method ?? "GET") === "GET" || navigator.onLine
-    ? fetch(input, init)
-    : Promise.reject(new Error(offlineMessage));
+export const serverNotRespondingMessage =
+  "Resolay isn't responding. Showing saved data.";
+
+function theWorkerSaves(
+  input: RequestInfo | URL,
+  init: RequestInit | undefined,
+): boolean {
+  if (!navigator.serviceWorker?.controller) return false;
+  const request = {
+    method: init?.method ?? "GET",
+    url: new URL(input instanceof Request ? input.url : input, location.href)
+      .href,
+    headers: new Headers(init?.headers),
+  };
+  return offlineRuleFor(request) !== null;
+}
+
+export const apiFetch: typeof fetch = async (input, init) => {
+  const isWrite = (init?.method ?? "GET") !== "GET";
+  if (isWrite && connectivity.current() === "offline") {
+    throw new Error(offlineMessage);
+  }
+  let response: Response;
+  try {
+    response = await fetch(input, init);
+  } catch (error) {
+    if (!(error instanceof TypeError)) throw error;
+    connectivity.observe({ kind: "network-failure" });
+    throw isWrite ? new Error(offlineMessage) : error;
+  }
+  connectivity.observe(
+    evidenceOf(response, {
+      answeredByTheSavingWorker: theWorkerSaves(input, init),
+    }),
+  );
+  return response;
+};
 
 export const api = createClient({ fetch: apiFetch });
 
@@ -525,6 +560,6 @@ function refetchMeSoTheServiceWorkerSavesTheSignedInPerson(
 
 export function shouldRetry(failureCount: number, error: unknown): boolean {
   const clientError = error instanceof ProblemError && error.status < 500;
-  const offline = navigator.onLine === false;
+  const offline = connectivity.current() === "offline";
   return !clientError && !offline && failureCount < 2;
 }
