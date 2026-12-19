@@ -8,7 +8,7 @@ export RESOLAY_EGRESS_ALLOW=host.docker.internal
 RESOLAY_SETUP_TOKEN="agent-e2e-$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')"
 export RESOLAY_SETUP_TOKEN
 
-trap 'bash "$stack" down' EXIT
+trap 'status=$?; bash "$stack" down || true; exit "$status"' EXIT
 bash "$stack" up
 
 cd "$root"

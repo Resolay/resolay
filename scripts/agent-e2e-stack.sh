@@ -4,7 +4,6 @@ set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 compose=(docker compose --project-name resolay-agent-e2e
   --file "$root/docker/compose.yaml" --file "$root/docker/compose.agent-e2e.yaml")
-usage="Usage: $0 up | version | down"
 
 random_hex() {
   head -c "$1" /dev/urandom | od -An -tx1 | tr -d ' \n'
@@ -19,7 +18,7 @@ up() {
   RESOLAY_SETUP_TOKEN=${RESOLAY_SETUP_TOKEN:-agent-e2e-$(random_hex 16)}
   export POSTGRES_PASSWORD RESOLAY_SECRET_KEY RESOLAY_SETUP_TOKEN
   "${compose[@]}" down --volumes
-  "${compose[@]}" up --detach --no-build --wait --wait-timeout 120
+  "${compose[@]}" up --detach --no-build --pull missing --wait --wait-timeout 120
   local receiver_url=${AGENT_E2E_RECEIVER_URL:-http://$RESOLAY_EGRESS_ALLOW:4401/}
   echo "Resolay $("${compose[@]}" exec -T resolay resolay-server version) is up at $RESOLAY_PUBLIC_URL."
   echo "Setup token: $RESOLAY_SETUP_TOKEN"
@@ -42,7 +41,7 @@ case ${1:-} in
     with_placeholder_secrets down --volumes
     ;;
   *)
-    echo "$usage" >&2
+    echo "Usage: $0 up | version | down" >&2
     exit 2
     ;;
 esac

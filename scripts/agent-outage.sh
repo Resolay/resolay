@@ -10,7 +10,7 @@ export RESOLAY_EGRESS_ALLOW=host.docker.internal
 RESOLAY_SETUP_TOKEN="agent-outage-$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')"
 export RESOLAY_SETUP_TOKEN
 
-trap 'bash "$stack" down | tee "$server_log"' EXIT
+trap 'status=$?; bash "$stack" down | tee "$server_log" || true; exit "$status"' EXIT
 bash "$stack" up
 
 RESOLAY_URL=$RESOLAY_PUBLIC_URL \

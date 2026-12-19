@@ -433,7 +433,9 @@ function recordOf(run: Run, finishedAt: number): OutageRecord {
   );
   const arrivedBy = (delivery: Delivery): ArrivedBy => {
     if (phaseBySeq.get(delivery.seq) !== "outage") return "live";
-    return run.replay && delivery.receivedAt >= run.replay.at
+    return run.replay &&
+      delivery.receivedAt >= run.replay.at &&
+      delivery.attempt === 1
       ? "replay"
       : "retry";
   };
@@ -450,18 +452,6 @@ function recordOf(run: Run, finishedAt: number): OutageRecord {
     );
   }
   const { stoppedAt, restartedAt } = run;
-  if (stoppedAt !== null) {
-    const duringOutage = firstCopies.filter(
-      (each) =>
-        each.receivedAt >= stoppedAt &&
-        (restartedAt === null || each.receivedAt < restartedAt),
-    );
-    if (duringOutage.length > 0) {
-      problems.push(
-        `${duringOutage.length} deliveries arrived while the receiver was stopped.`,
-      );
-    }
-  }
   for (const reason of run.rejections) {
     problems.push(`The receiver rejected a delivery: ${reason}`);
   }

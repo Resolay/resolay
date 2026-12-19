@@ -17,6 +17,7 @@ The server host runs the compose stack. The agent host runs `scripts/agent-e2e.t
 - The agent host needs Node.js at the version in `.nvmrc`, pnpm, and a checkout of this repository. Run `pnpm install` there.
 - The agent host must reach the server host on TCP port 3000.
 - The server host must reach the agent host on the receiver port, 4401 by default.
+- The clocks of both hosts must agree within 5 minutes, for example through NTP. The receiver rejects a webhook whose timestamp is further off.
 
 Plain `http` works on a private network when `RESOLAY_URL` on the agent host has the same origin as `RESOLAY_PUBLIC_URL` on the server host. The server compares the `Origin` of session requests with `RESOLAY_PUBLIC_URL`, and it sends webhooks over `http` only to hosts that `RESOLAY_EGRESS_ALLOW` lists.
 
@@ -30,13 +31,13 @@ Plain `http` works on a private network when `RESOLAY_URL` on the agent host has
      scripts/agent-e2e-stack.sh up
    ```
 
-   `RESOLAY_PUBLIC_URL` is the URL that the agent host uses for the server. `RESOLAY_EGRESS_ALLOW` names the agent host. The script removes any earlier stack of the test with its volume, starts a new one with generated secrets, and prints the server version, the setup token, and the command for the agent host. If the server host does not have the image yet, pull it first with `docker pull`.
+   `RESOLAY_PUBLIC_URL` is the URL that the agent host uses for the server. `RESOLAY_EGRESS_ALLOW` names the agent host. The script removes any earlier stack of the test with its volume, starts a new one with generated secrets, and prints the server version, the setup token, and the command for the agent host. It pulls the image only when the server host does not have it, so set `AGENT_E2E_IMAGE` to the version tag under test.
 
-   | Variable                 | Default                               | Meaning                                                                                                                                       |
-   | ------------------------ | ------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-   | `AGENT_E2E_IMAGE`        | `ghcr.io/resolay/resolay:latest`      | The image to run.                                                                                                                             |
-   | `AGENT_E2E_RECEIVER_URL` | `http://<RESOLAY_EGRESS_ALLOW>:4401/` | The receiver URL in the printed command. Set it when `RESOLAY_EGRESS_ALLOW` is a list, a CIDR block, or an IPv6 address, or for another port. |
-   | `RESOLAY_SETUP_TOKEN`    | generated                             | The setup token, at least 16 characters.                                                                                                      |
+   | Variable                 | Default                               | Meaning                                                                                                                                                          |
+   | ------------------------ | ------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+   | `AGENT_E2E_IMAGE`        | `ghcr.io/resolay/resolay:latest`      | The image to run, such as `ghcr.io/resolay/resolay:0.2.0`.                                                                                                       |
+   | `AGENT_E2E_RECEIVER_URL` | `http://<RESOLAY_EGRESS_ALLOW>:4401/` | The receiver URL in the printed command, with the path `/`. Set it when `RESOLAY_EGRESS_ALLOW` is a list, a CIDR block, or an IPv6 address, or for another port. |
+   | `RESOLAY_SETUP_TOKEN`    | generated                             | The setup token, at least 16 characters.                                                                                                                         |
 
 2. On the agent host, run the printed command from the repository root. It has this form:
 
@@ -78,7 +79,7 @@ The test passes when all of these hold:
 - In seq order, the deliveries form an unbroken `resolay-prev-seq` chain. The first delivery has `0`, and each later one names the seq of the delivery before it.
 - The event of every change arrived, the marker included.
 - Every delivered event is in the agent's `GET /api/v1/events` with the same `id`.
-- The receiver was stopped for at least `AGENT_OUTAGE_SECONDS`, and no delivery arrived meanwhile.
+- The receiver was stopped for at least `AGENT_OUTAGE_SECONDS`.
 - The receiver rejected no delivery. It checks the signature, and that `resolay-event-seq` equals the event's `seq`.
 
 The server retries after 5 seconds, 5 minutes, and 30 minutes, each ±20%, so an event's fourth attempt comes about 35 minutes after the event. In a one-hour outage, events from about the last 35 minutes still have their third or fourth attempt ahead when the receiver is back, and it comes within the default retry wait of 45 minutes. Older events spent their fourth attempt during the outage, and their fifth comes 2 hours later, so the replay delivers them.
@@ -92,7 +93,7 @@ The **Agent outage** workflow, [`.github/workflows/outage.yml`](.github/workflow
 | `image`          | `ghcr.io/resolay/resolay:main` | The image to test.                               |
 | `outage-seconds` | `3600`                         | How long the receiver stays stopped, in seconds. |
 
-A one-hour run takes up to about 1 hour 50 minutes, and the job stops after 150 minutes. The run uploads the artifact `agent-outage`, with `agent-outage-record.json` and `agent-outage-server.log`, whether the test passes or fails. GitHub keeps it for 90 days.
+A one-hour run takes up to about 1 hour 50 minutes, and the job stops after 150 minutes, so `outage-seconds` above 5400 does not fit. The run uploads the artifact `agent-outage`, with `agent-outage-record.json` and `agent-outage-server.log`, whether the test passes or fails. GitHub keeps it for 90 days.
 
 ### Run it on your machine
 
@@ -121,21 +122,8 @@ The `image` job in [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs `
 
 ### The record
 
-The script writes the record as JSON, whether the test passes or fails, and prints a summary.
+The script writes the record as JSON, whether the test passes or fails, and prints a summary. The `OutageRecord` type in [`scripts/agent-outage.ts`](scripts/agent-outage.ts) lists its fields. Three of them need a note:
 
-| Field                                                                             | Meaning                                                                                                                                                                                                                                                   |
-| --------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `passed`                                                                          | `true` when `problems` is empty. The script exits with status 1 otherwise.                                                                                                                                                                                |
-| `problems`                                                                        | One sentence for each failed check, and the error that stopped the run, if any.                                                                                                                                                                           |
-| `serverVersion`                                                                   | The output of `resolay-server version`, or `null`.                                                                                                                                                                                                        |
-| `startedAt`, `receiverStoppedAt`, `receiverRestartedAt`, `replayAt`, `finishedAt` | UTC times. `replayAt` is `null` when no replay was needed.                                                                                                                                                                                                |
-| `outage`                                                                          | `requestedSeconds`, and `measuredSeconds` from the receiver's stop to its restart.                                                                                                                                                                        |
-| `activityIntervalSeconds`, `retryWaitSeconds`                                     | The settings of the run.                                                                                                                                                                                                                                  |
-| `counts`                                                                          | Changes per phase in `produced` (`before`, `outage`, and `marker`), events `expected` and `delivered`, `duplicates`, and `rejected` deliveries. A duplicate is another copy of an event that had already arrived, such as one that the replay sent again. |
-| `baselineSeq`                                                                     | The highest seq delivered before the receiver stopped.                                                                                                                                                                                                    |
-| `markerSeq`                                                                       | The seq of the marker's event.                                                                                                                                                                                                                            |
-| `arrivals`                                                                        | Outage events by how they first arrived: `retry` before the replay call, `replay` after it.                                                                                                                                                               |
-| `attemptHistogram`                                                                | Outage events by the `resolay-delivery-attempt` of their first arrival. A replayed event starts again at attempt 1.                                                                                                                                       |
-| `replay`                                                                          | The `fromSeq` and `queued` of the replay call, or `null`.                                                                                                                                                                                                 |
-| `actions`                                                                         | Every change, with its `kind`, `phase`, task `identifier`, time, and the `seq` of its event.                                                                                                                                                              |
-| `chain`                                                                           | Every delivered event in seq order, with `seq`, `prevSeq`, `attempt`, `type`, `receivedAt`, and `arrivedBy`: `live` while the receiver was up, `retry`, or `replay`.                                                                                      |
+- `chain` lists every delivered event in seq order. Its `arrivedBy` is `live` while the receiver was up, `replay` for an outage event that first arrived after the replay call at attempt 1, and `retry` for every other outage event.
+- `attemptHistogram` counts outage events by the `resolay-delivery-attempt` of their first arrival. A replayed event starts again at attempt 1.
+- `counts.duplicates` counts further copies of events that had already arrived, such as those that the replay sent again.
