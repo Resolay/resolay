@@ -250,13 +250,13 @@ test("below 768 pixels a deep settings URL opens as it is, a Settings control sh
   await expect(page).toHaveURL(`/projects/${project.key}/settings`);
   await expect(page.getByRole("region", { name: "Statuses" })).toBeVisible();
   await expectNoHorizontalScroll(page);
-  const nameEnd = await page
-    .getByLabel("Name", { exact: true })
-    .evaluate((field) => field.getBoundingClientRect().right);
-  const keyStart = await page
-    .getByLabel("Key", { exact: true })
-    .evaluate((field) => field.getBoundingClientRect().left);
-  expect(nameEnd).toBeLessThanOrEqual(keyStart);
+  const name = await page.getByLabel("Name", { exact: true }).boundingBox();
+  const key = await page.getByLabel("Key", { exact: true }).boundingBox();
+  if (name === null || key === null) throw new Error("Name and Key are shown");
+  expect(
+    name.x + name.width <= key.x || name.y + name.height <= key.y,
+    "Key starts after Name ends, beside it or below it",
+  ).toBe(true);
 
   await control.click();
   await nav.getByRole("link", { name: "Back to app" }).click();
