@@ -37,6 +37,8 @@ import {
   pushSubscription,
   pushTest,
   pushTestRequest,
+  samlAssertion,
+  samlRequest,
   webhookDelivery,
   webhookSubscription,
   webSession,
@@ -959,6 +961,10 @@ export async function pruneExpired(db: Database): Promise<void> {
       sql`${notification.archivedAt} < now() - make_interval(days => ${workspace.settings.eventRetentionDays})`,
     );
   await db.delete(webSession).where(not(liveSession));
+  await db.delete(samlRequest).where(lte(samlRequest.expiresAt, sql`now()`));
+  await db
+    .delete(samlAssertion)
+    .where(lte(samlAssertion.expiresAt, sql`now()`));
   await db
     .delete(pushTestRequest)
     .where(
