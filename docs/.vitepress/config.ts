@@ -55,6 +55,10 @@ const sidebar = [
       { text: "Verifying images", link: "/verifying-images" },
     ],
   },
+  {
+    text: "Security",
+    items: [{ text: "Threat model", link: "/security/threat-model" }],
+  },
 ];
 
 export default defineConfig({

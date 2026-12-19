@@ -26,6 +26,8 @@ The server reads its configuration from environment variables when it starts. It
 
 From the peers in `RESOLAY_TRUSTED_PROXIES` only, the server takes the client address from `X-Forwarded-For`, which every failure limit and the audit log use. The failure limits count an IPv6 client by its /64 and an IPv4 client by its address. Behind a tunnel or reverse proxy, list the address the proxy connects from. Without it, every client behind the proxy shares the proxy's address, its failure limits, and one queue of password sign-ins, which run one at a time per address. [Put a reverse proxy with TLS in front](reverse-proxy.md) has an example.
 
+The [threat model](../security/threat-model.md) lists the trust boundaries these settings configure, what each one stops, and the risks left to your network and reverse proxy.
+
 ## Request size
 
 The request body limit is 2 MiB by default and 16 KiB under `/oauth/`. The limit applies to every method that carries a body; the server ignores and discards a body sent with `GET`, `HEAD`, or `TRACE`. It refuses a larger body with `413` and a `body-too-large` problem document that carries the limit as `maxBytes`, then closes the connection. `/mcp` keeps its own 4 MiB limit and answers a larger body with a JSON-RPC error. A reverse proxy in front may set a lower limit of its own.
