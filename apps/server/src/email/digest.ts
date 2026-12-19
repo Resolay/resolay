@@ -13,6 +13,7 @@ import {
   inArray,
   isNull,
   lte,
+  ne,
   type SQL,
   type SQLWrapper,
   sql,
@@ -75,10 +76,12 @@ export async function recordEmailConfigured(
       .insert(instanceEmail)
       .values({ configured: false })
       .onConflictDoNothing();
-    const [recorded] = await tx.select().from(instanceEmail).for("update");
-    if (recorded?.configured === configured) return;
-    if (configured) await skipEmailOfUnread(tx);
-    await tx.update(instanceEmail).set({ configured });
+    const changed = await tx
+      .update(instanceEmail)
+      .set({ configured })
+      .where(ne(instanceEmail.configured, configured))
+      .returning({ id: instanceEmail.id });
+    if (configured && changed.length > 0) await skipEmailOfUnread(tx);
   });
 }
 

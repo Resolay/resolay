@@ -59,7 +59,7 @@ export function mergedSettings(
   };
 }
 
-function emailedCategories(
+function categoriesWithEmailOn(
   settings: NotificationSettings,
 ): NotificationCategory[] {
   return NotificationCategory.options.filter(
@@ -73,8 +73,8 @@ export function categoriesGainingEmail(
   before: NotificationSettings,
   after: NotificationSettings,
 ): NotificationCategory[] {
-  const emailedBefore = new Set(emailedCategories(before));
-  return emailedCategories(after).filter(
+  const emailedBefore = new Set(categoriesWithEmailOn(before));
+  return categoriesWithEmailOn(after).filter(
     (category) => !emailedBefore.has(category),
   );
 }

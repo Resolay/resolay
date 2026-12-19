@@ -1016,7 +1016,7 @@ describe("notifications from before email was turned on are never emailed", () =
 });
 
 describe("the instance gains email", () => {
-  test("a server that starts with email configured after running without it does not email earlier notifications, also when two processes start at once", async () => {
+  test("a server that starts with email configured after running without it does not email earlier notifications, and emails the next one", async () => {
     const team = await emailTeam();
     const { workspace, receiver, dispatcher } = team;
     const db = database(workspace.pool);
@@ -1024,10 +1024,7 @@ describe("the instance gains email", () => {
     await assignToBob(team, "Earlier");
     await fanOut(db);
 
-    await Promise.all([
-      recordEmailConfigured(db, true),
-      recordEmailConfigured(db, true),
-    ]);
+    await recordEmailConfigured(db, true);
     await dispatchOnce(dispatcher());
     expect(receiver.received).toEqual([]);
 
@@ -1038,14 +1035,17 @@ describe("the instance gains email", () => {
     ]);
   });
 
-  test("a first start with email configured and no record of an earlier start does not email earlier notifications", async () => {
+  test("a first start with email configured and no record of an earlier start does not email earlier notifications, and two processes starting at once both start", async () => {
     const team = await emailTeam();
     const { workspace, receiver, dispatcher } = team;
     const db = database(workspace.pool);
     await assignToBob(team, "Earlier");
     await fanOut(db);
 
-    await recordEmailConfigured(db, true);
+    await Promise.all([
+      recordEmailConfigured(db, true),
+      recordEmailConfigured(db, true),
+    ]);
     await dispatchOnce(dispatcher());
     expect(receiver.received).toEqual([]);
   });

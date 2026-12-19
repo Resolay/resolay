@@ -55,7 +55,14 @@ export async function skipEmailOfUnread(
   await db
     .update(notification)
     .set({ emailSkippedAt: sql`now()` })
-    .where(and(isNull(notification.readAt), neverEmailedNorSkipped, scope));
+    .where(
+      and(
+        isNull(notification.readAt),
+        isNull(notification.archivedAt),
+        neverEmailedNorSkipped,
+        scope,
+      ),
+    );
 }
 
 export const archivedNow = { archivedAt: sql`now()`, snoozedUntilAt: null };
