@@ -16,7 +16,12 @@ import {
   systemActor,
   transactWithEvents,
 } from "../src/events/log.ts";
-import { open, parseSecretKey, seal } from "../src/secret-box.ts";
+import {
+  isSecretAuthenticationFailure,
+  open,
+  parseSecretKey,
+  seal,
+} from "../src/secret-box.ts";
 import { dispatcherFor, loopbackAllowed, secretKey, send } from "./client.ts";
 import { addUser, setUpWorkspace, type Workspace } from "./fixtures.ts";
 import { startReceiver } from "./receiver.ts";
@@ -223,6 +228,36 @@ describe("webhook hardening", () => {
     ]);
   });
 
+  test("an unreadable current secret fails the attempt even when the previous secret is readable", async () => {
+    const workspace = await setUpWorkspace();
+    const receiver = await startReceiver();
+    const hook = await subscribe(workspace, receiver.url);
+    await send(workspace.app, "POST", `/api/v1/webhooks/${hook.id}/rotate-secret`, {
+      as: workspace.admin,
+    });
+    const lostKey = parseSecretKey(randomBytes(32).toString("base64"));
+    if (lostKey === null) throw new Error("the lost key did not parse");
+    await workspace.pool.query(
+      "UPDATE webhook_subscription SET signing_secret = $1 WHERE id = $2",
+      [seal(lostKey, "whsec_unreadable"), hook.id],
+    );
+    const previous = await workspace.pool.query(
+      "SELECT previous_secret FROM webhook_subscription WHERE id = $1",
+      [hook.id],
+    );
+    expect(open(secretKey, previous.rows[0].previous_secret)).toBe(hook.secret);
+    await addUser(workspace, "mia");
+    await dispatchOnce(dispatcherFor(workspace));
+    expect(receiver.received).toHaveLength(0);
+    const { rows } = await workspace.pool.query(
+      "SELECT state, attempt, last_status, last_error FROM webhook_delivery WHERE subscription_id = $1",
+      [hook.id],
+    );
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ state: "pending", attempt: 1, last_status: null });
+    expect(rows[0].last_error).toContain("dispatcher:");
+  });
+
   test("a huge Retry-After is capped and the attempt still counts", async () => {
     const workspace = await setUpWorkspace();
     const receiver = await startReceiver();
@@ -287,6 +322,20 @@ describe("webhook hardening", () => {
 });
 
 describe("the secret box", () => {
+  test("only authentication errors are classified as secret authentication failures", () => {
+    const otherKey = parseSecretKey(randomBytes(32).toString("base64"));
+    if (otherKey === null) throw new Error("the key did not parse");
+    let failure: unknown;
+    try {
+      open(otherKey, seal(secretKey, "secret"));
+    } catch (error) {
+      failure = error;
+    }
+    expect(isSecretAuthenticationFailure(failure)).toBe(true);
+    expect(isSecretAuthenticationFailure(new Error("unrelated"))).toBe(false);
+    expect(isSecretAuthenticationFailure("Unsupported state or unable to authenticate data")).toBe(false);
+  });
+
   test("a sealed secret opens with its key, and a truncated tag is refused", () => {
     const sealed = seal(secretKey, "whsec_example");
     expect(open(secretKey, sealed)).toBe("whsec_example");

@@ -59,7 +59,7 @@ import {
 } from "../push/send.ts";
 import { testRequestWindowMinutes } from "../push/subscriptions.ts";
 import { readVapidKeys, type VapidKeys } from "../push/vapid.ts";
-import { open, type SecretKey } from "../secret-box.ts";
+import { isSecretAuthenticationFailure, open, type SecretKey } from "../secret-box.ts";
 import type { EgressAllowList } from "./egress.ts";
 import { httpPost } from "./http-post.ts";
 import { fanOutNotifications } from "./inbox.ts";
@@ -741,8 +741,9 @@ async function sendDueOf(
 function openedOrNull(key: SecretKey, sealed: Buffer): string | null {
   try {
     return open(key, sealed);
-  } catch {
-    return null;
+  } catch (error) {
+    if (isSecretAuthenticationFailure(error)) return null;
+    throw error;
   }
 }
 
