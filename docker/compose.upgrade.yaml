@@ -2,6 +2,6 @@ services:
   resolay:
     image: ${UPGRADE_IMAGE:?set UPGRADE_IMAGE to the image to start}
     ports: !override
-      - "${UPGRADE_SERVER_PORT:?set UPGRADE_SERVER_PORT to a free port of the host}:3000"
+      - "127.0.0.1::3000"
     extra_hosts:
       - "host.docker.internal:host-gateway"

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, onTestFinished, test } from "vitest";
 import {
-  earlierReleasesLeftUntested,
+  publishedReleasesThisCommitDoesNotDescendFrom,
   startPoints,
   tagsWithoutPublishedRelease,
 } from "./upgrade-start-points.ts";
@@ -114,22 +114,35 @@ test("a release tag without a published release is no start point", () => {
   ).toEqual(["v0.2.1"]);
 });
 
-test("an empty start point list leaves every published release that is not on this commit untested", () => {
-  expect(earlierReleasesLeftUntested([], ["v0.1.0", "v0.2.0"], [])).toEqual([
-    "v0.1.0",
-    "v0.2.0",
-  ]);
-});
-
-test("the first release, tagged on this commit, has nothing earlier to test", () => {
-  expect(earlierReleasesLeftUntested([], ["v0.1.0"], ["v0.1.0"])).toEqual([]);
-  expect(earlierReleasesLeftUntested([], [], [])).toEqual([]);
-});
-
-test("a run with a start point leaves nothing untested", () => {
+test("a checkout without any release tag cannot start from the published releases", () => {
   expect(
-    earlierReleasesLeftUntested(["0.1.0"], ["v0.1.0", "v0.2.0"], []),
+    publishedReleasesThisCommitDoesNotDescendFrom(["v0.1.0", "v0.2.0"], []),
+  ).toEqual(["v0.1.0", "v0.2.0"]);
+});
+
+test("a checkout that lacks one published minor or a newer patch is incomplete, even though other start points remain", () => {
+  expect(
+    publishedReleasesThisCommitDoesNotDescendFrom(
+      ["v0.1.0", "v0.2.0"],
+      ["v0.1.0"],
+    ),
+  ).toEqual(["v0.2.0"]);
+  expect(
+    publishedReleasesThisCommitDoesNotDescendFrom(
+      ["v0.1.0", "v0.1.1", "v0.2.0"],
+      ["v0.1.0", "v0.2.0"],
+    ),
+  ).toEqual(["v0.1.1"]);
+});
+
+test("a commit that descends from every published release, or carries its tag, misses none", () => {
+  expect(
+    publishedReleasesThisCommitDoesNotDescendFrom(
+      ["v0.1.0", "v0.2.0"],
+      ["v0.1.0", "v0.2.0", "v0.3.0"],
+    ),
   ).toEqual([]);
+  expect(publishedReleasesThisCommitDoesNotDescendFrom([], [])).toEqual([]);
 });
 
 test("in CI the command refuses to list start points without the repository and a token to read its releases", () => {

@@ -28,6 +28,7 @@ import {
   type SignedIn,
   seqsRunFromOneWithoutGap,
   signIn,
+  startPointFromEnvironment,
   startReceiver,
   textAt,
   valueAt,
@@ -38,7 +39,7 @@ const baseUrl = required("RESOLAY_URL");
 const receiverUrl = new URL(required("UPGRADE_RECEIVER_URL"));
 const listen = listenAddress("UPGRADE_RECEIVER_LISTEN", receiverUrl);
 const manifest = readManifest(required("UPGRADE_MANIFEST"));
-const gaps = manifestGaps(manifest);
+const gaps = manifestGaps(manifest, startPointFromEnvironment());
 if (gaps.length > 0) {
   console.error(
     `upgrade check: refused, the manifest lacks ${gaps.join("; ")}`,
@@ -405,7 +406,7 @@ try {
         );
       }
       ok(
-        "migration 0022 keeps both of the member's identities at one provider, and unlinking the earlier one, which counts for the provider, leaves the later one as the identity the member holds there",
+        "migration 0022 keeps both of the member's identities at one provider, and unlinking the earlier one leaves the later one",
       );
     });
   }

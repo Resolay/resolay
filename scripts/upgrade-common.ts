@@ -169,13 +169,49 @@ const sectionGaps: Partial<
     manifest.identityFixture ? [] : ["the identity fixture"],
 };
 
-export function manifestGaps(manifest: Manifest): string[] {
+export const firstReleaseWithSection: Record<SectionName, string> = {
+  workspace: "0.1.0",
+  people: "0.1.0",
+  "personal access token": "0.1.0",
+  agent: "0.1.0",
+  projects: "0.1.0",
+  labels: "0.1.0",
+  "agent webhook": "0.1.0",
+  "workspace webhook": "0.1.0",
+  "tasks and hand-offs": "0.1.0",
+  comments: "0.1.0",
+  notifications: "0.1.0",
+  "chat integrations": "0.1.0",
+  "event log views": "0.1.0",
+  "identity providers": "0.1.0",
+};
+
+export function sectionsRequiredFrom(
+  startPoint: string | undefined,
+): SectionName[] {
+  return (Object.keys(firstReleaseWithSection) as SectionName[]).filter(
+    (section) =>
+      startPoint === undefined ||
+      compareVersions(startPoint, firstReleaseWithSection[section]) >= 0,
+  );
+}
+
+export function manifestGaps(
+  manifest: Manifest,
+  startPoint: string | undefined,
+): string[] {
   if (!Array.isArray(manifest.sections)) {
     return ["the list of the sections the seed ran"];
   }
+  const required = sectionsRequiredFrom(startPoint);
+  const from =
+    startPoint === undefined ? "a current server" : `start point ${startPoint}`;
   return [
     ...credentialGaps(manifest, "admin", "password", "the admin's password"),
     ...(manifest.events.length > 0 ? [] : ["an event history"]),
+    ...required
+      .filter((section) => !manifest.sections.includes(section))
+      .map((section) => `the ${section} section, which ${from} must run`),
     ...manifest.sections.flatMap((section) => [
       ...(sectionGaps[section]?.(manifest) ?? []),
       ...(manifest.snapshots.some((snapshot) => snapshot.section === section)
@@ -183,6 +219,16 @@ export function manifestGaps(manifest: Manifest): string[] {
         : [`a snapshot of the ${section} section`]),
     ]),
   ];
+}
+
+export function startPointFromEnvironment(): string | undefined {
+  const startPoint = process.env.UPGRADE_START_POINT || undefined;
+  if (startPoint !== undefined && !isVersion(startPoint)) {
+    throw new Error(
+      `Set UPGRADE_START_POINT to a release version such as 0.1.0, not ${startPoint}.`,
+    );
+  }
+  return startPoint;
 }
 
 const versionForm = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
@@ -494,7 +540,7 @@ function apiCaller(
   authorization: Authorization,
 ): ApiCaller {
   const base = baseUrl.replace(/\/+$/, "");
-  const origin = new URL(baseUrl).origin;
+  const origin = new URL(process.env.RESOLAY_PUBLIC_URL || baseUrl).origin;
   async function send(method: string, path: string, body?: unknown) {
     const headers = new Headers({ origin });
     if (body !== undefined) headers.set("content-type", "application/json");

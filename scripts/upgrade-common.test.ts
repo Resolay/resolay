@@ -4,6 +4,7 @@ import {
   differencesFromSeeded,
   everyItem,
   excerptOf,
+  firstReleaseWithSection,
   groupsMissingFrom,
   isChatPing,
   type Json,
@@ -12,6 +13,7 @@ import {
   planSection,
   readBackProblems,
   redacted,
+  sectionsRequiredFrom,
   seqsRunFromOneWithoutGap,
   type WrittenComment,
   withoutField,
@@ -290,6 +292,8 @@ test("versions compare numerically, part by part", () => {
   );
 });
 
+const beforeEverySection = "0.0.9";
+
 const completeManifest: Manifest = {
   sections: [
     "people",
@@ -339,45 +343,79 @@ const completeManifest: Manifest = {
 
 test("a manifest of a seed that ran the identity providers section needs the identity fixture", () => {
   expect(
-    manifestGaps({
-      ...completeManifest,
-      sections: ["identity providers"],
-      snapshots: [
-        {
-          section: "identity providers",
-          caller: "admin",
-          path: "/api/v1/admin/identity-providers",
-          body: null,
-        },
-      ],
-    }),
+    manifestGaps(
+      {
+        ...completeManifest,
+        sections: ["identity providers"],
+        snapshots: [
+          {
+            section: "identity providers",
+            caller: "admin",
+            path: "/api/v1/admin/identity-providers",
+            body: null,
+          },
+        ],
+      },
+      beforeEverySection,
+    ),
   ).toEqual(["the identity fixture"]);
 });
 
 test("a manifest with everything its sections promise has no gaps", () => {
-  expect(manifestGaps(completeManifest)).toEqual([]);
+  expect(manifestGaps(completeManifest, beforeEverySection)).toEqual([]);
 });
 
 test("a manifest without webhooks lacks both webhook endpoints", () => {
-  expect(manifestGaps({ ...completeManifest, webhooks: [] })).toEqual([
+  expect(
+    manifestGaps({ ...completeManifest, webhooks: [] }, beforeEverySection),
+  ).toEqual([
     "the agent webhook's ID, receiver path and secret",
     "the workspace webhook's ID, receiver path and secret",
   ]);
 });
 
+test("a manifest whose seed left out a section that its start point must run is refused, whatever the seed reports", () => {
+  const withoutWebhookSections = {
+    ...completeManifest,
+    sections: completeManifest.sections.filter(
+      (section) => !section.endsWith("webhook"),
+    ),
+    webhooks: [],
+  };
+  expect(manifestGaps(withoutWebhookSections, beforeEverySection)).toEqual([]);
+  const gaps = manifestGaps(withoutWebhookSections, "0.1.0");
+  expect(gaps).toContain(
+    "the agent webhook section, which start point 0.1.0 must run",
+  );
+  expect(gaps).toContain(
+    "the workspace webhook section, which start point 0.1.0 must run",
+  );
+});
+
+test("every section is required of releases from 0.1.0 and of a current server, and none of an older start point", () => {
+  const all = Object.keys(firstReleaseWithSection);
+  expect(sectionsRequiredFrom("0.1.0")).toEqual(all);
+  expect(sectionsRequiredFrom("0.10.2")).toEqual(all);
+  expect(sectionsRequiredFrom(undefined)).toEqual(all);
+  expect(sectionsRequiredFrom(beforeEverySection)).toEqual([]);
+});
+
 test("a manifest lacks what each section that ran promised", () => {
   const { member, memberToken, agent, ...adminOnly } = completeManifest.callers;
   expect(
-    manifestGaps({
-      ...completeManifest,
-      callers: adminOnly,
-      chats: completeManifest.chats.filter((chat) => chat.target === "slack"),
-      handOff: null,
-      events: [],
-      snapshots: completeManifest.snapshots.filter(
-        (snapshot) => snapshot.section !== "agent",
-      ),
-    }),
+    manifestGaps(
+      {
+        ...completeManifest,
+        callers: adminOnly,
+        chats: completeManifest.chats.filter((chat) => chat.target === "slack"),
+        handOff: null,
+        events: [],
+        snapshots: completeManifest.snapshots.filter(
+          (snapshot) => snapshot.section !== "agent",
+        ),
+      },
+      beforeEverySection,
+    ),
   ).toEqual([
     "an event history",
     "the member's password",
@@ -391,19 +429,22 @@ test("a manifest lacks what each section that ran promised", () => {
 
 test("a section that did not run promises nothing", () => {
   expect(
-    manifestGaps({
-      ...completeManifest,
-      sections: ["people"],
-      webhooks: [],
-      chats: [],
-      handOff: null,
-    }),
+    manifestGaps(
+      {
+        ...completeManifest,
+        sections: ["people"],
+        webhooks: [],
+        chats: [],
+        handOff: null,
+      },
+      beforeEverySection,
+    ),
   ).toEqual([]);
 });
 
 test("a manifest that does not list its sections is refused", () => {
   const { sections, ...unlisted } = completeManifest;
-  expect(manifestGaps(unlisted as Manifest)).toEqual([
+  expect(manifestGaps(unlisted as Manifest, "0.1.0")).toEqual([
     "the list of the sections the seed ran",
   ]);
 });

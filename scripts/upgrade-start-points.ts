@@ -51,15 +51,13 @@ export function tagsWithoutPublishedRelease(
   );
 }
 
-export function earlierReleasesLeftUntested(
-  startPointVersions: readonly string[],
+export function publishedReleasesThisCommitDoesNotDescendFrom(
   publishedReleaseTags: readonly string[],
-  tagsOnThisCommit: readonly string[],
+  tagsMergedIntoThisCommit: readonly string[],
 ): string[] {
-  if (startPointVersions.length > 0) return [];
-  const commitUnderTest = new Set(tagsOnThisCommit);
+  const merged = new Set(tagsMergedIntoThisCommit);
   return publishedReleaseTags.filter(
-    (tag) => parseReleaseTag(tag) !== undefined && !commitUnderTest.has(tag),
+    (tag) => parseReleaseTag(tag) !== undefined && !merged.has(tag),
   );
 }
 
@@ -132,20 +130,19 @@ async function main(): Promise<void> {
       `::notice::${tag} has no published release, so the upgrade test does not start from it.\n`,
     );
   }
+  const untested = publishedReleasesThisCommitDoesNotDescendFrom(
+    published,
+    merged,
+  );
+  if (CI === "true" && untested.length > 0) {
+    return fail(
+      `${untested.join(", ")} ${untested.length === 1 ? "is" : "are"} published, and the upgrade test cannot start from ${untested.length === 1 ? "it" : "them"}: the checkout lacks the tag, or this commit does not descend from it. Fetch the tags (actions/checkout with fetch-depth: 0 and fetch-tags: true) or merge main.`,
+    );
+  }
   const versions = startPoints(
     merged.filter((tag) => published.includes(tag)),
     onThisCommit,
   );
-  const untested = earlierReleasesLeftUntested(
-    versions,
-    published,
-    onThisCommit,
-  );
-  if (CI === "true" && untested.length > 0) {
-    return fail(
-      `No start point, although ${untested.join(", ")} ${untested.length === 1 ? "is" : "are"} published. The checkout lacks the release tags, or this commit does not descend from them. Fetch the tags (actions/checkout with fetch-depth: 0 and fetch-tags: true) or merge main.`,
-    );
-  }
   for (const version of versions) process.stdout.write(`${version}\n`);
 }
 

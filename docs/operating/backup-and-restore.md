@@ -14,17 +14,19 @@ A dump holds every task, every password hash, and every sealed secret. Keep dump
 
 ```sh
 backups=$HOME/resolay-backups
-mkdir -p -m 700 "$backups"
+mkdir -p "$backups"
+chmod 700 "$backups"
 ```
 
-Write each dump under a new name, and give it its final name only after `pg_dump` succeeds:
+Write each dump to a temporary file of its own, and give it its final name only after `pg_dump` succeeds. `mktemp` creates a file that only you can read, under a name that no other backup uses, and `ln` refuses to replace an existing dump:
 
 ```sh
-dump=$backups/resolay-$(date -u +%Y%m%dT%H%M%SZ).dump
-(umask 077 && docker compose exec -T db pg_dump -U resolay -Fc resolay > "$dump.partial") && mv "$dump.partial" "$dump"
+partial=$(mktemp "$backups/resolay-$(date -u +%Y%m%dT%H%M%SZ)-XXXXXX")
+dump=$partial.dump
+docker compose exec -T db pg_dump -U resolay -Fc resolay > "$partial" && ln "$partial" "$dump" && rm "$partial"
 ```
 
-A file that ends in `.partial` is a failed dump. Delete it and run the backup again.
+A file whose name does not end in `.dump` is a failed dump. Delete it and run the backup again.
 
 `-T` keeps the binary dump intact. Use the `db` container's `pg_dump`, which matches the server's major version. A `pg_dump` older than the server refuses to run.
 
@@ -42,7 +44,7 @@ Restore into a new database beside the one in use, check it, and only then switc
 
    ```sh
    docker compose up --detach --wait db
-   dump=$HOME/resolay-backups/resolay-20261219T120000Z.dump
+   dump=$HOME/resolay-backups/resolay-20261219T120000Z-Ab3dE9.dump
    ```
 
 2. Restore the dump into a new database, in one transaction:
@@ -54,13 +56,13 @@ Restore into a new database beside the one in use, check it, and only then switc
 
    If `pg_restore` fails, nothing was restored. Remove the new database with `docker compose exec -T db dropdb -U resolay resolay_restore`, fix the cause, and repeat this step.
 
-3. Check the restored copy with a second server on port 3001. `RESOLAY_ROLE=api` serves the API without sending webhooks, chat posts, email, or push from the copy. Use the `RESOLAY_SECRET_KEY` and the Resolay version that you will run after the restore, because this server migrates the copy:
+3. Check the restored copy with a second server on port 3001 of the loopback interface, which only this host reaches. The copy holds every account and token as of the backup, so do not publish it on another interface. `RESOLAY_ROLE=api` serves the API without sending webhooks, chat posts, email, or push from the copy. Use the `RESOLAY_SECRET_KEY` and the Resolay version that you will run after the restore, because this server migrates the copy. `--env DATABASE_URL` without a value takes the variable from the environment, which keeps the password out of the command line:
 
    ```sh
-   docker compose run --detach --name resolay-restore-check --publish 3001:3000 \
-     --env DATABASE_URL="postgres://resolay:$POSTGRES_PASSWORD@db:5432/resolay_restore" \
-     --env RESOLAY_ROLE=api resolay
-   curl --fail http://localhost:3001/readyz
+   DATABASE_URL="postgres://resolay:$POSTGRES_PASSWORD@db:5432/resolay_restore" \
+     docker compose run --detach --name resolay-restore-check --publish 127.0.0.1:3001:3000 \
+     --env DATABASE_URL --env RESOLAY_ROLE=api resolay
+   curl --fail http://127.0.0.1:3001/readyz
    docker compose exec -T db psql -U resolay -d resolay_restore \
      --command 'SELECT count(*) AS users FROM app_user' \
      --command 'SELECT count(*) AS tasks, max(updated_at) AS last_change FROM task'

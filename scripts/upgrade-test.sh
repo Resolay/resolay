@@ -14,15 +14,20 @@ free_port() {
   node --eval 'const probe = require("node:net").createServer(); probe.listen(0, () => { console.log(probe.address().port); probe.close(); });'
 }
 
-run=resolay-upgrade-${GITHUB_RUN_ID:-local}
-project=$run-${GITHUB_RUN_ATTEMPT:-1}-$(random_hex 4)
+if [ "${GITHUB_ACTIONS:-}" = true ]; then
+  : "${UPGRADE_IMAGE_UNDER_TEST_ID:?In GitHub Actions, set UPGRADE_IMAGE_UNDER_TEST_ID to the image ID or digest that the build step reported.}"
+  run=resolay-upgrade-$GITHUB_RUN_ID
+  attempt=$GITHUB_RUN_ATTEMPT
+else
+  run=resolay-upgrade-local
+  attempt=1
+fi
+project=$run-$attempt-$(random_hex 4)
 compose_files=(--file "$root/docker/compose.yaml" --file "$root/docker/compose.upgrade.yaml")
 compose=(docker compose --project-name "$project" "${compose_files[@]}")
 
-export UPGRADE_SERVER_PORT
-UPGRADE_SERVER_PORT=$(free_port)
 receiver_port=$(free_port)
-export RESOLAY_PUBLIC_URL=http://localhost:$UPGRADE_SERVER_PORT
+export RESOLAY_PUBLIC_URL=http://localhost:3000
 export RESOLAY_EGRESS_ALLOW=host.docker.internal
 export UPGRADE_IMAGE=$UPGRADE_IMAGE_UNDER_TEST
 export POSTGRES_PASSWORD RESOLAY_SECRET_KEY RESOLAY_SETUP_TOKEN
@@ -30,8 +35,24 @@ POSTGRES_PASSWORD=$(random_hex 16)
 RESOLAY_SECRET_KEY=unused-until-a-start-point-runs
 RESOLAY_SETUP_TOKEN=
 
-image_under_test_id=$(docker image inspect --format '{{.Id}}' "$UPGRADE_IMAGE_UNDER_TEST")
+tagged_image_id=$(docker image inspect --format '{{.Id}}' "$UPGRADE_IMAGE_UNDER_TEST")
+read -r -a image_ids_under_test <<<"${UPGRADE_IMAGE_UNDER_TEST_ID:-$tagged_image_id}"
 version_under_test=$(node --print 'require("./package.json").version')
+
+is_image_under_test() {
+  local id
+  for id in "${image_ids_under_test[@]}"; do
+    if [ "$1" = "$id" ]; then
+      return 0
+    fi
+  done
+  return 1
+}
+
+if ! is_image_under_test "$tagged_image_id"; then
+  echo "$UPGRADE_IMAGE_UNDER_TEST names image $tagged_image_id, not the image that the build reported: ${image_ids_under_test[*]}." >&2
+  exit 1
+fi
 
 work=$(mktemp -d)
 remove_stack() {
@@ -47,20 +68,36 @@ remove_stack() {
 }
 trap remove_stack EXIT
 
-remove_stacks_left_by_killed_attempts_of_this_run() {
+is_project_of_an_earlier_attempt_of_this_run() {
+  [[ $1 =~ ^$run-([0-9]+)-[0-9a-f]{8}$ ]] && [ "${BASH_REMATCH[1]}" -lt "$attempt" ]
+}
+
+remove_stacks_left_by_earlier_attempts_of_this_run() {
+  if [ "${GITHUB_ACTIONS:-}" != true ]; then
+    return 0
+  fi
   local left
-  for left in $(docker compose ls --all --quiet --filter "name=$run-"); do
-    echo "Removing the compose project $left, left by an earlier attempt of this run."
-    docker compose --project-name "$left" "${compose_files[@]}" down --volumes \
-      || echo "::warning::Could not remove the compose project $left." >&2
+  for left in $(docker compose ls --all --quiet); do
+    if is_project_of_an_earlier_attempt_of_this_run "$left"; then
+      echo "Removing the compose project $left, left by an earlier attempt of this run."
+      docker compose --project-name "$left" "${compose_files[@]}" down --volumes \
+        || echo "::warning::Could not remove the compose project $left." >&2
+    fi
   done
 }
 
+server_url() {
+  local published
+  published=$("${compose[@]}" port resolay 3000)
+  echo "http://127.0.0.1:${published##*:}"
+}
+
 run_script() {
-  RESOLAY_URL=$RESOLAY_PUBLIC_URL \
+  RESOLAY_URL=$(server_url) \
+    UPGRADE_START_POINT=$1 \
     UPGRADE_RECEIVER_URL=http://host.docker.internal:$receiver_port/ \
     UPGRADE_MANIFEST=$work/manifest.json \
-    node --conditions=@resolay/source "scripts/$1"
+    node --conditions=@resolay/source "scripts/$2"
 }
 
 in_db() {
@@ -81,16 +118,28 @@ require_image_under_test() {
   local container running_image
   container=$("${compose[@]}" ps --quiet resolay)
   running_image=$(docker inspect --format '{{.Image}}' "$container")
-  if [ "$running_image" != "$image_under_test_id" ]; then
-    echo "The server runs image $running_image, not $image_under_test_id, which $UPGRADE_IMAGE_UNDER_TEST named when the test started." >&2
+  if ! is_image_under_test "$running_image"; then
+    echo "The server runs image $running_image, not the image under test: ${image_ids_under_test[*]}." >&2
     return 1
   fi
-  echo "The server runs the image under test, $image_under_test_id."
+  echo "The server runs the image under test, $running_image."
+}
+
+require_only_the_later_identity_marked_as_predating_one_per_provider() {
+  local marks expected
+  marks=$(in_db psql --set ON_ERROR_STOP=1 --quiet --tuples-only --no-align -U resolay -d resolay \
+    --command "SELECT subject, predates_one_per_provider FROM user_identity WHERE subject LIKE 'upgrade-%' ORDER BY linked_at")
+  expected=$'upgrade-earlier|f\nupgrade-later|t'
+  if [ "$marks" != "$expected" ]; then
+    echo "The migration marked the seeded identities as $marks, not $expected." >&2
+    return 1
+  fi
+  echo "The migration left the earlier identity counting for the provider and marked the later one."
 }
 
 wait_until_postgres_accepts_tcp() {
-  local attempt
-  for attempt in $(seq 1 60); do
+  local attempts
+  for attempts in $(seq 1 60); do
     if in_db pg_isready --quiet --host 127.0.0.1 -U resolay -d resolay; then
       return 0
     fi
@@ -111,7 +160,7 @@ upgrade_from() {
   UPGRADE_IMAGE=$release_repository:$start_point \
     "${compose[@]}" up --detach --no-build --pull missing --wait --wait-timeout 120
   require_server_version "$start_point"
-  UPGRADE_START_POINT=$start_point run_script upgrade-seed.ts
+  run_script "$start_point" upgrade-seed.ts
 
   echo "Upgrade from $start_point: stop the server, add two identities of one person at one provider, and dump the database."
   "${compose[@]}" stop resolay
@@ -135,10 +184,11 @@ upgrade_from() {
   require_image_under_test
   require_server_version "$version_under_test"
   local readiness
-  readiness=$(curl --silent --show-error --fail "$RESOLAY_PUBLIC_URL/readyz")
+  readiness=$(curl --silent --show-error --fail "$(server_url)/readyz")
   echo "readyz: $readiness"
   test "$readiness" = '{"status":"ready"}'
-  run_script upgrade-check.ts
+  require_only_the_later_identity_marked_as_predating_one_per_provider
+  run_script "$start_point" upgrade-check.ts
 
   "${compose[@]}" down --volumes
   echo "Upgrade from $start_point: passed in $((SECONDS - started)) seconds."
@@ -156,7 +206,7 @@ if [ "${#start_points[@]}" -eq 0 ]; then
   exit 0
 fi
 
-remove_stacks_left_by_killed_attempts_of_this_run
+remove_stacks_left_by_earlier_attempts_of_this_run
 for start_point in "${start_points[@]}"; do
   upgrade_from "$start_point"
 done

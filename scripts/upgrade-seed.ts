@@ -77,11 +77,11 @@ import {
   type ExpectedGroup,
   everyItem,
   type FieldPath,
+  firstReleaseWithSection,
   groupsMissingFrom,
   type HandOffTarget,
   type IdentityFixture,
   identityFixtureRows,
-  isVersion,
   itemsAt,
   type Json,
   type Manifest,
@@ -104,6 +104,7 @@ import {
   type Snapshot,
   sessionCaller,
   signIn,
+  startPointFromEnvironment,
   startReceiver,
   textAt,
   type WebhookEndpoint,
@@ -116,12 +117,7 @@ const setupToken = required("RESOLAY_SETUP_TOKEN");
 const receiverUrl = new URL(required("UPGRADE_RECEIVER_URL"));
 const listen = listenAddress("UPGRADE_RECEIVER_LISTEN", receiverUrl);
 const manifestPath = required("UPGRADE_MANIFEST");
-const startPoint = process.env.UPGRADE_START_POINT || undefined;
-if (startPoint !== undefined && !isVersion(startPoint)) {
-  throw new Error(
-    `Set UPGRADE_START_POINT to a release version such as 0.1.0, not ${startPoint}.`,
-  );
-}
+const startPoint = startPointFromEnvironment();
 const settleMs = 30_000;
 
 const adminAccount = {
@@ -204,7 +200,6 @@ type SeededPart = {
 
 type Section = {
   name: SectionName;
-  since: string;
   needs: readonly RouteKey[];
   seed(world: World): Promise<SeededPart>;
 };
@@ -347,7 +342,6 @@ function commentTypesOffered(openApiDocument: Json): string[] {
 const sections: Section[] = [
   {
     name: "workspace",
-    since: "0.1.0",
     needs: [
       updateWorkspaceRoute,
       getWorkspaceRoute,
@@ -372,7 +366,6 @@ const sections: Section[] = [
   },
   {
     name: "people",
-    since: "0.1.0",
     needs: [
       createInviteRoute,
       acceptInviteRoute,
@@ -417,7 +410,6 @@ const sections: Section[] = [
   },
   {
     name: "identity providers",
-    since: "0.1.0",
     needs: [createIdentityProviderRoute, listIdentityProvidersRoute],
     seed: async (world) => {
       const provider = await callerOf(world, "admin").caller.call(
@@ -449,7 +441,6 @@ const sections: Section[] = [
   },
   {
     name: "personal access token",
-    since: "0.1.0",
     needs: [createTokenRoute, listTokensRoute],
     seed: async (world) => {
       const member = callerOf(world, "member");
@@ -481,7 +472,6 @@ const sections: Section[] = [
   },
   {
     name: "agent",
-    since: "0.1.0",
     needs: [createAgentRoute, getAgentRoute, listAgentsRoute, oauthTokenRoute],
     seed: async (world) => {
       const created = await callerOf(world, "admin").caller.call(
@@ -505,7 +495,6 @@ const sections: Section[] = [
   },
   {
     name: "projects",
-    since: "0.1.0",
     needs: [
       createProjectRoute,
       getProjectRoute,
@@ -563,7 +552,6 @@ const sections: Section[] = [
   },
   {
     name: "labels",
-    since: "0.1.0",
     needs: [
       createLabelGroupRoute,
       createLabelRoute,
@@ -614,7 +602,6 @@ const sections: Section[] = [
   },
   {
     name: "agent webhook",
-    since: "0.1.0",
     needs: [
       setAgentWebhookRoute,
       getAgentWebhookRoute,
@@ -648,7 +635,6 @@ const sections: Section[] = [
   },
   {
     name: "workspace webhook",
-    since: "0.1.0",
     needs: [
       createWebhookRoute,
       getWebhookRoute,
@@ -689,7 +675,6 @@ const sections: Section[] = [
   },
   {
     name: "tasks and hand-offs",
-    since: "0.1.0",
     needs: [
       createTaskRoute,
       updateTaskRoute,
@@ -834,7 +819,6 @@ const sections: Section[] = [
   },
   {
     name: "comments",
-    since: "0.1.0",
     needs: [
       createCommentRoute,
       updateCommentRoute,
@@ -867,7 +851,6 @@ const sections: Section[] = [
   },
   {
     name: "notifications",
-    since: "0.1.0",
     needs: [
       subscribeToTaskRoute,
       listTaskSubscribersRoute,
@@ -967,7 +950,6 @@ const sections: Section[] = [
   },
   {
     name: "chat integrations",
-    since: "0.1.0",
     needs: [
       createProjectChatIntegrationRoute,
       createMyChatIntegrationRoute,
@@ -1027,7 +1009,6 @@ const sections: Section[] = [
   },
   {
     name: "event log views",
-    since: "0.1.0",
     needs: [listEventsRoute],
     seed: async () => ({
       snapshots: (["member", "agent"] as const).map((caller) =>
@@ -1197,7 +1178,11 @@ try {
     const missing = section.needs
       .map(routeKey)
       .filter((route) => !offered.has(route));
-    const plan = planSection(section, missing, startPoint);
+    const plan = planSection(
+      { name: section.name, since: firstReleaseWithSection[section.name] },
+      missing,
+      startPoint,
+    );
     if (plan.decision === "fail") {
       throw new Error(`The ${section.name} section must run: ${plan.because}.`);
     }
@@ -1260,7 +1245,7 @@ try {
       parts.find((part) => part.identityFixture)?.identityFixture ?? null,
     events,
   };
-  const gaps = manifestGaps(manifest);
+  const gaps = manifestGaps(manifest, startPoint);
   if (gaps.length > 0) {
     throw new Error(
       `The manifest would lack ${gaps.join("; ")}, so the seed does not write it.`,
