@@ -1,7 +1,7 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { and, eq, lt, sql } from "drizzle-orm";
 import { z } from "zod";
-import { one, type Queryable, type Transaction } from "../db/client.ts";
+import { one, type Transaction } from "../db/client.ts";
 import {
   appUser,
   userRecoveryCode,
@@ -298,10 +298,11 @@ export async function replaceRecoveryCodes(
 }
 
 export async function turnOffTotp(
-  db: Queryable,
+  tx: Transaction,
   userId: string,
 ): Promise<boolean> {
-  const deleted = await db
+  await lockTotpAccount(tx, userId);
+  const deleted = await tx
     .delete(userTotp)
     .where(eq(userTotp.userId, userId))
     .returning({ userId: userTotp.userId });

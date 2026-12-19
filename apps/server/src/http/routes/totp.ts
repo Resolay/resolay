@@ -15,6 +15,7 @@ import {
   passwordHashForUnknownUser,
   verifyPassword,
 } from "../../auth/secrets.ts";
+import type { ClientInfo } from "../../auth/sessions.ts";
 import {
   type AccountAttempt,
   enforceAccountFailureLimit,
@@ -29,6 +30,7 @@ import {
   issueEnrollmentToken,
   lockEnrolledTotp,
   lockEnrollmentState,
+  lockTotpAccount,
   newTotpSecret,
   openEnrollmentToken,
   otpauthUri,
@@ -91,7 +93,7 @@ export function registerTotpRoutes(
   const checkCode = async (
     tx: Transaction,
     attempt: AccountAttempt,
-    ip: string | null,
+    client: ClientInfo,
     enrolled: EnrolledTotp,
     code: string,
     accepted: readonly SecondFactor[],
@@ -100,7 +102,7 @@ export function registerTotpRoutes(
       tx,
       attempt,
       "totp",
-      ip,
+      client,
     );
     if (blockedFor !== null) return { outcome: "blocked", blockedFor };
     const secondFactor = await spendSecondFactor(
@@ -116,7 +118,7 @@ export function registerTotpRoutes(
       action: attempt.action,
       outcome: "failure",
       userId: attempt.userId,
-      ip,
+      client,
       detail: { reason: "totp" },
     });
     return { outcome: "invalid" };
@@ -147,7 +149,7 @@ export function registerTotpRoutes(
     if ("denied" in auth) return auth.denied;
     const { password } = c.req.valid("json");
     const { user } = auth;
-    const ip = clientInfo(c).ip;
+    const client = clientInfo(c);
     const attempt: AccountAttempt = {
       action: "totpEnable",
       userId: user.id,
@@ -158,7 +160,7 @@ export function registerTotpRoutes(
         tx,
         attempt,
         "password",
-        ip,
+        client,
       );
       if (blockedFor !== null)
         return { outcome: "blocked", blockedFor } as const;
@@ -178,7 +180,7 @@ export function registerTotpRoutes(
         await audit(tx, {
           ...attempt,
           outcome: "failure",
-          ip,
+          client,
           detail: { reason: "password" },
         });
         return { outcome: "invalid" } as const;
@@ -244,8 +246,9 @@ export function registerTotpRoutes(
       await audit(tx, {
         action: "totpEnable",
         outcome: "success",
+        actorId: userId,
         userId,
-        ip: clientInfo(c).ip,
+        client: clientInfo(c),
       });
       return { outcome: "enabled", recoveryCodes } as const;
     });
@@ -266,7 +269,7 @@ export function registerTotpRoutes(
     if ("denied" in auth) return auth.denied;
     const { code } = c.req.valid("json");
     const userId = auth.user.id;
-    const ip = clientInfo(c).ip;
+    const client = clientInfo(c);
     const attempt: AccountAttempt = {
       action: "totpDisable",
       userId,
@@ -281,7 +284,7 @@ export function registerTotpRoutes(
       const check = await checkCode(
         tx,
         attempt,
-        ip,
+        client,
         enrolled,
         code,
         anySecondFactor,
@@ -291,7 +294,8 @@ export function registerTotpRoutes(
       await audit(tx, {
         ...attempt,
         outcome: "success",
-        ip,
+        actorId: userId,
+        client,
         detail: { secondFactor: check.secondFactor },
       });
       return { outcome: "off" } as const;
@@ -312,19 +316,27 @@ export function registerTotpRoutes(
     if ("denied" in auth) return auth.denied;
     const { code } = c.req.valid("json");
     const userId = auth.user.id;
-    const ip = clientInfo(c).ip;
+    const client = clientInfo(c);
     const attempt: AccountAttempt = {
       action: "recoveryCodesRegenerate",
       userId,
       detail: {},
     };
     const outcome = await db.transaction(async (tx) => {
+      await lockTotpAccount(tx, userId);
       const enrolled = await lockEnrolledTotp(tx, userId);
       if (!enrolled) return { outcome: "invalid" } as const;
-      const check = await checkCode(tx, attempt, ip, enrolled, code, ["totp"]);
+      const check = await checkCode(tx, attempt, client, enrolled, code, [
+        "totp",
+      ]);
       if (check.outcome !== "spent") return check;
       const recoveryCodes = await replaceRecoveryCodes(tx, userId);
-      await audit(tx, { ...attempt, outcome: "success", ip });
+      await audit(tx, {
+        ...attempt,
+        outcome: "success",
+        actorId: userId,
+        client,
+      });
       return { outcome: "regenerated", recoveryCodes } as const;
     });
     if (outcome.outcome !== "regenerated") return refuse(c, outcome);
@@ -346,9 +358,9 @@ export function registerTotpRoutes(
         await audit(tx, {
           action: "totpReset",
           outcome: "success",
+          actorId: auth.user.id,
           userId: target.id,
-          ip: clientInfo(c).ip,
-          detail: { by: auth.user.id },
+          client: clientInfo(c),
         });
       }
       return "off" as const;

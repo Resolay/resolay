@@ -12,6 +12,7 @@ import {
   gt,
   inArray,
   isNull,
+  lt,
   lte,
   not,
   type SQL,
@@ -20,6 +21,7 @@ import {
 import type { PgColumn, PgTable } from "drizzle-orm/pg-core";
 import type pg from "pg";
 import { Webhook } from "standardwebhooks";
+import { auditCutoff } from "../auth/audit.ts";
 import { liveSession } from "../auth/sessions.ts";
 import { type ChatNotice, connectedLine } from "../chat/content.ts";
 import { chatNoticeOf } from "../chat/notice.ts";
@@ -27,6 +29,7 @@ import { type ChatTargetRules, chatTargets } from "../chat/targets.ts";
 import type { Database, Queryable, Transaction } from "../db/client.ts";
 import {
   actor,
+  authAudit,
   chatDelivery,
   chatIntegration,
   chatPing,
@@ -59,7 +62,11 @@ import {
 } from "../push/send.ts";
 import { testRequestWindowMinutes } from "../push/subscriptions.ts";
 import { readVapidKeys, type VapidKeys } from "../push/vapid.ts";
-import { open, type SecretKey } from "../secret-box.ts";
+import {
+  isSecretAuthenticationFailure,
+  open,
+  type SecretKey,
+} from "../secret-box.ts";
 import type { EgressAllowList } from "./egress.ts";
 import { httpPost } from "./http-post.ts";
 import { fanOutNotifications } from "./inbox.ts";
@@ -738,6 +745,15 @@ async function sendDueOf(
   return claimed.length;
 }
 
+function openedOrNull(key: SecretKey, sealed: Buffer): string | null {
+  try {
+    return open(key, sealed);
+  } catch (error) {
+    if (isSecretAuthenticationFailure(error)) return null;
+    throw error;
+  }
+}
+
 async function sendWebhook(
   deps: DispatcherDependencies,
   delivery: ClaimedDelivery,
@@ -766,12 +782,13 @@ async function sendWebhook(
     sentAt.getTime() - subscription.secretRotatedAt.getTime() <
       secretOverlapHours * 60 * 60 * 1000;
   const signatures = [
-    subscription.signingSecret,
-    previousStillSigns ? subscription.previousSecret : null,
+    open(deps.secretKey, subscription.signingSecret),
+    previousStillSigns && subscription.previousSecret !== null
+      ? openedOrNull(deps.secretKey, subscription.previousSecret)
+      : null,
   ]
-    .filter((sealed) => sealed !== null)
-    .map((sealed) => new Webhook(open(deps.secretKey, sealed)))
-    .map((signer) => signer.sign(row.id, sentAt, body));
+    .filter((secret) => secret !== null)
+    .map((secret) => new Webhook(secret).sign(row.id, sentAt, body));
   const headers: Record<string, string> = {
     "content-type": "application/json",
     "user-agent": "Resolay-Webhooks/1",
@@ -944,6 +961,7 @@ async function disableReceiver(
 }
 
 export async function pruneExpired(db: Database): Promise<void> {
+  await db.delete(authAudit).where(lt(authAudit.at, auditCutoff));
   const workspace = await readWorkspace(db);
   if (!workspace) return;
   await db.delete(event).where(

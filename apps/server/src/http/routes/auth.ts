@@ -17,7 +17,11 @@ import {
   passwordHashForUnknownUser,
   verifyPassword,
 } from "../../auth/secrets.ts";
-import { endSession, startSession } from "../../auth/sessions.ts";
+import {
+  type ClientInfo,
+  endSession,
+  startSession,
+} from "../../auth/sessions.ts";
 import { bootstrapWorkspace } from "../../auth/setup.ts";
 import {
   signInLinkAdmin,
@@ -29,6 +33,7 @@ import {
   type Attempt,
   enforceAccountFailureLimit,
   enforceFailureLimits,
+  lockAccountFailureLimit,
 } from "../../auth/throttle.ts";
 import {
   anySecondFactor,
@@ -102,17 +107,21 @@ type SecondFactorCheck = {
   code: string | undefined;
   now: () => Date;
   attempt: Attempt;
-  ip: string | null;
+  client: ClientInfo;
 };
 
 async function withSecondFactor(
   tx: Transaction,
   initialVerdict: LoginVerdict,
-  { secretKey, code, now, attempt, ip }: SecondFactorCheck,
+  { secretKey, code, now, attempt, client }: SecondFactorCheck,
 ): Promise<LoginVerdict> {
   if (initialVerdict.outcome !== "success") return initialVerdict;
   const userId = initialVerdict.account.id;
   await lockTotpAccount(tx, userId);
+  const enrolled = await lockEnrolledTotp(tx, userId);
+  if (enrolled && code !== undefined) {
+    await lockAccountFailureLimit(tx, userId);
+  }
   const [[account], passwordSignIn] = await Promise.all([
     loginAccounts(tx).where(eq(appUser.actorId, userId)),
     passwordSignInOf(tx),
@@ -123,14 +132,13 @@ async function withSecondFactor(
     passwordSignIn,
   );
   if (verdict.outcome !== "success") return verdict;
-  const enrolled = await lockEnrolledTotp(tx, userId);
   if (!enrolled) return verdict;
   if (code === undefined) return { outcome: "totp-required" };
   const blockedFor = await enforceAccountFailureLimit(
     tx,
     { ...attempt, userId },
     "totp",
-    ip,
+    client,
   );
   if (blockedFor !== null) return { outcome: "blocked", blockedFor };
   const secondFactor = await spendSecondFactor(
@@ -151,6 +159,7 @@ function loginAuditOf(verdict: LoginVerdict) {
     case "success":
       return {
         outcome: "success",
+        actorId: verdict.account.id,
         detail: verdict.secondFactor && { secondFactor: verdict.secondFactor },
       } as const;
     case "failure":
@@ -205,6 +214,7 @@ export function registerAuthRoutes(
     const result = await bootstrapWorkspace(db, request, {
       kind: "setup-token",
       token,
+      client: clientInfo(c),
     });
     switch (result.outcome) {
       case "already-complete":
@@ -224,7 +234,7 @@ export function registerAuthRoutes(
     const client = clientInfo(c);
     const throttled: Attempt = { action: "login", detail: { email } };
     const attempt = await db.transaction(async (tx): Promise<LoginAttempt> => {
-      const blockedFor = await enforceFailureLimits(tx, throttled, client.ip);
+      const blockedFor = await enforceFailureLimits(tx, throttled, client);
       if (blockedFor !== null) return { outcome: "blocked", blockedFor };
       const [account] = await loginAccounts(tx).where(eq(appUser.email, email));
       const [hashMatches, passwordSignIn] = await Promise.all([
@@ -237,15 +247,15 @@ export function registerAuthRoutes(
       const verdict = await withSecondFactor(
         tx,
         loginVerdict(account, hashMatches, passwordSignIn),
-        { secretKey, code, now, attempt: throttled, ip: client.ip },
+        { secretKey, code, now, attempt: throttled, client },
       );
       const audited = loginAuditOf(verdict);
       if (audited) {
         await audit(tx, {
           action: "login",
-          outcome: audited.outcome,
+          ...audited,
           userId: account?.id ?? null,
-          ip: client.ip,
+          client,
           detail: { ...throttled.detail, ...audited.detail },
         });
       }
@@ -293,11 +303,7 @@ export function registerAuthRoutes(
     const attempt = await db.transaction(
       async (tx): Promise<SignInLinkAttempt> => {
         const used = await useSignInLink(tx, token);
-        await audit(tx, {
-          action: "login",
-          ip: client.ip,
-          ...signInLinkAudit(used),
-        });
+        await audit(tx, signInLinkAudit(used, client));
         if (used.outcome !== "accepted") return { outcome: "unusable" };
         const sessionId = await startSession(tx, used.account.id, client);
         return {
@@ -313,9 +319,19 @@ export function registerAuthRoutes(
   });
 
   app.openapi(logoutRoute, async (c) => {
-    const credential = c.get("caller")?.credential;
-    if (credential?.kind === "session") {
-      await endSession(db, credential.sessionId);
+    const caller = c.get("caller");
+    if (caller?.credential.kind === "session") {
+      const { sessionId } = caller.credential;
+      await db.transaction(async (tx) => {
+        if (!(await endSession(tx, sessionId))) return;
+        await audit(tx, {
+          action: "logout",
+          outcome: "success",
+          actorId: caller.actor.id,
+          userId: caller.actor.id,
+          client: clientInfo(c),
+        });
+      });
     }
     clearSessionCookie(c);
     return c.body(null, 204);

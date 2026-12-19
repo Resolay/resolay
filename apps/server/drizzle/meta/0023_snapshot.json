@@ -1,5 +1,5 @@
 {
-  "id": "aef7daf3-b769-4f8f-a2ee-8eac2835a53b",
+  "id": "afc40eb4-eb0c-4065-b5f9-a77adc6568f0",
   "prevId": "71d91dc8-1c56-4ff7-a080-6d64139ffb1e",
   "version": "7",
   "dialect": "postgresql",
@@ -512,6 +512,12 @@
           "notNull": true,
           "default": "now()"
         },
+        "actor_id": {
+          "name": "actor_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
         "user_id": {
           "name": "user_id",
           "type": "uuid",
@@ -542,6 +548,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "user_agent": {
+          "name": "user_agent",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "detail": {
           "name": "detail",
           "type": "jsonb",
@@ -551,6 +563,27 @@
         }
       },
       "indexes": {
+        "auth_audit_at": {
+          "name": "auth_audit_at",
+          "columns": [
+            {
+              "expression": "at",
+              "isExpression": false,
+              "asc": false,
+              "nulls": "first"
+            },
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": false,
+              "nulls": "first"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
         "auth_audit_action_at": {
           "name": "auth_audit_action_at",
           "columns": [
@@ -638,39 +671,44 @@
             }
           ],
           "isUnique": false,
-          "where": "\"auth_audit\".\"action\" = 'client-auth'",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "auth_audit_failure_user_at": {
-          "name": "auth_audit_failure_user_at",
-          "columns": [
-            {
-              "expression": "user_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "where": "\"auth_audit\".\"outcome\" = 'failure'",
+          "where": "\"auth_audit\".\"action\" = 'clientAuth'",
           "concurrently": false,
           "method": "btree",
           "with": {}
         }
       },
-      "foreignKeys": {},
+      "foreignKeys": {
+        "auth_audit_actor_id_actor_id_fk": {
+          "name": "auth_audit_actor_id_actor_id_fk",
+          "tableFrom": "auth_audit",
+          "tableTo": "actor",
+          "columnsFrom": [
+            "actor_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
-      "checkConstraints": {},
+      "checkConstraints": {
+        "auth_audit_known_action": {
+          "name": "auth_audit_known_action",
+          "value": "\"auth_audit\".\"action\" IN ('setup', 'login', 'logout', 'inviteAccept', 'adminCreate', 'resetPassword', 'setPolicy', 'transferBreakGlass', 'breakGlass', 'deactivate', 'userUpdate', 'ssoLogin', 'ssoLink', 'ssoUnlink', 'identityProviderChange', 'clientAuth', 'totpEnable', 'totpDisable', 'totpReset', 'recoveryCodesRegenerate')"
+        },
+        "auth_audit_known_outcome": {
+          "name": "auth_audit_known_outcome",
+          "value": "\"auth_audit\".\"outcome\" IN ('success', 'failure', 'denied')"
+        },
+        "auth_audit_actor_only_on_success": {
+          "name": "auth_audit_actor_only_on_success",
+          "value": "\"auth_audit\".\"actor_id\" IS NULL OR \"auth_audit\".\"outcome\" = 'success'"
+        }
+      },
       "isRLSEnabled": false
     },
     "public.chat_delivery": {
@@ -4214,154 +4252,6 @@
         "user_identity_email_lowercase": {
           "name": "user_identity_email_lowercase",
           "value": "\"user_identity\".\"email_at_link\" = lower(\"user_identity\".\"email_at_link\")"
-        }
-      },
-      "isRLSEnabled": false
-    },
-    "public.user_recovery_code": {
-      "name": "user_recovery_code",
-      "schema": "",
-      "columns": {
-        "user_id": {
-          "name": "user_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "code_hash": {
-          "name": "code_hash",
-          "type": "bytea",
-          "primaryKey": false,
-          "notNull": true
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "user_recovery_code_user_id_user_totp_user_id_fk": {
-          "name": "user_recovery_code_user_id_user_totp_user_id_fk",
-          "tableFrom": "user_recovery_code",
-          "tableTo": "user_totp",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "user_id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {
-        "user_recovery_code_user_id_code_hash_pk": {
-          "name": "user_recovery_code_user_id_code_hash_pk",
-          "columns": [
-            "user_id",
-            "code_hash"
-          ]
-        }
-      },
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.user_totp": {
-      "name": "user_totp",
-      "schema": "",
-      "columns": {
-        "user_id": {
-          "name": "user_id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "secret": {
-          "name": "secret",
-          "type": "bytea",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "last_used_step": {
-          "name": "last_used_step",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "user_totp_user_id_app_user_actor_id_fk": {
-          "name": "user_totp_user_id_app_user_actor_id_fk",
-          "tableFrom": "user_totp",
-          "tableTo": "app_user",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "actor_id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {
-        "user_totp_last_used_step_positive": {
-          "name": "user_totp_last_used_step_positive",
-          "value": "\"user_totp\".\"last_used_step\" > 0"
-        }
-      },
-      "isRLSEnabled": false
-    },
-    "public.user_totp_enrollment": {
-      "name": "user_totp_enrollment",
-      "schema": "",
-      "columns": {
-        "user_id": {
-          "name": "user_id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "completed_count": {
-          "name": "completed_count",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "user_totp_enrollment_user_id_app_user_actor_id_fk": {
-          "name": "user_totp_enrollment_user_id_app_user_actor_id_fk",
-          "tableFrom": "user_totp_enrollment",
-          "tableTo": "app_user",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "actor_id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {
-        "user_totp_enrollment_completed_count_positive": {
-          "name": "user_totp_enrollment_completed_count_positive",
-          "value": "\"user_totp_enrollment\".\"completed_count\" > 0"
         }
       },
       "isRLSEnabled": false
