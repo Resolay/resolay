@@ -416,7 +416,7 @@ pnpm build   # build the packages, the server, and the web app
 pnpm e2e   # run the Playwright tests in apps/web/e2e against the build
 ```
 
-CI fails when `openapi.json`, `tools.json`, or the migrations differ from what these commands generate, and when the API or the MCP tools break compatibility with the previous release. [API stability](docs/api-stability.md) says what may change and how an item is deprecated.
+CI fails when `openapi.json`, `tools.json`, or the migrations differ from what these commands generate, and when `openapi.json` or `tools.json` shows a breaking change since the previous release. [API stability](docs/api-stability.md) says what may change, how an item is deprecated, and what the check cannot see.
 
 `pnpm e2e` starts an embedded Postgres and the built server on port 4319. Set `RESOLAY_E2E_PORT` to use another port. Install the browser once with `pnpm --filter @resolay/web exec playwright install chromium`. To run one file, name it, as in `pnpm e2e first-run`.
 

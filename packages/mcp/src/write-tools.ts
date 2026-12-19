@@ -56,7 +56,7 @@ const stableTools = tools
     ...(description?.startsWith(deprecationPrefix) ? { deprecated: true } : {}),
     inputSchema: withoutDescriptions(inputSchema as JsonValue),
   }))
-  .sort((a, b) => (a.name < b.name ? -1 : 1));
+  .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
 
 writeFileSync(
   new URL("../tools.json", import.meta.url),
