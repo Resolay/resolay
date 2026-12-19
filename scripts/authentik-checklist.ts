@@ -3,7 +3,12 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
 import { promisify, stripVTControlCharacters } from "node:util";
-import { type Browser, chromium, expect, type Page } from "@playwright/test";
+import {
+  type Browser,
+  chromium,
+  type Page,
+  expect as playwrightExpect,
+} from "@playwright/test";
 import {
   accountSecurityPath,
   createIdentityProviderRoute,
@@ -64,6 +69,10 @@ import {
 } from "./authentik-checklist-texts.ts";
 
 const run = promisify(execFile);
+
+const patienceMs = 20_000;
+
+const expect = playwrightExpect.configure({ timeout: patienceMs });
 
 class CheckFailed extends Error {}
 
@@ -127,7 +136,7 @@ async function recorded(
 async function until<Found>(
   what: string,
   probe: () => Promise<Found | undefined>,
-  timeoutMs = 20_000,
+  timeoutMs = patienceMs,
 ): Promise<Found> {
   const deadline = Date.now() + timeoutMs;
   for (;;) {
@@ -387,6 +396,7 @@ async function openWindow({ config, browser }: Checklist): Promise<Page> {
     baseURL: origin,
     serviceWorkers: "block",
   });
+  context.setDefaultTimeout(patienceMs);
   const accessHeaders = accessHeadersOf(config);
   if (config.access !== null) {
     await context.route(

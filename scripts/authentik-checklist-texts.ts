@@ -16,7 +16,6 @@ export const expectedText = {
   passwordSignInSwitch: "Password sign-in",
   loginMethods: "Login methods",
   signOut: "Sign out",
-  membersHeading: "Members",
   membersTable: "Members",
   memberRole: "Member",
   emailField: "Email",
