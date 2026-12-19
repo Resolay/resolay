@@ -15,6 +15,7 @@ import {
   type AppEnv,
   originCheck,
   refuseUnknownCredentials,
+  renewSession,
   resolveCaller,
   resolveClient,
 } from "./caller.ts";
@@ -75,7 +76,7 @@ export function createApp(dependencies: AppDependencies) {
     c.header("Cache-Control", "no-store");
     c.header("Pragma", "no-cache");
   });
-  app.use(resolveClient(trustedProxies), resolveCaller(db, publicUrl, now));
+  app.use(resolveClient(trustedProxies), resolveCaller(db, now));
   app.use(requestBodyLimit);
 
   app.openapi(healthzRoute, (c) => c.json({ status: "ok" as const }, 200));
@@ -96,7 +97,12 @@ export function createApp(dependencies: AppDependencies) {
   registerOAuthRoutes(app, dependencies);
   registerMcpRoutes(app, dependencies);
 
-  app.use("/api/v1/*", originCheck(publicUrl), refuseUnknownCredentials);
+  app.use(
+    "/api/v1/*",
+    originCheck(publicUrl),
+    refuseUnknownCredentials,
+    renewSession(db, publicUrl),
+  );
   const document = openApiDocument();
   app.openapi(openApiDocumentRoute, (c) => c.json(document, 200));
   registerAuthRoutes(app, dependencies);

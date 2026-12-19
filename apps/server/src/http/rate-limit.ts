@@ -106,16 +106,21 @@ export async function admitRequest(
   return spend.allowed;
 }
 
-export type CountedSurface = "api" | "oauth";
+export type CountedSurface = "api" | "tokenEndpoint";
+
+const tokenEndpoints = new Set(["/oauth/token", "/oauth/revoke"]);
 
 export function countedSurface(path: string): CountedSurface | null {
   const normalized = path.toLowerCase().replace(/\/{2,}/g, "/");
-  if (normalized === "/api/v1" || normalized.startsWith("/api/v1/")) {
-    return "api";
-  }
-  return normalized.startsWith("/oauth/") ? "oauth" : null;
+  if (tokenEndpoints.has(normalized)) return "tokenEndpoint";
+  const counted =
+    normalized === "/api/v1" ||
+    normalized.startsWith("/api/v1/") ||
+    normalized.startsWith("/oauth/");
+  return counted ? "api" : null;
 }
 
+const replicaClockMarginMinutes = 5;
 const idleBucketBatch = 20_000;
 const idleBucketPruneIntervalMs = 60_000;
 const fullBatchPauseMs = 1_000;
@@ -127,7 +132,7 @@ export async function pruneIdleBuckets(
 ): Promise<number> {
   const idle = lte(
     rateLimitBucket.updatedAt,
-    sql`${now.toISOString()}::timestamptz - make_interval(hours => 1)`,
+    sql`${now.toISOString()}::timestamptz - make_interval(hours => 1, mins => ${replicaClockMarginMinutes})`,
   );
   const pruned = await db
     .delete(rateLimitBucket)

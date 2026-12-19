@@ -11,6 +11,7 @@ import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { holderOf } from "../auth/scopes.ts";
 import {
   type ClientInfo,
+  renewSessionOnceADay,
   sessionLifetimeDays,
   userOfSession,
 } from "../auth/sessions.ts";
@@ -87,18 +88,13 @@ export function resolveClient(
 async function presentedCaller(
   c: Context<AppEnv>,
   db: Database,
-  publicUrl: URL,
 ): Promise<Caller | "refused" | null> {
   const authorization = c.req.header("authorization");
   if (authorization !== undefined) {
     return (await callerOfBearer(db, authorization)) ?? "refused";
   }
   const sessionId = getCookie(c, sessionCookieName);
-  const session = sessionId ? await callerOfSession(db, sessionId) : null;
-  if (session?.renewed && sessionId) {
-    setSessionCookie(c, sessionId, publicUrl);
-  }
-  return session?.caller ?? null;
+  return sessionId ? callerOfSession(db, sessionId) : null;
 }
 
 function rateLimited(c: Context<AppEnv>, surface: CountedSurface): Response {
@@ -114,14 +110,12 @@ function rateLimited(c: Context<AppEnv>, surface: CountedSurface): Response {
 
 export function resolveCaller(
   db: Database,
-  publicUrl: URL,
   now: Clock,
 ): MiddlewareHandler<AppEnv> {
   return async (c, next) => {
     const surface = countedSurface(c.req.path);
     if (surface === null) return next();
-    const presented =
-      surface === "api" ? await presentedCaller(c, db, publicUrl) : null;
+    const presented = surface === "api" ? await presentedCaller(c, db) : null;
     const caller = presented === "refused" ? null : presented;
     const bucket = bucketOf(caller, clientInfo(c).ip);
     if (bucket && !(await admitRequest(c, db, bucket, now()))) {
@@ -137,6 +131,22 @@ export const refuseUnknownCredentials: MiddlewareHandler<AppEnv> = async (
   c,
   next,
 ) => (c.get("credentialsRefused") ? problem(c, "unauthenticated") : next());
+
+export function renewSession(
+  db: Database,
+  publicUrl: URL,
+): MiddlewareHandler<AppEnv> {
+  return async (c, next) => {
+    const credential = c.get("caller")?.credential;
+    if (
+      credential?.kind === "session" &&
+      (await renewSessionOnceADay(db, credential.sessionId))
+    ) {
+      setSessionCookie(c, credential.sessionId, publicUrl);
+    }
+    return next();
+  };
+}
 
 export async function callerOfBearer(
   db: Database,
@@ -158,17 +168,14 @@ export async function callerOfBearer(
 async function callerOfSession(
   db: Database,
   sessionId: string,
-): Promise<{ caller: Caller; renewed: boolean } | null> {
+): Promise<Caller | null> {
   const session = await userOfSession(db, sessionId);
   const user = session ? await findUser(db, session.userId) : null;
   if (!session || !user) return null;
   return {
-    caller: {
-      actor: user,
-      scopes: scopesHeldBy(user.role),
-      credential: { kind: "session", sessionId },
-    },
-    renewed: session.renewed,
+    actor: user,
+    scopes: scopesHeldBy(user.role),
+    credential: { kind: "session", sessionId },
   };
 }
 

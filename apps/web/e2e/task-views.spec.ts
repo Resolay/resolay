@@ -393,7 +393,7 @@ test("a project whose tasks span two pages lists each task once in priority orde
 
   await page.route("**/api/v1/tasks?*sort=-updatedAt*", async (route) => {
     await new Promise((resolve) => setTimeout(resolve, 1_500));
-    await route.continue().catch(() => {});
+    await route.fallback().catch(() => {});
   });
   const menu = await openDisplay(page);
   await option(menu, "Ordering", "Recently updated").click();

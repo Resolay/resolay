@@ -299,7 +299,7 @@ test("while the server is slow, a description save, a status change and two labe
     if (route.request().method() === "PATCH") {
       await new Promise((resolve) => setTimeout(resolve, 800));
     }
-    await route.continue();
+    await route.fallback();
   });
 
   await page.getByRole("textbox", { name: "Description" }).click();
@@ -362,7 +362,7 @@ test("a property change waits for the server: two quick changes both save, a cha
     if (route.request().method() === "PATCH") {
       await new Promise((resolve) => setTimeout(resolve, 800));
     }
-    await route.continue();
+    await route.fallback();
   });
   await choose("Status", "Backlog", "Todo");
   await choose("Priority", "No priority", "High");

@@ -41,6 +41,29 @@ describe("the client address", () => {
     },
   );
 
+  test.each([
+    "10.0.0.5 ",
+    " 10.0.0.5",
+    "fe80::1%eth0 ",
+    "10.0.0.5 ",
+    "10.0.0.5\n",
+    "﻿10.0.0.5",
+  ])(
+    "a trusted proxy's address with whitespace other than a space or a tab around it (%j) is malformed, so the walk stops there and never reaches the entry to its left",
+    (hop) => {
+      const trusted = parseTrustedProxies("10.0.0.0/8, fe80::/10");
+      expect(clientAddress(trusted, "10.0.0.2", `6.6.6.6, ${hop}`)).toBe(
+        "10.0.0.2",
+      );
+    },
+  );
+
+  test("spaces and tabs around a hop are optional whitespace, so the hop still counts", () => {
+    expect(
+      clientAddress(proxies, "10.0.0.2", "6.6.6.6 ,\t 192.168.1.5 \t"),
+    ).toBe("6.6.6.6");
+  });
+
   test("when every hop is a trusted proxy, the client is the leftmost of them", () => {
     expect(clientAddress(proxies, "10.0.0.2", "10.0.0.9, 192.168.1.5")).toBe(
       "10.0.0.9",

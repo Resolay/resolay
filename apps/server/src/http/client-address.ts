@@ -29,6 +29,8 @@ export function parseTrustedProxies(value: string | undefined): TrustedProxies {
   return proxies;
 }
 
+const optionalWhitespaceAround = /^[ \t]+|[ \t]+$/g;
+
 const interfaceName = /^[A-Za-z0-9._-]{1,32}$/;
 
 function withoutZone(text: string): string | null {
@@ -54,7 +56,9 @@ export function clientAddress(
     return peerAddress;
   }
   let lastTrusted = peerAddress;
-  const hops = (forwardedFor ?? "").split(",").map((hop) => hop.trim());
+  const hops = (forwardedFor ?? "")
+    .split(",")
+    .map((hop) => hop.replace(optionalWhitespaceAround, ""));
   for (const hop of hops.toReversed()) {
     const address = withoutZone(hop);
     if (address === null) return lastTrusted;
