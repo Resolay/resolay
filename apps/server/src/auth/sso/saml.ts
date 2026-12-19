@@ -18,6 +18,7 @@ export const samlFlowLifetimeSeconds = 10 * 60;
 const flowLifetimeMs = samlFlowLifetimeSeconds * 1000;
 const acceptedClockSkewMs = 60 * 1000;
 const maxAssertionAgeMs = 5 * 60 * 1000;
+const databaseClockGraceMs = acceptedClockSkewMs;
 
 const emailNameIdFormat =
   "urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress";
@@ -75,7 +76,7 @@ function requestStore(db: Database, providerId: string): CacheProvider {
         .values({
           providerId,
           assertionId: assertionKey,
-          expiresAt: new Date(expiresAtMs),
+          expiresAt: new Date(expiresAtMs + databaseClockGraceMs),
         })
         .onConflictDoNothing()
         .returning({ assertionId: samlAssertion.assertionId });
@@ -189,14 +190,12 @@ function timely(data: ConfirmationData, nowMs: number): boolean {
 }
 
 function bearerConfirmationHolds(
-  subjects: VerifiedSubject[],
+  subject: VerifiedSubject,
   acsUrl: URL,
   inResponseTo: string | null,
   nowMs: number,
 ): boolean {
-  const confirmations = subjects.flatMap(
-    (subject) => subject.SubjectConfirmation ?? [],
-  );
+  const confirmations = subject.SubjectConfirmation ?? [];
   const dataOf = (confirmation: (typeof confirmations)[number]) =>
     (confirmation.SubjectConfirmationData ?? []).map((data) => data.$ ?? {});
   const confirmedForThisDelivery = confirmations
@@ -229,20 +228,31 @@ const acceptedDigestAlgorithms: ReadonlySet<string> = new Set([
 
 const signatureNamespace = "http://www.w3.org/2000/09/xmldsig#";
 
-function weakAlgorithmIn(received: Element): string | null {
-  const algorithmsOf = (name: string) =>
-    Array.from(received.getElementsByTagNameNS(signatureNamespace, name)).map(
-      (method) => method.getAttribute("Algorithm") ?? "",
-    );
-  return (
-    algorithmsOf("SignatureMethod").find(
-      (algorithm) => !acceptedSignatureAlgorithms.has(algorithm),
-    ) ??
-    algorithmsOf("DigestMethod").find(
-      (algorithm) => !acceptedDigestAlgorithms.has(algorithm),
-    ) ??
-    null
+const storedErrorMaxLength = 300;
+const echoedValueMaxLength = 80;
+
+function shortened(text: string, maxLength: number): string {
+  return text.length > maxLength ? `${text.slice(0, maxLength - 1)}…` : text;
+}
+
+function refusedAlgorithmIn(received: Element): string | null {
+  const firstRefused = (name: string, accepted: ReadonlySet<string>) =>
+    Array.from(received.getElementsByTagNameNS(signatureNamespace, name))
+      .map((method) => method.getAttribute("Algorithm") ?? "")
+      .find((algorithm) => !accepted.has(algorithm));
+  const named = (algorithm: string) =>
+    shortened(algorithm, echoedValueMaxLength) || "(none)";
+  const signature = firstRefused(
+    "SignatureMethod",
+    acceptedSignatureAlgorithms,
   );
+  if (signature !== undefined) {
+    return `The response uses the signature algorithm ${named(signature)}. Accepted are RSA-SHA256, RSA-SHA512 and RSA-PSS with SHA-256.`;
+  }
+  const digest = firstRefused("DigestMethod", acceptedDigestAlgorithms);
+  return digest === undefined
+    ? null
+    : `The response uses the digest algorithm ${named(digest)}. Accepted are SHA-256 and SHA-512.`;
 }
 
 function exactText(value: unknown): string | null {
@@ -280,18 +290,14 @@ export async function claimsOfResponse(
   const refused = (error: string): SamlAnswer => ({
     ok: false,
     reason: "response-refused",
-    error,
+    error: shortened(error, storedErrorMaxLength),
   });
   const received = parseXml(
     Buffer.from(samlResponse, "base64").toString("utf8"),
   )?.documentElement;
   if (!received) return refused("The response is not well-formed XML.");
-  const weakAlgorithm = weakAlgorithmIn(received);
-  if (weakAlgorithm !== null) {
-    return refused(
-      `The response uses the signature or digest algorithm ${weakAlgorithm || "(none)"}. Accepted are RSA-SHA256, RSA-SHA512 and RSA-PSS with SHA-256 for signatures, and SHA-256 and SHA-512 for digests.`,
-    );
-  }
+  const refusedAlgorithm = refusedAlgorithmIn(received);
+  if (refusedAlgorithm !== null) return refused(refusedAlgorithm);
 
   let profile: Awaited<
     ReturnType<SAML["validatePostResponseAsync"]>
@@ -305,14 +311,18 @@ export async function claimsOfResponse(
     const message = error instanceof Error ? error.message : String(error);
     return !provider.config.allowIdpInitiated &&
       !received.hasAttribute("InResponseTo")
-      ? { ok: false, reason: "unsolicited-response", error: message }
+      ? {
+          ok: false,
+          reason: "unsolicited-response",
+          error: shortened(message, storedErrorMaxLength),
+        }
       : refused(message);
   }
   if (!profile) return refused("The response carries no assertion.");
 
   if (received.getAttribute("Destination") !== acsUrl.href) {
     return refused(
-      `The response's Destination is ${received.getAttribute("Destination") || "missing"}, not ${acsUrl.href}.`,
+      `The response's Destination is ${shortened(received.getAttribute("Destination") || "missing", echoedValueMaxLength)}, not ${acsUrl.href}.`,
     );
   }
   const verified = VerifiedAssertion.safeParse(profile.getAssertion?.());
@@ -320,15 +330,28 @@ export async function claimsOfResponse(
     return refused("The verified assertion could not be read.");
   }
   const subjects = verified.data.Assertion.Subject ?? [];
-  const inResponseTo = received.hasAttribute("InResponseTo")
-    ? exactText(received.getAttribute("InResponseTo"))
-    : null;
-  if (!bearerConfirmationHolds(subjects, acsUrl, inResponseTo, Date.now())) {
+  const [onlySubject] = subjects;
+  if (subjects.length !== 1 || !onlySubject) {
+    return refused(
+      `The assertion has ${subjects.length} Subject elements. Exactly one is accepted.`,
+    );
+  }
+  const answersARequest = received.hasAttribute("InResponseTo");
+  const inResponseTo = answersARequest ? exactText(profile.inResponseTo) : null;
+  if (
+    answersARequest &&
+    inResponseTo !== received.getAttribute("InResponseTo")
+  ) {
+    return refused(
+      "The response's InResponseTo is not the verified one of its assertion.",
+    );
+  }
+  if (!bearerConfirmationHolds(onlySubject, acsUrl, inResponseTo, Date.now())) {
     return refused(
       `The assertion has no bearer subject confirmation that names ${acsUrl.href} as Recipient, is within its time window, and answers the same request as the response, or a confirmation names another Recipient.`,
     );
   }
-  const nameIds = subjects.flatMap((each) => each.NameID ?? []);
+  const nameIds = onlySubject.NameID ?? [];
   const subject = nameIds.length === 1 ? exactText(nameIds[0]?._) : null;
   if (subject === null) {
     return refused("The assertion's subject has no NameID, or more than one.");

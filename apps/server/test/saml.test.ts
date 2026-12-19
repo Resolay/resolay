@@ -427,16 +427,17 @@ describe("a SAML response is accepted once", () => {
     );
   });
 
-  test("an assertion with no ID cannot carry an accepted signature, so a validly signed response around it is refused", async () => {
+  test("a signed assertion with no ID attribute is refused, because it cannot be remembered against replay", async () => {
     const workspace = await workspaceWithSaml();
     const xml = workspace.idp.responseXml({
       ...nora,
       inResponseTo: null,
       assertionId: null,
-      signed: { response: true, assertion: false },
     });
-    expect(/<saml:Assertion [^>]*>/.exec(xml)?.[0]).toBe(
-      xml.match(/<saml:Assertion Version="2\.0" IssueInstant="[^"]+">/)?.[0],
+    const assertionTag = /<saml:Assertion [^>]*>/.exec(xml)?.[0] as string;
+    expect(assertionTag).not.toMatch(/ ID="/);
+    expect(/<saml:Assertion .*<\/saml:Assertion>/s.exec(xml)?.[0]).toContain(
+      "SignatureValue",
     );
     const before = await accountRows(workspace);
     const posted = await postResponse(workspace.app, encoded(xml));
@@ -444,11 +445,11 @@ describe("a SAML response is accepted once", () => {
     expect(await accountRows(workspace)).toEqual(before);
     expect(await rowCount(workspace, "saml_assertion")).toBe(0);
     expect((await lastAttempt(workspace)).detail.error).toBe(
-      "Invalid signature",
+      "The assertion has no ID, so it cannot be checked for replay",
     );
   });
 
-  test("the assertion ID is kept until NotOnOrAfter plus the 60 second clock skew, and the request row is spent", async () => {
+  test("the assertion ID is kept until NotOnOrAfter plus the 60 second clock skew, and 60 seconds more for the database clock", async () => {
     const workspace = await workspaceWithSaml();
     const notOnOrAfter = new Date(Date.now() + 90_000);
     const { posted } = await signInThroughStart(workspace, { notOnOrAfter });
@@ -458,7 +459,7 @@ describe("a SAML response is accepted once", () => {
     );
     expect(rows).toHaveLength(1);
     expect(rows[0].provider_id).toBe(workspace.providerId);
-    expect(rows[0].expires_at.getTime()).toBe(notOnOrAfter.getTime() + 60_000);
+    expect(rows[0].expires_at.getTime()).toBe(notOnOrAfter.getTime() + 120_000);
     expect(await rowCount(workspace, "saml_request")).toBe(0);
   });
 
@@ -579,6 +580,8 @@ describe("sign-in started at the identity provider", () => {
 
 describe("every check on a SAML response refuses before account resolution", () => {
   const minutes = (count: number) => new Date(Date.now() + count * 60_000);
+  const noTimelyConfirmation =
+    /^No valid subject confirmation found among those available in the SAML assertion$/;
   const refusals: [string, () => Partial<ResponseParts>, RegExp][] = [
     [
       "a Destination that is not the ACS URL",
@@ -603,22 +606,22 @@ describe("every check on a SAML response refuses before account resolution", () 
     [
       "an audience that is not the SP entity ID",
       () => ({ audience: "https://other.example.test/metadata" }),
-      /audience/i,
+      /^SAML assertion audience mismatch\. Expected: /,
     ],
     [
       "an expired assertion",
       () => ({ notBefore: minutes(-10), notOnOrAfter: minutes(-2) }),
-      /expired|NotOnOrAfter|subject confirmation/i,
+      noTimelyConfirmation,
     ],
     [
       "an assertion that is not valid yet",
       () => ({ notBefore: minutes(2), notOnOrAfter: minutes(10) }),
-      /not yet valid|NotBefore/i,
+      /^SAML assertion not yet valid$/,
     ],
     [
       "an assertion issued more than 5 minutes ago with its window still open",
       () => ({ issuedAt: minutes(-7), notBefore: minutes(-7) }),
-      /expired|subject confirmation|age/i,
+      noTimelyConfirmation,
     ],
     [
       "an unsigned response around a signed assertion",
@@ -643,7 +646,7 @@ describe("every check on a SAML response refuses before account resolution", () 
     [
       "an issuer that is not the provider's entity ID",
       () => ({ issuer: "https://rogue.example.test/saml" }),
-      /issuer/i,
+      /^Unknown SAML issuer\. Expected: https:\/\/idp\.example\.test\/saml Received: https:\/\/rogue\.example\.test\/saml$/,
     ],
   ];
 
@@ -731,7 +734,7 @@ describe("every check on a SAML response refuses before account resolution", () 
           InResponseTo: requestId,
         }),
       }),
-      /NotOnOrAfter|subject confirmation/,
+      /^Error parsing NotOnOrAfter: 'undefined' is not a valid date$/,
     ));
 
   test("a bearer confirmation that names no request on a response that answers one is refused", () =>
@@ -754,16 +757,21 @@ describe("every check on a SAML response refuses before account resolution", () 
           InResponseTo: "_another-request",
         }),
       }),
-      /InResponseTo|subject confirmation/,
+      /^InResponseTo does not match subjectInResponseTo$/,
     ));
 
-  test("a response signed with RSA-SHA1 is refused", () =>
+  test("a response signed with RSA-SHA1 over SHA-256 digests is refused for its signature algorithm", () =>
     refusedFor(
-      () => ({ signedUsing: sha1Algorithms }),
-      /^The response uses the signature or digest algorithm http:\/\/www\.w3\.org\/2000\/09\/xmldsig#(rsa-)?sha1\. Accepted are /,
+      () => ({
+        signedUsing: {
+          signature: sha1Algorithms.signature,
+          digest: sha256Algorithms.digest,
+        },
+      }),
+      /^The response uses the signature algorithm http:\/\/www\.w3\.org\/2000\/09\/xmldsig#rsa-sha1\. Accepted are RSA-SHA256, RSA-SHA512 and RSA-PSS with SHA-256\.$/,
     ));
 
-  test("a response signed with RSA-SHA256 over a SHA-1 digest is refused", () =>
+  test("a response signed with RSA-SHA256 over SHA-1 digests is refused for its digest algorithm", () =>
     refusedFor(
       () => ({
         signedUsing: {
@@ -771,8 +779,53 @@ describe("every check on a SAML response refuses before account resolution", () 
           digest: sha1Algorithms.digest,
         },
       }),
-      /^The response uses the signature or digest algorithm http:\/\/www\.w3\.org\/2000\/09\/xmldsig#(rsa-)?sha1\. Accepted are /,
+      /^The response uses the digest algorithm http:\/\/www\.w3\.org\/2000\/09\/xmldsig#sha1\. Accepted are SHA-256 and SHA-512\.$/,
     ));
+
+  test("an assertion with two Subject elements is refused", () =>
+    refusedFor(
+      (requestId) => ({
+        extraSubject: `<saml:Subject><saml:NameID Format="${persistentNameIdFormat}">root@example.com</saml:NameID>${subjectConfirmation(
+          "bearer",
+          {
+            NotOnOrAfter: inSeconds(120),
+            Recipient: acsUrl,
+            InResponseTo: requestId,
+          },
+        )}</saml:Subject>`,
+      }),
+      /^The assertion has 2 Subject elements\. Exactly one is accepted\.$/,
+    ));
+
+  test("the stored refusal text is capped at 300 characters and echoes at most 80 of an unverified value", async () => {
+    const workspace = await workspaceWithSaml();
+    const longAlgorithm = `urn:example:${"a".repeat(150_000)}`;
+    const xml = workspace.idp
+      .responseXml({ ...nora, inResponseTo: null })
+      .replace(sha256Algorithms.signature, longAlgorithm);
+    expectDenied(
+      await postResponse(workspace.app, encoded(xml)),
+      "response-refused",
+    );
+    const { error } = (await lastAttempt(workspace)).detail;
+    expect(error.length).toBeLessThanOrEqual(300);
+    expect(error).toBe(
+      `The response uses the signature algorithm ${longAlgorithm.slice(0, 79)}…. Accepted are RSA-SHA256, RSA-SHA512 and RSA-PSS with SHA-256.`,
+    );
+    const longDestination = `https://other.example.test/${"b".repeat(150_000)}`;
+    const elsewhere = await postResponse(
+      workspace.app,
+      workspace.idp.response({
+        ...nora,
+        inResponseTo: null,
+        destination: longDestination,
+      }),
+    );
+    expectDenied(elsewhere, "response-refused");
+    expect((await lastAttempt(workspace)).detail.error).toBe(
+      `The response's Destination is ${longDestination.slice(0, 79)}…, not ${acsUrl}.`,
+    );
+  });
 
   test("a response signed with RSA-SHA512 over SHA-512 digests is accepted", async () => {
     const workspace = await workspaceWithSaml();
@@ -1632,7 +1685,53 @@ describe("a SAML provider's configuration", () => {
     expectDenied(old.posted, "response-refused");
   });
 
-  test("a refresh or an update that changes the IdP entity ID is refused while identities are linked", async () => {
+  test("a metadata refresh that now names another IdP entity ID is refused while identities are linked, and keeps the stored certificates", async () => {
+    const workspace = await setUpWorkspace();
+    const idp = fakeSamlIdp({ acsUrl, entityId: spEntityId });
+    const other = fakeSamlIdp(
+      { acsUrl, entityId: spEntityId },
+      "https://other-idp.example.test/saml",
+    );
+    let served = idp;
+    const port = await serveMetadata(() => served.metadata());
+    const created = await create(workspace, {
+      fields: { metadata: `http://127.0.0.1:${port}/metadata` },
+      jit: { enabled: true, allowedDomains: [] },
+    });
+    const providerId = SamlIdentityProvider.parse(created.body).id;
+    expectSignedIn(
+      (await signInThroughStart({ ...workspace, idp, providerId })).posted,
+    );
+    served = other;
+    const refresh = () =>
+      send(
+        workspace.app,
+        "POST",
+        `/api/v1/admin/identity-providers/${providerId}/refresh-metadata`,
+        { as: workspace.admin },
+      );
+    const refused = await refresh();
+    expect(refused.status).toBe(409);
+    expect(Problem.parse(refused.body).type).toMatch(
+      /identity-provider-in-use$/,
+    );
+    const { rows } = await workspace.pool.query(
+      "SELECT config->>'idpEntityId' AS entity, config->'idpCerts' AS certs FROM identity_provider WHERE id = $1",
+      [providerId],
+    );
+    expect(rows).toEqual([
+      { entity: idp.entityId, certs: [idp.key.certificate] },
+    ]);
+    await workspace.pool.query("DELETE FROM user_identity");
+    const afterUnlink = await refresh();
+    expect(afterUnlink.status).toBe(200);
+    expect(SamlIdentityProvider.parse(afterUnlink.body).config).toMatchObject({
+      idpEntityId: other.entityId,
+      idpCerts: [other.key.certificate],
+    });
+  });
+
+  test("an update that changes the IdP entity ID is refused while identities are linked", async () => {
     const workspace = await workspaceWithSaml();
     expectSignedIn((await signInThroughStart(workspace)).posted);
     const other = fakeSamlIdp(
