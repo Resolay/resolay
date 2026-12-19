@@ -30,6 +30,7 @@ export type Credential =
 export type SectionName =
   | "workspace"
   | "people"
+  | "pending invitation"
   | "personal access token"
   | "agent"
   | "projects"
@@ -102,6 +103,8 @@ export type Manifest = {
   chats: ChatEndpoint[];
   handOff: HandOffTarget | null;
   identityFixture: IdentityFixture | null;
+  pendingInvite: { token: string; preview: Json } | null;
+  projectCounters: { id: string; key: string; nextNumber: number }[];
   events: Json[];
 };
 
@@ -138,6 +141,10 @@ const sectionGaps: Partial<
 > = {
   people: (manifest) =>
     credentialGaps(manifest, "member", "password", "the member's password"),
+  "pending invitation": (manifest) =>
+    manifest.pendingInvite?.token && manifest.pendingInvite.preview
+      ? []
+      : ["the pending invitation token and preview"],
   "personal access token": (manifest) =>
     credentialGaps(
       manifest,
@@ -154,8 +161,13 @@ const sectionGaps: Partial<
     ),
   "agent webhook": (manifest) => webhookGaps(manifest, "agent webhook"),
   "workspace webhook": (manifest) => webhookGaps(manifest, "workspace webhook"),
-  "tasks and hand-offs": (manifest) =>
-    manifest.handOff ? [] : ["the hand-off target"],
+  "tasks and hand-offs": (manifest) => [
+    ...(manifest.handOff ? [] : ["the hand-off target"]),
+    ...(manifest.projectCounters?.length === 2 &&
+    manifest.projectCounters.every((p) => p.id && p.key && p.nextNumber > 1)
+      ? []
+      : ["the two project counters"]),
+  ],
   "chat integrations": (manifest) =>
     (["slack", "discord"] as const)
       .filter(
@@ -173,6 +185,7 @@ const sectionGaps: Partial<
 export const firstReleaseWithSection: Record<SectionName, string> = {
   workspace: "0.1.0",
   people: "0.1.0",
+  "pending invitation": "0.1.0",
   "personal access token": "0.1.0",
   agent: "0.1.0",
   projects: "0.1.0",
@@ -251,6 +264,9 @@ const representativeReads: Record<SectionName, Record<string, RegExp>> = {
   agent: {
     "the agent list": new RegExp(`${apiRoot}/agents${pathEnd}`),
     "one agent": new RegExp(`${apiRoot}/agents/${idForm}${pathEnd}`),
+  },
+  "pending invitation": {
+    "the invite list": new RegExp(`${apiRoot}/invites${pathEnd}`),
   },
   projects: {
     "the project list": new RegExp(`${apiRoot}/projects${pathEnd}`),

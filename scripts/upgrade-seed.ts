@@ -22,6 +22,7 @@ import {
   getAgentRoute,
   getAgentWebhookRoute,
   getAuthPolicyRoute,
+  getInviteRoute,
   getNotificationSettingsRoute,
   getProjectRoute,
   getTaskGraphRoute,
@@ -74,6 +75,7 @@ import {
   type ChatEndpoint,
   type Credential,
   type Delivery,
+  differencesFromSeeded,
   type ExpectedGroup,
   everyItem,
   type FieldPath,
@@ -185,6 +187,7 @@ type World = {
   projects?: { engineering: SeededProject; operations: SeededProject };
   labels?: { api: string; web: string; flaky: string };
   tasks?: SeededTasks;
+  pendingInvite?: { token: string; preview: Json };
 };
 
 type ExpectedInbox = { caller: CallerName; groups: ExpectedGroup[] };
@@ -195,6 +198,7 @@ type SeededPart = {
   chats?: Omit<ChatEndpoint, "section">[];
   handOff?: HandOffTarget;
   identityFixture?: IdentityFixture;
+  projectCounters?: Manifest["projectCounters"];
   inboxes?: ExpectedInbox[];
 };
 
@@ -394,9 +398,23 @@ const sections: Section[] = [
       });
       await enlist(world, "member", passwordOf(memberAccount));
       ok("the invited member accepts and signs in with a password");
-      await admin.call(createInviteRoute, {
+      const pending = await admin.call(createInviteRoute, {
         body: { email: "invitee@example.test", role: "admin" },
       });
+      const pendingToken = new URLSearchParams(
+        new URL(textAt(pending, "url")).hash.slice(1),
+      ).get("token");
+      if (!pendingToken)
+        throw new Error("The pending invite URL carries no token.");
+      world.pendingInvite = {
+        token: pendingToken,
+        preview: {
+          email: "invitee@example.test",
+          role: "admin",
+          expiresAt: textAt(pending, "expiresAt"),
+          passwordSignIn: true,
+        },
+      };
       return {
         snapshots: [
           read("admin", meRoute),
@@ -406,6 +424,24 @@ const sections: Section[] = [
           read("member", listActorsRoute, { query: whole }),
         ],
       };
+    },
+  },
+  {
+    name: "pending invitation",
+    needs: [getInviteRoute, listInvitesRoute],
+    seed: async (world) => {
+      if (!world.pendingInvite)
+        throw new Error("The pending invitation was not seeded.");
+      const preview = await sessionCaller(baseUrl, "admin").call(
+        getInviteRoute,
+        { params: { token: world.pendingInvite.token } },
+      );
+      if (differencesFromSeeded(world.pendingInvite.preview, preview).length)
+        throw new Error(
+          "The pending invitation preview does not match the invitation.",
+        );
+      world.pendingInvite.preview = preview;
+      return { snapshots: [read("admin", listInvitesRoute, { query: whole })] };
     },
   },
   {
@@ -693,11 +729,19 @@ const sections: Section[] = [
       const agent = callerOf(world, "agent");
       const { engineering, operations } = seeded(world, "projects");
       const labels = seeded(world, "labels");
+      const highestNumbers = new Map<string, number>();
       const create = async (
         as: SignedIn,
         body: RequestOptions<typeof createTaskRoute>["body"],
-      ) =>
-        textAt(await as.caller.call(createTaskRoute, { body }), "task", "id");
+      ) => {
+        const result = await as.caller.call(createTaskRoute, { body });
+        const number = numberAt(result, "task", "number");
+        highestNumbers.set(
+          body.projectId,
+          Math.max(highestNumbers.get(body.projectId) ?? 0, number),
+        );
+        return textAt(result, "task", "id");
+      };
       const update = (
         as: SignedIn,
         ref: string,
@@ -792,6 +836,11 @@ const sections: Section[] = [
         retiredExporter,
       };
       return {
+        projectCounters: [engineering, operations].map(({ id, key }) => ({
+          id,
+          key,
+          nextNumber: (highestNumbers.get(id) ?? 0) + 1,
+        })),
         handOff: {
           taskId: csvExport,
           agentId: agent.id,
@@ -1245,6 +1294,11 @@ try {
     handOff: parts.find((part) => part.handOff)?.handOff ?? null,
     identityFixture:
       parts.find((part) => part.identityFixture)?.identityFixture ?? null,
+    pendingInvite: parts.some((part) => part.section === "pending invitation")
+      ? (world.pendingInvite ?? null)
+      : null,
+    projectCounters:
+      parts.find((part) => part.projectCounters)?.projectCounters ?? [],
     events,
   };
   const gaps = manifestGaps(manifest, startPoint);

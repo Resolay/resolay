@@ -1,5 +1,7 @@
 import {
   createCommentRoute,
+  createTaskRoute,
+  getInviteRoute,
   getTaskRoute,
   listCommentsRoute,
   listIdentitiesRoute,
@@ -28,6 +30,7 @@ import {
   readManifest,
   type SignedIn,
   seqsRunFromOneWithoutGap,
+  sessionCaller,
   signIn,
   startPointFromEnvironment,
   startReceiver,
@@ -122,6 +125,46 @@ try {
       const differences = differencesFromSeeded(snapshot.body, current);
       if (differences.length > 0) throw new Error(described(differences));
       ok(`${record} reads back as seeded`);
+    });
+  }
+
+  const pendingInvite = manifest.pendingInvite;
+  if (pendingInvite) {
+    await step("the pending invitation preview", async () => {
+      const preview = await sessionCaller(baseUrl, "admin").call(
+        getInviteRoute,
+        { params: { token: pendingInvite.token } },
+      );
+      const differences = differencesFromSeeded(pendingInvite.preview, preview);
+      if (differences.length) throw new Error(described(differences));
+      ok("the pending invitation token resolves to its seeded preview");
+    });
+  }
+
+  const createdTasks: { id: string; projectId: string }[] = [];
+  for (const project of manifest.projectCounters) {
+    await step(`the next task in ${project.key}`, async () => {
+      const title = "Created after the upgrade";
+      const admin = callerOf("admin").caller;
+      const created = await admin.call(createTaskRoute, {
+        body: { projectId: project.id, title },
+      });
+      const id = textAt(created, "task", "id");
+      createdTasks.push({ id, projectId: project.id });
+      const expected = {
+        id,
+        projectId: project.id,
+        number: project.nextNumber,
+        identifier: `${project.key}-${project.nextNumber}`,
+        title,
+      };
+      const differences = differencesFromSeeded(expected, at(created, "task"));
+      const readBack = await admin.call(getTaskRoute, { params: { ref: id } });
+      differences.push(...differencesFromSeeded(expected, readBack));
+      if (differences.length) throw new Error(described(differences));
+      ok(
+        `the next task in ${project.key} has identifier ${expected.identifier} and reads back`,
+      );
     });
   }
 
@@ -284,6 +327,25 @@ try {
       return appendedAfterSeed;
     })) ?? [];
 
+  await step("the events of the new tasks", async () => {
+    const missing = createdTasks.filter(
+      ({ id, projectId }) =>
+        !appended.some(
+          (event) =>
+            valueAt(event, "type") === "task.created" &&
+            valueAt(event, "taskId") === id &&
+            valueAt(event, "projectId") === projectId,
+        ),
+    );
+    if (missing.length)
+      throw new Error(
+        `the event log lacks task.created for ${missing.map(({ id }) => id).join(", ")}`,
+      );
+    ok(
+      `the event log holds task.created for each of the ${createdTasks.length} new tasks`,
+    );
+  });
+
   if (handOff) {
     const note = writtenNote();
     const delegated = appended.find(
@@ -359,7 +421,7 @@ try {
           }
         }
         ok(
-          `the ${webhook.section} delivers the hand-off and the comment, signed with its seeded secret, each with the id, type, task, subject, actor and payload ids that the API lists`,
+          `the ${webhook.section} delivers the hand-off and the comment, signed with its seeded secret, each with the id, type, task, subject, actor payload ids, comment body and hand-off body that the API lists`,
         );
       });
     }

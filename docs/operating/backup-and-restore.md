@@ -147,7 +147,7 @@ The steps restore the dump into a second database first. The working database st
    docker compose port resolay 3000
    ```
 
-   `/readyz` answers `{"status":"ready"}` once every migration is applied. While `curl` fails or prints another status, wait and run it again, and do not go on before it prints `ready`. If it never does, read `docker compose logs resolay`.
+   After Compose has started, retry the readiness command until `/readyz` answers HTTP 200 with the exact JSON body `{"status":"ready"}`. It answers HTTP 503 while the database is unavailable or migrations are pending. Do not go on until it is ready; if it never becomes ready, read `docker compose logs resolay`.
 
    The last two commands must print `api` and `127.0.0.1:3000`. `--no-build` makes Compose run the image that `compose.yaml` names and never build one from the checkout.
 

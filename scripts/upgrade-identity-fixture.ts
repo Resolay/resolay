@@ -46,6 +46,7 @@ export function identityFixtureSql(fixture: IdentityFixture): string {
           `('${uuid("identity ID", row.id)}', '${userId}', '${providerId}', '${row.subject}', '${row.linkedAt}'${marks[index] ?? ""})`,
       )
       .join(",\n        ");
+  const flagsPreservedWhenMigrationAlreadyApplied = [", false", ", true"];
   return `DO $upgrade_identity_fixture$
 BEGIN
   IF EXISTS (
@@ -57,7 +58,7 @@ BEGIN
     EXECUTE $insert_marked$
       INSERT INTO user_identity (id, user_id, provider_id, subject, linked_at, predates_one_per_provider)
       VALUES
-        ${values([", false", ", true"])}
+        ${values(flagsPreservedWhenMigrationAlreadyApplied)}
     $insert_marked$;
   ELSE
     INSERT INTO user_identity (id, user_id, provider_id, subject, linked_at)

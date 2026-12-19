@@ -339,6 +339,11 @@ const completeManifest: Manifest = {
   })),
   handOff: { taskId: "t1", agentId: "a1", agentHandle: "agent" },
   identityFixture: null,
+  pendingInvite: null,
+  projectCounters: [
+    { id: "p1", key: "ONE", nextNumber: 2 },
+    { id: "p2", key: "TWO", nextNumber: 2 },
+  ],
   events: [{ seq: 1 }],
 };
 
@@ -570,4 +575,36 @@ test("a hand-off delivery with the right note id and another note text differs a
       },
     }).map(({ path }) => path),
   ).toEqual(["$.handoffBody"]);
+});
+
+test("a pending invitation requires its token and preview", () => {
+  const manifest = {
+    ...completeManifest,
+    sections: ["pending invitation"] as Manifest["sections"],
+    snapshots: [
+      {
+        section: "pending invitation" as const,
+        caller: "admin" as const,
+        path: "/api/v1/invites",
+        body: null,
+      },
+    ],
+  };
+  expect(manifestGaps(manifest, "0.0.1")).toContain(
+    "the pending invitation token and preview",
+  );
+  expect(
+    manifestGaps(
+      {
+        ...manifest,
+        pendingInvite: { token: "token", preview: { email: "a@example.test" } },
+      },
+      "0.0.1",
+    ),
+  ).not.toContain("the pending invitation token and preview");
+});
+
+test("the task section requires both project counters", () => {
+  const manifest = { ...completeManifest, projectCounters: [] };
+  expect(manifestGaps(manifest, "0.0.1")).toContain("the two project counters");
 });
