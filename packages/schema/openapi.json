@@ -20369,6 +20369,16 @@
                 }
               }
             }
+          },
+          "422": {
+            "description": "The URL is not https, or it resolves to a private address that `RESOLAY_EGRESS_ALLOW` does not list.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
         }
       }
@@ -20471,6 +20481,16 @@
               "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/BodyTooLargeProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The URL is not https, or it resolves to a private address that `RESOLAY_EGRESS_ALLOW` does not list.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
                 }
               }
             }

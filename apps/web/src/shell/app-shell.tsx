@@ -1,4 +1,8 @@
-import { logoutRoute, type Project } from "@resolay/schema";
+import {
+  accountSecurityPath,
+  logoutRoute,
+  type Project,
+} from "@resolay/schema";
 import {
   useMutation,
   useQuery,
@@ -29,10 +33,12 @@ import {
   managesProject,
   meQuery,
   projectsQuery,
+  totpQuery,
   unreadInboxBadgeQuery,
 } from "../api.ts";
 import { renewPushAtStart } from "../browser-push.ts";
 import { forgetComposeDraft } from "../compose-draft.ts";
+import { showsTwoFactorBanner } from "../two-factor.ts";
 import { Chevron } from "../ui/chevron.tsx";
 import { Dialog, DialogTrigger, DrawerContent } from "../ui/dialog.tsx";
 import { KeystoneMark } from "../ui/keystone-mark.tsx";
@@ -44,6 +50,7 @@ import {
   MenuSeparator,
   MenuTrigger,
 } from "../ui/menu.tsx";
+import { Banner } from "../ui/offline-banner.tsx";
 import { CommandHost, useCommandHost } from "./command-host.tsx";
 
 export function AppShell() {
@@ -60,10 +67,11 @@ export function AppShell() {
       select: () => true,
     }) ?? false;
   const backToApp = useLastPageOutsideSettings();
+  const wide = useWideEnoughForTheSidebar();
   return (
     <CommandHost>
-      {useWideEnoughForTheSidebar() ? (
-        <div className="flex">
+      <div className={wide ? "flex" : undefined}>
+        {wide ? (
           <aside className="sticky top-0 flex h-dvh w-rail shrink-0 flex-col border-line border-r">
             {inSettings ? (
               <SettingsNav backToApp={backToApp} />
@@ -74,12 +82,7 @@ export function AppShell() {
               />
             )}
           </aside>
-          <main className="min-w-0 flex-1">
-            <Outlet />
-          </main>
-        </div>
-      ) : (
-        <>
+        ) : (
           <header className="sticky top-0 z-30 flex h-12 items-center gap-1 border-line border-b bg-surface px-2">
             {inSettings ? (
               <NavigationDrawer
@@ -119,12 +122,29 @@ export function AppShell() {
               </>
             )}
           </header>
+        )}
+        <div className={wide ? "min-w-0 flex-1" : undefined}>
+          <TwoFactorBanner />
           <main>
             <Outlet />
           </main>
-        </>
-      )}
+        </div>
+      </div>
     </CommandHost>
+  );
+}
+
+function TwoFactorBanner() {
+  const { data: me } = useSuspenseQuery(meQuery);
+  const { data: totp } = useQuery({ ...totpQuery, enabled: me.breakGlass });
+  if (!showsTwoFactorBanner(me, totp)) return null;
+  return (
+    <Banner>
+      Turn on two-factor authentication for this account.{" "}
+      <Link to={accountSecurityPath} className="font-medium text-ink underline">
+        Go to Security &amp; access
+      </Link>
+    </Banner>
   );
 }
 

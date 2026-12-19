@@ -27,6 +27,9 @@ const privateIpv4 = fc.oneof(
   ipv4(fc.constant(172), fc.integer({ min: 16, max: 31 })),
   ipv4(fc.constant(192), fc.constant(168)),
   ipv4(fc.constant(100), fc.integer({ min: 64, max: 127 })),
+  octet.map((last) => `192.0.0.${last}`),
+  ipv4(fc.constant(198), fc.integer({ min: 18, max: 19 })),
+  ipv4(fc.integer({ min: 224, max: 255 })),
 );
 
 const publicIpv4 = ipv4(
@@ -36,7 +39,7 @@ const publicIpv4 = ipv4(
 describe("the outbound address rule", () => {
   const none = parseEgressAllow(undefined);
 
-  test("every private, loopback, link-local, and shared IPv4 address is blocked, plain or IPv4-mapped", () => {
+  test("every private, loopback, link-local, shared, reserved, and multicast IPv4 address is blocked, plain or IPv4-mapped", () => {
     fc.assert(
       fc.property(privateIpv4, (address) => {
         expect(isPrivateAddress(address)).toBe(true);
@@ -61,6 +64,76 @@ describe("the outbound address rule", () => {
       expect(isPrivateAddress(address)).toBe(true);
     }
     expect(isPrivateAddress("2606:4700::1111")).toBe(false);
+  });
+
+  test("the outbound rule refuses reserved, multicast, NAT64, 6to4, Teredo, IPv4-translated and IPv4-compatible addresses", () => {
+    for (const address of [
+      "192.0.0.1",
+      "198.18.0.1",
+      "198.19.255.254",
+      "224.0.0.1",
+      "239.255.255.250",
+      "240.0.0.1",
+      "255.255.255.255",
+      "::ffff:255.255.255.255",
+      "::7f00:1",
+      "::a9fe:a9fe",
+      "::808:808",
+      "64:ff9b::7f00:1",
+      "64:ff9b::808:808",
+      "64:ff9b:1::a00:1",
+      "2002:7f00:1::1",
+      "2001::1",
+      "2001:0:4136:e378:8000:63bf:3fff:fdd2",
+      "2001:1::1",
+      "2001:1ff:ffff::1",
+      "::ffff:0:7f00:1",
+      "ff02::1",
+      "ff05::1:3",
+      "fec0::1",
+      "fe80::1%eth0",
+    ]) {
+      expect(isPrivateAddress(address), address).toBe(true);
+      expect(destinationAllowed(none, "example.test", address), address).toBe(
+        false,
+      );
+    }
+    for (const address of [
+      "192.0.1.1",
+      "198.17.255.255",
+      "198.20.0.1",
+      "223.255.255.254",
+      "2001:4860:4860::8888",
+      "2001:200::1",
+      "2003::1",
+      "64:ff9a::1",
+    ]) {
+      expect(isPrivateAddress(address), address).toBe(false);
+    }
+  });
+
+  test("a string that is not an IP address in canonical notation counts as private", () => {
+    for (const address of [
+      "0177.0.0.1",
+      "2130706433",
+      "0x7f000001",
+      "127.1",
+      "example.test",
+      "",
+    ]) {
+      expect(isPrivateAddress(address), address).toBe(true);
+      expect(destinationAllowed(none, "example.test", address), address).toBe(
+        false,
+      );
+    }
+  });
+
+  test("a URL host in octal, decimal, hex, or short IPv4 notation is checked as the address it means", () => {
+    for (const host of ["0177.0.0.1", "2130706433", "0x7f000001", "127.1"]) {
+      const address = hostOf(new URL(`https://${host}/`));
+      expect(address).toBe("127.0.0.1");
+      expect(isPrivateAddress(address)).toBe(true);
+    }
   });
 
   test("a listed IP, CIDR, hostname, or suffix lets a private destination through", () => {

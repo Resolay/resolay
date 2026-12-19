@@ -135,14 +135,14 @@ async function countEarliestIdentityAtProvider(
 
 export function registerSsoRoutes(
   app: OpenAPIHono<AppEnv>,
-  { db, publicUrl, secretKey }: AppDependencies,
+  { db, publicUrl, secretKey, egressAllow }: AppDependencies,
 ): void {
   const appUrl = (path: string, query: Record<string, string> = {}) => {
     const url = new URL(path, publicUrl);
     url.search = new URLSearchParams(query).toString();
     return url.href;
   };
-  const discover = discoveryCache();
+  const discover = discoveryCache(egressAllow);
 
   const recordAttempt = (
     c: Context<AppEnv>,

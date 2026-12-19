@@ -10,6 +10,7 @@ import {
   getSignInLinkRoute,
   getTaskRoute,
   getTaskTimelineRoute,
+  getTotpRoute,
   getWebhookRoute,
   getWorkspaceRoute,
   instanceRoute,
@@ -59,6 +60,7 @@ import { type Display, type DisplayView, sortOf } from "./display-options.ts";
 import { unreadBadgeOf, unreadBadgePageSize } from "./inbox.ts";
 import { type MyTasksView, myTasksRequests } from "./my-tasks.ts";
 import { mergeInSortOrder, uniqueById } from "./task-list.ts";
+import type { ShownTotpStatus } from "./two-factor.ts";
 import { deliveriesPageSize, olderDeliveriesBefore } from "./webhooks.ts";
 
 export const offlineMessage = "You're offline. Showing saved data.";
@@ -299,6 +301,12 @@ export const hasPasswordQuery = queryOptions({
     const me = await api.request(meRoute, { signal });
     return me.kind === "human" && me.hasPassword;
   },
+});
+
+export const totpQuery = queryOptions({
+  queryKey: ["me", "totp"],
+  queryFn: ({ signal }): Promise<ShownTotpStatus> =>
+    api.request(getTotpRoute, { signal }),
 });
 
 export const linkedIdentitiesQuery = queryOptions({

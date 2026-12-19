@@ -1,11 +1,11 @@
-import type { Invite, User, WorkspaceRole } from "@resolay/schema";
+import type { Invite, ListedUser, User, WorkspaceRole } from "@resolay/schema";
 
 export type Lock = null | "break-glass" | "self";
 
 export type MemberRow =
   | {
       kind: "person";
-      user: User;
+      user: ListedUser;
       status: "active" | "suspended";
       lock: Lock;
     }
@@ -31,7 +31,7 @@ function lockOf(user: User, me: Pick<User, "id">): Lock {
 }
 
 export function memberRowsOf(
-  users: readonly User[],
+  users: readonly ListedUser[],
   invites: readonly Invite[],
   me: Pick<User, "id">,
 ): MemberRow[] {
@@ -93,12 +93,14 @@ export type MemberAction =
   | { kind: "change-role"; user: User }
   | { kind: "suspend"; user: User }
   | { kind: "unsuspend"; user: User }
+  | { kind: "reset-two-factor"; user: User }
   | { kind: "revoke"; invite: Invite };
 
 export const actionLabels: Record<MemberAction["kind"], string> = {
   "change-role": "Change role…",
   suspend: "Suspend user…",
   unsuspend: "Unsuspend user…",
+  "reset-two-factor": "Reset two-factor authentication…",
   revoke: "Revoke invite",
 };
 
@@ -109,5 +111,13 @@ export function actionsOf(row: MemberRow): MemberAction[] {
   return [
     { kind: "change-role", user },
     { kind: row.status === "active" ? "suspend" : "unsuspend", user },
+    ...(user.totpEnabled ? [{ kind: "reset-two-factor", user } as const] : []),
   ];
+}
+
+export function withoutTwoFactor(
+  user: ListedUser,
+  resetId: string,
+): ListedUser {
+  return user.id === resetId ? { ...user, totpEnabled: false } : user;
 }
