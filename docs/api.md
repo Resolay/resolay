@@ -2,11 +2,11 @@
 
 ## Authentication
 
-| Caller  | Credential                                                                                                                                                                                                                    |
-| ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Browser | `resolay_session` cookie from `POST /api/v1/auth/login`. It expires 30 days after it was last renewed, and use renews it at most once a day. State-changing requests must send an `Origin` that matches `RESOLAY_PUBLIC_URL`. |
-| Scripts | `Authorization: Bearer rsp_…`, a personal access token. Create and revoke tokens from a signed-in session with `POST` and `DELETE /api/v1/me/tokens`. A token expires after 90 days unless set otherwise.                     |
-| Agents  | `Authorization: Bearer rso_…`, an access token the agent gets from `POST /oauth/token` with its client ID and secret. See [Agents](agents.md).                                                                                |
+| Caller  | Credential                                                                                                                                                                                                                              |
+| ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Browser | `resolay_session` cookie from `POST /api/v1/auth/login`. It expires 30 days after it was last renewed, and use renews it at most once a day. State-changing requests must send an `Origin` that matches `RESOLAY_PUBLIC_URL`.           |
+| Scripts | `Authorization: Bearer rsp_…`, a personal access token. From a signed-in session, create a token with `POST /api/v1/me/tokens` and revoke one with `DELETE /api/v1/me/tokens/{id}`. A token expires after 90 days unless set otherwise. |
+| Agents  | `Authorization: Bearer rso_…`, an access token the agent gets from `POST /oauth/token` with its client ID and secret. See [Agents](agents.md).                                                                                          |
 
 Token scopes are `read`, `tasks:write`, `comments:write`, `webhooks:manage`, and `admin`. A token never holds a scope its user lacks. `GET /api/v1/me` answers the caller, a person or an agent, with the `scopes` of the credentials it sent and the `projects` it has joined. Failed sign-ins are limited within any 15 minutes: 10 for one email from one address, 30 for one email from any address, and 100 from one address across all emails. For these limits, an IPv6 address stands for its whole /64. Client authentications at `/oauth/token` have the same three limits for a client ID, counted apart from sign-ins. Past a limit the server answers `429` with `Retry-After` until the oldest counted failure is 15 minutes old, without checking the password or secret.
 

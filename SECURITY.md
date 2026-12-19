@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-Security fixes go into the newest minor version. The minor version before it also gets security fixes for 3 months after the newer one is released.
+While Resolay is on `0.x`, security fixes go into the newest minor version only, as a new patch release.
 
 Older versions get no security fixes. [RELEASING.md](RELEASING.md) explains version numbers and image tags.
 

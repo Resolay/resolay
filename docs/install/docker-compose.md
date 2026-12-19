@@ -12,7 +12,9 @@ docker compose up --detach
 curl http://localhost:3000/readyz
 ```
 
-Keep both values. Every later `docker compose` command needs them in its environment, and `RESOLAY_SECRET_KEY` belongs with your backups. See [Backup and restore](../operating/backup-and-restore.md).
+Keep both values. Every later `docker compose` command needs them in its environment. A restore also needs `RESOLAY_SECRET_KEY`, so keep the key in a secret store, separate from the database dumps. See [Backup and restore](../operating/backup-and-restore.md).
+
+These commands publish port 3000 on every interface of the host, without TLS. On a host that others can reach, write the override file of [Put a reverse proxy with TLS in front](reverse-proxy.md) before the first `docker compose up`.
 
 The stack has two services:
 

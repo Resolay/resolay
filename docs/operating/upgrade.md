@@ -2,32 +2,52 @@
 
 An upgrade replaces the image. The server migrates the database when the new version starts.
 
-1. Read the notes of each [release](https://github.com/Resolay/resolay/releases) between your version and the new one. A new minor version can carry a breaking change or a migration. [Stability and deprecation](../api.md#stability-and-deprecation) says what can change in the API.
-2. [Back up](backup-and-restore.md#back-up) the database.
-3. Set the new tag as the `image` of the `resolay` service in `docker/compose.yaml`, such as `ghcr.io/resolay/resolay:0.2`. A tag of the form `X.Y` follows the patches of that minor version. [RELEASING.md](https://github.com/Resolay/resolay/blob/main/RELEASING.md#images) lists the tags.
-4. Pull the image and start it, from the `docker` directory:
+The steps use exact versions of the form `X.Y.Z`, so that the server, the agents' side, and a rollback all name the same release.
+
+1. Note the version that runs now. You need it to go back:
+
+   ```sh
+   docker compose exec resolay resolay-server version
+   ```
+
+2. Read the notes of each [release](https://github.com/Resolay/resolay/releases) between your version and the new one. A new minor version can carry a breaking change or a migration. [Stability and deprecation](../api.md#stability-and-deprecation) says what can change in the API.
+3. [Back up](backup-and-restore.md#back-up) the database.
+4. Set the new version as the `image` of the `resolay` service in `docker/compose.yaml`, as `ghcr.io/resolay/resolay:X.Y.Z`. [RELEASING.md](https://github.com/Resolay/resolay/blob/main/RELEASING.md#images) lists the tags.
+5. Pull the image and start it, from the `docker` directory:
 
    ```sh
    docker compose pull resolay
    docker compose up --detach
    ```
 
-5. Check the result. `/readyz` answers `200` when every migration is applied, and the first line of the server's log names the new version:
+6. Check the result. `/readyz` answers `200` when every migration is applied, and `version` prints the new version:
 
    ```sh
    curl http://localhost:3000/readyz
    docker compose exec resolay resolay-server version
    ```
 
-6. Update the agents' side in the same step. The SDK, the MCP server, and the CLI carry the server's version. They are not published to a package registry, so build them from the same release tag:
+7. Update the agents' side in the same step. The SDK, the MCP server, and the CLI carry the server's version. They are not published to a package registry, so build them from the tag of the same version, `vX.Y.Z`:
 
    ```sh
    git fetch --tags
-   git checkout v0.2.0
+   git checkout vX.Y.Z
    pnpm install
    pnpm build
    ```
 
 The server applies pending migrations on start, under a Postgres advisory lock, so several replicas can start at once.
 
-Downgrades are not supported. To go back, [restore](backup-and-restore.md#restore) the backup from before the upgrade and run the earlier image.
+## Go back to the earlier version
+
+Downgrades are not supported. To go back, restore the backup from step 3. Everything written since that backup is lost.
+
+1. Stop the server:
+
+   ```sh
+   docker compose stop resolay
+   ```
+
+2. Set the `image` of the `resolay` service back to the exact version from step 1. Do this before anything starts the server again. The new version would migrate the restored database at once.
+3. [Restore](backup-and-restore.md#restore) the backup. Its step that starts the server then starts the earlier version.
+4. Build the agents' side from the tag of the earlier version.

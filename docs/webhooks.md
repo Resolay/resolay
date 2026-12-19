@@ -18,3 +18,5 @@ RESOLAY_EGRESS_ALLOW=agents.lan,*.internal,10.0.5.0/24,fd00:1::/64
 ```
 
 Entries are IP addresses, CIDR blocks, exact hostnames, or `*.suffix` names. A listed destination may also use plain `http`. The server refuses to start when an entry does not parse, and names it. Saving a URL the rule blocks answers `422 egress-blocked`, and a blocked send is recorded as a failed attempt whose `lastError` in `GET /api/v1/webhooks/{id}/deliveries` is `egress-blocked`.
+
+The endpoint of a Web Push subscription passes the same rule, once when a browser registers it and again on every send.
