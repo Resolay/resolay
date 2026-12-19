@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { expect, type Page, test } from "@playwright/test";
+import type { Page } from "@playwright/test";
 import {
   createCommentRoute,
   createProjectRoute,
@@ -10,12 +10,20 @@ import {
   updateTaskRoute,
 } from "@resolay/schema";
 import { signedInApi } from "./api.ts";
+import { expect, test } from "./every-browser.ts";
 import { admin, serverUrl } from "./instance.ts";
 import { newReader, type Reader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { openWorkspaceMenu } from "./workspace-menu.ts";
 
 const offlineMessage = "You're offline. Showing saved data.";
+
+function skipWhereTheWorkerStaysOnline(browserName: string) {
+  test.skip(
+    browserName === "firefox",
+    "Playwright's Firefox keeps the service worker's own requests online under context.setOffline(true), so the worker never falls back to its saved answers",
+  );
+}
 
 function untilControlled(page: Page) {
   return page.waitForFunction("navigator.serviceWorker.controller !== null");
@@ -150,8 +158,10 @@ test("the browser reads the manifest the sign-in page links to without errors", 
 test("after one online visit, My tasks and the Inbox open offline with their saved lists under the offline banner, which goes away back online", async ({
   page,
   context,
+  browserName,
 }) => {
-  const title = `Pack the tent ${randomBytes(4).toString("hex")}`;
+  skipWhereTheWorkerStaysOnline(browserName);
+  const title = `Pack the tent${randomBytes(4).toString("hex")}`;
   const reader = await readerHolding(title);
   await signInWithTheWorker(page, reader.credentials);
   await expect(page.getByRole("link", { name: title })).toBeVisible();
@@ -178,8 +188,10 @@ test("after one online visit, My tasks and the Inbox open offline with their sav
 test("offline, My tasks > Assigned opens from its saved list, and the tabs that are not saved say so instead of showing an empty list", async ({
   page,
   context,
+  browserName,
 }) => {
-  const title = `Stake the tomatoes ${randomBytes(4).toString("hex")}`;
+  skipWhereTheWorkerStaysOnline(browserName);
+  const title = `Stake the tomatoes${randomBytes(4).toString("hex")}`;
   const reader = await readerHolding(title);
   await signInWithTheWorker(page, reader.credentials);
   await expect(page.getByRole("link", { name: title })).toBeVisible();
@@ -208,8 +220,10 @@ test("offline, My tasks > Assigned opens from its saved list, and the tabs that 
 test("a recently opened task page opens offline with its comments", async ({
   page,
   context,
+  browserName,
 }) => {
-  const title = `Fold the map ${randomBytes(4).toString("hex")}`;
+  skipWhereTheWorkerStaysOnline(browserName);
+  const title = `Fold the map${randomBytes(4).toString("hex")}`;
   const task = await newTask(title);
   await (await signedInApi(admin)).request(createCommentRoute, {
     params: { ref: task.identifier },
@@ -259,8 +273,10 @@ test("a comment written offline fails with the offline message, and nothing is s
 test("signing out clears the person's saved data, so the next visit offline shows none of their tasks", async ({
   page,
   context,
+  browserName,
 }) => {
-  const title = `Water the plants ${randomBytes(4).toString("hex")}`;
+  skipWhereTheWorkerStaysOnline(browserName);
+  const title = `Water the plants${randomBytes(4).toString("hex")}`;
   const reader = await readerHolding(title);
   await signInWithTheWorker(page, reader.credentials);
   await expect(page.getByRole("link", { name: title })).toBeVisible();
@@ -287,7 +303,9 @@ test("signing out clears the person's saved data, so the next visit offline show
 test("when a second person's session replaces the first person's, the first person's saved data is cleared before the second person's is saved", async ({
   page,
   context,
+  browserName,
 }) => {
+  skipWhereTheWorkerStaysOnline(browserName);
   const suffix = randomBytes(4).toString("hex");
   const first = await readerHolding(`Book the ferry ${suffix}`);
   const second = await readerHolding(`Rent the bikes ${suffix}`);

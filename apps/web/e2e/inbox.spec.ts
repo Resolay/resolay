@@ -1,4 +1,4 @@
-import { expect, type Page, test } from "@playwright/test";
+import type { Page } from "@playwright/test";
 import {
   createCommentRoute,
   createTaskRoute,
@@ -7,6 +7,7 @@ import {
   updateTaskRoute,
 } from "@resolay/schema";
 import { answered } from "./api.ts";
+import { expect, test } from "./every-browser.ts";
 import { admin } from "./instance.ts";
 import { newReader, type Reader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";

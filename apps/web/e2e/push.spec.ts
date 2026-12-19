@@ -2,10 +2,15 @@ import { createECDH, randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { expect, type Page, test } from "@playwright/test";
+import type { Page } from "@playwright/test";
 import { instanceRoute, listPushSubscriptionsRoute } from "@resolay/schema";
 import { createClient } from "@resolay/sdk";
 import { answered } from "./api.ts";
+import {
+  expect,
+  test,
+  webkitPushManagerNeverAnswers,
+} from "./every-browser.ts";
 import { serverUrl } from "./instance.ts";
 import { newReader, type Reader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
@@ -275,16 +280,7 @@ test.describe("with notifications allowed", () => {
   });
 });
 
-test("when the browser refuses notifications, the page says they are blocked in the browser's settings and registers nothing", async ({
-  page,
-}) => {
-  await stubPushService(page);
-  const reader = await openPushSettings(page);
-
-  await pushSection(page)
-    .getByRole("button", { name: "Turn on push notifications" })
-    .click();
-
+async function expectBlockedWithNothingRegistered(page: Page, reader: Reader) {
   await expect(pushSection(page)).toContainText(
     "Notifications are blocked in this browser's settings.",
   );
@@ -294,6 +290,38 @@ test("when the browser refuses notifications, the page says they are blocked in 
     }),
   ).toHaveCount(0);
   expect(await reader.api.requestAll(listPushSubscriptionsRoute)).toEqual([]);
+}
+
+test("when the browser refuses notifications, the page says they are blocked in the browser's settings and registers nothing", async ({
+  page,
+  browserName,
+}) => {
+  test.skip(
+    browserName === "firefox",
+    "Firefox holds Notification.requestPermission() behind a prompt that Playwright cannot answer, so the firefox project starts with notifications blocked and the next test covers it",
+  );
+  test.skip(browserName === "webkit", webkitPushManagerNeverAnswers);
+  await stubPushService(page);
+  const reader = await openPushSettings(page);
+
+  await pushSection(page)
+    .getByRole("button", { name: "Turn on push notifications" })
+    .click();
+
+  await expectBlockedWithNothingRegistered(page, reader);
+});
+
+test("when notifications are already blocked in the browser's settings, the page says so without offering the button and registers nothing", async ({
+  page,
+  browserName,
+}) => {
+  test.skip(
+    browserName !== "firefox",
+    "Only Firefox can start with notifications blocked, through the permissions.default.desktop-notification preference of the firefox project",
+  );
+  const reader = await openPushSettings(page);
+
+  await expectBlockedWithNothingRegistered(page, reader);
 });
 
 test.describe("in iPhone Safari outside the installed app", () => {
