@@ -2,12 +2,24 @@ import type { OpenAPIHono } from "@hono/zod-openapi";
 import {
   type ActorSummary,
   AuditEntry,
+  type AuditEntryQuery,
   AuditEntryType,
   auditEntryTypes,
   listAuditEntriesRoute,
   listAuditEntryTypesRoute,
 } from "@resolay/schema";
-import { and, desc, eq, inArray, ne, notInArray, or, sql } from "drizzle-orm";
+import {
+  and,
+  desc,
+  eq,
+  gte,
+  inArray,
+  ne,
+  notInArray,
+  or,
+  sql,
+} from "drizzle-orm";
+import { auditCutoff } from "../../auth/audit.ts";
 import type { Queryable } from "../../db/client.ts";
 import { actorSummaries, toActorSummary } from "../../db/projects.ts";
 import { actor, authAudit } from "../../db/schema.ts";
@@ -17,13 +29,14 @@ import { decodeCursor, pageOf, unknownCursor } from "../pagination.ts";
 import { problem } from "../problem.ts";
 
 const signIns: AuditEntryType[] = ["login", "ssoLogin"];
+const retained = gte(authAudit.at, auditCutoff);
 
 function auditRows(db: Queryable) {
   return db
     .select({
       id: authAudit.id,
       type: authAudit.action,
-      at: authAudit.at,
+      createdAt: sql<string>`to_char(${authAudit.at} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`,
       outcome: authAudit.outcome,
       actorId: authAudit.actorId,
       userId: authAudit.userId,
@@ -35,12 +48,26 @@ function auditRows(db: Queryable) {
     .from(authAudit);
 }
 
-async function entryExists(db: Queryable, id: string): Promise<boolean> {
-  const found = await db
-    .select({ id: authAudit.id })
-    .from(authAudit)
-    .where(eq(authAudit.id, id));
-  return found.length > 0;
+function auditFilters(query: AuditEntryQuery) {
+  return and(
+    query.type.length > 0 ? inArray(authAudit.action, query.type) : undefined,
+    query.actorId === undefined
+      ? undefined
+      : eq(authAudit.actorId, query.actorId),
+    query.ip === undefined ? undefined : eq(authAudit.ip, query.ip),
+    query.createdAfter === undefined
+      ? undefined
+      : sql`${authAudit.at} > ${query.createdAfter}::timestamptz`,
+    query.createdBefore === undefined
+      ? undefined
+      : sql`${authAudit.at} < ${query.createdBefore}::timestamptz`,
+    query.hideSignIns
+      ? or(
+          notInArray(authAudit.action, signIns),
+          ne(authAudit.outcome, "success"),
+        )
+      : undefined,
+  );
 }
 
 type AuditRow = Awaited<ReturnType<typeof auditRows>>[number];
@@ -63,7 +90,7 @@ function toAuditEntry(
   return AuditEntry.parse({
     id: row.id,
     type: row.type,
-    createdAt: row.at.toISOString(),
+    createdAt: row.createdAt,
     actor: row.actorId === null ? null : (actors.get(row.actorId) ?? null),
     ip: row.ip,
     metadata: {
@@ -82,44 +109,35 @@ export function registerAuditRoutes(
   app: OpenAPIHono<AppEnv>,
   { db }: AppDependencies,
 ): void {
-  app.openapi(listAuditEntriesRoute, async (c) => {
+  app.get(listAuditEntriesRoute.path, async (c, next) => {
     const auth = authorizeHuman(c, "admin");
     if ("denied" in auth) return auth.denied;
+    return next();
+  });
+
+  app.openapi(listAuditEntriesRoute, async (c) => {
     const query = c.req.valid("query");
     const start = decodeCursor(query.cursor);
     if (!start.valid) return problem(c, "validation", { errors: start.errors });
-    if (start.after !== null && !(await entryExists(db, start.after))) {
-      return problem(c, "validation", { errors: [unknownCursor] });
-    }
+    const after = start.after?.toLowerCase() ?? null;
+    const filters = auditFilters(query);
     const rows = await auditRows(db)
       .where(
         and(
-          query.type.length > 0
-            ? inArray(authAudit.action, query.type)
-            : undefined,
-          query.actorId === undefined
+          retained,
+          after === null
             ? undefined
-            : eq(authAudit.actorId, query.actorId),
-          query.ip === undefined ? undefined : eq(authAudit.ip, query.ip),
-          query.createdAfter === undefined
-            ? undefined
-            : sql`${authAudit.at} > ${query.createdAfter}::timestamptz`,
-          query.createdBefore === undefined
-            ? undefined
-            : sql`${authAudit.at} < ${query.createdBefore}::timestamptz`,
-          query.hideSignIns
-            ? or(
-                notInArray(authAudit.action, signIns),
-                ne(authAudit.outcome, "success"),
-              )
-            : undefined,
-          start.after === null
-            ? undefined
-            : sql`(${authAudit.at}, ${authAudit.id}) < (SELECT ${authAudit.at}, ${authAudit.id} FROM ${authAudit} WHERE ${authAudit.id} = ${start.after})`,
+            : sql`(${authAudit.at}, ${authAudit.id}) <= (SELECT ${authAudit.at}, ${authAudit.id} FROM ${authAudit} WHERE ${authAudit.id} = ${after} AND ${retained})`,
+          after !== null && filters
+            ? or(eq(authAudit.id, after), filters)
+            : filters,
         ),
       )
       .orderBy(desc(authAudit.at), desc(authAudit.id))
-      .limit(query.limit + 1);
+      .limit(query.limit + (after === null ? 1 : 2));
+    if (after !== null && rows.shift()?.id !== after) {
+      return problem(c, "validation", { errors: [unknownCursor] });
+    }
     const actors = await actorsOf(db, rows);
     return c.json(
       pageOf(rows, query.limit, (row) => toAuditEntry(row, actors)),
