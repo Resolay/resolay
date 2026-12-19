@@ -174,6 +174,7 @@ async function createAdmin(db: Database, values: Values): Promise<void> {
       await audit(tx, {
         action: "adminCreate",
         outcome: "success",
+        actorId: null,
         userId: created.user.id,
         detail: { via: "shell" },
       });
@@ -206,6 +207,7 @@ async function resetPassword(db: Database, values: Values): Promise<void> {
     await audit(tx, {
       action: "resetPassword",
       outcome: "success",
+      actorId: null,
       userId: user.id,
       detail: { via: "shell" },
     });
@@ -241,6 +243,7 @@ async function breakGlass(
     await audit(tx, {
       action: "breakGlass",
       outcome: "success",
+      actorId: null,
       userId: account.id,
       detail: { via: "shell" },
     });
@@ -301,6 +304,7 @@ async function transferBreakGlass(db: Database, values: Values): Promise<void> {
       await audit(tx, {
         action: "transferBreakGlass",
         outcome: "success",
+        actorId: null,
         userId: target.id,
         detail: { from: previousRow?.id ?? null, via: "shell" },
       });
@@ -327,6 +331,7 @@ async function deactivate(db: Database, values: Values): Promise<void> {
     await audit(tx, {
       action: "deactivate",
       outcome: "success",
+      actorId: null,
       userId: before.id,
       detail: { via: "shell" },
     });

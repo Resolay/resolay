@@ -118,15 +118,16 @@ export function registerIdentityProviderRoutes(
         await audit(tx, {
           action: "identityProviderChange",
           outcome: "success",
+          actorId: auth.user.id,
           userId: auth.user.id,
           providerId: row.id,
-          ip: clientInfo(c).ip,
+          client: clientInfo(c),
           detail: { change: "create", slug: row.slug },
         });
         if (passwordSignIn !== undefined) {
           const applied = await applyPasswordSignIn(tx, passwordSignIn, {
             userId: auth.user.id,
-            ip: clientInfo(c).ip,
+            client: clientInfo(c),
           });
           if (applied === "sign-in-lockout") throw new SignInLockout();
         }
@@ -198,9 +199,10 @@ export function registerIdentityProviderRoutes(
       await audit(tx, {
         action: "identityProviderChange",
         outcome: "success",
+        actorId: auth.user.id,
         userId: auth.user.id,
         providerId: id,
-        ip: clientInfo(c).ip,
+        client: clientInfo(c),
         detail: {
           change: "update",
           slug: current.slug,
@@ -267,9 +269,10 @@ export function registerIdentityProviderRoutes(
       await audit(tx, {
         action: "identityProviderChange",
         outcome: "success",
+        actorId: auth.user.id,
         userId: auth.user.id,
         providerId: id,
-        ip: clientInfo(c).ip,
+        client: clientInfo(c),
         detail: { change: "delete", slug: row.slug },
       });
       return { kind: "deleted" } as const;

@@ -4,6 +4,7 @@ import { actor, signInLink } from "../db/schema.ts";
 import { type UserRow, usersQuery } from "../db/users.ts";
 import type { AuditEntry } from "./audit.ts";
 import { randomUrlToken, sha256 } from "./secrets.ts";
+import type { ClientInfo } from "./sessions.ts";
 
 export const signInLinkLifetimeMinutes = 5;
 const expiresAt = sql`now() + make_interval(mins => ${signInLinkLifetimeMinutes})`;
@@ -17,19 +18,35 @@ export type SignInLinkUse =
 
 export function signInLinkAudit(
   used: SignInLinkUse,
-): Pick<AuditEntry, "outcome" | "userId" | "detail"> {
+  client: ClientInfo,
+): AuditEntry {
   const via = { via: "sign-in-link" };
   switch (used.outcome) {
     case "unknown":
-      return { outcome: "failure", userId: null, detail: via };
+      return {
+        action: "login",
+        outcome: "failure",
+        userId: null,
+        client,
+        detail: via,
+      };
     case "refused":
       return {
+        action: "login",
         outcome: used.reason === "expired" ? "failure" : "denied",
         userId: used.userId,
+        client,
         detail: { ...via, reason: used.reason },
       };
     case "accepted":
-      return { outcome: "success", userId: used.account.id, detail: via };
+      return {
+        action: "login",
+        outcome: "success",
+        actorId: used.account.id,
+        userId: used.account.id,
+        client,
+        detail: via,
+      };
   }
 }
 

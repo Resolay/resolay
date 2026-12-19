@@ -7,6 +7,7 @@ import {
   withinWindow,
 } from "../db/sliding-window.ts";
 import { audit } from "./audit.ts";
+import type { ClientInfo } from "./sessions.ts";
 
 export const failureLimits = {
   "account-ip": 10,
@@ -38,7 +39,7 @@ const refusedAttempt = and(
 async function recordBlock(
   tx: Transaction,
   attempt: Attempt,
-  ip: string | null,
+  client: ClientInfo,
   limit: FailureLimit,
   sameKey: SQL | undefined,
 ): Promise<void> {
@@ -62,7 +63,7 @@ async function recordBlock(
   await audit(tx, {
     action: attempt.action,
     outcome: "denied",
-    ip,
+    client,
     detail: { ...attempt.detail, ...block },
   });
 }
@@ -70,8 +71,9 @@ async function recordBlock(
 export async function enforceFailureLimits(
   tx: Transaction,
   attempt: Attempt,
-  ip: string | null,
+  client: ClientInfo,
 ): Promise<number | null> {
+  const { ip } = client;
   const { field, value } = accountOf(attempt);
   await lockWindowKey(tx, `${attempt.action}:account:${value}`);
   const clientKey = failureLimitAddress(sql`${ip}::inet`);
@@ -99,7 +101,7 @@ export async function enforceFailureLimits(
       minutes: failureWindowMinutes,
     });
     if (blockedFor === null) continue;
-    await recordBlock(tx, attempt, ip, limit, sameKey);
+    await recordBlock(tx, attempt, client, limit, sameKey);
     retryAfter = Math.max(retryAfter ?? 0, blockedFor);
   }
   return retryAfter;

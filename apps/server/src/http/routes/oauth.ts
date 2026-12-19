@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import type { OpenAPIHono } from "@hono/zod-openapi";
 import {
+  clientIdPattern,
   type OAuthError,
   type OAuthTokenResponse,
   oauthRevokeRoute,
@@ -13,6 +14,7 @@ import type { Context } from "hono";
 import { audit } from "../../auth/audit.ts";
 import { grantScopes } from "../../auth/scopes.ts";
 import { sameHash, sha256 } from "../../auth/secrets.ts";
+import type { ClientInfo } from "../../auth/sessions.ts";
 import { type Attempt, enforceFailureLimits } from "../../auth/throttle.ts";
 import { issueAccessToken, revokeAccessToken } from "../../auth/tokens.ts";
 import type { Database, Transaction } from "../../db/client.ts";
@@ -106,16 +108,22 @@ function presentedClient(
     : { clientId, clientSecret };
 }
 
+function attemptedClientId(presented: string): string {
+  return clientIdPattern.test(presented)
+    ? presented
+    : `sha256:${sha256(presented).toString("hex")}`;
+}
+
 async function authenticateClient(
   tx: Transaction,
   presented: PresentedClient,
-  ip: string | null,
+  from: ClientInfo,
 ): Promise<{ agentId: string } | Refusal> {
   const attempt: Attempt = {
     action: "clientAuth",
-    detail: { clientId: presented.clientId },
+    detail: { clientId: attemptedClientId(presented.clientId) },
   };
-  const blockedFor = await enforceFailureLimits(tx, attempt, ip);
+  const blockedFor = await enforceFailureLimits(tx, attempt, from);
   if (blockedFor !== null) {
     return {
       error: "invalid_client",
@@ -144,7 +152,7 @@ async function authenticateClient(
     action: "clientAuth",
     outcome: "failure",
     userId: client?.id ?? null,
-    ip,
+    client: from,
     detail: attempt.detail,
   });
   return { error: "invalid_client" };
@@ -165,7 +173,7 @@ async function asClient(
   const presented = presentedClient(c.req.header("authorization"), form);
   if ("error" in presented) return refuse(c, presented);
   return db.transaction(async (tx) => {
-    const client = await authenticateClient(tx, presented, clientInfo(c).ip);
+    const client = await authenticateClient(tx, presented, clientInfo(c));
     return "error" in client
       ? refuse(c, client)
       : work(tx, client.agentId, form);

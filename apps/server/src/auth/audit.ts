@@ -1,23 +1,28 @@
 import type { AuditEntryType } from "@resolay/schema";
 import type { Queryable } from "../db/client.ts";
-import { type AuthOutcome, authAudit } from "../db/schema.ts";
+import { authAudit } from "../db/schema.ts";
+import type { ClientInfo } from "./sessions.ts";
 
 export type AuditEntry = {
   action: AuditEntryType;
-  outcome: AuthOutcome;
   userId?: string | null;
   providerId?: string | null;
-  ip?: string | null;
+  client?: ClientInfo;
   detail?: Record<string, unknown>;
-};
+} & (
+  | { outcome: "success"; actorId: string | null }
+  | { outcome: "failure" | "denied"; actorId?: never }
+);
 
 export async function audit(db: Queryable, entry: AuditEntry): Promise<void> {
   await db.insert(authAudit).values({
     action: entry.action,
     outcome: entry.outcome,
+    actorId: entry.actorId ?? null,
     userId: entry.userId ?? null,
     providerId: entry.providerId ?? null,
-    ip: entry.ip ?? null,
+    ip: entry.client?.ip ?? null,
+    userAgent: entry.client?.userAgent ?? null,
     detail: entry.detail ?? {},
   });
 }
