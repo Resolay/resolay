@@ -274,7 +274,7 @@
             "items": {
               "$ref": "#/components/schemas/SsoProviderSummary"
             },
-            "description": "Enabled single sign-on providers. Sign in at `/api/v1/auth/sso/{slug}/start`."
+            "description": "Enabled single sign-on providers. Sign in at `/api/v1/auth/sso/{slug}/start` for an `oidc` provider and at `/api/v1/auth/saml/{slug}/start` for a `saml` provider."
           },
           "passwordSignIn": {
             "type": "boolean",
@@ -309,17 +309,28 @@
           },
           "displayName": {
             "type": "string"
+          },
+          "protocol": {
+            "$ref": "#/components/schemas/SsoProtocol"
           }
         },
         "required": [
           "slug",
-          "displayName"
+          "displayName",
+          "protocol"
         ]
       },
       "ProviderSlug": {
         "type": "string",
         "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
         "example": "authentik"
+      },
+      "SsoProtocol": {
+        "type": "string",
+        "enum": [
+          "oidc",
+          "saml"
+        ]
       },
       "User": {
         "type": "object",
@@ -9308,16 +9319,27 @@
         ]
       },
       "IdentityProviderPreset": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/OidcIdentityProviderPreset"
+          },
+          {
+            "$ref": "#/components/schemas/SamlIdentityProviderPreset"
+          }
+        ],
+        "discriminator": {
+          "propertyName": "protocol",
+          "mapping": {
+            "oidc": "#/components/schemas/OidcIdentityProviderPreset",
+            "saml": "#/components/schemas/SamlIdentityProviderPreset"
+          }
+        }
+      },
+      "OidcIdentityProviderPreset": {
         "type": "object",
         "properties": {
           "id": {
             "$ref": "#/components/schemas/IdentityProviderPresetId"
-          },
-          "protocol": {
-            "type": "string",
-            "enum": [
-              "oidc"
-            ]
           },
           "label": {
             "type": "string"
@@ -9327,6 +9349,15 @@
             "items": {
               "$ref": "#/components/schemas/IdentityProviderPresetField"
             }
+          },
+          "notes": {
+            "type": "string"
+          },
+          "protocol": {
+            "type": "string",
+            "enum": [
+              "oidc"
+            ]
           },
           "defaults": {
             "type": "object",
@@ -9350,18 +9381,15 @@
               "scopes",
               "claims"
             ]
-          },
-          "notes": {
-            "type": "string"
           }
         },
         "required": [
           "id",
-          "protocol",
           "label",
           "fields",
-          "defaults",
-          "notes"
+          "notes",
+          "protocol",
+          "defaults"
         ]
       },
       "IdentityProviderPresetId": {
@@ -9369,7 +9397,8 @@
         "enum": [
           "authentik-oidc",
           "okta-oidc",
-          "generic-oidc"
+          "generic-oidc",
+          "generic-saml"
         ]
       },
       "IdentityProviderPresetField": {
@@ -9471,7 +9500,110 @@
           "groups"
         ]
       },
+      "SamlIdentityProviderPreset": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/IdentityProviderPresetId"
+          },
+          "label": {
+            "type": "string"
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/IdentityProviderPresetField"
+            }
+          },
+          "notes": {
+            "type": "string"
+          },
+          "protocol": {
+            "type": "string",
+            "enum": [
+              "saml"
+            ]
+          },
+          "defaults": {
+            "type": "object",
+            "properties": {
+              "emailTrust": {
+                "type": "string",
+                "enum": [
+                  "always",
+                  "never"
+                ]
+              },
+              "attributes": {
+                "$ref": "#/components/schemas/SamlAttributeMapping"
+              },
+              "allowIdpInitiated": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "emailTrust",
+              "attributes",
+              "allowIdpInitiated"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "fields",
+          "notes",
+          "protocol",
+          "defaults"
+        ]
+      },
+      "SamlAttributeMapping": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "groups": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1,
+            "maxLength": 100
+          }
+        },
+        "required": [
+          "email",
+          "name",
+          "groups"
+        ],
+        "description": "Names of the assertion attributes that carry the person's email and display name."
+      },
       "IdentityProvider": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/OidcIdentityProvider"
+          },
+          {
+            "$ref": "#/components/schemas/SamlIdentityProvider"
+          }
+        ],
+        "discriminator": {
+          "propertyName": "protocol",
+          "mapping": {
+            "oidc": "#/components/schemas/OidcIdentityProvider",
+            "saml": "#/components/schemas/SamlIdentityProvider"
+          }
+        }
+      },
+      "OidcIdentityProvider": {
         "type": "object",
         "properties": {
           "id": {
@@ -9489,6 +9621,12 @@
           "preset": {
             "$ref": "#/components/schemas/IdentityProviderPresetId"
           },
+          "emailTrust": {
+            "$ref": "#/components/schemas/EmailTrust"
+          },
+          "jit": {
+            "$ref": "#/components/schemas/JitProvisioning"
+          },
           "protocol": {
             "type": "string",
             "enum": [
@@ -9497,12 +9635,6 @@
           },
           "config": {
             "$ref": "#/components/schemas/OidcSettings"
-          },
-          "emailTrust": {
-            "$ref": "#/components/schemas/EmailTrust"
-          },
-          "jit": {
-            "$ref": "#/components/schemas/JitProvisioning"
           },
           "redirectUri": {
             "type": "string",
@@ -9516,12 +9648,34 @@
           "displayName",
           "enabled",
           "preset",
-          "protocol",
-          "config",
           "emailTrust",
           "jit",
+          "protocol",
+          "config",
           "redirectUri"
         ]
+      },
+      "JitProvisioning": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "allowedDomains": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}$"
+            },
+            "maxItems": 100,
+            "description": "Email domains that may create accounts. A listed domain admits only a trusted email. Empty admits every email, trusted or not."
+          }
+        },
+        "required": [
+          "enabled",
+          "allowedDomains"
+        ],
+        "description": "Create a member account on first sign-in for a person with no account and no invite."
       },
       "OidcSettings": {
         "type": "object",
@@ -9557,27 +9711,137 @@
         "format": "uri",
         "example": "https://auth.example.com/application/o/resolay/"
       },
-      "JitProvisioning": {
+      "SamlIdentityProvider": {
         "type": "object",
         "properties": {
+          "id": {
+            "$ref": "#/components/schemas/IdentityProviderId"
+          },
+          "slug": {
+            "$ref": "#/components/schemas/ProviderSlug"
+          },
+          "displayName": {
+            "type": "string"
+          },
           "enabled": {
             "type": "boolean"
           },
-          "allowedDomains": {
-            "type": "array",
-            "items": {
-              "type": "string",
-              "pattern": "^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}$"
-            },
-            "maxItems": 100,
-            "description": "Email domains that may create accounts. A listed domain admits only a trusted email. Empty admits every email, trusted or not."
+          "preset": {
+            "$ref": "#/components/schemas/IdentityProviderPresetId"
+          },
+          "emailTrust": {
+            "$ref": "#/components/schemas/EmailTrust"
+          },
+          "jit": {
+            "$ref": "#/components/schemas/JitProvisioning"
+          },
+          "protocol": {
+            "type": "string",
+            "enum": [
+              "saml"
+            ]
+          },
+          "config": {
+            "$ref": "#/components/schemas/SamlSettings"
+          },
+          "acsUrl": {
+            "type": "string",
+            "format": "uri",
+            "description": "Register this URL at the identity provider as the assertion consumer service, with the HTTP-POST binding."
+          },
+          "metadataUrl": {
+            "type": "string",
+            "format": "uri",
+            "description": "Serves the service provider metadata. Register the stored config.spEntityId as the entity ID and audience at the identity provider. It equals this URL until RESOLAY_PUBLIC_URL changes."
           }
         },
         "required": [
+          "id",
+          "slug",
+          "displayName",
           "enabled",
-          "allowedDomains"
+          "preset",
+          "emailTrust",
+          "jit",
+          "protocol",
+          "config",
+          "acsUrl",
+          "metadataUrl"
+        ]
+      },
+      "SamlSettings": {
+        "type": "object",
+        "properties": {
+          "idpMetadata": {
+            "$ref": "#/components/schemas/SamlMetadataSource"
+          },
+          "spEntityId": {
+            "type": "string",
+            "format": "uri"
+          },
+          "attributes": {
+            "$ref": "#/components/schemas/SamlAttributeMapping"
+          },
+          "allowIdpInitiated": {
+            "type": "boolean",
+            "description": "Accept a response that answers no request, as sent when a person starts from the identity provider. Nothing ties such a response to the browser that posts it."
+          },
+          "idpEntityId": {
+            "type": "string"
+          },
+          "idpCerts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The identity provider's signing certificates, base64 DER, read from its metadata."
+          },
+          "idpSsoUrl": {
+            "type": "string",
+            "format": "uri"
+          }
+        },
+        "required": [
+          "idpMetadata",
+          "spEntityId",
+          "attributes",
+          "allowIdpInitiated",
+          "idpEntityId",
+          "idpCerts",
+          "idpSsoUrl"
+        ]
+      },
+      "SamlMetadataSource": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "url": {
+                "$ref": "#/components/schemas/SamlMetadataUrl"
+              }
+            },
+            "required": [
+              "url"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "xml": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "xml"
+            ]
+          }
         ],
-        "description": "Create a member account on first sign-in for a person with no account and no invite."
+        "description": "Where the identity provider's metadata came from: a URL that Resolay fetches when the provider is saved or refreshed, or the pasted XML."
+      },
+      "SamlMetadataUrl": {
+        "type": "string",
+        "format": "uri",
+        "example": "https://auth.example.com/saml/metadata"
       },
       "CreateIdentityProvider": {
         "type": "object",
@@ -9628,7 +9892,14 @@
             "$ref": "#/components/schemas/JitProvisioning"
           },
           "scopes": {
-            "$ref": "#/components/schemas/OidcScopes"
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/OidcScopes"
+              },
+              {
+                "description": "For an OpenID Connect preset only."
+              }
+            ]
           },
           "claims": {
             "type": "object",
@@ -9661,7 +9932,36 @@
                 "minLength": 1,
                 "maxLength": 100
               }
-            }
+            },
+            "description": "For an OpenID Connect preset only."
+          },
+          "attributes": {
+            "type": "object",
+            "properties": {
+              "email": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100
+              },
+              "groups": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "minLength": 1,
+                "maxLength": 100
+              }
+            },
+            "description": "For a SAML preset only."
+          },
+          "allowIdpInitiated": {
+            "type": "boolean",
+            "description": "For a SAML preset only. Defaults to true."
           },
           "passwordSignIn": {
             "type": "boolean",
@@ -9746,8 +10046,41 @@
               },
               "tokenEndpointAuthMethod": {
                 "$ref": "#/components/schemas/TokenEndpointAuthMethod"
+              },
+              "metadata": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 262144,
+                "description": "The identity provider's metadata: its URL, or the metadata XML itself. A value that starts with `<` is read as XML."
+              },
+              "attributes": {
+                "type": "object",
+                "properties": {
+                  "email": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 100
+                  },
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 100
+                  },
+                  "groups": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "minLength": 1,
+                    "maxLength": 100
+                  }
+                }
+              },
+              "allowIdpInitiated": {
+                "type": "boolean"
               }
-            }
+            },
+            "description": "`issuer`, `clientId`, `clientSecret`, `scopes`, `claims`, and `tokenEndpointAuthMethod` belong to an OpenID Connect provider. `metadata`, `attributes`, and `allowIdpInitiated` belong to a SAML provider. A field of the other protocol is refused."
           }
         }
       },
@@ -10052,6 +10385,16 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "Too many wrong setup tokens from this address. The `Retry-After` header gives the number of seconds to wait.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
         }
       }
@@ -10351,7 +10694,7 @@
         ],
         "responses": {
           "302": {
-            "description": "A sign-in goes to the app and sets the session cookie, or, when refused, goes to `/sign-in?denied={reason}`. A link goes to `/settings/account/security?link={slug}&result={result}`, where `result` is `linked`, `failed` when the provider refused or could not be reached, or the reason it was refused. A link whose callback arrives without the session that started it goes to `/sign-in?denied=session-changed`. The reasons are `password-only`, `link-from-settings`, `deactivated`, `invite-required`, `email-in-use`, `email-missing`, `identity-in-use`, `provider-already-linked`, `state-mismatch`, `session-changed`, `provider-disabled`.",
+            "description": "A sign-in goes to the app and sets the session cookie, or, when refused, goes to `/sign-in?denied={reason}`. A link goes to `/settings/account/security?link={slug}&result={result}`, where `result` is `linked`, `failed` when the provider refused or could not be reached, or the reason it was refused. A link whose callback arrives without the session that started it goes to `/sign-in?denied=session-changed`. The reasons are `password-only`, `link-from-settings`, `deactivated`, `invite-required`, `email-in-use`, `email-missing`, `identity-in-use`, `provider-already-linked`, `state-mismatch`, `session-changed`, `provider-disabled`, `response-refused`, `unsolicited-response`.",
             "headers": {
               "location": {
                 "schema": {
@@ -10384,6 +10727,216 @@
           },
           "502": {
             "description": "The identity provider's discovery document or keys could not be fetched.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/saml/{slug}/start": {
+      "get": {
+        "operationId": "startSamlSignOn",
+        "parameters": [
+          {
+            "schema": {
+              "$ref": "#/components/schemas/ProviderSlug"
+            },
+            "required": true,
+            "name": "slug",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "302": {
+            "description": "Redirects to the identity provider with an authentication request and sets a 10-minute cookie that ties the callback to this browser.",
+            "headers": {
+              "location": {
+                "schema": {
+                  "type": "string",
+                  "format": "uri"
+                },
+                "required": true
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No enabled SAML identity provider has this slug.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/saml/{slug}/acs": {
+      "post": {
+        "operationId": "finishSamlSignOn",
+        "description": "The assertion consumer service accepts a cross-origin browser POST. Resolay checks both signatures, the assertion, issuer, audience, destination, recipient, timing, and replay. Responses to pending requests must match the browser that started them. See the [SAML guide](https://github.com/Resolay/resolay/blob/main/docs/sso/saml.md#what-resolay-checks-on-each-response) for the full list.",
+        "parameters": [
+          {
+            "schema": {
+              "$ref": "#/components/schemas/ProviderSlug"
+            },
+            "required": true,
+            "name": "slug",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "SAMLResponse": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "The base64 SAML response, signed by the provider."
+                  },
+                  "RelayState": {
+                    "type": "string",
+                    "description": "Ignored."
+                  }
+                },
+                "required": [
+                  "SAMLResponse"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "302": {
+            "description": "An accepted sign-in sets the session cookie and redirects to the app. An accepted link response with the starting session intact goes to `/api/v1/auth/saml/{slug}/link`. Refusals go to `/sign-in?denied={reason}` or, for a link with its starting session intact, to `/settings/account/security?link={slug}&result={reason}`.",
+            "headers": {
+              "location": {
+                "schema": {
+                  "type": "string",
+                  "format": "uri"
+                },
+                "required": true
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is larger than the server reads.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BodyTooLargeProblem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/saml/{slug}/link": {
+      "get": {
+        "operationId": "finishSamlIdentityLink",
+        "description": "The assertion consumer service sends the browser here after it accepts a response that answers a link. The identity provider's cross-site post carries no session cookie, and this same-site request does.",
+        "parameters": [
+          {
+            "schema": {
+              "$ref": "#/components/schemas/ProviderSlug"
+            },
+            "required": true,
+            "name": "slug",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "302": {
+            "description": "Goes to `/settings/account/security?link={slug}&result={result}`, where `result` is `linked` or the reason the link was refused. A request without the session that started the link goes to `/sign-in?denied=session-changed`.",
+            "headers": {
+              "location": {
+                "schema": {
+                  "type": "string",
+                  "format": "uri"
+                },
+                "required": true
+              }
+            }
+          },
+          "400": {
+            "description": "sso-flow-missing: no accepted response waits in this browser, or it expired after 60 seconds. validation: the slug is malformed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/saml/{slug}/metadata": {
+      "get": {
+        "operationId": "getSamlServiceProviderMetadata",
+        "parameters": [
+          {
+            "schema": {
+              "$ref": "#/components/schemas/ProviderSlug"
+            },
+            "required": true,
+            "name": "slug",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Unsigned service provider metadata with the stored config.spEntityId, the current assertion consumer service with the HTTP-POST binding, and the persistent NameID format.",
+            "content": {
+              "application/samlmetadata+xml": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No SAML identity provider has this slug.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -20371,7 +20924,7 @@
             }
           },
           "422": {
-            "description": "The URL is not https, or it resolves to a private address that `RESOLAY_EGRESS_ALLOW` does not list.",
+            "description": "egress-blocked: the issuer URL is not https, or it resolves to a private address that `RESOLAY_EGRESS_ALLOW` does not list. saml-metadata-invalid: the SAML identity provider's metadata could not be fetched or read. `detail` says why.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -20466,7 +21019,7 @@
             }
           },
           "409": {
-            "description": "identity-provider-in-use: identities are linked to the provider, so its issuer cannot change. sign-in-lockout: disabling the only enabled provider while password sign-in is off would leave members no way to sign in.",
+            "description": "identity-provider-in-use: identities are linked to the provider, so its issuer, or for SAML its entity ID, cannot change. sign-in-lockout: disabling the only enabled provider while password sign-in is off would leave members no way to sign in.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -20486,7 +21039,7 @@
             }
           },
           "422": {
-            "description": "The URL is not https, or it resolves to a private address that `RESOLAY_EGRESS_ALLOW` does not list.",
+            "description": "egress-blocked: the issuer URL is not https, or it resolves to a private address that `RESOLAY_EGRESS_ALLOW` does not list. saml-metadata-invalid: the SAML identity provider's metadata could not be fetched or read. `detail` says why.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -20563,6 +21116,101 @@
           },
           "409": {
             "description": "sign-in-lockout: the provider is the only enabled one while password sign-in is off, so members would have no way to sign in. identity-provider-in-use: an active person would have no way to sign in without this provider, with no identity at another enabled provider and no password while password sign-in is on.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/identity-providers/{id}/refresh-metadata": {
+      "post": {
+        "operationId": "refreshIdentityProviderMetadata",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "$ref": "#/components/schemas/IdentityProviderId"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The SAML provider, with the signing certificates and sign-on URL read again from its metadata. A metadata URL is fetched again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IdentityProvider"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The ID is malformed, or the provider is not a SAML provider.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is not a workspace admin, lacks the `admin` scope, or the origin does not match.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such provider.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "identity-provider-in-use: identities are linked to the provider, and the metadata now names another entity ID.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "saml-metadata-invalid: the SAML identity provider's metadata could not be fetched or read. `detail` says why.",
             "content": {
               "application/problem+json": {
                 "schema": {

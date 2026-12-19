@@ -1,5 +1,5 @@
 {
-  "id": "9662f17c-afb8-4c53-b76e-d392f69770ae",
+  "id": "aae53032-e8b7-46bf-89bd-54055d74e14d",
   "prevId": "fc65b9aa-8ffa-4e0e-981b-5d21b236e611",
   "version": "7",
   "dialect": "postgresql",
@@ -1804,37 +1804,6 @@
       },
       "isRLSEnabled": false
     },
-    "public.instance_email": {
-      "name": "instance_email",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "boolean",
-          "primaryKey": true,
-          "notNull": true,
-          "default": true
-        },
-        "configured": {
-          "name": "configured",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {},
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {
-        "instance_email_singleton": {
-          "name": "instance_email_singleton",
-          "value": "\"instance_email\".\"id\""
-        }
-      },
-      "isRLSEnabled": false
-    },
     "public.invite": {
       "name": "invite",
       "schema": "",
@@ -2161,12 +2130,6 @@
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
-        },
-        "email_skipped_at": {
-          "name": "email_skipped_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
         }
       },
       "indexes": {
@@ -2215,7 +2178,7 @@
             }
           ],
           "isUnique": false,
-          "where": "\"notification\".\"read_at\" IS NULL AND \"notification\".\"emailed_at\" IS NULL AND \"notification\".\"email_skipped_at\" IS NULL AND \"notification\".\"archived_at\" IS NULL",
+          "where": "\"notification\".\"read_at\" IS NULL AND \"notification\".\"emailed_at\" IS NULL AND \"notification\".\"archived_at\" IS NULL",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -3206,6 +3169,104 @@
           "value": "\"push_vapid\".\"id\""
         }
       },
+      "isRLSEnabled": false
+    },
+    "public.saml_assertion": {
+      "name": "saml_assertion",
+      "schema": "",
+      "columns": {
+        "provider_id": {
+          "name": "provider_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "assertion_id": {
+          "name": "assertion_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "expires_at": {
+          "name": "expires_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "saml_assertion_provider_id_identity_provider_id_fk": {
+          "name": "saml_assertion_provider_id_identity_provider_id_fk",
+          "tableFrom": "saml_assertion",
+          "tableTo": "identity_provider",
+          "columnsFrom": [
+            "provider_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "saml_assertion_provider_id_assertion_id_pk": {
+          "name": "saml_assertion_provider_id_assertion_id_pk",
+          "columns": [
+            "provider_id",
+            "assertion_id"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.saml_request": {
+      "name": "saml_request",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "provider_id": {
+          "name": "provider_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "expires_at": {
+          "name": "expires_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "saml_request_provider_id_identity_provider_id_fk": {
+          "name": "saml_request_provider_id_identity_provider_id_fk",
+          "tableFrom": "saml_request",
+          "tableTo": "identity_provider",
+          "columnsFrom": [
+            "provider_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
       "isRLSEnabled": false
     },
     "public.setup_token": {

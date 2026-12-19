@@ -1,9 +1,10 @@
 import {
   EventsPage,
-  IdentityProvider,
+  OidcIdentityProvider,
   ssoFlowCookieName,
 } from "@resolay/schema";
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
+import * as secrets from "../src/auth/secrets.ts";
 import { type Credentials, publicUrl, send } from "./client.ts";
 import {
   type FakeOidcProvider,
@@ -169,7 +170,7 @@ async function workspaceWithGenericProvider(idp: FakeOidcProvider) {
     },
   );
   expect(created.status).toBe(201);
-  return { ...workspace, provider: IdentityProvider.parse(created.body) };
+  return { ...workspace, provider: OidcIdentityProvider.parse(created.body) };
 }
 
 test("a generic provider defaults to the body method when discovery advertises both methods and the token endpoint only accepts the body method", async () => {
@@ -209,7 +210,7 @@ test("a generic provider patched to client_secret_basic sends the secret with HT
     );
     expect(updated.status).toBe(200);
     expect(
-      IdentityProvider.parse(updated.body).config.tokenEndpointAuthMethod,
+      OidcIdentityProvider.parse(updated.body).config.tokenEndpointAuthMethod,
     ).toBe("client_secret_basic");
     expect((await signedInUser(workspace.app, await finish())).email).toBe(
       nora.email,
@@ -990,6 +991,7 @@ describe.each(presetsUnderTest)("single sign-on with $name", (subject) => {
     const workspace = await workspaceWithSso();
     await setPasswordSignIn(workspace, false);
     const token = await invite(workspace, "max@example.com", "member");
+    using hashPassword = vi.spyOn(secrets, "hashPassword");
     const withPassword = await send(
       workspace.app,
       "POST",
@@ -999,6 +1001,8 @@ describe.each(presetsUnderTest)("single sign-on with $name", (subject) => {
       },
     );
     expect(withPassword.status).toBe(403);
+    expect(withPassword.headers.get("set-cookie")).toBeNull();
+    expect(hashPassword).not.toHaveBeenCalled();
     idp.signInAs({
       sub: "idp-max",
       email: "max@example.com",
