@@ -3,6 +3,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test } from "vitest";
+import siteConfig from "../docs/.vitepress/config.ts";
 
 const repository = fileURLToPath(new URL("..", import.meta.url));
 
@@ -69,6 +70,30 @@ test("every relative link in the documentation reaches a file and a heading", ()
         .filter(([, broken]) => broken.length > 0),
     ),
   ).toEqual({});
+});
+
+function pageOfSiteLink(link: string): string {
+  const path = link.split("#")[0] ?? "";
+  return join("docs", path.endsWith("/") ? `${path}index.md` : `${path}.md`);
+}
+
+function siteLinks(entries: unknown): string[] {
+  if (!Array.isArray(entries)) return [];
+  return entries.flatMap((entry: { link?: string; items?: unknown }) => [
+    ...(entry.link === undefined ? [] : [entry.link]),
+    ...siteLinks(entry.items),
+  ]);
+}
+
+test("every nav and sidebar link of the site reaches a page", () => {
+  const { nav, sidebar } = siteConfig.themeConfig ?? {};
+  const links = [...siteLinks(nav), ...siteLinks(sidebar)].filter((link) =>
+    link.startsWith("/"),
+  );
+  expect(links.length).toBeGreaterThan(0);
+  expect(
+    links.filter((link) => !documentationFiles.includes(pageOfSiteLink(link))),
+  ).toEqual([]);
 });
 
 test("the documentation index links every page under docs", () => {

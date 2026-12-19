@@ -37,6 +37,8 @@ services:
 
 The `!override` tag replaces the port list, where a plain `ports` entry adds to it.
 
+Use Docker Engine 28.0.0 or later. In earlier releases, hosts on the same network segment as the Docker host can reach a port that is published to `127.0.0.1`, as Docker's [port publishing](https://docs.docker.com/engine/network/port-publishing/) page warns. On an earlier release, also block port 3000 for other hosts with the firewall of the Docker host.
+
 `RESOLAY_TRUSTED_PROXIES` is a comma-separated list of IP addresses or CIDR blocks. The server refuses to start when an entry is neither. Without the variable, the server sees every client at the proxy's address. All clients then share one set of sign-in failure limits and one queue of password sign-ins.
 
 The server takes the client address from `X-Forwarded-For` only when the connection comes from a listed address. It reads the header from the right and takes the first address that is not a listed proxy, so a client cannot forge its address by sending the header itself.

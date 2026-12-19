@@ -93,11 +93,19 @@ The steps restore the dump into a second database first. The working database st
 3. Restore the dump into a new database, `resolay_restore`. The server can keep running during this step:
 
    ```sh
-   docker compose exec -T db createdb -U resolay resolay_restore
-   docker compose exec -T db pg_restore -U resolay --exit-on-error --single-transaction -d resolay_restore < "$dump"
+   if docker compose exec -T db createdb -U resolay resolay_restore; then
+     if docker compose exec -T db pg_restore -U resolay --exit-on-error --single-transaction -d resolay_restore < "$dump"; then
+       echo "Restored into resolay_restore"
+     else
+       echo "The restore FAILED. Dropping the empty resolay_restore that this step created." >&2
+       docker compose exec -T db dropdb -U resolay resolay_restore
+     fi
+   else
+     echo "Could not create resolay_restore. Nothing was restored or dropped." >&2
+   fi
    ```
 
-   `pg_restore` stops at the first error and then leaves `resolay_restore` empty, and the working database is untouched. After a failure, remove the empty database that this step created with `docker compose exec -T db dropdb -U resolay resolay_restore`.
+   Go on only when the block prints `Restored into resolay_restore`. `pg_restore` stops at the first error and then leaves `resolay_restore` empty, and the block drops that database only when it created it itself. The working database is untouched either way.
 
 4. Check that the restored database has its tables:
 
@@ -124,15 +132,24 @@ The steps restore the dump into a second database first. The working database st
 
 7. Check the `image` of the `resolay` service in `compose.yaml`. The server migrates the database when it starts, so the image must be the version that wrote the dump, or a later one that you intend to run. Then start the server with the same `RESOLAY_SECRET_KEY` and the same `RESOLAY_PUBLIC_URL` as before, and with `RESOLAY_ROLE=api`. In that role the server answers requests and sends nothing: no webhook, chat message, push notification, or email goes out from the restored data.
 
+   First check the role that Compose will use. A `RESOLAY_ROLE` written into `compose.override.yaml` wins over the shell:
+
    ```sh
-   RESOLAY_ROLE=api docker compose up --detach
+   RESOLAY_ROLE=api docker compose config | grep RESOLAY_ROLE
+   ```
+
+   Every line must read `RESOLAY_ROLE: api`. If one does not, change it in the file that sets it, for the time of the restore. Then start the `resolay` service alone, which also starts `db`. Leave every other service that you added stopped:
+
+   ```sh
+   RESOLAY_ROLE=api docker compose up --detach resolay
    curl http://localhost:3000/readyz
+   docker compose exec resolay printenv RESOLAY_ROLE
    docker compose port resolay 3000
    ```
 
-   The last command must print `127.0.0.1:3000`.
+   The last two commands must print `api` and `127.0.0.1:3000`.
 
-8. Take away the access that the restore brought back, and remove the destinations that were removed after the backup. [Access that a restore brings back](#access-that-a-restore-brings-back) lists what to do.
+8. Redo what was done after the backup, as [What a restore rewinds](#what-a-restore-rewinds) describes. Do not go on before this is finished, for personal chat channels too.
 
 9. Start the server in its normal role, then open Resolay again: start the reverse proxy, or remove its limit.
 
@@ -148,42 +165,54 @@ The steps restore the dump into a second database first. The working database st
     docker compose exec -T db dropdb -U resolay resolay_before_restore
     ```
 
-To undo the restore before you drop `resolay_before_restore`, stop the server, swap the databases back in one transaction, and start the server:
+### Undo a restore
+
+Before you drop `resolay_before_restore`, you can go back to it. An undo is a second restore: it rewinds what happened since step 9, so it needs the same care. Do steps 5, 7, 8, and 9 again, with this swap in place of step 6:
 
 ```sh
-docker compose stop resolay
 docker compose exec -T db psql -U resolay -d postgres -v ON_ERROR_STOP=1 --single-transaction \
   -c 'ALTER DATABASE resolay RENAME TO resolay_restore' \
   -c 'ALTER DATABASE resolay_before_restore RENAME TO resolay'
-docker compose up --detach
 ```
 
-## Access that a restore brings back
+## What a restore rewinds
 
-The dump holds the access of the moment of the backup, and a restore makes all of it valid again. A session or token that was ended after the backup works again. An account that was deactivated after the backup is active again. A password, a role, an agent's client secret, a webhook's signing secret, and the URL of a webhook or chat integration go back to their earlier values. A new `RESOLAY_SECRET_KEY` does not end any session or token.
+A restore puts the whole database back to the moment of the backup. That includes who has access, where Resolay sends, what is queued for sending, and every counter. A session or token that was ended after the backup works again, and a new `RESOLAY_SECRET_KEY` ends none of them.
 
-Resolay keeps no list of what changed after the backup, so you need your own record: who left, which credentials leaked, and what was rotated since the time in the dump's name. Resolay also has no command that ends every session or revokes every token at once. The actions below work on one person, agent, or integration at a time.
+Resolay has no restore mode. It keeps no list of what changed after the backup, it undoes nothing for you, and it has no command that ends every session or revokes every token at once. Treat everything that was done after the backup as not done, and do again what matters. You need your own record for that: who left, which credentials leaked, and what was rotated since the time in the dump's name.
+
+One rule makes this safe. Until you have finished, Resolay stays closed and sends nothing: the server runs in the `api` role of step 7, and the reverse proxy is stopped or limited. Do not start the normal role earlier. Some changes only the person concerned can make, such as their personal chat channel. Let that person in through the limited proxy while the server is still in the `api` role.
 
 While Resolay is closed, use the `resolay-server admin` [commands](server-commands.md) through `docker compose exec resolay`, and the API on the host at `http://127.0.0.1:3000` with an admin's personal access token that has full access.
 
-| After the backup                                                | Do this before you open Resolay again                                                                                                                                                                                                                         |
-| --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| A person was deactivated                                        | Deactivate them again with `resolay-server admin deactivate --email E`, or `PATCH /api/v1/users/{id}` and `{ "deactivated": true }`. Both end their sessions and tokens.                                                                                      |
-| A person lost the admin role                                    | Set the role again with `PATCH /api/v1/users/{id}` and `{ "role": "member" }`. It changes the workspace role only.                                                                                                                                            |
-| A person or an agent lost the admin role of a project           | Set the project role again with `PUT /api/v1/projects/{key}/members/{actorId}` and `{ "role": "member" }`.                                                                                                                                                    |
-| A person unlinked a single sign-on identity                     | The identity signs in again, and a password reset does not remove it. Only the person can unlink it, under **Security & access**. Until they do, keep the account deactivated, or the provider disabled under **Administration > Security**.                  |
-| A person changed their password, signed out, or revoked a token | Run `resolay-server admin reset-password --email E`. It sets a new password, ends their sessions, and revokes their personal access tokens. No other admin action ends one person's sessions.                                                                 |
-| An agent's secret was rotated, or one of its tokens revoked     | Rotate the secret with `POST /api/v1/agents/{id}/rotate-secret` from a signed-in session, or **Rotate secret** under **Administration > Applications**. It revokes every token of the agent.                                                                  |
-| An agent was deactivated                                        | Deactivate it again with `PATCH /api/v1/agents/{id}` and `{ "deactivated": true }`.                                                                                                                                                                           |
-| A webhook's secret was rotated, or its URL changed              | Set the URL again, rotate the secret with **Rotate secret**, and give the new secret to the receiver. Delete a webhook that was deleted.                                                                                                                      |
-| A chat integration's URL changed, or it was removed             | Set the URL again with `PATCH /api/v1/chat-integrations/{id}`, or remove the integration with `DELETE`. An admin can do so for a project channel. A personal channel answers `404` to everyone but its owner, so its owner does it after Resolay opens again. |
-| An invite was withdrawn                                         | Withdraw it again with `DELETE /api/v1/invites/{id}`.                                                                                                                                                                                                         |
-| An identity provider or the password sign-in switch changed     | Set them again under **Administration > Security**.                                                                                                                                                                                                           |
-| A person or an agent left a project                             | Remove them again with `DELETE /api/v1/projects/{key}/members/{actorId}`.                                                                                                                                                                                     |
+The table lists the kinds of change that are known to matter. It is not complete.
+
+| After the backup                                                                    | Do this before you start the normal role                                                                                                                                                                                                                                |
+| ----------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A person was deactivated                                                            | Deactivate them again with `resolay-server admin deactivate --email E`, or `PATCH /api/v1/users/{id}` and `{ "deactivated": true }`. Both end their sessions and tokens.                                                                                                |
+| A workspace role or a project role changed                                          | Set the workspace role with `PATCH /api/v1/users/{id}` and `{ "role": "member" }`, and a project role with `PUT /api/v1/projects/{key}/members/{actorId}` and `{ "role": "member" }`. They are separate.                                                                |
+| The break-glass admin was transferred                                               | Transfer it again with `resolay-server admin transfer-break-glass --to E`. Do this first when the former holder must also lose the admin role, because the API refuses to change the break-glass admin.                                                                 |
+| A person changed their password, signed out, or revoked a token                     | Run `resolay-server admin reset-password --email E`. It sets a new password, ends their sessions, and revokes their personal access tokens. No other admin action ends one person's sessions.                                                                           |
+| A person unlinked a single sign-on identity                                         | The identity signs in again, and a password reset does not remove it. Only the person can unlink it, under **Security & access**. Until they do, keep the account deactivated, or the provider disabled under **Administration > Security**.                            |
+| An invite was withdrawn or accepted                                                 | The invite is pending again, with its first role, and an account that was created from it is gone. Withdraw the invite with `DELETE /api/v1/invites/{id}`, and invite the person again if they should join.                                                             |
+| A person or an agent left a project                                                 | Remove them again with `DELETE /api/v1/projects/{key}/members/{actorId}`. Deliveries that were queued for their webhook or chat channel at the backup are still sent, so pause or delete that webhook or channel as well.                                               |
+| An agent's secret was rotated, one of its tokens was revoked, or it was deactivated | Rotate the secret with `POST /api/v1/agents/{id}/rotate-secret` from a signed-in session, or **Rotate secret** under **Administration > Applications**. It revokes every token of the agent. Deactivate with `PATCH /api/v1/agents/{id}` and `{ "deactivated": true }`. |
+| A webhook's secret was rotated, its URL changed, or it was deleted                  | Set the URL again, or delete the webhook. Rotate the secret twice with **Rotate secret**, and give the second secret to the receiver. After one rotation the restored secret still signs deliveries for 24 hours as the previous secret.                                |
+| A chat integration's URL changed, or it was removed                                 | Set the URL again with `PATCH /api/v1/chat-integrations/{id}`, or remove the integration with `DELETE`. An admin can do so for a project channel. A personal channel answers `404` to everyone but its owner, so its owner does it.                                     |
+| A person removed a device from push notifications                                   | The device gets notifications again. The person removes it with **Remove** under **Settings > Notifications**. `resolay-server admin rotate-vapid-key` deletes the push subscriptions of everyone.                                                                      |
+| An identity provider or the password sign-in switch changed                         | Set them again under **Administration > Security**.                                                                                                                                                                                                                     |
 
 The rotation of an agent's secret needs a signed-in session, and a browser session works only at `RESOLAY_PUBLIC_URL`. For that action, limit the reverse proxy to your own address instead of stopping it.
 
 When you cannot tell whom a change concerned, treat every person and agent as concerned: reset each password and rotate each agent's secret.
+
+## After a restore: clients
+
+The counters go back too, so tell the people who run agents and integrations:
+
+- **Event cursors.** The `seq` of the event log goes back to its value at the backup, and new events use the numbers after it again. A polling agent whose stored cursor is higher gets an empty answer from `GET /api/v1/events?after=<seq>` and misses those events. Reset its cursor to the last `seq` it handled before the backup, or to `0`. When that range is pruned, the answer is `410` with `oldestSeq`, and the agent continues from `oldestSeq - 1`.
+- **Webhook receivers.** A receiver that follows `resolay-event-seq` and `resolay-prev-seq` sees numbers that it has seen before, for different events. Reset what it remembers in the same way.
+- **Task identifiers.** A project's task numbers go back. A task created after the backup is gone, and a new task can get its identifier, so a link or a note from that time can point to another task.
 
 ## Keep the public URL
 

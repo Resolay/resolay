@@ -1,6 +1,6 @@
 # Install with Docker Compose
 
-Resolay ships as one image, `ghcr.io/resolay/resolay`, that runs beside Postgres 18. [`docker/compose.yaml`](https://github.com/Resolay/resolay/blob/main/docker/compose.yaml) runs both. You need Docker with the compose plugin and a checkout of the repository.
+Resolay ships as one image, `ghcr.io/resolay/resolay`, that runs beside Postgres 18. [`docker/compose.yaml`](https://github.com/Resolay/resolay/blob/main/docker/compose.yaml) runs both. You need Docker with the compose plugin and a checkout of the repository. Use Docker Engine 28.0.0 or later when a reverse proxy is in front: earlier releases let hosts on the same network segment reach a port that is published to `127.0.0.1`.
 
 ## Start the stack
 
