@@ -4,7 +4,9 @@ import {
   ValidationProblem,
 } from "@resolay/schema";
 import { describe, expect, test } from "vitest";
-import { send } from "./client.ts";
+import { parseProviderRow } from "../src/auth/sso/providers.ts";
+import { parseEgressAllow } from "../src/events/egress.ts";
+import { appFor, send } from "./client.ts";
 import {
   addIdentityProvider,
   addUser,
@@ -20,7 +22,7 @@ const authentik = {
   slug: "authentik",
   displayName: "Authentik",
   fields: {
-    baseUrl: "https://auth.example.com/",
+    baseUrl: "https://203.0.113.10/",
     applicationSlug: "resolay",
     clientId: "resolay-client",
     clientSecret,
@@ -50,8 +52,35 @@ async function storedConfig(workspace: Workspace): Promise<string> {
   return rows[0].config;
 }
 
+test("a stored OIDC config without a token endpoint auth method reads as client_secret_post", () => {
+  const provider = parseProviderRow({
+    id: "0e8f2b4c-6f8a-4d7e-9a51-3c2d1b0a9f8e",
+    slug: "okta",
+    displayName: "Okta",
+    enabled: true,
+    preset: "okta-oidc",
+    protocol: "oidc",
+    config: {
+      issuer: "https://acme.okta.example.test",
+      clientId: "resolay-client",
+      clientSecret: "c2VhbGVk",
+      scopes: ["openid", "email", "profile"],
+      claims: {
+        email: "email",
+        emailVerified: "email_verified",
+        name: "name",
+        username: "preferred_username",
+        groups: null,
+      },
+    },
+    emailTrust: "never",
+    jit: { enabled: false, allowedDomains: [] },
+  });
+  expect(provider.config.tokenEndpointAuthMethod).toBe("client_secret_post");
+});
+
 describe("identity provider administration", () => {
-  test("admins read the Authentik and Generic OIDC presets as data; members cannot", async () => {
+  test("admins read the Authentik, Okta and Generic OIDC presets as data, each with its fields, optional fields and defaults; members cannot", async () => {
     const workspace = await setUpWorkspace();
     const sent = await send(
       workspace.app,
@@ -64,30 +93,59 @@ describe("identity provider administration", () => {
     expect(
       data.map((preset) => ({
         id: preset.id,
+        label: preset.label,
         fields: preset.fields.map((field) => field.name),
         secrets: preset.fields
           .filter((field) => field.secret)
           .map((field) => field.name),
+        optional: preset.fields
+          .filter((field) => !field.required)
+          .map((field) => field.name),
         emailTrust: preset.defaults.emailTrust,
+        tokenEndpointAuthMethod: preset.defaults.tokenEndpointAuthMethod,
+        scopes: preset.defaults.scopes,
         groups: preset.defaults.claims.groups,
       })),
     ).toEqual([
       {
         id: "authentik-oidc",
+        label: "Authentik",
         fields: ["baseUrl", "applicationSlug", "clientId", "clientSecret"],
         secrets: ["clientSecret"],
+        optional: [],
         emailTrust: "claim",
+        tokenEndpointAuthMethod: "client_secret_post",
+        scopes: ["openid", "email", "profile"],
+        groups: null,
+      },
+      {
+        id: "okta-oidc",
+        label: "Okta",
+        fields: ["domain", "authorizationServerId", "clientId", "clientSecret"],
+        secrets: ["clientSecret"],
+        optional: ["authorizationServerId"],
+        emailTrust: "never",
+        tokenEndpointAuthMethod: "client_secret_basic",
+        scopes: ["openid", "email", "profile"],
         groups: null,
       },
       {
         id: "generic-oidc",
+        label: "OpenID Connect",
         fields: ["issuer", "clientId", "clientSecret"],
         secrets: ["clientSecret"],
+        optional: [],
         emailTrust: "claim",
+        tokenEndpointAuthMethod: "client_secret_post",
+        scopes: ["openid", "email", "profile"],
         groups: null,
       },
     ]);
     expect(data[0]?.notes).toMatch(/email_verified/);
+    expect(data[1]?.notes).toMatch(/OIDC - OpenID Connect/);
+    expect(data[1]?.notes).toMatch(/API Access Management/);
+    expect(data[1]?.notes).toMatch(/email_verified/);
+    expect(data[1]?.notes).toMatch(/Email trust starts at never/);
 
     const mia = await addUser(workspace, "mia");
     const asMember = await send(
@@ -120,8 +178,9 @@ describe("identity provider administration", () => {
       jit: { enabled: false, allowedDomains: [] },
       redirectUri: "https://resolay.test/api/v1/auth/sso/authentik/callback",
       config: {
-        issuer: "https://auth.example.com/application/o/resolay/",
+        issuer: "https://203.0.113.10/application/o/resolay/",
         clientId: "resolay-client",
+        tokenEndpointAuthMethod: "client_secret_post",
         scopes: ["openid", "email", "profile"],
         claims: {
           email: "email",
@@ -142,17 +201,37 @@ describe("identity provider administration", () => {
     expect(await storedConfig(workspace)).not.toContain(clientSecret);
   });
 
+  test("creating a provider can override the preset's token endpoint auth method", async () => {
+    const workspace = await setUpWorkspace();
+    const created = await createProvider(workspace, {
+      ...authentik,
+      tokenEndpointAuthMethod: "client_secret_basic",
+    });
+    expect(created.status).toBe(201);
+    expect(
+      IdentityProvider.parse(created.body).config.tokenEndpointAuthMethod,
+    ).toBe("client_secret_basic");
+  });
+
   test.each([
     { issuer: "http://auth.example.com/", accepted: false },
     { issuer: "http://10.0.0.5/application/o/resolay/", accepted: false },
-    { issuer: "https://auth.example.com/?tenant=1", accepted: false },
+    { issuer: "https://203.0.113.10/?tenant=1", accepted: false },
     { issuer: "ftp://auth.example.com/", accepted: false },
     { issuer: "http://127.0.0.1:9000/", accepted: true },
     { issuer: "http://localhost:9000/realms/main", accepted: true },
-    { issuer: "https://auth.example.com/realms/main", accepted: true },
+    { issuer: "https://203.0.113.10/realms/main", accepted: true },
   ])("issuer $issuer is accepted: $accepted", async ({ issuer, accepted }) => {
     const workspace = await setUpWorkspace();
-    const created = await createProvider(workspace, genericWithIssuer(issuer));
+    const loopbackByNameOrAddress = appFor(workspace, {
+      egressAllow: parseEgressAllow("127.0.0.1,localhost"),
+    });
+    const created = await send(
+      loopbackByNameOrAddress,
+      "POST",
+      "/api/v1/admin/identity-providers",
+      { as: workspace.admin, body: genericWithIssuer(issuer) },
+    );
     if (accepted) {
       expect(created.status).toBe(201);
       return;
@@ -184,11 +263,64 @@ describe("identity provider administration", () => {
     ]);
   });
 
+  test("saving an identity provider whose issuer is a private address is refused unless RESOLAY_EGRESS_ALLOW lists it", async () => {
+    const workspace = await setUpWorkspace();
+    const strict = appFor(workspace, {
+      egressAllow: parseEgressAllow(undefined),
+    });
+    const expectBlocked = (sent: { status: number; body: unknown }) => {
+      expect(sent.status).toBe(422);
+      expect(sent.body).toMatchObject({
+        type: "urn:resolay:problem:egress-blocked",
+      });
+    };
+    for (const issuer of [
+      "https://127.0.0.1/realms/main",
+      "https://10.0.0.5/realms/main",
+      "https://0177.0.0.1/realms/main",
+      "https://[::7f00:1]/realms/main",
+      "https://[64:ff9b::a00:5]/realms/main",
+      "http://127.0.0.1:9000/",
+      "http://localhost:9000/",
+    ]) {
+      expectBlocked(
+        await send(strict, "POST", "/api/v1/admin/identity-providers", {
+          as: workspace.admin,
+          body: genericWithIssuer(issuer),
+        }),
+      );
+    }
+    expectBlocked(
+      await createProvider(workspace, genericWithIssuer("http://localhost/")),
+    );
+    const { rows } = await workspace.pool.query(
+      "SELECT count(*)::int AS providers FROM identity_provider",
+    );
+    expect(rows).toEqual([{ providers: 0 }]);
+
+    const created = IdentityProvider.parse(
+      (await createProvider(workspace, authentik)).body,
+    );
+    const update = (body: unknown) =>
+      send(strict, "PATCH", `/api/v1/admin/identity-providers/${created.id}`, {
+        as: workspace.admin,
+        body,
+      });
+    expectBlocked(
+      await update({ config: { issuer: "https://127.0.0.1/realms/other" } }),
+    );
+    const renamed = await update({ displayName: "Renamed" });
+    expect(renamed.status).toBe(200);
+    expect(IdentityProvider.parse(renamed.body).config.issuer).toBe(
+      created.config.issuer,
+    );
+  });
+
   test("missing and unknown preset fields are refused with pointers into fields", async () => {
     const workspace = await setUpWorkspace();
     const sent = await createProvider(workspace, {
       ...authentik,
-      fields: { baseUrl: "https://auth.example.com", issuer: "x" },
+      fields: { baseUrl: "https://203.0.113.10", issuer: "x" },
     });
     expect(sent.status).toBe(400);
     const pointers = ValidationProblem.parse(sent.body).errors.map(
@@ -203,6 +335,74 @@ describe("identity provider administration", () => {
       ]),
     );
   });
+
+  test.each([
+    [
+      "an Okta domain with a port",
+      {
+        preset: "okta-oidc",
+        fields: {
+          domain: "acme.okta.example.test:8443",
+          authorizationServerId: "default",
+          clientId: "resolay-client",
+          clientSecret,
+        },
+      },
+      "/fields/domain",
+    ],
+    [
+      "an Okta domain with an invalid encoded label",
+      {
+        preset: "okta-oidc",
+        fields: {
+          domain: "xn--a.com",
+          authorizationServerId: "default",
+          clientId: "resolay-client",
+          clientSecret,
+        },
+      },
+      "/fields/domain",
+    ],
+    [
+      "an Okta authorization server ID with a slash",
+      {
+        preset: "okta-oidc",
+        fields: {
+          domain: "acme.okta.example.test",
+          authorizationServerId: "default/v1",
+          clientId: "resolay-client",
+          clientSecret,
+        },
+      },
+      "/fields/authorizationServerId",
+    ],
+    [
+      "a Generic OIDC issuer that is not a URL",
+      {
+        preset: "generic-oidc",
+        fields: {
+          issuer: "https://not a host",
+          clientId: "resolay-client",
+          clientSecret,
+        },
+      },
+      "/fields/issuer",
+    ],
+  ])(
+    "%s is refused as a validation error at its field, not answered with a server error",
+    async (_, provider, pointer) => {
+      const workspace = await setUpWorkspace();
+      const sent = await createProvider(workspace, {
+        slug: "corp",
+        displayName: "Corp",
+        ...provider,
+      });
+      expect(sent.status).toBe(400);
+      expect(ValidationProblem.parse(sent.body).errors).toMatchObject([
+        { pointer },
+      ]);
+    },
+  );
 
   test("a second provider with the same slug is refused", async () => {
     const workspace = await setUpWorkspace();
@@ -251,7 +451,7 @@ describe("identity provider administration", () => {
     expect(after).not.toContain(rotated);
   });
 
-  test("the issuer cannot change while identities are linked to the provider", async () => {
+  test("linked identities prevent issuer changes but allow token endpoint auth method changes", async () => {
     const workspace = await setUpWorkspace();
     const created = IdentityProvider.parse(
       (await createProvider(workspace, authentik)).body,
@@ -262,7 +462,7 @@ describe("identity provider administration", () => {
       [mia.id, created.id],
     );
     const path = `/api/v1/admin/identity-providers/${created.id}`;
-    const otherIssuer = "https://other.example.com/application/o/resolay/";
+    const otherIssuer = "https://203.0.113.11/application/o/resolay/";
     const update = (config: Record<string, string>) =>
       send(workspace.app, "PATCH", path, {
         as: workspace.admin,
@@ -287,8 +487,12 @@ describe("identity provider administration", () => {
     const kept = await update({
       issuer: created.config.issuer,
       clientId: "rotated-client",
+      tokenEndpointAuthMethod: "client_secret_basic",
     });
     expect(kept.status).toBe(200);
+    expect(
+      IdentityProvider.parse(kept.body).config.tokenEndpointAuthMethod,
+    ).toBe("client_secret_basic");
 
     await workspace.pool.query("DELETE FROM user_identity");
     const movedLater = await update({ issuer: otherIssuer });
@@ -381,7 +585,7 @@ function addProviderWithPasswordSignIn(
       enabled,
       passwordSignIn,
       fields: {
-        issuer: "https://corp.example.test/",
+        issuer: "https://203.0.113.12/",
         clientId: "resolay-client",
         clientSecret: "client-secret-value",
       },

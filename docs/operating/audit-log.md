@@ -1,6 +1,10 @@
 # Audit log
 
-Resolay records sign-ins, sign-outs, account and sign-in setting changes, and the [admin commands](server-commands.md#admin-commands) as audit entries. Each entry has its time, type, outcome, the actor when one acted, the IP address, and the user agent.
+Resolay records workspace setup, sign-ins, sign-outs, account and sign-in setting changes, and the [admin commands](server-commands.md#admin-commands) as audit entries. Each entry has its time, type, outcome, the actor when one acted, the IP address, and the user agent.
+
+## Web app
+
+Workspace admins can read the same entries in the web app under **Settings > Administration > Audit log**. See [Web app](../guide/web-app.md) for the page's columns and filters.
 
 ## Who can read it
 
@@ -19,9 +23,22 @@ A workspace admin, with a session or a token that has the `admin` scope. Members
 | `createdBefore` | The entries created before this time.                                                 |
 | `hideSignIns`   | With `true`, everything except the `login` and `ssoLogin` entries that succeeded.     |
 
-An entry's `metadata` holds what the type recorded and its `outcome`: `success`, `failure`, or `denied`. `actor` is `null` for an admin command, a failure, and a refusal.
+An entry's `metadata` holds what the type recorded and its `outcome`: `success`, `failure`, or `denied`. `actor` is `null` for a server CLI command, a failure, and a refusal.
 
 `GET /api/v1/audit-entry-types` lists every type with what it records.
+
+Filter by `type=setup` to see completed setup, wrong setup tokens (`failure`), and attempts refused by the client address limit (`denied`). Setup entries omit the submitted token.
+
+## Two-factor authentication
+
+| Type                      | Records                                                                  |
+| ------------------------- | ------------------------------------------------------------------------ |
+| `totpEnable`              | A person turned on two-factor authentication.                            |
+| `totpDisable`             | A person turned off two-factor authentication.                           |
+| `totpReset`               | An admin or the server CLI removed a person's two-factor authentication. |
+| `recoveryCodesRegenerate` | A person replaced their recovery codes.                                  |
+
+A successful `login` that used two-factor authentication includes `metadata.secondFactor`. Its value is `totp` for an authenticator code or `recoveryCode` for a recovery code. The same field records which code a person used to turn off two-factor authentication.
 
 ## Retention
 

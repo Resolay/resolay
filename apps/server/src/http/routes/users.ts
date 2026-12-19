@@ -23,8 +23,8 @@ import {
 } from "../../auth/sign-in-paths.ts";
 import { one, type Queryable } from "../../db/client.ts";
 import { deactivateActor } from "../../db/deactivation.ts";
-import { actor, appUser, invite } from "../../db/schema.ts";
-import { createUser, toUser, usersQuery } from "../../db/users.ts";
+import { actor, appUser, invite, userTotp } from "../../db/schema.ts";
+import { createUser, toUser, userColumns, usersQuery } from "../../db/users.ts";
 import { actorChanged, actorCreated } from "../../events/actor-events.ts";
 import { transactWithEvents } from "../../events/log.ts";
 import type { AppDependencies } from "../app.ts";
@@ -149,16 +149,38 @@ export function registerUserRoutes(
   app.openapi(acceptInviteRoute, async (c) => {
     const { token } = c.req.valid("param");
     const account = c.req.valid("json");
-    const passwordHash = await hashPassword(account.password);
     const client = clientInfo(c);
     const { result } = await transactWithEvents<AcceptOutcome>(
       db,
       async (tx) => {
         const [row] = await pendingInviteByToken(tx, token).for("update");
         if (!row) return { result: { outcome: "not-found" }, events: [] };
+        const [unexpired] = await tx
+          .select({ id: invite.id })
+          .from(invite)
+          .where(
+            and(
+              eq(invite.id, row.id),
+              gt(invite.expiresAt, sql`clock_timestamp()`),
+            ),
+          );
+        if (!unexpired) return { result: { outcome: "not-found" }, events: [] };
         if (!(await passwordSignInOf(tx))) {
           return { result: { outcome: "local-login-disabled" }, events: [] };
         }
+        const [handleTaken] = await tx
+          .select({ id: actor.id })
+          .from(actor)
+          .where(eq(actor.handle, account.handle));
+        if (handleTaken)
+          return { result: { outcome: "handle-taken" }, events: [] };
+        const [emailTaken] = await tx
+          .select({ id: appUser.actorId })
+          .from(appUser)
+          .where(eq(appUser.email, row.email));
+        if (emailTaken)
+          return { result: { outcome: "email-taken" }, events: [] };
+        const passwordHash = await hashPassword(account.password);
         const created = await createUser(tx, {
           ...account,
           email: row.email,
@@ -199,11 +221,24 @@ export function registerUserRoutes(
     const { limit, cursor } = c.req.valid("query");
     const start = decodeCursor(cursor);
     if (!start.valid) return problem(c, "validation", { errors: start.errors });
-    const rows = await usersQuery(db)
+    const rows = await db
+      .select({
+        ...userColumns,
+        totpEnabled: sql<boolean>`${userTotp.userId} IS NOT NULL`,
+      })
+      .from(appUser)
+      .innerJoin(actor, eq(actor.id, appUser.actorId))
+      .leftJoin(userTotp, eq(userTotp.userId, appUser.actorId))
       .where(start.after ? gt(actor.id, start.after) : undefined)
       .orderBy(asc(actor.id))
       .limit(limit + 1);
-    return c.json(pageOf(rows, limit, toUser), 200);
+    return c.json(
+      pageOf(rows, limit, ({ totpEnabled, ...row }) => ({
+        ...toUser(row),
+        totpEnabled,
+      })),
+      200,
+    );
   });
 
   app.openapi(updateUserRoute, async (c) => {

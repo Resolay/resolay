@@ -49,6 +49,7 @@ test("an admin opens Administration > Applications after API, and creating an ag
     "Security",
     "API",
     "Applications",
+    "Audit log",
   ]);
   await nav.getByRole("link", { name: "Applications" }).click();
   await expect(page).toHaveURL("/settings/applications");

@@ -19,6 +19,7 @@ const sidebar = [
       { text: "Break-glass", link: "/sign-in/break-glass" },
       { text: "Single sign-on", link: "/sso/" },
       { text: "Authentik", link: "/sso/authentik" },
+      { text: "Okta", link: "/sso/okta" },
       { text: "Generic OIDC", link: "/sso/generic-oidc" },
     ],
   },
@@ -40,6 +41,7 @@ const sidebar = [
       { text: "SDK", link: "/sdk" },
       { text: "CLI", link: "/cli" },
       { text: "API", link: "/api" },
+      { text: "API stability check", link: "/api-stability" },
     ],
   },
   {
