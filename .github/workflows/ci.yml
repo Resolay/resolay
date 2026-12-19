@@ -156,3 +156,41 @@ jobs:
           labels: ${{ steps.metadata.outputs.labels }}
           push: true
           cache-from: type=gha
+
+  probe:
+    if: github.event_name == 'pull_request'
+    runs-on: ${{ vars.CI_RUNNER_DOCKER || 'ubuntu-latest' }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: |
+          uname -a
+          docker version
+          docker buildx version
+          command -v envsubst jq tar sha256sum curl || true
+      - uses: sigstore/cosign-installer@v4
+        continue-on-error: true
+      - continue-on-error: true
+        run: |
+          cosign version
+          cosign initialize
+          for host in fulcio.sigstore.dev rekor.sigstore.dev tuf-repo-cdn.sigstore.dev; do
+            curl --silent --show-error --output /dev/null --write-out "$host %{http_code}\n" "https://$host/" || true
+          done
+      - uses: docker/setup-buildx-action@v4
+      - continue-on-error: true
+        run: scripts/image-attestations.sh moby/buildkit:latest
+      - continue-on-error: true
+        run: scripts/image-attestations.sh docker/buildx-bin:latest
+      - continue-on-error: true
+        run: |
+          docker buildx imagetools inspect moby/buildkit:latest --format '{{ json (index .Provenance "linux/arm64").SLSA }}' | head -c 600
+          echo
+          docker buildx imagetools inspect moby/buildkit:latest --format '{{ json (index .SBOM "linux/absent").SPDX }}' | head -c 300 || echo "absent platform exits $?"
+      - uses: docker/setup-qemu-action@v4
+        continue-on-error: true
+        with:
+          platforms: arm64
+      - continue-on-error: true
+        run: |
+          ls /proc/sys/fs/binfmt_misc || true
+          docker run --rm --platform linux/arm64 node:26-slim node --print 'process.arch'
