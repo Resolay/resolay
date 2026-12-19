@@ -8,7 +8,12 @@ import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { expect, test } from "vitest";
 import { send } from "./client.ts";
 import { createDatabase } from "./database.ts";
-import { createProject, setMember, setUpWorkspace } from "./fixtures.ts";
+import {
+  adminPassword,
+  createProject,
+  setMember,
+  setUpWorkspace,
+} from "./fixtures.ts";
 import {
   commentOn,
   listTasks,
@@ -523,4 +528,23 @@ test("the one identity per provider migration keeps every existing identity, cou
       [person?.id, provider?.id],
     ),
   ).rejects.toThrow(/user_identity_one_per_provider/);
+});
+
+test("the two-factor authentication migration adds empty tables, and an account written by the previous release still signs in with its password alone", async () => {
+  const previous = await createDatabase("empty");
+  await migrate(drizzle({ client: previous.pool }), {
+    migrationsFolder: migrationsUpTo("0022_one_identity_per_provider"),
+  });
+  const workspace = await setUpWorkspace(previous);
+
+  await migrate(drizzle({ client: previous.pool }), { migrationsFolder });
+
+  const { rows } = await previous.pool.query(
+    "SELECT (SELECT count(*)::int FROM user_totp) AS totp, (SELECT count(*)::int FROM user_recovery_code) AS recovery_codes",
+  );
+  expect(rows).toEqual([{ totp: 0, recovery_codes: 0 }]);
+  const signedIn = await send(workspace.app, "POST", "/api/v1/auth/login", {
+    body: { email: "root@example.com", password: adminPassword },
+  });
+  expect(signedIn.status, JSON.stringify(signedIn.body)).toBe(200);
 });

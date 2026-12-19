@@ -364,6 +364,32 @@ export const userIdentity = pgTable(
   ],
 );
 
+export const userTotp = pgTable(
+  "user_totp",
+  {
+    userId: uuid()
+      .primaryKey()
+      .references(() => appUser.actorId, { onDelete: "cascade" }),
+    secret: bytea().notNull(),
+    lastUsedStep: bigint({ mode: "number" }).notNull(),
+    createdAt: instant().notNull().defaultNow(),
+  },
+  (table) => [
+    check("user_totp_last_used_step_positive", sql`${table.lastUsedStep} > 0`),
+  ],
+);
+
+export const userRecoveryCode = pgTable(
+  "user_recovery_code",
+  {
+    userId: uuid()
+      .notNull()
+      .references(() => userTotp.userId, { onDelete: "cascade" }),
+    codeHash: bytea().notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.userId, table.codeHash] })],
+);
+
 export type AuthAction =
   | "setup"
   | "login"
@@ -380,7 +406,11 @@ export type AuthAction =
   | "sso-link"
   | "sso-unlink"
   | "identity-provider-change"
-  | "client-auth";
+  | "client-auth"
+  | "totpEnable"
+  | "totpDisable"
+  | "totpReset"
+  | "recoveryCodesRegenerate";
 
 export type AuthOutcome = "success" | "failure" | "denied";
 
@@ -413,6 +443,9 @@ export const authAudit = pgTable(
     index("auth_audit_client_auth_client_id_at")
       .on(sql`(${table.detail} ->> 'clientId')`, table.at)
       .where(sql`${table.action} = 'client-auth'`),
+    index("auth_audit_failure_user_at")
+      .on(table.userId, table.at)
+      .where(sql`${table.outcome} = 'failure'`),
   ],
 );
 
