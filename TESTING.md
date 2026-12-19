@@ -150,3 +150,12 @@ UPGRADE_IMAGE_UNDER_TEST=resolay-upgrade:under-test bash scripts/upgrade-test.sh
 ```
 
 The seed and the check also run against servers that you start yourself. Set `RESOLAY_URL`, `UPGRADE_RECEIVER_URL`, and `UPGRADE_MANIFEST` for both and `RESOLAY_SETUP_TOKEN` for the seed. `UPGRADE_RECEIVER_LISTEN` sets the receiver's local address in the same forms as `AGENT_E2E_RECEIVER_LISTEN`. The server must list the receiver's host in `RESOLAY_EGRESS_ALLOW`, and both servers need the same `RESOLAY_PUBLIC_URL`. When `RESOLAY_URL` differs from it, set `RESOLAY_PUBLIC_URL` for the scripts too, so that their requests carry the origin the server expects. Set `UPGRADE_START_POINT` to the seeded release's version for both; without it every section must run.
+
+Between the seed and the dump, insert the two identities that the check expects. The script prints one SQL statement for the seeded database, built from the manifest:
+
+```sh
+UPGRADE_MANIFEST=manifest.json node --conditions=@resolay/source scripts/upgrade-identity-fixture.ts \
+  | docker compose exec -T db psql --set ON_ERROR_STOP=1 -U resolay -d resolay
+```
+
+The order is: seed, stop the server, this insert, dump, restore, start the new server, check.

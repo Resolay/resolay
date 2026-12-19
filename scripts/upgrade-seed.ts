@@ -412,6 +412,7 @@ const sections: Section[] = [
     name: "identity providers",
     needs: [createIdentityProviderRoute, listIdentityProvidersRoute],
     seed: async (world) => {
+      const clientSecret = "upgrade identity provider client secret";
       const provider = await callerOf(world, "admin").caller.call(
         createIdentityProviderRoute,
         {
@@ -422,7 +423,7 @@ const sections: Section[] = [
             fields: {
               issuer: "https://idp.example.test/",
               clientId: "resolay-upgrade",
-              clientSecret: "upgrade identity provider client secret",
+              clientSecret,
             },
           },
         },
@@ -430,6 +431,7 @@ const sections: Section[] = [
       return {
         identityFixture: {
           providerId: textAt(provider, "id"),
+          clientSecret,
           userId: callerOf(world, "member").id,
           ...identityFixtureRows,
         },

@@ -67,18 +67,21 @@ Restore into a new database beside the one in use, check it, and only then switc
    ```sh
    DATABASE_URL="postgres://resolay:$POSTGRES_PASSWORD@db:5432/$restored" \
      docker compose run --detach --name "resolay-restore-check-$stamp" --publish 127.0.0.1:3001:3000 \
-     --env DATABASE_URL --env RESOLAY_ROLE=api resolay
-   ready=no
-   for attempt in $(seq 1 60); do
-     if curl --silent --fail http://127.0.0.1:3001/readyz; then ready=yes; break; fi
-     sleep 2
-   done
-   [ "$ready" = yes ] &&
+     --env DATABASE_URL --env RESOLAY_ROLE=api resolay &&
+     for attempt in $(seq 1 60); do
+       [ "$(docker inspect --format '{{.State.Running}}' "resolay-restore-check-$stamp")" = true ] || break
+       if curl --silent --fail --max-time 5 http://127.0.0.1:3001/readyz; then ready=$stamp; break; fi
+       sleep 2
+     done
+   [ "$ready" = "$stamp" ] &&
+     [ "$(docker inspect --format '{{.State.Running}}' "resolay-restore-check-$stamp")" = true ] &&
      docker compose exec -T db psql --set ON_ERROR_STOP=1 -U resolay -d "$restored" \
        --command 'SELECT count(*) AS users FROM app_user' \
        --command 'SELECT count(*) AS tasks, max(updated_at) AS last_change FROM task' &&
      echo "The restored copy is ready. Compare the counts before you go on."
    ```
+
+   The loop starts only when the verification server was created, and it asks only while that container runs, so another server on port 3001 cannot answer for it.
 
    Go on only when the last line was printed and the counts and the last change match what you expect from the time of the backup. When the server is not ready within two minutes, read `docker logs "resolay-restore-check-$stamp"` and do not switch.
 

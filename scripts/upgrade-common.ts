@@ -75,6 +75,7 @@ export type IdentityRow = { id: string; subject: string; linkedAt: string };
 
 export type IdentityFixture = {
   providerId: string;
+  clientSecret: string;
   userId: string;
   earlier: IdentityRow;
   later: IdentityRow;
@@ -166,7 +167,7 @@ const sectionGaps: Partial<
       )
       .map((target) => `the ${target} chat integration`),
   "identity providers": (manifest) =>
-    manifest.identityFixture ? [] : ["the identity fixture"],
+    manifest.identityFixture?.clientSecret ? [] : ["the identity fixture"],
 };
 
 export const firstReleaseWithSection: Record<SectionName, string> = {
@@ -375,6 +376,7 @@ export function eventEssentials(event: Json): Json {
     body: pick("data", "object", "body"),
     delegate: pick("data", "delegate", "current", "id"),
     handoff: pick("data", "handoff", "id"),
+    handoffBody: pick("data", "handoff", "body"),
   };
 }
 

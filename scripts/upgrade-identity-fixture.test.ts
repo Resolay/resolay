@@ -4,7 +4,12 @@ import { identityFixtureSql } from "./upgrade-identity-fixture.ts";
 
 const providerId = "019b8a10-1111-7000-8000-00000000000a";
 const userId = "019b8a10-2222-7000-8000-00000000000b";
-const fixture = { providerId, userId, ...identityFixtureRows };
+const fixture = {
+  providerId,
+  clientSecret: "a client secret",
+  userId,
+  ...identityFixtureRows,
+};
 const { earlier, later } = identityFixtureRows;
 const rowOf = (row: typeof earlier | typeof later) =>
   `('${row.id}', '${userId}', '${providerId}', '${row.subject}', '${row.linkedAt}'`;

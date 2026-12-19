@@ -137,6 +137,28 @@ require_only_the_later_identity_marked_as_predating_one_per_provider() {
   echo "The migration left the earlier identity counting for the provider and marked the later one."
 }
 
+require_seeded_client_secret_to_open_with_the_same_key() {
+  local sealed seeded
+  sealed=$(in_db psql --set ON_ERROR_STOP=1 --quiet --tuples-only --no-align -U resolay -d resolay \
+    --command "SELECT config->>'clientSecret' FROM identity_provider WHERE slug = 'upgrade-idp'")
+  seeded=$(node --print 'require(process.argv[1]).identityFixture.clientSecret' "$work/manifest.json")
+  if ! printf '%s\n%s' "$sealed" "$seeded" | "${compose[@]}" exec -T resolay node --input-type=module --eval '
+      import { text } from "node:stream/consumers";
+      import { open, parseSecretKey } from "/app/dist/secret-box.js";
+      const [sealed, seeded] = (await text(process.stdin)).split("\n");
+      const key = parseSecretKey(process.env.RESOLAY_SECRET_KEY ?? "");
+      let opened = null;
+      try {
+        opened = open(key, Buffer.from(sealed, "base64url"));
+      } catch {}
+      process.exit(sealed !== "" && opened === seeded ? 0 : 1);
+    '; then
+    echo "The identity provider's sealed client secret does not open to the seeded value with the server's own secret box and RESOLAY_SECRET_KEY." >&2
+    return 1
+  fi
+  echo "The identity provider's sealed client secret opens to the seeded value with the same RESOLAY_SECRET_KEY."
+}
+
 wait_until_postgres_accepts_tcp() {
   local attempts
   for attempts in $(seq 1 60); do
@@ -194,6 +216,7 @@ upgrade_from() {
   echo "readyz: $readiness"
   test "$readiness" = '{"status":"ready"}'
   require_only_the_later_identity_marked_as_predating_one_per_provider
+  require_seeded_client_secret_to_open_with_the_same_key
   run_script "$start_point" upgrade-check.ts
 
   "${compose[@]}" down --volumes

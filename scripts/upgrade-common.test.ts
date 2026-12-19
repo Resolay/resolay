@@ -551,3 +551,23 @@ test("a hand-off delivery to another delegate differs at the delegate", () => {
     }).map(({ path }) => path),
   ).toEqual(["$.delegate"]);
 });
+
+test("a hand-off delivery with the right note id and another note text differs at the note's body", () => {
+  const delegated = {
+    ...listedEvent,
+    type: "task.delegated",
+    data: {
+      delegate: { current: { id: "a1" } },
+      handoff: { id: "n1", body: "Carry on after the upgrade." },
+    },
+  };
+  expect(
+    deliveredEventDifferences(delegated, {
+      ...delegated,
+      data: {
+        delegate: { current: { id: "a1" } },
+        handoff: { id: "n1", body: "Another note." },
+      },
+    }).map(({ path }) => path),
+  ).toEqual(["$.handoffBody"]);
+});
