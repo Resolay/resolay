@@ -114,7 +114,7 @@ export function registerTotpRoutes(
     const [enrolled] = await db
       .select({
         createdAt: userTotp.createdAt,
-        recoveryCodesRemaining: sql<number>`(SELECT count(*)::int FROM ${userRecoveryCode} WHERE ${userRecoveryCode.userId} = ${userTotp.userId})`,
+        recoveryCodesRemaining: sql<number>`(SELECT count(*)::int FROM ${userRecoveryCode} WHERE ${eq(userRecoveryCode.userId, auth.user.id)})`,
       })
       .from(userTotp)
       .where(eq(userTotp.userId, auth.user.id));

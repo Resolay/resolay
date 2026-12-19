@@ -413,6 +413,25 @@ describe("signing in with two-factor authentication", () => {
     });
   });
 
+  test("the remaining recovery codes count only the caller's own, while other people also have recovery codes", async () => {
+    const workspace = await clockedWorkspace();
+    const mia = await addUser(workspace, "mia");
+    const {
+      recoveryCodes: [first = ""],
+    } = await enroll(workspace, workspace.admin, adminPassword);
+    await enroll(workspace, mia.credentials, memberPassword);
+    expect((await signIn(workspace.app, { ...root, code: first })).status).toBe(
+      200,
+    );
+
+    expect(await totpStatus(workspace, workspace.admin)).toMatchObject({
+      recoveryCodesRemaining: recoveryCodeCount - 1,
+    });
+    expect(await totpStatus(workspace, mia.credentials)).toMatchObject({
+      recoveryCodesRemaining: recoveryCodeCount,
+    });
+  });
+
   test.each([
     {
       who: "a suspended account",
