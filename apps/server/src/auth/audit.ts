@@ -3,6 +3,8 @@ import type { Queryable } from "../db/client.ts";
 import { authAudit } from "../db/schema.ts";
 import type { ClientInfo } from "./sessions.ts";
 
+export const auditRetentionDays = 90;
+
 export type AuditEntry = {
   action: AuditEntryType;
   userId?: string | null;
