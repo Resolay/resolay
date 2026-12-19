@@ -65,6 +65,7 @@ import { type Display, type DisplayView, sortOf } from "./display-options.ts";
 import { unreadBadgeOf, unreadBadgePageSize } from "./inbox.ts";
 import { type MyTasksView, myTasksRequests } from "./my-tasks.ts";
 import { mergeInSortOrder, uniqueById } from "./task-list.ts";
+import { keepingANewerShownTask } from "./task-writes.ts";
 import type { ShownTotpStatus } from "./two-factor.ts";
 import { deliveriesPageSize, olderDeliveriesBefore } from "./webhooks.ts";
 
@@ -210,12 +211,13 @@ export function viewPreferencesQuery(view: DisplayView) {
 export function taskQuery(identifier: string) {
   return queryOptions({
     queryKey: ["tasks", identifier],
-    queryFn: ({ signal }) =>
+    queryFn: keepingANewerShownTask(({ signal }) =>
       api.request(getTaskRoute, {
         params: { ref: identifier },
         query: { include: "relay,graph" },
         signal,
       }),
+    ),
   });
 }
 
