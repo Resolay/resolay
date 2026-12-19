@@ -186,7 +186,7 @@ A command variable holds a JSON array of strings, for example `["kubectl","exec"
 | `AUTHENTIK_CHECKLIST_RESTART_COUNT_COMMAND`           | no       | no     | JSON array of strings: a command that prints the restart count of the server pod, or several counts separated by spaces.                              |
 | `AUTHENTIK_CHECKLIST_OUTPUT_DIR`                      | no       | no     | Directory for the report. Defaults to authentik-checklist-report in the current directory.                                                            |
 
-The script sends the two Access values only with requests to `AUTHENTIK_CHECKLIST_RESOLAY_URL`, never to Authentik, and it follows no redirect of an API request. It types an Authentik login only on a page at the origin of `AUTHENTIK_CHECKLIST_AUTHENTIK_URL`. Without `AUTHENTIK_CHECKLIST_RESTART_COUNT_COMMAND`, step 7 is reported as `not-run`, because its restart check did not run. Without `AUTHENTIK_CHECKLIST_VERSION_COMMAND`, the report says `not recorded` for the version.
+The script sends the two Access values only with requests to `AUTHENTIK_CHECKLIST_RESOLAY_URL`, never to Authentik, and it follows no redirect of an API request. It types an Authentik login only on a page at the origin of `AUTHENTIK_CHECKLIST_AUTHENTIK_URL`, and a Resolay password only on a page at the origin of `AUTHENTIK_CHECKLIST_RESOLAY_URL`. Without `AUTHENTIK_CHECKLIST_RESTART_COUNT_COMMAND`, step 7 is reported as `not-run`, because its restart check did not run. Without `AUTHENTIK_CHECKLIST_VERSION_COMMAND`, the report says `not recorded` for the version.
 
 ### Run
 
@@ -204,7 +204,7 @@ Step 6 turns password sign-in off only when step 5 passed, so that an admin is k
 
 ### The report
 
-The script writes `authentik-checklist.json` and `authentik-checklist.md` to the output directory, whether the steps pass or fail, and prints one line for each step. Each step is `pass`, `fail` or `not-run`, with the time it ended and, unless it passed, the first check that did not pass. The Markdown file has the table **Step | Date | Instance version | Result**, then every check, then what was restored. The exit code is 0 only when all eight steps pass and everything was restored, and 1 otherwise. The Markdown file marks what could not be restored with `NOT RESTORED`.
+The script writes `authentik-checklist.json` and `authentik-checklist.md` to the output directory, whether the steps pass or fail, and prints one line for each step. Each step is `pass`, `fail` or `not-run`, with the time it ended and, unless it passed, the first check that did not pass. The Markdown file has the table **Step | Date | Instance version | Result**, then every check, then what was restored. The exit code is 0 only when all eight steps pass, everything was restored and nothing interrupted the run, and 1 otherwise. The Markdown file marks what could not be restored with `NOT RESTORED`.
 
 No password, client secret, Access value, sign-in link or command output goes to the report or the terminal.
 
@@ -218,7 +218,7 @@ At the end, also when a step fails, the script:
 
 It keeps the two identity providers, so their redirect URIs stay valid, and the accounts of the two new people, because no API removes an account. An admin can suspend them under **Settings > Members**.
 
-Ctrl+C, `SIGTERM` and `SIGHUP` stop the steps, and the script restores before it exits with code 1. Wait for it. If the process is killed outright, or the report says `NOT RESTORED`, sign in with a break-glass sign-in link and turn **Password sign-in** on under **Settings > Security**.
+Ctrl+C, `SIGTERM` and `SIGHUP` stop the steps and a running command, and the script restores before it exits with code 1. Wait for it: it can take half a minute. Once the run has started to turn password sign-in off, the restore always writes the earlier value again, also when it cannot read the current one. If the process is killed outright, or the report says `NOT RESTORED`, sign in with a break-glass sign-in link and turn **Password sign-in** on under **Settings > Security**.
 
 ### The CI run
 
