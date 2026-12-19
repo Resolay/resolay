@@ -1,0 +1,482 @@
+import { spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { mkdtempSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { expect, test } from "@playwright/test";
+import {
+  acceptInviteRoute,
+  createInviteRoute,
+  getAuthPolicyRoute,
+  listIdentitiesRoute,
+  listIdentityProvidersRoute,
+  loginRoute,
+  sessionCookieName,
+  setupRoute,
+  ssoDenyDetail,
+  updateUserRoute,
+} from "@resolay/schema";
+import { type Client, createClient } from "@resolay/sdk";
+import type {
+  ChecklistReport,
+  StepResult,
+} from "../../../scripts/authentik-checklist-report.ts";
+import type { FakeAccount } from "../../server/test/fake-authentik-login.ts";
+import {
+  type FakeOidcProvider,
+  type FakeUser,
+  startFakeOidcProvider,
+} from "../../server/test/fake-oidc-provider.ts";
+import { type AccessGate, startAccessGate } from "./access-gate.ts";
+import { serverEntry } from "./instance.ts";
+import { claimPort, type Instance, startInstance } from "./start-instance.ts";
+
+const repository = fileURLToPath(new URL("../../../", import.meta.url));
+const script = join(repository, "scripts/authentik-checklist.ts");
+const applicationSlug = "resolay";
+const jitDomain = "jit.example.test";
+const setupToken = "authentik-checklist-setup-token";
+
+type Credentials = { email: string; password: string };
+
+type World = {
+  publicUrl: URL;
+  instance: Instance;
+  gate: AccessGate;
+  idp: FakeOidcProvider;
+  accounts: Map<string, FakeAccount<FakeUser>>;
+  breakGlass: Credentials;
+  secondAdmin: Credentials;
+  member: Credentials;
+  api(credentials?: Credentials): Promise<Client>;
+  stop(): Promise<void>;
+};
+
+function secret(label: string): string {
+  return `${label}-${randomBytes(9).toString("hex")}`;
+}
+
+function gatedApi(world: Pick<World, "publicUrl" | "gate">): Client {
+  let session: string | null = null;
+  return createClient({
+    baseUrl: world.publicUrl.origin,
+    fetch: async (input, init) => {
+      const headers = new Headers(init?.headers);
+      headers.set("origin", world.publicUrl.origin);
+      headers.set("cf-access-client-id", world.gate.token.clientId);
+      headers.set("cf-access-client-secret", world.gate.token.clientSecret);
+      if (session !== null) headers.set("cookie", session);
+      const response = await fetch(input, { ...init, headers });
+      const issued = response.headers
+        .getSetCookie()
+        .find((cookie) => cookie.startsWith(`${sessionCookieName}=`));
+      if (issued !== undefined) session = issued.split(";", 1)[0] ?? null;
+      return response;
+    },
+  });
+}
+
+function fakeAccount(
+  email: string,
+  claims: { consent: boolean; emailVerified: boolean },
+): FakeAccount<FakeUser> {
+  const name = email.slice(0, email.indexOf("@"));
+  return {
+    password: secret(`authentik-${name}`),
+    consent: claims.consent,
+    user: {
+      sub: `authentik-${name}`,
+      email,
+      email_verified: claims.emailVerified,
+      name,
+      preferred_username: name,
+    },
+  };
+}
+
+async function invited(
+  world: Pick<World, "publicUrl" | "gate">,
+  admin: Client,
+  name: string,
+  email = `${name}@example.test`,
+): Promise<Credentials & { id: string }> {
+  const password = secret(`resolay-${name}`);
+  const invite = await admin.request(createInviteRoute, { body: { email } });
+  const token = new URLSearchParams(new URL(invite.url).hash.slice(1)).get(
+    "token",
+  );
+  if (token === null) throw new Error("An invite URL carries its token");
+  const user = await gatedApi(world).request(acceptInviteRoute, {
+    params: { token },
+    body: { handle: name, displayName: name, password },
+  });
+  return { id: user.id, email, password };
+}
+
+async function startWorld(login: {
+  memberEmailVerified: boolean;
+  passwordOnIdentification: boolean;
+}): Promise<World> {
+  const publicUrl = new URL(`http://127.0.0.1:${await claimPort(0)}`);
+  const instance = await startInstance({
+    port: await claimPort(0),
+    publicUrl,
+    setupToken,
+  });
+  const gate = await startAccessGate(
+    Number(publicUrl.port),
+    instance.listenUrl,
+  );
+  const accounts = new Map<string, FakeAccount<FakeUser>>();
+  const idp = await startFakeOidcProvider(applicationSlug, {
+    login: {
+      accounts,
+      passwordOnIdentification: login.passwordOnIdentification,
+    },
+  });
+  const breakGlass = {
+    email: "root@example.test",
+    password: secret("resolay-root"),
+  };
+  const admin = gatedApi({ publicUrl, gate });
+  await admin.request(setupRoute, {
+    body: {
+      token: setupToken,
+      workspaceName: "Checklist",
+      admin: {
+        email: breakGlass.email,
+        handle: "root",
+        displayName: "Root",
+        password: breakGlass.password,
+      },
+    },
+  });
+  const secondAdmin = await invited({ publicUrl, gate }, admin, "second");
+  await admin.request(updateUserRoute, {
+    params: { id: secondAdmin.id },
+    body: { role: "admin" },
+  });
+  const member = await invited({ publicUrl, gate }, admin, "member");
+  accounts.set(
+    breakGlass.email,
+    fakeAccount(breakGlass.email, { consent: false, emailVerified: true }),
+  );
+  accounts.set(
+    secondAdmin.email,
+    fakeAccount(secondAdmin.email, { consent: true, emailVerified: true }),
+  );
+  accounts.set(
+    member.email,
+    fakeAccount(member.email, {
+      consent: true,
+      emailVerified: login.memberEmailVerified,
+    }),
+  );
+  const world: World = {
+    publicUrl,
+    instance,
+    gate,
+    idp,
+    accounts,
+    breakGlass,
+    secondAdmin,
+    member,
+    async api(credentials = breakGlass) {
+      const api = gatedApi(world);
+      await api.request(loginRoute, { body: credentials });
+      return api;
+    },
+    async stop() {
+      await idp.close();
+      await gate.close();
+      await instance.stop();
+    },
+  };
+  return world;
+}
+
+function authentikPasswordOf(world: World, email: string): string {
+  const account = world.accounts.get(email);
+  if (!account) throw new Error(`${email} has no Authentik account`);
+  return account.password;
+}
+
+function newPerson(world: World, consent: boolean): string {
+  const email = `new-${randomBytes(4).toString("hex")}@${jitDomain}`;
+  world.accounts.set(
+    email,
+    fakeAccount(email, { consent, emailVerified: true }),
+  );
+  return email;
+}
+
+type Run = {
+  exitCode: number | null;
+  stdout: string;
+  stderr: string;
+  outputDir: string;
+  secrets: string[];
+  newPersons: [string, string];
+  report(): ChecklistReport;
+  markdown(): string;
+};
+
+function variablesOf(world: World, newPersons: [string, string]) {
+  const node = process.execPath;
+  const secrets = {
+    CF_ACCESS_CLIENT_ID: world.gate.token.clientId,
+    CF_ACCESS_CLIENT_SECRET: world.gate.token.clientSecret,
+    CLIENT_SECRET: world.idp.clientSecret,
+    BREAK_GLASS_PASSWORD: world.breakGlass.password,
+    BREAK_GLASS_AUTHENTIK_PASSWORD: authentikPasswordOf(
+      world,
+      world.breakGlass.email,
+    ),
+    SECOND_ADMIN_PASSWORD: world.secondAdmin.password,
+    SECOND_ADMIN_AUTHENTIK_PASSWORD: authentikPasswordOf(
+      world,
+      world.secondAdmin.email,
+    ),
+    MEMBER_PASSWORD: world.member.password,
+    MEMBER_AUTHENTIK_PASSWORD: authentikPasswordOf(world, world.member.email),
+    NEW_PERSON_1_AUTHENTIK_PASSWORD: authentikPasswordOf(world, newPersons[0]),
+    NEW_PERSON_2_AUTHENTIK_PASSWORD: authentikPasswordOf(world, newPersons[1]),
+  };
+  return {
+    secrets: Object.values(secrets),
+    variables: {
+      ...secrets,
+      RESOLAY_URL: world.publicUrl.origin,
+      AUTHENTIK_URL: world.idp.origin,
+      APPLICATION_SLUG: applicationSlug,
+      CLIENT_ID: world.idp.clientId,
+      EMAIL_TRUST: "claim",
+      JIT_DOMAIN: jitDomain,
+      BREAK_GLASS_EMAIL: world.breakGlass.email,
+      SECOND_ADMIN_EMAIL: world.secondAdmin.email,
+      MEMBER_EMAIL: world.member.email,
+      NEW_PERSON_1_EMAIL: newPersons[0],
+      NEW_PERSON_2_EMAIL: newPersons[1],
+      BREAK_GLASS_COMMAND: JSON.stringify([
+        node,
+        serverEntry,
+        "admin",
+        "break-glass",
+      ]),
+      VERSION_COMMAND: JSON.stringify([node, serverEntry, "version"]),
+      RESTART_COUNT_COMMAND: JSON.stringify([node, "-e", "console.log(0)"]),
+    },
+  };
+}
+
+function runScript(
+  env: Record<string, string>,
+  args: string[] = [],
+): Promise<Pick<Run, "exitCode" | "stdout" | "stderr">> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(
+      process.execPath,
+      ["--conditions=@resolay/source", script, ...args],
+      { cwd: repository, env: { ...process.env, ...env } },
+    );
+    const output = { stdout: "", stderr: "" };
+    child.stdout.on("data", (chunk: Buffer) => {
+      output.stdout += chunk.toString();
+    });
+    child.stderr.on("data", (chunk: Buffer) => {
+      output.stderr += chunk.toString();
+    });
+    child.once("error", reject);
+    child.once("close", (exitCode) => resolve({ exitCode, ...output }));
+  });
+}
+
+async function runChecklist(
+  world: World,
+  newPersons: [string, string] = [
+    newPerson(world, true),
+    newPerson(world, false),
+  ],
+): Promise<Run> {
+  const outputDir = mkdtempSync(join(tmpdir(), "authentik-checklist-"));
+  const { secrets, variables } = variablesOf(world, newPersons);
+  const finished = await runScript({
+    ...Object.fromEntries(
+      Object.entries(variables).map(([name, value]) => [
+        `AUTHENTIK_CHECKLIST_${name}`,
+        value,
+      ]),
+    ),
+    AUTHENTIK_CHECKLIST_OUTPUT_DIR: outputDir,
+    DATABASE_URL: world.instance.databaseUrl,
+    RESOLAY_PUBLIC_URL: world.publicUrl.origin,
+    RESOLAY_SECRET_KEY: world.instance.secretKey,
+  });
+  const read = (name: string) => readFileSync(join(outputDir, name), "utf8");
+  return {
+    ...finished,
+    outputDir,
+    secrets,
+    newPersons,
+    report: () =>
+      JSON.parse(read("authentik-checklist.json")) as ChecklistReport,
+    markdown: () => read("authentik-checklist.md"),
+  };
+}
+
+function statusesOf(run: Run): string[] {
+  return run
+    .report()
+    .steps.map((step) =>
+      step.status === "pass"
+        ? `${step.step} pass`
+        : `${step.step} ${step.status}: ${step.reason}`,
+    );
+}
+
+function stepOf(run: Run, number: number): StepResult {
+  const step = run.report().steps.find(({ step }) => step === number);
+  if (!step) throw new Error(`The report has no step ${number}`);
+  return step;
+}
+
+const everyStepPasses = [1, 2, 3, 4, 5, 6, 7, 8].map((step) => `${step} pass`);
+
+function expectNoSecretIn(run: Run): void {
+  const written = {
+    stdout: run.stdout,
+    stderr: run.stderr,
+    json: JSON.stringify(run.report()),
+    markdown: run.markdown(),
+  };
+  for (const [where, text] of Object.entries(written)) {
+    for (const value of run.secrets) {
+      expect(text.includes(value), `${where} holds a secret input`).toBe(false);
+    }
+    expect(text, where).not.toMatch(/token=|sign-in\/link/);
+  }
+}
+
+async function expectRestored(world: World): Promise<void> {
+  const admin = await world.api();
+  expect(await admin.request(getAuthPolicyRoute)).toEqual({
+    passwordSignIn: true,
+  });
+  for (const person of [world.secondAdmin, world.member]) {
+    const api = await world.api(person);
+    expect(await api.requestAll(listIdentitiesRoute)).toEqual([]);
+  }
+}
+
+test.describe("the Authentik checklist script", () => {
+  test.describe.configure({ timeout: 300_000 });
+
+  let world: World | undefined;
+  test.afterEach(async () => {
+    await world?.stop();
+    world = undefined;
+  });
+
+  test("all eight steps pass against an Authentik-shaped provider behind an access gate, the run restores password sign-in and unlinks what it linked, and the access token reaches only Resolay", async () => {
+    world = await startWorld({
+      memberEmailVerified: true,
+      passwordOnIdentification: false,
+    });
+    const run = await runChecklist(world);
+
+    expect(statusesOf(run)).toEqual(everyStepPasses);
+    expect(run.exitCode, run.stderr).toBe(0);
+    expect(run.report()).toMatchObject({
+      instanceVersion: expect.stringMatching(/^\d+\.\d+\.\d+/),
+      emailTrust: "claim",
+      preflight: { status: "pass" },
+    });
+    expect(run.markdown()).toContain(
+      "| Step | Date | Instance version | Result |",
+    );
+    expectNoSecretIn(run);
+    await expectRestored(world);
+    expect(world.idp.accessHeaderRequests).toBe(0);
+    expect(world.gate.refusedRequests).toBe(0);
+
+    const printed = await runScript(
+      { AUTHENTIK_CHECKLIST_RESOLAY_URL: world.publicUrl.origin },
+      ["--print-redirect-uris"],
+    );
+    const providers = await (await world.api()).requestAll(
+      listIdentityProvidersRoute,
+    );
+    expect(printed.stdout.trim().split("\n")).toEqual(
+      providers.map((provider) => provider.redirectUri),
+    );
+  });
+
+  test("a member whose email Authentik does not verify fails step 2 with the invite-required text, the run exits non-zero and still restores, and the next run with a verified email and new people passes", async () => {
+    world = await startWorld({
+      memberEmailVerified: false,
+      passwordOnIdentification: true,
+    });
+    const refused = await runChecklist(world);
+
+    expect(stepOf(refused, 2)).toMatchObject({
+      status: "fail",
+      reason: expect.stringContaining(ssoDenyDetail["invite-required"]),
+    });
+    expect(stepOf(refused, 8).status).toBe("fail");
+    expect(
+      [1, 3, 4, 5, 6, 7].map((step) => stepOf(refused, step).status),
+    ).toEqual(["pass", "pass", "pass", "pass", "pass", "pass"]);
+    expect(refused.exitCode).toBe(1);
+    expectNoSecretIn(refused);
+    await expectRestored(world);
+
+    const member = world.accounts.get(world.member.email);
+    if (member) member.user.email_verified = true;
+    const rerun = await runChecklist(world);
+    expect(statusesOf(rerun)).toEqual(everyStepPasses);
+    expect(rerun.exitCode, rerun.stderr).toBe(0);
+    expectNoSecretIn(rerun);
+    await expectRestored(world);
+    expect(world.idp.accessHeaderRequests).toBe(0);
+  });
+
+  test("a new person who already has an account fails preflight: every step is not run with the reason, nothing is changed, and the exit code is non-zero", async () => {
+    world = await startWorld({
+      memberEmailVerified: true,
+      passwordOnIdentification: false,
+    });
+    const known = newPerson(world, false);
+    await invited(world, await world.api(), "known", known);
+    const run = await runChecklist(world, [known, newPerson(world, false)]);
+
+    const reason = expect.stringContaining(
+      "AUTHENTIK_CHECKLIST_NEW_PERSON_1_EMAIL already has a Resolay account",
+    );
+    expect(run.report().preflight).toEqual({ status: "fail", reason });
+    expect(run.report().steps).toHaveLength(8);
+    for (const step of run.report().steps) {
+      expect(step).toMatchObject({ status: "not-run", reason });
+    }
+    expect(run.exitCode).toBe(1);
+    expectNoSecretIn(run);
+    const admin = await world.api();
+    expect(await admin.requestAll(listIdentityProvidersRoute)).toEqual([]);
+    expect(await admin.request(getAuthPolicyRoute)).toEqual({
+      passwordSignIn: true,
+    });
+  });
+
+  test("a run with variables missing names every one of them and starts nothing", async () => {
+    const run = await runScript({
+      AUTHENTIK_CHECKLIST_RESOLAY_URL: "https://resolay.example.test",
+      AUTHENTIK_CHECKLIST_MEMBER_PASSWORD:
+        "a member password that stays unsaid",
+    });
+    expect(run.exitCode).toBe(2);
+    expect(run.stderr).toContain("AUTHENTIK_CHECKLIST_AUTHENTIK_URL");
+    expect(run.stderr).toContain("AUTHENTIK_CHECKLIST_BREAK_GLASS_COMMAND");
+    expect(run.stderr).not.toContain("AUTHENTIK_CHECKLIST_RESOLAY_URL,");
+    expect(run.stdout + run.stderr).not.toContain("stays unsaid");
+  });
+});
