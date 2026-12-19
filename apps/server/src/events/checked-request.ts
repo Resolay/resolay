@@ -32,7 +32,11 @@ export function checkedRequest(
   url: URL,
   { method, headers, body }: OutboundRequest,
   allow: EgressAllowList,
-  { timeoutMs, maxResponseBytes }: OutboundLimits,
+  {
+    timeoutMs,
+    maxResponseBytes,
+    responseBody,
+  }: OutboundLimits & { responseBody: "preview" | "complete" },
 ): Promise<OutboundResult> {
   const host = hostOf(url);
   if (
@@ -52,6 +56,7 @@ export function checkedRequest(
       {
         method,
         headers: { ...headers, "content-length": Buffer.byteLength(body) },
+        agent: new transport.Agent({ keepAlive: false, proxyEnv: {} }),
         lookup: checkedLookup(allow),
       },
       (response) => {
@@ -77,7 +82,12 @@ export function checkedRequest(
           const kept = chunk.subarray(0, maxResponseBytes - bytesRead);
           read.push(kept);
           bytesRead += kept.length;
-          if (kept.length < chunk.length) stopReading();
+          if (
+            kept.length < chunk.length ||
+            (responseBody === "preview" && bytesRead === maxResponseBytes)
+          ) {
+            stopReading();
+          }
         });
         response.on("end", () => answered(true));
         response.on("close", () =>
@@ -126,7 +136,7 @@ export function checkedFetch(
         body: new Uint8Array(await new Response(body).arrayBuffer()),
       },
       allow,
-      limits,
+      { ...limits, responseBody: "complete" },
     );
     if (result.kind === "failed") throw new OutboundRequestError(result.error);
     if (!result.readToEnd) throw new OutboundRequestError("response-too-large");

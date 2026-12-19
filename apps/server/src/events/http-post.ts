@@ -36,7 +36,11 @@ export async function httpPost(
     url,
     { method: "POST", headers, body },
     allow,
-    { timeoutMs, maxResponseBytes: readBody ? readResponseBytes : 0 },
+    {
+      timeoutMs,
+      maxResponseBytes: readBody ? readResponseBytes : 0,
+      responseBody: "preview",
+    },
   );
   if (result.kind === "failed") return result;
   return {

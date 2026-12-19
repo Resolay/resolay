@@ -1,6 +1,6 @@
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { ProviderSlug } from "@resolay/schema";
+import { ProviderSlug, ssoFlowCookieName } from "@resolay/schema";
 import { enableNonRepudiationChecks } from "openid-client";
 import {
   afterAll,
@@ -36,6 +36,8 @@ import {
   startFakeOidcProvider,
 } from "./fake-oidc-provider.ts";
 import { setUpWorkspace, type Workspace } from "./fixtures.ts";
+import { trustLoopbackCertificate } from "./loopback-tls.ts";
+import { startReceiver } from "./receiver.ts";
 
 const nothingAllowed = parseEgressAllow(undefined);
 const corp = ProviderSlug.parse("corp");
@@ -123,6 +125,75 @@ describe("identity provider requests follow the outbound address rule", () => {
     expect(idp.discoveryRequests).toBe(before + 1);
   });
 
+  test("SSO start redirects the browser to an authorization endpoint outside the allow list", async () => {
+    const workspace = await setUpWorkspace();
+    const receiver = await startReceiver();
+    const authorizationEndpoint = new URL(receiver.url);
+    authorizationEndpoint.hostname = "localhost";
+    idp.discoveryOverrides = {
+      authorization_endpoint: authorizationEndpoint.href,
+    };
+    await providerAt(workspace, idp.issuer);
+    const before = idp.discoveryRequests;
+
+    const response = await workspace.app.request("/api/v1/auth/sso/corp/start");
+
+    expect(response.status).toBe(302);
+    const location = new URL(response.headers.get("location") ?? "");
+    expect(`${location.origin}${location.pathname}`).toBe(
+      authorizationEndpoint.href,
+    );
+    expect(idp.discoveryRequests).toBe(before + 1);
+    expect(receiver.received).toHaveLength(0);
+  });
+
+  test("an HTTPS issuer advertising an HTTP token endpoint records the library error in the auth audit log", async () => {
+    const workspace = await setUpWorkspace();
+    const discovery = await startReceiver(trustLoopbackCertificate());
+    const token = await startReceiver();
+    const issuer = new URL("/", discovery.url).href;
+    discovery.respondWith([
+      {
+        status: 200,
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          issuer,
+          authorization_endpoint: new URL("authorize", issuer).href,
+          token_endpoint: token.url,
+        }),
+      },
+    ]);
+    await providerAt(workspace, issuer);
+
+    const start = await workspace.app.request("/api/v1/auth/sso/corp/start");
+    expect(start.status).toBe(302);
+    const authorization = new URL(start.headers.get("location") ?? "");
+    const flowCookie = start.headers
+      .getSetCookie()
+      .find((header) => header.startsWith(`${ssoFlowCookieName}=`))
+      ?.split(";")[0];
+    const callback = callbackUrl(publicUrl, corp);
+    callback.searchParams.set(
+      "state",
+      authorization.searchParams.get("state") ?? "",
+    );
+    callback.searchParams.set("code", "test-code");
+    const failed = await workspace.app.request(callback.href, {
+      headers: { cookie: flowCookie ?? "" },
+    });
+
+    expect(await failed.json()).toMatchObject({
+      type: "urn:resolay:problem:sso-failed",
+    });
+    expect(token.received).toHaveLength(0);
+    const { rows } = await workspace.pool.query(
+      "SELECT outcome, detail->>'error' AS error FROM auth_audit WHERE action = 'sso-login'",
+    );
+    expect(rows).toEqual([
+      { outcome: "failure", error: "only requests to HTTPS are allowed" },
+    ]);
+  });
+
   const endpointsNamedByDiscovery = [
     { field: "token_endpoint", path: "/application/o/token/" },
     { field: "jwks_uri", path: "/application/o/resolay/jwks/" },
@@ -207,19 +278,32 @@ describe("identity provider requests follow the outbound address rule", () => {
     expect(idp.discoveryRequests).toBe(before);
   });
 
-  test("an identity provider response larger than 256 KiB is refused", async () => {
+  test.each([
+    {
+      rule: "a complete identity provider response of exactly 256 KiB is accepted",
+      bytes: 256 * 1024,
+      expected: { ok: true },
+    },
+    {
+      rule: "an identity provider response one byte over 256 KiB is refused",
+      bytes: 256 * 1024 + 1,
+      expected: { ok: false, error: "response-too-large" },
+    },
+  ])("$rule", async ({ bytes, expected }) => {
     const workspace = await setUpWorkspace();
-    const oversized = await startOrigin(() => ({
-      status: 200,
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        issuer: `${oversized.origin}/`,
-        padding: "x".repeat(256 * 1024),
-      }),
-    }));
+    const origin = await startOrigin(() => {
+      const issuer = `${origin.origin}/`;
+      const empty = JSON.stringify({ issuer, padding: "" });
+      const padding = "x".repeat(bytes - Buffer.byteLength(empty));
+      return {
+        status: 200,
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ issuer, padding }),
+      };
+    });
     const { provider, clientSecret } = await providerAt(
       workspace,
-      `${oversized.origin}/`,
+      `${origin.origin}/`,
     );
 
     const discovered = await discoveryCache(loopbackAllowed)(
@@ -227,29 +311,6 @@ describe("identity provider requests follow the outbound address rule", () => {
       clientSecret,
     );
 
-    expect(discovered).toEqual({ ok: false, error: "response-too-large" });
-  });
-
-  test("a discovery document within the size limit is read", async () => {
-    const workspace = await setUpWorkspace();
-    const large = await startOrigin(() => ({
-      status: 200,
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        issuer: `${large.origin}/`,
-        padding: "x".repeat(200 * 1024),
-      }),
-    }));
-    const { provider, clientSecret } = await providerAt(
-      workspace,
-      `${large.origin}/`,
-    );
-
-    const discovered = await discoveryCache(loopbackAllowed)(
-      provider,
-      clientSecret,
-    );
-
-    expect(discovered.ok).toBe(true);
+    expect(discovered).toMatchObject(expected);
   });
 });

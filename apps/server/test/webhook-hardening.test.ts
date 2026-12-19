@@ -1,7 +1,8 @@
 import { randomBytes, randomUUID } from "node:crypto";
+import { setGlobalProxyFromEnv } from "node:http";
 import { type AddressInfo, createServer, type Socket } from "node:net";
 import { WebhookWithSecret } from "@resolay/schema";
-import { afterAll, describe, expect, onTestFinished, test } from "vitest";
+import { afterAll, describe, expect, onTestFinished, test, vi } from "vitest";
 import { database } from "../src/db/client.ts";
 import {
   dispatchOnce,
@@ -19,6 +20,7 @@ import {
 import { open, seal } from "../src/secret-box.ts";
 import { dispatcherFor, loopbackAllowed, secretKey, send } from "./client.ts";
 import { addUser, setUpWorkspace, type Workspace } from "./fixtures.ts";
+import { trustLoopbackCertificate } from "./loopback-tls.ts";
 import { startReceiver } from "./receiver.ts";
 
 async function subscribe(
@@ -58,7 +60,10 @@ afterAll(() => {
   for (const socket of sockets) socket.destroy();
 });
 
-async function startEndlessResponder(firstChunk: string) {
+async function startEndlessResponder(
+  firstChunk: string,
+  { trickle = true } = {},
+) {
   let connectionClosed: () => void = () => {};
   const closed = new Promise<void>((resolve) => {
     connectionClosed = resolve;
@@ -66,11 +71,14 @@ async function startEndlessResponder(firstChunk: string) {
   const server = createServer((socket) => {
     sockets.push(socket);
     socket.on("error", () => {});
+    socket.resume();
     socket.write("HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n");
     if (firstChunk !== "") {
       socket.write(`${firstChunk.length.toString(16)}\r\n${firstChunk}\r\n`);
     }
-    const timer = setInterval(() => socket.write("1\r\nx\r\n"), 20);
+    const timer = trickle
+      ? setInterval(() => socket.write("1\r\nx\r\n"), 20)
+      : undefined;
     socket.on("close", () => {
       clearInterval(timer);
       connectionClosed();
@@ -94,6 +102,49 @@ async function startEndlessResponder(firstChunk: string) {
 }
 
 describe("webhook hardening", () => {
+  test("checked HTTP and HTTPS requests ignore environment proxies", async () => {
+    const http = await startReceiver();
+    const https = await startReceiver(trustLoopbackCertificate());
+    let proxyConnections = 0;
+    const proxy = createServer((socket) => {
+      proxyConnections += 1;
+      socket.on("error", () => {});
+      socket.end("HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n");
+    });
+    await new Promise<void>((resolve) => proxy.listen(0, "127.0.0.1", resolve));
+    const { port } = proxy.address() as AddressInfo;
+    const proxyUrl = `http://127.0.0.1:${port}`;
+    vi.stubEnv("HTTP_PROXY", proxyUrl);
+    vi.stubEnv("HTTPS_PROXY", proxyUrl);
+    vi.stubEnv("NO_PROXY", "");
+    vi.stubEnv("http_proxy", undefined);
+    vi.stubEnv("https_proxy", undefined);
+    vi.stubEnv("no_proxy", undefined);
+    const restore = setGlobalProxyFromEnv();
+    onTestFinished(() => {
+      restore();
+      vi.unstubAllEnvs();
+      proxy.close();
+    });
+
+    const blocked = new URL(https.url);
+    blocked.hostname = "localhost";
+    expect(
+      await httpPost(blocked, {}, "{}", parseEgressAllow(undefined), 2000),
+    ).toEqual({ kind: "failed", error: "egress-blocked" });
+    expect(https.received).toHaveLength(0);
+
+    for (const receiver of [http, https]) {
+      const url = new URL(receiver.url);
+      url.hostname = "localhost";
+      expect(
+        await httpPost(url, {}, "{}", parseEgressAllow("localhost"), 2000),
+      ).toMatchObject({ kind: "response", status: 204 });
+      expect(receiver.received).toHaveLength(1);
+    }
+    expect(proxyConnections).toBe(0);
+  });
+
   test("a deactivated owner's subscriptions receive nothing, queued deliveries included", async () => {
     const workspace = await setUpWorkspace();
     const ada = await addUser(workspace, "ada", "admin");
@@ -187,6 +238,25 @@ describe("webhook hardening", () => {
       kind: "response",
       status: 200,
       body: "a".repeat(readResponseBytes),
+    });
+    expect(await endless.connectionClosedWithin(2000)).toBe(true);
+  });
+
+  test("a chat response closes when its preview reaches exactly the limit", async () => {
+    const preview = "a".repeat(readResponseBytes);
+    const endless = await startEndlessResponder(preview, { trickle: false });
+    const result = await httpPost(
+      new URL(endless.url),
+      {},
+      "{}",
+      loopbackAllowed,
+      2000,
+      { readBody: true },
+    );
+    expect(result).toMatchObject({
+      kind: "response",
+      status: 200,
+      body: preview,
     });
     expect(await endless.connectionClosedWithin(2000)).toBe(true);
   });
