@@ -19,6 +19,7 @@ import {
 import { PageQuery, page } from "./pagination.ts";
 import { problemResponse, validationResponse } from "./problem.ts";
 import { adminOnlyResponse } from "./users.ts";
+import { egressBlockedResponse } from "./webhooks.ts";
 
 export const ssoFlowCookieName = "resolay_sso_flow";
 
@@ -208,6 +209,7 @@ export const createIdentityProviderRoute = createRoute({
     409: problemResponse(
       "slug-taken: another provider has this slug. sign-in-lockout: passwordSignIn is false and no provider would be enabled, this one included.",
     ),
+    422: egressBlockedResponse,
   },
 });
 
@@ -232,6 +234,7 @@ export const updateIdentityProviderRoute = createRoute({
     409: problemResponse(
       "identity-provider-in-use: identities are linked to the provider, so its issuer cannot change. sign-in-lockout: disabling the only enabled provider while password sign-in is off would leave members no way to sign in.",
     ),
+    422: egressBlockedResponse,
   },
 });
 

@@ -1,4 +1,8 @@
 import { createServer, type IncomingHttpHeaders } from "node:http";
+import {
+  createServer as createHttpsServer,
+  type ServerOptions,
+} from "node:https";
 import type { AddressInfo } from "node:net";
 import { afterAll } from "vitest";
 
@@ -30,10 +34,11 @@ afterAll(() => {
   for (const server of servers.splice(0)) server.close();
 });
 
-export async function startReceiver(): Promise<Receiver> {
+export async function startReceiver(tls?: ServerOptions): Promise<Receiver> {
   const received: Received[] = [];
   let replies: Reply[] = [];
-  const server = createServer((request, response) => {
+  const server = tls ? createHttpsServer(tls) : createServer();
+  server.on("request", (request, response) => {
     const chunks: Buffer[] = [];
     request.on("data", (chunk: Buffer) => chunks.push(chunk));
     request.on("end", async () => {
@@ -54,7 +59,7 @@ export async function startReceiver(): Promise<Receiver> {
   servers.push(server);
   const { port } = server.address() as AddressInfo;
   return {
-    url: `http://127.0.0.1:${port}/hook`,
+    url: `${tls ? "https" : "http"}://127.0.0.1:${port}/hook`,
     received,
     respondWith(next) {
       replies = [...next];
