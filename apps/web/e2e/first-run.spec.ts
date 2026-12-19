@@ -1,8 +1,11 @@
-import { expect, test } from "@playwright/test";
+import { expect, type Locator, type Page, test } from "@playwright/test";
 import { createTaskRoute, listProjectsRoute, meRoute } from "@resolay/schema";
 import { signedInApi } from "./api.ts";
 import { authMarkThemes, expectAuthMark, lookOf } from "./auth-mark.ts";
+import { authenticatorFor } from "./authenticator.ts";
+import { resetTwoFactorFromTheShell } from "./break-glass.ts";
 import { admin, setupToken, workspaceName } from "./instance.ts";
+import { signIn } from "./sign-in.ts";
 import { openWorkspaceMenu } from "./workspace-menu.ts";
 
 for (const theme of authMarkThemes) {
@@ -18,7 +21,27 @@ for (const theme of authMarkThemes) {
   });
 }
 
-test("set up the workspace, sign out and back in, and find a task handed to you in My tasks", async ({
+const banner = "Turn on two-factor authentication for this account.";
+
+async function turnOnWithTheShownSetupKey(page: Page, within: Page | Locator) {
+  await expect(
+    within.getByRole("img", { name: "QR code for your authenticator app" }),
+  ).toBeVisible();
+  const setupKey = within
+    .getByRole("figure", { name: "Setup key" })
+    .locator("code");
+  const authenticator = authenticatorFor((await setupKey.textContent()) ?? "");
+  const code = within.getByLabel("6-digit code");
+  await expect(code).toBeFocused();
+  await code.fill(await authenticator.nextCode());
+  await within.getByRole("button", { name: "Turn on" }).click();
+  await expect(
+    page.getByRole("list", { name: "Recovery codes" }).getByRole("listitem"),
+  ).toHaveCount(10);
+  return authenticator;
+}
+
+test("set up the workspace and turn on two-factor authentication for its first admin, sign back in with a code, and after the server resets it see the banner and a task handed to you in My tasks", async ({
   page,
 }) => {
   await page.goto(`/setup#token=${setupToken}`);
@@ -29,14 +52,60 @@ test("set up the workspace, sign out and back in, and find a task handed to you 
   await page.getByLabel("Password").fill(admin.password);
   await page.getByRole("button", { name: "Create workspace" }).click();
 
+  await expect(
+    page.getByRole("heading", { name: "Set up two-factor authentication" }),
+  ).toBeVisible();
+  await expect(
+    page.getByText(
+      "The first admin signs in with a password and a code from an authenticator app.",
+    ),
+  ).toBeVisible();
+  await expect(page).toHaveURL(/\/setup/);
+  await expect(page.getByText(/skip/i)).toHaveCount(0);
+  const authenticator = await turnOnWithTheShownSetupKey(page, page);
+  await expect(
+    page.getByRole("heading", { name: "Save your recovery codes" }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "I saved my recovery codes" }).click();
+
   await expect(page).toHaveURL("/my-tasks/assigned");
   await expect(page.getByRole("heading", { name: "My tasks" })).toBeVisible();
   await expect(page.getByText("No open tasks you hold")).toBeVisible();
+  await expect(page.getByText(banner)).toHaveCount(0);
 
+  await page.goto("/settings/account/security");
+  const twoFactor = page.getByRole("region", {
+    name: "Two-factor authentication",
+  });
+  await expect(twoFactor).toContainText("Turned on");
+  await expect(twoFactor).toContainText("10 recovery codes left");
+  await expect(twoFactor).toContainText(
+    "The break-glass admin keeps two-factor authentication on. Only resolay-server admin reset-totp resets it.",
+  );
+  await expect(twoFactor.locator("code")).toHaveText(
+    "resolay-server admin reset-totp",
+  );
+  await expect(
+    twoFactor.getByRole("button", { name: "Regenerate recovery codes" }),
+  ).toBeVisible();
+  await expect(
+    twoFactor.getByRole("button", { name: "Turn off", exact: true }),
+  ).toHaveCount(0);
+
+  await page.goto("/");
   const menu = await openWorkspaceMenu(page);
   await menu.getByRole("menuitem", { name: "Sign out" }).click();
   await expect(page).toHaveURL("/sign-in");
+  await page.getByLabel("Email").fill(admin.email);
+  await page.getByLabel("Password").fill(admin.password);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  const code = page.getByLabel("Authentication code");
+  await expect(code).toBeFocused();
+  await code.fill(await authenticator.nextCode());
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page).toHaveURL("/my-tasks/assigned");
 
+  await resetTwoFactorFromTheShell(admin.email);
   const api = await signedInApi(admin);
   const me = await api.request(meRoute);
   const [project] = await api.requestAll(listProjectsRoute);
@@ -50,11 +119,8 @@ test("set up the workspace, sign out and back in, and find a task handed to you 
     },
   });
 
-  await page.getByLabel("Email").fill(admin.email);
-  await page.getByLabel("Password").fill(admin.password);
-  await page.getByRole("button", { name: "Sign in" }).click();
-
-  await expect(page).toHaveURL("/my-tasks/assigned");
+  await page.reload();
+  await expect(page.getByText(banner)).toBeVisible();
   const link = page.getByRole("link", { name: task.identifier });
   const row = page.getByRole("listitem").filter({ has: link });
   await expect(link).toContainText("Review the relay handbook");
@@ -68,4 +134,32 @@ test("set up the workspace, sign out and back in, and find a task handed to you 
   await expect(
     page.getByRole("heading", { name: "Review the relay handbook" }),
   ).toBeVisible();
+});
+
+test("the banner leads the break-glass admin to Security & access, and it is gone as soon as two-factor authentication is on", async ({
+  page,
+}) => {
+  await signIn(page, admin);
+  const shown = page.getByText(banner);
+  await shown.getByRole("link", { name: "Go to Security & access" }).click();
+  const twoFactor = page.getByRole("region", {
+    name: "Two-factor authentication",
+  });
+  await twoFactor.getByRole("button", { name: "Turn on", exact: true }).click();
+  const dialog = page.getByRole("dialog", {
+    name: "Turn on two-factor authentication",
+  });
+  await dialog.getByLabel("Password").fill(admin.password);
+  await dialog.getByRole("button", { name: "Continue" }).click();
+  await turnOnWithTheShownSetupKey(page, dialog);
+  await expect(shown).toHaveCount(0);
+  await page
+    .getByRole("dialog", { name: "Save your recovery codes" })
+    .getByRole("button", { name: "I saved my recovery codes" })
+    .click();
+  await expect(twoFactor).toContainText("10 recovery codes left");
+  await page.goto("/inbox");
+  await expect(page.getByRole("heading", { name: "Inbox" })).toBeVisible();
+  await expect(shown).toHaveCount(0);
+  await resetTwoFactorFromTheShell(admin.email);
 });
