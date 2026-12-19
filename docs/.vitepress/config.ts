@@ -21,6 +21,7 @@ const sidebar = [
       { text: "Authentik", link: "/sso/authentik" },
       { text: "Okta", link: "/sso/okta" },
       { text: "Generic OIDC", link: "/sso/generic-oidc" },
+      { text: "SAML", link: "/sso/saml" },
     ],
   },
   {

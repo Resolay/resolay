@@ -1,0 +1,107 @@
+import {
+  type ActorId,
+  accountSecurityPath,
+  type IdentityLinkResult,
+  type ProviderSlug,
+  type SsoDenyReason,
+} from "@resolay/schema";
+import type { Context } from "hono";
+import { audit } from "../auth/audit.ts";
+import type { SsoClaims } from "../auth/sso/resolve.ts";
+import {
+  completeSso,
+  type FlowIntent,
+  type SsoProvider,
+} from "../auth/sso/sign-in.ts";
+import type { AppDependencies } from "./app.ts";
+import { type AppEnv, clientInfo, setSessionCookie } from "./caller.ts";
+
+export type SsoAttempt =
+  | { kind: "sign-in"; slug: ProviderSlug }
+  | {
+      kind: "link";
+      slug: ProviderSlug;
+      userId: ActorId;
+      session: "held" | "changed";
+    };
+
+export function ssoCompletion({
+  db,
+  publicUrl,
+}: Pick<AppDependencies, "db" | "publicUrl">) {
+  const appUrl = (path: string, query: Record<string, string> = {}) => {
+    const url = new URL(path, publicUrl);
+    url.search = new URLSearchParams(query).toString();
+    return url.href;
+  };
+
+  const recordAttempt = (
+    c: Context<AppEnv>,
+    intent: FlowIntent,
+    providerId: string | null,
+    outcome: "failure" | "denied",
+    detail: Record<string, unknown>,
+  ) =>
+    audit(db, {
+      action: intent.kind === "link" ? "ssoLink" : "ssoLogin",
+      outcome,
+      userId: intent.kind === "link" ? intent.userId : null,
+      providerId,
+      client: clientInfo(c),
+      detail,
+    });
+
+  const showLinkResult = (
+    c: Context<AppEnv>,
+    slug: ProviderSlug,
+    result: IdentityLinkResult,
+  ) => c.redirect(appUrl(accountSecurityPath, { link: slug, result }), 302);
+
+  const showRefusal = (
+    c: Context<AppEnv>,
+    attempt: SsoAttempt,
+    reason: SsoDenyReason,
+  ) =>
+    attempt.kind === "link" && attempt.session === "held"
+      ? showLinkResult(c, attempt.slug, reason)
+      : c.redirect(appUrl("/sign-in", { denied: reason }), 302);
+
+  const refuse = async (
+    c: Context<AppEnv>,
+    attempt: SsoAttempt,
+    providerId: string | null,
+    reason: SsoDenyReason,
+    detail: Record<string, unknown> = {},
+  ) => {
+    await recordAttempt(c, attempt, providerId, "denied", {
+      reason,
+      ...detail,
+    });
+    return showRefusal(c, attempt, reason);
+  };
+
+  const complete = async (
+    c: Context<AppEnv>,
+    attempt: SsoAttempt,
+    provider: SsoProvider,
+    claims: SsoClaims,
+  ) => {
+    const result = await completeSso(db, {
+      provider,
+      claims,
+      intent: attempt,
+      client: clientInfo(c),
+    });
+    switch (result.outcome) {
+      case "denied":
+        return showRefusal(c, attempt, result.reason);
+      case "linked":
+        return showLinkResult(c, attempt.slug, "linked");
+      case "signed-in":
+        setSessionCookie(c, result.sessionId, publicUrl);
+        return c.redirect(appUrl("/"), 302);
+    }
+  };
+
+  return { recordAttempt, showLinkResult, refuse, complete };
+}

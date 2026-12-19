@@ -1,6 +1,6 @@
 import {
   EventsPage,
-  IdentityProvider,
+  OidcIdentityProvider,
   ssoFlowCookieName,
 } from "@resolay/schema";
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
@@ -170,7 +170,7 @@ async function workspaceWithGenericProvider(idp: FakeOidcProvider) {
     },
   );
   expect(created.status).toBe(201);
-  return { ...workspace, provider: IdentityProvider.parse(created.body) };
+  return { ...workspace, provider: OidcIdentityProvider.parse(created.body) };
 }
 
 test("a generic provider defaults to the body method when discovery advertises both methods and the token endpoint only accepts the body method", async () => {
@@ -210,7 +210,7 @@ test("a generic provider patched to client_secret_basic sends the secret with HT
     );
     expect(updated.status).toBe(200);
     expect(
-      IdentityProvider.parse(updated.body).config.tokenEndpointAuthMethod,
+      OidcIdentityProvider.parse(updated.body).config.tokenEndpointAuthMethod,
     ).toBe("client_secret_basic");
     expect((await signedInUser(workspace.app, await finish())).email).toBe(
       nora.email,

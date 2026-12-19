@@ -27,7 +27,7 @@ export const Instance = z
     workspaceName: z.string().nullable(),
     ssoProviders: z.array(SsoProviderSummary).openapi({
       description:
-        "Enabled single sign-on providers. Sign in at `/api/v1/auth/sso/{slug}/start`.",
+        "Enabled single sign-on providers. Sign in at `/api/v1/auth/sso/{slug}/start` for an `oidc` provider and at `/api/v1/auth/saml/{slug}/start` for a `saml` provider.",
     }),
     passwordSignIn: PasswordSignIn,
     emailConfigured: z.boolean().openapi({
