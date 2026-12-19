@@ -319,7 +319,7 @@ if (
 
 ## MCP
 
-`resolay mcp` serves Resolay's tools to an MCP client over stdio. It reads `RESOLAY_URL`, and an agent's client ID and secret or a person's token:
+Resolay serves its MCP tools two ways. The server answers MCP clients at `POST /mcp` over Streamable HTTP, with a bearer token, as [docs/mcp.md](docs/mcp.md) describes. `resolay mcp` serves the same tools over stdio. It reads `RESOLAY_URL`, and an agent's client ID and secret or a person's token:
 
 | Variable                | Value                                                                                               |
 | ----------------------- | --------------------------------------------------------------------------------------------------- |
@@ -354,9 +354,9 @@ Each tool makes one API call. Its input is the call's path parameters, query, an
 | `get_notifications`  | `GET /api/v1/notifications`, with `cursor`, `limit`, and `unreadOnly`, a boolean.                                                                                 |
 | `mark_notification`  | `PATCH /api/v1/notifications/{id}`, with `read` and `snoozedUntilAt`. A `snoozedUntilAt` of `null` unsnoozes the notification.                                    |
 
-`get_notifications` and `mark_notification` work with a person's `RESOLAY_TOKEN`. With an agent's client ID and secret, they answer the API's `humans-only` problem.
+`get_notifications` and `mark_notification` work with a person's token. With an agent's credentials, they answer the API's `humans-only` problem.
 
-To add Resolay to an MCP client, run `pnpm build` and point the client at the built binary:
+To add Resolay to an MCP client over stdio, run `pnpm build` and point the client at the built binary:
 
 ```json
 {
