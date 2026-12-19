@@ -54,11 +54,18 @@ async function unfinishedRequest(
   });
   const [socket] = (await connection) as [Socket];
   const serverClosed = once(socket, "close");
-  const serverEnded = once(client, "end", {
-    signal: AbortSignal.timeout(2000),
-  });
   let response = "";
   let continuedWriting = false;
+  const serverEnded = once(client, "end", {
+    signal: AbortSignal.timeout(2000),
+  }).catch((error: unknown) => {
+    if (
+      !continuedWriting ||
+      !(error instanceof Error && "code" in error && error.code === "EPIPE")
+    ) {
+      throw error;
+    }
+  });
   client.setEncoding("utf8").on("data", (data: string) => {
     response += data;
     if (

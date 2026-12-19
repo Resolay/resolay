@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { Event, WebhookDelivery } from "@resolay/schema";
-import pg from "pg";
-import { expect, onTestFinished, test } from "vitest";
+import type pg from "pg";
+import { expect, test } from "vitest";
 import {
   dispatchOnce,
   fanOut,
@@ -9,6 +9,7 @@ import {
   sendDue,
 } from "../src/events/dispatcher.ts";
 import { appFor, dispatcherFor, send } from "./client.ts";
+import { createTestPool } from "./database.ts";
 import {
   addAgent,
   addUser,
@@ -42,11 +43,7 @@ async function subscribe(
 
 async function workspaceOnPersistentConnections(): Promise<Workspace> {
   const workspace = await setUpWorkspace();
-  const pool = new pg.Pool({
-    connectionString: workspace.url,
-    idleTimeoutMillis: 0,
-  });
-  onTestFinished(() => pool.end());
+  const pool = createTestPool(workspace.url, { idleTimeoutMillis: 0 });
   await pool.query(
     "ALTER TABLE event SET (autovacuum_enabled = off, toast.autovacuum_enabled = off)",
   );

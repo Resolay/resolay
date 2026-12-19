@@ -6,6 +6,11 @@ import EmbeddedPostgres from "embedded-postgres";
 import pg from "pg";
 import type { TestProject } from "vitest/node";
 import { migrateUnderLock } from "../src/db/migrations.ts";
+import {
+  clusterMaxConnections,
+  clusterSetupConnections,
+  superuserReservedConnections,
+} from "./connection-budget.ts";
 
 export const templateDatabase = "resolay_template";
 
@@ -26,14 +31,9 @@ function freePort(): Promise<number> {
   });
 }
 
-const connectionsPerWorker = 50;
-
 export default async function startPostgres(project: TestProject) {
   const port = await freePort();
-  const maxConnections = Math.max(
-    100,
-    connectionsPerWorker * project.globalConfig.maxWorkers,
-  );
+  const maxConnections = clusterMaxConnections(project.config.maxWorkers);
   const cluster = new EmbeddedPostgres({
     databaseDir: mkdtempSync(join(tmpdir(), "resolay-test-")),
     user: "resolay",
@@ -46,7 +46,12 @@ export default async function startPostgres(project: TestProject) {
       "--locale-provider=builtin",
       "--builtin-locale=C.UTF-8",
     ],
-    postgresFlags: ["-c", `max_connections=${maxConnections}`],
+    postgresFlags: [
+      "-c",
+      `max_connections=${maxConnections}`,
+      "-c",
+      `superuser_reserved_connections=${superuserReservedConnections}`,
+    ],
     onLog: () => {},
   });
   await cluster.initialise();
@@ -54,6 +59,7 @@ export default async function startPostgres(project: TestProject) {
   const adminUrl = `postgres://resolay:resolay@localhost:${port}/postgres`;
   await cluster.createDatabase(templateDatabase);
   const template = new pg.Pool({
+    max: clusterSetupConnections,
     connectionString: adminUrl.replace(/\/postgres$/, `/${templateDatabase}`),
   });
   await migrateUnderLock(template);

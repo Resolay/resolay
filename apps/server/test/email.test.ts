@@ -158,7 +158,6 @@ function unsubscribePath(token: string): string {
 
 async function workspaceForThisTest(): Promise<Workspace> {
   const workspace = await setUpWorkspace();
-  onTestFinished(() => workspace.pool.end());
   return workspace;
 }
 

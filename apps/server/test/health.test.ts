@@ -10,7 +10,7 @@ import pg from "pg";
 import { describe, expect, test, vi } from "vitest";
 import { migrateUnderLock } from "../src/db/migrations.ts";
 import { appFor } from "./client.ts";
-import { createDatabase } from "./database.ts";
+import { createDatabase, createTestPool } from "./database.ts";
 
 describe("GET /healthz", () => {
   test("answers ok without touching the database", async () => {
@@ -62,18 +62,13 @@ describe("GET /readyz", () => {
 describe("migrations", () => {
   test("concurrent starts migrate once and leave the database ready", async () => {
     const { url } = await createDatabase("empty");
-    const pools = Array.from(
-      { length: 4 },
-      () => new pg.Pool({ connectionString: url }),
+    const pools = Array.from({ length: 4 }, () =>
+      createTestPool(url, { max: 1 }),
     );
-    try {
-      await Promise.all(pools.map((pool) => migrateUnderLock(pool)));
-      const first = pools[0] as pg.Pool;
-      const response = await appFor({ pool: first }).request("/readyz");
-      expect(response.status).toBe(200);
-    } finally {
-      await Promise.all(pools.map((pool) => pool.end()));
-    }
+    await Promise.all(pools.map((pool) => migrateUnderLock(pool)));
+    const first = pools[0] as pg.Pool;
+    const response = await appFor({ pool: first }).request("/readyz");
+    expect(response.status).toBe(200);
   });
 });
 
