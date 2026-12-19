@@ -519,3 +519,64 @@ test(
     ).toBe(200);
   },
 );
+
+describe("failure limits beside the request rate limit", () => {
+  const requestsLeftAfterTheBlock = String(
+    600 - failureLimits["account-ip"] - 1,
+  );
+
+  test(
+    `the ${failureLimits["account-ip"] + 1}th failed sign-in for one email from one address answers 429 too-many-attempts, not rate-limited, and is counted as one of the address's 600 requests an hour`,
+    slow,
+    async () => {
+      const workspace = await setUpWorkspace();
+      const peer = visitor(1);
+      await failSignIns(
+        workspace.app,
+        spread(failureLimits["account-ip"], () => ({ email: rootEmail, peer })),
+      );
+      const blocked = await signIn(workspace.app, rootEmail, adminPassword, {
+        peer,
+      });
+      expect([blocked.status, blocked.body]).toEqual([
+        429,
+        {
+          type: "urn:resolay:problem:too-many-attempts",
+          title: "Too many attempts in a short time",
+          status: 429,
+        },
+      ]);
+      expect(blocked.headers.get("x-ratelimit-requests-remaining")).toBe(
+        requestsLeftAfterTheBlock,
+      );
+    },
+  );
+
+  test(
+    `the ${failureLimits["account-ip"] + 1}th failed client authentication for one client ID from one address answers 429 invalid_client "Too many failed attempts", not "Rate limited", and is counted as one of the address's 600 requests an hour`,
+    slow,
+    async () => {
+      const workspace = await setUpWorkspace();
+      const coder = await addAgent(workspace, "coder");
+      const peer = visitor(1);
+      await failClientAuths(
+        workspace,
+        spread(failureLimits["account-ip"], () => ({
+          clientId: coder.clientId,
+          peer,
+        })),
+      );
+      const blocked = await requestToken(workspace, coder, grant, peer);
+      expect([blocked.status, blocked.body]).toEqual([
+        429,
+        {
+          error: "invalid_client",
+          error_description: "Too many failed attempts",
+        },
+      ]);
+      expect(blocked.headers.get("x-ratelimit-requests-remaining")).toBe(
+        requestsLeftAfterTheBlock,
+      );
+    },
+  );
+});

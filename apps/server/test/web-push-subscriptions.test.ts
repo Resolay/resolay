@@ -325,6 +325,42 @@ describe("the test push route", () => {
     expect(await queuedTests(workspace)).toBe(6);
   });
 
+  test("every answer carries the endpoint limit headers: the limit of three, the requests left in the minute, when the minute's requests have all expired, and the name pushSubscriptionTest, and no X-RateLimit-Requests headers", async () => {
+    const workspace = await pushWorkspace();
+    const ada = await pushPerson(workspace, "ada");
+    const started = Date.now();
+    const answers = [];
+    for (const _ of [1, 2, 3, 4]) {
+      const sent = await testRequest(workspace, ada.credentials);
+      answers.push({
+        status: sent.status,
+        limit: sent.headers.get("x-ratelimit-endpoint-requests-limit"),
+        remaining: sent.headers.get("x-ratelimit-endpoint-requests-remaining"),
+        name: sent.headers.get("x-ratelimit-endpoint-name"),
+        requestsLimit: sent.headers.get("x-ratelimit-requests-limit"),
+      });
+      const reset = Number(
+        sent.headers.get("x-ratelimit-endpoint-requests-reset"),
+      );
+      expect(Number.isInteger(reset)).toBe(true);
+      expect(reset).toBeGreaterThan(started + 59_000);
+      expect(reset).toBeLessThanOrEqual(Date.now() + 60_000);
+    }
+    const answer = (status: number, remaining: string) => ({
+      status,
+      limit: "3",
+      remaining,
+      name: "pushSubscriptionTest",
+      requestsLimit: null,
+    });
+    expect(answers).toEqual([
+      answer(202, "2"),
+      answer(202, "1"),
+      answer(202, "0"),
+      answer(429, "0"),
+    ]);
+  });
+
   test("a person with no subscriptions gets 202, and each of those requests counts toward the limit", async () => {
     const workspace = await pushWorkspace();
     const ada = await pushPerson(workspace, "ada");
