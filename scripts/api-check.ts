@@ -78,8 +78,14 @@ const openApiFile = "packages/schema/openapi.json";
 const mcpToolsFile = "packages/mcp/tools.json";
 const acknowledgedFile = "packages/schema/api-breaking-acknowledged.json";
 
-const mcpToolsOfReleasesBeforeTheToolList: Record<string, string> = {
-  "v0.3.0": "packages/mcp/tools.v0.3.0.json",
+const mcpToolsOfReleasesBeforeTheToolList: Record<
+  string,
+  { file: string; sha256: string }
+> = {
+  "v0.3.0": {
+    file: "packages/mcp/tools.v0.3.0.json",
+    sha256: "0feec817f11bd5b82d2218a349fb349e58cc5c62f7f5ea188a9f92b456cb872b",
+  },
 };
 
 export type Finding = { file: string; id: string; at: string; text: string };
@@ -185,7 +191,18 @@ const annotationKeywords = new Set([
   "deprecated",
 ]);
 
-function annotatedReference(members: Json[]): JsonObject | undefined {
+const componentSchemaReference = /^#\/components\/schemas\/([^/]+)$/;
+
+function componentSchemasOf(document: Json): JsonObject {
+  const components = isObject(document) ? document.components : undefined;
+  const schemas = isObject(components) ? components.schemas : undefined;
+  return isObject(schemas) ? schemas : {};
+}
+
+function referenceWrapperInline(
+  members: Json[],
+  componentSchemas: JsonObject,
+): JsonObject | undefined {
   if (members.length !== 2) return undefined;
   const reference = members.find(
     (member): member is JsonObject =>
@@ -193,25 +210,45 @@ function annotatedReference(members: Json[]): JsonObject | undefined {
       typeof member.$ref === "string" &&
       Object.keys(member).length === 1,
   );
-  const annotations = members.find(
-    (member): member is JsonObject =>
-      isObject(member) &&
-      member !== reference &&
-      Object.keys(member).every((key) => annotationKeywords.has(key)),
+  const wrapper = members.find(
+    (member): member is JsonObject => isObject(member) && member !== reference,
   );
-  return reference === undefined || annotations === undefined
-    ? undefined
-    : { ...reference, ...annotations };
+  if (reference === undefined || wrapper === undefined) return undefined;
+  const keywords = Object.keys(wrapper);
+  if (keywords.every((key) => annotationKeywords.has(key))) {
+    return { ...reference, ...wrapper };
+  }
+  const [, name] = componentSchemaReference.exec(String(reference.$ref)) ?? [];
+  const named =
+    name !== undefined && Object.hasOwn(componentSchemas, name)
+      ? componentSchemas[name]
+      : undefined;
+  return isObject(named) &&
+    keywords.every((key) => key === "type" || annotationKeywords.has(key))
+    ? { ...named, ...wrapper }
+    : undefined;
 }
 
-function withAnnotatedReferencesInline(value: Json): Json {
-  if (Array.isArray(value)) return value.map(withAnnotatedReferencesInline);
+function withReferenceWrappersInline(
+  value: Json,
+  componentSchemas: JsonObject,
+): Json {
+  if (Array.isArray(value)) {
+    return value.map((member) =>
+      withReferenceWrappersInline(member, componentSchemas),
+    );
+  }
   if (!isObject(value)) return value;
   const { allOf, ...rest } = value;
-  const inline = Array.isArray(allOf) ? annotatedReference(allOf) : undefined;
+  const inline = Array.isArray(allOf)
+    ? referenceWrapperInline(allOf, componentSchemas)
+    : undefined;
   return Object.fromEntries(
     Object.entries(inline === undefined ? value : { ...rest, ...inline }).map(
-      ([key, member]) => [key, withAnnotatedReferencesInline(member)],
+      ([key, member]) => [
+        key,
+        withReferenceWrappersInline(member, componentSchemas),
+      ],
     ),
   );
 }
@@ -353,14 +390,18 @@ export function openApiBreakingChanges(
     const basePath = join(work, "base.json");
     const headPath = join(work, "head.json");
     const levelsPath = join(work, "severity-levels.txt");
-    const comparedHead = withAnnotatedReferencesInline(head);
+    const comparedHead = withReferenceWrappersInline(
+      head,
+      componentSchemasOf(head),
+    );
+    const comparedBase = withReferenceWrappersInline(
+      base,
+      componentSchemasOf(base),
+    );
     writeFileSync(
       basePath,
       JSON.stringify(
-        withoutDeprecatedPropertiesTheHeadRemoved(
-          withAnnotatedReferencesInline(base),
-          comparedHead,
-        ),
+        withoutDeprecatedPropertiesTheHeadRemoved(comparedBase, comparedHead),
       ),
     );
     writeFileSync(headPath, JSON.stringify(comparedHead));
@@ -393,8 +434,8 @@ export function openApiBreakingChanges(
       path: string;
       text: string;
     }[];
-    return distinct(
-      findings
+    return distinct([
+      ...findings
         .filter(({ level }) => level >= oasdiffWarningLevel)
         .map(({ id, operation, path, text }) => ({
           file: openApiFile,
@@ -402,7 +443,8 @@ export function openApiBreakingChanges(
           at: `${operation} ${path}`,
           text,
         })),
-    );
+      ...requestParameterUnionChanges(comparedBase, comparedHead),
+    ]);
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
@@ -439,16 +481,32 @@ const keywordsComparedByRule = new Set([
   ...constraintsThatMustStayAsTheyWere,
 ]);
 
-function alternativesOf(schema: JsonObject): Json[] | undefined {
+function changeBetween(
+  before: Json | undefined,
+  after: Json | undefined,
+  id: string,
+  at: string,
+  text: string,
+): SchemaChange {
+  const digest = createHash("sha256")
+    .update(`${canonical(before)}\n${canonical(after)}`)
+    .digest("hex")
+    .slice(0, 12);
+  return { id, at, text: `${text} [${digest}]` };
+}
+
+type Union = { keyword: "anyOf" | "oneOf"; alternatives: Json[] };
+
+function unionOf(schema: JsonObject): Union | undefined {
   const keywords = Object.keys(schema).filter(
     (key) => !annotationKeywords.has(key),
   );
-  const [only] = keywords;
-  const alternatives =
-    keywords.length === 1 && (only === "anyOf" || only === "oneOf")
-      ? schema[only]
-      : undefined;
-  return Array.isArray(alternatives) ? alternatives : undefined;
+  const [keyword] = keywords;
+  if (keywords.length !== 1 || (keyword !== "anyOf" && keyword !== "oneOf")) {
+    return undefined;
+  }
+  const alternatives = schema[keyword];
+  return Array.isArray(alternatives) ? { keyword, alternatives } : undefined;
 }
 
 function typesOf(schema: JsonObject): Json[] | undefined {
@@ -471,28 +529,73 @@ function namesIn(value: Json | undefined): string[] {
     : [];
 }
 
+function acceptNoCommonType(a: Json, b: Json): boolean {
+  const typesOfA = isObject(a) ? typesOf(a) : undefined;
+  const typesOfB = isObject(b) ? typesOf(b) : undefined;
+  if (typesOfA === undefined || typesOfB === undefined) return false;
+  const numeric = (types: Json[]) =>
+    types.includes("integer") || types.includes("number");
+  return (
+    !typesOfA.some((type) => typesOfB.includes(type)) &&
+    !(numeric(typesOfA) && numeric(typesOfB))
+  );
+}
+
 function alternativeNarrowings(
-  baseAlternatives: Json[],
-  headAlternatives: Json[],
+  baseSchema: JsonObject,
+  head: JsonObject,
   at: string,
 ): SchemaChange[] {
-  return baseAlternatives.flatMap((alternative) => {
+  const baseUnion = unionOf(baseSchema);
+  const headUnion = unionOf(head);
+  const baseAlternatives = baseUnion?.alternatives ?? [baseSchema];
+  const headAlternatives = headUnion?.alternatives ?? [head];
+  const refused = baseAlternatives.flatMap((alternative, index) => {
     const candidates = headAlternatives.map((headAlternative) =>
       inputNarrowings(alternative, headAlternative, at),
     );
     if (candidates.some((changes) => changes.length === 0)) return [];
-    const [closest] = candidates.sort((a, b) => a.length - b.length);
-    return closest !== undefined &&
+    const inTheSamePlace = candidates[index];
+    return inTheSamePlace !== undefined &&
       baseAlternatives.length === headAlternatives.length
-      ? closest
+      ? inTheSamePlace
       : [
-          {
-            id: "mcp-alternative-removed",
+          changeBetween(
+            alternative,
+            headAlternatives,
+            "alternative-removed",
             at,
-            text: `no longer accepts the alternative ${shown(alternative)}`,
-          },
+            `no longer accepts the alternative ${shown(alternative)}`,
+          ),
         ];
   });
+  if (headUnion?.keyword !== "oneOf") return refused;
+  const joined =
+    baseUnion?.keyword === "oneOf"
+      ? headAlternatives.filter(
+          (alternative) =>
+            !baseAlternatives.some((kept) => same(kept, alternative)),
+        )
+      : headAlternatives;
+  return [
+    ...refused,
+    ...joined
+      .filter((alternative) =>
+        headAlternatives.some(
+          (other) =>
+            other !== alternative && !acceptNoCommonType(alternative, other),
+        ),
+      )
+      .map((alternative) =>
+        changeBetween(
+          baseAlternatives,
+          alternative,
+          "one-of-alternative-added",
+          at,
+          `the alternative ${shown(alternative)} joined a \`oneOf\`, which refuses an input that matches two alternatives`,
+        ),
+      ),
+  ];
 }
 
 export function inputNarrowings(
@@ -503,28 +606,22 @@ export function inputNarrowings(
   if (same(base, head) || head === true || base === false) return [];
   const baseSchema = base === true ? {} : base;
   if (!isObject(baseSchema) || !isObject(head)) {
-    return [{ id: "mcp-schema-changed", at, text: "the schema changed" }];
+    return [
+      changeBetween(base, head, "schema-changed", at, "the schema changed"),
+    ];
   }
-  const baseAlternatives = alternativesOf(baseSchema);
-  const headAlternatives = alternativesOf(head);
-  if (baseAlternatives !== undefined || headAlternatives !== undefined) {
-    return alternativeNarrowings(
-      baseAlternatives ?? [baseSchema],
-      headAlternatives ?? [head],
-      at,
-    );
+  if (unionOf(baseSchema) !== undefined || unionOf(head) !== undefined) {
+    return alternativeNarrowings(baseSchema, head, at);
   }
   const changes: SchemaChange[] = [];
 
   const baseTypes = typesOf(baseSchema);
   const headTypes = typesOf(head);
   if (headTypes !== undefined) {
+    const narrowed = (text: string) =>
+      changeBetween(baseSchema.type, head.type, "type-narrowed", at, text);
     if (baseTypes === undefined) {
-      changes.push({
-        id: "mcp-type-narrowed",
-        at,
-        text: `accepts only the type ${shown(head.type)}`,
-      });
+      changes.push(narrowed(`accepts only the type ${shown(head.type)}`));
     } else {
       changes.push(
         ...baseTypes
@@ -533,11 +630,7 @@ export function inputNarrowings(
               !headTypes.includes(type) &&
               !(type === "integer" && headTypes.includes("number")),
           )
-          .map((type) => ({
-            id: "mcp-type-narrowed",
-            at,
-            text: `no longer accepts the type ${shown(type)}`,
-          })),
+          .map((type) => narrowed(`no longer accepts the type ${shown(type)}`)),
       );
     }
   }
@@ -546,31 +639,44 @@ export function inputNarrowings(
   const headValues = valuesOf(head);
   if (headValues !== undefined) {
     if (baseValues === undefined) {
-      changes.push({
-        id: "mcp-value-narrowed",
-        at,
-        text: `accepts only the values ${shown(headValues)}`,
-      });
+      changes.push(
+        changeBetween(
+          baseValues,
+          headValues,
+          "value-narrowed",
+          at,
+          `accepts only the values ${shown(headValues)}`,
+        ),
+      );
     } else {
       changes.push(
         ...baseValues
           .filter((value) => !headValues.some((kept) => same(kept, value)))
-          .map((value) => ({
-            id: "mcp-enum-value-removed",
-            at,
-            text: `removed the value ${shown(value)}`,
-          })),
+          .map((value) =>
+            changeBetween(
+              baseValues,
+              headValues,
+              "enum-value-removed",
+              at,
+              `removed the value ${shown(value)}`,
+            ),
+          ),
       );
     }
   }
 
-  const tightened = (keyword: string): SchemaChange => ({
-    id: "mcp-constraint-tightened",
-    at,
-    text: `\`${keyword}\` is ${shown(head[keyword])}, and was ${
-      baseSchema[keyword] === undefined ? "not set" : shown(baseSchema[keyword])
-    }`,
-  });
+  const tightened = (keyword: string): SchemaChange =>
+    changeBetween(
+      baseSchema[keyword],
+      head[keyword],
+      "constraint-tightened",
+      at,
+      `\`${keyword}\` is ${shown(head[keyword])}, and was ${
+        baseSchema[keyword] === undefined
+          ? "not set"
+          : shown(baseSchema[keyword])
+      }`,
+    );
   for (const keyword of lowerBounds) {
     const now = head[keyword];
     const was = baseSchema[keyword];
@@ -604,18 +710,17 @@ export function inputNarrowings(
   const baseRequired = namesIn(baseSchema.required);
   for (const name of namesIn(head.required)) {
     if (baseRequired.includes(name)) continue;
+    const known = Object.hasOwn(baseProperties, name);
     changes.push(
-      Object.hasOwn(baseProperties, name)
-        ? {
-            id: "mcp-property-became-required",
-            at,
-            text: `the property \`${name}\` became required`,
-          }
-        : {
-            id: "mcp-required-property-added",
-            at,
-            text: `added the required property \`${name}\``,
-          },
+      changeBetween(
+        known ? baseProperties[name] : undefined,
+        headProperties[name],
+        known ? "property-became-required" : "required-property-added",
+        at,
+        known
+          ? `the property \`${name}\` became required`
+          : `added the required property \`${name}\``,
+      ),
     );
   }
   for (const [name, property] of Object.entries(baseProperties)) {
@@ -628,11 +733,15 @@ export function inputNarrowings(
         ),
       );
     } else if (!(isObject(property) && property.deprecated === true)) {
-      changes.push({
-        id: "mcp-property-removed",
-        at,
-        text: `removed the property \`${name}\` without deprecation`,
-      });
+      changes.push(
+        changeBetween(
+          property,
+          undefined,
+          "property-removed",
+          at,
+          `removed the property \`${name}\` without deprecation`,
+        ),
+      );
     }
   }
 
@@ -647,11 +756,13 @@ export function inputNarrowings(
             `${at}/additionalProperties`,
           )
         : [
-            {
-              id: "mcp-additional-properties-narrowed",
+            changeBetween(
+              baseAdditional,
+              headAdditional,
+              "additional-properties-narrowed",
               at,
-              text: "no longer accepts the other properties it accepted",
-            },
+              "no longer accepts the other properties it accepted",
+            ),
           ]),
     );
   }
@@ -671,14 +782,134 @@ export function inputNarrowings(
   );
   for (const keyword of otherKeywords) {
     if (!same(baseSchema[keyword], head[keyword])) {
-      changes.push({
-        id: "mcp-schema-changed",
-        at,
-        text: `\`${keyword}\` changed`,
-      });
+      changes.push(
+        changeBetween(
+          baseSchema[keyword],
+          head[keyword],
+          "schema-changed",
+          at,
+          `\`${keyword}\` changed`,
+        ),
+      );
     }
   }
   return changes;
+}
+
+function dereferenced(
+  schema: Json,
+  componentSchemas: JsonObject,
+  open: string[] = [],
+): Json {
+  if (Array.isArray(schema)) {
+    return schema.map((member) => dereferenced(member, componentSchemas, open));
+  }
+  if (!isObject(schema)) return schema;
+  const { $ref, ...beside } = schema;
+  const [, name] =
+    typeof $ref === "string" ? (componentSchemaReference.exec($ref) ?? []) : [];
+  const named =
+    name !== undefined && Object.hasOwn(componentSchemas, name)
+      ? componentSchemas[name]
+      : undefined;
+  if (name !== undefined && isObject(named) && !open.includes(name)) {
+    return dereferenced({ ...named, ...beside }, componentSchemas, [
+      ...open,
+      name,
+    ]);
+  }
+  return Object.fromEntries(
+    Object.entries(schema).map(([key, member]) => [
+      key,
+      dereferenced(member, componentSchemas, open),
+    ]),
+  );
+}
+
+function holdsUnion(schema: Json): boolean {
+  if (Array.isArray(schema)) return schema.some(holdsUnion);
+  if (!isObject(schema)) return false;
+  return (
+    Array.isArray(schema.anyOf) ||
+    Array.isArray(schema.oneOf) ||
+    Object.values(schema).some(holdsUnion)
+  );
+}
+
+const operationMethods = [
+  "get",
+  "put",
+  "post",
+  "delete",
+  "options",
+  "head",
+  "patch",
+  "trace",
+];
+
+type RequestParameter = {
+  operation: string;
+  where: string;
+  name: string;
+  schema: Json;
+};
+
+function requestParametersOf(document: Json): Map<string, RequestParameter> {
+  const componentSchemas = componentSchemasOf(document);
+  const paths =
+    isObject(document) && isObject(document.paths) ? document.paths : {};
+  const found = new Map<string, RequestParameter>();
+  for (const [path, item] of Object.entries(paths)) {
+    if (!isObject(item)) continue;
+    for (const method of operationMethods) {
+      const operation = item[method];
+      if (!isObject(operation)) continue;
+      for (const parameter of [item.parameters, operation.parameters].flatMap(
+        (parameters) => (Array.isArray(parameters) ? parameters : []),
+      )) {
+        if (
+          !isObject(parameter) ||
+          typeof parameter.in !== "string" ||
+          typeof parameter.name !== "string" ||
+          parameter.schema === undefined
+        ) {
+          continue;
+        }
+        const named = `${method.toUpperCase()} ${path}`;
+        found.set(canonical([named, parameter.in, parameter.name]), {
+          operation: named,
+          where: parameter.in,
+          name: parameter.name,
+          schema: dereferenced(parameter.schema, componentSchemas),
+        });
+      }
+    }
+  }
+  return found;
+}
+
+export function requestParameterUnionChanges(
+  base: Json,
+  head: Json,
+): Finding[] {
+  const headParameters = requestParametersOf(head);
+  return [...requestParametersOf(base)].flatMap(([key, parameter]) => {
+    const headParameter = headParameters.get(key);
+    if (
+      headParameter === undefined ||
+      !(holdsUnion(parameter.schema) || holdsUnion(headParameter.schema))
+    ) {
+      return [];
+    }
+    return inputNarrowings(parameter.schema, headParameter.schema, "").map(
+      ({ id, at, text }) => ({
+        file: openApiFile,
+        id: `request-parameter-${id}`,
+        at: parameter.operation,
+        text: `the ${parameter.where} parameter \`${parameter.name}\`${at}: ${text}`,
+      }),
+    );
+  });
 }
 
 type McpTool = { name: string; deprecated?: boolean; inputSchema: Json };
@@ -703,13 +934,18 @@ export function mcpToolBreakingChanges(
         ? []
         : [
             {
-              id: "mcp-tool-removed",
+              id: "tool-removed",
               at: baseTool.name,
               text: "removed the tool without deprecation",
             },
           ];
     })
-    .map((change) => ({ file: mcpToolsFile, ...change }));
+    .map(({ id, at, text }) => ({
+      file: mcpToolsFile,
+      id: `mcp-${id}`,
+      at,
+      text,
+    }));
 }
 
 function sameFinding(a: Finding, b: Finding): boolean {
@@ -778,23 +1014,39 @@ function lines(output: string): string[] {
 
 const zeroMajorTag = /^v0\.(\d+)\.(\d+)$/;
 
+function releaseOf(tag: string): { minor: number; patch: number } | undefined {
+  const [, minor, patch] = zeroMajorTag.exec(tag) ?? [];
+  return minor === undefined || patch === undefined
+    ? undefined
+    : { minor: Number(minor), patch: Number(patch) };
+}
+
+function isLaterRelease(tag: string, than: string | undefined): boolean {
+  const release = releaseOf(tag);
+  const other = than === undefined ? undefined : releaseOf(than);
+  if (release === undefined) return false;
+  return (
+    other === undefined ||
+    release.minor > other.minor ||
+    (release.minor === other.minor && release.patch > other.patch)
+  );
+}
+
 export function previousReleaseTag(
   tagsMergedIntoHead: string[],
   tagsAtHead: string[],
 ): string | undefined {
   return tagsMergedIntoHead
     .filter((tag) => !tagsAtHead.includes(tag))
-    .flatMap((tag) => {
-      const [, minor, patch] = zeroMajorTag.exec(tag) ?? [];
-      return minor === undefined || patch === undefined
-        ? []
-        : [{ tag, minor: Number(minor), patch: Number(patch) }];
-    })
-    .sort((a, b) => a.minor - b.minor || a.patch - b.patch)
-    .at(-1)?.tag;
+    .reduce<string | undefined>(
+      (latest, tag) => (isLaterRelease(tag, latest) ? tag : latest),
+      undefined,
+    );
 }
 
-export function releaseTagsNotAt(head: string, lsRemoteTags: string): string[] {
+export function releaseTagsIn(
+  lsRemoteTags: string,
+): { tag: string; commit: string }[] {
   const commitOf = new Map<string, string>();
   for (const line of lines(lsRemoteTags)) {
     const [commit, ref] = line.split("\t");
@@ -804,28 +1056,44 @@ export function releaseTagsNotAt(head: string, lsRemoteTags: string): string[] {
     else if (!commitOf.has(tag)) commitOf.set(tag, commit);
   }
   return [...commitOf]
-    .filter(([tag, commit]) => zeroMajorTag.test(tag) && commit !== head)
-    .map(([tag]) => tag);
+    .filter(([tag]) => zeroMajorTag.test(tag))
+    .map(([tag, commit]) => ({ tag, commit }));
 }
 
-function releaseTagsHeadDoesNotCarry(tagsAtHead: string[]): string[] {
-  const local = lines(git("tag", "--list")).filter(
-    (tag) => zeroMajorTag.test(tag) && !tagsAtHead.includes(tag),
+function isAncestorOfHead(commit: string): boolean {
+  return (
+    spawnSync("git", ["merge-base", "--is-ancestor", commit, "HEAD"], {
+      cwd: repository,
+    }).status === 0
   );
-  const remote = lines(git("remote")).includes("origin")
-    ? releaseTagsNotAt(
-        git("rev-parse", "HEAD").trim(),
-        git("ls-remote", "--tags", "origin"),
-      )
-    : [];
-  return [...new Set([...local, ...remote])];
+}
+
+function originReleaseTagsMissingHere(baseTag: string | undefined): string[] {
+  if (!lines(git("remote")).includes("origin")) return [];
+  const head = git("rev-parse", "HEAD").trim();
+  return releaseTagsIn(git("ls-remote", "--tags", "origin"))
+    .filter(
+      ({ tag, commit }) =>
+        commit !== head &&
+        isLaterRelease(tag, baseTag) &&
+        isAncestorOfHead(commit),
+    )
+    .map(({ tag }) => tag);
+}
+
+export function onOneLine(text: string): string {
+  return text.replaceAll("\r", "%0D").replaceAll("\n", "%0A");
+}
+
+export function workflowCommandData(text: string): string {
+  return onOneLine(text.replaceAll("%", "%25"));
 }
 
 function annotation(kind: "notice" | "warning", message: string): void {
   process.stdout.write(
     process.env.GITHUB_ACTIONS === "true"
-      ? `::${kind}::${message}\n`
-      : `${kind === "warning" ? "Warning: " : ""}${message}\n`,
+      ? `::${kind}::${workflowCommandData(message)}\n`
+      : `${kind === "warning" ? "Warning: " : ""}${onOneLine(message)}\n`,
   );
 }
 
@@ -849,19 +1117,18 @@ function main(): void {
       "The API check needs the full history and its tags to find the previous release. Run `git fetch --unshallow --tags`.",
     );
   }
-  const tagsAtHead = lines(git("tag", "--points-at", "HEAD"));
   const baseTag = previousReleaseTag(
     lines(git("tag", "--merged", "HEAD")),
-    tagsAtHead,
+    lines(git("tag", "--points-at", "HEAD")),
   );
+  const missing =
+    process.env.CI === "true" ? originReleaseTagsMissingHere(baseTag) : [];
+  if (missing.length > 0) {
+    throw new Error(
+      `HEAD contains the origin's release tags ${missing.join(", ")}, but this checkout does not have them, so the check would compare with ${baseTag ?? "nothing"}. Fetch the tags (\`fetch-tags: true\`).`,
+    );
+  }
   if (baseTag === undefined) {
-    const elsewhere =
-      process.env.CI === "true" ? releaseTagsHeadDoesNotCarry(tagsAtHead) : [];
-    if (elsewhere.length > 0) {
-      throw new Error(
-        `The repository has the release tags ${elsewhere.join(", ")}, but none of them is merged into HEAD here, so there is no release to compare with. Fetch the tags (\`fetch-tags: true\`).`,
-      );
-    }
     annotation(
       "notice",
       "No earlier release tag, so there is no API to compare with.",
@@ -891,20 +1158,28 @@ function main(): void {
     }
   }
 
-  const toolsBeforeTheToolList = mcpToolsOfReleasesBeforeTheToolList[baseTag];
-  const baseTools =
-    fileAt(baseTag, mcpToolsFile) ??
-    (toolsBeforeTheToolList === undefined
-      ? undefined
-      : workingTreeFile(toolsBeforeTheToolList));
-  if (baseTools === undefined) {
+  const taggedTools = fileAt(baseTag, mcpToolsFile);
+  const generatedLater = mcpToolsOfReleasesBeforeTheToolList[baseTag];
+  if (taggedTools === undefined && generatedLater === undefined) {
     failures.push(
       `${baseTag} has no ${mcpToolsFile}, so the MCP tools cannot be compared.`,
+    );
+  } else if (
+    taggedTools === undefined &&
+    generatedLater !== undefined &&
+    !(
+      existsSync(join(repository, generatedLater.file)) &&
+      sha256Of(join(repository, generatedLater.file)) === generatedLater.sha256
+    )
+  ) {
+    failures.push(
+      `${generatedLater.file} is not the tool list generated from ${baseTag}: its SHA-256 must be ${generatedLater.sha256}. Restore the file.`,
     );
   } else {
     findings.push(
       ...mcpToolBreakingChanges(
-        baseTools as McpToolList,
+        (taggedTools ??
+          workingTreeFile(generatedLater?.file ?? mcpToolsFile)) as McpToolList,
         workingTreeFile(mcpToolsFile) as McpToolList,
       ),
     );
@@ -937,7 +1212,7 @@ function main(): void {
 
   if (failures.length > 0) {
     process.stderr.write(
-      `Breaking API changes since ${baseTag}. Only an item that ${baseTag} marks deprecated may be removed. See docs/api-stability.md.\n${failures.map((failure) => `  ${failure}\n`).join("")}`,
+      `Breaking API changes since ${baseTag}. Only an item that ${baseTag} marks deprecated may be removed. See docs/api-stability.md.\n${failures.map((failure) => `  ${onOneLine(failure)}\n`).join("")}`,
     );
     process.exitCode = 1;
     return;

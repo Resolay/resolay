@@ -13,6 +13,7 @@ import {
 } from "../../../scripts/api-check.ts";
 import { ActorId } from "../src/actors.ts";
 import { deprecated } from "../src/deprecation.ts";
+import { DueOn } from "../src/tasks.ts";
 
 const startingOasdiff = 120_000;
 
@@ -32,6 +33,7 @@ function documentWhoseTaskHas(shape: z.ZodRawShape) {
   const task = z.object(shape).openapi("Task");
   const inJson = { content: { "application/json": { schema: task } } };
   const registry = new OpenAPIRegistry();
+  registry.register("DueOn", DueOn);
   registry.registerPath(
     createRoute({
       method: "put",
@@ -98,4 +100,52 @@ test("the API check fails when that property is removed with no release that dep
     "request-property-removed",
     "response-optional-property-removed",
   ]);
+});
+
+const releasedWithDueOn = documentWhoseTaskHas({
+  delegateId: ActorId,
+  dueOn: z.nullable(DueOn),
+});
+const deprecatingDueOn = documentWhoseTaskHas({
+  delegateId: ActorId,
+  dueOn: deprecated(z.nullable(DueOn), "dueDate"),
+});
+
+test("a nullable property that refers to a named schema is generated as a wrapped reference, and inline once it is deprecated", () => {
+  expect(releasedWithDueOn.components.schemas.Task.properties.dueOn).toEqual({
+    allOf: [
+      { $ref: "#/components/schemas/DueOn" },
+      { type: ["string", "null"] },
+    ],
+  });
+  expect(deprecatingDueOn.components.schemas.Task.properties.dueOn).toEqual({
+    type: ["string", "null"],
+    format: "date",
+    example: "2026-12-31",
+    deprecated: true,
+    description: "Deprecated: use `dueDate` instead.",
+  });
+});
+
+test("the API check passes when a nullable property that refers to a named schema is deprecated", {
+  timeout: startingOasdiff,
+}, () => {
+  expect(breakingChangeIds(releasedWithDueOn, deprecatingDueOn)).toEqual([]);
+});
+
+test("the API check passes when that nullable property is removed after a release deprecated it", {
+  timeout: startingOasdiff,
+}, () => {
+  expect(breakingChangeIds(deprecatingDueOn, removed)).toEqual([]);
+});
+
+test("the API check fails when that nullable property stops accepting null", {
+  timeout: startingOasdiff,
+}, () => {
+  expect(
+    breakingChangeIds(
+      releasedWithDueOn,
+      documentWhoseTaskHas({ delegateId: ActorId, dueOn: DueOn }),
+    ),
+  ).not.toEqual([]);
 });

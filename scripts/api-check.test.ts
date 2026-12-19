@@ -3,6 +3,7 @@ import {
   copyFileSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -24,9 +25,12 @@ import {
   type McpToolList,
   mcpToolBreakingChanges,
   oasdiffIn,
+  onOneLine,
   openApiBreakingChanges,
   previousReleaseTag,
-  releaseTagsNotAt,
+  releaseTagsIn,
+  requestParameterUnionChanges,
+  workflowCommandData,
 } from "./api-check.ts";
 
 const startingOasdiff = { timeout: 120_000 };
@@ -723,6 +727,116 @@ describe("the OpenAPI check", () => {
   );
 });
 
+describe("a request parameter that is a union", () => {
+  const me = { type: "string", enum: ["me"] };
+  const actorIdReference = { $ref: "#/components/schemas/ActorId" };
+
+  function tasksFilteredBy(...alternatives: Schema[]) {
+    return {
+      openapi: "3.1.0",
+      info: { title: "Tasks", version: "1" },
+      paths: {
+        "/api/v1/tasks": {
+          get: {
+            operationId: "listTasks",
+            parameters: [
+              {
+                name: "assignee",
+                in: "query",
+                required: false,
+                description: "An actor ID, or `me` for the caller.",
+                schema: {
+                  anyOf: alternatives,
+                  description: "An actor ID, or `me` for the caller.",
+                },
+              },
+            ],
+            responses: { 200: { description: "The tasks." } },
+          },
+        },
+      },
+      components: {
+        schemas: { ActorId: { type: "string", format: "uuid" } },
+      },
+    };
+  }
+
+  const releasedFilter = tasksFilteredBy(me, actorIdReference);
+
+  function changes(head: unknown): string[] {
+    return openApiBreakingChanges(
+      releasedFilter as never,
+      head as never,
+      oasdiff,
+    ).map(({ id, at, text }) =>
+      `${id} at ${at}: ${text}`.replace(/ \[[0-9a-f]{12}\]$/, ""),
+    );
+  }
+
+  test(
+    "fails when the alternative `me` is removed from the assignee filter",
+    startingOasdiff,
+    () => {
+      expect(changes(tasksFilteredBy(actorIdReference))).toEqual([
+        'request-parameter-alternative-removed at GET /api/v1/tasks: the query parameter `assignee`: no longer accepts the alternative `{"enum":["me"],"type":"string"}`',
+      ]);
+    },
+  );
+
+  test(
+    "fails when the actor ID alternative is removed from the assignee filter",
+    startingOasdiff,
+    () => {
+      expect(changes(tasksFilteredBy(me))).toEqual([
+        'request-parameter-alternative-removed at GET /api/v1/tasks: the query parameter `assignee`: no longer accepts the alternative `{"format":"uuid","type":"string"}`',
+      ]);
+    },
+  );
+
+  test(
+    "fails when the actor ID alternative is replaced by another literal",
+    startingOasdiff,
+    () => {
+      expect(
+        changes(tasksFilteredBy(me, { type: "string", enum: ["team"] })),
+      ).toEqual([
+        'request-parameter-value-narrowed at GET /api/v1/tasks: the query parameter `assignee`: accepts only the values `["team"]`',
+      ]);
+    },
+  );
+
+  test(
+    "passes when an alternative is added to the assignee filter",
+    startingOasdiff,
+    () => {
+      expect(
+        changes(
+          tasksFilteredBy(me, actorIdReference, {
+            type: "string",
+            enum: ["team"],
+          }),
+        ),
+      ).toEqual([]);
+    },
+  );
+
+  test("a parameter with no union is left to oasdiff", () => {
+    const plain = (schema: Schema) => ({
+      paths: {
+        "/api/v1/tasks": {
+          get: { parameters: [{ name: "q", in: "query", schema }] },
+        },
+      },
+    });
+    expect(
+      requestParameterUnionChanges(
+        plain({ type: "string" }) as never,
+        plain({ type: "integer" }) as never,
+      ),
+    ).toEqual([]);
+  });
+});
+
 describe("acknowledged breaking changes", () => {
   const finding: Finding = {
     file: "packages/schema/openapi.json",
@@ -847,11 +961,60 @@ describe("the MCP check", () => {
     });
   }
 
+  function withoutDigest(text: string): string {
+    return text.replace(/ \[[0-9a-f]{12}\]$/, "");
+  }
+
   function changes(head: McpToolList): string[] {
     return mcpToolBreakingChanges(releasedTools, head).map(
-      ({ id, at, text }) => `${id} at ${at}: ${text}`,
+      ({ id, at, text }) => `${id} at ${at}: ${withoutDigest(text)}`,
     );
   }
+
+  test("a finding's text ends with a digest of the schema before and after, so an acknowledgement covers one change only", () => {
+    const [asString, asBoolean] = ["string", "boolean"].map((type) =>
+      mcpToolBreakingChanges(releasedTools, withProperty("limit", { type })),
+    );
+    expect(asString?.map(({ text }) => withoutDigest(text))).toEqual(
+      asBoolean?.map(({ text }) => withoutDigest(text)),
+    );
+    expect(asString?.[0]?.text).toMatch(/ \[[0-9a-f]{12}\]$/);
+    expect(asString?.[0]?.text).not.toBe(asBoolean?.[0]?.text);
+    expect(
+      judged(
+        asBoolean ?? [],
+        (asString ?? []).map((finding) => ({
+          ...finding,
+          baseTag: "v0.3.0",
+          reason: "Limits are sent as strings now.",
+        })),
+        "v0.3.0",
+      ).breaking,
+    ).toEqual(asBoolean);
+  });
+
+  test("fails when an alternative joins a oneOf and may match what another alternative matches", () => {
+    const setDue = (alternatives: Schema[]): McpToolList => ({
+      tools: [
+        { name: "set_due", inputSchema: { oneOf: alternatives } as never },
+      ],
+    });
+    const released = setDue([{ type: "number" }, { type: "string" }]);
+    expect(
+      mcpToolBreakingChanges(
+        released,
+        setDue([{ type: "number" }, { type: "string" }, { type: "integer" }]),
+      ).map(({ id, text }) => `${id}: ${withoutDigest(text)}`),
+    ).toEqual([
+      'mcp-one-of-alternative-added: the alternative `{"type":"integer"}` joined a `oneOf`, which refuses an input that matches two alternatives',
+    ]);
+    expect(
+      mcpToolBreakingChanges(
+        released,
+        setDue([{ type: "number" }, { type: "string" }, { type: "null" }]),
+      ),
+    ).toEqual([]);
+  });
 
   test("fails when a tool parameter is removed", () => {
     expect(
@@ -1043,7 +1206,7 @@ describe("the MCP check", () => {
             inputSchema: { anyOf: [{ type: "string" }, { type: "null" }] },
           },
         ],
-      }).map(({ id, text }) => `${id}: ${text}`),
+      }).map(({ id, text }) => `${id}: ${withoutDigest(text)}`),
     ).toEqual([
       'mcp-alternative-removed: no longer accepts the alternative `{"type":"integer"}`',
     ]);
@@ -1132,21 +1295,35 @@ describe("the tag the check compares with", () => {
     expect(previousReleaseTag(["v0.1.0"], ["v0.1.0"])).toBeUndefined();
   });
 
-  test("the origin's release tags count unless they are HEAD's own, annotated or not", () => {
+  test("the origin's release tags are read with the commit each points at, annotated or not", () => {
     expect(
-      releaseTagsNotAt(
-        "c0ffee",
+      releaseTagsIn(
         [
           "aaaaaa\trefs/tags/v0.1.0",
           "decade\trefs/tags/v0.1.0^{}",
-          "bbbbbb\trefs/tags/v0.2.0",
-          "c0ffee\trefs/tags/v0.2.0^{}",
           "c0ffee\trefs/tags/v0.3.0",
           "facade\trefs/tags/nightly",
           "",
         ].join("\n"),
       ),
-    ).toEqual(["v0.1.0"]);
+    ).toEqual([
+      { tag: "v0.1.0", commit: "decade" },
+      { tag: "v0.3.0", commit: "c0ffee" },
+    ]);
+  });
+});
+
+describe("what the check prints for the workflow runner", () => {
+  test("a workflow command's data has %, carriage return and line feed escaped", () => {
+    expect(workflowCommandData("100% done\r\n::error::forged")).toBe(
+      "100%25 done%0D%0A::error::forged",
+    );
+  });
+
+  test("a failure line stays on one line", () => {
+    expect(onOneLine("first\n::warning::forged\rlast")).toBe(
+      "first%0A::warning::forged%0Dlast",
+    );
   });
 });
 
@@ -1357,12 +1534,131 @@ describe("the command in a repository", () => {
       const inCi = check(clone, { CI: "true" });
       expect(inCi.status).toBe(1);
       expect(inCi.output).toContain(
-        "The repository has the release tags v0.3.0, but none of them is merged into HEAD here",
+        "HEAD contains the origin's release tags v0.3.0, but this checkout does not have them, so the check would compare with nothing.",
       );
       expect(check(clone)).toEqual({
         status: 0,
         output: "No earlier release tag, so there is no API to compare with.\n",
       });
+    },
+  );
+
+  test(
+    "in CI, a clone that lacks the origin's newest release tag exits 1 instead of comparing with an older release",
+    startingOasdiff,
+    () => {
+      const origin = repositoryAt(released);
+      git(origin, "tag", "v0.3.0");
+      commit(origin, { [openApiFile]: documentOf(withDueOn) });
+      git(origin, "tag", "--annotate", "--message", "0.4.0", "v0.4.0");
+      commit(origin, {});
+      const clone = join(temporaryDirectory(), "clone");
+      git(origin, "clone", "--quiet", `file://${origin}`, clone);
+      expect(check(clone, { CI: "true" })).toEqual({
+        status: 0,
+        output: "No breaking API change since v0.4.0.\n",
+      });
+
+      git(clone, "tag", "--delete", "v0.4.0");
+      const inCi = check(clone, { CI: "true" });
+      expect(inCi.status).toBe(1);
+      expect(inCi.output).toContain(
+        "HEAD contains the origin's release tags v0.4.0, but this checkout does not have them, so the check would compare with v0.3.0.",
+      );
+      expect(check(clone)).toEqual({
+        status: 0,
+        output: "No breaking API change since v0.3.0.\n",
+      });
+    },
+  );
+
+  test(
+    "in CI, a release tag on a later commit of the origin that HEAD does not contain is no error",
+    startingOasdiff,
+    () => {
+      const origin = repositoryAt(released);
+      git(origin, "tag", "v0.3.0");
+      commit(origin, {});
+      const clone = join(temporaryDirectory(), "clone");
+      git(origin, "clone", "--quiet", `file://${origin}`, clone);
+      commit(origin, {});
+      git(origin, "tag", "v0.4.0");
+      expect(check(clone, { CI: "true" })).toEqual({
+        status: 0,
+        output: "No breaking API change since v0.3.0.\n",
+      });
+    },
+  );
+
+  test(
+    "the tool list kept for v0.3.0 is the base while it has the pinned digest, and an altered one exits 1",
+    startingOasdiff,
+    () => {
+      const keptFile = "packages/mcp/tools.v0.3.0.json";
+      const kept = JSON.parse(
+        readFileSync(new URL(`../${keptFile}`, import.meta.url), "utf8"),
+      );
+      const repository = temporaryDirectory();
+      git(repository, "init", "--quiet", "--initial-branch", "main");
+      mkdirSync(join(repository, "scripts"));
+      copyFileSync(script, join(repository, "scripts/api-check.ts"));
+      commit(repository, { [openApiFile]: documentOf(released) });
+      git(repository, "tag", "v0.3.0");
+      mkdirSync(join(repository, "packages/mcp"), { recursive: true });
+      copyFileSync(
+        fileURLToPath(new URL(`../${keptFile}`, import.meta.url)),
+        join(repository, keptFile),
+      );
+      commit(repository, { [toolsFile]: kept });
+      expect(check(repository)).toEqual({
+        status: 0,
+        output: "No breaking API change since v0.3.0.\n",
+      });
+
+      const withoutWhoami = {
+        tools: kept.tools.filter(
+          ({ name }: { name: string }) => name !== "whoami",
+        ),
+      };
+      commit(repository, { [toolsFile]: withoutWhoami });
+      const removed = check(repository);
+      expect(removed.status).toBe(1);
+      expect(removed.output).toContain("(mcp-tool-removed)");
+
+      commit(repository, { [keptFile]: withoutWhoami });
+      const altered = check(repository);
+      expect(altered.status).toBe(1);
+      expect(altered.output).toContain(
+        "packages/mcp/tools.v0.3.0.json is not the tool list generated from v0.3.0",
+      );
+    },
+  );
+
+  test(
+    "an acknowledgement's reason cannot start a workflow command of its own",
+    startingOasdiff,
+    () => {
+      const repository = repositoryAt(released);
+      git(repository, "tag", "v0.3.0");
+      commit(repository, {
+        [toolsFile]: { tools: [] },
+        "packages/schema/api-breaking-acknowledged.json": [
+          {
+            baseTag: "v0.3.0",
+            file: toolsFile,
+            id: "mcp-tool-removed",
+            at: "whoami",
+            text: "removed the tool without deprecation",
+            reason: "100% unused.\n::error::forged",
+          },
+        ],
+      });
+      const { status, output } = check(repository, { GITHUB_ACTIONS: "true" });
+      expect(status).toBe(0);
+      expect(output.split("\n")[0]).toMatch(
+        /Reason: 100%25 unused\.%0A::error::forged$/,
+      );
+      expect(output.split("\n")).toHaveLength(3);
     },
   );
 
