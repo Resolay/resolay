@@ -1,10 +1,12 @@
 import {
   type CreatePersonalAccessToken,
   createTokenRoute,
+  disableTotpRoute,
   type IdentityLinkResult,
   type LinkedIdentity,
   linkIdentityRoute,
   type PersonalAccessToken,
+  regenerateRecoveryCodesRoute,
   revokeTokenRoute,
   type SsoProviderSummary,
   scopesHeldBy,
@@ -16,7 +18,7 @@ import {
   useQueryClient,
   useSuspenseQuery,
 } from "@tanstack/react-query";
-import { useId, useState } from "react";
+import { type ComponentType, useId, useRef, useState } from "react";
 import {
   api,
   hasPasswordQuery,
@@ -24,6 +26,7 @@ import {
   linkedIdentitiesQuery,
   meQuery,
   personalApiKeysQuery,
+  totpQuery,
 } from "../api.ts";
 import { fieldErrors, textOf } from "../forms.ts";
 import {
@@ -38,6 +41,11 @@ import {
   signInMethodsOf,
   type Unlink,
 } from "../sign-in-methods.ts";
+import {
+  type Enrollment,
+  recoveryCodesLeft,
+  refusalOf,
+} from "../two-factor.ts";
 import { Button } from "../ui/button.tsx";
 import { CopyButton } from "../ui/copy-button.tsx";
 import { Dialog, DialogContent, DialogTrigger } from "../ui/dialog.tsx";
@@ -45,6 +53,14 @@ import { SelectField } from "../ui/fields.tsx";
 import { ErrorAlert, FormAlert } from "../ui/form-alert.tsx";
 import { row, rows, Section } from "../ui/section.tsx";
 import { TextField } from "../ui/text-field.tsx";
+import {
+  CodeForm,
+  EnrollmentFlow,
+  type Heading,
+  RecoveryCodes,
+  recoveryCodesHeading,
+  useTotpWrite,
+} from "../ui/two-factor.tsx";
 import { useInvalidatingWrite } from "../ui/use-invalidating-write.ts";
 import { When } from "../ui/when.tsx";
 
@@ -56,6 +72,7 @@ export function loadSecurityAndAccess(queryClient: QueryClient) {
     queryClient.ensureQueryData(instanceQuery),
     queryClient.ensureQueryData(hasPasswordQuery),
     queryClient.ensureQueryData(linkedIdentitiesQuery),
+    queryClient.ensureQueryData(totpQuery),
   ]);
 }
 
@@ -81,6 +98,7 @@ export function SecurityAndAccessScreen({
         <LinkResult search={linkResult} />
         <SignInMethodList />
       </Section>
+      <TwoFactorSection />
       <Section title="Personal API keys">
         <p className="-mt-2 text-[13px] text-ink-muted">
           Create API keys for your account with specific permissions.
@@ -353,6 +371,190 @@ function RevokeKey({ apiKey }: { apiKey: PersonalAccessToken }) {
         </DialogContent>
       ) : null}
     </Dialog>
+  );
+}
+
+function TwoFactorSection() {
+  const { data: hasPassword } = useSuspenseQuery(hasPasswordQuery);
+  if (!hasPassword) return null;
+  return (
+    <Section title="Two-factor authentication">
+      <p className="-mt-2 text-[13px] text-ink-muted">
+        Add a code from an authenticator app to your password sign-in.
+      </p>
+      <AuthenticatorApp />
+    </Section>
+  );
+}
+
+type TwoFactorDialogProps = {
+  onDone: () => void;
+  onCloseAutoFocus: (event: Event) => void;
+};
+
+const twoFactorDialogs = {
+  "turn-on": TurnOnTwoFactor,
+  regenerate: RegenerateRecoveryCodes,
+  "turn-off": TurnOffTwoFactor,
+} satisfies Record<string, ComponentType<TwoFactorDialogProps>>;
+
+function AuthenticatorApp() {
+  const { data: me } = useSuspenseQuery(meQuery);
+  const { data: totp } = useSuspenseQuery(totpQuery);
+  const [opened, setOpened] = useState<keyof typeof twoFactorDialogs | null>(
+    null,
+  );
+  const actions = useRef<HTMLDivElement>(null);
+  const OpenedDialog = opened === null ? null : twoFactorDialogs[opened];
+  return (
+    <div className={rows}>
+      <div className={`${row} flex-wrap`}>
+        <div className="grid min-w-0 flex-1 basis-56 gap-0.5">
+          <span className="font-medium">Authenticator app</span>
+          {totp.enabled ? (
+            <>
+              <span className="text-xs text-ink-muted">
+                Turned on{" "}
+                {totp.createdAt === null ? null : <When at={totp.createdAt} />}
+              </span>
+              <span className="text-xs text-ink-muted">
+                {recoveryCodesLeft(totp.recoveryCodesRemaining)}
+              </span>
+              {me.breakGlass ? (
+                <span className="text-xs text-ink-muted">
+                  The break-glass admin keeps two-factor authentication on. Only{" "}
+                  <code className="font-mono">
+                    resolay-server admin reset-totp
+                  </code>{" "}
+                  resets it.
+                </span>
+              ) : null}
+            </>
+          ) : (
+            <span className="text-xs text-ink-muted">Off</span>
+          )}
+        </div>
+        <div ref={actions} className="flex flex-wrap gap-2">
+          {totp.enabled ? (
+            <>
+              <Button onClick={() => setOpened("regenerate")}>
+                Regenerate recovery codes
+              </Button>
+              {me.breakGlass ? null : (
+                <Button onClick={() => setOpened("turn-off")}>Turn off</Button>
+              )}
+            </>
+          ) : (
+            <Button onClick={() => setOpened("turn-on")}>Turn on</Button>
+          )}
+        </div>
+      </div>
+      <Dialog
+        open={OpenedDialog !== null}
+        onOpenChange={(open) => {
+          if (!open) setOpened(null);
+        }}
+      >
+        {OpenedDialog === null ? null : (
+          <OpenedDialog
+            onDone={() => setOpened(null)}
+            onCloseAutoFocus={(event) => {
+              event.preventDefault();
+              actions.current?.querySelector("button")?.focus();
+            }}
+          />
+        )}
+      </Dialog>
+    </div>
+  );
+}
+
+const staysOpen = {
+  onEscapeKeyDown: (event: Event) => event.preventDefault(),
+  onInteractOutside: (event: Event) => event.preventDefault(),
+};
+
+const turnOnHeadings: Record<Enrollment["step"], Heading> = {
+  password: {
+    title: "Turn on two-factor authentication",
+    description: "Enter your password to continue.",
+  },
+  confirm: { title: "Turn on two-factor authentication" },
+  "recovery-codes": recoveryCodesHeading,
+};
+
+function TurnOnTwoFactor({ onDone, onCloseAutoFocus }: TwoFactorDialogProps) {
+  const [enrollment, setEnrollment] = useState<Enrollment>({
+    step: "password",
+  });
+  return (
+    <DialogContent
+      {...turnOnHeadings[enrollment.step]}
+      {...(enrollment.step === "recovery-codes" ? staysOpen : {})}
+      onCloseAutoFocus={onCloseAutoFocus}
+    >
+      <EnrollmentFlow
+        enrollment={enrollment}
+        onChange={setEnrollment}
+        onDone={onDone}
+      />
+    </DialogContent>
+  );
+}
+
+function RegenerateRecoveryCodes({
+  onDone,
+  onCloseAutoFocus,
+}: TwoFactorDialogProps) {
+  const regenerate = useTotpWrite((code: string) =>
+    api.request(regenerateRecoveryCodesRoute, { body: { code } }),
+  );
+  if (regenerate.data !== undefined) {
+    return (
+      <DialogContent
+        {...recoveryCodesHeading}
+        {...staysOpen}
+        onCloseAutoFocus={onCloseAutoFocus}
+      >
+        <RecoveryCodes codes={regenerate.data.recoveryCodes} onDone={onDone} />
+      </DialogContent>
+    );
+  }
+  return (
+    <DialogContent
+      title="Regenerate recovery codes"
+      description="Your current recovery codes stop working."
+      onCloseAutoFocus={onCloseAutoFocus}
+    >
+      <CodeForm
+        accepts="totp"
+        refusal={refusalOf("regenerate", regenerate.error)}
+        pending={regenerate.isPending}
+        submit="Regenerate"
+        onCode={(code) => regenerate.mutate(code)}
+      />
+    </DialogContent>
+  );
+}
+
+function TurnOffTwoFactor({ onDone, onCloseAutoFocus }: TwoFactorDialogProps) {
+  const turnOff = useTotpWrite((code: string) =>
+    api.request(disableTotpRoute, { body: { code } }),
+  );
+  return (
+    <DialogContent
+      title="Turn off two-factor authentication"
+      description="You will sign in with your password alone."
+      onCloseAutoFocus={onCloseAutoFocus}
+    >
+      <CodeForm
+        accepts="totp-or-recovery-code"
+        refusal={refusalOf("disable", turnOff.error)}
+        pending={turnOff.isPending}
+        submit="Turn off"
+        onCode={(code) => turnOff.mutate(code, { onSuccess: onDone })}
+      />
+    </DialogContent>
   );
 }
 

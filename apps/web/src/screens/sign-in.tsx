@@ -20,7 +20,7 @@ import { AuthCard } from "../ui/auth-card.tsx";
 import { Button, buttonStyles } from "../ui/button.tsx";
 import { ErrorAlert, FormAlert } from "../ui/form-alert.tsx";
 import { TextField } from "../ui/text-field.tsx";
-import { CodeField } from "../ui/two-factor.tsx";
+import { CodeField, typedCode } from "../ui/two-factor.tsx";
 import { useFocusOnMount } from "../ui/use-focus-on-mount.ts";
 
 type SignInStep =
@@ -141,7 +141,7 @@ function CodeStep({
       className="grid gap-4"
       onSubmit={(event) => {
         event.preventDefault();
-        onSubmit(textOf(new FormData(event.currentTarget), "code").trim());
+        onSubmit(typedCode(event.currentTarget));
       }}
     >
       <CodeField ref={code} accepts="totp-or-recovery-code" />

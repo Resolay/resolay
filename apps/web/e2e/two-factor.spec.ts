@@ -1,9 +1,17 @@
-import { expect, type Page, test } from "@playwright/test";
-import { turnOnTwoFactor } from "./authenticator.ts";
+import { readFile } from "node:fs/promises";
+import { expect, type Locator, type Page, test } from "@playwright/test";
+import { signedInApi } from "./api.ts";
+import { authenticatorFor, turnOnTwoFactor } from "./authenticator.ts";
+import { expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, type Reader, workspace } from "./people.ts";
+import { signIn } from "./sign-in.ts";
 import { openWorkspaceMenu } from "./workspace-menu.ts";
 
+test.use({ permissions: ["clipboard-read", "clipboard-write"] });
+
 const wrongCredentials = "Invalid email or password";
+const wrongTotpCode =
+  "Wrong code. Enter the code your authenticator app shows now.";
 
 async function newPerson(): Promise<Reader> {
   const { api, project } = await workspace();
@@ -32,10 +40,326 @@ async function signInWithCode(
 }
 
 async function signOut(page: Page) {
+  await page.goto("/");
   const menu = await openWorkspaceMenu(page);
   await menu.getByRole("menuitem", { name: "Sign out" }).click();
   await expect(page).toHaveURL("/sign-in");
 }
+
+async function openTwoFactor(page: Page) {
+  await page.goto("/settings/account/security");
+  return page.getByRole("region", { name: "Two-factor authentication" });
+}
+
+async function startTurningOn(page: Page, section: Locator, password: string) {
+  await section.getByRole("button", { name: "Turn on", exact: true }).click();
+  const dialog = page.getByRole("dialog", {
+    name: "Turn on two-factor authentication",
+  });
+  await dialog.getByLabel("Password").fill(password);
+  await dialog.getByRole("button", { name: "Continue" }).click();
+  return dialog;
+}
+
+async function shownSetupKey(dialog: Locator) {
+  const key = dialog.getByRole("figure", { name: "Setup key" }).locator("code");
+  return (await key.textContent()) ?? "";
+}
+
+function shownRecoveryCodes(page: Page) {
+  const dialog = page.getByRole("dialog", { name: "Save your recovery codes" });
+  return {
+    dialog,
+    codes: dialog
+      .getByRole("list", { name: "Recovery codes" })
+      .getByRole("listitem"),
+  };
+}
+
+const groupedRecoveryCode = /^[a-z2-7]{5}-[a-z2-7]{5}$/;
+
+async function fitsSideways(locator: Locator) {
+  return locator.evaluate(
+    (element) => element.scrollWidth <= element.clientWidth,
+  );
+}
+
+test("a person turns on two-factor authentication with a code from the shown setup key, signs out, and signs in with a fresh code", async ({
+  page,
+}) => {
+  const reader = await newPerson();
+  await signIn(page, reader.credentials);
+  const section = await openTwoFactor(page);
+  await expect(
+    page.getByRole("main").getByRole("heading", { level: 2 }),
+  ).toHaveText([
+    "Sign-in methods",
+    "Two-factor authentication",
+    "Personal API keys",
+  ]);
+  await expect(section).toContainText(
+    "Add a code from an authenticator app to your password sign-in.",
+  );
+  await expect(section).toContainText("Authenticator app");
+  await expect(section.getByText("Off", { exact: true })).toBeVisible();
+
+  await section.getByRole("button", { name: "Turn on", exact: true }).click();
+  const dialog = page.getByRole("dialog", {
+    name: "Turn on two-factor authentication",
+  });
+  await expect(dialog).toHaveAccessibleDescription(
+    "Enter your password to continue.",
+  );
+  const password = dialog.getByLabel("Password");
+  await expect(password).toBeFocused();
+  await password.fill(reader.credentials.password);
+  await dialog.getByRole("button", { name: "Continue" }).click();
+
+  const code = dialog.getByLabel("6-digit code");
+  await expect(code).toBeFocused();
+  await expect(dialog).toContainText(
+    "Scan the QR code with your authenticator app, or enter the setup key by hand. Then enter the 6-digit code the app shows.",
+  );
+  await expect(
+    dialog.getByRole("img", { name: "QR code for your authenticator app" }),
+  ).toBeVisible();
+  const setupKey = await shownSetupKey(dialog);
+  expect(setupKey).toMatch(/^[A-Z2-7]{4}( [A-Z2-7]{4}){7}$/);
+  await dialog.getByRole("button", { name: "Copy setup key" }).click();
+  expect(await page.evaluate<string>("navigator.clipboard.readText()")).toBe(
+    setupKey.replaceAll(" ", ""),
+  );
+  const authenticator = authenticatorFor(setupKey);
+  await code.fill(await authenticator.nextCode());
+  await dialog.getByRole("button", { name: "Turn on" }).click();
+
+  const saved = shownRecoveryCodes(page);
+  await expect(saved.dialog).toHaveAccessibleDescription(
+    "Each recovery code signs you in once if you lose your authenticator app. You will not see them again.",
+  );
+  await expect(saved.codes).toHaveCount(10);
+  const codes = await saved.codes.allTextContents();
+  expect(codes.every((each) => groupedRecoveryCode.test(each))).toBe(true);
+  await saved.dialog
+    .getByRole("button", { name: "Copy recovery codes" })
+    .click();
+  expect(await page.evaluate<string>("navigator.clipboard.readText()")).toBe(
+    codes.join("\n"),
+  );
+  const downloading = page.waitForEvent("download");
+  await saved.dialog.getByRole("link", { name: "Download" }).click();
+  const download = await downloading;
+  expect(download.suggestedFilename()).toBe("resolay-recovery-codes.txt");
+  expect(await readFile(await download.path(), "utf8")).toBe(
+    `Resolay recovery codes\n\n${codes.join("\n")}\n`,
+  );
+  await page.keyboard.press("Escape");
+  await page.mouse.click(5, 5);
+  await expect(saved.dialog).toBeVisible();
+  await saved.dialog
+    .getByRole("button", { name: "I saved my recovery codes" })
+    .click();
+  await expect(saved.dialog).toHaveCount(0);
+
+  await expect(section).toContainText("Turned on");
+  await expect(section).toContainText("10 recovery codes left");
+  await expect(
+    section.getByRole("button", { name: "Regenerate recovery codes" }),
+  ).toBeFocused();
+  await expect(
+    section.getByRole("button", { name: "Turn off", exact: true }),
+  ).toBeVisible();
+
+  await signOut(page);
+  await signInWithCode(
+    page,
+    reader.credentials,
+    await authenticator.nextCode(),
+  );
+});
+
+test("the turn-on dialog refuses a wrong password, and a setup the server no longer accepts starts again from the password", async ({
+  page,
+}) => {
+  const reader = await newPerson();
+  await signIn(page, reader.credentials);
+  const section = await openTwoFactor(page);
+  const dialog = await startTurningOn(page, section, "not the password");
+  const password = dialog.getByLabel("Password");
+  await expect(password).toHaveAccessibleDescription("Wrong password.");
+  await password.fill(reader.credentials.password);
+  await password.press("Enter");
+  const firstKey = await shownSetupKey(dialog);
+
+  await page.route("**/api/v1/me/totp", (route) =>
+    route.request().method() === "PUT"
+      ? route.continue({
+          postData: JSON.stringify({
+            ...route.request().postDataJSON(),
+            enrollmentToken: "expired",
+          }),
+        })
+      : route.fallback(),
+  );
+  const code = dialog.getByLabel("6-digit code");
+  await code.fill(await authenticatorFor(firstKey).nextCode());
+  await code.press("Enter");
+  const expired = dialog.getByRole("alert");
+  await expect(expired).toContainText("This setup expired. Start again.");
+  await page.unrouteAll();
+
+  await expired.getByRole("button", { name: "Start again" }).click();
+  await expect(dialog.getByLabel("Password")).toBeFocused();
+  await dialog.getByLabel("Password").fill(reader.credentials.password);
+  await dialog.getByRole("button", { name: "Continue" }).click();
+  const secondKey = await shownSetupKey(dialog);
+  expect(secondKey).not.toBe(firstKey);
+  await code.fill(await authenticatorFor(secondKey).nextCode());
+  await code.press("Enter");
+  await expect(shownRecoveryCodes(page).codes).toHaveCount(10);
+});
+
+test("turning on after another session already did says it is already on, and the row then shows it on", async ({
+  page,
+}) => {
+  const reader = await newPerson();
+  await signIn(page, reader.credentials);
+  const section = await openTwoFactor(page);
+  const dialog = await startTurningOn(
+    page,
+    section,
+    reader.credentials.password,
+  );
+  const authenticator = authenticatorFor(await shownSetupKey(dialog));
+  await turnOnTwoFactor(reader);
+
+  await dialog.getByLabel("6-digit code").fill(await authenticator.nextCode());
+  await dialog.getByRole("button", { name: "Turn on" }).click();
+  await expect(dialog.getByRole("alert")).toHaveText(
+    "Two-factor authentication is already on.",
+  );
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(section).toContainText("10 recovery codes left");
+});
+
+test("regenerating refuses a wrong code, then shows ten new recovery codes, and an old recovery code no longer signs in", async ({
+  page,
+}) => {
+  const reader = await newPerson();
+  const { authenticator, recoveryCodes } = await turnOnTwoFactor(reader);
+  const [usedToSignIn = "", old = ""] = recoveryCodes;
+  await signInWithCode(page, reader.credentials, usedToSignIn);
+  const section = await openTwoFactor(page);
+  await expect(section).toContainText("9 recovery codes left");
+
+  await section
+    .getByRole("button", { name: "Regenerate recovery codes" })
+    .click();
+  const dialog = page.getByRole("dialog", {
+    name: "Regenerate recovery codes",
+  });
+  await expect(dialog).toHaveAccessibleDescription(
+    "Your current recovery codes stop working.",
+  );
+  const code = dialog.getByLabel("6-digit code");
+  await expect(code).toBeFocused();
+  await code.fill(authenticator.wrongCode());
+  await dialog.getByRole("button", { name: "Regenerate" }).click();
+  await expect(code).toHaveAccessibleDescription(wrongTotpCode);
+  await code.fill(await authenticator.nextCode());
+  await dialog.getByRole("button", { name: "Regenerate" }).click();
+
+  const saved = shownRecoveryCodes(page);
+  await expect(saved.codes).toHaveCount(10);
+  const fresh = await saved.codes.allTextContents();
+  expect(fresh.every((each) => groupedRecoveryCode.test(each))).toBe(true);
+  expect(
+    fresh.some((each) => recoveryCodes.includes(each.replace("-", ""))),
+  ).toBe(false);
+  await saved.dialog
+    .getByRole("button", { name: "I saved my recovery codes" })
+    .click();
+  await expect(section).toContainText("10 recovery codes left");
+
+  await expect(
+    signedInApi({ ...reader.credentials, code: old }),
+  ).rejects.toMatchObject({ slug: "invalid-credentials" });
+  await signedInApi({ ...reader.credentials, code: fresh[0] ?? "" });
+});
+
+test("turning off refuses a wrong code in the dialog, takes a current code, and then the person signs in with the password alone", async ({
+  page,
+}) => {
+  const reader = await newPerson();
+  const { authenticator, recoveryCodes } = await turnOnTwoFactor(reader);
+  await signInWithCode(page, reader.credentials, recoveryCodes[0] ?? "");
+  const section = await openTwoFactor(page);
+
+  await section.getByRole("button", { name: "Turn off", exact: true }).click();
+  const dialog = page.getByRole("dialog", {
+    name: "Turn off two-factor authentication",
+  });
+  await expect(dialog).toHaveAccessibleDescription(
+    "You will sign in with your password alone.",
+  );
+  const code = dialog.getByLabel("Authentication code");
+  await expect(code).toBeFocused();
+  await expect(code).toHaveAccessibleDescription(
+    "The 6-digit code from your authenticator app, or a recovery code.",
+  );
+  await code.fill(authenticator.wrongCode());
+  await code.press("Enter");
+  await expect(code).toHaveAccessibleDescription(
+    "Wrong code. Enter a current code or an unused recovery code.",
+  );
+  await code.fill(await authenticator.nextCode());
+  await code.press("Enter");
+  await expect(dialog).toHaveCount(0);
+  await expect(section.getByText("Off", { exact: true })).toBeVisible();
+  await expect(
+    section.getByRole("button", { name: "Turn on", exact: true }),
+  ).toBeFocused();
+
+  await signOut(page);
+  await signIn(page, reader.credentials);
+});
+
+test("at 390 pixels wide the QR code, the setup key and the recovery codes fit the dialog without scrolling sideways", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const reader = await newPerson();
+  await signIn(page, reader.credentials);
+  const section = await openTwoFactor(page);
+  await expectNoHorizontalScroll(page);
+  const dialog = await startTurningOn(
+    page,
+    section,
+    reader.credentials.password,
+  );
+  const qr = dialog.getByRole("img", {
+    name: "QR code for your authenticator app",
+  });
+  await expect(qr).toBeVisible();
+  const box = await qr.boundingBox();
+  expect(box !== null && box.x >= 0 && box.x + box.width <= 390).toBe(true);
+  expect(await fitsSideways(dialog)).toBe(true);
+  await expectNoHorizontalScroll(page);
+
+  const authenticator = authenticatorFor(await shownSetupKey(dialog));
+  await dialog.getByLabel("6-digit code").fill(await authenticator.nextCode());
+  await dialog.getByRole("button", { name: "Turn on" }).click();
+  const saved = shownRecoveryCodes(page);
+  await expect(saved.codes).toHaveCount(10);
+  expect(await fitsSideways(saved.dialog)).toBe(true);
+  await expectNoHorizontalScroll(page);
+  await saved.dialog
+    .getByRole("button", { name: "I saved my recovery codes" })
+    .click();
+  await expect(section).toContainText("10 recovery codes left");
+  await expectNoHorizontalScroll(page);
+});
 
 test("after the password, the code field has focus; a wrong code is refused with the same error as a wrong password, Back keeps the email, and Enter with the right code signs in", async ({
   page,

@@ -10,6 +10,7 @@ import {
   getSignInLinkRoute,
   getTaskRoute,
   getTaskTimelineRoute,
+  getTotpRoute,
   getWebhookRoute,
   getWorkspaceRoute,
   instanceRoute,
@@ -295,6 +296,11 @@ export const hasPasswordQuery = queryOptions({
     const me = await api.request(meRoute, { signal });
     return me.kind === "human" && me.hasPassword;
   },
+});
+
+export const totpQuery = queryOptions({
+  queryKey: ["me", "totp"],
+  queryFn: ({ signal }) => api.request(getTotpRoute, { signal }),
 });
 
 export const linkedIdentitiesQuery = queryOptions({
