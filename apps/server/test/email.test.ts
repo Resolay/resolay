@@ -154,18 +154,12 @@ function unsubscribePath(token: string): string {
   return `/api/v1/email-unsubscribe?${new URLSearchParams({ token })}`;
 }
 
-async function workspaceForThisTest(): Promise<Workspace> {
-  const workspace = await setUpWorkspace();
-  onTestFinished(() => workspace.pool.end());
-  return workspace;
-}
-
 async function unsubscribeTeam(): Promise<{
   workspace: Workspace;
   app: TestApp;
   ada: { credentials: Credentials; id: ActorId };
 }> {
-  const workspace = await workspaceForThisTest();
+  const workspace = await setUpWorkspace();
   const ada = await person(workspace, "ada");
   return {
     workspace,
@@ -418,7 +412,7 @@ type EmailTeam = {
 };
 
 async function emailTeam(): Promise<EmailTeam> {
-  const workspace = await workspaceForThisTest();
+  const workspace = await setUpWorkspace();
   const ada = await person(workspace, "ada");
   const bob = await person(workspace, "bob");
   const project = await projectWithStatuses(workspace, ada.credentials, "ENG");

@@ -4,7 +4,7 @@ import {
   type PushChannel,
   PushSubscription,
 } from "@resolay/schema";
-import { expect, onTestFinished } from "vitest";
+import { expect } from "vitest";
 import { database } from "../src/db/client.ts";
 import { preparePushKeys } from "../src/push/vapid.ts";
 import { type Credentials, secretKey, send, session } from "./client.ts";
@@ -23,7 +23,6 @@ export type PushWorkspace = Workspace & { pushService: Receiver };
 
 export async function pushWorkspace(): Promise<PushWorkspace> {
   const workspace = await setUpWorkspace();
-  onTestFinished(() => workspace.pool.end());
   await preparePushKeys(database(workspace.pool), secretKey);
   return { ...workspace, pushService: await startReceiver() };
 }
