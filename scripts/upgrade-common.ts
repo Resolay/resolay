@@ -218,7 +218,174 @@ export function manifestGaps(
         ? []
         : [`a snapshot of the ${section} section`]),
     ]),
+    ...required
+      .filter((section) => manifest.sections.includes(section))
+      .flatMap((section) => representativeReadGaps(manifest, section)),
+    ...(required.includes("comments") && manifest.sections.includes("comments")
+      ? commentTypeGaps(manifest, startPoint)
+      : []),
   ];
+}
+
+const idForm = "[0-9a-f-]{36}";
+const keyForm = "[A-Z][A-Z0-9]*";
+const apiRoot = "^/api/v1";
+const pathEnd = "(\\?|$)";
+
+const representativeReads: Record<SectionName, Record<string, RegExp>> = {
+  workspace: {
+    "the workspace": new RegExp(`${apiRoot}/workspace${pathEnd}`),
+    "the instance": new RegExp(`${apiRoot}/instance${pathEnd}`),
+    "the auth policy": new RegExp(`${apiRoot}/admin/auth-policy${pathEnd}`),
+  },
+  people: {
+    "the caller": new RegExp(`${apiRoot}/me${pathEnd}`),
+    "the user list": new RegExp(`${apiRoot}/users${pathEnd}`),
+    "the invite list": new RegExp(`${apiRoot}/invites${pathEnd}`),
+    "the actor list": new RegExp(`${apiRoot}/actors${pathEnd}`),
+  },
+  "personal access token": {
+    "the token list": new RegExp(`${apiRoot}/me/tokens${pathEnd}`),
+  },
+  agent: {
+    "the agent list": new RegExp(`${apiRoot}/agents${pathEnd}`),
+    "one agent": new RegExp(`${apiRoot}/agents/${idForm}${pathEnd}`),
+  },
+  projects: {
+    "the project list": new RegExp(`${apiRoot}/projects${pathEnd}`),
+    "one project": new RegExp(`${apiRoot}/projects/${keyForm}${pathEnd}`),
+    "a project's members": new RegExp(
+      `${apiRoot}/projects/${keyForm}/members${pathEnd}`,
+    ),
+    "a project's statuses": new RegExp(
+      `${apiRoot}/projects/${keyForm}/statuses${pathEnd}`,
+    ),
+  },
+  labels: {
+    "the label list": new RegExp(`${apiRoot}/labels${pathEnd}`),
+    "the label group list": new RegExp(`${apiRoot}/label-groups${pathEnd}`),
+  },
+  "agent webhook": {
+    "the agent's webhook": new RegExp(
+      `${apiRoot}/agents/${idForm}/webhook${pathEnd}`,
+    ),
+    "its deliveries": new RegExp(
+      `${apiRoot}/webhooks/${idForm}/deliveries${pathEnd}`,
+    ),
+  },
+  "workspace webhook": {
+    "the webhook list": new RegExp(`${apiRoot}/webhooks${pathEnd}`),
+    "one webhook": new RegExp(`${apiRoot}/webhooks/${idForm}${pathEnd}`),
+    "its deliveries": new RegExp(
+      `${apiRoot}/webhooks/${idForm}/deliveries${pathEnd}`,
+    ),
+  },
+  "tasks and hand-offs": {
+    "one task": new RegExp(`${apiRoot}/tasks/${idForm}${pathEnd}`),
+    "a task's timeline": new RegExp(
+      `${apiRoot}/tasks/${idForm}/timeline${pathEnd}`,
+    ),
+    "a task's graph": new RegExp(`${apiRoot}/tasks/${idForm}/graph${pathEnd}`),
+    "a task list": new RegExp(`${apiRoot}/tasks${pathEnd}`),
+  },
+  comments: {
+    "a task's comments": new RegExp(
+      `${apiRoot}/tasks/${idForm}/comments${pathEnd}`,
+    ),
+  },
+  notifications: {
+    "a task's subscribers": new RegExp(
+      `${apiRoot}/tasks/${idForm}/subscribers${pathEnd}`,
+    ),
+    "an inbox": new RegExp(`${apiRoot}/notifications${pathEnd}`),
+    "the notification settings": new RegExp(
+      `${apiRoot}/me/notification-settings${pathEnd}`,
+    ),
+  },
+  "chat integrations": {
+    "a project's chat integrations": new RegExp(
+      `${apiRoot}/projects/${keyForm}/chat-integrations${pathEnd}`,
+    ),
+    "the caller's chat integrations": new RegExp(
+      `${apiRoot}/me/chat-integrations${pathEnd}`,
+    ),
+  },
+  "event log views": {
+    "an event log": new RegExp(`${apiRoot}/events${pathEnd}`),
+  },
+  "identity providers": {
+    "the identity provider list": new RegExp(
+      `${apiRoot}/admin/identity-providers${pathEnd}`,
+    ),
+  },
+};
+
+function representativeReadGaps(
+  manifest: Manifest,
+  section: SectionName,
+): string[] {
+  const paths = manifest.snapshots
+    .filter((snapshot) => snapshot.section === section)
+    .map((snapshot) => snapshot.path);
+  return Object.entries(representativeReads[section])
+    .filter(([, form]) => !paths.some((path) => form.test(path)))
+    .map(([what]) => `a snapshot of ${what} in the ${section} section`);
+}
+
+export const firstReleaseWithCommentType: Record<string, string> = {
+  comment: "0.1.0",
+  handoff: "0.1.0",
+  agent_progress: "0.1.0",
+};
+
+function commentTypeGaps(
+  manifest: Manifest,
+  startPoint: string | undefined,
+): string[] {
+  const seeded = new Set(
+    manifest.snapshots
+      .filter((snapshot) => snapshot.section === "comments")
+      .flatMap((snapshot) => {
+        const comments = valueAt(snapshot.body, "data");
+        return Array.isArray(comments)
+          ? comments.map((comment) => valueAt(comment, "type"))
+          : [];
+      }),
+  );
+  return Object.entries(firstReleaseWithCommentType)
+    .filter(
+      ([type, since]) =>
+        (startPoint === undefined || compareVersions(startPoint, since) >= 0) &&
+        !seeded.has(type),
+    )
+    .map(([type]) => `a seeded comment of type ${type}`);
+}
+
+export function eventEssentials(event: Json): Json {
+  const pick = (...keys: string[]) => valueAt(event, ...keys) ?? null;
+  return {
+    id: pick("id"),
+    seq: pick("seq"),
+    type: pick("type"),
+    taskId: pick("taskId"),
+    projectId: pick("projectId"),
+    subject: pick("subject"),
+    actor: pick("actor", "id"),
+    object: pick("data", "object", "id"),
+    body: pick("data", "object", "body"),
+    delegate: pick("data", "delegate", "current", "id"),
+    handoff: pick("data", "handoff", "id"),
+  };
+}
+
+export function deliveredEventDifferences(
+  fromTheApi: Json,
+  delivered: Json,
+): Difference[] {
+  return differencesFromSeeded(
+    eventEssentials(fromTheApi),
+    eventEssentials(delivered),
+  );
 }
 
 export function startPointFromEnvironment(): string | undefined {

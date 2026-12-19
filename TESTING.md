@@ -140,7 +140,7 @@ The script writes the record as JSON, whether the test passes or fails, and prin
 
 Each run uses its own compose project and removes only what it created. Docker picks the server's port on the loopback interface, and both servers keep `http://localhost:3000` as their `RESOLAY_PUBLIC_URL`. In GitHub Actions the image under test must have the ID that the build step reported, `UPGRADE_IMAGE_UNDER_TEST_ID`, and the script also removes projects that an earlier attempt of the same run left behind.
 
-The `image` job in [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs it on every change and in every release run. A commit that descends from no published release passes with a notice. In CI, an empty list fails while an earlier release is published, since the checkout then lacks the tags.
+The `image` job in [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs it on every change and in every release run. A commit that descends from no published release passes with a notice. In CI, the run fails when any published release's tag is missing from the history merged into the commit, even when other start points remain, because the test would then skip that release. A pull request is tested as merged into `main`, so it has every tag. A branch that is tested on its own and is behind `main` must merge `main` first, and a checkout needs the full history and the tags.
 
 To run it on your machine, build the image, give it a local name, and sign in to `ghcr.io` so that Docker can pull the release images. Arguments replace the computed start points:
 

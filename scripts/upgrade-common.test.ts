@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 import {
   compareVersions,
+  deliveredEventDifferences,
   differencesFromSeeded,
   everyItem,
   excerptOf,
@@ -454,4 +455,99 @@ test("seqs pass only when they run from 1 without a gap", () => {
   expect(seqsRunFromOneWithoutGap([1, 3])).toBe(false);
   expect(seqsRunFromOneWithoutGap([2, 3])).toBe(false);
   expect(seqsRunFromOneWithoutGap([1, 2, 2])).toBe(false);
+});
+
+test("a required section that keeps only its list read lacks the single task, its timeline and its graph", () => {
+  const gaps = manifestGaps(
+    {
+      ...completeManifest,
+      snapshots: [
+        {
+          section: "tasks and hand-offs",
+          caller: "admin",
+          path: "/api/v1/tasks?limit=200",
+          body: null,
+        },
+      ],
+    },
+    "0.1.0",
+  );
+  expect(gaps).toContain(
+    "a snapshot of one task in the tasks and hand-offs section",
+  );
+  expect(gaps).toContain(
+    "a snapshot of a task's timeline in the tasks and hand-offs section",
+  );
+  expect(gaps).toContain(
+    "a snapshot of a task's graph in the tasks and hand-offs section",
+  );
+  expect(gaps).not.toContain(
+    "a snapshot of a task list in the tasks and hand-offs section",
+  );
+});
+
+test("a manifest whose comment snapshots lack a comment type that its start point has is refused", () => {
+  const gaps = manifestGaps(
+    {
+      ...completeManifest,
+      sections: [...completeManifest.sections, "comments"],
+      snapshots: [
+        {
+          section: "comments",
+          caller: "admin",
+          path: "/api/v1/tasks/01a28f02-2534-7993-8678-6eba16d0d353/comments?limit=200",
+          body: { data: [{ type: "comment" }, { type: "handoff" }] },
+        },
+      ],
+    },
+    "0.1.0",
+  );
+  expect(gaps).toContain("a seeded comment of type agent_progress");
+  expect(gaps).not.toContain("a seeded comment of type comment");
+  expect(gaps).not.toContain(
+    "a snapshot of a task's comments in the comments section",
+  );
+});
+
+const listedEvent = {
+  id: "e1",
+  seq: 73,
+  type: "comment.created",
+  taskId: "t1",
+  projectId: "p1",
+  subject: { type: "comment", id: "c1" },
+  actor: { id: "u1", kind: "human" },
+  data: { object: { id: "c1", body: "The upgrade is done." } },
+};
+
+test("a delivery with the event that the API lists has no difference, whatever else its viewer sees", () => {
+  expect(
+    deliveredEventDifferences(listedEvent, {
+      ...listedEvent,
+      data: { ...listedEvent.data, context: { viewer: "agent" } },
+    }),
+  ).toEqual([]);
+});
+
+test("a delivery that carries another event's body under the expected id differs at the fields that changed", () => {
+  const paths = deliveredEventDifferences(listedEvent, {
+    ...listedEvent,
+    subject: { type: "comment", id: "c2" },
+    data: { object: { id: "c2", body: "Another comment." } },
+  }).map(({ path }) => path);
+  expect(paths).toEqual(["$.subject.id", "$.object", "$.body"]);
+});
+
+test("a hand-off delivery to another delegate differs at the delegate", () => {
+  const delegated = {
+    ...listedEvent,
+    type: "task.delegated",
+    data: { delegate: { current: { id: "a1" } }, handoff: { id: "n1" } },
+  };
+  expect(
+    deliveredEventDifferences(delegated, {
+      ...delegated,
+      data: { delegate: { current: { id: "a2" } }, handoff: { id: "n1" } },
+    }).map(({ path }) => path),
+  ).toEqual(["$.delegate"]);
 });

@@ -130,6 +130,7 @@ jobs:
           shared_config=${DOCKER_CONFIG:-$HOME/.docker}
           active_context=$(docker context show)
           mkdir -m 700 "$job_config"
+          (umask 077 && printf '{"auths":{"registry.invalid":{}}}\n' > "$job_config/config.json")
           for kept in cli-plugins contexts; do
             if [ -e "$shared_config/$kept" ]; then
               ln -s "$shared_config/$kept" "$job_config/$kept"
@@ -148,6 +149,13 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Upgrade test, the sign-in is stored in this job's config.json and in no credential helper
+        run: |
+          config=$UPGRADE_DOCKER_CONFIG/config.json
+          if grep --quiet --extended-regexp '"(credsStore|credHelpers)"' "$config" || ! grep --quiet '"ghcr.io"' "$config"; then
+            echo "::error::docker login did not store the ghcr.io sign-in in $config. A credential helper would hold it outside this job."
+            exit 1
+          fi
       - name: Upgrade test, from the newest patch of each earlier minor release to the image built from this commit
         env:
           GITHUB_TOKEN: ${{ github.token }}

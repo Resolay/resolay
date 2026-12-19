@@ -173,11 +173,17 @@ upgrade_from() {
   "${compose[@]}" down --volumes
   "${compose[@]}" up --detach --no-build --wait --wait-timeout 120 db
   wait_until_postgres_accepts_tcp
-  in_db createdb -U resolay resolay_restore
-  in_db pg_restore --exit-on-error --single-transaction -U resolay -d resolay_restore < "$work/resolay.dump"
-  in_db psql --set ON_ERROR_STOP=1 --quiet -U resolay -d postgres \
-    --command 'ALTER DATABASE resolay RENAME TO resolay_before_restore' \
-    --command 'ALTER DATABASE resolay_restore RENAME TO resolay'
+  local stamp restored previous
+  stamp=$(date -u +%Y%m%d%H%M%S)
+  restored=resolay_restore_$stamp
+  previous=resolay_before_restore_$stamp
+  in_db pg_restore --list < "$work/resolay.dump" > /dev/null
+  in_db createdb -U resolay "$restored"
+  in_db pg_restore --exit-on-error --single-transaction -U resolay -d "$restored" < "$work/resolay.dump"
+  in_db psql --set ON_ERROR_STOP=1 --single-transaction --quiet -U resolay -d postgres \
+    --command "ALTER DATABASE resolay RENAME TO $previous" \
+    --command "ALTER DATABASE $restored RENAME TO resolay"
+  in_db dropdb -U resolay "${previous:?}"
 
   echo "Upgrade from $start_point: start $UPGRADE_IMAGE_UNDER_TEST on the restored database with the same secret key."
   "${compose[@]}" up --detach --no-build --pull never --wait --wait-timeout 180

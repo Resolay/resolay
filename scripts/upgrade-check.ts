@@ -14,6 +14,7 @@ import {
   type CallerName,
   type Credential,
   type Difference,
+  deliveredEventDifferences,
   differencesFromSeeded,
   itemsAt,
   type Json,
@@ -338,16 +339,27 @@ try {
                 .at(webhook.receiverPath)
                 .find((each) => each.headers["webhook-id"] === id),
           );
+          let delivered: Json;
           try {
-            verifyWebhook(delivery.body, delivery.headers, webhook.secret);
+            delivered = verifyWebhook(
+              delivery.body,
+              delivery.headers,
+              webhook.secret,
+            ) as unknown as Json;
           } catch (error) {
             throw new Error(
               `its delivery of ${typeOf(event)} ${id} does not verify with the seeded secret: ${messageOf(error)}`,
             );
           }
+          const differences = deliveredEventDifferences(event, delivered);
+          if (differences.length > 0) {
+            throw new Error(
+              `its delivery of ${typeOf(event)} ${id} carries another event than the API lists: ${described(differences)}`,
+            );
+          }
         }
         ok(
-          `the ${webhook.section} delivers the hand-off and the comment, signed with its seeded secret`,
+          `the ${webhook.section} delivers the hand-off and the comment, signed with its seeded secret, each with the id, type, task, subject, actor and payload ids that the API lists`,
         );
       });
     }

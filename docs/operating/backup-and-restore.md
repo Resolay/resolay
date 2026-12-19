@@ -30,69 +30,106 @@ A file whose name does not end in `.dump` is a failed dump. Delete it and run th
 
 `-T` keeps the binary dump intact. Use the `db` container's `pg_dump`, which matches the server's major version. A `pg_dump` older than the server refuses to run.
 
-Check that the dump lists its contents:
+Check that the dump lists its contents. The message appears only when `pg_restore` read the whole table of contents:
 
 ```sh
-docker compose exec -T db pg_restore --list < "$dump" | head
+docker compose exec -T db pg_restore --list < "$dump" > /dev/null && echo "The dump lists its contents."
 ```
+
+A listing reads the table of contents, not the data. Steps 1 to 3 of [Restore](#restore) are a test restore: they load the dump into a database of its own and leave the one in use alone.
 
 ## Restore
 
-Restore into a new database beside the one in use, check it, and only then switch. The database in use stays untouched until you remove it in the last step.
+Restore into a new database beside the one in use, check it, and only then switch. Stop at the first command that fails or does not print its last line. Every step names only databases that this restore created, under names that carry its time, so it never drops or renames a database from an earlier attempt.
 
-1. Make sure the database server is running, and set `dump` to the file to restore:
+1. Make sure the database server is running. Set `dump` to the file to restore, and choose the names for this restore once, in one shell:
 
    ```sh
    docker compose up --detach --wait db
    dump=$HOME/resolay-backups/resolay-20261219T120000Z-Ab3dE9.dump
+   stamp=$(date -u +%Y%m%d%H%M%S)
+   restored=resolay_restore_$stamp
+   previous=resolay_before_restore_$stamp
    ```
 
-2. Restore the dump into a new database, in one transaction:
+2. Restore the dump into a new database, in one transaction. `createdb` fails when the name exists, and then nothing else runs:
 
    ```sh
-   docker compose exec -T db createdb -U resolay resolay_restore
-   docker compose exec -T db pg_restore --exit-on-error --single-transaction -U resolay -d resolay_restore < "$dump"
+   docker compose exec -T db createdb -U resolay "$restored" &&
+     docker compose exec -T db pg_restore --exit-on-error --single-transaction -U resolay -d "$restored" < "$dump" &&
+     echo "Restored into $restored."
    ```
 
-   If `pg_restore` fails, nothing was restored. Remove the new database with `docker compose exec -T db dropdb -U resolay resolay_restore`, fix the cause, and repeat this step.
+   If `pg_restore` fails, nothing was restored and the database in use is untouched. Fix the cause and start again from step 1, which chooses new names.
 
 3. Check the restored copy with a second server on port 3001 of the loopback interface, which only this host reaches. The copy holds every account and token as of the backup, so do not publish it on another interface. `RESOLAY_ROLE=api` serves the API without sending webhooks, chat posts, email, or push from the copy. Use the `RESOLAY_SECRET_KEY` and the Resolay version that you will run after the restore, because this server migrates the copy. `--env DATABASE_URL` without a value takes the variable from the environment, which keeps the password out of the command line:
 
    ```sh
-   DATABASE_URL="postgres://resolay:$POSTGRES_PASSWORD@db:5432/resolay_restore" \
-     docker compose run --detach --name resolay-restore-check --publish 127.0.0.1:3001:3000 \
+   DATABASE_URL="postgres://resolay:$POSTGRES_PASSWORD@db:5432/$restored" \
+     docker compose run --detach --name "resolay-restore-check-$stamp" --publish 127.0.0.1:3001:3000 \
      --env DATABASE_URL --env RESOLAY_ROLE=api resolay
-   curl --fail http://127.0.0.1:3001/readyz
-   docker compose exec -T db psql -U resolay -d resolay_restore \
-     --command 'SELECT count(*) AS users FROM app_user' \
-     --command 'SELECT count(*) AS tasks, max(updated_at) AS last_change FROM task'
-   docker rm --force resolay-restore-check
+   ready=no
+   for attempt in $(seq 1 60); do
+     if curl --silent --fail http://127.0.0.1:3001/readyz; then ready=yes; break; fi
+     sleep 2
+   done
+   [ "$ready" = yes ] &&
+     docker compose exec -T db psql --set ON_ERROR_STOP=1 -U resolay -d "$restored" \
+       --command 'SELECT count(*) AS users FROM app_user' \
+       --command 'SELECT count(*) AS tasks, max(updated_at) AS last_change FROM task' &&
+     echo "The restored copy is ready. Compare the counts before you go on."
    ```
 
-   `/readyz` answers `{"status":"ready"}` once the migrations are done; repeat the `curl` until it does. The counts and the last change must match what you expect from the time of the backup.
+   Go on only when the last line was printed and the counts and the last change match what you expect from the time of the backup. When the server is not ready within two minutes, read `docker logs "resolay-restore-check-$stamp"` and do not switch.
 
-4. Switch to the restored database. The database that was in use is kept as `resolay_before_restore`:
+   When you have the answer, remove the verification server:
 
    ```sh
-   docker compose stop resolay
-   docker compose exec -T db psql -U resolay -d postgres \
-     --command 'ALTER DATABASE resolay RENAME TO resolay_before_restore' \
-     --command 'ALTER DATABASE resolay_restore RENAME TO resolay'
-   docker compose up --detach --wait
-   curl --fail http://localhost:3000/readyz
+   docker rm --force "resolay-restore-check-$stamp"
    ```
+
+4. Switch to the restored database. The database that was in use is kept under the name in `previous`. Both renames happen, or neither:
+
+   ```sh
+   docker compose stop resolay &&
+     docker compose exec -T db psql --set ON_ERROR_STOP=1 --single-transaction -U resolay -d postgres \
+       --command "ALTER DATABASE resolay RENAME TO $previous" \
+       --command "ALTER DATABASE $restored RENAME TO resolay" &&
+     docker compose up --detach --wait &&
+     curl --fail http://localhost:3000/readyz
+   ```
+
+   When a rename fails, the database in use is unchanged. Start Resolay again with `docker compose up --detach` and find the cause before you retry.
 
    Start Resolay with the same `RESOLAY_SECRET_KEY` and the same `RESOLAY_PUBLIC_URL` as before. Another public URL breaks the redirect URI that each identity provider has registered.
 
-5. Sign in and open a project and a task. To go back instead, stop `resolay`, rename `resolay` to `resolay_restore` and `resolay_before_restore` to `resolay` the same way, and start it again.
-
-6. When the restored database has proven right, remove the old one:
+5. Sign in and open a project and a task. To go back instead, swap the two names again:
 
    ```sh
-   docker compose exec -T db dropdb -U resolay resolay_before_restore
+   docker compose stop resolay &&
+     docker compose exec -T db psql --set ON_ERROR_STOP=1 --single-transaction -U resolay -d postgres \
+       --command "ALTER DATABASE resolay RENAME TO $restored" \
+       --command "ALTER DATABASE $previous RENAME TO resolay" &&
+     docker compose up --detach --wait
    ```
 
-On a new host the steps are the same. The empty database that the first start created becomes `resolay_before_restore`.
+6. When the restored database has proven right, remove the old one. First list the databases and confirm that the name in `previous` is there, with the size you expect of the database you replaced:
+
+   ```sh
+   echo "$previous"
+   docker compose exec -T db psql --set ON_ERROR_STOP=1 -U resolay -d postgres \
+     --command "SELECT datname, pg_size_pretty(pg_database_size(datname)) AS size FROM pg_database WHERE datname LIKE 'resolay%' ORDER BY datname"
+   ```
+
+   Then drop exactly that database. The command refuses to run when `previous` is not set in this shell:
+
+   ```sh
+   docker compose exec -T db dropdb -U resolay "${previous:?Set previous to the name that step 1 chose for this restore.}"
+   ```
+
+   A database left by a restore that failed in step 2 is listed too, as `resolay_restore_` and a time. Drop it the same way, by its full name, once you have confirmed in the list that it is not the one in use.
+
+On a new host the steps are the same. The empty database that the first start created is kept under the name in `previous`.
 
 ## Restore without the key
 
