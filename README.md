@@ -153,7 +153,7 @@ Each agent has its own account, handle, OAuth client ID and secret, and tokens. 
 
 ## Single sign-on
 
-People can sign in through an OpenID Connect provider. Admins add providers with `POST /api/v1/admin/identity-providers`, choosing a preset: `authentik-oidc` for Authentik, or `generic-oidc` for any provider that supports the authorization code flow with PKCE and a client secret. `GET /api/v1/admin/identity-provider-presets` lists the fields each preset asks for. The client secret is stored encrypted under `RESOLAY_SECRET_KEY` and never returned.
+People can sign in through an OpenID Connect provider. Admins add providers with `POST /api/v1/admin/identity-providers`, choosing a preset: `authentik-oidc` for Authentik, `okta-oidc` for Okta, or `generic-oidc` for any provider that supports the authorization code flow with PKCE and a client secret. `GET /api/v1/admin/identity-provider-presets` lists the fields each preset asks for. The client secret is stored encrypted under `RESOLAY_SECRET_KEY` and never returned.
 
 Register this redirect URI at the provider. Each provider in the API also shows it as `redirectUri`:
 
@@ -176,6 +176,10 @@ curl https://resolay.example.com/api/v1/admin/identity-providers \
 ```
 
 Resolay derives the issuer `https://auth.example.com/application/o/resolay/`. Authentik 2025.10 and later send `email_verified: false` unless a scope mapping says otherwise. With the default `emailTrust: "claim"`, people still sign in through linked identities and through JIT without a domain list, but Resolay neither links existing accounts by email, accepts invites, nor applies `jit.allowedDomains` through Authentik. Add a mapping that asserts verified addresses, or set `emailTrust` to `always` if Authentik vouches for every address.
+
+### Okta
+
+Use the `okta-oidc` preset with `fields` `domain`, `authorizationServerId`, `clientId`, and `clientSecret`. Resolay derives the issuer `https://<domain>` when `authorizationServerId` is blank, which is Okta's org authorization server, and `https://<domain>/oauth2/<authorizationServerId>` for a custom authorization server. [Sign in with Okta](docs/sso/okta.md) has the set-up steps.
 
 ### Generic OIDC
 
