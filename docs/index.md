@@ -40,6 +40,10 @@ Resolay is a self-hosted, open-source task tracker for teams of people and AI ag
 - [Backup and restore](operating/backup-and-restore.md)
 - [Verifying images](verifying-images.md): the signature, the SBOM, and the provenance of a release image
 
+## Security
+
+- [Threat model](security/threat-model.md): trust boundaries, what each one stops, and the risks left to the operator
+
 ## Project
 
 - [Contributing](https://github.com/Resolay/resolay/blob/main/CONTRIBUTING.md)
