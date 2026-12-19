@@ -25,10 +25,15 @@ import {
 } from "nodemailer";
 import type { EmailConfig } from "../config.ts";
 import type { Database, Queryable } from "../db/client.ts";
-import { awake } from "../db/notifications.ts";
+import {
+  awake,
+  neverEmailedNorSkipped,
+  skipEmailOfUnread,
+} from "../db/notifications.ts";
 import {
   appUser,
   comment,
+  instanceEmail,
   notification,
   notificationEmail,
   notificationSettings,
@@ -60,6 +65,22 @@ export function emailDelivery(
   };
 }
 
+export async function recordEmailConfigured(
+  db: Database,
+  configured: boolean,
+): Promise<void> {
+  await db.transaction(async (tx) => {
+    await tx
+      .insert(instanceEmail)
+      .values({ configured: false })
+      .onConflictDoNothing();
+    const [recorded] = await tx.select().from(instanceEmail).for("update");
+    if (recorded?.configured === configured) return;
+    if (configured) await skipEmailOfUnread(tx);
+    await tx.update(instanceEmail).set({ configured });
+  });
+}
+
 const categoryOfType = JSON.stringify(notificationCategoryOf);
 
 const emailable = and(
@@ -85,7 +106,7 @@ function oldestUnemailedPastDelay(
       .where(
         and(
           eq(notification.userId, userId),
-          isNull(notification.emailedAt),
+          neverEmailedNorSkipped,
           emailable,
           lte(
             notification.createdAt,
@@ -142,7 +163,7 @@ async function queueDigestOf(
       .where(
         and(
           eq(notification.userId, userId),
-          isNull(notification.emailedAt),
+          neverEmailedNorSkipped,
           emailable,
           oldestUnemailedPastDelay(tx, sql`${userId}`, digestDelaySeconds),
         ),

@@ -59,6 +59,26 @@ export function mergedSettings(
   };
 }
 
+function emailedCategories(
+  settings: NotificationSettings,
+): NotificationCategory[] {
+  return NotificationCategory.options.filter(
+    (category) =>
+      settings.notificationChannelPreferences.email &&
+      settings.notificationCategoryPreferences[category].email,
+  );
+}
+
+export function categoriesGainingEmail(
+  before: NotificationSettings,
+  after: NotificationSettings,
+): NotificationCategory[] {
+  const emailedBefore = new Set(emailedCategories(before));
+  return emailedCategories(after).filter(
+    (category) => !emailedBefore.has(category),
+  );
+}
+
 export type ChannelSupport = { emailConfigured: boolean };
 
 export function effectiveSettings(

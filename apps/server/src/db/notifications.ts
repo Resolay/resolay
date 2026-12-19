@@ -16,6 +16,7 @@ import { and, eq, inArray, isNull, lte, type SQL, sql } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import { z } from "zod";
 import {
+  categoriesGainingEmail,
   defaultNotificationSettings,
   mergedSettings,
 } from "../domain/notification-settings.ts";
@@ -41,6 +42,21 @@ type InboxRow = z.infer<typeof InboxRow>;
 
 export const awake = (snoozedUntilAt: SQL | AnyPgColumn) =>
   sql`(${snoozedUntilAt} IS NULL OR ${snoozedUntilAt} <= now())`;
+
+export const neverEmailedNorSkipped = and(
+  isNull(notification.emailedAt),
+  isNull(notification.emailSkippedAt),
+);
+
+export async function skipEmailOfUnread(
+  db: Queryable,
+  scope?: SQL,
+): Promise<void> {
+  await db
+    .update(notification)
+    .set({ emailSkippedAt: sql`now()` })
+    .where(and(isNull(notification.readAt), neverEmailedNorSkipped, scope));
+}
 
 export const archivedNow = { archivedAt: sql`now()`, snoozedUntilAt: null };
 
@@ -314,10 +330,23 @@ export async function mergeSettings(
           defaultNotificationSettings.notificationChannelPreferences,
       })
       .onConflictDoNothing();
-    const merged = mergedSettings(
-      await storedSettings(tx, userId, "update"),
-      change,
-    );
+    const stored = await storedSettings(tx, userId, "update");
+    const merged = mergedSettings(stored, change);
+    const gainingEmail = categoriesGainingEmail(stored, merged);
+    if (gainingEmail.length > 0) {
+      await skipEmailOfUnread(
+        tx,
+        and(
+          eq(notification.userId, userId),
+          inArray(
+            notification.type,
+            NotificationType.options.filter((type) =>
+              gainingEmail.includes(notificationCategoryOf[type]),
+            ),
+          ),
+        ),
+      );
+    }
     await tx
       .update(notificationSettings)
       .set({
