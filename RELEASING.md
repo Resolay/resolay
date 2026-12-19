@@ -30,7 +30,7 @@ The root `package.json` holds the version. Every workspace package carries the s
    git push origin vX.Y.Z
    ```
 
-4. Watch the **Release** workflow run in the Actions tab, or with `gh run watch`. It checks that the tag is a `0.x` version that equals `package.json`, is on `main`, and is the highest release tag, runs the CI jobs, then publishes. It pushes the image for both platforms without a tag, signs it, and verifies the signature, the SBOMs, and the provenance. Only then does it point `X.Y.Z`, `X.Y`, and `latest` at the image, after checking again that the tag is the highest release tag. One release runs at a time.
+4. Watch the **Release** workflow run in the Actions tab, or with `gh run watch`. It checks that the tag is a `0.x` version that equals `package.json`, is on `main`, and is the highest release tag, runs the CI jobs, then publishes. It pushes the image for both platforms without a tag, signs it, and verifies the signature, the SBOMs, and the provenance. Only then does it point `X.Y.Z`, `X.Y`, and `latest` at the image, after checking again that the tag is the highest release tag.
 5. Check the result:
    - The GitHub release `vX.Y.Z` lists the merged pull requests and ends with the image reference `ghcr.io/resolay/resolay:X.Y.Z@sha256:…` and the command that verifies its signature.
    - `docker run --rm ghcr.io/resolay/resolay:X.Y.Z version` prints `X.Y.Z`.
@@ -54,6 +54,11 @@ Pin `X.Y.Z`, or `X.Y` to take patches, rather than `latest`. A new minor version
 
 Never move, delete, or re-push a tag once it is pushed. Someone may already have pulled what it named.
 
-- **A flaky step failed**, such as a network error or a timeout: re-run the failed jobs from the Actions tab. The run builds, signs, and verifies the image again. The release step creates the release only if it is missing and replaces the image reference with the new digest. A run that fails before the tags are set leaves `X.Y.Z`, `X.Y`, and `latest` where they were. If a newer release tag was pushed in the meantime, the re-run stops before it moves any tag: leave the failed tag without a release.
+- **A flaky step failed**, such as a network error or a timeout: re-run the failed jobs from the Actions tab. What the re-run does depends on how far the failed run got:
+  - **`X.Y.Z` was not set yet**: the re-run builds, signs, and verifies the image again, then sets the tags. `X.Y.Z`, `X.Y`, and `latest` stay where they were until then.
+  - **`X.Y.Z` was already set**: the re-run does not build. It checks that the image `X.Y.Z` names was signed by the release workflow for this tag, verifies it again, and points `X.Y` and `latest` at the same digest. A published version never changes its digest.
+  - **A newer release tag was pushed in the meantime**: the re-run stops before it moves any tag. Leave the failed tag without a release.
+
+  The release step creates the GitHub release only if it is missing and rewrites the image reference.
 - **Anything else failed**, such as a version mismatch, a tag that is not on `main`, or a failing test: fix the cause on `main` and release the next patch version. The failed tag stays without a release.
 - **A published release is broken**: fix it on `main` and release the next patch version.

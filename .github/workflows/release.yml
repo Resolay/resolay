@@ -8,7 +8,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: release
+  group: release-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -52,6 +52,8 @@ jobs:
       contents: write
       packages: write
       id-token: write
+    env:
+      IDENTITY: https://github.com/${{ github.repository }}/.github/workflows/release.yml@${{ github.ref }}
     steps:
       - uses: actions/checkout@v7
       - name: Install cosign at its pinned checksum
@@ -70,7 +72,15 @@ jobs:
           tags: |
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
+      - id: published
+        name: A version tag this workflow already signed keeps its digest
+        env:
+          IMAGE: ghcr.io/resolay/resolay:${{ steps.metadata.outputs.version }}
+        run: |
+          digest=$(scripts/published-release-digest.sh "$IMAGE" "$IDENTITY")
+          echo "digest=$digest" >>"$GITHUB_OUTPUT"
       - id: build
+        if: steps.published.outputs.digest == ''
         uses: docker/build-push-action@v7
         with:
           context: .
@@ -82,23 +92,26 @@ jobs:
           outputs: type=image,name=ghcr.io/resolay/resolay,push-by-digest=true,name-canonical=true,push=true
           cache-from: type=gha
       - name: Sign the image index by digest
+        if: steps.published.outputs.digest == ''
         env:
-          DIGEST: ${{ steps.build.outputs.digest }}
-        run: cosign sign --yes "ghcr.io/resolay/resolay@$DIGEST"
-      - name: The untagged digest is signed by this workflow and carries an SBOM and max-mode provenance for both platforms
+          BUILT: ${{ steps.build.outputs.digest }}
+        run: cosign sign --yes "ghcr.io/resolay/resolay@$BUILT"
+      - name: Release the published digest, or the one just built
         env:
-          IMAGE: ghcr.io/resolay/resolay@${{ steps.build.outputs.digest }}
-          IDENTITY: https://github.com/${{ github.repository }}/.github/workflows/release.yml@${{ github.ref }}
+          PUBLISHED: ${{ steps.published.outputs.digest }}
+          BUILT: ${{ steps.build.outputs.digest }}
+        run: echo "DIGEST=${PUBLISHED:-$BUILT}" >>"$GITHUB_ENV"
+      - name: The digest is signed by this workflow and carries an SBOM and max-mode provenance for both platforms
         run: |
-          cosign verify "$IMAGE" \
+          [[ $DIGEST =~ ^sha256:[0-9a-f]{64}$ ]]
+          cosign verify "ghcr.io/resolay/resolay@$DIGEST" \
             --certificate-identity "$IDENTITY" \
             --certificate-oidc-issuer https://token.actions.githubusercontent.com
-          scripts/image-attestations.sh "$IMAGE"
+          scripts/image-attestations.sh "ghcr.io/resolay/resolay@$DIGEST"
       - name: The tag is still the highest release tag
         run: scripts/highest-release-tag.sh
       - name: Point the release tags at the verified digest
         env:
-          DIGEST: ${{ steps.build.outputs.digest }}
           TAGS: ${{ steps.metadata.outputs.tags }}
         run: |
           tag_flags=()
@@ -108,11 +121,9 @@ jobs:
           docker buildx imagetools create "${tag_flags[@]}" "ghcr.io/resolay/resolay@$DIGEST"
       - name: The version tag names the signed digest and verifies with the documented command
         env:
-          DIGEST: ${{ steps.build.outputs.digest }}
           IMAGE: ghcr.io/resolay/resolay:${{ steps.metadata.outputs.version }}
-          IDENTITY: https://github.com/${{ github.repository }}/.github/workflows/release.yml@${{ github.ref }}
         run: |
-          tagged=$(docker buildx imagetools inspect "$IMAGE" --format '{{ json .Manifest }}' | jq --raw-output .digest)
+          tagged=$(docker buildx imagetools inspect "$IMAGE" --format '{{ .Manifest.Digest }}')
           if [ "$tagged" != "$DIGEST" ]; then
             echo "::error::$IMAGE names $tagged, not the signed digest $DIGEST."
             exit 1
@@ -125,7 +136,6 @@ jobs:
         env:
           TAG: ${{ github.ref_name }}
           VERSION: ${{ steps.metadata.outputs.version }}
-          DIGEST: ${{ steps.build.outputs.digest }}
         with:
           script: |
             const { TAG: tag, VERSION: version, DIGEST: digest } = process.env;

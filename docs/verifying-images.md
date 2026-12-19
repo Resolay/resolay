@@ -30,14 +30,21 @@ Each GitHub release lists its image digest under **Image**.
 
 ## Read the SBOM and the provenance
 
-Each platform has its own SBOM, an SPDX document that lists the packages in the image, and its own SLSA provenance, which records how the image was built. Read them with Docker Buildx:
+Each platform has its own SBOM, an SPDX document that lists the packages in the image, and its own SLSA provenance, which records how the image was built. They are attached to the image and are not signed separately, so read them from the digest whose signature you checked, not from the tag. Read the digest the tag names, verify that digest, and then read from it with Docker Buildx:
 
 ```sh
-docker buildx imagetools inspect ghcr.io/resolay/resolay:X.Y.Z \
+digest=$(docker buildx imagetools inspect ghcr.io/resolay/resolay:X.Y.Z \
+  --format '{{ .Manifest.Digest }}')
+cosign verify "ghcr.io/resolay/resolay@$digest" \
+  --certificate-identity https://github.com/Resolay/resolay/.github/workflows/release.yml@refs/tags/vX.Y.Z \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+docker buildx imagetools inspect "ghcr.io/resolay/resolay@$digest" \
   --format '{{ json (index .SBOM "linux/amd64").SPDX }}'
-docker buildx imagetools inspect ghcr.io/resolay/resolay:X.Y.Z \
+docker buildx imagetools inspect "ghcr.io/resolay/resolay@$digest" \
   --format '{{ json (index .Provenance "linux/amd64").SLSA }}'
 ```
+
+The digest equals the one the GitHub release lists under **Image**.
 
 Replace `linux/amd64` with `linux/arm64` for the other platform.
 

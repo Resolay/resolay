@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [ $# -ne 2 ]; then
+  echo "usage: $0 <image>:<version> <certificate identity>" >&2
+  exit 2
+fi
+image=$1
+identity=$2
+
+inspect_errors=$(mktemp)
+trap 'rm -f "$inspect_errors"' EXIT
+
+if ! digest=$(docker buildx imagetools inspect "$image" --format '{{ .Manifest.Digest }}' 2>"$inspect_errors"); then
+  if grep --quiet 'not found' "$inspect_errors"; then
+    echo "$image is not published yet" >&2
+    exit 0
+  fi
+  cat "$inspect_errors" >&2
+  echo "::error::could not read $image from the registry" >&2
+  exit 1
+fi
+
+if ! cosign verify "${image%:*}@$digest" \
+  --certificate-identity "$identity" \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com >/dev/null; then
+  echo "::error::$image is published as $digest, which this workflow did not sign for this tag. Do not re-run this release. Release the next patch version." >&2
+  exit 1
+fi
+
+echo "$image is already published and signed as $digest" >&2
+echo "$digest"
