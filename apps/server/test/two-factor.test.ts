@@ -29,6 +29,7 @@ import {
   type ClockedWorkspace,
   clockedWorkspace,
   codeAt,
+  distinctCodesAt,
   enroll,
   passSteps,
   refusedWith,
@@ -119,9 +120,16 @@ describe("turning two-factor authentication on", () => {
       workspace.admin,
       adminPassword,
     );
+    const codes = distinctCodesAt(
+      workspace.clock,
+      enrollment.secret,
+      [-1, 0, 2],
+    );
+    expect(new Set(codes).size).toBe(codes.length);
+    const [, , twoStepsAhead = ""] = codes;
     for (const code of [
       wrongCode(enrollment.secret, workspace.clock.now),
-      codeAt(enrollment.secret, workspace.clock.now, 2),
+      twoStepsAhead,
       "abcde-fghij",
     ]) {
       const sent = await send(workspace.app, "PUT", "/api/v1/me/totp", {
@@ -364,19 +372,19 @@ describe("signing in with two-factor authentication", () => {
     const workspace = await clockedWorkspace();
     const { secret } = await enroll(workspace, workspace.admin, adminPassword);
     passSteps(workspace.clock, 3);
-    for (const stepsLater of [-2, 1]) {
+    const codes = distinctCodesAt(workspace.clock, secret, [-2, -1, 0, 1]);
+    expect(new Set(codes).size).toBe(codes.length);
+    const [twoStepsBack = "", stepBefore = "", , nextStep = ""] = codes;
+    for (const code of [twoStepsBack, nextStep]) {
       refusedWith(
-        await signIn(workspace.app, {
-          ...root,
-          code: codeAt(secret, workspace.clock.now, stepsLater),
-        }),
+        await signIn(workspace.app, { ...root, code }),
         401,
         "invalid-credentials",
       );
     }
     const previous = await signIn(workspace.app, {
       ...root,
-      code: codeAt(secret, workspace.clock.now, -1),
+      code: stepBefore,
     });
     expect(previous.status, JSON.stringify(previous.body)).toBe(200);
   });
@@ -411,6 +419,29 @@ describe("signing in with two-factor authentication", () => {
     expect(await totpStatus(workspace, workspace.admin)).toMatchObject({
       recoveryCodesRemaining: recoveryCodeCount - 2,
     });
+  });
+
+  test("each person sees how many of their own recovery codes remain, whatever others have used", async () => {
+    const workspace = await clockedWorkspace();
+    const mia = await addUser(workspace, "mia");
+    const ada = await addUser(workspace, "ada");
+    const mias = await enroll(workspace, mia.credentials, memberPassword);
+    await enroll(workspace, ada.credentials, memberPassword);
+    for (const code of mias.recoveryCodes.slice(0, 3)) {
+      const signedIn = await signIn(workspace.app, {
+        email: "mia@example.com",
+        password: memberPassword,
+        code,
+      });
+      expect(signedIn.status, JSON.stringify(signedIn.body)).toBe(200);
+    }
+    expect(await totpStatus(workspace, mia.credentials)).toMatchObject({
+      recoveryCodesRemaining: recoveryCodeCount - 3,
+    });
+    expect(await totpStatus(workspace, ada.credentials)).toMatchObject({
+      recoveryCodesRemaining: recoveryCodeCount,
+    });
+    expect(await totpStatus(workspace, workspace.admin)).toEqual(offStatus);
   });
 
   test.each([
@@ -618,6 +649,11 @@ describe("an admin resetting two-factor authentication", () => {
 
     refusedWith(await reset(ada.id, mia.credentials), 403, "forbidden");
     refusedWith(await reset(ada.id, ada.credentials), 403, "forbidden");
+    refusedWith(
+      await reset(ada.id.toUpperCase(), ada.credentials),
+      403,
+      "forbidden",
+    );
     expect(await totpStatus(workspace, ada.credentials)).toMatchObject({
       enabled: true,
     });

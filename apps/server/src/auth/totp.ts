@@ -10,6 +10,7 @@ export const totpDigits = 6;
 export const totpStepSeconds = 30;
 export const totpSecretBytes = 20;
 const totpAcceptedPreviousSteps = 1;
+const firstTotpStep = 1;
 export const enrollmentLifetimeMinutes = 10;
 export const recoveryCodeCount = 10;
 const recoveryCodeLength = 10;
@@ -99,7 +100,7 @@ function matchingStep(
   const current = totpStepAt(now);
   let matched: number | null = null;
   for (
-    let step = current - totpAcceptedPreviousSteps;
+    let step = Math.max(firstTotpStep, current - totpAcceptedPreviousSteps);
     step <= current;
     step++
   ) {

@@ -70,6 +70,18 @@ function refuse(c: Context<AppEnv>, refusal: CodeRefusal) {
   return problem(c, "invalid-credentials");
 }
 
+async function lockedBreakGlass(
+  tx: Transaction,
+  userId: string,
+): Promise<boolean> {
+  const [account] = await tx
+    .select({ breakGlass: appUser.breakGlass })
+    .from(appUser)
+    .where(eq(appUser.actorId, userId))
+    .for("no key update");
+  return account?.breakGlass ?? false;
+}
+
 export function registerTotpRoutes(
   app: OpenAPIHono<AppEnv>,
   { db, secretKey, now }: AppDependencies,
@@ -111,18 +123,18 @@ export function registerTotpRoutes(
   app.openapi(getTotpRoute, async (c) => {
     const auth = authorizeHuman(c, "read");
     if ("denied" in auth) return auth.denied;
-    const [enrolled] = await db
-      .select({
-        createdAt: userTotp.createdAt,
-        recoveryCodesRemaining: sql<number>`(SELECT count(*)::int FROM ${userRecoveryCode} WHERE ${userRecoveryCode.userId} = ${userTotp.userId})`,
-      })
-      .from(userTotp)
-      .where(eq(userTotp.userId, auth.user.id));
+    const [[enrolled], recoveryCodesRemaining] = await Promise.all([
+      db
+        .select({ createdAt: userTotp.createdAt })
+        .from(userTotp)
+        .where(eq(userTotp.userId, auth.user.id)),
+      db.$count(userRecoveryCode, eq(userRecoveryCode.userId, auth.user.id)),
+    ]);
     return c.json(
       {
         enabled: enrolled !== undefined,
         createdAt: enrolled?.createdAt.toISOString() ?? null,
-        recoveryCodesRemaining: enrolled?.recoveryCodesRemaining ?? 0,
+        recoveryCodesRemaining,
       },
       200,
     );
@@ -151,7 +163,7 @@ export function registerTotpRoutes(
       const [account] = await tx
         .select({
           passwordHash: appUser.passwordHash,
-          totpEnabled: sql<boolean>`EXISTS (SELECT 1 FROM ${userTotp} WHERE ${userTotp.userId} = ${appUser.actorId})`,
+          totpEnabled: sql<boolean>`EXISTS (SELECT 1 FROM ${userTotp} WHERE ${userTotp.userId} = ${user.id})`,
         })
         .from(appUser)
         .where(eq(appUser.actorId, user.id));
@@ -239,7 +251,6 @@ export function registerTotpRoutes(
   app.openapi(disableTotpRoute, async (c) => {
     const auth = authorizeSession(c, "read");
     if ("denied" in auth) return auth.denied;
-    if (auth.user.breakGlass) return problem(c, "break-glass-protected");
     const { code } = c.req.valid("json");
     const userId = auth.user.id;
     const ip = clientInfo(c).ip;
@@ -249,6 +260,9 @@ export function registerTotpRoutes(
       detail: {},
     };
     const outcome = await db.transaction(async (tx) => {
+      if (await lockedBreakGlass(tx, userId)) {
+        return { outcome: "break-glass-protected" } as const;
+      }
       const enrolled = await lockEnrolledTotp(tx, userId);
       if (!enrolled) return { outcome: "off" } as const;
       const check = await checkCode(
@@ -269,8 +283,15 @@ export function registerTotpRoutes(
       });
       return { outcome: "off" } as const;
     });
-    if (outcome.outcome !== "off") return refuse(c, outcome);
-    return c.body(null, 204);
+    switch (outcome.outcome) {
+      case "break-glass-protected":
+        return problem(c, "break-glass-protected");
+      case "blocked":
+      case "invalid":
+        return refuse(c, outcome);
+      case "off":
+        return c.body(null, 204);
+    }
   });
 
   app.openapi(regenerateRecoveryCodesRoute, async (c) => {
@@ -301,18 +322,18 @@ export function registerTotpRoutes(
     const auth = authorizeSession(c, "admin");
     if ("denied" in auth) return auth.denied;
     const { id } = c.req.valid("param");
-    if (id === auth.user.id) return problem(c, "forbidden");
     const outcome = await db.transaction(async (tx) => {
       const [target] = await usersQuery(tx)
         .where(eq(actor.id, id))
-        .for("no key update", { of: actor });
+        .for("no key update", { of: appUser });
       if (!target) return "not-found" as const;
+      if (target.id === auth.user.id) return "forbidden" as const;
       if (target.breakGlass) return "break-glass-protected" as const;
-      if (await turnOffTotp(tx, id)) {
+      if (await turnOffTotp(tx, target.id)) {
         await audit(tx, {
           action: "totpReset",
           outcome: "success",
-          userId: id,
+          userId: target.id,
           ip: clientInfo(c).ip,
           detail: { by: auth.user.id },
         });
