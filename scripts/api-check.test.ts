@@ -1,25 +1,73 @@
-import { describe, expect, test } from "vitest";
+import { execFileSync, spawnSync } from "node:child_process";
 import {
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import {
+  afterAll,
+  beforeAll,
+  describe,
+  expect,
+  onTestFinished,
+  test,
+} from "vitest";
+import {
+  acknowledgementsIn,
+  type Finding,
+  judged,
   type McpToolList,
   mcpToolBreakingChanges,
+  oasdiffIn,
   openApiBreakingChanges,
   previousReleaseTag,
-  unacknowledged,
+  releaseTagsNotAt,
 } from "./api-check.ts";
 
-const withOasdiff = { timeout: 120_000 };
+const startingOasdiff = { timeout: 120_000 };
 
-type Property = { type: string; deprecated?: true; enum?: string[] };
+let oasdiffDirectory: string;
+let oasdiff: string;
+
+beforeAll(() => {
+  oasdiffDirectory = mkdtempSync(join(tmpdir(), "resolay-oasdiff-"));
+  oasdiff = oasdiffIn(oasdiffDirectory);
+}, startingOasdiff.timeout);
+
+afterAll(() => {
+  rmSync(oasdiffDirectory, { recursive: true, force: true });
+});
+
+type Schema = { [keyword: string]: unknown };
 
 type Api = {
-  taskProperties: Record<string, Property>;
+  taskProperties: Record<string, Schema>;
   taskRequired: string[];
-  newTaskProperties: Record<string, Property>;
+  newTaskProperties: Record<string, Schema>;
   newTaskRequired: string[];
   listParameters: { name: string; required: boolean; deprecated?: true }[];
   listStatuses: number[];
   legacyList: "live" | "deprecated" | "removed";
 };
+
+const actorId = { $ref: "#/components/schemas/ActorId" };
+
+function deprecatedReferenceTo(reference: Schema): Schema {
+  return {
+    allOf: [
+      reference,
+      {
+        deprecated: true,
+        description: "Deprecated: use `delegateId` instead.",
+      },
+    ],
+  };
+}
 
 const released: Api = {
   taskProperties: {
@@ -29,13 +77,18 @@ const released: Api = {
     summary: { type: "string", deprecated: true },
     note: { type: "string" },
     oldNote: { type: "string", deprecated: true },
+    delegateId: actorId,
+    holderId: deprecatedReferenceTo(actorId),
+    ownerId: deprecatedReferenceTo(actorId),
   },
-  taskRequired: ["id", "title", "state", "summary"],
+  taskRequired: ["id", "title", "state", "summary", "holderId"],
   newTaskProperties: {
     title: { type: "string" },
     note: { type: "string" },
     oldNote: { type: "string", deprecated: true },
     kind: { type: "string", enum: ["bug", "chore"] },
+    delegateId: actorId,
+    holderId: deprecatedReferenceTo(actorId),
   },
   newTaskRequired: ["title"],
   listParameters: [
@@ -48,10 +101,10 @@ const released: Api = {
 
 function without<Value>(
   record: Record<string, Value>,
-  name: string,
+  ...names: string[]
 ): Record<string, Value> {
   return Object.fromEntries(
-    Object.entries(record).filter(([key]) => key !== name),
+    Object.entries(record).filter(([key]) => !names.includes(key)),
   );
 }
 
@@ -110,6 +163,7 @@ function documentOf(api: Api) {
     },
     components: {
       schemas: {
+        ActorId: { type: "string", pattern: "^[a-z]+_[0-9a-z]+$" },
         Task: {
           type: "object",
           properties: api.taskProperties,
@@ -125,18 +179,80 @@ function documentOf(api: Api) {
   };
 }
 
-function breakingChangeIds(base: Api, head: Api): string[] {
+function ids(base: unknown, head: unknown): string[] {
   return [
     ...new Set(
-      openApiBreakingChanges(documentOf(base), documentOf(head)).map(
+      openApiBreakingChanges(base as never, head as never, oasdiff).map(
         ({ id }) => id,
       ),
     ),
   ];
 }
 
+function breakingChangeIds(base: Api, head: Api): string[] {
+  return ids(documentOf(base), documentOf(head));
+}
+
+function eventsDocument(operation: Schema) {
+  return {
+    openapi: "3.1.0",
+    info: { title: "Events", version: "1" },
+    paths: {
+      "/api/v1/events": { post: { operationId: "events", ...operation } },
+    },
+  };
+}
+
+function inJson(schema: Schema) {
+  return { content: { "application/json": { schema } } };
+}
+
+function answering(schema: Schema, response: Schema = {}) {
+  return {
+    responses: {
+      200: { description: "Events.", ...inJson(schema), ...response },
+    },
+  };
+}
+
+function accepting(schema: Schema) {
+  return {
+    requestBody: { required: true, ...inJson(schema) },
+    responses: { 200: { description: "Done." } },
+  };
+}
+
+function withParameter(schema: Schema) {
+  return {
+    parameters: [{ name: "filter", in: "query", schema }],
+    responses: { 200: { description: "Done." } },
+  };
+}
+
+function object(properties: Record<string, Schema>, required: string[] = []) {
+  return { type: "object", properties, required };
+}
+
+function eventOf(type: string, properties: Record<string, Schema> = {}) {
+  return object({ type: { type: "string", enum: [type] }, ...properties }, [
+    "type",
+  ]);
+}
+
+function eventUnion(...events: Schema[]) {
+  return { oneOf: events, discriminator: { propertyName: "type" } };
+}
+
+const created = eventOf("task.created");
+const closed = eventOf("task.closed");
+const handle = { type: "string", pattern: "^[a-z]+$" };
+const narrowerHandle = { type: "string", pattern: "^[a-f]+$" };
+const cursorHeader = {
+  headers: { "x-cursor": { schema: { type: "string" } } },
+};
+
 describe("the OpenAPI check", () => {
-  test("fails when a response field is removed", withOasdiff, () => {
+  test("fails when a response field is removed", startingOasdiff, () => {
     expect(
       breakingChangeIds(released, {
         ...released,
@@ -152,7 +268,7 @@ describe("the OpenAPI check", () => {
     ).toEqual(["response-optional-property-removed"]);
   });
 
-  test("passes when an optional field is added", withOasdiff, () => {
+  test("passes when an optional field is added", startingOasdiff, () => {
     expect(
       breakingChangeIds(released, {
         ...released,
@@ -170,13 +286,14 @@ describe("the OpenAPI check", () => {
 
   test(
     "passes when a field deprecated at the base is removed",
-    withOasdiff,
+    startingOasdiff,
     () => {
       expect(
         breakingChangeIds(released, {
           ...released,
           taskProperties: without(
-            without(released.taskProperties, "summary"),
+            released.taskProperties,
+            "summary",
             "oldNote",
           ),
           taskRequired: released.taskRequired.filter(
@@ -189,8 +306,49 @@ describe("the OpenAPI check", () => {
   );
 
   test(
+    "passes when a field that refers to a named schema is deprecated",
+    startingOasdiff,
+    () => {
+      expect(
+        breakingChangeIds(released, {
+          ...released,
+          taskProperties: {
+            ...released.taskProperties,
+            delegateId: deprecatedReferenceTo(actorId),
+          },
+          newTaskProperties: {
+            ...released.newTaskProperties,
+            delegateId: deprecatedReferenceTo(actorId),
+          },
+        }),
+      ).toEqual([]);
+    },
+  );
+
+  test(
+    "passes when a field that refers to a named schema and was deprecated at the base is removed",
+    startingOasdiff,
+    () => {
+      expect(
+        breakingChangeIds(released, {
+          ...released,
+          taskProperties: without(
+            released.taskProperties,
+            "holderId",
+            "ownerId",
+          ),
+          taskRequired: released.taskRequired.filter(
+            (name) => name !== "holderId",
+          ),
+          newTaskProperties: without(released.newTaskProperties, "holderId"),
+        }),
+      ).toEqual([]);
+    },
+  );
+
+  test(
     "passes when an operation or a parameter deprecated at the base is removed",
-    withOasdiff,
+    startingOasdiff,
     () => {
       expect(
         breakingChangeIds(released, {
@@ -206,7 +364,7 @@ describe("the OpenAPI check", () => {
 
   test(
     "fails when an operation that was not deprecated at the base is removed",
-    withOasdiff,
+    startingOasdiff,
     () => {
       expect(
         breakingChangeIds(
@@ -218,23 +376,21 @@ describe("the OpenAPI check", () => {
   );
 
   test(
-    "fails when a field is deprecated and removed in the same change",
-    withOasdiff,
+    "fails when a field deprecated at the base only in the request is removed from the response",
+    startingOasdiff,
     () => {
+      const base = {
+        ...released,
+        newTaskProperties: {
+          ...released.newTaskProperties,
+          note: { type: "string", deprecated: true },
+        },
+      };
       expect(
-        breakingChangeIds(
-          {
-            ...released,
-            taskProperties: {
-              ...released.taskProperties,
-              note: { type: "string" },
-            },
-          },
-          {
-            ...released,
-            taskProperties: without(released.taskProperties, "note"),
-          },
-        ),
+        breakingChangeIds(base, {
+          ...base,
+          taskProperties: without(released.taskProperties, "note"),
+        }),
       ).toEqual(["response-optional-property-removed"]);
     },
   );
@@ -263,7 +419,7 @@ describe("the OpenAPI check", () => {
     ],
     [
       "a required response field becomes optional",
-      { taskRequired: ["id", "state", "summary"] },
+      { taskRequired: ["id", "state", "summary", "holderId"] },
       "response-property-became-optional",
     ],
     [
@@ -330,10 +486,82 @@ describe("the OpenAPI check", () => {
       { listStatuses: [200] },
       "response-non-success-status-removed",
     ],
-  ])("fails when %s", withOasdiff, (_change, change, id) => {
+  ])("fails when %s", startingOasdiff, (_change, change, id) => {
     expect(breakingChangeIds(released, { ...released, ...change })).toEqual([
       id,
     ]);
+  });
+
+  test.each<[string, Schema, Schema, string]>([
+    [
+      "a request field's pattern changes, wider or narrower",
+      accepting(object({ handle })),
+      accepting(object({ handle: narrowerHandle })),
+      "request-property-pattern-changed",
+    ],
+    [
+      "a parameter's pattern changes, wider or narrower",
+      withParameter(handle),
+      withParameter(narrowerHandle),
+      "request-parameter-pattern-changed",
+    ],
+    [
+      "the type of a field inside a parameter changes",
+      withParameter(object({ handle: { type: "integer" } })),
+      withParameter(object({ handle })),
+      "request-parameter-property-type-changed",
+    ],
+    [
+      "an optional request field becomes read-only",
+      accepting(object({ handle })),
+      accepting(object({ handle: { ...handle, readOnly: true } })),
+      "request-optional-property-became-read-only",
+    ],
+    [
+      "a required request field becomes read-only",
+      accepting(object({ handle }, ["handle"])),
+      accepting(object({ handle: { ...handle, readOnly: true } }, ["handle"])),
+      "request-required-property-became-read-only",
+    ],
+    [
+      "an event type is removed from a response field",
+      answering(object({ event: eventUnion(created, closed) })),
+      answering(object({ event: eventUnion(created) })),
+      "response-property-one-of-removed",
+    ],
+    [
+      "an alternative is removed from a response body",
+      answering(eventUnion(created, closed)),
+      answering(eventUnion(created)),
+      "response-body-one-of-removed",
+    ],
+    [
+      "a value is removed from the enum a response body is",
+      answering({ type: "string", enum: ["open", "done"] }),
+      answering({ type: "string", enum: ["open"] }),
+      "response-mediatype-enum-value-removed",
+    ],
+    [
+      "an optional response header is removed",
+      answering(created, cursorHeader),
+      answering(created),
+      "optional-response-header-removed",
+    ],
+    [
+      "a response's media type is renamed",
+      answering(created),
+      {
+        responses: {
+          200: {
+            description: "Events.",
+            content: { "application/problem+json": { schema: created } },
+          },
+        },
+      },
+      "response-media-type-name-specialized",
+    ],
+  ])("fails when %s", startingOasdiff, (_change, base, head, id) => {
+    expect(ids(eventsDocument(base), eventsDocument(head))).toEqual([id]);
   });
 
   test.each<[string, Partial<Api>]>([
@@ -365,132 +593,520 @@ describe("the OpenAPI check", () => {
         },
       },
     ],
-  ])("passes when %s", withOasdiff, (_change, change) => {
+    [
+      "a parameter is deprecated",
+      {
+        listParameters: [
+          { name: "search", required: false, deprecated: true },
+          { name: "q", required: false, deprecated: true },
+        ],
+      },
+    ],
+  ])("passes when %s", startingOasdiff, (_change, change) => {
     expect(breakingChangeIds(released, { ...released, ...change })).toEqual([]);
   });
+
+  test(
+    "passes when an operation is deprecated with no sunset date",
+    startingOasdiff,
+    () => {
+      expect(
+        breakingChangeIds(
+          { ...released, legacyList: "live" },
+          { ...released, legacyList: "deprecated" },
+        ),
+      ).toEqual([]);
+    },
+  );
+
+  test.each<[string, Schema, Schema]>([
+    [
+      "an event type is added to a response field",
+      answering(object({ event: eventUnion(created) })),
+      answering(object({ event: eventUnion(created, closed) })),
+    ],
+    [
+      "an alternative is added to a response body",
+      answering(eventUnion(created)),
+      answering(eventUnion(created, closed)),
+    ],
+    [
+      "a value is added to the enum a response body is",
+      answering({ type: "string", enum: ["open"] }),
+      answering({ type: "string", enum: ["open", "done"] }),
+    ],
+  ])("passes when %s", startingOasdiff, (_change, base, head) => {
+    expect(ids(eventsDocument(base), eventsDocument(head))).toEqual([]);
+  });
+
+  const legacy = { legacy: { type: "string", deprecated: true } };
+
+  test(
+    "passes when a deprecated field leaves one alternative of a union whose alternatives changed places",
+    startingOasdiff,
+    () => {
+      expect(
+        ids(
+          eventsDocument(
+            answering(
+              eventUnion(
+                eventOf("task.created", legacy),
+                eventOf("task.closed", { legacy: { type: "string" } }),
+              ),
+            ),
+          ),
+          eventsDocument(
+            answering(
+              eventUnion(
+                eventOf("task.closed", { legacy: { type: "string" } }),
+                eventOf("task.created"),
+              ),
+            ),
+          ),
+        ),
+      ).toEqual([]);
+    },
+  );
+
+  test(
+    "fails when a field leaves the alternative that did not deprecate it, in a union whose alternatives changed places",
+    startingOasdiff,
+    () => {
+      expect(
+        ids(
+          eventsDocument(
+            answering(
+              eventUnion(
+                eventOf("task.created", legacy),
+                eventOf("task.closed", { legacy: { type: "string" } }),
+              ),
+            ),
+          ),
+          eventsDocument(
+            answering(
+              eventUnion(
+                eventOf("task.closed"),
+                eventOf("task.created", legacy),
+              ),
+            ),
+          ),
+        ),
+      ).toEqual(["response-optional-property-removed"]);
+    },
+  );
+
+  test(
+    "fails when a deprecated field leaves an alternative that nothing tells apart from the others",
+    startingOasdiff,
+    () => {
+      expect(
+        ids(
+          eventsDocument(
+            answering({
+              anyOf: [
+                object({ name: { type: "string" }, ...legacy }),
+                object({ count: { type: "integer" } }),
+              ],
+            }),
+          ),
+          eventsDocument(
+            answering({
+              anyOf: [
+                object({ name: { type: "string" } }),
+                object({ count: { type: "integer" } }),
+              ],
+            }),
+          ),
+        ),
+      ).not.toEqual([]);
+    },
+  );
 });
 
 describe("acknowledged breaking changes", () => {
-  const finding = {
+  const finding: Finding = {
+    file: "packages/schema/openapi.json",
     id: "response-non-success-status-removed",
-    operation: "GET",
-    path: "/api/v1/tasks",
+    at: "GET /api/v1/tasks",
     text: "removed the non-success response with the status `404`",
   };
+  const reason = "The route now redirects.";
+  const entry = { ...finding, baseTag: "v0.2.0", reason };
+  const nothing = { applied: [], expired: [], matchingNothing: [] };
 
   test("an entry for the base tag acknowledges exactly its finding", () => {
-    const other = { ...finding, path: "/api/v1/projects" };
-    expect(
-      unacknowledged(
-        [finding, other],
-        [{ ...finding, baseTag: "v0.2.0" }],
-        "v0.2.0",
-      ),
-    ).toEqual({ breaking: [other], acknowledgedButAbsent: [] });
+    const other = { ...finding, at: "GET /api/v1/projects" };
+    expect(judged([finding, other], [entry], "v0.2.0")).toEqual({
+      ...nothing,
+      breaking: [other],
+      applied: [entry],
+    });
   });
 
-  test("an entry expires once another tag is the base", () => {
-    expect(
-      unacknowledged([finding], [{ ...finding, baseTag: "v0.2.0" }], "v0.3.0"),
-    ).toEqual({ breaking: [finding], acknowledgedButAbsent: [] });
+  test("an entry acknowledges an MCP tool finding the same way", () => {
+    const [removed] = mcpToolBreakingChanges(
+      { tools: [{ name: "whoami", inputSchema: {} }] },
+      { tools: [] },
+    );
+    expect(removed).toEqual({
+      file: "packages/mcp/tools.json",
+      id: "mcp-tool-removed",
+      at: "whoami",
+      text: "removed the tool without deprecation",
+    });
+    const toolEntry = { ...(removed as Finding), baseTag: "v0.2.0", reason };
+    expect(judged([removed as Finding], [toolEntry], "v0.2.0")).toEqual({
+      ...nothing,
+      breaking: [],
+      applied: [toolEntry],
+    });
+  });
+
+  test("an entry for another tag than the base acknowledges nothing and is reported as expired", () => {
+    expect(judged([finding], [entry], "v0.3.0")).toEqual({
+      ...nothing,
+      breaking: [finding],
+      expired: [entry],
+    });
   });
 
   test("an entry for the base tag whose finding is gone is reported", () => {
-    const entry = { ...finding, baseTag: "v0.2.0" };
-    expect(unacknowledged([], [entry], "v0.2.0")).toEqual({
+    expect(judged([], [entry], "v0.2.0")).toEqual({
+      ...nothing,
       breaking: [],
-      acknowledgedButAbsent: [entry],
+      matchingNothing: [entry],
     });
+  });
+
+  test("an entry must give a reason", () => {
+    expect(acknowledgementsIn([entry])).toEqual([entry]);
+    expect(() =>
+      acknowledgementsIn([{ ...finding, baseTag: "v0.2.0" }]),
+    ).toThrow(
+      "entry 1 must have exactly the non-empty strings baseTag, file, id, at, text, reason",
+    );
+    expect(() => acknowledgementsIn([{ ...entry, reason: " " }])).toThrow(
+      "entry 1",
+    );
+  });
+
+  test("the file must be a list of entries with no other keys", () => {
+    expect(() => acknowledgementsIn({ entries: [] })).toThrow(
+      "must hold a JSON array",
+    );
+    expect(() => acknowledgementsIn([entry, { ...entry, any: "x" }])).toThrow(
+      "entry 2",
+    );
   });
 });
 
 describe("the MCP check", () => {
+  const listTasksInput = {
+    type: "object",
+    properties: {
+      project: { type: "string", pattern: "^[A-Z]+$" },
+      search: { type: "string", minLength: 1, maxLength: 200 },
+      q: { type: "string", deprecated: true },
+      limit: { type: "integer", minimum: 1, maximum: 200 },
+      state: { type: "string", enum: ["open", "done"] },
+      assignee: { anyOf: [{ type: "string" }, { type: "null" }] },
+      labels: { type: "array", items: { type: "string" }, maxItems: 20 },
+      due: {
+        type: "object",
+        properties: { on: { type: "string" }, zone: { type: "string" } },
+        required: ["on"],
+        additionalProperties: {},
+      },
+    },
+    required: ["project"],
+    additionalProperties: false,
+  };
+
   const releasedTools: McpToolList = {
     tools: [
-      {
-        name: "list_tasks",
-        inputSchema: {
-          properties: {
-            project: {},
-            search: {},
-            q: { deprecated: true },
-          },
-          required: ["project"],
-        },
-      },
+      { name: "list_tasks", inputSchema: listTasksInput },
       { name: "create_label", deprecated: true, inputSchema: {} },
       { name: "whoami", inputSchema: {} },
     ],
   };
 
-  function withListTasks(
-    inputSchema: McpToolList["tools"][number]["inputSchema"],
-  ): McpToolList {
+  function withListTasks(inputSchema: Schema): McpToolList {
     return {
       tools: releasedTools.tools.map((tool) =>
-        tool.name === "list_tasks" ? { ...tool, inputSchema } : tool,
+        tool.name === "list_tasks"
+          ? { ...tool, inputSchema: inputSchema as never }
+          : tool,
       ),
     };
   }
 
+  function withProperty(name: string, schema: Schema): McpToolList {
+    return withListTasks({
+      ...listTasksInput,
+      properties: { ...listTasksInput.properties, [name]: schema },
+    });
+  }
+
+  function changes(head: McpToolList): string[] {
+    return mcpToolBreakingChanges(releasedTools, head).map(
+      ({ id, at, text }) => `${id} at ${at}: ${text}`,
+    );
+  }
+
   test("fails when a tool parameter is removed", () => {
     expect(
-      mcpToolBreakingChanges(
-        releasedTools,
+      changes(
         withListTasks({
-          properties: { project: {}, q: { deprecated: true } },
-          required: ["project"],
+          ...listTasksInput,
+          properties: without(listTasksInput.properties, "search"),
         }),
       ),
     ).toEqual([
-      "removed the parameter `search` of the tool `list_tasks` without deprecation",
+      "mcp-property-removed at list_tasks: removed the property `search` without deprecation",
     ]);
   });
 
   test("fails when a tool is removed", () => {
     expect(
-      mcpToolBreakingChanges(releasedTools, {
+      changes({
         tools: releasedTools.tools.filter(({ name }) => name !== "whoami"),
       }),
-    ).toEqual(["removed the tool `whoami` without deprecation"]);
+    ).toEqual([
+      "mcp-tool-removed at whoami: removed the tool without deprecation",
+    ]);
   });
 
   test("fails when a parameter becomes required or a required one is added", () => {
     expect(
-      mcpToolBreakingChanges(
-        releasedTools,
+      changes(
         withListTasks({
+          ...listTasksInput,
           properties: {
-            project: {},
-            search: {},
-            q: { deprecated: true },
-            status: {},
+            ...listTasksInput.properties,
+            status: { type: "string" },
           },
           required: ["project", "search", "status"],
         }),
       ),
     ).toEqual([
-      "the parameter `search` of the tool `list_tasks` became required",
-      "added the required parameter `status` to the tool `list_tasks`",
+      "mcp-property-became-required at list_tasks: the property `search` became required",
+      "mcp-required-property-added at list_tasks: added the required property `status`",
     ]);
   });
 
   test("passes when a tool or a parameter deprecated at the base is removed, and when a tool or an optional parameter is added", () => {
     expect(
-      mcpToolBreakingChanges(releasedTools, {
+      changes({
         tools: [
           {
             name: "list_tasks",
             inputSchema: {
-              properties: { project: {}, search: {}, label: {} },
-              required: ["project"],
+              ...listTasksInput,
+              properties: {
+                ...without(listTasksInput.properties, "q"),
+                label: { type: "string" },
+              },
             },
           },
           { name: "whoami", inputSchema: {} },
-          { name: "get_task", inputSchema: { required: ["id"] } },
+          {
+            name: "get_task",
+            inputSchema: {
+              type: "object",
+              properties: { id: { type: "string" } },
+              required: ["id"],
+            },
+          },
         ],
       }),
     ).toEqual([]);
+  });
+
+  test.each<[string, McpToolList, string]>([
+    [
+      "a parameter's type changes",
+      withProperty("limit", { type: "string" }),
+      "mcp-type-narrowed at list_tasks/properties/limit: no longer accepts the type `integer`",
+    ],
+    [
+      "a value is removed from a parameter's enum",
+      withProperty("state", { type: "string", enum: ["open"] }),
+      "mcp-enum-value-removed at list_tasks/properties/state: removed the value `done`",
+    ],
+    [
+      "a parameter that took any string takes only listed values",
+      withProperty("search", {
+        type: "string",
+        minLength: 1,
+        maxLength: 200,
+        enum: ["mine"],
+      }),
+      'mcp-value-narrowed at list_tasks/properties/search: accepts only the values `["mine"]`',
+    ],
+    [
+      "a maximum is lowered",
+      withProperty("limit", { type: "integer", minimum: 1, maximum: 100 }),
+      "mcp-constraint-tightened at list_tasks/properties/limit: `maximum` is `100`, and was `200`",
+    ],
+    [
+      "a minimum length is raised",
+      withProperty("search", { type: "string", minLength: 3, maxLength: 200 }),
+      "mcp-constraint-tightened at list_tasks/properties/search: `minLength` is `3`, and was `1`",
+    ],
+    [
+      "a maximum length is set where there was none",
+      withProperty("q", { type: "string", deprecated: true, maxLength: 10 }),
+      "mcp-constraint-tightened at list_tasks/properties/q: `maxLength` is `10`, and was not set",
+    ],
+    [
+      "a pattern changes",
+      withProperty("project", { type: "string", pattern: "^[A-F]+$" }),
+      "mcp-constraint-tightened at list_tasks/properties/project: `pattern` is `^[A-F]+$`, and was `^[A-Z]+$`",
+    ],
+    [
+      "an array accepts fewer items",
+      withProperty("labels", {
+        type: "array",
+        items: { type: "string" },
+        maxItems: 5,
+      }),
+      "mcp-constraint-tightened at list_tasks/properties/labels: `maxItems` is `5`, and was `20`",
+    ],
+    [
+      "the type of an array's items changes",
+      withProperty("labels", {
+        type: "array",
+        items: { type: "integer" },
+        maxItems: 20,
+      }),
+      "mcp-type-narrowed at list_tasks/properties/labels/items: no longer accepts the type `string`",
+    ],
+    [
+      "a property of a nested object is removed",
+      withProperty("due", {
+        ...listTasksInput.properties.due,
+        properties: { on: { type: "string" } },
+      }),
+      "mcp-property-removed at list_tasks/properties/due: removed the property `zone` without deprecation",
+    ],
+    [
+      "a property of a nested object becomes required",
+      withProperty("due", {
+        ...listTasksInput.properties.due,
+        required: ["on", "zone"],
+      }),
+      "mcp-property-became-required at list_tasks/properties/due: the property `zone` became required",
+    ],
+    [
+      "an object stops accepting other properties",
+      withProperty("due", {
+        ...listTasksInput.properties.due,
+        additionalProperties: false,
+      }),
+      "mcp-additional-properties-narrowed at list_tasks/properties/due: no longer accepts the other properties it accepted",
+    ],
+    [
+      "an alternative of a union is removed",
+      withProperty("assignee", { type: "string" }),
+      'mcp-alternative-removed at list_tasks/properties/assignee: no longer accepts the alternative `{"type":"null"}`',
+    ],
+    [
+      "a keyword this check has no rule for changes",
+      withProperty("search", {
+        type: "string",
+        minLength: 1,
+        maxLength: 200,
+        not: { const: "all" },
+      }),
+      "mcp-schema-changed at list_tasks/properties/search: `not` changed",
+    ],
+  ])("fails when %s", (_change, head, change) => {
+    expect(changes(head)).toEqual([change]);
+  });
+
+  test("fails when one of three alternatives is removed", () => {
+    const base: McpToolList = {
+      tools: [
+        {
+          name: "set_due",
+          inputSchema: {
+            anyOf: [{ type: "string" }, { type: "integer" }, { type: "null" }],
+          },
+        },
+      ],
+    };
+    expect(
+      mcpToolBreakingChanges(base, {
+        tools: [
+          {
+            name: "set_due",
+            inputSchema: { anyOf: [{ type: "string" }, { type: "null" }] },
+          },
+        ],
+      }).map(({ id, text }) => `${id}: ${text}`),
+    ).toEqual([
+      'mcp-alternative-removed: no longer accepts the alternative `{"type":"integer"}`',
+    ]);
+  });
+
+  test.each<[string, McpToolList]>([
+    [
+      "a value is added to a parameter's enum",
+      withProperty("state", { type: "string", enum: ["open", "done", "late"] }),
+    ],
+    [
+      "a maximum is raised and a minimum length is lowered",
+      withListTasks({
+        ...listTasksInput,
+        properties: {
+          ...listTasksInput.properties,
+          limit: { type: "integer", minimum: 1, maximum: 500 },
+          search: { type: "string", maxLength: 200 },
+        },
+      }),
+    ],
+    ["a pattern is dropped", withProperty("project", { type: "string" })],
+    [
+      "an integer parameter accepts any number",
+      withProperty("limit", { type: "number", minimum: 1, maximum: 200 }),
+    ],
+    [
+      "a parameter also accepts null",
+      withProperty("state", {
+        anyOf: [{ type: "string", enum: ["open", "done"] }, { type: "null" }],
+      }),
+    ],
+    [
+      "an alternative is added to a union, in another order",
+      withProperty("assignee", {
+        anyOf: [{ type: "null" }, { type: "integer" }, { type: "string" }],
+      }),
+    ],
+    [
+      "an optional property is added to a nested object",
+      withProperty("due", {
+        ...listTasksInput.properties.due,
+        properties: {
+          ...listTasksInput.properties.due.properties,
+          time: { type: "string" },
+        },
+      }),
+    ],
+    [
+      "an object starts accepting other properties",
+      withListTasks({ ...listTasksInput, additionalProperties: {} }),
+    ],
+    [
+      "a parameter is deprecated",
+      withProperty("search", {
+        type: "string",
+        minLength: 1,
+        maxLength: 200,
+        deprecated: true,
+      }),
+    ],
+  ])("passes when %s", (_change, head) => {
+    expect(changes(head)).toEqual([]);
   });
 });
 
@@ -514,5 +1130,250 @@ describe("the tag the check compares with", () => {
   test("is absent before the first release", () => {
     expect(previousReleaseTag([], [])).toBeUndefined();
     expect(previousReleaseTag(["v0.1.0"], ["v0.1.0"])).toBeUndefined();
+  });
+
+  test("the origin's release tags count unless they are HEAD's own, annotated or not", () => {
+    expect(
+      releaseTagsNotAt(
+        "c0ffee",
+        [
+          "aaaaaa\trefs/tags/v0.1.0",
+          "decade\trefs/tags/v0.1.0^{}",
+          "bbbbbb\trefs/tags/v0.2.0",
+          "c0ffee\trefs/tags/v0.2.0^{}",
+          "c0ffee\trefs/tags/v0.3.0",
+          "facade\trefs/tags/nightly",
+          "",
+        ].join("\n"),
+      ),
+    ).toEqual(["v0.1.0"]);
+  });
+});
+
+describe("the command in a repository", () => {
+  const script = fileURLToPath(new URL("api-check.ts", import.meta.url));
+  const tools = {
+    tools: [{ name: "whoami", inputSchema: { type: "object" } }],
+  };
+  const openApiFile = "packages/schema/openapi.json";
+  const toolsFile = "packages/mcp/tools.json";
+  const quietGit = {
+    GIT_CONFIG_GLOBAL: "/dev/null",
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_AUTHOR_NAME: "Test",
+    GIT_AUTHOR_EMAIL: "test@example.test",
+    GIT_COMMITTER_NAME: "Test",
+    GIT_COMMITTER_EMAIL: "test@example.test",
+  };
+
+  function git(repository: string, ...args: string[]): void {
+    execFileSync("git", args, {
+      cwd: repository,
+      env: { ...process.env, ...quietGit },
+      stdio: "pipe",
+    });
+  }
+
+  function commit(repository: string, files: Record<string, unknown>): void {
+    for (const [file, content] of Object.entries(files)) {
+      mkdirSync(dirname(join(repository, file)), { recursive: true });
+      writeFileSync(join(repository, file), JSON.stringify(content));
+    }
+    git(repository, "add", "--all");
+    git(
+      repository,
+      "commit",
+      "--quiet",
+      "--allow-empty",
+      "--message",
+      "change",
+    );
+  }
+
+  function temporaryDirectory(): string {
+    const directory = mkdtempSync(join(tmpdir(), "resolay-api-check-repo-"));
+    onTestFinished(() => rmSync(directory, { recursive: true, force: true }));
+    return directory;
+  }
+
+  function repositoryAt(api: Api): string {
+    const repository = temporaryDirectory();
+    git(repository, "init", "--quiet", "--initial-branch", "main");
+    mkdirSync(join(repository, "scripts"));
+    copyFileSync(script, join(repository, "scripts/api-check.ts"));
+    commit(repository, { [openApiFile]: documentOf(api), [toolsFile]: tools });
+    return repository;
+  }
+
+  function check(repository: string, environment: Record<string, string> = {}) {
+    const { CI: _ci, GITHUB_ACTIONS: _actions, ...inherited } = process.env;
+    const { status, stdout, stderr } = spawnSync(
+      process.execPath,
+      [join(repository, "scripts/api-check.ts")],
+      {
+        encoding: "utf8",
+        env: { ...inherited, ...quietGit, ...environment },
+      },
+    );
+    return { status, output: `${stdout}${stderr}` };
+  }
+
+  const withDueOn: Api = {
+    ...released,
+    taskProperties: { ...released.taskProperties, dueOn: { type: "string" } },
+  };
+  const withoutTitle: Api = {
+    ...withDueOn,
+    taskProperties: without(withDueOn.taskProperties, "title"),
+    taskRequired: released.taskRequired.filter((name) => name !== "title"),
+  };
+
+  test(
+    "compares with the highest release tag merged into HEAD, annotated or lightweight, and exits 1 on a breaking change",
+    startingOasdiff,
+    () => {
+      const repository = repositoryAt(released);
+      git(repository, "tag", "--annotate", "--message", "0.3.0", "v0.3.0");
+      commit(repository, { [openApiFile]: documentOf(withDueOn) });
+      git(repository, "tag", "v0.4.0");
+      expect(check(repository)).toEqual({
+        status: 0,
+        output: "No breaking API change since v0.3.0.\n",
+      });
+
+      commit(repository, {});
+      expect(check(repository)).toEqual({
+        status: 0,
+        output: "No breaking API change since v0.4.0.\n",
+      });
+
+      commit(repository, { [openApiFile]: documentOf(withoutTitle) });
+      const broken = check(repository);
+      expect(broken.status).toBe(1);
+      expect(broken.output).toContain("Breaking API changes since v0.4.0.");
+      expect(broken.output).toContain("(response-required-property-removed)");
+    },
+  );
+
+  test(
+    "exits 1 when a field is deprecated and removed between two releases",
+    startingOasdiff,
+    () => {
+      const repository = repositoryAt(released);
+      git(repository, "tag", "v0.3.0");
+      commit(repository, {
+        [openApiFile]: documentOf({
+          ...released,
+          taskProperties: {
+            ...released.taskProperties,
+            note: { type: "string", deprecated: true },
+          },
+        }),
+      });
+      expect(check(repository).status).toBe(0);
+      commit(repository, {
+        [openApiFile]: documentOf({
+          ...released,
+          taskProperties: without(released.taskProperties, "note"),
+        }),
+      });
+      const removed = check(repository);
+      expect(removed.status).toBe(1);
+      expect(removed.output).toContain("(response-optional-property-removed)");
+    },
+  );
+
+  test(
+    "exits 1 on a breaking MCP tool change and when the previous release has no tool list",
+    startingOasdiff,
+    () => {
+      const repository = repositoryAt(released);
+      git(repository, "tag", "v0.3.0");
+      commit(repository, { [toolsFile]: { tools: [] } });
+      const removed = check(repository);
+      expect(removed.status).toBe(1);
+      expect(removed.output).toContain(
+        "packages/mcp/tools.json: whoami: removed the tool without deprecation (mcp-tool-removed)",
+      );
+
+      git(repository, "rm", "--quiet", toolsFile);
+      commit(repository, {});
+      git(repository, "tag", "v0.4.0");
+      commit(repository, { [toolsFile]: tools });
+      const unlisted = check(repository);
+      expect(unlisted.status).toBe(1);
+      expect(unlisted.output).toContain(
+        "v0.4.0 has no packages/mcp/tools.json, so the MCP tools cannot be compared.",
+      );
+    },
+  );
+
+  test(
+    "an acknowledged change exits 0 with a warning for each entry and does not report that nothing broke",
+    startingOasdiff,
+    () => {
+      const repository = repositoryAt(released);
+      git(repository, "tag", "v0.3.0");
+      commit(repository, {
+        [toolsFile]: { tools: [] },
+        "packages/schema/api-breaking-acknowledged.json": [
+          {
+            baseTag: "v0.3.0",
+            file: toolsFile,
+            id: "mcp-tool-removed",
+            at: "whoami",
+            text: "removed the tool without deprecation",
+            reason: "The tool never worked.",
+          },
+        ],
+      });
+      expect(check(repository, { GITHUB_ACTIONS: "true" })).toEqual({
+        status: 0,
+        output:
+          "::warning::Acknowledged breaking change since v0.3.0: packages/mcp/tools.json: whoami: removed the tool without deprecation (mcp-tool-removed). Reason: The tool never worked.\n1 acknowledged breaking API changes since v0.3.0, and no other.\n",
+      });
+
+      commit(repository, {});
+      git(repository, "tag", "v0.4.0");
+      commit(repository, {});
+      const expired = check(repository);
+      expect(expired.status).toBe(1);
+      expect(expired.output).toContain(
+        "the entry is for v0.3.0, and the previous release is v0.4.0, remove it",
+      );
+    },
+  );
+
+  test(
+    "in CI, a clone without the origin's release tags exits 1, and elsewhere it passes with a notice",
+    startingOasdiff,
+    () => {
+      const origin = repositoryAt(released);
+      git(origin, "tag", "v0.3.0");
+      commit(origin, { [openApiFile]: documentOf(withoutTitle) });
+      const clone = join(temporaryDirectory(), "clone");
+      git(origin, "clone", "--quiet", "--no-tags", `file://${origin}`, clone);
+
+      const inCi = check(clone, { CI: "true" });
+      expect(inCi.status).toBe(1);
+      expect(inCi.output).toContain(
+        "The repository has the release tags v0.3.0, but none of them is merged into HEAD here",
+      );
+      expect(check(clone)).toEqual({
+        status: 0,
+        output: "No earlier release tag, so there is no API to compare with.\n",
+      });
+    },
+  );
+
+  test("in CI, the first release passes with a notice", startingOasdiff, () => {
+    const origin = repositoryAt(released);
+    git(origin, "tag", "--annotate", "--message", "0.1.0", "v0.1.0");
+    const clone = join(temporaryDirectory(), "clone");
+    git(origin, "clone", "--quiet", `file://${origin}`, clone);
+    expect(check(clone, { CI: "true" })).toEqual({
+      status: 0,
+      output: "No earlier release tag, so there is no API to compare with.\n",
+    });
   });
 });
