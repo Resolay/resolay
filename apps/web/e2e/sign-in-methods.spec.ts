@@ -14,7 +14,7 @@ import { signedInApi } from "./api.ts";
 import { admin } from "./instance.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
-import { expect, type Page, test } from "./test.ts";
+import { expect, fromItsOwnAddress, type Page, test } from "./test.ts";
 
 let idp: FakeOidcProvider;
 test.beforeAll(async () => {
@@ -144,6 +144,7 @@ test("linking an identity that already belongs to another account returns to Sec
   const reader = await newReader(api, project);
   await withProvider(async ({ displayName }) => {
     const owner = await browser.newContext();
+    await fromItsOwnAddress(owner);
     try {
       const ownerPage = await owner.newPage();
       idp.signInAs(newcomer());

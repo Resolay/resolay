@@ -44,10 +44,11 @@ export async function agentApi(
   { clientId, clientSecret }: { clientId: string; clientSecret: string },
   scope = "read tasks:write comments:write",
 ): Promise<Client> {
+  const fromOneAddress = { [forwardedFor]: ownAddress() };
   const response = await fetch(new URL("/oauth/token", serverUrl), {
     method: "POST",
     headers: {
-      [forwardedFor]: ownAddress(),
+      ...fromOneAddress,
       authorization: `Basic ${btoa(`${clientId}:${clientSecret}`)}`,
       "content-type": "application/x-www-form-urlencoded",
     },
@@ -57,5 +58,9 @@ export async function agentApi(
     throw new Error(`POST /oauth/token answered ${response.status}`);
   }
   const { access_token } = OAuthTokenResponse.parse(await response.json());
-  return createClient({ baseUrl: serverUrl.origin, token: access_token });
+  return createClient({
+    baseUrl: serverUrl.origin,
+    token: access_token,
+    headers: fromOneAddress,
+  });
 }

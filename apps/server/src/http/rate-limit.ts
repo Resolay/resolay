@@ -61,23 +61,31 @@ export async function spendRequest(
   };
   const fits = (row: "b" | "old") =>
     sql`${drained(row)} + 1 <= ${limit}::int + ${roundingTolerance}::double precision`;
-  const { rows } = await db.execute<{ level: number; allowed: boolean }>(sql`
+  const { rows } = await db.execute<{
+    level: number;
+    levelAt: number;
+    allowed: boolean;
+  }>(sql`
     INSERT INTO ${rateLimitBucket} AS b (key, level, updated_at)
     VALUES (${bucket.key}, 1, ${at})
     ON CONFLICT (key) DO UPDATE
       SET level = CASE WHEN ${fits("b")} THEN least(${limit}::int, ${drained("b")} + 1) ELSE ${drained("b")} END,
           updated_at = greatest(b.updated_at, ${at})
-    RETURNING new.level AS level, (old.key IS NULL OR ${fits("old")}) AS allowed`);
-  const { level, allowed } = one(rows);
-  const resetAt =
-    now.getTime() + Math.ceil((level * secondsPerHour * 1000) / limit);
+    RETURNING new.level AS level,
+      (extract(epoch FROM new.updated_at) * 1000)::double precision AS "levelAt",
+      (old.key IS NULL OR ${fits("old")}) AS allowed`);
+  const { level, levelAt, allowed } = one(rows);
+  const msPerRequest = (secondsPerHour * 1000) / limit;
+  const roundedUp = (value: number) => Math.ceil(value - roundingTolerance);
+  const resetAt = levelAt + roundedUp(level * msPerRequest);
   if (allowed) {
     const remaining = Math.floor(limit - level + roundingTolerance);
     return { limit, remaining, resetAt, allowed };
   }
+  const oneFitsAt = levelAt + (level + 1 - limit) * msPerRequest;
   const retryAfterSeconds = Math.max(
     1,
-    Math.ceil(((level + 1 - limit) * secondsPerHour) / limit),
+    roundedUp((oneFitsAt - now.getTime()) / 1000),
   );
   return { limit, remaining: 0, resetAt, allowed, retryAfterSeconds };
 }

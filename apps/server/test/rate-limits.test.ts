@@ -489,21 +489,33 @@ describe("request rate limits", () => {
     },
   );
 
-  test("a request stamped earlier than the bucket's newest request does not move the bucket's clock back, so the time between them is not refilled twice", async () => {
+  test("a request stamped earlier than the bucket's newest request does not move the bucket's clock back, so the time between them is not refilled twice, and its Reset and Retry-After count from the bucket's newest request", async () => {
     const workspace = await limitedWorkspace();
     const db = database(workspace.pool);
     const bucket = actorBucket("00000000-0000-7000-8000-000000000002");
     const earlier = workspace.now();
     workspace.advance(10_000);
     const later = workspace.now();
+    const emptyAgainAt = later.getTime() + hourMs;
     await spendRequests(workspace, bucket, 2499);
-    expect(await spendRequest(db, bucket, earlier)).toMatchObject({
+    expect(await spendRequest(db, bucket, earlier)).toEqual({
       allowed: true,
+      limit: 2500,
       remaining: 0,
+      resetAt: emptyAgainAt,
     });
-    expect(await spendRequest(db, bucket, later)).toMatchObject({
+    expect(await spendRequest(db, bucket, earlier)).toEqual({
       allowed: false,
+      limit: 2500,
       remaining: 0,
+      resetAt: emptyAgainAt,
+      retryAfterSeconds: 12,
+    });
+    expect(await spendRequest(db, bucket, later)).toEqual({
+      allowed: false,
+      limit: 2500,
+      remaining: 0,
+      resetAt: emptyAgainAt,
       retryAfterSeconds: 2,
     });
     const { rows } = await workspace.pool.query(
@@ -511,6 +523,38 @@ describe("request rate limits", () => {
       [bucket.key],
     );
     expect(rows).toEqual([{ updated_at: later }]);
+  });
+
+  test("Retry-After is the whole seconds until one request fits, not a second more at an exact second: a full bucket of 600 says 5 after 1 s, 2 after 4 s, 1 after 5 s and after 5.999 s, and lets a request through after 6 s", async () => {
+    const workspace = await limitedWorkspace();
+    const db = database(workspace.pool);
+    const bucket = addressBucket("198.51.100.61");
+    await spendRequests(workspace, bucket, 600);
+    const spendAfter = (ms: number) =>
+      spendRequest(db, bucket, new Date(startOfTheHour + ms));
+    for (const [ms, retryAfterSeconds] of [
+      [0, 6],
+      [1000, 5],
+      [4000, 2],
+      [5000, 1],
+      [5999, 1],
+    ] as const) {
+      expect([ms, await spendAfter(ms)]).toEqual([
+        ms,
+        {
+          allowed: false,
+          limit: 600,
+          remaining: 0,
+          resetAt: startOfTheHour + hourMs,
+          retryAfterSeconds,
+        },
+      ]);
+    }
+    expect(await spendAfter(6000)).toMatchObject({
+      allowed: true,
+      remaining: 0,
+      resetAt: startOfTheHour + 6000 + hourMs,
+    });
   });
 
   test("refills of a fraction of a request add up without rounding a request away: after 598 of 600, requests 2 ms, 4 ms and 6,000 ms later all fit, and the next does not", async () => {

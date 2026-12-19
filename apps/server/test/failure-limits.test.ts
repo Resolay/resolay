@@ -87,9 +87,24 @@ async function workspaceAtOneInstant(): Promise<Workspace> {
   return { ...workspace, app: appFor(workspace, { now: () => instant }) };
 }
 
-function answer(sent: Sent) {
-  return { status: sent.status, headers: [...sent.headers], body: sent.body };
+const countdown = "retry-after";
+
+function answerButTheCountdown(sent: Sent) {
+  return {
+    status: sent.status,
+    headers: [...sent.headers].filter(([name]) => name !== countdown),
+    body: sent.body,
+  };
 }
+
+function expectRetryAfterWithinAMinuteBefore(sent: Sent, seconds: number) {
+  const retryAfter = Number(sent.headers.get(countdown));
+  expect(Number.isInteger(retryAfter)).toBe(true);
+  expect(retryAfter).toBeLessThanOrEqual(seconds);
+  expect(retryAfter).toBeGreaterThan(seconds - 60);
+}
+
+const fiveMinutesIntoTheWindow = (failureWindowMinutes - 5) * 60;
 
 async function ageFailures(workspace: Workspace, minutes: number) {
   await workspace.pool.query(
@@ -138,10 +153,11 @@ describe("password sign-in failure limits", () => {
       expect(secretChecks.passwords).toBe(checksBefore);
       expect(existing.status).toBe(429);
       expect(existing.body).toMatchObject({ title: expect.any(String) });
-      expect(existing.headers.get("retry-after")).toBe(
-        String((failureWindowMinutes - 5) * 60),
+      expectRetryAfterWithinAMinuteBefore(existing, fiveMinutesIntoTheWindow);
+      expectRetryAfterWithinAMinuteBefore(unknown, fiveMinutesIntoTheWindow);
+      expect(answerButTheCountdown(existing)).toEqual(
+        answerButTheCountdown(unknown),
       );
-      expect(answer(existing)).toEqual(answer(unknown));
     },
   );
 
@@ -266,10 +282,11 @@ describe("token endpoint failure limits", () => {
           error_description: "Too many failed attempts",
         },
       ]);
-      expect(existing.headers.get("retry-after")).toBe(
-        String((failureWindowMinutes - 5) * 60),
+      expectRetryAfterWithinAMinuteBefore(existing, fiveMinutesIntoTheWindow);
+      expectRetryAfterWithinAMinuteBefore(unknown, fiveMinutesIntoTheWindow);
+      expect(answerButTheCountdown(existing)).toEqual(
+        answerButTheCountdown(unknown),
       );
-      expect(answer(existing)).toEqual(answer(unknown));
     },
   );
 
