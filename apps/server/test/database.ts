@@ -5,6 +5,8 @@ import { templateDatabase } from "./postgres.global.ts";
 
 export type TestDatabase = { url: string; pool: pg.Pool };
 
+const idleConnectionLifetimeMs = 500;
+
 const openPools: pg.Pool[] = [];
 afterAll(async () => {
   await Promise.all(
@@ -14,6 +16,7 @@ afterAll(async () => {
 
 export async function createDatabase(
   from: "migrated" | "empty" = "migrated",
+  options?: string,
 ): Promise<TestDatabase> {
   const adminUrl = inject("postgresAdminUrl");
   const name = `test_${randomUUID().replaceAll("-", "")}`;
@@ -26,7 +29,11 @@ export async function createDatabase(
     await admin.end();
   }
   const url = adminUrl.replace(/\/postgres$/, `/${name}`);
-  const pool = new pg.Pool({ connectionString: url });
+  const pool = new pg.Pool({
+    connectionString: url,
+    idleTimeoutMillis: idleConnectionLifetimeMs,
+    options,
+  });
   openPools.push(pool);
   return { url, pool };
 }

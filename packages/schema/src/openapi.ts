@@ -15,6 +15,7 @@ import {
   setAgentWebhookRoute,
   updateAgentRoute,
 } from "./agents.ts";
+import { listAuditEntriesRoute, listAuditEntryTypesRoute } from "./audit.ts";
 import {
   createTokenRoute,
   getSignInLinkRoute,
@@ -280,6 +281,8 @@ export const contractRoutes = [
   createIdentityProviderRoute,
   updateIdentityProviderRoute,
   deleteIdentityProviderRoute,
+  listAuditEntriesRoute,
+  listAuditEntryTypesRoute,
 ] as const;
 
 const componentsSeenNullableFirst = { ActorRef, DueOn, HandoffComment };

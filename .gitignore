@@ -8,3 +8,5 @@ apps/web/captures/
 .env
 .claude/settings.local.json
 .claude/worktrees/
+*.dump
+resolay-[0-9]*T[0-9]*Z-*
