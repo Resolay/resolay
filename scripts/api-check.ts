@@ -52,11 +52,17 @@ const breakingChangesOasdiffRanksAsInformation = [
 const additiveChangesOasdiffRanksAsError = [
   "response-property-enum-value-added",
   "response-mediatype-enum-value-added",
+];
+
+const additiveOnlyWhereTheResponseUnionAlreadyExisted = new Set([
   "response-property-one-of-added",
   "response-body-one-of-added",
   "response-property-any-of-added",
   "response-body-any-of-added",
-];
+]);
+
+const compatibleWhereNoRequestInputIsRefused =
+  "request-body-wrapped-in-one-of-original-preserved";
 
 const oasdiffSeverityLevels = [
   ...breakingChangesOasdiffRanksAsInformation.map((id) => `${id} err`),
@@ -367,6 +373,44 @@ function withoutDeprecatedPropertiesTheHeadRemoved(
   );
 }
 
+function unionsOnlyGainedAlternatives(
+  base: Json | undefined,
+  head: Json | undefined,
+): boolean {
+  if (same(base, head)) return true;
+  if (Array.isArray(base) && Array.isArray(head)) {
+    return base.length === head.length
+      ? base.every((member, index) =>
+          unionsOnlyGainedAlternatives(member, head[index]),
+        )
+      : !holdsUnion(head);
+  }
+  if (!isObject(base) || !isObject(head)) return !holdsUnion(head);
+  return Object.entries(head).every(([key, value]) => {
+    const was = Object.hasOwn(base, key) ? base[key] : undefined;
+    if (key === "oneOf" || key === "anyOf") {
+      return (
+        Array.isArray(was) &&
+        Array.isArray(value) &&
+        was.every((alternative) =>
+          value.some((kept) => same(kept, alternative)),
+        )
+      );
+    }
+    return was === undefined || unionsOnlyGainedAlternatives(was, value);
+  });
+}
+
+function holdsUnion(schema: Json | undefined): boolean {
+  if (Array.isArray(schema)) return schema.some(holdsUnion);
+  if (!isObject(schema)) return false;
+  return (
+    Array.isArray(schema.oneOf) ||
+    Array.isArray(schema.anyOf) ||
+    Object.values(schema).some(holdsUnion)
+  );
+}
+
 function distinct(findings: Finding[]): Finding[] {
   return findings.filter(
     (finding, index) =>
@@ -430,6 +474,7 @@ export function openApiBreakingChanges(
     }[];
     const baseOperations = operationsOf(comparedBase);
     const headOperations = operationsOf(comparedHead);
+    const refusedInputs = requestNarrowings(baseOperations, headOperations);
     return distinct([
       ...findings
         .filter(({ level }) => level >= oasdiffWarningLevel)
@@ -441,8 +486,20 @@ export function openApiBreakingChanges(
             at,
             text: `${text} [${digestOf(baseOperations.get(at), headOperations.get(at))}]`,
           };
+        })
+        .filter(({ id, at }) => {
+          if (id === compatibleWhereNoRequestInputIsRefused) {
+            return refusedInputs.some((refused) => refused.at === at);
+          }
+          return !(
+            additiveOnlyWhereTheResponseUnionAlreadyExisted.has(id) &&
+            unionsOnlyGainedAlternatives(
+              baseOperations.get(at)?.responses,
+              headOperations.get(at)?.responses,
+            )
+          );
         }),
-      ...requestNarrowings(baseOperations, headOperations),
+      ...refusedInputs,
     ]);
   } finally {
     rmSync(work, { recursive: true, force: true });

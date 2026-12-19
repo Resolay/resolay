@@ -792,6 +792,74 @@ describe("a response that becomes a union", () => {
   );
 });
 
+describe("a response property that becomes a union", () => {
+  const counts = { $ref: "#/components/schemas/ChildCounts" };
+  const hiddenCounts = { $ref: "#/components/schemas/HiddenCounts" };
+
+  function taskCounting(childCounts: Schema) {
+    return {
+      openapi: "3.1.0",
+      info: { title: "Tasks", version: "1" },
+      paths: {
+        "/api/v1/task": {
+          get: {
+            operationId: "getTask",
+            responses: {
+              200: {
+                description: "The task.",
+                ...inJson({ $ref: "#/components/schemas/Task" }),
+              },
+            },
+          },
+        },
+      },
+      components: {
+        schemas: {
+          Task: object({ id: { type: "string" }, childCounts }, [
+            "id",
+            "childCounts",
+          ]),
+          ChildCounts: object({ open: { type: "integer" } }, ["open"]),
+          HiddenCounts: object({ hidden: { type: "boolean" } }, ["hidden"]),
+          NoCounts: object({ none: { type: "boolean" } }, ["none"]),
+        },
+      },
+    };
+  }
+
+  test(
+    "fails when a response property that was one schema becomes a oneOf of it and another schema",
+    startingOasdiff,
+    () => {
+      expect(
+        ids(
+          taskCounting(counts),
+          taskCounting({ oneOf: [counts, hiddenCounts] }),
+        ),
+      ).toContain("response-property-one-of-added");
+    },
+  );
+
+  test(
+    "passes when a response property that was a oneOf gains an alternative",
+    startingOasdiff,
+    () => {
+      expect(
+        ids(
+          taskCounting({ oneOf: [counts, hiddenCounts] }),
+          taskCounting({
+            oneOf: [
+              counts,
+              hiddenCounts,
+              { $ref: "#/components/schemas/NoCounts" },
+            ],
+          }),
+        ),
+      ).toEqual([]);
+    },
+  );
+});
+
 describe("a request parameter that is a union", () => {
   const me = { type: "string", enum: ["me"] };
   const actorIdReference = { $ref: "#/components/schemas/ActorId" };
@@ -938,6 +1006,54 @@ describe("a request schema, compared beyond what oasdiff reports", () => {
           'request-input-alternative-removed at POST /api/v1/projects: the `application/json` request body/properties/name: no longer accepts the alternative `{"maxLength":100,"minLength":1,"type":"string"}`',
         ],
       );
+    },
+  );
+
+  function creatingProjectFrom(body: Schema) {
+    return {
+      ...releasedProject,
+      paths: {
+        "/api/v1/projects": {
+          post: {
+            operationId: "createProject",
+            requestBody: { required: true, ...inJson(body) },
+            responses: { 201: { description: "The project." } },
+          },
+        },
+      },
+    };
+  }
+
+  const createProject = { $ref: "#/components/schemas/CreateProject" };
+
+  test(
+    "passes when a request body becomes a oneOf of itself and an alternative of another type",
+    startingOasdiff,
+    () => {
+      expect(
+        ids(
+          releasedProject,
+          creatingProjectFrom({ oneOf: [createProject, { type: "string" }] }),
+        ),
+      ).toEqual([]);
+    },
+  );
+
+  test(
+    "fails when a request body becomes a oneOf of itself and an alternative that overlaps it",
+    startingOasdiff,
+    () => {
+      expect(
+        ids(
+          releasedProject,
+          creatingProjectFrom({
+            oneOf: [createProject, object({ name: projectName })],
+          }),
+        ).sort(),
+      ).toEqual([
+        "request-body-wrapped-in-one-of-original-preserved",
+        "request-input-one-of-alternative-added",
+      ]);
     },
   );
 
