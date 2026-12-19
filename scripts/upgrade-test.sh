@@ -195,17 +195,20 @@ upgrade_from() {
   "${compose[@]}" down --volumes
   "${compose[@]}" up --detach --no-build --wait --wait-timeout 120 db
   wait_until_postgres_accepts_tcp
-  local stamp restored previous
-  stamp=$(date -u +%Y%m%d%H%M%S)
-  restored=resolay_restore_$stamp
-  previous=resolay_before_restore_$stamp
   in_db pg_restore --list < "$work/resolay.dump" > /dev/null
-  in_db createdb -U resolay "$restored"
-  in_db pg_restore --exit-on-error --single-transaction -U resolay -d "$restored" < "$work/resolay.dump"
-  in_db psql --set ON_ERROR_STOP=1 --single-transaction --quiet -U resolay -d postgres \
-    --command "ALTER DATABASE resolay RENAME TO $previous" \
-    --command "ALTER DATABASE $restored RENAME TO resolay"
-  in_db dropdb -U resolay "${previous:?}"
+  local databases
+  databases=$(in_db psql -U resolay -d postgres -At \
+    -c "SELECT datname FROM pg_database WHERE datname LIKE 'resolay%' ORDER BY 1")
+  if [ "$databases" != resolay ]; then
+    echo "Before the restore the databases named resolay* are $databases, not resolay alone." >&2
+    return 1
+  fi
+  in_db createdb -U resolay resolay_restore
+  in_db pg_restore -U resolay --exit-on-error --single-transaction -d resolay_restore < "$work/resolay.dump"
+  in_db psql -U resolay -d resolay_restore -c '\dt' > /dev/null
+  in_db psql -U resolay -d postgres -v ON_ERROR_STOP=1 --single-transaction \
+    -c 'ALTER DATABASE resolay RENAME TO resolay_before_restore' \
+    -c 'ALTER DATABASE resolay_restore RENAME TO resolay'
 
   echo "Upgrade from $start_point: start $UPGRADE_IMAGE_UNDER_TEST on the restored database with the same secret key."
   "${compose[@]}" up --detach --no-build --pull never --wait --wait-timeout 180
@@ -218,6 +221,7 @@ upgrade_from() {
   require_only_the_later_identity_marked_as_predating_one_per_provider
   require_seeded_client_secret_to_open_with_the_same_key
   run_script "$start_point" upgrade-check.ts
+  in_db dropdb -U resolay resolay_before_restore
 
   "${compose[@]}" down --volumes
   echo "Upgrade from $start_point: passed in $((SECONDS - started)) seconds."
