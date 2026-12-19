@@ -13,7 +13,10 @@ import {
 } from "@resolay/schema";
 import { asc, eq } from "drizzle-orm";
 import { audit } from "../../auth/audit.ts";
-import { hashPassword, verifyPassword } from "../../auth/secrets.ts";
+import {
+  passwordHashForUnknownUser,
+  verifyPassword,
+} from "../../auth/secrets.ts";
 import { endSession, startSession } from "../../auth/sessions.ts";
 import { bootstrapWorkspace } from "../../auth/setup.ts";
 import {
@@ -22,12 +25,24 @@ import {
   useSignInLink,
 } from "../../auth/sign-in-link.ts";
 import { passwordSignInOf } from "../../auth/sign-in-paths.ts";
-import { type Attempt, enforceFailureLimits } from "../../auth/throttle.ts";
+import {
+  type Attempt,
+  enforceAccountFailureLimit,
+  enforceFailureLimits,
+} from "../../auth/throttle.ts";
+import {
+  anySecondFactor,
+  lockEnrolledTotp,
+  type SecondFactor,
+  spendSecondFactor,
+} from "../../auth/totp.ts";
+import type { Transaction } from "../../db/client.ts";
 import { joinedProjects } from "../../db/projects.ts";
 import { actor, appUser, identityProvider } from "../../db/schema.ts";
 import { toUser, type UserRow, userColumns } from "../../db/users.ts";
 import { defaultWorkspaceSettings, readWorkspace } from "../../db/workspace.ts";
 import { readVapidKeys } from "../../push/vapid.ts";
+import type { SecretKey } from "../../secret-box.ts";
 import type { AppDependencies } from "../app.ts";
 import {
   type AppEnv,
@@ -38,23 +53,24 @@ import {
 } from "../caller.ts";
 import { problem } from "../problem.ts";
 
-let unknownUserHash: Promise<string> | undefined;
-function passwordHashForUnknownUser(): Promise<string> {
-  unknownUserHash ??= hashPassword("resolay-unknown-user-password");
-  return unknownUserHash;
-}
-
 type LoginAttempt =
   | { outcome: "blocked"; blockedFor: number }
   | { outcome: "invalid" }
+  | { outcome: "totp-required" }
   | { outcome: "signed-in"; user: User; sessionId: string };
 
 type LoginAccount = UserRow & { passwordHash: string | null };
 
 type LoginVerdict =
-  | { outcome: "success"; account: LoginAccount }
-  | { outcome: "failure" }
-  | { outcome: "denied"; reason: "deactivated" | "local-login-disabled" };
+  | {
+      outcome: "success";
+      account: LoginAccount;
+      secondFactor: SecondFactor | null;
+    }
+  | { outcome: "failure"; reason: "totp" | null }
+  | { outcome: "denied"; reason: "deactivated" | "local-login-disabled" }
+  | { outcome: "totp-required" }
+  | { outcome: "blocked"; blockedFor: number };
 
 function loginVerdict(
   account: LoginAccount | undefined,
@@ -62,7 +78,7 @@ function loginVerdict(
   passwordSignIn: boolean,
 ): LoginVerdict {
   if (!account || account.passwordHash === null || !hashMatches) {
-    return { outcome: "failure" };
+    return { outcome: "failure", reason: null };
   }
   if (account.deactivatedAt !== null) {
     return { outcome: "denied", reason: "deactivated" };
@@ -70,7 +86,64 @@ function loginVerdict(
   if (!passwordSignIn) {
     return { outcome: "denied", reason: "local-login-disabled" };
   }
-  return { outcome: "success", account };
+  return { outcome: "success", account, secondFactor: null };
+}
+
+type SecondFactorCheck = {
+  secretKey: SecretKey;
+  code: string | undefined;
+  now: Date;
+  attempt: Attempt;
+  ip: string | null;
+};
+
+async function withSecondFactor(
+  tx: Transaction,
+  verdict: LoginVerdict,
+  { secretKey, code, now, attempt, ip }: SecondFactorCheck,
+): Promise<LoginVerdict> {
+  if (verdict.outcome !== "success") return verdict;
+  const userId = verdict.account.id;
+  const enrolled = await lockEnrolledTotp(tx, userId);
+  if (!enrolled) return verdict;
+  if (code === undefined) return { outcome: "totp-required" };
+  const blockedFor = await enforceAccountFailureLimit(
+    tx,
+    { ...attempt, userId },
+    "totp",
+    ip,
+  );
+  if (blockedFor !== null) return { outcome: "blocked", blockedFor };
+  const secondFactor = await spendSecondFactor(
+    tx,
+    secretKey,
+    enrolled,
+    code,
+    now,
+    anySecondFactor,
+  );
+  return secondFactor
+    ? { ...verdict, secondFactor }
+    : { outcome: "failure", reason: "totp" };
+}
+
+function loginAuditOf(verdict: LoginVerdict) {
+  switch (verdict.outcome) {
+    case "success":
+      return {
+        outcome: "success",
+        detail: verdict.secondFactor && { secondFactor: verdict.secondFactor },
+      } as const;
+    case "failure":
+    case "denied":
+      return {
+        outcome: verdict.outcome,
+        detail: verdict.reason && { reason: verdict.reason },
+      } as const;
+    case "totp-required":
+    case "blocked":
+      return null;
+  }
 }
 
 type SignInLinkAttempt =
@@ -79,7 +152,7 @@ type SignInLinkAttempt =
 
 export function registerAuthRoutes(
   app: OpenAPIHono<AppEnv>,
-  { db, publicUrl, secretKey, emailConfigured }: AppDependencies,
+  { db, publicUrl, secretKey, emailConfigured, now }: AppDependencies,
 ): void {
   app.openapi(instanceRoute, async (c) => {
     const [vapidKeys, current, ssoProviders] = await Promise.all([
@@ -128,7 +201,7 @@ export function registerAuthRoutes(
   });
 
   app.openapi(loginRoute, async (c) => {
-    const { email, password } = c.req.valid("json");
+    const { email, password, code } = c.req.valid("json");
     const client = clientInfo(c);
     const throttled: Attempt = { action: "login", detail: { email } };
     const attempt = await db.transaction(async (tx): Promise<LoginAttempt> => {
@@ -146,24 +219,37 @@ export function registerAuthRoutes(
         ),
         passwordSignInOf(tx),
       ]);
-      const verdict = loginVerdict(account, hashMatches, passwordSignIn);
-      await audit(tx, {
-        action: "login",
-        outcome: verdict.outcome,
-        userId: account?.id ?? null,
-        ip: client.ip,
-        detail: {
-          ...throttled.detail,
-          ...(verdict.outcome === "denied" && { reason: verdict.reason }),
-        },
-      });
-      if (verdict.outcome !== "success") return { outcome: "invalid" };
-      const sessionId = await startSession(tx, verdict.account.id, client);
-      return {
-        outcome: "signed-in",
-        user: toUser(verdict.account),
-        sessionId,
-      };
+      const verdict = await withSecondFactor(
+        tx,
+        loginVerdict(account, hashMatches, passwordSignIn),
+        { secretKey, code, now: now(), attempt: throttled, ip: client.ip },
+      );
+      const audited = loginAuditOf(verdict);
+      if (audited) {
+        await audit(tx, {
+          action: "login",
+          outcome: audited.outcome,
+          userId: account?.id ?? null,
+          ip: client.ip,
+          detail: { ...throttled.detail, ...audited.detail },
+        });
+      }
+      switch (verdict.outcome) {
+        case "success": {
+          const sessionId = await startSession(tx, verdict.account.id, client);
+          return {
+            outcome: "signed-in",
+            user: toUser(verdict.account),
+            sessionId,
+          };
+        }
+        case "blocked":
+        case "totp-required":
+          return verdict;
+        case "failure":
+        case "denied":
+          return { outcome: "invalid" };
+      }
     });
     switch (attempt.outcome) {
       case "blocked":
@@ -171,6 +257,8 @@ export function registerAuthRoutes(
         return problem(c, "too-many-attempts");
       case "invalid":
         return problem(c, "invalid-credentials");
+      case "totp-required":
+        return problem(c, "totp-required");
       case "signed-in":
         setSessionCookie(c, attempt.sessionId, publicUrl);
         return c.json(attempt.user, 200);

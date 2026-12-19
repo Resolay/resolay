@@ -1,0 +1,846 @@
+import { randomUUID } from "node:crypto";
+import { ListedUser, RecoveryCodes, TotpStatus } from "@resolay/schema";
+import { describe, expect, test, vi } from "vitest";
+import { verifyPassword } from "../src/auth/secrets.ts";
+import {
+  accountFailureLimit,
+  failureWindowMinutes,
+} from "../src/auth/throttle.ts";
+import {
+  base32Decode,
+  enrollmentLifetimeMinutes,
+  recoveryCodeCount,
+  totpSecretBytes,
+  totpStepSeconds,
+} from "../src/auth/totp.ts";
+import { type Credentials, type Sent, send } from "./client.ts";
+import {
+  addAgent,
+  addUser,
+  adminId,
+  adminPassword,
+  agentToken,
+  memberPassword,
+  personalToken,
+  turnPasswordSignInOff,
+} from "./fixtures.ts";
+import {
+  auditRows,
+  type ClockedWorkspace,
+  clockedWorkspace,
+  codeAt,
+  enroll,
+  passSteps,
+  refusedWith,
+  signIn,
+  startEnrollment,
+  visitor,
+  wrongCode,
+} from "./totp-fixtures.ts";
+
+vi.mock("../src/auth/secrets.ts", async (importOriginal) => {
+  const secrets =
+    await importOriginal<typeof import("../src/auth/secrets.ts")>();
+  return { ...secrets, verifyPassword: vi.fn(secrets.verifyPassword) };
+});
+
+const root = { email: "root@example.com", password: adminPassword };
+
+async function totpStatus(
+  { app }: ClockedWorkspace,
+  as: Credentials,
+): Promise<TotpStatus> {
+  const sent = await send(app, "GET", "/api/v1/me/totp", { as });
+  expect(sent.status, JSON.stringify(sent.body)).toBe(200);
+  return TotpStatus.parse(sent.body);
+}
+
+async function lastLoginRow({ pool }: ClockedWorkspace, email: string) {
+  const { rows } = await pool.query(
+    "SELECT outcome, user_id, detail FROM auth_audit WHERE action = 'login' AND detail ->> 'email' = $1 ORDER BY id DESC LIMIT 1",
+    [email],
+  );
+  return rows[0];
+}
+
+function blocked(sent: Sent): void {
+  refusedWith(sent, 429, "too-many-attempts");
+  expect(Number(sent.headers.get("retry-after"))).toBeGreaterThan(0);
+}
+
+const offStatus = {
+  enabled: false,
+  createdAt: null,
+  recoveryCodesRemaining: 0,
+};
+
+describe("turning two-factor authentication on", () => {
+  test("the password starts an enrollment that stores nothing, and a current code from its secret turns two-factor authentication on and answers ten recovery codes", async () => {
+    const workspace = await clockedWorkspace();
+    expect(await totpStatus(workspace, workspace.admin)).toEqual(offStatus);
+
+    const enrollment = await startEnrollment(
+      workspace,
+      workspace.admin,
+      adminPassword,
+    );
+    expect(base32Decode(enrollment.secret)).toHaveLength(totpSecretBytes);
+    expect(enrollment.otpauthUri).toBe(
+      `otpauth://totp/Resolay:root%40example.com?secret=${enrollment.secret}&issuer=Resolay`,
+    );
+    expect(await totpStatus(workspace, workspace.admin)).toEqual(offStatus);
+
+    const enabled = await send(workspace.app, "PUT", "/api/v1/me/totp", {
+      as: workspace.admin,
+      body: {
+        enrollmentToken: enrollment.enrollmentToken,
+        code: codeAt(enrollment.secret, workspace.clock.now),
+      },
+    });
+    expect(enabled.status, JSON.stringify(enabled.body)).toBe(200);
+    const { recoveryCodes } = RecoveryCodes.parse(enabled.body);
+    expect(recoveryCodes).toHaveLength(recoveryCodeCount);
+    expect(new Set(recoveryCodes).size).toBe(recoveryCodeCount);
+    for (const code of recoveryCodes) expect(code).toMatch(/^[a-z2-7]{10}$/);
+    expect(await totpStatus(workspace, workspace.admin)).toEqual({
+      enabled: true,
+      createdAt: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/),
+      recoveryCodesRemaining: recoveryCodeCount,
+    });
+    expect(await auditRows(workspace, "totpEnable")).toEqual([
+      { outcome: "success", user_id: await adminId(workspace), detail: {} },
+    ]);
+  });
+
+  test("a wrong code, or a recovery code, at confirmation is 401 invalid-credentials, writes no audit row, and stores nothing", async () => {
+    const workspace = await clockedWorkspace();
+    const enrollment = await startEnrollment(
+      workspace,
+      workspace.admin,
+      adminPassword,
+    );
+    for (const code of [
+      wrongCode(enrollment.secret, workspace.clock.now),
+      codeAt(enrollment.secret, workspace.clock.now, 2),
+      "abcde-fghij",
+    ]) {
+      const sent = await send(workspace.app, "PUT", "/api/v1/me/totp", {
+        as: workspace.admin,
+        body: { enrollmentToken: enrollment.enrollmentToken, code },
+      });
+      refusedWith(sent, 401, "invalid-credentials");
+    }
+    expect(await totpStatus(workspace, workspace.admin)).toEqual(offStatus);
+    expect(await auditRows(workspace, "totpEnable")).toEqual([]);
+  });
+
+  test("an enrollment token that is damaged, another person's, or 10 minutes old is a validation problem at /enrollmentToken", async () => {
+    const workspace = await clockedWorkspace();
+    const mia = await addUser(workspace, "mia");
+    const own = await startEnrollment(
+      workspace,
+      workspace.admin,
+      adminPassword,
+    );
+    const miasOwn = await startEnrollment(
+      workspace,
+      mia.credentials,
+      memberPassword,
+    );
+    const confirm = (enrollmentToken: string, secret: string) =>
+      send(workspace.app, "PUT", "/api/v1/me/totp", {
+        as: workspace.admin,
+        body: {
+          enrollmentToken,
+          code: codeAt(secret, workspace.clock.now),
+        },
+      });
+    const unusable = {
+      type: "urn:resolay:problem:validation",
+      errors: [{ in: "body", pointer: "/enrollmentToken" }],
+    };
+
+    const token = own.enrollmentToken;
+    const flipped = token[20] === "A" ? "B" : "A";
+    for (const damaged of [
+      "not-an-enrollment-token",
+      `${token.slice(0, 20)}${flipped}${token.slice(21)}`,
+    ]) {
+      const sent = await confirm(damaged, own.secret);
+      expect([sent.status, sent.body]).toMatchObject([400, unusable]);
+    }
+    const another = await confirm(miasOwn.enrollmentToken, miasOwn.secret);
+    expect([another.status, another.body]).toMatchObject([400, unusable]);
+
+    passSteps(workspace.clock, 1);
+    const younger = await startEnrollment(
+      workspace,
+      workspace.admin,
+      adminPassword,
+    );
+    passSteps(
+      workspace.clock,
+      (enrollmentLifetimeMinutes * 60) / totpStepSeconds - 1,
+    );
+    const expired = await confirm(own.enrollmentToken, own.secret);
+    expect([expired.status, expired.body]).toMatchObject([400, unusable]);
+    expect(await totpStatus(workspace, workspace.admin)).toEqual(offStatus);
+    const stillValid = await confirm(younger.enrollmentToken, younger.secret);
+    expect(stillValid.status, JSON.stringify(stillValid.body)).toBe(200);
+  });
+
+  test("while two-factor authentication is on, a new enrollment is refused with 409 totp-enabled after the password check, and so is confirming an older one", async () => {
+    const workspace = await clockedWorkspace();
+    const older = await startEnrollment(
+      workspace,
+      workspace.admin,
+      adminPassword,
+    );
+    await enroll(workspace, workspace.admin, adminPassword);
+    passSteps(workspace.clock, 1);
+
+    const start = (password: string) =>
+      send(workspace.app, "POST", "/api/v1/me/totp/enrollment", {
+        as: workspace.admin,
+        body: { password },
+      });
+    refusedWith(await start(adminPassword), 409, "totp-enabled");
+    refusedWith(await start("not the password"), 401, "invalid-credentials");
+    const confirmed = await send(workspace.app, "PUT", "/api/v1/me/totp", {
+      as: workspace.admin,
+      body: {
+        enrollmentToken: older.enrollmentToken,
+        code: codeAt(older.secret, workspace.clock.now),
+      },
+    });
+    refusedWith(confirmed, 409, "totp-enabled");
+  });
+
+  test("a wrong password at the start of an enrollment is 401 invalid-credentials and is audited", async () => {
+    const workspace = await clockedWorkspace();
+    const sent = await send(
+      workspace.app,
+      "POST",
+      "/api/v1/me/totp/enrollment",
+      { as: workspace.admin, body: { password: "not the password" } },
+    );
+    refusedWith(sent, 401, "invalid-credentials");
+    expect(await auditRows(workspace, "totpEnable")).toEqual([
+      {
+        outcome: "failure",
+        user_id: await adminId(workspace),
+        detail: { reason: "password" },
+      },
+    ]);
+  });
+
+  test("a person who signs in only through single sign-on is refused an enrollment with 401 invalid-credentials, after the same password check as everyone else", async () => {
+    const workspace = await clockedWorkspace();
+    const sam = await addUser(workspace, "sam");
+    await workspace.pool.query(
+      "UPDATE app_user SET password_hash = NULL WHERE actor_id = $1",
+      [sam.id],
+    );
+    vi.mocked(verifyPassword).mockClear();
+    const sent = await send(
+      workspace.app,
+      "POST",
+      "/api/v1/me/totp/enrollment",
+      { as: sam.credentials, body: { password: memberPassword } },
+    );
+    refusedWith(sent, 401, "invalid-credentials");
+    expect(vi.mocked(verifyPassword)).toHaveBeenCalledOnce();
+    expect(await auditRows(workspace, "totpEnable")).toEqual([
+      { outcome: "failure", user_id: sam.id, detail: { reason: "password" } },
+    ]);
+  });
+});
+
+describe("signing in with two-factor authentication", () => {
+  test("the right password alone answers 401 totp-required with no audit row, a current code or a recovery code signs in, and no audit row or stored column holds a secret or a code", async () => {
+    const workspace = await clockedWorkspace();
+    const enrolled = await enroll(workspace, workspace.admin, adminPassword);
+    const rootId = await adminId(workspace);
+    const rowsBefore = await workspace.pool.query("SELECT id FROM auth_audit");
+
+    refusedWith(await signIn(workspace.app, root), 401, "totp-required");
+    const rowsAfter = await workspace.pool.query("SELECT id FROM auth_audit");
+    expect(rowsAfter.rowCount).toBe(rowsBefore.rowCount);
+
+    passSteps(workspace.clock, 1);
+    const code = codeAt(enrolled.secret, workspace.clock.now);
+    const signedIn = await signIn(workspace.app, { ...root, code });
+    expect(signedIn.status, JSON.stringify(signedIn.body)).toBe(200);
+    expect(signedIn.sessionId).not.toBeNull();
+    expect(await lastLoginRow(workspace, root.email)).toEqual({
+      outcome: "success",
+      user_id: rootId,
+      detail: { email: root.email, secondFactor: "totp" },
+    });
+
+    const wrong = wrongCode(enrolled.secret, workspace.clock.now);
+    refusedWith(
+      await signIn(workspace.app, { ...root, code: wrong }),
+      401,
+      "invalid-credentials",
+    );
+    expect(await lastLoginRow(workspace, root.email)).toEqual({
+      outcome: "failure",
+      user_id: rootId,
+      detail: { email: root.email, reason: "totp" },
+    });
+
+    const [recoveryCode = ""] = enrolled.recoveryCodes;
+    const recovered = await signIn(workspace.app, {
+      ...root,
+      code: recoveryCode,
+    });
+    expect(recovered.status, JSON.stringify(recovered.body)).toBe(200);
+
+    const secrets = [
+      enrolled.secret,
+      enrolled.enrollmentToken,
+      code,
+      wrong,
+      ...enrolled.recoveryCodes,
+    ];
+    const { rows: audited } = await workspace.pool.query<{ detail: string }>(
+      "SELECT detail::text AS detail FROM auth_audit",
+    );
+    for (const { detail } of audited) {
+      for (const secret of secrets) expect(detail).not.toContain(secret);
+    }
+    const { rows: stored } = await workspace.pool.query<{
+      secret: Buffer;
+      hashes: Buffer[];
+    }>(
+      "SELECT secret, (SELECT array_agg(code_hash) FROM user_recovery_code) AS hashes FROM user_totp",
+    );
+    const secretBytes = base32Decode(enrolled.secret);
+    expect(stored[0]?.secret.includes(secretBytes)).toBe(false);
+    expect(stored[0]?.secret.includes(Buffer.from(enrolled.secret))).toBe(
+      false,
+    );
+    for (const hash of stored[0]?.hashes ?? []) {
+      for (const recovery of enrolled.recoveryCodes) {
+        expect(hash.includes(Buffer.from(recovery))).toBe(false);
+      }
+    }
+  });
+
+  test("the code that turned two-factor authentication on cannot sign in, and a code that signed in once is refused the second time", async () => {
+    const workspace = await clockedWorkspace();
+    const { secret } = await enroll(workspace, workspace.admin, adminPassword);
+    const enrolling = codeAt(secret, workspace.clock.now);
+    refusedWith(
+      await signIn(workspace.app, { ...root, code: enrolling }),
+      401,
+      "invalid-credentials",
+    );
+
+    passSteps(workspace.clock, 1);
+    const code = codeAt(secret, workspace.clock.now);
+    expect((await signIn(workspace.app, { ...root, code })).status).toBe(200);
+    refusedWith(
+      await signIn(workspace.app, { ...root, code }),
+      401,
+      "invalid-credentials",
+    );
+  });
+
+  test("of two sign-ins with one code at the same moment, exactly one passes", async () => {
+    const workspace = await clockedWorkspace();
+    const { secret } = await enroll(workspace, workspace.admin, adminPassword);
+    passSteps(workspace.clock, 1);
+    const code = codeAt(secret, workspace.clock.now);
+    const both = await Promise.all([
+      signIn(workspace.app, { ...root, code }),
+      signIn(workspace.app, { ...root, code }),
+    ]);
+    expect(both.map((sent) => sent.status).sort()).toEqual([200, 401]);
+  });
+
+  test("a code from two steps back is refused, and a code from the step before is accepted", async () => {
+    const workspace = await clockedWorkspace();
+    const { secret } = await enroll(workspace, workspace.admin, adminPassword);
+    passSteps(workspace.clock, 3);
+    refusedWith(
+      await signIn(workspace.app, {
+        ...root,
+        code: codeAt(secret, workspace.clock.now, -2),
+      }),
+      401,
+      "invalid-credentials",
+    );
+    const previous = await signIn(workspace.app, {
+      ...root,
+      code: codeAt(secret, workspace.clock.now, -1),
+    });
+    expect(previous.status, JSON.stringify(previous.body)).toBe(200);
+  });
+
+  test("a recovery code signs in once, in any case and with spaces or hyphens, and records secondFactor recoveryCode", async () => {
+    const workspace = await clockedWorkspace();
+    const {
+      recoveryCodes: [first = "", second = ""],
+    } = await enroll(workspace, workspace.admin, adminPassword);
+    const grouped = `${first.slice(0, 5).toUpperCase()}-${first.slice(5).toUpperCase()}`;
+    const signedIn = await signIn(workspace.app, { ...root, code: grouped });
+    expect(signedIn.status, JSON.stringify(signedIn.body)).toBe(200);
+    expect(await lastLoginRow(workspace, root.email)).toMatchObject({
+      outcome: "success",
+      detail: { email: root.email, secondFactor: "recoveryCode" },
+    });
+    expect(await totpStatus(workspace, workspace.admin)).toMatchObject({
+      recoveryCodesRemaining: recoveryCodeCount - 1,
+    });
+    for (const again of [first, grouped]) {
+      refusedWith(
+        await signIn(workspace.app, { ...root, code: again }),
+        401,
+        "invalid-credentials",
+      );
+    }
+
+    const spaced = ` ${second.slice(0, 5)} ${second.slice(5)} `;
+    expect(
+      (await signIn(workspace.app, { ...root, code: spaced })).status,
+    ).toBe(200);
+    expect(await totpStatus(workspace, workspace.admin)).toMatchObject({
+      recoveryCodesRemaining: recoveryCodeCount - 2,
+    });
+  });
+
+  test.each([
+    {
+      who: "a suspended account",
+      refuse: (workspace: ClockedWorkspace, id: string) =>
+        send(workspace.app, "PATCH", `/api/v1/users/${id}`, {
+          as: workspace.admin,
+          body: { deactivated: true },
+        }),
+      allow: (workspace: ClockedWorkspace, id: string) =>
+        send(workspace.app, "PATCH", `/api/v1/users/${id}`, {
+          as: workspace.admin,
+          body: { deactivated: false },
+        }),
+      reason: "deactivated",
+    },
+    {
+      who: "an account while password sign-in is off",
+      refuse: (workspace: ClockedWorkspace) => turnPasswordSignInOff(workspace),
+      allow: (workspace: ClockedWorkspace) =>
+        send(workspace.app, "PATCH", "/api/v1/admin/auth-policy", {
+          as: workspace.admin,
+          body: { passwordSignIn: true },
+        }),
+      reason: "local-login-disabled",
+    },
+  ])(
+    "$who with two-factor authentication on gets 401 invalid-credentials, never totp-required, with the right password, with or without a code, and the code stays unspent",
+    async ({ refuse, allow, reason }) => {
+      const workspace = await clockedWorkspace();
+      const mia = await addUser(workspace, "mia");
+      const { secret } = await enroll(
+        workspace,
+        mia.credentials,
+        memberPassword,
+      );
+      await refuse(workspace, mia.id);
+      passSteps(workspace.clock, 1);
+      const code = codeAt(secret, workspace.clock.now);
+      const mias = { email: "mia@example.com", password: memberPassword };
+      for (const attempt of [mias, { ...mias, code }]) {
+        refusedWith(
+          await signIn(workspace.app, attempt),
+          401,
+          "invalid-credentials",
+        );
+        expect(await lastLoginRow(workspace, mias.email)).toEqual({
+          outcome: "denied",
+          user_id: mia.id,
+          detail: { email: mias.email, reason },
+        });
+      }
+      await allow(workspace, mia.id);
+      const signedIn = await signIn(workspace.app, { ...mias, code });
+      expect(signedIn.status, JSON.stringify(signedIn.body)).toBe(200);
+    },
+  );
+});
+
+describe("recovery codes and turning two-factor authentication off", () => {
+  test("regenerating needs a current code, refuses a recovery code, and replaces all ten recovery codes", async () => {
+    const workspace = await clockedWorkspace();
+    const {
+      secret,
+      recoveryCodes: [oldFirst = "", oldSecond = ""],
+    } = await enroll(workspace, workspace.admin, adminPassword);
+    passSteps(workspace.clock, 1);
+    const regenerate = (code: string) =>
+      send(workspace.app, "POST", "/api/v1/me/totp/recovery-codes", {
+        as: workspace.admin,
+        body: { code },
+      });
+
+    refusedWith(await regenerate(oldFirst), 401, "invalid-credentials");
+    const regenerated = await regenerate(codeAt(secret, workspace.clock.now));
+    expect(regenerated.status, JSON.stringify(regenerated.body)).toBe(200);
+    const { recoveryCodes } = RecoveryCodes.parse(regenerated.body);
+    expect(recoveryCodes).toHaveLength(recoveryCodeCount);
+    expect(recoveryCodes).not.toContain(oldFirst);
+
+    for (const old of [oldFirst, oldSecond]) {
+      refusedWith(
+        await signIn(workspace.app, { ...root, code: old }),
+        401,
+        "invalid-credentials",
+      );
+    }
+    const [fresh = ""] = recoveryCodes;
+    expect((await signIn(workspace.app, { ...root, code: fresh })).status).toBe(
+      200,
+    );
+    expect(await auditRows(workspace, "recoveryCodesRegenerate")).toEqual([
+      {
+        outcome: "failure",
+        user_id: await adminId(workspace),
+        detail: { reason: "totp" },
+      },
+      { outcome: "success", user_id: await adminId(workspace), detail: {} },
+    ]);
+  });
+
+  test("regenerating is refused with 401 invalid-credentials while two-factor authentication is off", async () => {
+    const workspace = await clockedWorkspace();
+    const sent = await send(
+      workspace.app,
+      "POST",
+      "/api/v1/me/totp/recovery-codes",
+      { as: workspace.admin, body: { code: "123456" } },
+    );
+    refusedWith(sent, 401, "invalid-credentials");
+  });
+
+  test.each([
+    ["a current code", "totp"],
+    ["a recovery code", "recoveryCode"],
+  ] as const)(
+    "turning it off with %s deletes it with the recovery codes, after which the password alone signs in, and turning it off again changes nothing",
+    async (_, secondFactor) => {
+      const workspace = await clockedWorkspace();
+      const mia = await addUser(workspace, "mia");
+      const enrolled = await enroll(workspace, mia.credentials, memberPassword);
+      passSteps(workspace.clock, 1);
+      const code =
+        secondFactor === "totp"
+          ? codeAt(enrolled.secret, workspace.clock.now)
+          : (enrolled.recoveryCodes[0] ?? "");
+      const off = await send(workspace.app, "DELETE", "/api/v1/me/totp", {
+        as: mia.credentials,
+        body: { code },
+      });
+      expect(off.status, JSON.stringify(off.body)).toBe(204);
+
+      expect(await totpStatus(workspace, mia.credentials)).toEqual(offStatus);
+      const { rows } = await workspace.pool.query(
+        "SELECT count(*)::int AS n FROM user_recovery_code",
+      );
+      expect(rows).toEqual([{ n: 0 }]);
+      const mias = { email: "mia@example.com", password: memberPassword };
+      expect((await signIn(workspace.app, mias)).status).toBe(200);
+
+      const again = await send(workspace.app, "DELETE", "/api/v1/me/totp", {
+        as: mia.credentials,
+        body: { code },
+      });
+      expect(again.status).toBe(204);
+      expect(await auditRows(workspace, "totpDisable")).toEqual([
+        { outcome: "success", user_id: mia.id, detail: { secondFactor } },
+      ]);
+    },
+  );
+
+  test("a wrong code does not turn it off and is audited", async () => {
+    const workspace = await clockedWorkspace();
+    const mia = await addUser(workspace, "mia");
+    const { secret } = await enroll(workspace, mia.credentials, memberPassword);
+    const sent = await send(workspace.app, "DELETE", "/api/v1/me/totp", {
+      as: mia.credentials,
+      body: { code: wrongCode(secret, workspace.clock.now) },
+    });
+    refusedWith(sent, 401, "invalid-credentials");
+    expect(await totpStatus(workspace, mia.credentials)).toMatchObject({
+      enabled: true,
+    });
+    expect(await auditRows(workspace, "totpDisable")).toEqual([
+      { outcome: "failure", user_id: mia.id, detail: { reason: "totp" } },
+    ]);
+  });
+
+  test("the break-glass admin cannot turn it off, and another admin cannot reset it", async () => {
+    const workspace = await clockedWorkspace();
+    const { secret } = await enroll(workspace, workspace.admin, adminPassword);
+    passSteps(workspace.clock, 1);
+    const off = await send(workspace.app, "DELETE", "/api/v1/me/totp", {
+      as: workspace.admin,
+      body: { code: codeAt(secret, workspace.clock.now) },
+    });
+    refusedWith(off, 403, "break-glass-protected");
+
+    const ada = await addUser(workspace, "ada", "admin");
+    const reset = await send(
+      workspace.app,
+      "DELETE",
+      `/api/v1/users/${await adminId(workspace)}/totp`,
+      { as: ada.credentials },
+    );
+    refusedWith(reset, 403, "break-glass-protected");
+    expect(await totpStatus(workspace, workspace.admin)).toMatchObject({
+      enabled: true,
+    });
+    expect(await auditRows(workspace, "totpDisable")).toEqual([]);
+    expect(await auditRows(workspace, "totpReset")).toEqual([]);
+  });
+});
+
+describe("an admin resetting two-factor authentication", () => {
+  test("an admin turns off another person's two-factor authentication and the reset is audited with the admin, a member cannot, and an admin cannot reset their own this way", async () => {
+    const workspace = await clockedWorkspace();
+    const mia = await addUser(workspace, "mia");
+    const ada = await addUser(workspace, "ada", "admin");
+    await enroll(workspace, mia.credentials, memberPassword);
+    await enroll(workspace, ada.credentials, memberPassword);
+    const reset = (id: string, as: Credentials) =>
+      send(workspace.app, "DELETE", `/api/v1/users/${id}/totp`, { as });
+
+    refusedWith(await reset(ada.id, mia.credentials), 403, "forbidden");
+    refusedWith(await reset(ada.id, ada.credentials), 403, "forbidden");
+    expect(await totpStatus(workspace, ada.credentials)).toMatchObject({
+      enabled: true,
+    });
+
+    expect((await reset(mia.id, ada.credentials)).status).toBe(204);
+    expect(await totpStatus(workspace, mia.credentials)).toEqual(offStatus);
+    const mias = { email: "mia@example.com", password: memberPassword };
+    expect((await signIn(workspace.app, mias)).status).toBe(200);
+
+    expect((await reset(mia.id, ada.credentials)).status).toBe(204);
+    expect(await auditRows(workspace, "totpReset")).toEqual([
+      { outcome: "success", user_id: mia.id, detail: { by: ada.id } },
+    ]);
+  });
+
+  test("resetting an unknown user answers 404", async () => {
+    const workspace = await clockedWorkspace();
+    const coder = await addAgent(workspace, "coder");
+    for (const id of [randomUUID(), coder.id]) {
+      const sent = await send(
+        workspace.app,
+        "DELETE",
+        `/api/v1/users/${id}/totp`,
+        { as: workspace.admin },
+      );
+      refusedWith(sent, 404, "not-found");
+    }
+  });
+
+  test("GET /users says for each user whether two-factor authentication is on, and PATCH /users keeps answering a plain user", async () => {
+    const workspace = await clockedWorkspace();
+    const mia = await addUser(workspace, "mia");
+    await enroll(workspace, workspace.admin, adminPassword);
+    const listed = await send(workspace.app, "GET", "/api/v1/users", {
+      as: workspace.admin,
+    });
+    const users = (listed.body as { data: unknown[] }).data.map((user) =>
+      ListedUser.parse(user),
+    );
+    expect(
+      Object.fromEntries(users.map((user) => [user.handle, user.totpEnabled])),
+    ).toEqual({ root: true, mia: false });
+
+    const patched = await send(
+      workspace.app,
+      "PATCH",
+      `/api/v1/users/${mia.id}`,
+      {
+        as: workspace.admin,
+        body: { role: "admin" },
+      },
+    );
+    expect(patched.status).toBe(200);
+    expect(patched.body).not.toHaveProperty("totpEnabled");
+  });
+});
+
+const slow = { timeout: 120_000 };
+
+describe("the limit on wrong codes and wrong passwords for one account", () => {
+  test(
+    "the eleventh wrong code within 15 minutes, each from a different address, answers 429 even when it is right, totp-required answers do not count, and the account signs in again once the window has passed",
+    slow,
+    async () => {
+      const workspace = await clockedWorkspace();
+      const { secret } = await enroll(
+        workspace,
+        workspace.admin,
+        adminPassword,
+      );
+      passSteps(workspace.clock, 1);
+      const wrong = wrongCode(secret, workspace.clock.now);
+      const right = codeAt(secret, workspace.clock.now);
+
+      for (let n = 0; n < accountFailureLimit; n++) {
+        refusedWith(
+          await signIn(workspace.app, root, visitor(100 + n)),
+          401,
+          "totp-required",
+        );
+        refusedWith(
+          await signIn(workspace.app, { ...root, code: wrong }, visitor(n)),
+          401,
+          "invalid-credentials",
+        );
+      }
+      blocked(
+        await signIn(
+          workspace.app,
+          { ...root, code: right },
+          visitor(accountFailureLimit),
+        ),
+      );
+      expect(await lastLoginRow(workspace, root.email)).toEqual({
+        outcome: "denied",
+        user_id: await adminId(workspace),
+        detail: {
+          email: root.email,
+          reason: "too-many-attempts",
+          limit: "account-totp",
+        },
+      });
+      refusedWith(await signIn(workspace.app, root), 401, "totp-required");
+
+      await workspace.pool.query(
+        "UPDATE auth_audit SET at = at - make_interval(mins => $1)",
+        [failureWindowMinutes],
+      );
+      const signedIn = await signIn(workspace.app, { ...root, code: right });
+      expect(signedIn.status, JSON.stringify(signedIn.body)).toBe(200);
+    },
+  );
+
+  test(
+    "wrong codes at turning off, at regenerating, and at sign-in count toward one limit, which then refuses a right code at each of them",
+    slow,
+    async () => {
+      const workspace = await clockedWorkspace();
+      const mia = await addUser(workspace, "mia");
+      const { secret } = await enroll(
+        workspace,
+        mia.credentials,
+        memberPassword,
+      );
+      passSteps(workspace.clock, 1);
+      const mias = { email: "mia@example.com", password: memberPassword };
+      const turnOff = (code: string) =>
+        send(workspace.app, "DELETE", "/api/v1/me/totp", {
+          as: mia.credentials,
+          body: { code },
+        });
+      const regenerate = (code: string) =>
+        send(workspace.app, "POST", "/api/v1/me/totp/recovery-codes", {
+          as: mia.credentials,
+          body: { code },
+        });
+      const attempts = [
+        turnOff,
+        regenerate,
+        (code: string) => signIn(workspace.app, { ...mias, code }),
+      ];
+      const wrong = wrongCode(secret, workspace.clock.now);
+      for (let n = 0; n < accountFailureLimit; n++) {
+        const attempt = attempts[n % attempts.length] ?? turnOff;
+        refusedWith(await attempt(wrong), 401, "invalid-credentials");
+      }
+
+      const right = codeAt(secret, workspace.clock.now);
+      for (const attempt of attempts) blocked(await attempt(right));
+      expect(await totpStatus(workspace, mia.credentials)).toMatchObject({
+        enabled: true,
+        recoveryCodesRemaining: recoveryCodeCount,
+      });
+    },
+  );
+
+  test(
+    "the eleventh wrong password at the start of an enrollment within 15 minutes answers 429 even when it is right, and does not block codes",
+    slow,
+    async () => {
+      const workspace = await clockedWorkspace();
+      const mia = await addUser(workspace, "mia");
+      const ada = await addUser(workspace, "ada");
+      const { secret } = await enroll(
+        workspace,
+        ada.credentials,
+        memberPassword,
+      );
+      const start = (as: Credentials, password: string) =>
+        send(workspace.app, "POST", "/api/v1/me/totp/enrollment", {
+          as,
+          body: { password },
+        });
+      for (const { credentials } of [mia, ada]) {
+        for (let n = 0; n < accountFailureLimit; n++) {
+          refusedWith(
+            await start(credentials, "not the password"),
+            401,
+            "invalid-credentials",
+          );
+        }
+        blocked(await start(credentials, memberPassword));
+      }
+
+      passSteps(workspace.clock, 1);
+      const signedIn = await signIn(workspace.app, {
+        email: "ada@example.com",
+        password: memberPassword,
+        code: codeAt(secret, workspace.clock.now),
+      });
+      expect(signedIn.status, JSON.stringify(signedIn.body)).toBe(200);
+    },
+  );
+});
+
+describe("who may use the two-factor authentication routes", () => {
+  test("an agent gets 403 humans-only from GET /me/totp, and a personal access token reads it but gets 403 session-required from every route that changes it", async () => {
+    const workspace = await clockedWorkspace();
+    const mia = await addUser(workspace, "mia");
+    const coder = await addAgent(workspace, "coder");
+    const agent = await agentToken(workspace, coder);
+    refusedWith(
+      await send(workspace.app, "GET", "/api/v1/me/totp", { as: agent }),
+      403,
+      "humans-only",
+    );
+
+    const token = await personalToken(workspace, workspace.admin, [
+      "read",
+      "admin",
+    ]);
+    const read = await send(workspace.app, "GET", "/api/v1/me/totp", {
+      as: token,
+    });
+    expect([read.status, read.body]).toEqual([200, offStatus]);
+    const changes: [string, string, unknown][] = [
+      ["POST", "/api/v1/me/totp/enrollment", { password: adminPassword }],
+      ["PUT", "/api/v1/me/totp", { enrollmentToken: "token", code: "123456" }],
+      ["DELETE", "/api/v1/me/totp", { code: "123456" }],
+      ["POST", "/api/v1/me/totp/recovery-codes", { code: "123456" }],
+      ["DELETE", `/api/v1/users/${mia.id}/totp`, undefined],
+    ];
+    for (const [method, path, body] of changes) {
+      const sent = await send(workspace.app, method, path, { as: token, body });
+      refusedWith(sent, 403, "session-required");
+    }
+  });
+});

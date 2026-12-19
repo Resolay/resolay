@@ -34,6 +34,7 @@ import { registerSsoRoutes } from "./routes/sso.ts";
 import { registerStatusRoutes } from "./routes/statuses.ts";
 import { registerTaskRoutes } from "./routes/tasks.ts";
 import { registerTokenRoutes } from "./routes/tokens.ts";
+import { registerTotpRoutes } from "./routes/totp.ts";
 import { registerUserRoutes } from "./routes/users.ts";
 import { registerViewPreferencesRoutes } from "./routes/view-preferences.ts";
 import { registerWebhookRoutes } from "./routes/webhooks.ts";
@@ -49,6 +50,7 @@ export type AppDependencies = {
   egressAllow: EgressAllowList;
   webApp: WebApp | null;
   emailConfigured: boolean;
+  now: () => Date;
 };
 
 export function createApp(dependencies: AppDependencies) {
@@ -92,6 +94,7 @@ export function createApp(dependencies: AppDependencies) {
   );
   registerAuthRoutes(app, dependencies);
   registerTokenRoutes(app, dependencies);
+  registerTotpRoutes(app, dependencies);
   registerUserRoutes(app, dependencies);
   registerWorkspaceRoutes(app, dependencies);
   registerAgentRoutes(app, dependencies);
