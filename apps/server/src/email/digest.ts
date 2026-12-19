@@ -44,6 +44,7 @@ import {
 import { visibleTo } from "../db/tasks.ts";
 import { findUser } from "../db/users.ts";
 import type { DispatcherDependencies, Outcome } from "../events/dispatcher.ts";
+import { fanOutNotifications } from "../events/inbox.ts";
 import { notificationRenderer } from "../events/notification-content.ts";
 import { type DigestGroup, digestMessage } from "./digest-message.ts";
 import { emailUnsubscribeToken } from "./unsubscribe-token.ts";
@@ -67,6 +68,18 @@ export function emailDelivery(
   };
 }
 
+const hasQueuedAnEmailDigest = sql<boolean>`(
+  EXISTS (SELECT 1 FROM ${notificationEmail})
+  OR EXISTS (SELECT 1 FROM ${notification} WHERE ${notification.emailedAt} IS NOT NULL))`;
+
+export async function prepareEmailAtStart(
+  db: Database,
+  configured: boolean,
+): Promise<void> {
+  await fanOutNotifications(db);
+  await recordEmailConfigured(db, configured);
+}
+
 export async function recordEmailConfigured(
   db: Database,
   configured: boolean,
@@ -74,7 +87,7 @@ export async function recordEmailConfigured(
   await db.transaction(async (tx) => {
     await tx
       .insert(instanceEmail)
-      .values({ configured: false })
+      .values({ configured: hasQueuedAnEmailDigest })
       .onConflictDoNothing();
     const changed = await tx
       .update(instanceEmail)
@@ -157,12 +170,12 @@ async function queueDigestOf(
   digestDelaySeconds: number,
 ): Promise<number> {
   return db.transaction(async (tx) => {
-    const [unclaimedByOthers] = await tx
-      .select({ id: appUser.actorId })
-      .from(appUser)
-      .where(eq(appUser.actorId, userId))
+    const [activeAndUnclaimedByOthers] = await tx
+      .select({ id: actor.id })
+      .from(actor)
+      .where(and(eq(actor.id, userId), isNull(actor.deactivatedAt)))
       .for("no key update", { skipLocked: true });
-    if (!unclaimedByOthers) return 0;
+    if (!activeAndUnclaimedByOthers) return 0;
     const claimed = await tx
       .update(notification)
       .set({ emailedAt: sql`now()` })
@@ -220,6 +233,7 @@ async function unreadGroups(
       and(
         inArray(notification.id, [...notificationIds]),
         eq(notification.userId, user.id),
+        isNull(notification.emailSkippedAt),
         emailable,
         visibleTo(user),
       ),

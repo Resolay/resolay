@@ -8,7 +8,7 @@ import { connectWithRetry } from "./db/startup-connection.ts";
 import {
   emailDelivery,
   emailDigestDelaySeconds,
-  recordEmailConfigured,
+  prepareEmailAtStart,
 } from "./email/digest.ts";
 import { startDispatcher } from "./events/dispatcher.ts";
 import { createApp } from "./http/app.ts";
@@ -47,7 +47,7 @@ export async function serve(config: Config): Promise<void> {
   }
 
   if (config.role !== "api") {
-    await recordEmailConfigured(db, config.email !== null);
+    await prepareEmailAtStart(db, config.email !== null);
   }
   const stopDispatcher =
     config.role === "api"

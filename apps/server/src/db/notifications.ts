@@ -12,7 +12,7 @@ import {
   type UpdateNotification,
   type UpdateNotificationSettings,
 } from "@resolay/schema";
-import { and, eq, inArray, isNull, lte, type SQL, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, lte, or, type SQL, sql } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import { z } from "zod";
 import {
@@ -22,7 +22,13 @@ import {
 } from "../domain/notification-settings.ts";
 import type { Database, Queryable } from "./client.ts";
 import { summaries } from "./graph.ts";
-import { comment, notification, notificationSettings, task } from "./schema.ts";
+import {
+  comment,
+  notification,
+  notificationEmail,
+  notificationSettings,
+  task,
+} from "./schema.ts";
 import { actorRefs, readableBy, visibleTo } from "./tasks.ts";
 
 const InboxRow = z.object({
@@ -48,6 +54,11 @@ export const neverEmailedNorSkipped = and(
   isNull(notification.emailSkippedAt),
 );
 
+const inADigestNotYetSent = sql`${notification.id} IN (
+  SELECT unnest(${notificationEmail.notificationIds}) FROM ${notificationEmail}
+  WHERE ${notificationEmail.userId} = ${notification.userId}
+    AND ${notificationEmail.state} = 'pending')`;
+
 export async function skipEmailOfUnread(
   db: Queryable,
   scope?: SQL,
@@ -59,7 +70,8 @@ export async function skipEmailOfUnread(
       and(
         isNull(notification.readAt),
         isNull(notification.archivedAt),
-        neverEmailedNorSkipped,
+        isNull(notification.emailSkippedAt),
+        or(isNull(notification.emailedAt), inADigestNotYetSent),
         scope,
       ),
     );

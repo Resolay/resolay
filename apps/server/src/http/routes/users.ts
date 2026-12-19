@@ -23,7 +23,8 @@ import {
 } from "../../auth/sign-in-paths.ts";
 import { one, type Queryable } from "../../db/client.ts";
 import { deactivateActor } from "../../db/deactivation.ts";
-import { actor, appUser, invite } from "../../db/schema.ts";
+import { skipEmailOfUnread } from "../../db/notifications.ts";
+import { actor, appUser, invite, notification } from "../../db/schema.ts";
 import { createUser, toUser, usersQuery } from "../../db/users.ts";
 import { actorChanged, actorCreated } from "../../events/actor-events.ts";
 import { transactWithEvents } from "../../events/log.ts";
@@ -239,6 +240,9 @@ export function registerUserRoutes(
           .update(actor)
           .set({ deactivatedAt: null })
           .where(eq(actor.id, id));
+        if (target.deactivatedAt !== null) {
+          await skipEmailOfUnread(tx, eq(notification.userId, id));
+        }
       }
       await audit(tx, {
         action: "user-update",

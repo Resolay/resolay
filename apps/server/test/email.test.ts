@@ -19,12 +19,14 @@ import {
 import {
   type EmailDelivery,
   emailDelivery,
+  prepareEmailAtStart,
   queueEmailDigests,
   recordEmailConfigured,
 } from "../src/email/digest.ts";
 import { emailUnsubscribeToken } from "../src/email/unsubscribe-token.ts";
 import {
   chatMaxAttempts,
+  chatRetryDelaysSeconds,
   type DispatcherDependencies,
   dispatchOnce,
   fanOut,
@@ -998,6 +1000,28 @@ describe("notifications from before email was turned on are never emailed", () =
     ]);
   });
 
+  test("a digest waiting for a retry when the Email switch is turned off and on again sends none of its notifications", async () => {
+    const team = await emailTeam();
+    const { workspace, bob, receiver, dispatcher } = team;
+    const app = appFor(workspace, { emailConfigured: true });
+    await assignToBob(team, "Earlier");
+    receiver.refuseNext(451, "Try again later");
+    await dispatchOnce(dispatcher());
+    expect(await digestRows(workspace)).toMatchObject([
+      { state: "pending", attempt: 1, lastStatus: 451 },
+    ]);
+
+    await changeSettings(app, bob.credentials, emailSwitchOff);
+    await changeSettings(app, bob.credentials, emailSwitchOn);
+    await makeDigestsDue(workspace);
+    await dispatchOnce(dispatcher());
+    expect(receiver.dataAttempts()).toBe(1);
+    expect(receiver.received).toEqual([]);
+    expect(await digestRows(workspace)).toMatchObject([
+      { state: "dead", attempt: 2, lastError: "nothing-to-send" },
+    ]);
+  });
+
   test("the API's emailedAt stays null for a notification left out when email was turned on", async () => {
     const team = await emailTeam();
     const { workspace, bob, receiver, dispatcher } = team;
@@ -1048,6 +1072,37 @@ describe("the instance gains email", () => {
     ]);
     await dispatchOnce(dispatcher());
     expect(receiver.received).toEqual([]);
+  });
+
+  test("a first start with no record on an instance that has emailed before skips nothing, and a pending notification is still emailed", async () => {
+    const team = await emailTeam();
+    const { workspace, receiver, dispatcher } = team;
+    const db = database(workspace.pool);
+    await assignToBob(team, "Emailed before");
+    await dispatchOnce(dispatcher());
+    expect(receiver.received).toHaveLength(1);
+    await assignToBob(team, "Pending");
+    await fanOut(db);
+
+    await recordEmailConfigured(db, true);
+    await dispatchOnce(dispatcher());
+    expect(receiver.received).toHaveLength(2);
+    expect(
+      notificationLines(parseMail(receiver.received[1]?.raw ?? "")),
+    ).toEqual(["ada assigned ENG-2 Pending to you"]);
+  });
+
+  test("a start that gains email turns earlier events into notifications first, so they are not emailed either", async () => {
+    const team = await emailTeam();
+    const { workspace, bob, receiver, dispatcher } = team;
+    const db = database(workspace.pool);
+    await recordEmailConfigured(db, false);
+    await assignToBob(team, "Written while no process sent email");
+
+    await prepareEmailAtStart(db, true);
+    await dispatchOnce(dispatcher());
+    expect(receiver.received).toEqual([]);
+    expect(await inboxOf(workspace, bob.credentials)).toHaveLength(1);
   });
 
   test("a restart with email configured both times skips nothing, and a notification past the delay is still emailed", async () => {
@@ -1156,6 +1211,64 @@ describe("a deactivated person", () => {
     ]);
   });
 
+  test("no digest is queued, and nothing is marked as emailed, for a person whose deactivation is in progress or has just finished", async () => {
+    const team = await emailTeam();
+    const { workspace, bob, dispatcher } = team;
+    await assignToBob(team, "Alpha");
+    const deps = dispatcher();
+    await fanOut(deps.db);
+
+    const deactivation = await workspace.pool.connect();
+    let open = true;
+    const end = async (ending: "COMMIT" | "ROLLBACK") => {
+      if (!open) return;
+      open = false;
+      await deactivation.query(ending);
+      deactivation.release();
+    };
+    onTestFinished(() => end("ROLLBACK"));
+    await deactivation.query("BEGIN");
+    await deactivation.query(
+      "UPDATE actor SET deactivated_at = now() WHERE id = $1",
+      [bob.id],
+    );
+    expect(await queueEmailDigests(deps.db, emailOf(deps))).toBe(0);
+    await end("COMMIT");
+    expect(await queueEmailDigests(deps.db, emailOf(deps))).toBe(0);
+
+    expect(await digestRows(workspace)).toEqual([]);
+    const { rows } = await workspace.pool.query(
+      "SELECT emailed_at FROM notification WHERE user_id = $1",
+      [bob.id],
+    );
+    expect(rows).toEqual([{ emailed_at: null }]);
+  });
+
+  test("a reactivated person is not emailed notifications from before the reactivation, and is emailed the next one", async () => {
+    const team = await emailTeam();
+    const { workspace, bob, receiver, dispatcher } = team;
+    await assignToBob(team, "Before");
+    const deps = dispatcher();
+    await fanOut(deps.db);
+    await deactivate(team, bob);
+    await act(workspace, workspace.admin, "PATCH", `/api/v1/users/${bob.id}`, {
+      deactivated: false,
+    });
+    await dispatchOnce(deps);
+    expect(receiver.received).toEqual([]);
+    const { rows } = await workspace.pool.query(
+      "SELECT emailed_at FROM notification WHERE user_id = $1",
+      [bob.id],
+    );
+    expect(rows).toEqual([{ emailed_at: null }]);
+
+    await assignToBob(team, "After");
+    await dispatchOnce(deps);
+    expect(notificationLines(onlyMail(receiver))).toEqual([
+      "ada assigned ENG-2 After to you",
+    ]);
+  });
+
   test("no digest is queued for a deactivated person, and their notification is not marked as emailed", async () => {
     const team = await emailTeam();
     const { workspace, bob, receiver, dispatcher } = team;
@@ -1175,14 +1288,29 @@ describe("a deactivated person", () => {
   });
 });
 
-async function untilAQueryWaitsOnALock(workspace: Workspace): Promise<void> {
-  for (;;) {
+async function untilBlockedBy(
+  workspace: Workspace,
+  holderPid: number,
+  waiter: Promise<unknown>,
+): Promise<void> {
+  let settled = false;
+  const markSettled = () => {
+    settled = true;
+  };
+  waiter.then(markSettled, markSettled);
+  const deadline = Date.now() + 5000;
+  while (Date.now() < deadline) {
+    if (settled) {
+      throw new Error("The claim finished without waiting on the held lock");
+    }
     const { rowCount } = await workspace.pool.query(
-      "SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'",
+      "SELECT 1 FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))",
+      [holderPid],
     );
     if (rowCount) return;
     await sleep(5);
   }
+  throw new Error("The claim did not wait on the held lock within 5 seconds");
 }
 
 describe("two dispatchers claiming for the same person at once", () => {
@@ -1198,23 +1326,34 @@ describe("two dispatchers claiming for the same person at once", () => {
     );
 
     const holder = await workspace.pool.connect();
-    await holder.query("BEGIN");
-    onTestFinished(async () => {
-      await holder.query("ROLLBACK");
+    let holding = true;
+    let firstClaim: Promise<number> = Promise.resolve(0);
+    const letGo = async (ending: "COMMIT" | "ROLLBACK") => {
+      if (!holding) return;
+      holding = false;
+      await holder.query(ending);
       holder.release();
+    };
+    onTestFinished(async () => {
+      await letGo("ROLLBACK");
+      await firstClaim.catch(() => undefined);
     });
+    const {
+      rows: [backend],
+    } = await holder.query<{ pid: number }>("SELECT pg_backend_pid() AS pid");
+    await holder.query("BEGIN");
     await holder.query(
       "SELECT 1 FROM notification WHERE user_id = $1 FOR UPDATE",
       [bob.id],
     );
-    const firstClaim = queueEmailDigests(deps.db, emailOf(deps));
-    await untilAQueryWaitsOnALock(workspace);
+    firstClaim = queueEmailDigests(deps.db, emailOf(deps));
+    await untilBlockedBy(workspace, backend?.pid ?? 0, firstClaim);
 
     await assignToBob(team, "In between");
     await fanOut(deps.db);
     expect(await queueEmailDigests(deps.db, emailOf(deps))).toBe(0);
 
-    await holder.query("COMMIT");
+    await letGo("COMMIT");
     expect(await firstClaim).toBe(1);
     expect(await queueEmailDigests(deps.db, emailOf(deps))).toBe(0);
     await dispatchOnce(deps);
@@ -1222,7 +1361,7 @@ describe("two dispatchers claiming for the same person at once", () => {
       "ada assigned ENG-1 Past the delay to you",
     ]);
     expect(await digestRows(workspace)).toMatchObject([{ state: "succeeded" }]);
-  });
+  }, 15_000);
 });
 
 describe("SMTP replies", () => {
@@ -1241,6 +1380,15 @@ describe("SMTP replies", () => {
       await makeDigestsDue(team.workspace);
       await dispatchOnce(deps);
       expect(team.receiver.dataAttempts()).toBe(attempt);
+      const scheduledDelay = chatRetryDelaysSeconds[attempt - 1];
+      if (scheduledDelay === undefined) continue;
+      const {
+        rows: [waiting],
+      } = await team.workspace.pool.query<{ seconds: number }>(
+        "SELECT extract(epoch FROM next_attempt_at - now())::float8 AS seconds FROM notification_email WHERE state = 'pending'",
+      );
+      expect(waiting?.seconds).toBeGreaterThan(scheduledDelay - 30);
+      expect(waiting?.seconds).toBeLessThanOrEqual(scheduledDelay);
     }
     expect(await digestRows(team.workspace)).toMatchObject([
       { state: "dead", attempt: chatMaxAttempts, lastStatus: 451 },
