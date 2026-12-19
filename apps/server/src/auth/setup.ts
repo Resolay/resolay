@@ -13,6 +13,7 @@ import { actorCreated } from "../events/actor-events.ts";
 import { type EventActor, transactWithEvents } from "../events/log.ts";
 import { audit } from "./audit.ts";
 import { hashPassword, randomUrlToken, sameHash, sha256 } from "./secrets.ts";
+import type { ClientInfo } from "./sessions.ts";
 
 export async function prepareSetup(
   db: Database,
@@ -48,7 +49,9 @@ export type BootstrapResult =
 export async function bootstrapWorkspace(
   db: Database,
   request: BootstrapRequest,
-  proof: { kind: "setup-token"; token: string } | { kind: "shell" },
+  proof:
+    | { kind: "setup-token"; token: string; client: ClientInfo }
+    | { kind: "shell" },
 ): Promise<BootstrapResult> {
   const passwordHash = await hashPassword(request.admin.password);
   const { result } = await transactWithEvents<BootstrapResult>(
@@ -95,6 +98,9 @@ export async function bootstrapWorkspace(
       await audit(tx, {
         action: "setup",
         outcome: "success",
+        ...(proof.kind === "shell"
+          ? { actorId: null }
+          : { actorId: created.user.id, client: proof.client }),
         userId: created.user.id,
         detail: { via: proof.kind },
       });

@@ -175,10 +175,11 @@ export function registerUserRoutes(
           .set({ acceptedAt: sql`now()` })
           .where(eq(invite.id, row.id));
         await audit(tx, {
-          action: "invite-accept",
+          action: "inviteAccept",
           outcome: "success",
+          actorId: created.user.id,
           userId: created.user.id,
-          ip: client.ip,
+          client,
           detail: { inviteId: row.id },
         });
         const sessionId = await startSession(tx, created.user.id, client);
@@ -245,11 +246,12 @@ export function registerUserRoutes(
         }
       }
       await audit(tx, {
-        action: "user-update",
+        action: "userUpdate",
         outcome: "success",
+        actorId: auth.user.id,
         userId: id,
-        ip: clientInfo(c).ip,
-        detail: { by: auth.user.id, ...change },
+        client: clientInfo(c),
+        detail: change,
       });
       const after = toUser(one(await usersQuery(tx).where(eq(actor.id, id))));
       return {
@@ -274,7 +276,7 @@ export function registerUserRoutes(
     const settings = await db.transaction((tx) =>
       applyPasswordSignIn(tx, passwordSignIn, {
         userId: auth.user.id,
-        ip: clientInfo(c).ip,
+        client: clientInfo(c),
       }),
     );
     if (settings === "sign-in-lockout") {
