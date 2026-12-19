@@ -1,12 +1,6 @@
 import { randomBytes } from "node:crypto";
 import AxeBuilder from "@axe-core/playwright";
-import {
-  type Browser,
-  expect,
-  type Locator,
-  type Page,
-  test,
-} from "@playwright/test";
+import { type Browser, expect, type Page, test } from "@playwright/test";
 import {
   createProjectRoute,
   createTaskRoute,
@@ -14,6 +8,7 @@ import {
   type Project,
 } from "@resolay/schema";
 import type { Client } from "@resolay/sdk";
+import { expectFocusShown, moveFocusTo } from "./acceptance/keyboard.ts";
 import {
   appliesTo,
   type Look,
@@ -25,10 +20,7 @@ import {
   zoomedWindows,
 } from "./acceptance/screens.ts";
 import { seedAcceptanceWorld, type World } from "./acceptance/world.ts";
-import {
-  focusIndicatorOfActiveElement,
-  reflowFaults,
-} from "./acceptance/zoom.ts";
+import { reflowFaults } from "./acceptance/zoom.ts";
 import { workspaceName } from "./instance.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
@@ -259,27 +251,6 @@ async function openGardenAsAMember(page: Page) {
   ).toBeVisible();
 }
 
-async function moveFocusTo(
-  page: Page,
-  key: "Tab" | "ArrowDown",
-  target: Locator,
-  unseen: string[],
-) {
-  const focused = () =>
-    target.evaluate((element) => element === document.activeElement);
-  for (let press = 0; press < 30 && !(await focused()); press++) {
-    await page.keyboard.press(key);
-    await noteFocusIndicator(page, unseen);
-  }
-  await expect(target).toBeFocused();
-  await noteFocusIndicator(page, unseen);
-}
-
-async function noteFocusIndicator(page: Page, unseen: string[]) {
-  const missing = await page.evaluate(focusIndicatorOfActiveElement);
-  if (missing !== null && !unseen.includes(missing)) unseen.push(missing);
-}
-
 for (const look of zoomLooks) {
   test.describe(`by keyboard alone at ${look.id}`, () => {
     test.use({
@@ -291,44 +262,38 @@ for (const look of zoomLooks) {
       page,
     }) => {
       await openGardenAsAMember(page);
-      const unseen: string[] = [];
       await moveFocusTo(
         page,
         "Tab",
         page.getByRole("button", { name: "New task", exact: true }),
-        unseen,
       );
       await page.keyboard.press("Enter");
-      await expect(
+      await expectFocusShown(
+        page,
         page
           .getByRole("dialog", { name: "New task" })
           .getByRole("textbox", { name: "Title" }),
-      ).toBeFocused();
-      await noteFocusIndicator(page, unseen);
+      );
       const name = `Water the ferns ${suffix()}`;
       await page.keyboard.type(name);
       await page.keyboard.press("Enter");
       await expect(
         page.getByRole("heading", { level: 1, name, exact: true }),
       ).toBeVisible();
-      expect(unseen).toEqual([]);
     });
 
     test("Tab reaches the command menu, typing filters it, an arrow moves the active command, Enter runs it, and every stop shows a focus indicator", async ({
       page,
     }) => {
       await openGardenAsAMember(page);
-      const unseen: string[] = [];
       await moveFocusTo(
         page,
         "Tab",
         page.getByRole("button", { name: "Command menu" }),
-        unseen,
       );
       await page.keyboard.press("Enter");
       const menu = page.getByRole("dialog", { name: "Command menu" });
-      await expect(menu.getByRole("combobox")).toBeFocused();
-      await noteFocusIndicator(page, unseen);
+      await expectFocusShown(page, menu.getByRole("combobox"));
       await page.keyboard.type("go to");
       const active = menu.getByRole("option", { selected: true });
       await expect(active).toHaveText("Go to Inbox");
@@ -336,19 +301,16 @@ for (const look of zoomLooks) {
       await expect(active).toHaveText("Go to My tasks");
       await page.keyboard.press("Enter");
       await expect(page).toHaveURL(/\/my-tasks\/assigned$/);
-      expect(unseen).toEqual([]);
     });
 
     test("Tab reaches the navigation drawer, the workspace menu opens from the keyboard, an arrow reaches Settings, Enter opens it, and every stop shows a focus indicator", async ({
       page,
     }) => {
       await openGardenAsAMember(page);
-      const unseen: string[] = [];
       await moveFocusTo(
         page,
         "Tab",
         page.getByRole("button", { name: "Open navigation" }),
-        unseen,
       );
       await page.keyboard.press("Enter");
       const drawer = page.getByRole("dialog", { name: workspaceName });
@@ -356,39 +318,33 @@ for (const look of zoomLooks) {
         page,
         "Tab",
         drawer.getByRole("button", { name: workspaceName, exact: true }),
-        unseen,
       );
       await page.keyboard.press("Enter");
       await moveFocusTo(
         page,
         "ArrowDown",
         page.getByRole("menuitem", { name: "Settings" }),
-        unseen,
       );
       await page.keyboard.press("Enter");
       await expect(
         page.getByRole("heading", { level: 1, name: "Notifications" }),
       ).toBeVisible();
-      expect(unseen).toEqual([]);
     });
 
     test("Tab reaches a list row's status picker, Enter opens it, an arrow reaches In Progress, Enter changes the status, and every stop shows a focus indicator", async ({
       page,
     }) => {
       await openGardenAsAMember(page);
-      const unseen: string[] = [];
       await moveFocusTo(
         page,
         "Tab",
         page.getByRole("button", { name: "Status: Todo" }),
-        unseen,
       );
       await page.keyboard.press("Enter");
       await moveFocusTo(
         page,
         "ArrowDown",
         page.getByRole("menuitem", { name: "In Progress" }),
-        unseen,
       );
       await page.keyboard.press("Enter");
       await expect(
@@ -396,7 +352,6 @@ for (const look of zoomLooks) {
           .getByRole("region", { name: "In Progress" })
           .getByRole("button", { name: "Status: In Progress" }),
       ).toBeVisible();
-      expect(unseen).toEqual([]);
     });
   });
 }

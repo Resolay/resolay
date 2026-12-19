@@ -285,30 +285,3 @@ export function reflowFaults(): Record<ReflowRule, string[]> {
     "no text is cut off by the viewport or a clipping ancestor": cutText,
   };
 }
-
-export function focusIndicatorOfActiveElement(): string | null {
-  const focused = document.activeElement;
-  if (focused === null || focused === document.body) {
-    return "nothing has focus";
-  }
-  const name =
-    focused.getAttribute("aria-label") ??
-    (focused.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 60);
-  const description = `<${focused.tagName.toLowerCase()}> "${name}"`;
-  if (!focused.matches(":focus-visible")) {
-    return `${description} does not match :focus-visible`;
-  }
-  for (const pseudo of [null, "::before", "::after"]) {
-    const style = getComputedStyle(focused, pseudo);
-    const transparent = /rgba\(.*,\s*0\)$|transparent/.test(style.outlineColor);
-    if (
-      style.outlineStyle !== "none" &&
-      Number.parseFloat(style.outlineWidth) > 0 &&
-      !transparent
-    ) {
-      return null;
-    }
-    if (style.boxShadow !== "none") return null;
-  }
-  return `${description} has no outline or box-shadow under :focus-visible`;
-}
