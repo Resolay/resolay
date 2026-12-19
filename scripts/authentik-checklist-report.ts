@@ -26,7 +26,7 @@ export type StepResult = {
   checks: Check[];
 };
 
-export type RestoreItem = { what: string; outcome: string };
+export type RestoreItem = { what: string; outcome: string; ok: boolean };
 
 export type ChecklistReport = {
   startedAt: string;
@@ -86,10 +86,11 @@ export function notRunSteps(reason: string, at: string): StepResult[] {
   }));
 }
 
-export function allStepsPassed(report: ChecklistReport): boolean {
+export function passedAndRestored(report: ChecklistReport): boolean {
   return (
     report.steps.length === stepNumbers.length &&
-    report.steps.every((step) => step.status === "pass")
+    report.steps.every((step) => step.status === "pass") &&
+    report.restored.every((item) => item.ok)
   );
 }
 
@@ -137,7 +138,8 @@ export function renderMarkdown(report: ChecklistReport): string {
     ...(report.restored.length === 0
       ? ["- Nothing to restore."]
       : report.restored.map(
-          (item) => `- ${cell(item.what)}: ${cell(item.outcome)}`,
+          (item) =>
+            `- ${item.ok ? "" : "NOT RESTORED. "}${cell(item.what)}: ${cell(item.outcome)}`,
         )),
     "",
   ];

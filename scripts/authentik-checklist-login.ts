@@ -97,6 +97,7 @@ export async function signInAtAuthentik(
   user: AuthentikUser,
   options: {
     resolayOrigin: string;
+    authentikOrigin: string;
     leave: () => Promise<void>;
     timeoutMs?: number;
   },
@@ -115,6 +116,12 @@ export async function signInAtAuthentik(
       unsubmitted.length > 0 &&
       unsubmitted.length === observed.stages.length
     ) {
+      const origin = URL.parse(page.url())?.origin;
+      if (origin !== options.authentikOrigin) {
+        throw new AuthentikLoginError(
+          `A page at ${origin ?? "an unknown address"} asked for the sign-in of the Authentik user of ${user.variablePrefix}*, and it is not Authentik at ${options.authentikOrigin}. Nothing was typed there.`,
+        );
+      }
       const sent = await submit(page, unsubmitted, user).then(
         () => true,
         () => false,

@@ -440,6 +440,12 @@ function jitDomainOf(reader: Reader): string | null {
   return null;
 }
 
+export const debugVariablesThatPrintSecrets = [
+  "DEBUG",
+  "PWDEBUG",
+  "NODE_DEBUG",
+] as const;
+
 export function parseResolayUrl(env: NodeJS.ProcessEnv): URL {
   const { reader, finish } = readerOf(env, ["RESOLAY_URL"]);
   const url = originOf(reader, "RESOLAY_URL");
@@ -475,6 +481,21 @@ export function parseChecklistConfig(
     cwd,
     reader.text("OUTPUT_DIR") ?? "authentik-checklist-report",
   );
+  const emails = [breakGlass, secondAdmin, member, newPerson1, newPerson2]
+    .filter((person) => person !== null)
+    .map((person) => person.email.toLowerCase());
+  if (new Set(emails).size !== emails.length) {
+    reader.problem(
+      `The five ${envPrefix}*_EMAIL variables must name five different people.`,
+    );
+  }
+  for (const name of debugVariablesThatPrintSecrets) {
+    if (env[name]) {
+      reader.problem(
+        `Unset ${name}. Its debug output prints passwords, request headers and the sign-in link.`,
+      );
+    }
+  }
   finish();
   return {
     resolayUrl,

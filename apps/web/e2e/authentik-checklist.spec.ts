@@ -1,8 +1,9 @@
-import { spawn } from "node:child_process";
+import { type ChildProcess, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setTimeout as pause } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { expect, test } from "@playwright/test";
 import {
@@ -18,6 +19,7 @@ import {
   updateUserRoute,
 } from "@resolay/schema";
 import { type Client, createClient } from "@resolay/sdk";
+import { signInAtAuthentik } from "../../../scripts/authentik-checklist-login.ts";
 import type {
   ChecklistReport,
   StepResult,
@@ -116,18 +118,20 @@ async function invited(
 
 async function startWorld(login: {
   memberEmailVerified: boolean;
+  secondAdminEmailVerified?: boolean;
   passwordOnIdentification: boolean;
 }): Promise<World> {
-  const publicUrl = new URL(`http://127.0.0.1:${await claimPort(0)}`);
+  const gate = await startAccessGate();
+  const publicUrl = gate.origin;
   const instance = await startInstance({
     port: await claimPort(0),
     publicUrl,
     setupToken,
+  }).catch(async (error: unknown) => {
+    await gate.close();
+    throw error;
   });
-  const gate = await startAccessGate(
-    Number(publicUrl.port),
-    instance.listenUrl,
-  );
+  gate.forwardTo(instance.listenUrl);
   const accounts = new Map<string, FakeAccount<FakeUser>>();
   const idp = await startFakeOidcProvider(applicationSlug, {
     login: {
@@ -164,7 +168,10 @@ async function startWorld(login: {
   );
   accounts.set(
     secondAdmin.email,
-    fakeAccount(secondAdmin.email, { consent: true, emailVerified: true }),
+    fakeAccount(secondAdmin.email, {
+      consent: true,
+      emailVerified: login.secondAdminEmailVerified ?? true,
+    }),
   );
   accounts.set(
     member.email,
@@ -277,13 +284,19 @@ function variablesOf(world: World, newPersons: [string, string]) {
 function runScript(
   env: Record<string, string>,
   args: string[] = [],
+  whileRunning: (child: ChildProcess) => void = () => {},
 ): Promise<Pick<Run, "exitCode" | "stdout" | "stderr">> {
   return new Promise((resolve, reject) => {
     const child = spawn(
       process.execPath,
       ["--conditions=@resolay/source", script, ...args],
-      { cwd: repository, env: { ...process.env, ...env } },
+      {
+        cwd: repository,
+        env: { ...process.env, ...env },
+        stdio: ["ignore", "pipe", "pipe"],
+      },
     );
+    whileRunning(child);
     const output = { stdout: "", stderr: "" };
     child.stdout.on("data", (chunk: Buffer) => {
       output.stdout += chunk.toString();
@@ -300,25 +313,34 @@ function runScript(
 
 async function runChecklist(
   world: World,
-  newPersons: [string, string] = [
-    newPerson(world, true),
-    newPerson(world, false),
-  ],
+  {
+    newPersons = [newPerson(world, true), newPerson(world, false)],
+    variables: changed = {},
+    whileRunning,
+  }: {
+    newPersons?: [string, string];
+    variables?: Record<string, string>;
+    whileRunning?: (child: ChildProcess) => void;
+  } = {},
 ): Promise<Run> {
   const outputDir = mkdtempSync(join(tmpdir(), "authentik-checklist-"));
   const { secrets, variables } = variablesOf(world, newPersons);
-  const finished = await runScript({
-    ...Object.fromEntries(
-      Object.entries(variables).map(([name, value]) => [
-        `AUTHENTIK_CHECKLIST_${name}`,
-        value,
-      ]),
-    ),
-    AUTHENTIK_CHECKLIST_OUTPUT_DIR: outputDir,
-    DATABASE_URL: world.instance.databaseUrl,
-    RESOLAY_PUBLIC_URL: world.publicUrl.origin,
-    RESOLAY_SECRET_KEY: world.instance.secretKey,
-  });
+  const finished = await runScript(
+    {
+      ...Object.fromEntries(
+        Object.entries({ ...variables, ...changed }).map(([name, value]) => [
+          `AUTHENTIK_CHECKLIST_${name}`,
+          value,
+        ]),
+      ),
+      AUTHENTIK_CHECKLIST_OUTPUT_DIR: outputDir,
+      DATABASE_URL: world.instance.databaseUrl,
+      RESOLAY_PUBLIC_URL: world.publicUrl.origin,
+      RESOLAY_SECRET_KEY: world.instance.secretKey,
+    },
+    [],
+    whileRunning,
+  );
   const read = (name: string) => readFileSync(join(outputDir, name), "utf8");
   return {
     ...finished,
@@ -373,6 +395,26 @@ async function expectRestored(world: World): Promise<void> {
     const api = await world.api(person);
     expect(await api.requestAll(listIdentitiesRoute)).toEqual([]);
   }
+}
+
+async function expectFailedPreflight(
+  world: World,
+  run: Run,
+  why: string,
+): Promise<void> {
+  const reason = expect.stringContaining(why);
+  expect(run.report().preflight).toEqual({ status: "fail", reason });
+  expect(run.report().steps).toHaveLength(8);
+  for (const step of run.report().steps) {
+    expect(step).toMatchObject({ status: "not-run", reason });
+  }
+  expect(run.exitCode).toBe(1);
+  expectNoSecretIn(run);
+  const admin = await world.api();
+  expect(await admin.requestAll(listIdentityProvidersRoute)).toEqual([]);
+  expect(await admin.request(getAuthPolicyRoute)).toEqual({
+    passwordSignIn: true,
+  });
 }
 
 test.describe("the Authentik checklist script", () => {
@@ -454,23 +496,186 @@ test.describe("the Authentik checklist script", () => {
     });
     const known = newPerson(world, false);
     await invited(world, await world.api(), "known", known);
-    const run = await runChecklist(world, [known, newPerson(world, false)]);
+    const run = await runChecklist(world, {
+      newPersons: [known, newPerson(world, false)],
+    });
 
-    const reason = expect.stringContaining(
+    await expectFailedPreflight(
+      world,
+      run,
       "AUTHENTIK_CHECKLIST_NEW_PERSON_1_EMAIL already has a Resolay account",
     );
-    expect(run.report().preflight).toEqual({ status: "fail", reason });
-    expect(run.report().steps).toHaveLength(8);
-    for (const step of run.report().steps) {
-      expect(step).toMatchObject({ status: "not-run", reason });
+    expect(run.report().restored).toEqual(
+      [world.breakGlass, world.secondAdmin, world.member].map(({ email }) => ({
+        what: `The checklist's API session of ${email}`,
+        outcome: "signed out",
+        ok: true,
+      })),
+    );
+  });
+
+  test("a new person with a pending invite fails preflight, because the sign-in would accept the invite and not provision the account", async () => {
+    world = await startWorld({
+      memberEmailVerified: true,
+      passwordOnIdentification: false,
+    });
+    const invitedPerson = newPerson(world, false);
+    await (await world.api()).request(createInviteRoute, {
+      body: { email: invitedPerson },
+    });
+    const run = await runChecklist(world, {
+      newPersons: [newPerson(world, false), invitedPerson],
+    });
+
+    await expectFailedPreflight(
+      world,
+      run,
+      "AUTHENTIK_CHECKLIST_NEW_PERSON_2_EMAIL has a pending invite",
+    );
+  });
+
+  test("an API answer that redirects to another origin ends the run, and neither the access token nor a password follows the redirect", async () => {
+    world = await startWorld({
+      memberEmailVerified: true,
+      passwordOnIdentification: false,
+    });
+    world.gate.redirects.set(loginRoute.path, `${world.idp.origin}/captured`);
+    const run = await runChecklist(world);
+    world.gate.redirects.clear();
+
+    expect(run.report().preflight.status).toBe("fail");
+    expect(run.exitCode).toBe(1);
+    expect(world.idp.accessHeaderRequests).toBe(0);
+    expect(world.idp.unknownRequests).toBe(0);
+    expectNoSecretIn(run);
+  });
+
+  test("when the second admin cannot sign in through single sign-on, steps 6 and 7 are not run and password sign-in is never turned off", async () => {
+    world = await startWorld({
+      memberEmailVerified: true,
+      secondAdminEmailVerified: false,
+      passwordOnIdentification: false,
+    });
+    const run = await runChecklist(world);
+
+    expect(stepOf(run, 3).status).toBe("fail");
+    expect(stepOf(run, 5).status).toBe("not-run");
+    for (const step of [6, 7]) {
+      expect(stepOf(run, step).status).toBe("not-run");
     }
+    expect(stepOf(run, 6).reason).toContain("Password sign-in stays on");
+    expect(run.report().restored).toContainEqual({
+      what: "Password sign-in",
+      outcome: "already on, as before the run",
+      ok: true,
+    });
+    expect(run.exitCode).toBe(1);
+    await expectRestored(world);
+  });
+
+  test("a break-glass command that fails after password sign-in went off fails step 7, and password sign-in still comes back on", async () => {
+    world = await startWorld({
+      memberEmailVerified: true,
+      passwordOnIdentification: false,
+    });
+    const run = await runChecklist(world, {
+      variables: {
+        BREAK_GLASS_COMMAND: JSON.stringify([
+          process.execPath,
+          "-e",
+          "process.exit(3)",
+        ]),
+      },
+    });
+
+    expect(stepOf(run, 6).status).toBe("pass");
+    expect(stepOf(run, 7)).toMatchObject({
+      status: "fail",
+      reason: expect.stringContaining("failed with exit code 3"),
+    });
     expect(run.exitCode).toBe(1);
     expectNoSecretIn(run);
-    const admin = await world.api();
-    expect(await admin.requestAll(listIdentityProvidersRoute)).toEqual([]);
-    expect(await admin.request(getAuthPolicyRoute)).toEqual({
-      passwordSignIn: true,
+    await expectRestored(world);
+  });
+
+  test("an interruption after password sign-in went off stops the steps, turns password sign-in back on, unlinks what was linked, and exits non-zero", async () => {
+    world = await startWorld({
+      memberEmailVerified: true,
+      passwordOnIdentification: false,
     });
+    const admin = await world.api();
+    const run = await runChecklist(world, {
+      whileRunning: (child) => {
+        void (async () => {
+          while (child.exitCode === null) {
+            const policy = await admin
+              .request(getAuthPolicyRoute)
+              .catch(() => ({ passwordSignIn: true }));
+            if (!policy.passwordSignIn) {
+              child.kill("SIGINT");
+              return;
+            }
+            await pause(50);
+          }
+        })();
+      },
+    });
+
+    expect(run.stdout).toContain("Interrupted by SIGINT");
+    expect(run.exitCode).toBe(1);
+    expect(stepOf(run, 8)).toMatchObject({
+      status: "not-run",
+      reason: expect.stringContaining("interrupted by SIGINT"),
+    });
+    expect(run.report().restored).toContainEqual({
+      what: "Password sign-in",
+      outcome: "turned back on",
+      ok: true,
+    });
+    expectNoSecretIn(run);
+    await expectRestored(world);
+  });
+
+  test("the login driver types nothing on a page that is not at the Authentik origin", async ({
+    page,
+  }) => {
+    const impostor = "https://impostor.example.test";
+    await page.route(`${impostor}/**`, (route) =>
+      route.fulfill({
+        contentType: "text/html",
+        body: '<ak-stage-identification><form><input name="uidField"></form></ak-stage-identification>',
+      }),
+    );
+    await expect(
+      signInAtAuthentik(
+        page,
+        {
+          variablePrefix: "AUTHENTIK_CHECKLIST_MEMBER_",
+          login: "member@example.test",
+          password: "a password the impostor never sees",
+        },
+        {
+          resolayOrigin: "https://resolay.example.test",
+          authentikOrigin: "https://auth.example.test",
+          leave: async () => {
+            await page.goto(impostor);
+          },
+          timeoutMs: 5_000,
+        },
+      ),
+    ).rejects.toThrow(
+      "it is not Authentik at https://auth.example.test. Nothing was typed there.",
+    );
+    await expect(page.locator('input[name="uidField"]')).toHaveValue("");
+  });
+
+  test("a run with a debug variable that prints secrets refuses to start and names the variable", async () => {
+    const run = await runScript({
+      AUTHENTIK_CHECKLIST_RESOLAY_URL: "https://resolay.example.test",
+      DEBUG: "pw:api",
+    });
+    expect(run.exitCode).toBe(2);
+    expect(run.stderr).toContain("Unset DEBUG.");
   });
 
   test("a run with variables missing names every one of them and starts nothing", async () => {

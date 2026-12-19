@@ -76,6 +76,34 @@ describe("parseChecklistConfig", () => {
     }
   });
 
+  test("the five emails must name five different people, whatever their case", () => {
+    expect(
+      problemsOf({ ...complete, NEW_PERSON_2_EMAIL: "NEW-1@example.test" }),
+    ).toEqual([
+      "The five AUTHENTIK_CHECKLIST_*_EMAIL variables must name five different people.",
+    ]);
+  });
+
+  test.each(["DEBUG", "PWDEBUG", "NODE_DEBUG"])(
+    "refuses to start while %s is set, because debug output prints secrets, and does not repeat its value",
+    (name) => {
+      const problems = (() => {
+        try {
+          parseChecklistConfig(
+            { ...envOf(complete), [name]: "pw:api-value" },
+            "/work",
+          );
+        } catch (error) {
+          if (error instanceof ChecklistConfigError) return error.problems;
+        }
+        return [];
+      })();
+      expect(problems).toEqual([
+        `Unset ${name}. Its debug output prints passwords, request headers and the sign-in link.`,
+      ]);
+    },
+  );
+
   test("with nothing set, lists every required variable of the table", () => {
     const required = envSpec
       .filter((row) => row.required)

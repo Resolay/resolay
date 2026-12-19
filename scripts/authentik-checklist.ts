@@ -17,6 +17,7 @@ import {
   instanceRoute,
   listIdentitiesRoute,
   listIdentityProvidersRoute,
+  listInvitesRoute,
   listUsersRoute,
   loginRoute,
   logoutRoute,
@@ -48,10 +49,10 @@ import {
 } from "./authentik-checklist-config.ts";
 import { signInAtAuthentik } from "./authentik-checklist-login.ts";
 import {
-  allStepsPassed,
   type Check,
   type ChecklistReport,
   notRunSteps,
+  passedAndRestored,
   type Redact,
   type RestoreItem,
   redactDeep,
@@ -117,10 +118,18 @@ function recorderOf(redact: Redact, namePrefix = ""): Recorder {
   };
 }
 
+const ownedSignals = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
+
+let interruptedBy: NodeJS.Signals | null = null;
+
 async function recorded(
   recorder: Recorder,
   step: () => Promise<void>,
 ): Promise<Check[]> {
+  if (interruptedBy !== null) {
+    recorder.notRun("The step", `The run was interrupted by ${interruptedBy}.`);
+    return recorder.checks;
+  }
   try {
     await step();
   } catch (error) {
@@ -168,7 +177,11 @@ function resolayApi(config: ChecklistConfig): Client {
         headers.set(name, value);
       }
       if (session !== null) headers.set("cookie", session);
-      const response = await fetch(input, { ...init, headers });
+      const response = await fetch(input, {
+        ...init,
+        headers,
+        redirect: "error",
+      });
       const issued = response.headers
         .getSetCookie()
         .find((cookie) => cookie.startsWith(`${sessionCookieName}=`));
@@ -201,10 +214,16 @@ type SignedIn = { account: Account; api: Client; user: User };
 
 type Prepared = {
   workspaceName: string;
-  passwordSignInBefore: boolean;
   breakGlass: SignedIn;
   secondAdmin: SignedIn;
   member: SignedIn;
+};
+
+type Ledger = {
+  passwordSignInBefore: boolean | null;
+  sessions: SignedIn[];
+  providersWritten: string[];
+  stepsStarted: boolean;
 };
 
 const checklistSlugs: readonly string[] = Object.values(checklistProviders).map(
@@ -213,6 +232,7 @@ const checklistSlugs: readonly string[] = Object.values(checklistProviders).map(
 
 async function signedIn(
   config: ChecklistConfig,
+  ledger: Ledger,
   account: Account,
   prefix: "BREAK_GLASS" | "SECOND_ADMIN" | "MEMBER",
 ): Promise<SignedIn> {
@@ -221,7 +241,9 @@ async function signedIn(
     const user = await api.request(loginRoute, {
       body: { email: account.email, password: account.password },
     });
-    return { account, api, user };
+    const session = { account, api, user };
+    ledger.sessions.push(session);
+    return session;
   } catch (error) {
     throw new PreflightFailed(
       `${account.email} could not sign in with ${variable(`${prefix}_PASSWORD`)}: ${briefOf(error)}`,
@@ -258,11 +280,6 @@ async function convergedProvider(
       },
     });
   }
-  if (found.preset !== spec.preset) {
-    throw new PreflightFailed(
-      `The identity provider ${spec.slug} exists with the preset ${found.preset}, not ${spec.preset}. Delete it under Settings > Security, then run again.`,
-    );
-  }
   return admin.request(updateIdentityProviderRoute, {
     params: { id: found.id },
     body: {
@@ -282,11 +299,40 @@ async function convergedProvider(
   });
 }
 
+function redirectUriProblemOf(
+  config: ChecklistConfig,
+  provider: IdentityProvider,
+): string | null {
+  const derived = redirectUriOf(config.resolayUrl, provider.slug);
+  return provider.redirectUri === derived
+    ? null
+    : `Resolay gives the redirect URI ${provider.redirectUri} for ${provider.slug}, but ${variable("RESOLAY_URL")} gives ${derived}. Set ${variable("RESOLAY_URL")} to the public URL of the instance.`;
+}
+
+function existingProviderProblems(
+  config: ChecklistConfig,
+  existing: readonly IdentityProvider[],
+): string[] {
+  return Object.values(checklistProviders).flatMap((spec) => {
+    const found = existing.find((provider) => provider.slug === spec.slug);
+    if (found === undefined) return [];
+    if (found.preset !== spec.preset) {
+      return [
+        `The identity provider ${spec.slug} exists with the preset ${found.preset}, not ${spec.preset}. Delete it under Settings > Security, then run again.`,
+      ];
+    }
+    return redirectUriProblemOf(config, found) ?? [];
+  });
+}
+
 async function prepareProviders(
   config: ChecklistConfig,
+  ledger: Ledger,
   admin: Client,
 ): Promise<void> {
   const existing = await admin.requestAll(listIdentityProvidersRoute);
+  const problems = existingProviderProblems(config, existing);
+  if (problems.length > 0) throw new PreflightFailed(problems.join(" "));
   for (const spec of Object.values(checklistProviders)) {
     const provider = await convergedProvider(
       config,
@@ -294,17 +340,13 @@ async function prepareProviders(
       existing,
       spec,
     ).catch((error: unknown) => {
-      if (error instanceof PreflightFailed) throw error;
       throw new PreflightFailed(
         `Resolay refused the identity provider ${spec.slug}: ${briefOf(error)}`,
       );
     });
-    const derived = redirectUriOf(config.resolayUrl, spec.slug);
-    if (provider.redirectUri !== derived) {
-      throw new PreflightFailed(
-        `Resolay gives the redirect URI ${provider.redirectUri} for ${spec.slug}, but ${variable("RESOLAY_URL")} gives ${derived}. Set ${variable("RESOLAY_URL")} to the public URL of the instance.`,
-      );
-    }
+    ledger.providersWritten.push(spec.slug);
+    const problem = redirectUriProblemOf(config, provider);
+    if (problem !== null) throw new PreflightFailed(problem);
   }
 }
 
@@ -315,7 +357,10 @@ async function checklistIdentitiesOf(api: Client) {
   );
 }
 
-async function preflight(config: ChecklistConfig): Promise<Prepared> {
+async function preflight(
+  config: ChecklistConfig,
+  ledger: Ledger,
+): Promise<Prepared> {
   const instance = await resolayApi(config)
     .request(instanceRoute)
     .catch(() => {
@@ -331,13 +376,20 @@ async function preflight(config: ChecklistConfig): Promise<Prepared> {
       "Password sign-in is off. Turn it on under Settings > Security, then run again.",
     );
   }
-  const breakGlass = await signedIn(config, config.breakGlass, "BREAK_GLASS");
+  ledger.passwordSignInBefore = instance.passwordSignIn;
+  const breakGlass = await signedIn(
+    config,
+    ledger,
+    config.breakGlass,
+    "BREAK_GLASS",
+  );
   const secondAdmin = await signedIn(
     config,
+    ledger,
     config.secondAdmin,
     "SECOND_ADMIN",
   );
-  const member = await signedIn(config, config.member, "MEMBER");
+  const member = await signedIn(config, ledger, config.member, "MEMBER");
   const roleProblems = [
     breakGlass.user.breakGlass
       ? null
@@ -353,16 +405,27 @@ async function preflight(config: ChecklistConfig): Promise<Prepared> {
     throw new PreflightFailed(roleProblems.join(" "));
   }
   const users = await breakGlass.api.requestAll(listUsersRoute);
-  const taken = (["NEW_PERSON_1", "NEW_PERSON_2"] as const).filter((prefix) => {
-    const { email } =
-      prefix === "NEW_PERSON_1" ? config.newPerson1 : config.newPerson2;
-    return users.some(
-      (user) => user.email.toLowerCase() === email.toLowerCase(),
-    );
-  });
+  const invites = await breakGlass.api.requestAll(listInvitesRoute);
+  const newPeople = [
+    ["NEW_PERSON_1", config.newPerson1.email.toLowerCase()],
+    ["NEW_PERSON_2", config.newPerson2.email.toLowerCase()],
+  ] as const;
+  const namesOf = (holders: readonly { email: string }[]) =>
+    newPeople
+      .filter(([, email]) =>
+        holders.some((holder) => holder.email.toLowerCase() === email),
+      )
+      .map(([prefix]) => variable(`${prefix}_EMAIL`));
+  const taken = namesOf(users);
   if (taken.length > 0) {
     throw new PreflightFailed(
-      `${taken.map((prefix) => variable(`${prefix}_EMAIL`)).join(" and ")} already ${taken.length === 1 ? "has" : "have"} a Resolay account. No API removes an account so that its email can be provisioned again. Use a fresh Authentik user for each run.`,
+      `${taken.join(" and ")} already ${taken.length === 1 ? "has" : "have"} a Resolay account. No API removes an account so that its email can be provisioned again. Use a fresh Authentik user for each run.`,
+    );
+  }
+  const invited = namesOf(invites);
+  if (invited.length > 0) {
+    throw new PreflightFailed(
+      `${invited.join(" and ")} ${invited.length === 1 ? "has" : "have"} a pending invite, so the sign-in would accept the invite and not provision the account just in time. Revoke the invite under Settings > Members, or use another Authentik user.`,
     );
   }
   for (const { api, user } of [secondAdmin, member]) {
@@ -373,10 +436,9 @@ async function preflight(config: ChecklistConfig): Promise<Prepared> {
       );
     }
   }
-  await prepareProviders(config, breakGlass.api);
+  await prepareProviders(config, ledger, breakGlass.api);
   return {
     workspaceName: instance.workspaceName,
-    passwordSignInBefore: instance.passwordSignIn,
     breakGlass,
     secondAdmin,
     member,
@@ -385,6 +447,7 @@ async function preflight(config: ChecklistConfig): Promise<Prepared> {
 
 type Checklist = {
   config: ChecklistConfig;
+  ledger: Ledger;
   prepared: Prepared;
   browser: Browser;
   redact: Redact;
@@ -499,6 +562,7 @@ async function continueWith(
   await page.goto("/sign-in");
   await signInAtAuthentik(page, user, {
     resolayOrigin: config.resolayUrl.origin,
+    authentikOrigin: config.authentik.url.origin,
     leave: () =>
       page
         .getByRole("link", {
@@ -738,6 +802,7 @@ async function explicitLinking(
       );
       await signInAtAuthentik(page, account.authentik, {
         resolayOrigin: config.resolayUrl.origin,
+        authentikOrigin: config.authentik.url.origin,
         leave: () => link.click(),
       });
       expect(new URL(page.url()).pathname).toBe(accountSecurityPath);
@@ -784,6 +849,7 @@ async function refusedLogin(
       ...accessHeadersOf(config),
     },
     body: JSON.stringify({ email: account.email, password: account.password }),
+    redirect: "error",
   });
   const { status, title } = problemCatalog["invalid-credentials"];
   const answered = (await response.json().catch(() => ({}))) as {
@@ -972,14 +1038,65 @@ async function providerChecks(
   return checks;
 }
 
-async function restorePasswordSignIn(prepared: Prepared): Promise<boolean> {
-  const { api } = prepared.breakGlass;
-  const policy = await api.request(getAuthPolicyRoute);
-  if (policy.passwordSignIn === prepared.passwordSignInBefore) return false;
-  await api.request(updateAuthPolicyRoute, {
-    body: { passwordSignIn: prepared.passwordSignInBefore },
-  });
-  return true;
+async function restorePasswordSignIn(ledger: Ledger): Promise<boolean> {
+  const wanted = ledger.passwordSignInBefore;
+  if (wanted === null) return false;
+  const admins = ledger.sessions.filter(({ user }) => user.role === "admin");
+  const isRestored = async (api: Client) =>
+    (await api.request(getAuthPolicyRoute)).passwordSignIn === wanted;
+  let wrote = false;
+  let lastError: unknown = new Error("No admin session is open.");
+  for (const waitMs of [0, 500, 2_000]) {
+    await pause(waitMs);
+    for (const { api } of admins) {
+      try {
+        if (await isRestored(api)) return wrote;
+        await api.request(updateAuthPolicyRoute, {
+          body: { passwordSignIn: wanted },
+        });
+        wrote = true;
+        if (await isRestored(api)) return wrote;
+        lastError = new Error("The switch did not keep the restored value.");
+      } catch (error) {
+        lastError = error;
+      }
+    }
+  }
+  throw lastError;
+}
+
+async function identityIdAt(
+  api: Client,
+  provider: ProviderSpec,
+): Promise<string | null> {
+  const identities = await checklistIdentitiesOf(api);
+  return (
+    identities.find((identity) => identity.provider.slug === provider.slug)
+      ?.id ?? null
+  );
+}
+
+async function bothIdentitiesCoexist(
+  { api, user }: SignedIn,
+  firstIdentityId: string | null,
+): Promise<string> {
+  const first = checklistProviders.authentik;
+  if (firstIdentityId === null) {
+    throw new Error(
+      `${user.email} had no identity at ${first.displayName} before step 8.`,
+    );
+  }
+  const identities = await checklistIdentitiesOf(api);
+  const slugs = identities.map((identity) => identity.provider.slug).sort();
+  if (
+    slugs.join() !== [...checklistSlugs].sort().join() ||
+    !identities.some((identity) => identity.id === firstIdentityId)
+  ) {
+    throw new Error(
+      `${user.email} has ${identities.length} identities at the checklist providers (${slugs.join(", ") || "none"}), and the first one is ${identities.some((identity) => identity.id === firstIdentityId) ? "still there" : "gone"}.`,
+    );
+  }
+  return `${user.email}: the identity at ${first.displayName} is still there, with one at ${checklistProviders.genericOidc.displayName}`;
 }
 
 async function runSteps(checklist: Checklist): Promise<StepResult[]> {
@@ -1004,8 +1121,21 @@ async function runSteps(checklist: Checklist): Promise<StepResult[]> {
   withAuthentikPreset.forEach((checks, index) => {
     finish((index + 1) as StepNumber, checks);
   });
+  const adminSingleSignOnWorks = steps[4]?.status === "pass";
   const six = recorderOf(redact);
-  finish(6, await recorded(six, () => passwordSignInOff(checklist, six)));
+  finish(
+    6,
+    await recorded(six, async () => {
+      if (!adminSingleSignOnWorks) {
+        six.notRun(
+          "An admin turns Password sign-in off under Settings > Security",
+          "Step 5 did not pass, so no admin is known to sign in through single sign-on. Password sign-in stays on.",
+        );
+        return;
+      }
+      await passwordSignInOff(checklist, six);
+    }),
+  );
   const seven = recorderOf(redact);
   finish(
     7,
@@ -1016,9 +1146,13 @@ async function runSteps(checklist: Checklist): Promise<StepResult[]> {
     await eight.check(
       "Password sign-in is as it was before the run",
       async () => {
-        await restorePasswordSignIn(checklist.prepared);
-        return checklist.prepared.passwordSignInBefore ? "On" : "Off";
+        await restorePasswordSignIn(checklist.ledger);
+        return checklist.ledger.passwordSignInBefore ? "On" : "Off";
       },
+    );
+    const people = [checklist.prepared.member, checklist.prepared.secondAdmin];
+    const firstIdentityIds = await Promise.all(
+      people.map(({ api }) => identityIdAt(api, checklistProviders.authentik)),
     );
     const repeated = await providerChecks(
       checklist,
@@ -1030,58 +1164,89 @@ async function runSteps(checklist: Checklist): Promise<StepResult[]> {
       (step) => `8.${step} `,
     );
     eight.checks.push(...repeated.flat());
+    if (repeated.flat().some((check) => check.status !== "pass")) return;
+    for (const [index, person] of people.entries()) {
+      await eight.check(
+        `${person.user.email} has one identity at each provider`,
+        () => bothIdentitiesCoexist(person, firstIdentityIds[index] ?? null),
+      );
+    }
   });
   finish(8, withGenericOidc);
   return steps;
 }
 
+async function unlinkWhatTheRunLinked(
+  { api, user }: SignedIn,
+  attempt: (what: string, act: () => Promise<string>) => Promise<void>,
+): Promise<void> {
+  let linked: Awaited<ReturnType<typeof checklistIdentitiesOf>> = [];
+  await attempt(
+    `Identities of ${user.email} at the checklist providers`,
+    async () => {
+      linked = await checklistIdentitiesOf(api);
+      return linked.length === 0 ? "none to unlink" : `${linked.length} found`;
+    },
+  );
+  for (const identity of linked) {
+    await attempt(
+      `Identity of ${user.email} at ${identity.provider.displayName}`,
+      async () => {
+        await api.request(unlinkIdentityRoute, { params: { id: identity.id } });
+        return "unlinked";
+      },
+    );
+  }
+}
+
 async function restore(
-  { config, prepared }: Pick<Checklist, "config" | "prepared">,
+  config: ChecklistConfig,
+  ledger: Ledger,
   redact: Redact,
 ): Promise<RestoreItem[]> {
   const restored: RestoreItem[] = [];
   const attempt = async (what: string, act: () => Promise<string>) => {
-    const outcome = await act().catch(
-      (error: unknown) => `not restored: ${redact(briefOf(error))}`,
+    restored.push(
+      await act().then(
+        (outcome) => ({ what, outcome, ok: true }),
+        (error: unknown) => ({
+          what,
+          outcome: `not restored: ${redact(briefOf(error))}`,
+          ok: false,
+        }),
+      ),
     );
-    restored.push({ what, outcome });
   };
-  const wanted = prepared.passwordSignInBefore ? "on" : "off";
-  await attempt("Password sign-in", async () =>
-    (await restorePasswordSignIn(prepared))
-      ? `turned back ${wanted}`
-      : `already ${wanted}, as before the run`,
-  );
-  for (const { api, user } of [prepared.secondAdmin, prepared.member]) {
-    await attempt(
-      `Identities of ${user.email} at the checklist providers`,
-      async () => {
-        const linked = await checklistIdentitiesOf(api);
-        for (const identity of linked) {
-          await api.request(unlinkIdentityRoute, {
-            params: { id: identity.id },
-          });
-        }
-        return linked.length === 0
-          ? "none to unlink"
-          : `unlinked at ${linked.map((identity) => identity.provider.displayName).join(" and ")}`;
-      },
+  if (ledger.passwordSignInBefore !== null && ledger.sessions.length > 0) {
+    const wanted = ledger.passwordSignInBefore ? "on" : "off";
+    await attempt("Password sign-in", async () =>
+      (await restorePasswordSignIn(ledger))
+        ? `turned back ${wanted}`
+        : `already ${wanted}, as before the run`,
     );
   }
-  restored.push({
-    what: `Accounts of ${config.newPerson1.email} and ${config.newPerson2.email}`,
-    outcome:
-      "kept, because no API removes an account. Use fresh Authentik users for the next run.",
-  });
-  restored.push({
-    what: `Identity providers ${checklistSlugs.join(" and ")}`,
-    outcome: "kept, so their redirect URIs stay registered in Authentik",
-  });
-  for (const { api, user } of [
-    prepared.breakGlass,
-    prepared.secondAdmin,
-    prepared.member,
-  ]) {
+  if (ledger.stepsStarted) {
+    for (const session of ledger.sessions) {
+      if (!session.user.breakGlass) {
+        await unlinkWhatTheRunLinked(session, attempt);
+      }
+    }
+    restored.push({
+      what: `Accounts of ${config.newPerson1.email} and ${config.newPerson2.email}`,
+      outcome:
+        "kept, because no API removes an account. Use fresh Authentik users for the next run.",
+      ok: true,
+    });
+  }
+  if (ledger.providersWritten.length > 0) {
+    restored.push({
+      what: `Identity providers ${ledger.providersWritten.join(" and ")}`,
+      outcome:
+        "written by this run and kept, so their redirect URIs stay registered in Authentik",
+      ok: true,
+    });
+  }
+  for (const { api, user } of ledger.sessions) {
     await attempt(`The checklist's API session of ${user.email}`, async () => {
       await api.request(logoutRoute);
       return "signed out";
@@ -1109,44 +1274,57 @@ async function checklistReport(
     emailTrust: config.emailTrust,
     resolayUrl: config.resolayUrl.origin,
   };
-  let prepared: Prepared;
-  try {
-    prepared = await preflight(config);
-  } catch (error) {
-    const reason = `Preflight failed: ${redact(briefOf(error))}`;
-    const finishedAt = new Date().toISOString();
-    return {
-      ...head,
-      finishedAt,
-      preflight: { status: "fail", reason },
-      steps: notRunSteps(reason, finishedAt),
-      restored: [],
-    };
-  }
+  const ledger: Ledger = {
+    passwordSignInBefore: null,
+    sessions: [],
+    providersWritten: [],
+    stepsStarted: false,
+  };
+  let preflightResult: ChecklistReport["preflight"] = {
+    status: "pass",
+    reason: "",
+  };
   let steps: StepResult[] = [];
   let restored: RestoreItem[] = [];
   let browser: Browser | null = null;
-  const closeBrowser = () => void browser?.close();
-  process.once("SIGINT", closeBrowser);
-  process.once("SIGTERM", closeBrowser);
+  const interrupt = (signal: NodeJS.Signals) => {
+    if (interruptedBy === null) {
+      console.log(`Interrupted by ${signal}. Restoring before the exit.`);
+    }
+    interruptedBy = signal;
+    void browser?.close().catch(() => {});
+  };
+  for (const signal of ownedSignals) process.on(signal, interrupt);
   try {
-    browser = await chromium.launch();
-    steps = await runSteps({ config, prepared, browser, redact });
+    const prepared = await preflight(config, ledger).catch((error: unknown) => {
+      const reason = `Preflight failed: ${redact(briefOf(error))}`;
+      preflightResult = { status: "fail", reason };
+      steps = notRunSteps(reason, new Date().toISOString());
+      return null;
+    });
+    if (prepared !== null) {
+      ledger.stepsStarted = true;
+      browser = await chromium.launch({
+        handleSIGINT: false,
+        handleSIGTERM: false,
+        handleSIGHUP: false,
+      });
+      steps = await runSteps({ config, ledger, prepared, browser, redact });
+    }
   } catch (error) {
     steps = notRunSteps(
       `The run stopped: ${redact(briefOf(error))}`,
       new Date().toISOString(),
     );
   } finally {
-    restored = await restore({ config, prepared }, redact);
+    restored = await restore(config, ledger, redact);
     await browser?.close().catch(() => {});
-    process.off("SIGINT", closeBrowser);
-    process.off("SIGTERM", closeBrowser);
+    for (const signal of ownedSignals) process.off(signal, interrupt);
   }
   return {
     ...head,
     finishedAt: new Date().toISOString(),
-    preflight: { status: "pass", reason: "" },
+    preflight: preflightResult,
     steps,
     restored,
   };
@@ -1172,7 +1350,7 @@ async function main(redact: Redact): Promise<number> {
     console.log(`Restore: ${item.what}: ${item.outcome}`);
   }
   console.log(`Report: ${json} and ${markdown}`);
-  return allStepsPassed(report) ? 0 : 1;
+  return passedAndRestored(report) ? 0 : 1;
 }
 
 const redactSecrets = redactorOf(secretInputsOf(process.env));

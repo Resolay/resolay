@@ -37,6 +37,7 @@ export type FakeOidcProvider = {
   userinfoRequests: number;
   discoveryRequests: number;
   accessHeaderRequests: number;
+  unknownRequests: number;
   close(): Promise<void>;
 };
 
@@ -127,6 +128,7 @@ export async function startFakeOidcProvider(
     userinfoRequests: 0,
     discoveryRequests: 0,
     accessHeaderRequests: 0,
+    unknownRequests: 0,
     close: () =>
       new Promise((resolve, reject) =>
         server.close((error) => (error ? reject(error) : resolve())),
@@ -262,7 +264,10 @@ export async function startFakeOidcProvider(
       [`POST ${endpoints.token}`]: () => token(request, response),
       [`GET ${endpoints.userinfo}`]: () => userinfo(request, response),
     }[route];
-    if (!handled) return respond(response, 404, { error: "not_found" });
+    if (!handled) {
+      provider.unknownRequests += 1;
+      return respond(response, 404, { error: "not_found" });
+    }
     void Promise.resolve(handled()).catch((error: unknown) =>
       respond(response, 500, { error: String(error) }),
     );

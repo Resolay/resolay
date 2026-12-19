@@ -2,6 +2,7 @@ import { describe, expect, test } from "vitest";
 import {
   type ChecklistReport,
   notRunSteps,
+  passedAndRestored,
   redactDeep,
   redactorOf,
   renderMarkdown,
@@ -75,8 +76,29 @@ describe("renderMarkdown", () => {
         at,
       ),
     ],
-    restored: [{ what: "Password sign-in", outcome: "on, as before" }],
+    restored: [
+      { what: "Password sign-in", outcome: "on, as before", ok: true },
+    ],
   };
+
+  test("a run whose steps all pass still fails when something was not restored", () => {
+    const allPass: ChecklistReport = {
+      ...report,
+      steps: notRunSteps("", at).map((step) => ({ ...step, status: "pass" })),
+    };
+    expect(passedAndRestored(allPass)).toBe(true);
+    const unrestored: ChecklistReport = {
+      ...allPass,
+      restored: [
+        { what: "Password sign-in", outcome: "not restored: 503", ok: false },
+      ],
+    };
+    expect(passedAndRestored(unrestored)).toBe(false);
+    expect(renderMarkdown(unrestored)).toContain(
+      "- NOT RESTORED. Password sign-in: not restored: 503",
+    );
+    expect(passedAndRestored(report)).toBe(false);
+  });
 
   test("renders the record table of the design doc and the restore list", () => {
     const markdown = renderMarkdown(report);
