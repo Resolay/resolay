@@ -78,6 +78,18 @@ export function newestShownId(
   return serverOrder[0]?.id ?? null;
 }
 
+export const unreadBadgePageSize = 100;
+
+export function unreadBadgeOf(page: {
+  data: readonly unknown[];
+  nextCursor: string | null;
+}): string | null {
+  if (page.nextCursor !== null || page.data.length >= unreadBadgePageSize) {
+    return `${unreadBadgePageSize - 1}+`;
+  }
+  return page.data.length === 0 ? null : String(page.data.length);
+}
+
 export function firstWakeAt(
   items: readonly Pick<Notification, "snoozedUntilAt">[],
 ): number | null {
