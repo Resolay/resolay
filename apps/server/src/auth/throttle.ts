@@ -127,13 +127,20 @@ export async function enforceFailureLimits(
   return retryAfter;
 }
 
+export function lockAccountFailureLimit(
+  tx: Transaction,
+  userId: string,
+): Promise<void> {
+  return lockWindowKey(tx, `account-failures:${userId}`);
+}
+
 export async function enforceAccountFailureLimit(
   tx: Transaction,
   attempt: AccountAttempt,
   reason: AccountFailureReason,
   ip: string | null,
 ): Promise<number | null> {
-  await lockWindowKey(tx, `account-failures:${attempt.userId}`);
+  await lockAccountFailureLimit(tx, attempt.userId);
   const sameAccount = eq(authAudit.userId, attempt.userId);
   const failedForReason = and(
     eq(authAudit.outcome, "failure"),

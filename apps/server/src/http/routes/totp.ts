@@ -29,6 +29,7 @@ import {
   issueEnrollmentToken,
   lockEnrolledTotp,
   lockEnrollmentState,
+  lockTotpAccount,
   newTotpSecret,
   openEnrollmentToken,
   otpauthUri,
@@ -319,6 +320,7 @@ export function registerTotpRoutes(
       detail: {},
     };
     const outcome = await db.transaction(async (tx) => {
+      await lockTotpAccount(tx, userId);
       const enrolled = await lockEnrolledTotp(tx, userId);
       if (!enrolled) return { outcome: "invalid" } as const;
       const check = await checkCode(tx, attempt, ip, enrolled, code, ["totp"]);

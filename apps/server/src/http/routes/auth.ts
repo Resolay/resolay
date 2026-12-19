@@ -29,6 +29,7 @@ import {
   type Attempt,
   enforceAccountFailureLimit,
   enforceFailureLimits,
+  lockAccountFailureLimit,
 } from "../../auth/throttle.ts";
 import {
   anySecondFactor,
@@ -113,6 +114,10 @@ async function withSecondFactor(
   if (initialVerdict.outcome !== "success") return initialVerdict;
   const userId = initialVerdict.account.id;
   await lockTotpAccount(tx, userId);
+  const enrolled = await lockEnrolledTotp(tx, userId);
+  if (enrolled && code !== undefined) {
+    await lockAccountFailureLimit(tx, userId);
+  }
   const [[account], passwordSignIn] = await Promise.all([
     loginAccounts(tx).where(eq(appUser.actorId, userId)),
     passwordSignInOf(tx),
@@ -123,7 +128,6 @@ async function withSecondFactor(
     passwordSignIn,
   );
   if (verdict.outcome !== "success") return verdict;
-  const enrolled = await lockEnrolledTotp(tx, userId);
   if (!enrolled) return verdict;
   if (code === undefined) return { outcome: "totp-required" };
   const blockedFor = await enforceAccountFailureLimit(

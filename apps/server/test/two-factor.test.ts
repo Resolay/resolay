@@ -7,6 +7,7 @@ import { verifyPassword } from "../src/auth/secrets.ts";
 import {
   accountFailureLimit,
   failureWindowMinutes,
+  lockAccountFailureLimit,
 } from "../src/auth/throttle.ts";
 import {
   base32Decode,
@@ -97,7 +98,7 @@ async function requestDuringChange(
     beforeCommit?: (tx: Transaction) => unknown;
   },
 ): Promise<Sent> {
-  let pending: Promise<Sent> | undefined;
+  let settled: Promise<unknown> | undefined;
   try {
     const { response } = await database(pool).transaction(async (tx) => {
       await lock(tx);
@@ -106,8 +107,7 @@ async function requestDuringChange(
       );
       const { pid } = one(rows);
       const response = request();
-      pending = response;
-      void Promise.allSettled([response]);
+      settled = Promise.allSettled([response]);
       await vi.waitFor(
         async () => {
           const blocked = await pool.query(
@@ -123,7 +123,7 @@ async function requestDuringChange(
     });
     return response;
   } finally {
-    await pending;
+    await settled;
   }
 }
 
@@ -415,36 +415,65 @@ describe("signing in with two-factor authentication", () => {
     expect(sessions.rowCount).toBe(1);
   });
 
-  test("turning password sign-in off while the break-glass admin waits for the account lock denies login without spending a code or creating a session", async () => {
+  test.each([
+    { name: "account", lock: lockTotpAccount },
+    { name: "account failure limit", lock: lockAccountFailureLimit },
+  ])(
+    "turning password sign-in off while the break-glass admin waits for the $name lock denies login without spending a code or creating a session",
+    async ({ lock }) => {
+      const workspace = await clockedWorkspace();
+      const userId = await adminId(workspace);
+      const { recoveryCodes } = await enroll(
+        workspace,
+        workspace.admin,
+        adminPassword,
+      );
+      const [code = ""] = recoveryCodes;
+      const signedIn = await requestDuringChange(workspace, {
+        lock: (tx) => lock(tx, userId),
+        request: () => signIn(workspace.app, { ...root, code }),
+        beforeCommit: (tx) =>
+          updateWorkspaceSettings(tx, { passwordSignIn: false }),
+      });
+      refusedWith(signedIn, 401, "invalid-credentials");
+      expect(signedIn.sessionId).toBeNull();
+      expect(await lastLoginRow(workspace, root.email)).toEqual({
+        outcome: "denied",
+        user_id: userId,
+        detail: { email: root.email, reason: "local-login-disabled" },
+      });
+      const sessions = await workspace.pool.query(
+        "SELECT 1 FROM web_session WHERE user_id = $1",
+        [userId],
+      );
+      expect(sessions.rowCount).toBe(1);
+      expect(await totpStatus(workspace, workspace.admin)).toMatchObject({
+        recoveryCodesRemaining: recoveryCodes.length,
+      });
+    },
+  );
+
+  test("password sign-in is denied without a new session when policy turns off before a waiting login sees enrollment deleted", async () => {
     const workspace = await clockedWorkspace();
     const userId = await adminId(workspace);
-    const { recoveryCodes } = await enroll(
-      workspace,
-      workspace.admin,
-      adminPassword,
-    );
-    const [code = ""] = recoveryCodes;
+    await enroll(workspace, workspace.admin, adminPassword);
+
     const signedIn = await requestDuringChange(workspace, {
-      lock: (tx) => lockTotpAccount(tx, userId),
-      request: () => signIn(workspace.app, { ...root, code }),
-      beforeCommit: (tx) =>
-        updateWorkspaceSettings(tx, { passwordSignIn: false }),
+      lock: (tx) => lockEnrolledTotp(tx, userId),
+      request: () => signIn(workspace.app, root),
+      beforeCommit: async (tx) => {
+        await turnPasswordSignInOff(workspace);
+        await tx.execute(sql`DELETE FROM user_totp WHERE user_id = ${userId}`);
+      },
     });
     refusedWith(signedIn, 401, "invalid-credentials");
     expect(signedIn.sessionId).toBeNull();
-    expect(await lastLoginRow(workspace, root.email)).toEqual({
-      outcome: "denied",
-      user_id: userId,
-      detail: { email: root.email, reason: "local-login-disabled" },
-    });
     const sessions = await workspace.pool.query(
       "SELECT 1 FROM web_session WHERE user_id = $1",
       [userId],
     );
     expect(sessions.rowCount).toBe(1);
-    expect(await totpStatus(workspace, workspace.admin)).toMatchObject({
-      recoveryCodesRemaining: recoveryCodes.length,
-    });
+    expect(await totpStatus(workspace, workspace.admin)).toEqual(offStatus);
   });
 
   test("a wrong password gives the same response with two-factor authentication off or on, even while enrollment state is locked", async () => {
@@ -777,22 +806,24 @@ describe("signing in with two-factor authentication", () => {
     });
   });
 
-  test("a waiting request's rejection surfaces after the lock-holding transaction rolls back", async () => {
+  test("the lock-holding transaction's failure surfaces when the waiting request also rejects", async () => {
     const workspace = await clockedWorkspace();
     const userId = await adminId(workspace);
-    const requestFailure = new Error("Sign-in request failed");
+    const changeFailure = new Error("Account change failed");
+    const beforeCommit = vi.fn(() => {
+      throw changeFailure;
+    });
     await expect(
       requestDuringChange(workspace, {
         lock: (tx) => lockTotpAccount(tx, userId),
         request: async () => {
           await signIn(workspace.app, root);
-          throw requestFailure;
+          throw new Error("Sign-in request failed");
         },
-        beforeCommit: () => {
-          throw new Error("Account change failed");
-        },
+        beforeCommit,
       }),
-    ).rejects.toBe(requestFailure);
+    ).rejects.toBe(changeFailure);
+    expect(beforeCommit).toHaveBeenCalledOnce();
   });
 
   test("each person sees how many of their own recovery codes remain, whatever others have used", async () => {
