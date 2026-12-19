@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { signedInApi } from "./api.ts";
 import { authenticatorFor, turnOnTwoFactor } from "./authenticator.ts";
+import { admin, serverUrl } from "./instance.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, type Reader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
@@ -359,6 +360,54 @@ test("at 390 pixels wide the QR code, the setup key and the recovery codes fit t
     .click();
   await expect(section).toContainText("10 recovery codes left");
   await expectNoHorizontalScroll(page);
+});
+
+test("the break-glass admin without two-factor authentication sees a banner on every page, wide and narrow, whose link opens Security & access, and a member never sees it nor asks for its status", async ({
+  page,
+  browser,
+}) => {
+  const { project } = await workspace();
+  const reader = await newPerson();
+  await signIn(page, admin);
+  const banner = page.getByText(
+    "Turn on two-factor authentication for this account.",
+  );
+  await expect(banner).toBeVisible();
+  for (const path of [
+    "/inbox",
+    `/projects/${project.key}`,
+    "/settings/members",
+  ]) {
+    await page.goto(path);
+    await expect(banner).toBeVisible();
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/my-tasks/assigned");
+  await expect(banner).toBeVisible();
+  await expectNoHorizontalScroll(page);
+  await banner.getByRole("link", { name: "Go to Security & access" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Security & access", level: 1 }),
+  ).toBeVisible();
+
+  const elsewhere = await browser.newContext({ baseURL: serverUrl.origin });
+  const memberPage = await elsewhere.newPage();
+  const statusReads: string[] = [];
+  memberPage.on("request", (request) => {
+    if (new URL(request.url()).pathname === "/api/v1/me/totp") {
+      statusReads.push(request.url());
+    }
+  });
+  await signIn(memberPage, reader.credentials);
+  await memberPage.goto("/inbox");
+  await expect(
+    memberPage.getByRole("heading", { name: "Inbox" }),
+  ).toBeVisible();
+  await expect(
+    memberPage.getByText("Turn on two-factor authentication for this account."),
+  ).toHaveCount(0);
+  expect(statusReads).toEqual([]);
+  await elsewhere.close();
 });
 
 test("after the password, the code field has focus; a wrong code is refused with the same error as a wrong password, Back keeps the email, and Enter with the right code signs in", async ({

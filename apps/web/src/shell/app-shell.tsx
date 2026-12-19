@@ -1,4 +1,8 @@
-import { logoutRoute, type Project } from "@resolay/schema";
+import {
+  accountSecurityPath,
+  logoutRoute,
+  type Project,
+} from "@resolay/schema";
 import {
   useMutation,
   useQuery,
@@ -29,10 +33,12 @@ import {
   managesProject,
   meQuery,
   projectsQuery,
+  totpQuery,
   unreadInboxCountQuery,
 } from "../api.ts";
 import { renewPushAtStart } from "../browser-push.ts";
 import { forgetComposeDraft } from "../compose-draft.ts";
+import { showsTwoFactorBanner } from "../two-factor.ts";
 import { Dialog, DialogTrigger, DrawerContent } from "../ui/dialog.tsx";
 import { KeystoneMark } from "../ui/keystone-mark.tsx";
 import {
@@ -43,6 +49,7 @@ import {
   MenuSeparator,
   MenuTrigger,
 } from "../ui/menu.tsx";
+import { Banner } from "../ui/offline-banner.tsx";
 import { CommandHost, useCommandHost } from "./command-host.tsx";
 
 export function AppShell() {
@@ -73,9 +80,12 @@ export function AppShell() {
               />
             )}
           </aside>
-          <main className="min-w-0 flex-1">
-            <Outlet />
-          </main>
+          <div className="min-w-0 flex-1">
+            <TwoFactorBanner />
+            <main>
+              <Outlet />
+            </main>
+          </div>
         </div>
       ) : (
         <>
@@ -118,12 +128,27 @@ export function AppShell() {
               </>
             )}
           </header>
+          <TwoFactorBanner />
           <main>
             <Outlet />
           </main>
         </>
       )}
     </CommandHost>
+  );
+}
+
+function TwoFactorBanner() {
+  const { data: me } = useSuspenseQuery(meQuery);
+  const { data: totp } = useQuery({ ...totpQuery, enabled: me.breakGlass });
+  if (!showsTwoFactorBanner(me, totp)) return null;
+  return (
+    <Banner>
+      Turn on two-factor authentication for this account.{" "}
+      <Link to={accountSecurityPath} className="font-medium text-ink underline">
+        Go to Security &amp; access
+      </Link>
+    </Banner>
   );
 }
 
