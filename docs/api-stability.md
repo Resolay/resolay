@@ -4,10 +4,12 @@
 
 ## What the check compares
 
-The check compares two generated files with the same files at the previous release tag:
+The check compares two generated files against the previous release:
 
 - [`packages/schema/openapi.json`](https://github.com/Resolay/resolay/blob/main/packages/schema/openapi.json), which a running server answers at `GET /api/v1/openapi.json`.
 - [`packages/mcp/tools.json`](https://github.com/Resolay/resolay/blob/main/packages/mcp/tools.json), the MCP tool names and input schemas.
+
+The check reads the baseline files from the previous release tag. Since `v0.3.0` predates `tools.json`, it uses the pinned `packages/mcp/tools.v0.3.0.json` generated from that release's sources.
 
 It fails on a breaking change that the two files show, unless the change removes an item that the previous release marks as deprecated. For every request parameter, request body, and MCP tool input it compares the schemas in depth. These all fail:
 
@@ -17,7 +19,7 @@ It fails on a breaking change that the two files show, unless the change removes
 - A removed enum value or union alternative.
 - A tightened limit or a new or changed pattern.
 
-The check compares event payloads defined in the OpenAPI document. An existing response union can gain a tagged object variant if its discriminator value is distinct from the existing variants. Changes to those existing variants still go through the OpenAPI comparison.
+The check compares event payloads defined in the OpenAPI document. An existing response union can gain a tagged object variant if its discriminator value is distinct and it preserves every property required by all released variants, with compatible schemas. Changes to existing variants still go through the OpenAPI comparison.
 
 A removal ships in a minor release. A patch release removes nothing.
 
@@ -29,7 +31,7 @@ pnpm --filter @resolay/mcp tools   # regenerate packages/mcp/tools.json
 pnpm api:check
 ```
 
-`pnpm api:check` needs the full history and the release tags. In a shallow clone, run `git fetch --unshallow --tags` first. It runs on Linux and macOS and needs `curl` and `tar`.
+Run `git fetch --tags` in a full clone before running `pnpm api:check` locally. In a shallow clone, get the full history and tags with `git fetch --unshallow --tags`. The check runs on Linux and macOS and needs `curl` and `tar`.
 
 The check uses oasdiff 1.46.0. Outside CI it uses that version from `PATH` if available. Otherwise it verifies and reuses the release archive in `$XDG_CACHE_HOME/resolay` or `~/.cache/resolay`. A cache miss or checksum mismatch triggers a download, which the check verifies before caching and extracting. [oasdiff](https://github.com/oasdiff/oasdiff)
 
@@ -38,6 +40,9 @@ The check uses oasdiff 1.46.0. Outside CI it uses that version from `PATH` if av
 Check these in review:
 
 - **Anything outside the two files.** Examples include an unlisted problem type, an undocumented webhook header, and event behavior outside the payload schema.
+- **Removed constraints on response array items.** Removing the `items` schema from a response array can pass.
+- **Changes to response header schemas.** A change such as a header moving from a string to an integer can pass. Removing the header fails.
+- **Newly named optional request properties in a map.** Adding an optional property with a tighter schema can pass even if the released `additionalProperties` schema already accepted that name with more values. This also applies to MCP tool inputs.
 - **The direction of a pattern change.** Replacing a request or tool input pattern fails even if it accepts more values. Removing a tool input pattern passes. Acknowledge a replacement that only widens the pattern. [Acknowledge a finding](#acknowledge-a-finding)
 - **A deprecated field that moves.** A deprecated field that moves to another schema counts as a new field there.
 

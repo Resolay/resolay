@@ -11,6 +11,7 @@ import {
   oasdiffIn,
   openApiBreakingChanges,
 } from "../../../scripts/api-check.ts";
+import { deprecated } from "../src/deprecation.ts";
 import {
   Event,
   EventsPage,
@@ -95,6 +96,67 @@ test(
         document(meRoute, meWithAnotherHuman),
       ),
     ).toContain("response-body-one-of-added");
+  },
+);
+
+const SystemMe = z.object({
+  ...Me.options[1].shape,
+  kind: z.literal("system"),
+});
+
+test.each([
+  ["scopes is missing", SystemMe.omit({ scopes: true })],
+  ["projects is null", SystemMe.extend({ projects: z.null() })],
+  [
+    "projects can contain strings",
+    SystemMe.extend({ projects: z.array(z.string()) }),
+  ],
+])(
+  "fails when the generated Me gains a system variant where %s",
+  comparingGeneratedResponses,
+  (_, system) => {
+    const extended = z
+      .discriminatedUnion("kind", [...Me.options, system])
+      .openapi("Me");
+    expect(
+      breakingChangeIds(document(meRoute, Me), document(meRoute, extended)),
+    ).toContain("response-body-one-of-added");
+  },
+);
+
+test(
+  "passes when the generated Me gains a system variant with all shared fields",
+  comparingGeneratedResponses,
+  () => {
+    const extended = z
+      .discriminatedUnion("kind", [...Me.options, SystemMe])
+      .openapi("Me");
+    expect(
+      breakingChangeIds(document(meRoute, Me), document(meRoute, extended)),
+    ).toEqual([]);
+  },
+);
+
+test(
+  "passes when a deprecated optional field is removed from a generated inline Me variant",
+  comparingGeneratedResponses,
+  () => {
+    const withLegacy = z
+      .discriminatedUnion("kind", [
+        Me.options[0].extend({
+          legacy: deprecated(z.string().optional(), "id"),
+        }),
+        Me.options[1],
+      ])
+      .openapi("Me");
+    const released = document(meRoute, withLegacy);
+    const generated = released.components?.schemas?.Me;
+    expect(generated).not.toHaveProperty("discriminator");
+    expect(generated).toHaveProperty(
+      "oneOf.0.allOf.1.properties.legacy.deprecated",
+      true,
+    );
+    expect(breakingChangeIds(released, document(meRoute, Me))).toEqual([]);
   },
 );
 

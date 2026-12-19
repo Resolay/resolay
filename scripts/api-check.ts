@@ -303,11 +303,66 @@ function counterpartIn(
   return matches.length === 1 ? matches[0] : undefined;
 }
 
+type MatchVariantTags = (
+  base: Json[],
+  head: Json[],
+  discriminator: Json | undefined,
+) => ReturnType<typeof matchByResponseTag>;
+
+function counterpartsIn(
+  keyword: string,
+  base: JsonObject,
+  head: JsonObject | undefined,
+  members: Json[],
+  matchTags: MatchVariantTags,
+): (Json | undefined)[] {
+  const headMembers = head?.[keyword];
+  if (
+    (keyword === "oneOf" || keyword === "anyOf") &&
+    Array.isArray(headMembers)
+  ) {
+    const tagged = matchTags(members, headMembers, base.discriminator);
+    if (tagged !== undefined) {
+      return tagged.indices.map((index) => headMembers[index]);
+    }
+  }
+  const counterparts = members.map((member) =>
+    counterpartIn(keyword, base, head, member),
+  );
+  if (keyword === "allOf" && Array.isArray(headMembers)) {
+    const matched = new Set(
+      counterparts.filter((member) => member !== undefined),
+    );
+    const unmatched = headMembers.filter((member) => !matched.has(member));
+    if (
+      matched.size > 0 &&
+      matched.size === members.length - 1 &&
+      unmatched.length === 1
+    ) {
+      const index = counterparts.indexOf(undefined);
+      const before = members[index];
+      const [after] = unmatched;
+      if (
+        isObject(before) &&
+        isObject(after) &&
+        before.$ref === undefined &&
+        after.$ref === undefined
+      ) {
+        counterparts[index] = after;
+      }
+    }
+  }
+  return counterparts;
+}
+
 function withoutDeprecatedPropertiesTheHeadRemoved(
   base: Json,
   head: Json | undefined,
+  matchTags: MatchVariantTags,
 ): Json {
   if (!isObject(base)) return base;
+  const rewrite = (before: Json, after: Json | undefined) =>
+    withoutDeprecatedPropertiesTheHeadRemoved(before, after, matchTags);
   const headObject = isObject(head) ? head : undefined;
   const headProperties = headObject?.properties;
   const removed =
@@ -330,7 +385,7 @@ function withoutDeprecatedPropertiesTheHeadRemoved(
               .filter(([name]) => !removed.includes(name))
               .map(([name, property]) => [
                 name,
-                withoutDeprecatedPropertiesTheHeadRemoved(
+                rewrite(
                   property,
                   isObject(headProperties) &&
                     Object.hasOwn(headProperties, name)
@@ -350,19 +405,21 @@ function withoutDeprecatedPropertiesTheHeadRemoved(
         ];
       }
       if (Array.isArray(value)) {
+        const counterparts = counterpartsIn(
+          key,
+          base,
+          headObject,
+          value,
+          matchTags,
+        );
         return [
           key,
-          value.map((member) =>
-            withoutDeprecatedPropertiesTheHeadRemoved(
-              member,
-              counterpartIn(key, base, headObject, member),
-            ),
-          ),
+          value.map((member, index) => rewrite(member, counterparts[index])),
         ];
       }
       return [
         key,
-        withoutDeprecatedPropertiesTheHeadRemoved(
+        rewrite(
           value,
           headObject !== undefined && Object.hasOwn(headObject, key)
             ? headObject[key]
@@ -407,7 +464,7 @@ function matchByResponseTag(
   base: Json[],
   head: Json[],
   discriminator: Json | undefined,
-): [Json, Json][] | undefined {
+): { name: string; indices: number[] } | undefined {
   const baseTags = base.map(responseTagsOf);
   const headTags = head.map(responseTagsOf);
   const explicitName = isObject(discriminator)
@@ -426,26 +483,86 @@ function matchByResponseTag(
     if (after.includes(undefined) || new Set(after).size !== head.length) {
       return undefined;
     }
-    const members = new Map(
-      head.map((member, index) => [after[index], member]),
-    );
-    const matched = base.flatMap((member, index): [Json, Json][] => {
-      const counterpart = members.get(before[index]);
-      return counterpart === undefined ? [] : [[member, counterpart]];
-    });
-    return matched.length === base.length ? matched : undefined;
+    const indices = before.map((value) => after.indexOf(value));
+    return indices.includes(-1) ? undefined : { name, indices };
   }
   return undefined;
+}
+
+function requiredResponseProperties(schema: Json): Map<string, Json> {
+  const parts = conjunctionOf(schema);
+  const required = new Set(parts.flatMap((part) => namesIn(part.required)));
+  return new Map(
+    [...required].map((name) => {
+      const constraints = parts.flatMap((part) =>
+        isObject(part.properties) && Object.hasOwn(part.properties, name)
+          ? [part.properties[name] ?? null]
+          : [],
+      );
+      return [
+        name,
+        constraints.length > 1
+          ? { allOf: constraints }
+          : (constraints[0] ?? {}),
+      ];
+    }),
+  );
+}
+
+function withoutTagValue(schema: Json): Json {
+  if (!isObject(schema)) return schema;
+  const { const: _const, enum: _enum, allOf, ...rest } = schema;
+  return Array.isArray(allOf)
+    ? { ...rest, allOf: allOf.map(withoutTagValue) }
+    : rest;
+}
+
+type SharedPropertyIsCompatible = (released: Json[], added: Json) => boolean;
+
+function preservesSharedResponseProperties(
+  base: Json[],
+  added: Json[],
+  tag: string,
+  compatible: SharedPropertyIsCompatible,
+): boolean {
+  if (added.length === 0) return true;
+  const released = base.map(requiredResponseProperties);
+  const shared = [...(released[0]?.keys() ?? [])].filter((name) =>
+    released.every((properties) => properties.has(name)),
+  );
+  const schemaOf = (name: string, schema: Json) =>
+    name === tag ? withoutTagValue(schema) : schema;
+  return added.every((variant) => {
+    const properties = requiredResponseProperties(variant);
+    return shared.every((name) => {
+      const property = properties.get(name);
+      return (
+        property !== undefined &&
+        compatible(
+          released.map((properties) =>
+            schemaOf(name, properties.get(name) ?? {}),
+          ),
+          schemaOf(name, property),
+        )
+      );
+    });
+  });
 }
 
 function responseUnionsOnlyGainTaggedVariants(
   base: Json | undefined,
   head: Json | undefined,
   references: WeakMap<JsonObject, string>,
+  sharedPropertyIsCompatible: SharedPropertyIsCompatible,
 ): boolean {
   if (same(base, head)) return true;
   const compatible = (before: Json | undefined, after: Json | undefined) =>
-    responseUnionsOnlyGainTaggedVariants(before, after, references);
+    responseUnionsOnlyGainTaggedVariants(
+      before,
+      after,
+      references,
+      sharedPropertyIsCompatible,
+    );
   if (Array.isArray(base) && Array.isArray(head)) {
     return base.length === head.length
       ? base.every((member, index) => compatible(member, head[index]))
@@ -458,7 +575,20 @@ function responseUnionsOnlyGainTaggedVariants(
       if (!Array.isArray(was) || !Array.isArray(value)) return false;
       const tagged = matchByResponseTag(was, value, base.discriminator);
       if (tagged !== undefined) {
-        return tagged.every(([before, after]) => compatible(before, after));
+        const added = value.filter(
+          (_, index) => !tagged.indices.includes(index),
+        );
+        return (
+          preservesSharedResponseProperties(
+            was,
+            added,
+            tagged.name,
+            sharedPropertyIsCompatible,
+          ) &&
+          tagged.indices.every((index, before) =>
+            compatible(was[before], value[index]),
+          )
+        );
       }
       if (was.length !== value.length) return false;
       const remaining = [...value];
@@ -497,6 +627,75 @@ function distinct(findings: Finding[]): Finding[] {
   );
 }
 
+function sharedPropertyDocument(properties: Json[], schemas: JsonObject): Json {
+  return {
+    openapi: "3.1.0",
+    info: { title: "Shared response property", version: "1" },
+    components: { schemas },
+    paths: Object.fromEntries(
+      properties.map((property, index) => [
+        `/shared-property-${index}`,
+        {
+          get: {
+            responses: {
+              200: {
+                description: "Response",
+                content: {
+                  "application/json": {
+                    schema: {
+                      type: "object",
+                      properties: { value: property },
+                      required: ["value"],
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      ]),
+    ),
+  };
+}
+
+function oasdiffBreakingFindings(
+  oasdiff: string,
+  work: string,
+  levelsPath: string,
+  basePath: string,
+  headPath: string,
+) {
+  const { status, stdout, stderr, error } = spawnSync(
+    oasdiff,
+    [
+      "breaking",
+      "--fail-on",
+      "WARN",
+      "--format",
+      "json",
+      "--allow-external-refs=false",
+      "--severity-levels",
+      levelsPath,
+      basePath,
+      headPath,
+    ],
+    { encoding: "utf8", cwd: work, maxBuffer: 64 * 1024 * 1024 },
+  );
+  if (status !== 0 && status !== 1) {
+    throw new Error(
+      `oasdiff exited with status ${status}: ${error?.message ?? stderr}`,
+    );
+  }
+  const findings = JSON.parse(stdout) as {
+    id: string;
+    level: number;
+    operation: string;
+    path: string;
+    text: string;
+  }[];
+  return findings.filter(({ level }) => level >= oasdiffWarningLevel);
+}
+
 export function openApiBreakingChanges(
   base: Json,
   head: Json,
@@ -515,49 +714,67 @@ export function openApiBreakingChanges(
       base,
       componentSchemasOf(base),
     );
-    writeFileSync(
-      basePath,
-      JSON.stringify(
-        withoutDeprecatedPropertiesTheHeadRemoved(comparedBase, comparedHead),
-      ),
-    );
-    writeFileSync(headPath, JSON.stringify(comparedHead));
+    const responseReferences = new WeakMap<JsonObject, string>();
+    const baseSchemas = componentSchemasOf(comparedBase);
+    const headSchemas = componentSchemasOf(comparedHead);
+    const matchTags: MatchVariantTags = (before, after, discriminator) =>
+      matchByResponseTag(
+        before.map((member) =>
+          dereferenced(member, baseSchemas, responseReferences),
+        ),
+        after.map((member) =>
+          dereferenced(member, headSchemas, responseReferences),
+        ),
+        discriminator,
+      );
     writeFileSync(levelsPath, oasdiffSeverityLevels);
-    const { status, stdout, stderr, error } = spawnSync(
-      oasdiff,
-      [
-        "breaking",
-        "--fail-on",
-        "WARN",
-        "--format",
-        "json",
-        "--allow-external-refs=false",
-        "--severity-levels",
+    const breaking = (before: Json, after: Json) => {
+      writeFileSync(basePath, JSON.stringify(before));
+      writeFileSync(headPath, JSON.stringify(after));
+      return oasdiffBreakingFindings(
+        oasdiff,
+        work,
         levelsPath,
         basePath,
         headPath,
-      ],
-      { encoding: "utf8", cwd: work, maxBuffer: 64 * 1024 * 1024 },
-    );
-    if (status !== 0 && status !== 1) {
-      throw new Error(
-        `oasdiff exited with status ${status}: ${error?.message ?? stderr}`,
       );
-    }
-    const findings = JSON.parse(stdout) as {
-      id: string;
-      level: number;
-      operation: string;
-      path: string;
-      text: string;
-    }[];
-    const responseReferences = new WeakMap<JsonObject, string>();
+    };
+    const findings = breaking(
+      withoutDeprecatedPropertiesTheHeadRemoved(
+        comparedBase,
+        comparedHead,
+        matchTags,
+      ),
+      comparedHead,
+    );
+    const sharedPropertyIsCompatible: SharedPropertyIsCompatible = (
+      released,
+      added,
+    ) => {
+      if (released.some((schema) => same(schema, added))) return true;
+      const schemas = [
+        ...new Map(
+          released.map((schema) => [canonical(schema), schema]),
+        ).values(),
+      ];
+      const compared = breaking(
+        sharedPropertyDocument(schemas, baseSchemas),
+        sharedPropertyDocument(
+          schemas.map(() => added),
+          headSchemas,
+        ),
+      );
+      const broken = new Set(compared.map(({ path }) => path));
+      return schemas.some(
+        (_, index) => !broken.has(`/shared-property-${index}`),
+      );
+    };
     const baseOperations = operationsOf(comparedBase, responseReferences);
     const headOperations = operationsOf(comparedHead, responseReferences);
     const refusedInputs = requestNarrowings(baseOperations, headOperations);
+    const compatibleResponseUnions = new Map<string, boolean>();
     return distinct([
       ...findings
-        .filter(({ level }) => level >= oasdiffWarningLevel)
         .map(({ id, operation, path, text }) => {
           const at = `${operation} ${path}`;
           return {
@@ -571,14 +788,18 @@ export function openApiBreakingChanges(
           if (id === compatibleWhereNoRequestInputIsRefused) {
             return refusedInputs.some((refused) => refused.at === at);
           }
-          return !(
-            responseUnionAdditionFindings.has(id) &&
-            responseUnionsOnlyGainTaggedVariants(
+          if (!responseUnionAdditionFindings.has(id)) return true;
+          let compatible = compatibleResponseUnions.get(at);
+          if (compatible === undefined) {
+            compatible = responseUnionsOnlyGainTaggedVariants(
               baseOperations.get(at)?.responses,
               headOperations.get(at)?.responses,
               responseReferences,
-            )
-          );
+              sharedPropertyIsCompatible,
+            );
+            compatibleResponseUnions.set(at, compatible);
+          }
+          return !compatible;
         }),
       ...refusedInputs,
     ]);
