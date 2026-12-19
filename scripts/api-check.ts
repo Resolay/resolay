@@ -253,6 +253,95 @@ function withReferenceWrappersInline(
   );
 }
 
+function isOpenObjectWithProperties(
+  schema: Json | undefined,
+): schema is JsonObject & { properties: JsonObject; required?: string[] } {
+  return (
+    isObject(schema) &&
+    schema.type === "object" &&
+    isObject(schema.properties) &&
+    (schema.required === undefined ||
+      (Array.isArray(schema.required) &&
+        schema.required.every((name) => typeof name === "string"))) &&
+    Object.keys(schema).every(
+      (key) =>
+        key === "type" ||
+        key === "properties" ||
+        key === "required" ||
+        annotationKeywords.has(key),
+    )
+  );
+}
+
+function withObjectExtensionsInline(document: Json): Json {
+  if (!isObject(document) || !isObject(document.components)) return document;
+  const schemas = componentSchemasOf(document);
+  function inline(schema: Json, ancestors: string[]): Json {
+    if (!isObject(schema)) return schema;
+    const { allOf, ...annotations } = schema;
+    if (
+      !Array.isArray(allOf) ||
+      allOf.length !== 2 ||
+      !Object.keys(annotations).every((key) => annotationKeywords.has(key))
+    ) {
+      return schema;
+    }
+    const [reference, extension] = allOf;
+    if (
+      !isObject(reference) ||
+      typeof reference.$ref !== "string" ||
+      Object.keys(reference).length !== 1 ||
+      !isOpenObjectWithProperties(extension)
+    ) {
+      return schema;
+    }
+    const [, name] = componentSchemaReference.exec(reference.$ref) ?? [];
+    const parentSchema =
+      name !== undefined && Object.hasOwn(schemas, name)
+        ? schemas[name]
+        : undefined;
+    if (
+      name === undefined ||
+      parentSchema === undefined ||
+      ancestors.includes(name)
+    ) {
+      return schema;
+    }
+    const parent = inline(parentSchema, [...ancestors, name]);
+    if (
+      !isOpenObjectWithProperties(parent) ||
+      Object.keys(extension.properties).some((key) =>
+        Object.hasOwn(parent.properties, key),
+      )
+    ) {
+      return schema;
+    }
+    const required = [
+      ...new Set([...(parent.required ?? []), ...(extension.required ?? [])]),
+    ];
+    return {
+      ...parent,
+      ...extension,
+      ...annotations,
+      properties: { ...parent.properties, ...extension.properties },
+      ...(required.length > 0 ? { required } : {}),
+    };
+  }
+
+  return {
+    ...document,
+    components: {
+      ...document.components,
+      schemas: Object.fromEntries(
+        Object.entries(schemas).map(([name, schema]) => [
+          name,
+          inline(schema, [name]),
+        ]),
+      ),
+    },
+  };
+}
+
 const keywordsHoldingAlternatives = new Set(["oneOf", "anyOf", "allOf"]);
 
 function identityAmong(
@@ -687,8 +776,14 @@ export function openApiBreakingChanges(
       comparedHead,
       matchTags,
     );
-    writeFileSync(basePath, JSON.stringify(rewrittenBase));
-    writeFileSync(headPath, JSON.stringify(comparedHead));
+    writeFileSync(
+      basePath,
+      JSON.stringify(withObjectExtensionsInline(rewrittenBase)),
+    );
+    writeFileSync(
+      headPath,
+      JSON.stringify(withObjectExtensionsInline(comparedHead)),
+    );
     const findings = oasdiffBreakingFindings(
       oasdiff,
       work,
