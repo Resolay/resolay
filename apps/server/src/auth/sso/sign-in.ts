@@ -29,8 +29,13 @@ export type FlowIntent =
   | { kind: "sign-in" }
   | { kind: "link"; userId: ActorId };
 
+export type SsoProvider = Pick<
+  OidcProvider,
+  "id" | "slug" | "emailTrust" | "jit"
+>;
+
 export type SsoRequest = {
-  provider: OidcProvider;
+  provider: SsoProvider;
   claims: SsoClaims;
   intent: FlowIntent;
   client: ClientInfo;

@@ -1,12 +1,19 @@
 import type { OpenAPIHono } from "@hono/zod-openapi";
 import {
   ClaimMapping,
+  type CreateIdentityProvider,
   canSignInWithout,
   createIdentityProviderRoute,
   deleteIdentityProviderRoute,
+  type EmailTrust,
   listIdentityProviderPresetsRoute,
   listIdentityProvidersRoute,
+  refreshIdentityProviderMetadataRoute,
+  SamlAttributeMapping,
+  type SamlSettings,
+  type UpdateIdentityProvider,
   updateIdentityProviderRoute,
+  type ValidationIssue,
 } from "@resolay/schema";
 import { and, asc, eq, gt, isNull } from "drizzle-orm";
 import { audit } from "../../auth/audit.ts";
@@ -19,17 +26,28 @@ import {
   noProviderEnabled,
 } from "../../auth/sign-in-paths.ts";
 import {
-  endpointFromFields,
+  type OidcPreset,
+  presetFieldValues,
   presets,
+  type SamlPreset,
   toPresetDefinition,
 } from "../../auth/sso/presets.ts";
 import {
+  type OidcProvider,
   parseProviderRow,
+  type SamlProvider,
   type StoredOidcConfig,
+  samlMetadataUrl,
   sealClientSecret,
   toIdentityProvider,
 } from "../../auth/sso/providers.ts";
-import { isUniqueViolation, one } from "../../db/client.ts";
+import {
+  type IdpMetadata,
+  metadataSourceOf,
+  type Read,
+  readIdpMetadata,
+} from "../../auth/sso/saml-metadata.ts";
+import { isUniqueViolation, one, type Transaction } from "../../db/client.ts";
 import {
   actor,
   identityProvider,
@@ -43,10 +61,222 @@ import { problem, validationProblem } from "../problem.ts";
 
 class SignInLockout extends Error {}
 
+type SamlMetadata = Pick<SamlSettings, "idpMetadata"> & IdpMetadata;
+
+type Refused =
+  | { refused: "validation"; errors: ValidationIssue[] }
+  | { refused: "saml-metadata-invalid"; detail: string };
+
+const protocolName = { oidc: "an OpenID Connect", saml: "a SAML" } as const;
+
+function fieldsOfOtherProtocol(
+  sent: Record<string, unknown>,
+  names: readonly string[],
+  pointer: string,
+  protocol: keyof typeof protocolName,
+): ValidationIssue[] {
+  return names
+    .filter((name) => sent[name] !== undefined)
+    .map((name) => ({
+      in: "body" as const,
+      pointer: `${pointer}/${name}`,
+      detail: `${protocolName[protocol]} provider has no ${name}.`,
+    }));
+}
+
+function claimTrustIssue(emailTrust: EmailTrust | undefined): ValidationIssue[] {
+  return emailTrust === "claim"
+    ? [
+        {
+          in: "body",
+          pointer: "/emailTrust",
+          detail:
+            "SAML has no verified-email claim. Use always or never for a SAML provider.",
+        },
+      ]
+    : [];
+}
+
+async function hasLinkedIdentities(
+  tx: Transaction,
+  providerId: string,
+): Promise<boolean> {
+  const [linked] = await tx
+    .select({ id: userIdentity.id })
+    .from(userIdentity)
+    .where(eq(userIdentity.providerId, providerId))
+    .limit(1);
+  return linked !== undefined;
+}
+
 export function registerIdentityProviderRoutes(
   app: OpenAPIHono<AppEnv>,
-  { db, publicUrl, secretKey }: AppDependencies,
+  { db, publicUrl, secretKey, egressAllow }: AppDependencies,
 ): void {
+  const readSamlMetadata = async (
+    idpMetadata: SamlSettings["idpMetadata"],
+  ): Promise<Read<SamlMetadata>> => {
+    const read = await readIdpMetadata(idpMetadata, egressAllow);
+    return read.ok
+      ? { ok: true, value: { idpMetadata, ...read.value } }
+      : read;
+  };
+
+  const samlMetadataFrom = async (
+    input: string,
+  ): Promise<Read<SamlMetadata>> => {
+    const source = metadataSourceOf(input);
+    return source.ok ? readSamlMetadata(source.value) : source;
+  };
+
+  const oidcConfigOf = (
+    preset: OidcPreset,
+    values: Record<string, string>,
+    request: CreateIdentityProvider,
+  ): { config: StoredOidcConfig; emailTrust: EmailTrust } | Refused => {
+    const errors = fieldsOfOtherProtocol(
+      request,
+      ["attributes", "allowIdpInitiated"],
+      "",
+      "oidc",
+    );
+    if (errors.length > 0) return { refused: "validation", errors };
+    const endpoint = preset.toConfig(values);
+    return {
+      emailTrust: request.emailTrust ?? preset.defaults.emailTrust,
+      config: {
+        issuer: endpoint.issuer,
+        clientId: endpoint.clientId,
+        clientSecret: sealClientSecret(secretKey, endpoint.clientSecret),
+        scopes: request.scopes ?? preset.defaults.scopes,
+        claims: ClaimMapping.parse({
+          ...preset.defaults.claims,
+          ...request.claims,
+        }),
+      },
+    };
+  };
+
+  const samlConfigOf = async (
+    preset: SamlPreset,
+    values: Record<string, string>,
+    request: CreateIdentityProvider,
+  ): Promise<{ config: SamlSettings; emailTrust: EmailTrust } | Refused> => {
+    const errors = [
+      ...fieldsOfOtherProtocol(request, ["scopes", "claims"], "", "saml"),
+      ...claimTrustIssue(request.emailTrust),
+    ];
+    if (errors.length > 0) return { refused: "validation", errors };
+    const metadata = await samlMetadataFrom(preset.toConfig(values).metadata);
+    if (!metadata.ok) {
+      return { refused: "saml-metadata-invalid", detail: metadata.detail };
+    }
+    return {
+      emailTrust: request.emailTrust ?? preset.defaults.emailTrust,
+      config: {
+        ...metadata.value,
+        spEntityId: samlMetadataUrl(publicUrl, request.slug).href,
+        attributes: SamlAttributeMapping.parse({
+          ...preset.defaults.attributes,
+          ...request.attributes,
+        }),
+        allowIdpInitiated:
+          request.allowIdpInitiated ?? preset.defaults.allowIdpInitiated,
+      },
+    };
+  };
+
+  const oidcConfigChange = async (
+    tx: Transaction,
+    current: OidcProvider,
+    change: UpdateIdentityProvider,
+  ): Promise<StoredOidcConfig | "issuer-in-use" | Refused> => {
+    const errors = fieldsOfOtherProtocol(
+      change.config ?? {},
+      ["metadata", "attributes", "allowIdpInitiated"],
+      "/config",
+      "oidc",
+    );
+    if (errors.length > 0) return { refused: "validation", errors };
+    const { issuer, clientId, clientSecret, scopes, claims } =
+      change.config ?? {};
+    if (
+      issuer !== undefined &&
+      issuer !== current.config.issuer &&
+      (await hasLinkedIdentities(tx, current.id))
+    ) {
+      return "issuer-in-use";
+    }
+    return {
+      issuer: issuer ?? current.config.issuer,
+      clientId: clientId ?? current.config.clientId,
+      scopes: scopes ?? current.config.scopes,
+      clientSecret:
+        clientSecret === undefined
+          ? current.config.clientSecret
+          : sealClientSecret(secretKey, clientSecret),
+      claims: ClaimMapping.parse({ ...current.config.claims, ...claims }),
+    };
+  };
+
+  const withMetadata = async (
+    tx: Transaction,
+    current: SamlProvider,
+    metadata: SamlMetadata | null,
+  ): Promise<SamlSettings | "issuer-in-use"> => {
+    if (!metadata) return current.config;
+    if (
+      metadata.idpEntityId !== current.config.idpEntityId &&
+      (await hasLinkedIdentities(tx, current.id))
+    ) {
+      return "issuer-in-use";
+    }
+    return { ...current.config, ...metadata };
+  };
+
+  const samlConfigChange = async (
+    tx: Transaction,
+    current: SamlProvider,
+    change: UpdateIdentityProvider,
+    metadata: SamlMetadata | null,
+  ): Promise<SamlSettings | "issuer-in-use" | Refused> => {
+    const errors = [
+      ...fieldsOfOtherProtocol(
+        change.config ?? {},
+        ["issuer", "clientId", "clientSecret", "scopes", "claims"],
+        "/config",
+        "saml",
+      ),
+      ...claimTrustIssue(change.emailTrust),
+    ];
+    if (errors.length > 0) return { refused: "validation", errors };
+    const config = await withMetadata(tx, current, metadata);
+    if (config === "issuer-in-use") return config;
+    return {
+      ...config,
+      attributes: SamlAttributeMapping.parse({
+        ...config.attributes,
+        ...change.config?.attributes,
+      }),
+      allowIdpInitiated:
+        change.config?.allowIdpInitiated ?? config.allowIdpInitiated,
+    };
+  };
+
+  const findById = async (id: string) => {
+    const [row] = await db
+      .select()
+      .from(identityProvider)
+      .where(eq(identityProvider.id, id));
+    return row ? parseProviderRow(row) : null;
+  };
+
+  const issuerInUse = (c: Parameters<typeof problem>[0]) =>
+    problem(c, "identity-provider-in-use", {
+      detail:
+        "Identities are linked to this provider, and their subjects belong to its current issuer. Add a new provider for the new issuer instead.",
+    });
+
   app.openapi(listIdentityProviderPresetsRoute, (c) => {
     const auth = authorizeHuman(c, "admin");
     if ("denied" in auth) return auth.denied;
@@ -81,22 +311,20 @@ export function registerIdentityProviderRoutes(
     if ("denied" in auth) return auth.denied;
     const request = c.req.valid("json");
     const preset = presets[request.preset];
-    const derived = endpointFromFields(preset, request.fields);
-    if (!derived.valid) {
-      const { errors } = validationProblem("json", derived.error);
+    const fields = presetFieldValues(preset, request.fields);
+    if (!fields.valid) {
+      const { errors } = validationProblem("json", fields.error);
       return problem(c, "validation", { errors });
     }
-    const { endpoint } = derived;
-    const config: StoredOidcConfig = {
-      issuer: endpoint.issuer,
-      clientId: endpoint.clientId,
-      clientSecret: sealClientSecret(secretKey, endpoint.clientSecret),
-      scopes: request.scopes ?? preset.defaults.scopes,
-      claims: ClaimMapping.parse({
-        ...preset.defaults.claims,
-        ...request.claims,
-      }),
-    };
+    const derived =
+      preset.protocol === "saml"
+        ? await samlConfigOf(preset, fields.values, request)
+        : oidcConfigOf(preset, fields.values, request);
+    if ("refused" in derived) {
+      return derived.refused === "validation"
+        ? problem(c, "validation", { errors: derived.errors })
+        : problem(c, "saml-metadata-invalid", { detail: derived.detail });
+    }
     const { passwordSignIn } = request;
     try {
       const created = await db.transaction(async (tx) => {
@@ -108,9 +336,9 @@ export function registerIdentityProviderRoutes(
               displayName: request.displayName,
               enabled: request.enabled,
               preset: preset.id,
-              protocol: "oidc",
-              config,
-              emailTrust: request.emailTrust ?? preset.defaults.emailTrust,
+              protocol: preset.protocol,
+              config: derived.config,
+              emailTrust: derived.emailTrust,
               jit: request.jit,
             })
             .returning(),
@@ -149,6 +377,15 @@ export function registerIdentityProviderRoutes(
     if ("denied" in auth) return auth.denied;
     const { id } = c.req.valid("param");
     const change = c.req.valid("json");
+    const before = await findById(id);
+    const metadataInput = change.config?.metadata;
+    const metadata =
+      before?.protocol === "saml" && metadataInput !== undefined
+        ? await samlMetadataFrom(metadataInput)
+        : null;
+    if (metadata && !metadata.ok) {
+      return problem(c, "saml-metadata-invalid", { detail: metadata.detail });
+    }
     const updated = await db.transaction(async (tx) => {
       const passwordSignIn = await lockPasswordSignIn(tx);
       const [row] = await tx
@@ -162,26 +399,11 @@ export function registerIdentityProviderRoutes(
       if (disables && !(await membersCanSignIn(tx, passwordSignIn, id))) {
         return "sign-in-lockout" as const;
       }
-      const { issuer, clientId, clientSecret, scopes, claims } =
-        change.config ?? {};
-      if (issuer !== undefined && issuer !== current.config.issuer) {
-        const [linked] = await tx
-          .select({ id: userIdentity.id })
-          .from(userIdentity)
-          .where(eq(userIdentity.providerId, id))
-          .limit(1);
-        if (linked) return "issuer-in-use" as const;
-      }
-      const config: StoredOidcConfig = {
-        issuer: issuer ?? current.config.issuer,
-        clientId: clientId ?? current.config.clientId,
-        scopes: scopes ?? current.config.scopes,
-        clientSecret:
-          clientSecret === undefined
-            ? current.config.clientSecret
-            : sealClientSecret(secretKey, clientSecret),
-        claims: ClaimMapping.parse({ ...current.config.claims, ...claims }),
-      };
+      const config =
+        current.protocol === "saml"
+          ? await samlConfigChange(tx, current, change, metadata?.value ?? null)
+          : await oidcConfigChange(tx, current, change);
+      if (config === "issuer-in-use" || "refused" in config) return config;
       const saved = one(
         await tx
           .update(identityProvider)
@@ -216,13 +438,73 @@ export function registerIdentityProviderRoutes(
         detail: lastProviderDetail("Disabling"),
       });
     }
-    if (updated === "issuer-in-use") {
-      return problem(c, "identity-provider-in-use", {
-        detail:
-          "Identities are linked to this provider, and their subjects belong to its current issuer. Add a new provider for the new issuer instead.",
-      });
+    if (updated === "issuer-in-use") return issuerInUse(c);
+    if ("refused" in updated) {
+      return updated.refused === "validation"
+        ? problem(c, "validation", { errors: updated.errors })
+        : problem(c, "saml-metadata-invalid", { detail: updated.detail });
     }
     return c.json(toIdentityProvider(updated, publicUrl), 200);
+  });
+
+  app.openapi(refreshIdentityProviderMetadataRoute, async (c) => {
+    const auth = authorizeHuman(c, "admin");
+    if ("denied" in auth) return auth.denied;
+    const { id } = c.req.valid("param");
+    const before = await findById(id);
+    if (!before) return problem(c, "not-found");
+    if (before.protocol !== "saml") {
+      return problem(c, "validation", {
+        errors: [
+          {
+            in: "path",
+            pointer: "/id",
+            detail: "Only a SAML provider has metadata to refresh.",
+          },
+        ],
+      });
+    }
+    const metadata = await readSamlMetadata(before.config.idpMetadata);
+    if (!metadata.ok) {
+      return problem(c, "saml-metadata-invalid", { detail: metadata.detail });
+    }
+    const refreshed = await db.transaction(async (tx) => {
+      const [row] = await tx
+        .select()
+        .from(identityProvider)
+        .where(eq(identityProvider.id, id))
+        .for("update");
+      const current = row ? parseProviderRow(row) : null;
+      if (current?.protocol !== "saml") return "not-found" as const;
+      const sameSource =
+        JSON.stringify(current.config.idpMetadata) ===
+        JSON.stringify(before.config.idpMetadata);
+      const config = await withMetadata(
+        tx,
+        current,
+        sameSource ? metadata.value : null,
+      );
+      if (config === "issuer-in-use") return config;
+      const saved = one(
+        await tx
+          .update(identityProvider)
+          .set({ config })
+          .where(eq(identityProvider.id, id))
+          .returning(),
+      );
+      await audit(tx, {
+        action: "identity-provider-change",
+        outcome: "success",
+        userId: auth.user.id,
+        providerId: id,
+        ip: clientInfo(c).ip,
+        detail: { change: "refresh-metadata", slug: current.slug },
+      });
+      return parseProviderRow(saved);
+    });
+    if (refreshed === "not-found") return problem(c, "not-found");
+    if (refreshed === "issuer-in-use") return issuerInUse(c);
+    return c.json(toIdentityProvider(refreshed, publicUrl), 200);
   });
 
   app.openapi(deleteIdentityProviderRoute, async (c) => {

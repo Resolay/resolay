@@ -164,6 +164,10 @@ export const listIdentityProviderPresetsRoute = createRoute({
   },
 });
 
+const samlMetadataInvalidResponse = problemResponse(
+  "saml-metadata-invalid: the SAML identity provider's metadata could not be fetched or read. `detail` says why.",
+);
+
 const identityProviderBody = {
   content: { "application/json": { schema: IdentityProvider } },
 };
@@ -208,6 +212,7 @@ export const createIdentityProviderRoute = createRoute({
     409: problemResponse(
       "slug-taken: another provider has this slug. sign-in-lockout: passwordSignIn is false and no provider would be enabled, this one included.",
     ),
+    422: samlMetadataInvalidResponse,
   },
 });
 
@@ -230,8 +235,9 @@ export const updateIdentityProviderRoute = createRoute({
     403: adminOnlyResponse,
     404: problemResponse("No such provider."),
     409: problemResponse(
-      "identity-provider-in-use: identities are linked to the provider, so its issuer cannot change. sign-in-lockout: disabling the only enabled provider while password sign-in is off would leave members no way to sign in.",
+      "identity-provider-in-use: identities are linked to the provider, so its issuer, or for SAML its entity ID, cannot change. sign-in-lockout: disabling the only enabled provider while password sign-in is off would leave members no way to sign in.",
     ),
+    422: samlMetadataInvalidResponse,
   },
 });
 
@@ -252,5 +258,97 @@ export const deleteIdentityProviderRoute = createRoute({
     409: problemResponse(
       "sign-in-lockout: the provider is the only enabled one while password sign-in is off, so members would have no way to sign in. identity-provider-in-use: an active person would have no way to sign in without this provider, with no identity at another enabled provider and no password while password sign-in is on.",
     ),
+  },
+});
+
+export const samlFlowCookieName = "resolay_saml_flow";
+
+const formMediaType = "application/x-www-form-urlencoded";
+export const samlMetadataMediaType = "application/samlmetadata+xml";
+
+export const samlStartRoute = createRoute({
+  method: "get",
+  path: "/api/v1/auth/saml/{slug}/start",
+  operationId: "startSamlSignOn",
+  request: { params: providerParams },
+  responses: {
+    302: redirectResponse(
+      `Redirects to the identity provider with an authentication request and ${flowCookieNote}.`,
+    ),
+    400: validationResponse,
+    404: problemResponse("No enabled SAML identity provider has this slug."),
+  },
+});
+
+export const samlAcsRoute = createRoute({
+  method: "post",
+  path: "/api/v1/auth/saml/{slug}/acs",
+  operationId: "finishSamlSignOn",
+  description:
+    "The assertion consumer service. The identity provider's page posts the response here from the person's browser, so this route accepts a request from another origin.",
+  request: {
+    params: providerParams,
+    body: {
+      required: true,
+      content: {
+        [formMediaType]: {
+          schema: z.object({
+            SAMLResponse: z.string().min(1).openapi({
+              description: "The base64 SAML response, signed by the provider.",
+            }),
+            RelayState: z.string().optional().openapi({
+              description: "Ignored.",
+            }),
+          }),
+        },
+      },
+    },
+  },
+  responses: {
+    302: redirectResponse(
+      `A sign-in goes to the app and sets the session cookie, or, when refused, goes to \`/sign-in?denied={reason}\`. A link goes to \`${accountSecurityPath}?link={slug}&result={result}\`, where \`result\` is \`linked\` or the reason it was refused. A link whose starting session has ended goes to \`/sign-in?denied=session-changed\`. The response and its assertion must both be signed by the provider, name this route as destination and recipient, name this provider's metadata URL as audience, be at most 5 minutes old, and be posted once. A response that answers a request must arrive in the browser that started it (\`state-mismatch\` otherwise). A response that answers no request is accepted only while the provider allows sign-in started at the identity provider (\`unsolicited-response\` otherwise). Any other failed check is \`response-refused\`.`,
+    ),
+    400: validationResponse,
+  },
+});
+
+export const samlMetadataRoute = createRoute({
+  method: "get",
+  path: "/api/v1/auth/saml/{slug}/metadata",
+  operationId: "getSamlServiceProviderMetadata",
+  request: { params: providerParams },
+  responses: {
+    200: {
+      description:
+        "The service provider metadata for this provider: the entity ID, which is this URL, the assertion consumer service with the HTTP-POST binding, and the email address name ID format. It is not signed.",
+      content: { [samlMetadataMediaType]: { schema: z.string() } },
+    },
+    400: validationResponse,
+    404: problemResponse("No SAML identity provider has this slug."),
+  },
+});
+
+export const refreshIdentityProviderMetadataRoute = createRoute({
+  method: "post",
+  path: "/api/v1/admin/identity-providers/{id}/refresh-metadata",
+  operationId: "refreshIdentityProviderMetadata",
+  security: authenticated,
+  request: { params: z.object({ id: IdentityProviderId }) },
+  responses: {
+    200: {
+      description:
+        "The SAML provider, with the signing certificates and sign-on URL read again from its metadata. A metadata URL is fetched again.",
+      ...identityProviderBody,
+    },
+    400: problemResponse(
+      "The ID is malformed, or the provider is not a SAML provider.",
+    ),
+    401: unauthenticatedResponse,
+    403: adminOnlyResponse,
+    404: problemResponse("No such provider."),
+    409: problemResponse(
+      "identity-provider-in-use: identities are linked to the provider, and the metadata now names another entity ID.",
+    ),
+    422: samlMetadataInvalidResponse,
   },
 });

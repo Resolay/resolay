@@ -91,6 +91,10 @@ import {
   listIdentitiesRoute,
   listIdentityProviderPresetsRoute,
   listIdentityProvidersRoute,
+  refreshIdentityProviderMetadataRoute,
+  samlAcsRoute,
+  samlMetadataRoute,
+  samlStartRoute,
   ssoCallbackRoute,
   ssoStartRoute,
   unlinkIdentityRoute,
@@ -176,6 +180,9 @@ export const contractRoutes = [
   signInWithLinkRoute,
   ssoStartRoute,
   ssoCallbackRoute,
+  samlStartRoute,
+  samlAcsRoute,
+  samlMetadataRoute,
   meRoute,
   listTokensRoute,
   createTokenRoute,
@@ -278,6 +285,7 @@ export const contractRoutes = [
   listIdentityProvidersRoute,
   createIdentityProviderRoute,
   updateIdentityProviderRoute,
+  refreshIdentityProviderMetadataRoute,
   deleteIdentityProviderRoute,
 ] as const;
 

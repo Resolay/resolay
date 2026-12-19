@@ -95,6 +95,10 @@ export const problemCatalog = {
     status: 422,
     title: "The URL is not an allowed destination",
   },
+  "saml-metadata-invalid": {
+    status: 422,
+    title: "The identity provider's metadata could not be read",
+  },
   "actor-not-eligible": {
     status: 422,
     title: "The actor does not exist, is deactivated, or cannot take this role",

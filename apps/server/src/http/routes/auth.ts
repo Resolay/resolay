@@ -89,6 +89,7 @@ export function registerAuthRoutes(
         .select({
           slug: identityProvider.slug,
           displayName: identityProvider.displayName,
+          protocol: identityProvider.protocol,
         })
         .from(identityProvider)
         .where(eq(identityProvider.enabled, true))

@@ -6,6 +6,9 @@ import {
   IssuerUrl,
   type OidcScopes,
   type PresetId,
+  type SamlAttributeMapping,
+  type SamlEmailTrust,
+  SamlMetadataInput,
 } from "@resolay/schema";
 import { z } from "zod";
 
@@ -19,6 +22,7 @@ const fieldKinds = {
     }),
   text: z.string().trim().min(1).max(500),
   secret: ClientSecret,
+  samlMetadata: SamlMetadataInput,
 } as const;
 
 type FieldKind = keyof typeof fieldKinds;
@@ -36,11 +40,15 @@ export type OidcEndpoint = {
   clientSecret: string;
 };
 
-export type Preset<Name extends string = string> = {
+type PresetForm<Name extends string> = {
   id: PresetId;
   label: string;
   notes: string;
   fields: readonly PresetFieldDefinition<Name>[];
+};
+
+export type OidcPreset<Name extends string = string> = PresetForm<Name> & {
+  protocol: "oidc";
   toConfig(fields: Record<Name, string>): OidcEndpoint;
   defaults: {
     emailTrust: EmailTrust;
@@ -49,7 +57,21 @@ export type Preset<Name extends string = string> = {
   };
 };
 
-function definePreset<const Name extends string>(preset: Preset<Name>): Preset {
+export type SamlPreset<Name extends string = string> = PresetForm<Name> & {
+  protocol: "saml";
+  toConfig(fields: Record<Name, string>): { metadata: string };
+  defaults: {
+    emailTrust: SamlEmailTrust;
+    attributes: SamlAttributeMapping;
+    allowIdpInitiated: boolean;
+  };
+};
+
+export type Preset = OidcPreset | SamlPreset;
+
+function definePreset<const Name extends string>(
+  preset: OidcPreset<Name> | SamlPreset<Name>,
+): Preset {
   return preset;
 }
 
@@ -81,6 +103,7 @@ const clientFields = [
 export const presets: Record<PresetId, Preset> = {
   "authentik-oidc": definePreset({
     id: "authentik-oidc",
+    protocol: "oidc",
     label: "Authentik",
     notes:
       "In Authentik, create an OAuth2/OpenID provider with client type Confidential and add the redirect URI shown for this provider, then create an application that uses it. Since Authentik 2025.10 the default email scope mapping sends email_verified as false. With email trust set to claim, people still sign in through linked identities and through JIT provisioning without a domain list, but Resolay neither links existing accounts by email, accepts invites, nor applies a JIT domain list through Authentik. To allow both, add a scope mapping that sends email_verified as true for addresses you have verified, or set email trust to always if you trust every address in Authentik.",
@@ -114,6 +137,7 @@ export const presets: Record<PresetId, Preset> = {
   }),
   "generic-oidc": definePreset({
     id: "generic-oidc",
+    protocol: "oidc",
     label: "OpenID Connect",
     notes:
       "Works with any OpenID Connect provider that supports the authorization code flow with PKCE and a client secret. Register the redirect URI shown for this provider. If the provider names its claims differently, change the claim mapping.",
@@ -137,13 +161,39 @@ export const presets: Record<PresetId, Preset> = {
       claims: standardClaims,
     },
   }),
+  "generic-saml": definePreset({
+    id: "generic-saml",
+    protocol: "saml",
+    label: "SAML",
+    notes: [
+      "Works with any SAML 2.0 identity provider. Register the ACS URL shown for this provider with the HTTP-POST binding, and the metadata URL shown as the entity ID and audience. The provider must sign both the response and the assertion; Resolay refuses a response with either signature missing. Requests are not signed, and assertions must not be encrypted.",
+      "The NameID identifies the person. The email comes from the mapped email attribute, or from the NameID when its format is emailAddress.",
+      "SAML has no verified-email flag, so email trust starts at never: existing accounts are not linked by email and invites are not matched. Set it to always when the provider is the authority for its addresses.",
+      "Sign-in started at the identity provider is on by default, so a dashboard tile signs people in. Nothing ties such a response to the browser that posts it, so a forged link can sign a person in to someone else's account. The safer setting is to turn it off and point the tile at this provider's start URL, <public URL>/api/v1/auth/saml/<slug>/start.",
+      "Okta: create a SAML 2.0 app integration. Single sign-on URL: the ACS URL, which ends with /acs. Audience URI (SP Entity ID): the metadata URL. Name ID format: EmailAddress. Application username: Email. Add the attribute statements email and name. Copy the Metadata URL from the app's Sign On tab into this form. With an email NameID, a person whose email changes in Okta arrives as a new identity. To turn sign-in started at Okta off, hide the SAML app's icon under Application visibility on its General tab, and add a Bookmark App whose URL is the start URL, assigned to the same people.",
+    ].join("\n\n"),
+    fields: [
+      {
+        name: "metadata",
+        label: "Identity provider metadata",
+        help: "The provider's metadata URL, or the metadata XML itself. Resolay fetches a URL when you save and when you refresh the metadata.",
+        kind: "samlMetadata",
+      },
+    ],
+    toConfig: ({ metadata }) => ({ metadata }),
+    defaults: {
+      emailTrust: "never",
+      attributes: { email: "email", name: "name", groups: null },
+      allowIdpInitiated: true,
+    },
+  }),
 };
 
-export function endpointFromFields(
+export function presetFieldValues(
   preset: Preset,
   fields: Record<string, string>,
 ):
-  | { valid: true; endpoint: OidcEndpoint }
+  | { valid: true; values: Record<string, string> }
   | { valid: false; error: z.ZodError } {
   const shape = Object.fromEntries(
     preset.fields.map((field) => [field.name, fieldKinds[field.kind]]),
@@ -152,14 +202,15 @@ export function endpointFromFields(
     .object({ fields: z.strictObject(shape) })
     .safeParse({ fields });
   if (!parsed.success) return { valid: false, error: parsed.error };
-  const values = parsed.data.fields as Record<string, string>;
-  return { valid: true, endpoint: preset.toConfig(values) };
+  return {
+    valid: true,
+    values: parsed.data.fields as Record<string, string>,
+  };
 }
 
 export function toPresetDefinition(preset: Preset): IdentityProviderPreset {
-  return {
+  const form = {
     id: preset.id,
-    protocol: "oidc",
     label: preset.label,
     fields: preset.fields.map(({ name, label, help, kind }) => ({
       name,
@@ -167,7 +218,9 @@ export function toPresetDefinition(preset: Preset): IdentityProviderPreset {
       help,
       secret: kind === "secret",
     })),
-    defaults: preset.defaults,
     notes: preset.notes,
   };
+  return preset.protocol === "saml"
+    ? { ...form, protocol: "saml", defaults: preset.defaults }
+    : { ...form, protocol: "oidc", defaults: preset.defaults };
 }
