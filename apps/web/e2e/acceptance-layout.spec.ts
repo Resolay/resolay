@@ -1,5 +1,10 @@
-import { expect, test } from "@playwright/test";
-import { screens, showScreen, sizes } from "./acceptance/screens.ts";
+import { expect, type Locator, test } from "@playwright/test";
+import {
+  screens,
+  showScreen,
+  sizes,
+  zoomedWindows,
+} from "./acceptance/screens.ts";
 import { seedAcceptanceWorld, type World } from "./acceptance/world.ts";
 
 let world: World;
@@ -174,38 +179,105 @@ test("the selected task tab has a two pixel accent indicator", async ({
   );
 });
 
-test("composer validation preserves the footer bottom gap", async ({
+function uncoveredWhole(element: Element): string | null {
+  const box = element.getBoundingClientRect();
+  const inset = 3;
+  const points = [
+    [box.left + inset, box.top + inset],
+    [box.right - inset, box.top + inset],
+    [box.left + inset, box.bottom - inset],
+    [box.right - inset, box.bottom - inset],
+    [(box.left + box.right) / 2, (box.top + box.bottom) / 2],
+  ] as const;
+  for (const [x, y] of points) {
+    const hit = document.elementFromPoint(x, y);
+    if (hit === null || !element.contains(hit)) {
+      const shown =
+        hit === null ? "nothing" : hit.outerHTML.slice(0, 120).trim();
+      return `${element.outerHTML.slice(0, 80)} at ${Math.round(x)},${Math.round(y)} shows ${shown}`;
+    }
+  }
+  return null;
+}
+
+test("at 200% zoom of a 1280x800 window, Tab through a New task draft long enough to scroll shows each focused field and the title error whole and uncovered, and the footer stays in view and in place", async ({
   browser,
 }) => {
   await showScreen(
     browser,
-    {
-      viewport: { width: 720, height: 450 },
-      deviceScaleFactor: 2,
-      colorScheme: "light",
-    },
+    { ...zoomedWindows["1280x800"], colorScheme: "light" },
     screen("composer"),
     world,
     async (page) => {
       const dialog = page.getByRole("dialog", { name: "New task" });
+      const title = dialog.getByRole("textbox", { name: "Title" });
+      const description = dialog.getByRole("textbox", { name: "Description" });
+      const footer = ["Discard", "Cancel", "Create task"].map((name) =>
+        dialog.getByRole("button", { name, exact: true }),
+      );
       const create = dialog.getByRole("button", { name: "Create task" });
-      const gap = async () => {
-        await create.scrollIntoViewIfNeeded();
-        return dialog.evaluate((element) => {
-          const button = element.querySelector('button[type="submit"]');
-          if (button === null) throw new Error("Missing submit button");
-          return (
-            element.getBoundingClientRect().bottom -
-            button.getBoundingClientRect().bottom
-          );
-        });
+      await expect(title).toBeFocused();
+      await expect(description).toBeVisible();
+      await expect(dialog.getByLabel("Status", { exact: true })).toBeEnabled();
+      await page.keyboard.press("Tab");
+      await expect(description).toBeFocused();
+      await page.keyboard.type("Step 1: check the hero images");
+      await page.keyboard.press("Enter");
+      await page.keyboard.type("Step 2: compress them");
+      await page.keyboard.press("Enter");
+      await page.keyboard.type("Step 3: compare the page weight");
+      const hidden = await title.evaluate((field) => {
+        let scroller = field.parentElement;
+        while (
+          scroller !== null &&
+          scroller.scrollHeight <= scroller.clientHeight
+        ) {
+          scroller = scroller.parentElement;
+        }
+        return scroller?.closest('[role="dialog"]')
+          ? scroller.scrollHeight - scroller.clientHeight
+          : 0;
+      });
+      expect(hidden, "the draft scrolls inside the dialog").toBeGreaterThan(40);
+
+      const footerAt = await create.boundingBox();
+      if (footerAt === null) throw new Error("Create task is laid out");
+      const expectShownAboveTheFooter = async (target: Locator) => {
+        expect(await target.evaluate(uncoveredWhole)).toBeNull();
+        for (const button of footer) {
+          expect(await button.evaluate(uncoveredWhole)).toBeNull();
+        }
+        expect(await create.boundingBox()).toEqual(footerAt);
+        expect(
+          await dialog.evaluate(
+            (element, buttonBottom) =>
+              element.getBoundingClientRect().bottom - buttonBottom,
+            footerAt.y + footerAt.height,
+          ),
+        ).toBeGreaterThanOrEqual(12);
       };
-      const before = await gap();
-      await create.click();
-      await expect(dialog.getByText("Enter a title.")).toBeVisible();
-      const after = await gap();
-      expect(after).toBeGreaterThanOrEqual(12);
-      expect(Math.abs(after - before)).toBeLessThanOrEqual(1);
+
+      await page.keyboard.press("Shift+Tab");
+      await expect(title).toBeFocused();
+      await expectShownAboveTheFooter(title);
+      for (const field of [
+        description,
+        dialog.getByLabel("Status", { exact: true }),
+        dialog.getByLabel("Priority", { exact: true }),
+        dialog.getByLabel("Assignee", { exact: true }),
+        ...footer,
+      ]) {
+        await page.keyboard.press("Tab");
+        await expect(field).toBeFocused();
+        await expectShownAboveTheFooter(field);
+      }
+
+      await page.keyboard.press("Enter");
+      const error = dialog.getByText("Enter a title.");
+      await expect(error).toBeVisible();
+      await expect(title).toBeFocused();
+      await expectShownAboveTheFooter(title);
+      await expectShownAboveTheFooter(error);
     },
   );
 });
