@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { ListedUser, RecoveryCodes, TotpStatus } from "@resolay/schema";
-import { describe, expect, test, vi } from "vitest";
+import { sql } from "drizzle-orm";
+import { aroundEach, describe, expect, test, vi } from "vitest";
 import { verifyPassword } from "../src/auth/secrets.ts";
 import {
   accountFailureLimit,
@@ -8,12 +9,19 @@ import {
 } from "../src/auth/throttle.ts";
 import {
   base32Decode,
+  enableTotp,
   enrollmentLifetimeMinutes,
+  lockEnrolledTotp,
+  lockTotpAccount,
   recoveryCodeCount,
+  type TotpSecret,
   totpSecretBytes,
+  totpStepAt,
   totpStepSeconds,
 } from "../src/auth/totp.ts";
-import { type Credentials, type Sent, send } from "./client.ts";
+import { database, one, type Transaction } from "../src/db/client.ts";
+import { type Credentials, type Sent, secretKey, send } from "./client.ts";
+import type { TestDatabase } from "./database.ts";
 import {
   addAgent,
   addUser,
@@ -74,6 +82,62 @@ const offStatus = {
   createdAt: null,
   recoveryCodesRemaining: 0,
 };
+
+async function requestDuringChange(
+  { pool }: ClockedWorkspace,
+  {
+    lock,
+    request,
+    beforeCommit,
+  }: {
+    lock: (tx: Transaction) => Promise<unknown>;
+    request: () => Promise<Sent>;
+    beforeCommit?: (tx: Transaction) => unknown;
+  },
+): Promise<Sent> {
+  let settled: Promise<unknown> | undefined;
+  try {
+    const { response } = await database(pool).transaction(async (tx) => {
+      await lock(tx);
+      const { rows } = await tx.execute<{ pid: number }>(
+        sql`SELECT pg_backend_pid() AS pid`,
+      );
+      const { pid } = one(rows);
+      const response = request();
+      settled = response.catch(() => {});
+      await vi.waitFor(
+        async () => {
+          const blocked = await pool.query(
+            "SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND $1 = ANY(pg_blocking_pids(pid))",
+            [pid],
+          );
+          expect(blocked.rowCount).toBe(1);
+        },
+        { timeout: 3000 },
+      );
+      await beforeCommit?.(tx);
+      return { response };
+    });
+    return await response;
+  } finally {
+    await settled;
+  }
+}
+
+describe("two-factor test workspaces", () => {
+  let pool: TestDatabase["pool"];
+
+  aroundEach(async (runTest) => {
+    await runTest();
+    expect(pool.totalCount).toBe(0);
+    expect(pool.ended).toBe(true);
+  });
+
+  test("a two-factor workspace closes all its database connections when its test finishes", async () => {
+    ({ pool } = await clockedWorkspace());
+    expect(pool.totalCount).toBeGreaterThan(0);
+  });
+});
 
 describe("turning two-factor authentication on", () => {
   test("the password starts an enrollment that stores nothing, and a current code from its secret turns two-factor authentication on and answers ten recovery codes", async () => {
@@ -140,6 +204,36 @@ describe("turning two-factor authentication on", () => {
     }
     expect(await totpStatus(workspace, workspace.admin)).toEqual(offStatus);
     expect(await auditRows(workspace, "totpEnable")).toEqual([]);
+  });
+
+  test("an enrollment token that expires while confirmation waits for the account lock is refused", async () => {
+    const workspace = await clockedWorkspace();
+    const userId = await adminId(workspace);
+    const enrollment = await startEnrollment(
+      workspace,
+      workspace.admin,
+      adminPassword,
+    );
+    passSteps(
+      workspace.clock,
+      (enrollmentLifetimeMinutes * 60) / totpStepSeconds - 1,
+    );
+    const code = codeAt(enrollment.secret, workspace.clock.now);
+
+    const confirmed = await requestDuringChange(workspace, {
+      lock: (tx) => lockTotpAccount(tx, userId),
+      request: () =>
+        send(workspace.app, "PUT", "/api/v1/me/totp", {
+          as: workspace.admin,
+          body: { enrollmentToken: enrollment.enrollmentToken, code },
+        }),
+      beforeCommit: () => passSteps(workspace.clock, 1),
+    });
+    refusedWith(confirmed, 400, "validation");
+    expect(confirmed.body).toMatchObject({
+      errors: [{ in: "body", pointer: "/enrollmentToken" }],
+    });
+    expect(await totpStatus(workspace, workspace.admin)).toEqual(offStatus);
   });
 
   test("an enrollment token that is damaged, another person's, or 10 minutes old is a validation problem at /enrollmentToken", async () => {
@@ -274,6 +368,79 @@ describe("turning two-factor authentication on", () => {
 });
 
 describe("signing in with two-factor authentication", () => {
+  test("password sign-in waits for enrollment to commit and then requires a code", async () => {
+    const workspace = await clockedWorkspace();
+    const userId = await adminId(workspace);
+    const enrollment = await startEnrollment(
+      workspace,
+      workspace.admin,
+      adminPassword,
+    );
+    const signedIn = await requestDuringChange(workspace, {
+      lock: (tx) => lockTotpAccount(tx, userId),
+      request: () => signIn(workspace.app, root),
+      beforeCommit: (tx) =>
+        enableTotp(
+          tx,
+          secretKey,
+          userId,
+          base32Decode(enrollment.secret) as TotpSecret,
+          totpStepAt(workspace.clock.now),
+        ),
+    });
+    refusedWith(signedIn, 401, "totp-required");
+    expect(signedIn.sessionId).toBeNull();
+    const sessions = await workspace.pool.query(
+      "SELECT 1 FROM web_session WHERE user_id = $1",
+      [userId],
+    );
+    expect(sessions.rowCount).toBe(1);
+  });
+
+  test("a wrong password gives the same response with two-factor authentication off or on, even while enrollment state is locked", async () => {
+    const workspace = await clockedWorkspace();
+    const userId = await adminId(workspace);
+    const attempt = { ...root, password: "not the password" };
+    const off = await signIn(workspace.app, attempt);
+    refusedWith(off, 401, "invalid-credentials");
+    await enroll(workspace, workspace.admin, adminPassword);
+    await database(workspace.pool).transaction(async (tx) => {
+      await lockTotpAccount(tx, userId);
+      await lockEnrolledTotp(tx, userId);
+      let on: Sent | undefined;
+      const response = signIn(workspace.app, attempt).then((sent) => {
+        on = sent;
+      });
+      void response.catch(() => {});
+      await expect
+        .poll(() => on, { timeout: 3000 })
+        .toMatchObject({ status: off.status, body: off.body, sessionId: null });
+    });
+  });
+
+  test("a sign-in code that ages out while waiting for the two-factor lock is refused", async () => {
+    const workspace = await clockedWorkspace();
+    const userId = await adminId(workspace);
+    const { secret } = await enroll(workspace, workspace.admin, adminPassword);
+    passSteps(workspace.clock, 1);
+    const [code = "", , current = ""] = distinctCodesAt(
+      workspace.clock,
+      secret,
+      [0, 1, 2],
+    );
+
+    const signedIn = await requestDuringChange(workspace, {
+      lock: (tx) => lockEnrolledTotp(tx, userId),
+      request: () => signIn(workspace.app, { ...root, code }),
+      beforeCommit: () => passSteps(workspace.clock, 2),
+    });
+    refusedWith(signedIn, 401, "invalid-credentials");
+    expect(signedIn.sessionId).toBeNull();
+    expect(
+      (await signIn(workspace.app, { ...root, code: current })).status,
+    ).toBe(200);
+  });
+
   test("the right password alone answers 401 totp-required with no audit row, a current code or a recovery code signs in, and no audit row or stored column holds a secret or a code", async () => {
     const workspace = await clockedWorkspace();
     const enrolled = await enroll(workspace, workspace.admin, adminPassword);
@@ -494,43 +661,59 @@ describe("signing in with two-factor authentication", () => {
       mia.credentials,
       memberPassword,
     );
-    const other = await workspace.pool.connect();
-    try {
-      await other.query("BEGIN");
-      await other.query(
-        "SELECT 1 FROM app_user WHERE actor_id = $1 FOR UPDATE",
-        [mia.id],
-      );
-      await other.query(
-        "INSERT INTO user_totp_enrollment (user_id, completed_count) VALUES ($1, 1)",
-        [mia.id],
-      );
-      const waiting = send(workspace.app, "PUT", "/api/v1/me/totp", {
-        as: mia.credentials,
-        body: {
-          enrollmentToken: enrollment.enrollmentToken,
-          code: codeAt(enrollment.secret, workspace.clock.now),
-        },
-      });
-      await vi.waitFor(async () => {
-        const { rows } = await workspace.pool.query(
-          "SELECT count(*)::int AS waiting FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'",
-        );
-        expect(rows).toEqual([{ waiting: 1 }]);
-      });
-      await other.query("COMMIT");
-      const confirmed = await waiting;
-      expect([confirmed.status, confirmed.body]).toMatchObject([
-        400,
-        {
-          type: "urn:resolay:problem:validation",
-          errors: [{ in: "body", pointer: "/enrollmentToken" }],
-        },
-      ]);
-    } finally {
-      other.release();
-    }
+    const confirmed = await requestDuringChange(workspace, {
+      lock: (tx) => lockTotpAccount(tx, mia.id),
+      request: () =>
+        send(workspace.app, "PUT", "/api/v1/me/totp", {
+          as: mia.credentials,
+          body: {
+            enrollmentToken: enrollment.enrollmentToken,
+            code: codeAt(enrollment.secret, workspace.clock.now),
+          },
+        }),
+      beforeCommit: (tx) =>
+        tx.execute(
+          sql`INSERT INTO user_totp_enrollment (user_id, completed_count) VALUES (${mia.id}, 1)`,
+        ),
+    });
+    refusedWith(confirmed, 400, "validation");
+    expect(confirmed.body).toMatchObject({
+      errors: [{ in: "body", pointer: "/enrollmentToken" }],
+    });
     expect(await totpStatus(workspace, mia.credentials)).toEqual(offStatus);
+  });
+
+  test("a failed lock-holding transaction rolls back before the waiting confirmation continues", async () => {
+    const workspace = await clockedWorkspace();
+    const userId = await adminId(workspace);
+    const enrollment = await startEnrollment(
+      workspace,
+      workspace.admin,
+      adminPassword,
+    );
+    const failure = new Error("Enrollment change failed");
+    await expect(
+      requestDuringChange(workspace, {
+        lock: (tx) => lockTotpAccount(tx, userId),
+        request: () =>
+          send(workspace.app, "PUT", "/api/v1/me/totp", {
+            as: workspace.admin,
+            body: {
+              enrollmentToken: enrollment.enrollmentToken,
+              code: codeAt(enrollment.secret, workspace.clock.now),
+            },
+          }),
+        beforeCommit: async (tx) => {
+          await tx.execute(
+            sql`INSERT INTO user_totp_enrollment (user_id, completed_count) VALUES (${userId}, 1)`,
+          );
+          throw failure;
+        },
+      }),
+    ).rejects.toBe(failure);
+    expect(await totpStatus(workspace, workspace.admin)).toMatchObject({
+      enabled: true,
+    });
   });
 
   test("each person sees how many of their own recovery codes remain, whatever others have used", async () => {

@@ -33,6 +33,7 @@ import {
 import {
   anySecondFactor,
   lockEnrolledTotp,
+  lockTotpAccount,
   type SecondFactor,
   spendSecondFactor,
 } from "../../auth/totp.ts";
@@ -92,7 +93,7 @@ function loginVerdict(
 type SecondFactorCheck = {
   secretKey: SecretKey;
   code: string | undefined;
-  now: Date;
+  now: () => Date;
   attempt: Attempt;
   ip: string | null;
 };
@@ -104,6 +105,7 @@ async function withSecondFactor(
 ): Promise<LoginVerdict> {
   if (verdict.outcome !== "success") return verdict;
   const userId = verdict.account.id;
+  await lockTotpAccount(tx, userId);
   const enrolled = await lockEnrolledTotp(tx, userId);
   if (!enrolled) return verdict;
   if (code === undefined) return { outcome: "totp-required" };
@@ -119,7 +121,7 @@ async function withSecondFactor(
     secretKey,
     enrolled,
     code,
-    now,
+    now(),
     anySecondFactor,
   );
   return secondFactor
@@ -222,7 +224,7 @@ export function registerAuthRoutes(
       const verdict = await withSecondFactor(
         tx,
         loginVerdict(account, hashMatches, passwordSignIn),
-        { secretKey, code, now: now(), attempt: throttled, ip: client.ip },
+        { secretKey, code, now, attempt: throttled, ip: client.ip },
       );
       const audited = loginAuditOf(verdict);
       if (audited) {
