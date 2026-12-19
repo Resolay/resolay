@@ -16,7 +16,7 @@ docker compose up --detach
 curl http://localhost:3000/readyz
 ```
 
-`docker/compose.yaml` runs the `latest` image. Pin a release such as `0.1.0` or `0.1` instead. [RELEASING.md](RELEASING.md) lists the image tags and how versions change. The first line of the server's log names its version, and `resolay-server version` prints it.
+`docker/compose.yaml` runs the `latest` image. Pin a release such as `0.1.0` or `0.1` instead. [RELEASING.md](RELEASING.md) lists the image tags and how versions change. Release images after `0.2.0` are built for `linux/amd64` and `linux/arm64` and are signed. [Verifying images](docs/verifying-images.md) shows how to check the signature, the SBOM, and the provenance. The first line of the server's log names its version, and `resolay-server version` prints it.
 
 The server applies pending database migrations on start, under a Postgres advisory lock, so several replicas can start at once. Set `RESOLAY_MIGRATE=off` to skip this and migrate separately.
 

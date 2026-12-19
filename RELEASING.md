@@ -30,10 +30,11 @@ The root `package.json` holds the version. Every workspace package carries the s
    git push origin vX.Y.Z
    ```
 
-4. Watch the **Release** workflow run in the Actions tab, or with `gh run watch`. It checks that the tag is a `0.x` version that equals `package.json`, is on `main`, and is the highest release tag, runs the CI jobs, then publishes.
+4. Watch the **Release** workflow run in the Actions tab, or with `gh run watch`. It checks that the tag is a `0.x` version that equals `package.json`, is on `main`, and is the highest release tag, runs the CI jobs, then publishes: it builds and pushes the image for both platforms, signs it, and verifies the signature, the SBOMs, and the provenance of the pushed tag.
 5. Check the result:
-   - The GitHub release `vX.Y.Z` lists the merged pull requests and ends with the image reference `ghcr.io/resolay/resolay:X.Y.Z@sha256:…`.
+   - The GitHub release `vX.Y.Z` lists the merged pull requests and ends with the image reference `ghcr.io/resolay/resolay:X.Y.Z@sha256:…` and the command that verifies its signature.
    - `docker run --rm ghcr.io/resolay/resolay:X.Y.Z version` prints `X.Y.Z`.
+   - From a machine that did not build the image, the commands in [Verifying images](docs/verifying-images.md) pass.
 
 ## Images
 
@@ -45,7 +46,7 @@ The root `package.json` holds the version. Every workspace package carries the s
 | `ghcr.io/resolay/resolay:main`          | every push to main | the head of `main`, not a release |
 | `ghcr.io/resolay/resolay:sha-<7 chars>` | every push to main | that commit on `main`             |
 
-Images are built for `linux/amd64` only. They are not signed and carry no SBOM or provenance attestation yet.
+Every image is built for `linux/amd64` and `linux/arm64`. Release images after `0.2.0` are signed with cosign and carry an SBOM and a provenance attestation for each platform. The `main` and `sha-<7 chars>` images are not signed. [Verifying images](docs/verifying-images.md) has the commands.
 
 Pin `X.Y.Z`, or `X.Y` to take patches, rather than `latest`. A new minor version can carry a breaking change or a migration, and `latest` moves to it without notice. `docker/compose.yaml` names `latest`, so set the tag you want there.
 
@@ -53,6 +54,6 @@ Pin `X.Y.Z`, or `X.Y` to take patches, rather than `latest`. A new minor version
 
 Never move, delete, or re-push a tag once it is pushed. Someone may already have pulled what it named.
 
-- **A flaky step failed**, such as a network error or a timeout: re-run the failed jobs from the Actions tab. The release step creates the release only if it is missing and replaces the image reference with the new digest.
+- **A flaky step failed**, such as a network error or a timeout: re-run the failed jobs from the Actions tab. The run builds, signs, and verifies the image again. The release step creates the release only if it is missing and replaces the image reference with the new digest.
 - **Anything else failed**, such as a version mismatch, a tag that is not on `main`, or a failing test: fix the cause on `main` and release the next patch version. The failed tag stays without a release.
 - **A published release is broken**: fix it on `main` and release the next patch version.
