@@ -12,7 +12,7 @@ inspect_errors=$(mktemp)
 trap 'rm -f "$inspect_errors"' EXIT
 
 if ! digest=$(docker buildx imagetools inspect "$image" --format '{{ .Manifest.Digest }}' 2>"$inspect_errors"); then
-  if grep --quiet --fixed-strings --line-regexp -- "ERROR: $image: not found" "$inspect_errors"; then
+  if [ "$(sed '/^[[:space:]]*$/d' "$inspect_errors")" = "ERROR: $image: not found" ]; then
     echo "$image is not published yet" >&2
     exit 0
   fi
@@ -29,7 +29,7 @@ fi
 if ! cosign verify "${image%:*}@$digest" \
   --certificate-identity "$identity" \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com >/dev/null; then
-  echo "::error::$image is published as $digest, which this workflow did not sign for this tag. Do not re-run this release. Release the next patch version." >&2
+  echo "::error::cosign could not verify the signature for $image at $digest with this release's certificate identity. See RELEASING.md for recovery." >&2
   exit 1
 fi
 

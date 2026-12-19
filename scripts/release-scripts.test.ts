@@ -4,11 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, onTestFinished, test } from "vitest";
-import {
-  releaseImageDigest,
-  releaseNotes,
-  withReleaseImage,
-} from "./release-image-notes.ts";
+import { releaseNotes, withReleaseImage } from "./release-image-notes.ts";
 
 const identity =
   "https://github.com/Resolay/resolay/.github/workflows/release.yml@refs/tags/v0.4.0";
@@ -66,6 +62,12 @@ test("a tag that is not a plain v0.Y.Z version does not outrank a release", () =
   ).toBe(0);
 });
 
+test("a tag with an embedded refs/tags prefix does not outrank a release", () => {
+  expect(
+    highestReleaseTag("v0.3.0", ["v0.3.0", "archive/refs/tags/v0.99.0"]),
+  ).toBe(0);
+});
+
 test("tags with leading zeros do not outrank a valid release", () => {
   expect(
     highestReleaseTag("v0.3.0", ["v0.3.0", "v0.099.0", "v0.3.09", "v0.3.00"]),
@@ -91,7 +93,7 @@ function publishedReleaseDigest(docker: string, cosign: string) {
 test("a version that is not published yet has no digest to reuse", () => {
   expect(
     publishedReleaseDigest(
-      `echo "ERROR: ${image}: not found" >&2; exit 1`,
+      `printf '\\nERROR: %s: not found\\n \\n' "${image}" >&2; exit 1`,
       "exit 1",
     ),
   ).toEqual({ status: 0, stdout: "" });
@@ -146,27 +148,33 @@ test("a registry error is not taken for an unpublished version", () => {
   ).toEqual({ status: 1, stdout: "" });
 });
 
-test("a draft's recorded digest is reused on a later attempt", () => {
-  const draft = withReleaseImage("Release notes", image, digest);
-  expect(releaseImageDigest(draft, image)).toBe(digest);
-  expect(releaseNotes(draft)).toBe("Release notes");
-  expect(releaseImageDigest(withReleaseImage("", image, digest), image)).toBe(
-    digest,
+test("a registry error before the exact missing-tag message stops the release", () => {
+  expect(
+    publishedReleaseDigest(
+      `echo "ERROR: unexpected status 503" >&2
+      echo "ERROR: ${image}: not found" >&2
+      exit 1`,
+      "exit 0",
+    ),
+  ).toEqual({ status: 1, stdout: "" });
+});
+
+test("release notes end with the verified image reference", () => {
+  expect(withReleaseImage("Release notes\n", image, digest)).toBe(
+    `Release notes\n\n## Image\n\n    ${image}@${digest}\n`,
   );
 });
 
-test("a release without a recorded candidate leaves the digest empty for the build", () => {
-  expect(releaseImageDigest("", image)).toBe("");
-  expect(releaseImageDigest("Release notes", image)).toBe("");
+test("publishing again keeps the notes and replaces the generated image section", () => {
+  const existing =
+    "Release notes\r\n\r\n## Image\r\n\r\nOld image\r\n\r\n## Verify";
+  expect(releaseNotes(existing)).toBe("Release notes");
+  expect(withReleaseImage(existing, image, digest)).toBe(
+    withReleaseImage("Release notes", image, digest),
+  );
 });
 
-test("an invalid recorded candidate stops the release instead of allowing a rebuild", () => {
-  expect(() =>
-    releaseImageDigest(
-      `Release notes\n\n## Image\n\n    ${image}@invalid\n`,
-      image,
-    ),
-  ).toThrow("invalid image reference");
+test("a malformed digest cannot be put in the release notes", () => {
   expect(() => withReleaseImage("", image, "invalid")).toThrow(
     "Invalid digest",
   );
@@ -233,4 +241,97 @@ test("a verification error stops the release without signing again", () => {
       echo 'called sign'`,
     ),
   ).toEqual({ status: 1, stdout: "" });
+});
+
+test("a registry error before the exact no-signature message stops signing", () => {
+  expect(
+    signReleaseCandidate(
+      `echo ${digest}`,
+      `if [[ $1 == verify ]]; then
+        echo 'unexpected status 503' >&2
+        echo 'error during command execution: no signatures found' >&2
+        exit 1
+      fi
+      echo 'called sign'`,
+    ),
+  ).toEqual({ status: 1, stdout: "" });
+});
+
+const sourceCommit = "e0ba4250123456789012345678901234567890123";
+const buildConfig = { llbDefinition: [{ id: "step0" }] };
+const provenanceV02 = {
+  invocation: {
+    configSource: {
+      uri: "https://github.com/Resolay/resolay.git",
+      digest: { sha1: sourceCommit },
+      entryPoint: "docker/Dockerfile",
+    },
+  },
+  buildConfig,
+};
+const provenanceV1 = {
+  buildDefinition: {
+    externalParameters: {
+      configSource: {
+        uri: "https://github.com/Resolay/resolay.git",
+        digest: { sha1: sourceCommit },
+        path: "docker/Dockerfile",
+      },
+    },
+    internalParameters: { buildConfig },
+  },
+};
+
+function imageAttestations(arm64Provenance: object) {
+  const sbom = { spdxVersion: "SPDX-2.3", packages: [{ name: "resolay" }] };
+  return run(
+    "image-attestations.sh",
+    [candidate, sourceCommit],
+    {
+      docker: `[[ $4 == '${candidate}' ]] || exit 1
+      case "$6" in
+        *.SBOM*linux/amd64*|*.SBOM*linux/arm64*) echo "$SBOM" ;;
+        *.Provenance*linux/amd64*) echo "$AMD64_PROVENANCE" ;;
+        *.Provenance*linux/arm64*) echo "$ARM64_PROVENANCE" ;;
+        *) exit 1 ;;
+      esac`,
+    },
+    {
+      SBOM: JSON.stringify(sbom),
+      AMD64_PROVENANCE: JSON.stringify(provenanceV02),
+      ARM64_PROVENANCE: JSON.stringify(arm64Provenance),
+    },
+  );
+}
+
+test("both platforms pass when their max-mode provenance names the release commit", () => {
+  expect(imageAttestations(provenanceV1)).toEqual({
+    status: 0,
+    stdout: [
+      "linux/amd64: SBOM SPDX-2.3 with 1 packages",
+      "linux/amd64: max-mode provenance with 1 build steps",
+      "linux/arm64: SBOM SPDX-2.3 with 1 packages",
+      "linux/arm64: max-mode provenance with 1 build steps",
+    ].join("\n"),
+  });
+});
+
+test("a different source commit for one platform stops the release", () => {
+  const arm64 = structuredClone(provenanceV1);
+  arm64.buildDefinition.externalParameters.configSource.digest.sha1 =
+    "b".repeat(40);
+  const result = imageAttestations(arm64);
+  expect(result.status).toBe(1);
+  expect(result.stdout).toContain("linux/amd64: max-mode provenance");
+  expect(result.stdout).not.toContain("linux/arm64: max-mode provenance");
+});
+
+test("a git material cannot stand in for a missing source commit", () => {
+  const result = imageAttestations({
+    buildConfig,
+    materials: [provenanceV02.invocation.configSource],
+  });
+  expect(result.status).toBe(1);
+  expect(result.stdout).toContain("linux/amd64: max-mode provenance");
+  expect(result.stdout).not.toContain("linux/arm64: max-mode provenance");
 });

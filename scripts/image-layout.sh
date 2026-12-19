@@ -20,30 +20,36 @@ fail() {
   exit 1
 }
 
-base=$(docker create --pull=always --platform linux/amd64 node:26-slim)
-containers+=("$base")
-mkdir "$work/base"
-docker export "$base" | tar --extract --directory "$work/base" "${account_files[@]}"
-
 check_image() {
   local image=$1 arch=$2 native_target=$3
-  local root=$work/$arch
+  local root=$work/$arch base_root=$work/$arch-base
 
   local config
   config=$(docker image inspect --format '{{.Os}}/{{.Architecture}} user={{.Config.User}} entrypoint={{json .Config.Entrypoint}} cmd={{json .Config.Cmd}}' "$image")
   local expected="linux/$arch user=10001 entrypoint=[\"resolay-server\"] cmd=[\"serve\"]"
   [ "$config" = "$expected" ] || fail "$image is configured as '$config', expected '$expected'"
 
-  local container
+  local base container
+  base=$(docker create --pull=always --platform "linux/$arch" node:26-slim)
+  containers+=("$base")
+  mkdir "$base_root"
+  docker export "$base" | tar --extract --directory "$base_root" etc
+
   container=$(docker create --platform "linux/$arch" "$image")
   containers+=("$container")
   mkdir "$root"
-  docker export "$container" | tar --extract --directory "$root" "${account_files[@]}" usr/local/bin/resolay-server app
+  docker export "$container" | tar --extract --directory "$root" etc usr/local/bin/resolay-server app
 
   local file
   for file in "${account_files[@]}"; do
     [ "$(grep --count '^resolay:' "$root/$file")" = 1 ] || fail "$image must have one resolay entry in /$file"
-    diff "$work/base/$file" <(sed '/^resolay:/d' "$root/$file") || fail "$image changed base accounts in /$file"
+    diff "$base_root/$file" <(sed '/^resolay:/d' "$root/$file") || fail "$image changed base accounts in /$file"
+  done
+  for file in etc/subuid etc/subgid; do
+    if [ -e "$base_root/$file" ] || [ -e "$root/$file" ]; then
+      [ -f "$base_root/$file" ] && [ -f "$root/$file" ] || fail "$image changed whether /$file exists"
+      diff "$base_root/$file" <(sed '/^resolay:/d' "$root/$file") || fail "$image changed base accounts in /$file"
+    fi
   done
 
   grep --quiet '^resolay:x:10001:10001:' "$root/etc/passwd" || fail "$image has no resolay user with uid 10001 in /etc/passwd"

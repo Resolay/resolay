@@ -30,13 +30,13 @@ The root `package.json` holds the version. Every workspace package carries the s
    git push origin vX.Y.Z
    ```
 
-4. Watch the **Release** workflow run in the Actions tab, or with `gh run watch`. It checks that the tag is a `0.x` version that equals `package.json`, is on `main`, and is the highest release tag, runs the CI jobs, then publishes. It pushes the image for both platforms without a tag, signs it, and verifies the signature, the SBOMs, and the provenance. Only then does it point `X.Y.Z`, `X.Y`, and `latest` at the image, after checking again that the tag is the highest release tag.
+4. Watch the **Release** workflow run in the Actions tab, or with `gh run watch`. It checks that the tag is a `0.x` version that equals `package.json`, is on `main`, and is the highest release tag, runs the CI jobs, then publishes. It pushes the image for both platforms without a tag and saves the digest in a workflow-run artifact. It checks the SBOMs and that both platforms' provenance names the tagged commit, then signs the image and verifies the signature. Only then does it point `X.Y.Z`, `X.Y`, and `latest` at the image, after checking again that the tag is the highest release tag.
 5. Check the result:
    - The GitHub release `vX.Y.Z` lists the merged pull requests and ends with the image reference `ghcr.io/resolay/resolay:X.Y.Z@sha256:…` and the command that verifies its signature.
    - `docker run --rm ghcr.io/resolay/resolay:X.Y.Z version` prints `X.Y.Z`.
    - From a machine that did not build the image, the commands in [Verifying images](docs/verifying-images.md) pass.
 
-Publishing runs one job at a time, and GitHub Actions can replace a pending publish job when another enters the queue, so the highest release tag check decides which job can move the image tags.
+Publishing runs one job at a time, with room for up to 100 pending publish jobs. The highest release tag check decides which job can move the image tags.
 
 ## Images
 
@@ -56,11 +56,14 @@ Pin `X.Y.Z`, or `X.Y` to take patches, rather than `latest`. A new minor version
 
 Never move, delete, or re-push a tag once it is pushed. Someone may already have pulled what it named.
 
-- **A flaky step failed**, such as a network error or a timeout: re-run the failed jobs from the Actions tab. What the re-run does depends on how far the failed run got:
-  - **`X.Y.Z` was not set yet**: the re-run uses the digest in the draft GitHub release, checks that it still exists in the registry, and signs it if it has no signature. If no digest was recorded, the re-run builds one. It verifies the image before setting any release tags.
+Do not re-run release workflows for tags published before the first signed release. The old publish job writes unsigned image tags, including `latest`.
+
+- **A transient failure**, such as a timeout or a network, registry, or signing service error during cosign verification, calls for re-running the failed jobs from the Actions tab. What the re-run does depends on how far the failed run got:
+  - **`X.Y.Z` was not set yet**. The re-run uses the candidate artifact from the same run if it exists. It checks the artifact's tag and commit, checks the image's attestations, and signs the digest if it has no signature. If there is no recorded candidate, the re-run builds one. It verifies the image before setting any release tags.
   - **`X.Y.Z` was already set**: the re-run does not build. It checks that the image `X.Y.Z` names was signed by the release workflow for this tag, verifies it again, and points `X.Y` and `latest` at the same digest. A published version never changes its digest.
   - **A newer release tag was pushed in the meantime**: the re-run stops before it moves any tag. Leave the failed tag without a release.
 
   Once the image tags verify, the workflow publishes the GitHub release and updates its image reference.
+- **Cosign rejected the signature**. Fix the cause on `main` and release the next patch version.
 - **Anything else failed**, such as a version mismatch, a tag that is not on `main`, or a failing test: fix the cause on `main` and release the next patch version. The failed tag stays without a release.
 - **A published release is broken**: fix it on `main` and release the next patch version.

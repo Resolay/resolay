@@ -19,7 +19,7 @@ if verification=$(cosign verify "$candidate" \
   --certificate-identity "$identity" \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com 2>&1); then
   echo "$candidate is already signed by this workflow"
-elif grep --quiet --fixed-strings --line-regexp 'error during command execution: no signatures found' <<<"$verification"; then
+elif [ "$verification" = 'error during command execution: no signatures found' ]; then
   cosign sign --yes "$candidate"
 else
   echo "$verification" >&2

@@ -4,7 +4,8 @@ set -euo pipefail
 tag=${GITHUB_REF_NAME:?}
 highest=$(
   git ls-remote --tags --refs origin 'v0.*.*' \
-    | sed 's|^.*refs/tags/||' \
+    | cut -s -f 2 \
+    | sed 's|^refs/tags/||' \
     | { grep --extended-regexp '^v0\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$' || true; } \
     | sort --version-sort \
     | tail -n 1

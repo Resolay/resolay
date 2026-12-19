@@ -1,5 +1,9 @@
+FROM node:26-slim AS target-base
+
 FROM --platform=$BUILDPLATFORM node:26-slim AS accounts
-RUN useradd --uid 10001 --user-group --no-create-home --shell /usr/sbin/nologin resolay
+COPY --from=target-base /etc/passwd /etc/group /etc/shadow /etc/gshadow /etc/sub[ug]id /target/etc/
+RUN useradd --prefix /target --uid 10001 --user-group --no-create-home --no-log-init \
+  --shell /usr/sbin/nologin resolay
 
 FROM --platform=$BUILDPLATFORM node:26-slim AS build
 RUN npm install --global pnpm@12.26.0
@@ -20,9 +24,9 @@ RUN case "$TARGETARCH" in \
   && pnpm deploy --prod --filter @resolay/server --os=linux --libc=glibc --cpu="$cpu" /rootfs/app \
   && chmod +x /rootfs/app/dist/cli/main.js
 
-FROM node:26-slim
+FROM target-base
 COPY --from=build /rootfs/ /
-COPY --from=accounts /etc/passwd /etc/group /etc/shadow /etc/gshadow /etc/
+COPY --from=accounts /target/etc/passwd /target/etc/group /target/etc/shadow /target/etc/gshadow /target/etc/sub[ug]id /etc/
 USER 10001
 WORKDIR /app
 ENV NODE_ENV=production
