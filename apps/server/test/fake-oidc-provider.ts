@@ -6,6 +6,7 @@ import {
 } from "node:http";
 import type { AddressInfo } from "node:net";
 import { text } from "node:stream/consumers";
+import type { TokenEndpointAuthMethod } from "@resolay/schema";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
 
 export type FakeUser = {
@@ -25,6 +26,61 @@ type PendingCode = {
   user: FakeUser;
 };
 
+type IssuerLayout = (listeningOrigin: string) => {
+  origin: string;
+  issuer: string;
+  discovery: string;
+  endpoints: {
+    authorize: string;
+    token: string;
+    userinfo: string;
+    jwks: string;
+  };
+};
+
+function authentikLayout(applicationSlug: string): IssuerLayout {
+  return (origin) => {
+    const issuer = `${origin}/application/o/${applicationSlug}/`;
+    return {
+      origin,
+      issuer,
+      discovery: `${issuer}.well-known/openid-configuration`,
+      endpoints: {
+        authorize: `${origin}/application/o/authorize/`,
+        token: `${origin}/application/o/token/`,
+        userinfo: `${origin}/application/o/userinfo/`,
+        jwks: `${issuer}jwks/`,
+      },
+    };
+  };
+}
+
+function oktaLayout(
+  domain: string,
+  authorizationServerId: string | null,
+): IssuerLayout {
+  return () => {
+    const origin = `https://${domain}`;
+    const issuer =
+      authorizationServerId === null
+        ? origin
+        : `${origin}/oauth2/${authorizationServerId}`;
+    const base =
+      authorizationServerId === null ? `${origin}/oauth2/v1` : `${issuer}/v1`;
+    return {
+      origin,
+      issuer,
+      discovery: `${issuer}/.well-known/openid-configuration`,
+      endpoints: {
+        authorize: `${base}/authorize`,
+        token: `${base}/token`,
+        userinfo: `${base}/userinfo`,
+        jwks: `${base}/keys`,
+      },
+    };
+  };
+}
+
 export type FakeOidcProvider = {
   origin: string;
   issuer: string;
@@ -35,12 +91,23 @@ export type FakeOidcProvider = {
   idTokenOverrides: Record<string, unknown>;
   userinfoRequests: number;
   discoveryRequests: number;
+  fetch: typeof fetch;
   close(): Promise<void>;
 };
 
 const clientId = "resolay-client";
 const clientSecret = "fake-client-secret-value";
 const keyId = "fake-key-1";
+
+type FakeOidcProviderOptions = {
+  tokenEndpointAuthMethods?: readonly TokenEndpointAuthMethod[];
+  registeredTokenEndpointAuthMethod?: TokenEndpointAuthMethod;
+};
+
+const clientSecretAuthMethods = [
+  "client_secret_basic",
+  "client_secret_post",
+] as const;
 
 function respond(
   response: ServerResponse,
@@ -63,17 +130,26 @@ function s256(verifier: string): string {
 function clientCredentials(
   request: IncomingMessage,
   form: URLSearchParams,
-): { id: string | null; secret: string | null } {
-  const [, basic] =
-    /^Basic (.+)$/.exec(request.headers.authorization ?? "") ?? [];
-  if (basic) {
-    const [id = "", secret = ""] = Buffer.from(basic, "base64")
-      .toString("utf8")
-      .split(":")
-      .map(decodeURIComponent);
-    return { id, secret };
+): {
+  method: TokenEndpointAuthMethod;
+  id: string | null;
+  secret: string | null;
+} | null {
+  const authorization = request.headers.authorization;
+  if (authorization === undefined) {
+    return {
+      method: "client_secret_post",
+      id: form.get("client_id"),
+      secret: form.get("client_secret"),
+    };
   }
-  return { id: form.get("client_id"), secret: form.get("client_secret") };
+  const [, basic] = /^Basic (.+)$/i.exec(authorization) ?? [];
+  if (!basic || form.has("client_secret")) return null;
+  const [id = "", secret = ""] = Buffer.from(basic, "base64")
+    .toString("utf8")
+    .split(":")
+    .map(decodeURIComponent);
+  return { method: "client_secret_basic", id, secret };
 }
 
 function profileOf(user: FakeUser): Omit<FakeUser, "sub"> {
@@ -81,8 +157,27 @@ function profileOf(user: FakeUser): Omit<FakeUser, "sub"> {
   return profile;
 }
 
-export async function startFakeOidcProvider(
+export function startFakeOidcProvider(
   applicationSlug: string,
+  options?: FakeOidcProviderOptions,
+): Promise<FakeOidcProvider> {
+  return startFakeProvider(authentikLayout(applicationSlug), options);
+}
+
+export function startFakeOktaProvider(
+  domain: string,
+  authorizationServerId: string | null,
+  options?: FakeOidcProviderOptions,
+): Promise<FakeOidcProvider> {
+  return startFakeProvider(oktaLayout(domain, authorizationServerId), options);
+}
+
+async function startFakeProvider(
+  layout: IssuerLayout,
+  {
+    tokenEndpointAuthMethods = clientSecretAuthMethods,
+    registeredTokenEndpointAuthMethod,
+  }: FakeOidcProviderOptions = {},
 ): Promise<FakeOidcProvider> {
   const { privateKey, publicKey } = await generateKeyPair("RS256");
   const jwk = {
@@ -97,14 +192,9 @@ export async function startFakeOidcProvider(
 
   const server = createServer();
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  const issuer = `${origin}/application/o/${applicationSlug}/`;
-  const endpoints = {
-    authorize: `${origin}/application/o/authorize/`,
-    token: `${origin}/application/o/token/`,
-    userinfo: `${origin}/application/o/userinfo/`,
-    jwks: `${issuer}jwks/`,
-  };
+  const listeningOrigin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const { origin, issuer, discovery, endpoints } = layout(listeningOrigin);
+  const fetchUnrouted = fetch;
 
   const provider: FakeOidcProvider = {
     origin,
@@ -118,6 +208,18 @@ export async function startFakeOidcProvider(
     idTokenOverrides: {},
     userinfoRequests: 0,
     discoveryRequests: 0,
+    fetch: (input, init) => {
+      const request = new Request(input, init);
+      const url = new URL(request.url);
+      return url.origin === origin
+        ? fetchUnrouted(
+            new Request(
+              `${listeningOrigin}${url.pathname}${url.search}`,
+              request,
+            ),
+          )
+        : fetchUnrouted(request);
+    },
     close: () =>
       new Promise((resolve, reject) =>
         server.close((error) => (error ? reject(error) : resolve())),
@@ -127,7 +229,14 @@ export async function startFakeOidcProvider(
   async function token(request: IncomingMessage, response: ServerResponse) {
     const form = new URLSearchParams(await text(request));
     const client = clientCredentials(request, form);
-    if (client.id !== clientId || client.secret !== clientSecret) {
+    if (
+      !client ||
+      !tokenEndpointAuthMethods.includes(client.method) ||
+      (registeredTokenEndpointAuthMethod !== undefined &&
+        client.method !== registeredTokenEndpointAuthMethod) ||
+      client.id !== clientId ||
+      client.secret !== clientSecret
+    ) {
       return respond(response, 401, { error: "invalid_client" });
     }
     const pending = codes.get(form.get("code") ?? "");
@@ -208,7 +317,7 @@ export async function startFakeOidcProvider(
     const url = new URL(request.url ?? "/", origin);
     const route = `${request.method} ${url.origin}${url.pathname}`;
     const handled = {
-      [`GET ${issuer}.well-known/openid-configuration`]: () => {
+      [`GET ${discovery}`]: () => {
         provider.discoveryRequests += 1;
         respond(response, 200, {
           issuer,
@@ -220,10 +329,7 @@ export async function startFakeOidcProvider(
           subject_types_supported: ["public"],
           id_token_signing_alg_values_supported: ["RS256"],
           code_challenge_methods_supported: ["S256"],
-          token_endpoint_auth_methods_supported: [
-            "client_secret_post",
-            "client_secret_basic",
-          ],
+          token_endpoint_auth_methods_supported: tokenEndpointAuthMethods,
         });
       },
       [`GET ${endpoints.jwks}`]: () => respond(response, 200, { keys: [jwk] }),

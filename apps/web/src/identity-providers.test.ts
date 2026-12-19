@@ -18,18 +18,33 @@ const authentik: IdentityProviderPreset = {
       label: "Authentik URL",
       help: "The address Authentik answers on.",
       secret: false,
+      required: true,
     },
     {
       name: "applicationSlug",
       label: "Application slug",
       help: "The slug of the Authentik application.",
       secret: false,
+      required: true,
     },
-    { name: "clientId", label: "Client ID", help: "", secret: false },
-    { name: "clientSecret", label: "Client secret", help: "", secret: true },
+    {
+      name: "clientId",
+      label: "Client ID",
+      help: "",
+      secret: false,
+      required: true,
+    },
+    {
+      name: "clientSecret",
+      label: "Client secret",
+      help: "",
+      secret: true,
+      required: true,
+    },
   ],
   defaults: {
     emailTrust: "claim",
+    tokenEndpointAuthMethod: "client_secret_post",
     scopes: ["openid", "email", "profile"],
     claims: {
       email: "email",
@@ -141,6 +156,32 @@ describe("createBodyOf", () => {
     expect(body.fields).toEqual(typed.fields);
   });
 
+  test("sends a preset field that is not required as an empty string when it is left blank or missing from the form", () => {
+    const withOptionalField: IdentityProviderPreset = {
+      ...authentik,
+      fields: [
+        ...authentik.fields,
+        {
+          name: "authorizationServerId",
+          label: "Authorization server ID",
+          help: "",
+          secret: false,
+          required: false,
+        },
+      ],
+    };
+    expect(createBodyOf(withOptionalField, typed).fields).toEqual({
+      ...typed.fields,
+      authorizationServerId: "",
+    });
+    expect(
+      createBodyOf(withOptionalField, {
+        ...typed,
+        fields: { ...typed.fields, authorizationServerId: "" },
+      }).fields,
+    ).toEqual({ ...typed.fields, authorizationServerId: "" });
+  });
+
   test("splits allowed email domains on commas and whitespace and drops empty entries", () => {
     const domainsOf = (allowedDomains: string) =>
       createBodyOf(authentik, { ...typed, allowedDomains }).jit?.allowedDomains;
@@ -187,6 +228,7 @@ describe("updateBodyOf", () => {
     config: {
       issuer: "https://idp.example.test/application/o/resolay/",
       clientId: "client-1",
+      tokenEndpointAuthMethod: "client_secret_basic",
       scopes: ["openid", "email", "profile"],
       claims: {
         email: "email",
