@@ -1,25 +1,60 @@
-import { setupRoute } from "@resolay/schema";
+import {
+  setupRoute,
+  startTotpEnrollmentRoute,
+  type User,
+} from "@resolay/schema";
 import { isProblem } from "@resolay/sdk";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 import { api, startSession } from "../api.ts";
 import { fieldErrors, textOf, tokenInHash } from "../forms.ts";
+import type { Enrollment } from "../two-factor.ts";
 import { AuthCard } from "../ui/auth-card.tsx";
 import { Button } from "../ui/button.tsx";
 import { ErrorAlert, FormAlert } from "../ui/form-alert.tsx";
 import { TextField } from "../ui/text-field.tsx";
+import {
+  EnrollmentFlow,
+  type Heading,
+  recoveryCodesHeading,
+} from "../ui/two-factor.tsx";
+
+type CreatedAdmin = { user: User; enrollment: Enrollment };
 
 export function SetupScreen() {
-  const queryClient = useQueryClient();
-  const navigate = useNavigate();
+  const [created, setCreated] = useState<CreatedAdmin | null>(null);
+  return created === null ? (
+    <CreateWorkspace onCreated={setCreated} />
+  ) : (
+    <AdminTwoFactor admin={created.user} initial={created.enrollment} />
+  );
+}
+
+async function enrollmentStartedWith(password: string): Promise<Enrollment> {
+  try {
+    const enrollment = await api.request(startTotpEnrollmentRoute, {
+      body: { password },
+    });
+    return { step: "confirm", enrollment };
+  } catch {
+    return { step: "password" };
+  }
+}
+
+function CreateWorkspace({
+  onCreated,
+}: {
+  onCreated: (created: CreatedAdmin) => void;
+}) {
   const tokenFromLink = useLocation({
     select: (location) => tokenInHash(location.hash),
   });
   const [askForToken, setAskForToken] = useState(tokenFromLink === null);
   const setup = useMutation({
-    mutationFn: (form: FormData) =>
-      api.request(setupRoute, {
+    mutationFn: async (form: FormData): Promise<CreatedAdmin> => {
+      const password = textOf(form, "password");
+      const user = await api.request(setupRoute, {
         body: {
           token: askForToken ? textOf(form, "token") : (tokenFromLink ?? ""),
           workspaceName: textOf(form, "workspaceName"),
@@ -27,17 +62,16 @@ export function SetupScreen() {
             displayName: textOf(form, "displayName"),
             handle: textOf(form, "handle"),
             email: textOf(form, "email"),
-            password: textOf(form, "password"),
+            password,
           },
         },
-      }),
+      });
+      return { user, enrollment: await enrollmentStartedWith(password) };
+    },
     onError: (error) => {
       if (isProblem(error, "invalid-setup-token")) setAskForToken(true);
     },
-    onSuccess: async (user) => {
-      startSession(queryClient, user);
-      await navigate({ to: "/" });
-    },
+    onSuccess: onCreated,
   });
   const errors = fieldErrors(setup.error);
 
@@ -119,6 +153,40 @@ export function SetupScreen() {
           Create workspace
         </Button>
       </form>
+    </AuthCard>
+  );
+}
+
+const setUpTwoFactorHeading: Heading = {
+  title: "Set up two-factor authentication",
+  description:
+    "The first admin signs in with a password and a code from an authenticator app.",
+};
+
+function AdminTwoFactor({
+  admin,
+  initial,
+}: {
+  admin: User;
+  initial: Enrollment;
+}) {
+  const queryClient = useQueryClient();
+  const navigate = useNavigate();
+  const [enrollment, setEnrollment] = useState(initial);
+  return (
+    <AuthCard
+      {...(enrollment.step === "recovery-codes"
+        ? recoveryCodesHeading
+        : setUpTwoFactorHeading)}
+    >
+      <EnrollmentFlow
+        enrollment={enrollment}
+        onChange={setEnrollment}
+        onDone={() => {
+          startSession(queryClient, admin);
+          void navigate({ to: "/" });
+        }}
+      />
     </AuthCard>
   );
 }
