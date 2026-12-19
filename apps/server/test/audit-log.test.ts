@@ -10,7 +10,6 @@ import {
 } from "@resolay/schema";
 import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import { audit } from "../src/auth/audit.ts";
 import { failureLimits } from "../src/auth/throttle.ts";
 import { database } from "../src/db/client.ts";
 import { pruneExpired } from "../src/events/dispatcher.ts";
@@ -42,6 +41,13 @@ import {
   setUpWorkspace,
   type Workspace,
 } from "./fixtures.ts";
+import {
+  clockedWorkspace,
+  codeAt,
+  enroll,
+  passSteps,
+  signIn as signInWithCode,
+} from "./totp-fixtures.ts";
 
 const slow = { timeout: 120_000 };
 const AuditPage = page(AuditEntry);
@@ -648,45 +654,92 @@ describe("each audit entry type is written by its action", () => {
     ]);
   });
 
-  test("the two-factor types are accepted by the writer and listed", async () => {
-    const workspace = await setUpWorkspace();
+  test("the audit log lists two-factor changes and the second factor used to sign in", async () => {
+    const workspace = await clockedWorkspace();
     const rootId = await adminId(workspace);
-    const db = database(workspace.pool);
-    for (const action of [
-      "totpEnable",
-      "totpDisable",
-      "recoveryCodesRegenerate",
-    ] as const) {
-      await audit(db, {
-        action,
-        outcome: "success",
-        actorId: rootId,
-        userId: rootId,
-      });
-    }
-    await audit(db, {
-      action: "totpReset",
-      outcome: "success",
-      actorId: null,
-      userId: rootId,
-      detail: { via: "shell" },
+    const mia = await addUser(workspace, "mia");
+    const { app, clock } = workspace;
+    const {
+      secret,
+      recoveryCodes: [recoveryCode = ""],
+    } = await enroll(workspace, mia.credentials, memberPassword);
+    const credentials = { email: "mia@example.com", password: memberPassword };
+    passSteps(clock, 1);
+    const authenticatorSignIn = await signInWithCode(app, {
+      ...credentials,
+      code: codeAt(secret, clock.now),
     });
+    expect(authenticatorSignIn.status).toBe(200);
+    const recoverySignIn = await signInWithCode(app, {
+      ...credentials,
+      code: recoveryCode,
+    });
+    expect(recoverySignIn.status).toBe(200);
+    passSteps(clock, 1);
+    const regenerated = await send(
+      app,
+      "POST",
+      "/api/v1/me/totp/recovery-codes",
+      {
+        as: mia.credentials,
+        body: { code: codeAt(secret, clock.now) },
+      },
+    );
+    expect(regenerated.status).toBe(200);
+    passSteps(clock, 1);
+    const disabled = await send(app, "DELETE", "/api/v1/me/totp", {
+      as: mia.credentials,
+      body: { code: codeAt(secret, clock.now) },
+    });
+    expect(disabled.status).toBe(204);
+    await enroll(workspace, mia.credentials, memberPassword);
+    const reset = await send(app, "DELETE", `/api/v1/users/${mia.id}/totp`, {
+      as: workspace.admin,
+    });
+    expect(reset.status).toBe(204);
+
     const listedTypes = await auditPage(
       workspace,
       "?type=totpEnable,totpDisable,totpReset,recoveryCodesRegenerate",
     );
     expect(listedTypes.data.map(summary).reverse()).toEqual([
-      { type: "totpEnable", actor: rootId, metadata: { outcome: "success" } },
-      { type: "totpDisable", actor: rootId, metadata: { outcome: "success" } },
+      { type: "totpEnable", actor: mia.id, metadata: { outcome: "success" } },
       {
         type: "recoveryCodesRegenerate",
-        actor: rootId,
+        actor: mia.id,
         metadata: { outcome: "success" },
       },
       {
+        type: "totpDisable",
+        actor: mia.id,
+        metadata: { outcome: "success", secondFactor: "totp" },
+      },
+      { type: "totpEnable", actor: mia.id, metadata: { outcome: "success" } },
+      {
         type: "totpReset",
-        actor: null,
-        metadata: { via: "shell", outcome: "success", userId: rootId },
+        actor: rootId,
+        metadata: { outcome: "success", userId: mia.id },
+      },
+    ]);
+    const signIns = await auditPage(workspace, `?type=login&actorId=${mia.id}`);
+    expect(signIns.data.map(summary).reverse()).toEqual([
+      {
+        type: "login",
+        actor: mia.id,
+        metadata: {
+          email: credentials.email,
+          outcome: "success",
+          secondFactor: "totp",
+        },
+      },
+      {
+        type: "login",
+        actor: mia.id,
+        metadata: {
+          email: credentials.email,
+          outcome: "success",
+          secondFactor: "recoveryCode",
+        },
       },
     ]);
   });

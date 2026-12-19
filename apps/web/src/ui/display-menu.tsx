@@ -2,38 +2,17 @@ import { DropdownMenu } from "radix-ui";
 import { boardGrouping, displayViews } from "../display-options.ts";
 import { buttonStyles } from "./button.tsx";
 import {
+  keepMenuOpen,
   Menu,
   MenuContent,
   MenuItem,
+  MenuItemCheck,
   MenuLabel,
   MenuSeparator,
   MenuTrigger,
   menuItem,
 } from "./menu.tsx";
 import type { DisplayOptions } from "./use-display-options.ts";
-
-function Check() {
-  return (
-    <span className="grid size-4 shrink-0 place-items-center">
-      <DropdownMenu.ItemIndicator>
-        <svg viewBox="0 0 16 16" aria-hidden className="size-3.5">
-          <path
-            d="m3.5 8.5 3 3 6-7"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.75"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-        </svg>
-      </DropdownMenu.ItemIndicator>
-    </span>
-  );
-}
-
-function keepOpen(event: Event) {
-  event.preventDefault();
-}
 
 function ChoiceGroup<Value extends string>({
   label,
@@ -61,10 +40,10 @@ function ChoiceGroup<Value extends string>({
         <DropdownMenu.RadioItem
           key={choice.value}
           value={choice.value}
-          onSelect={keepOpen}
+          onSelect={keepMenuOpen}
           className={menuItem}
         >
-          <Check />
+          <MenuItemCheck />
           {choice.label}
         </DropdownMenu.RadioItem>
       ))}
@@ -145,10 +124,10 @@ export function DisplayMenu({ options }: { options: DisplayOptions }) {
               key={key}
               checked={display[key]}
               onCheckedChange={(shown) => change(key, shown)}
-              onSelect={keepOpen}
+              onSelect={keepMenuOpen}
               className={menuItem}
             >
-              <Check />
+              <MenuItemCheck />
               {label}
             </DropdownMenu.CheckboxItem>
           ))}
