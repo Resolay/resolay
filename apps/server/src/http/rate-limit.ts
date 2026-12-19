@@ -1,6 +1,6 @@
-import { type SQL, sql } from "drizzle-orm";
+import { and, inArray, lte, type SQL, sql } from "drizzle-orm";
 import type { Context } from "hono";
-import { one, type Queryable } from "../db/client.ts";
+import { type Database, one, type Queryable } from "../db/client.ts";
 import { failureLimitAddress, rateLimitBucket } from "../db/schema.ts";
 import type { AppEnv, Caller } from "./caller.ts";
 
@@ -104,4 +104,77 @@ export async function admitRequest(
     c.header("retry-after", String(spend.retryAfterSeconds));
   }
   return spend.allowed;
+}
+
+export type CountedSurface = "api" | "oauth";
+
+export function countedSurface(path: string): CountedSurface | null {
+  const normalized = path.toLowerCase().replace(/\/{2,}/g, "/");
+  if (normalized === "/api/v1" || normalized.startsWith("/api/v1/")) {
+    return "api";
+  }
+  return normalized.startsWith("/oauth/") ? "oauth" : null;
+}
+
+const idleBucketBatch = 20_000;
+const idleBucketPruneIntervalMs = 60_000;
+const fullBatchPauseMs = 1_000;
+
+export async function pruneIdleBuckets(
+  db: Database,
+  now: Date,
+  batch: number = idleBucketBatch,
+): Promise<number> {
+  const idle = lte(
+    rateLimitBucket.updatedAt,
+    sql`${now.toISOString()}::timestamptz - make_interval(hours => 1)`,
+  );
+  const pruned = await db
+    .delete(rateLimitBucket)
+    .where(
+      and(
+        inArray(
+          rateLimitBucket.key,
+          db
+            .select({ key: rateLimitBucket.key })
+            .from(rateLimitBucket)
+            .where(idle)
+            .limit(batch),
+        ),
+        idle,
+      ),
+    )
+    .returning({ key: rateLimitBucket.key });
+  return pruned.length;
+}
+
+export function startPruningIdleBuckets(
+  db: Database,
+  now: Clock,
+  pace: { intervalMs: number; batch: number } = {
+    intervalMs: idleBucketPruneIntervalMs,
+    batch: idleBucketBatch,
+  },
+): () => void {
+  let stopped = false;
+  let timer: NodeJS.Timeout;
+  const pass = async () => {
+    const pruned = await pruneIdleBuckets(db, now(), pace.batch).catch(
+      (error) => {
+        process.stderr.write(`rate limit pruning: ${String(error)}\n`);
+        return 0;
+      },
+    );
+    if (stopped) return;
+    const fullBatch = pruned === pace.batch;
+    timer = setTimeout(
+      pass,
+      fullBatch ? Math.min(fullBatchPauseMs, pace.intervalMs) : pace.intervalMs,
+    );
+  };
+  timer = setTimeout(pass, pace.intervalMs);
+  return () => {
+    stopped = true;
+    clearTimeout(timer);
+  };
 }

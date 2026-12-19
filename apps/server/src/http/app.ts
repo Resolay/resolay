@@ -14,6 +14,7 @@ import type { SecretKey } from "../secret-box.ts";
 import {
   type AppEnv,
   originCheck,
+  refuseUnknownCredentials,
   resolveCaller,
   resolveClient,
 } from "./caller.ts";
@@ -66,6 +67,8 @@ export function createApp(dependencies: AppDependencies) {
     return problem(c, "internal");
   });
 
+  app.use(resolveClient(trustedProxies), resolveCaller(db, publicUrl, now));
+
   app.openapi(healthzRoute, (c) => c.json({ status: "ok" as const }, 200));
 
   app.openapi(readyzRoute, async (c) => {
@@ -83,12 +86,7 @@ export function createApp(dependencies: AppDependencies) {
 
   registerOAuthRoutes(app, dependencies);
 
-  app.use(
-    "/api/v1/*",
-    originCheck(publicUrl),
-    resolveClient(trustedProxies),
-    resolveCaller(db, publicUrl, now),
-  );
+  app.use("/api/v1/*", originCheck(publicUrl), refuseUnknownCredentials);
   const document = openApiDocument();
   app.openapi(openApiDocumentRoute, (c) => c.json(document, 200));
   registerAuthRoutes(app, dependencies);

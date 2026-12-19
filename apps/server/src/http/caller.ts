@@ -1,6 +1,7 @@
 import type { HttpBindings } from "@hono/node-server";
 import {
   type Actor,
+  type OAuthError,
   type Scope,
   scopesHeldBy,
   sessionCookieName,
@@ -23,7 +24,13 @@ import type { Database, Queryable } from "../db/client.ts";
 import { findUser } from "../db/users.ts";
 import { clientAddress, type TrustedProxies } from "./client-address.ts";
 import { problem } from "./problem.ts";
-import { admitRequest, bucketOf, type Clock } from "./rate-limit.ts";
+import {
+  admitRequest,
+  bucketOf,
+  type Clock,
+  type CountedSurface,
+  countedSurface,
+} from "./rate-limit.ts";
 
 export type Caller = {
   actor: Actor;
@@ -38,7 +45,11 @@ const findActorOfKind: Record<
 
 export type AppEnv = {
   Bindings: Partial<HttpBindings>;
-  Variables: { caller: Caller | null; client: ClientInfo };
+  Variables: {
+    caller: Caller | null;
+    credentialsRefused: boolean;
+    client: ClientInfo;
+  };
 };
 
 const unsafeMethods = new Set(["POST", "PUT", "PATCH", "DELETE"]);
@@ -90,23 +101,42 @@ async function presentedCaller(
   return session?.caller ?? null;
 }
 
+function rateLimited(c: Context<AppEnv>, surface: CountedSurface): Response {
+  if (surface === "api") return problem(c, "rate-limited");
+  c.header("cache-control", "no-store");
+  c.header("pragma", "no-cache");
+  const body: OAuthError = {
+    error: "invalid_request",
+    error_description: "Rate limited",
+  };
+  return c.json(body, 429);
+}
+
 export function resolveCaller(
   db: Database,
   publicUrl: URL,
   now: Clock,
 ): MiddlewareHandler<AppEnv> {
   return async (c, next) => {
-    const presented = await presentedCaller(c, db, publicUrl);
+    const surface = countedSurface(c.req.path);
+    if (surface === null) return next();
+    const presented =
+      surface === "api" ? await presentedCaller(c, db, publicUrl) : null;
     const caller = presented === "refused" ? null : presented;
     const bucket = bucketOf(caller, clientInfo(c).ip);
     if (bucket && !(await admitRequest(c, db, bucket, now()))) {
-      return problem(c, "rate-limited");
+      return rateLimited(c, surface);
     }
-    if (presented === "refused") return problem(c, "unauthenticated");
     c.set("caller", caller);
+    c.set("credentialsRefused", presented === "refused");
     return next();
   };
 }
+
+export const refuseUnknownCredentials: MiddlewareHandler<AppEnv> = async (
+  c,
+  next,
+) => (c.get("credentialsRefused") ? problem(c, "unauthenticated") : next());
 
 async function callerOfBearer(
   db: Database,

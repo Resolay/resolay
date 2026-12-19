@@ -18,13 +18,11 @@ import { issueAccessToken, revokeAccessToken } from "../../auth/tokens.ts";
 import type { Database, Transaction } from "../../db/client.ts";
 import { actor, agent } from "../../db/schema.ts";
 import type { AppDependencies } from "../app.ts";
-import { type AppEnv, clientInfo, resolveClient } from "../caller.ts";
-import { addressBucket, admitRequest } from "../rate-limit.ts";
+import { type AppEnv, clientInfo } from "../caller.ts";
 
 type Refusal =
   | { error: OAuthError["error"]; description?: string }
-  | { error: "invalid_client"; description: string; retryAfter: number }
-  | { error: "invalid_request"; description: string; rateLimited: true };
+  | { error: "invalid_client"; description: string; retryAfter: number };
 
 type Form = ReadonlyMap<string, string>;
 
@@ -46,7 +44,6 @@ function refuse(c: Context<AppEnv>, refusal: Refusal): Response {
     refusal.description === undefined
       ? { error: refusal.error }
       : { error: refusal.error, error_description: refusal.description };
-  if ("rateLimited" in refusal) return c.json(body, 429);
   if ("retryAfter" in refusal) {
     c.header("retry-after", String(refusal.retryAfter));
     return c.json(body, 429);
@@ -206,26 +203,13 @@ function requestedScopes(form: Form): Scope[] | Refusal {
 
 export function registerOAuthRoutes(
   app: OpenAPIHono<AppEnv>,
-  { db, trustedProxies, now }: AppDependencies,
+  { db }: AppDependencies,
 ): void {
-  app.use(
-    "/oauth/*",
-    resolveClient(trustedProxies),
-    async (c, next) => {
-      await next();
-      c.header("cache-control", "no-store");
-      c.header("pragma", "no-cache");
-    },
-    async (c, next) => {
-      const bucket = addressBucket(clientInfo(c).ip);
-      if (await admitRequest(c, db, bucket, now())) return next();
-      return refuse(c, {
-        error: "invalid_request",
-        description: "Rate limited",
-        rateLimited: true,
-      });
-    },
-  );
+  app.use("/oauth/*", async (c, next) => {
+    await next();
+    c.header("cache-control", "no-store");
+    c.header("pragma", "no-cache");
+  });
 
   app.post(oauthTokenRoute.path, (c) =>
     asClient(c, db, async (tx, agentId, form) => {

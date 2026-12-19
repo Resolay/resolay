@@ -29,11 +29,14 @@ export function parseTrustedProxies(value: string | undefined): TrustedProxies {
   return proxies;
 }
 
+const interfaceName = /^[A-Za-z0-9._-]{1,32}$/;
+
 function withoutZone(text: string): string | null {
   const [address = "", ...zones] = text.split("%");
   if (zones.length === 0) return isIP(address) === 0 ? null : address;
+  const [zone = ""] = zones;
   const scopedIPv6 =
-    zones.length === 1 && zones[0] !== "" && isIP(address) === 6;
+    zones.length === 1 && interfaceName.test(zone) && isIP(address) === 6;
   return scopedIPv6 ? address : null;
 }
 

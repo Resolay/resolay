@@ -140,7 +140,7 @@ Token scopes are `read`, `tasks:write`, `comments:write`, `webhooks:manage`, and
 
 ## Rate limits
 
-Every request to a path under `/api/v1/` or `/oauth/` counts against an hourly limit:
+Every request to a path under `/api/v1/` or `/oauth/` counts against an hourly limit. A path that differs only by letter case or by repeated slashes, such as `/API/v1/me` or `/api//v1/me`, counts too, although it answers `404`. A request refused for its `Origin` counts as well.
 
 | Caller                                                     | Requests per hour | Counted per                                          |
 | ---------------------------------------------------------- | ----------------- | ---------------------------------------------------- |
@@ -154,7 +154,7 @@ Every request to a path under `/api/v1/` or `/oauth/` counts against an hourly l
 - **Over the limit.** The server answers `429` with the problem type `urn:resolay:problem:rate-limited` and `Retry-After`, the seconds until one request fits. `/oauth/token` and `/oauth/revoke` count per client address and answer `429` with `{ "error": "invalid_request", "error_description": "Rate limited" }` and `Retry-After`.
 - **Not counted.** Requests with a valid session cookie, the web app's pages and static files, `/healthz`, and `/readyz`.
 - **Client address.** Behind a reverse proxy, set `RESOLAY_TRUSTED_PROXIES`. Without it, every client shares the proxy's address and its 600 requests an hour, and sign-in stops for everyone once they are spent. The server reads `X-Forwarded-For` from the right and takes the first entry that is not a trusted proxy. When that entry is not a bare IP address, such as `unknown` or an address with a port, it counts the last trusted proxy instead and reads no further left.
-- **Cleanup.** The dispatcher deletes the counters of callers that sent nothing for an hour, as it prunes events, sessions, and deliveries. With `RESOLAY_ROLE=api`, a process with the role `worker` or `all` must run for this.
+- **Cleanup.** Every process that serves the API deletes, once a minute, the counters of callers that sent nothing for an hour. It needs no process with the role `worker`.
 - **Test push.** `POST /api/v1/me/push-subscriptions/test` allows three requests a minute. Its answers carry `X-RateLimit-Endpoint-Requests-Limit`, `X-RateLimit-Endpoint-Requests-Remaining`, `X-RateLimit-Endpoint-Requests-Reset` in UTC epoch milliseconds, and `X-RateLimit-Endpoint-Name: pushSubscriptionTest`.
 
 The failed sign-in limits above apply as well, and answer `429` with the problem type `urn:resolay:problem:too-many-attempts`.

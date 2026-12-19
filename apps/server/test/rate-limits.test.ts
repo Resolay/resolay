@@ -1,15 +1,17 @@
 import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { sessionCookieName } from "@resolay/schema";
 import { describe, expect, onTestFinished, test } from "vitest";
 import { database } from "../src/db/client.ts";
-import { pruneIdleRateLimitBuckets } from "../src/events/dispatcher.ts";
 import { parseTrustedProxies } from "../src/http/client-address.ts";
 import {
   addressBucket,
   type Bucket,
+  pruneIdleBuckets,
   requestsPerHour,
   spendRequest,
+  startPruningIdleBuckets,
 } from "../src/http/rate-limit.ts";
 import { loadWebApp, type WebApp } from "../src/http/web-app.ts";
 import {
@@ -89,7 +91,22 @@ async function spendRequests(
   expect(spends.reduce((sum, allowed) => sum + allowed, 0)).toBe(count);
 }
 
-function requestHeaders(sent: Sent) {
+function getUnparsed(
+  app: TestApp,
+  path: string,
+  address: string,
+  as: Credentials = { kind: "anonymous" },
+) {
+  const cookie =
+    as.kind === "session" ? `${sessionCookieName}=${as.sessionId}` : "";
+  return app.request(
+    path,
+    { headers: { ...via(address).headers, cookie } },
+    { incoming: { socket: { remoteAddress: proxy } } },
+  );
+}
+
+function requestHeaders(sent: Pick<Sent, "headers">) {
   return {
     limit: sent.headers.get("x-ratelimit-requests-limit"),
     remaining: sent.headers.get("x-ratelimit-requests-remaining"),
@@ -659,6 +676,101 @@ describe("request rate limits", () => {
     });
   });
 
+  test.each([
+    ["/API/v1/me", "rate-limited"],
+    ["/api/V1/me", "rate-limited"],
+    ["/api//v1/me", "rate-limited"],
+    ["//api/v1/me", "rate-limited"],
+    ["/api/v1//me", "rate-limited"],
+    ["/api/v1", "rate-limited"],
+    ["/%61pi/v1/me", "rate-limited"],
+    ["/Oauth/token", "invalid_request"],
+    ["/oauth//token", "invalid_request"],
+    ["/OAUTH/revoke", "invalid_request"],
+  ])(
+    "a path that differs from a counted path only by letter case or repeated slashes (%s) is counted: it spends from the address and answers 429 once the address is over",
+    async (path, refusal) => {
+      const workspace = await limitedWorkspace();
+      const address = "198.51.100.80";
+      const request = () => getUnparsed(workspace.app, path, address);
+      await spendRequests(workspace, addressBucket(address), 599);
+      expect(requestHeaders(await request())).toMatchObject({
+        limit: "600",
+        remaining: "0",
+      });
+      const over = await request();
+      expect(over.status).toBe(429);
+      expect(over.headers.get("retry-after")).toBe("6");
+      expect(await over.json()).toMatchObject(
+        refusal === "rate-limited"
+          ? { type: "urn:resolay:problem:rate-limited" }
+          : { error: "invalid_request", error_description: "Rate limited" },
+      );
+    },
+  );
+
+  test.each(["/oauth", "/api", "/api/v2/tasks", "/apiv1/me", "/api/v10/me"])(
+    "a path outside /api/v1 and /oauth/ (%s) is not counted",
+    async (path) => {
+      const workspace = await limitedWorkspace();
+      const before = await bucketLevels(workspace);
+      const sent = await getUnparsed(workspace.app, path, "198.51.100.81");
+      expect(requestHeaders(sent)).toEqual(uncounted);
+      expect(await bucketLevels(workspace)).toEqual(before);
+    },
+  );
+
+  test("a valid session is not counted on a path that differs from a counted path by letter case or repeated slashes", async () => {
+    const workspace = await limitedWorkspace();
+    const ada = await personWithTwoTokens(workspace, "ada");
+    const before = await bucketLevels(workspace);
+    for (const path of ["/API/v1/me", "/api//v1/me"]) {
+      const sent = await getUnparsed(
+        workspace.app,
+        path,
+        "198.51.100.82",
+        ada.session,
+      );
+      expect(requestHeaders(sent)).toEqual(uncounted);
+    }
+    expect(await bucketLevels(workspace)).toEqual(before);
+  });
+
+  test("a request the Origin check refuses is counted against its address first: without a session it gets 403 with the headers, over the limit it gets 429, and with a valid session it gets 403 and spends nothing", async () => {
+    const workspace = await limitedWorkspace();
+    const address = "198.51.100.83";
+    const ada = await personWithTwoTokens(workspace, "ada");
+    const elsewhere = "https://elsewhere.example.test";
+    const logout = (options: Parameters<typeof send>[3]) =>
+      send(workspace.app, "POST", "/api/v1/auth/logout", {
+        ...via(address),
+        ...options,
+      });
+
+    const anonymous = await logout({ origin: elsewhere });
+    refused(anonymous, "origin-mismatch");
+    expect(requestHeaders(anonymous)).toMatchObject({
+      limit: "600",
+      remaining: "599",
+    });
+
+    const expiredCookie = await logout({
+      origin: null,
+      as: { kind: "session", sessionId: "0".repeat(43) },
+    });
+    refused(expiredCookie, "origin-mismatch");
+    expect(requestHeaders(expiredCookie).remaining).toBe("598");
+
+    const counted = await bucketLevels(workspace);
+    const signedIn = await logout({ origin: elsewhere, as: ada.session });
+    refused(signedIn, "origin-mismatch");
+    expect(requestHeaders(signedIn)).toEqual(uncounted);
+    expect(await bucketLevels(workspace)).toEqual(counted);
+
+    await spendRequests(workspace, addressBucket(address), 598);
+    refused(await logout({ origin: elsewhere }), "rate-limited");
+  });
+
   test("a client whose address carries an IPv6 zone ID is counted by the address without the zone", async () => {
     const workspace = await limitedWorkspace();
     const linkLocal = await send(workspace.app, "GET", "/api/v1/instance", {
@@ -682,15 +794,16 @@ describe("rate limit buckets in the database", () => {
     return { ...testDatabase, db: database(testDatabase.pool) };
   }
 
-  const minutesAgo = (minutes: number) =>
-    new Date(Date.now() - minutes * 60_000);
+  const minutesIn = (minutes: number) =>
+    new Date(startOfTheHour + minutes * 60_000);
 
-  test("pruning removes the buckets untouched for an hour and keeps newer ones, before a workspace exists too", async () => {
+  test("pruning removes the buckets untouched for an hour by the server's clock, not the database's, and keeps newer ones, before a workspace exists too", async () => {
     const { pool, db } = await migrated();
-    await spendRequest(db, actorBucket("idle"), minutesAgo(61));
-    await spendRequest(db, addressBucket("198.51.100.7"), minutesAgo(61));
-    await spendRequest(db, actorBucket("recent"), minutesAgo(59));
-    expect(await pruneIdleRateLimitBuckets(db)).toBe(2);
+    await spendRequest(db, actorBucket("idle"), minutesIn(0));
+    await spendRequest(db, addressBucket("198.51.100.7"), minutesIn(0));
+    await spendRequest(db, actorBucket("recent"), minutesIn(2));
+    expect(await pruneIdleBuckets(db, minutesIn(59))).toBe(0);
+    expect(await pruneIdleBuckets(db, minutesIn(61))).toBe(2);
     expect(await bucketLevels({ pool })).toEqual([
       { key: "actor:recent", level: 1 },
     ]);
@@ -699,17 +812,34 @@ describe("rate limit buckets in the database", () => {
   test("one pruning pass deletes at most its batch of idle buckets, and the passes after it delete the rest", async () => {
     const { pool, db } = await migrated();
     for (const idle of ["a", "b", "c", "d", "e"]) {
-      await spendRequest(db, actorBucket(idle), minutesAgo(61));
+      await spendRequest(db, actorBucket(idle), minutesIn(0));
     }
-    await spendRequest(db, actorBucket("recent"), minutesAgo(1));
-    expect(await pruneIdleRateLimitBuckets(db, 2)).toBe(2);
+    await spendRequest(db, actorBucket("recent"), minutesIn(60));
+    const later = minutesIn(61);
+    expect(await pruneIdleBuckets(db, later, 2)).toBe(2);
     expect(await bucketLevels({ pool })).toHaveLength(4);
-    expect(await pruneIdleRateLimitBuckets(db, 2)).toBe(2);
-    expect(await pruneIdleRateLimitBuckets(db, 2)).toBe(1);
-    expect(await pruneIdleRateLimitBuckets(db, 2)).toBe(0);
+    expect(await pruneIdleBuckets(db, later, 2)).toBe(2);
+    expect(await pruneIdleBuckets(db, later, 2)).toBe(1);
+    expect(await pruneIdleBuckets(db, later, 2)).toBe(0);
     expect(await bucketLevels({ pool })).toEqual([
       { key: "actor:recent", level: 1 },
     ]);
+  });
+
+  test("a process that serves the API prunes idle buckets on its own timer, batch after batch, with no dispatcher running", async () => {
+    const { pool, db } = await migrated();
+    for (const idle of ["a", "b", "c", "d", "e"]) {
+      await spendRequest(db, actorBucket(idle), minutesIn(0));
+    }
+    await spendRequest(db, actorBucket("recent"), minutesIn(60));
+    const stop = startPruningIdleBuckets(db, () => minutesIn(61), {
+      intervalMs: 20,
+      batch: 2,
+    });
+    onTestFinished(stop);
+    await expect
+      .poll(() => bucketLevels({ pool }), { timeout: 10_000 })
+      .toEqual([{ key: "actor:recent", level: 1 }]);
   });
 
   test("the bucket table is unlogged and refuses a negative level", async () => {

@@ -89,6 +89,48 @@ describe("the client address", () => {
     },
   );
 
+  describe("with a trusted IPv6 proxy", () => {
+    const withIPv6Proxy = parseTrustedProxies("10.0.0.0/8, fe80::/10");
+
+    test.each([
+      "fe80::1%eth 0",
+      "fe80::1%[eth0]",
+      "fe80::1%eth0/64",
+      "fe80::1%%eth0",
+      "fe80::1%eth0;x",
+      "fe80::1%eth0\tx",
+      "fe80::1%é",
+      `fe80::1%${"a".repeat(33)}`,
+    ])(
+      "a trusted IPv6 hop whose zone is not an interface name (%j) is malformed, so the walk stops there and never reaches the entry to its left",
+      (hop) => {
+        expect(
+          clientAddress(withIPv6Proxy, "10.0.0.2", `6.6.6.6, ${hop}`),
+        ).toBe("10.0.0.2");
+      },
+    );
+
+    test.each([
+      "fe80::1%eth0",
+      "fe80::1%3",
+      "fe80::1%en0.100",
+      "fe80::1%wlan-0_1",
+    ])(
+      "a trusted IPv6 hop with an interface name or index as its zone (%j) is a proxy, and the walk goes on to the client",
+      (hop) => {
+        expect(
+          clientAddress(withIPv6Proxy, "10.0.0.2", `6.6.6.6, ${hop}`),
+        ).toBe("6.6.6.6");
+      },
+    );
+
+    test("a zone with a comma splits into two entries, and the walk stops at the one that is not an address", () => {
+      expect(
+        clientAddress(withIPv6Proxy, "10.0.0.2", "6.6.6.6, fe80::1%eth0,x"),
+      ).toBe("10.0.0.2");
+    });
+  });
+
   test("a trusted proxy entry with an IPv6 zone ID is refused and named", () => {
     expect(() => parseTrustedProxies("fe80::1%eth0")).toThrow("fe80::1%eth0");
     expect(() => parseTrustedProxies("fe80::%eth0/64")).toThrow(
