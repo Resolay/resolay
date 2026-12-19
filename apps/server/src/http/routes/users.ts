@@ -174,7 +174,7 @@ export function registerUserRoutes(
           .set({ acceptedAt: sql`now()` })
           .where(eq(invite.id, row.id));
         await audit(tx, {
-          action: "invite-accept",
+          action: "inviteAccept",
           outcome: "success",
           userId: created.user.id,
           ip: client.ip,
@@ -241,7 +241,7 @@ export function registerUserRoutes(
           .where(eq(actor.id, id));
       }
       await audit(tx, {
-        action: "user-update",
+        action: "userUpdate",
         outcome: "success",
         userId: id,
         ip: clientInfo(c).ip,

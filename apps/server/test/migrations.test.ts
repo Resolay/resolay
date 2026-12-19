@@ -7,7 +7,7 @@ import { drizzle } from "drizzle-orm/node-postgres";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { expect, test } from "vitest";
 import { send } from "./client.ts";
-import { createDatabase } from "./database.ts";
+import { createDatabase, type TestDatabase } from "./database.ts";
 import { createProject, setMember, setUpWorkspace } from "./fixtures.ts";
 import {
   commentOn,
@@ -33,6 +33,18 @@ function migrationsUpTo(lastTag: string): string {
   journal.entries = journal.entries.slice(0, last + 1);
   writeFileSync(journalPath, JSON.stringify(journal));
   return folder;
+}
+
+async function acceptAuditRowsOfThisRelease({ pool }: TestDatabase) {
+  await pool.query(
+    "ALTER TABLE auth_audit ADD COLUMN actor_id uuid, ADD COLUMN user_agent text",
+  );
+}
+
+async function restorePreviousAuditColumns({ pool }: TestDatabase) {
+  await pool.query(
+    "ALTER TABLE auth_audit DROP COLUMN actor_id, DROP COLUMN user_agent",
+  );
 }
 
 test("the projects migration gives every stored webhook filter an empty projectIds", async () => {
@@ -289,6 +301,7 @@ test("the task list filters migration indexes tasks by creator and assignee, and
   await migrate(drizzle({ client: previous.pool }), {
     migrationsFolder: migrationsUpTo("0015_web_push"),
   });
+  await acceptAuditRowsOfThisRelease(previous);
   const workspace = await setUpWorkspace(previous);
   const ada = await person(workspace, "ada");
   const eng = await createProject(workspace, workspace.admin, "ENG");
@@ -317,6 +330,7 @@ test("the task list filters migration indexes tasks by creator and assignee, and
     commented.identifier,
     "Seen.",
   );
+  await restorePreviousAuditColumns(previous);
 
   await migrate(drizzle({ client: previous.pool }), { migrationsFolder });
 
@@ -366,6 +380,7 @@ test("the view preferences migration adds an empty table to a database written b
   await migrate(drizzle({ client: previous.pool }), {
     migrationsFolder: migrationsUpTo("0016_task_list_filters"),
   });
+  await acceptAuditRowsOfThisRelease(previous);
   const workspace = await setUpWorkspace(previous);
   const ada = await person(workspace, "ada");
   const eng = await createProject(workspace, workspace.admin, "ENG");
@@ -374,6 +389,7 @@ test("the view preferences migration adds an empty table to a database written b
     projectId: eng.id,
     title: "Written by the previous release",
   });
+  await restorePreviousAuditColumns(previous);
 
   await migrate(drizzle({ client: previous.pool }), { migrationsFolder });
 
@@ -523,4 +539,308 @@ test("the one identity per provider migration keeps every existing identity, cou
       [person?.id, provider?.id],
     ),
   ).rejects.toThrow(/user_identity_one_per_provider/);
+});
+
+async function previousAuditDatabase() {
+  const { pool } = await createDatabase("empty");
+  const db = drizzle({ client: pool });
+  await migrate(db, {
+    migrationsFolder: migrationsUpTo("0022_one_identity_per_provider"),
+  });
+  const { rows: people } = await pool.query<{ id: string }>(
+    "INSERT INTO actor (kind, handle, display_name) VALUES ('human', 'ada', 'Ada'), ('human', 'mia', 'Mia') RETURNING id",
+  );
+  const [ada = "", mia = ""] = people.map((row) => row.id);
+  await pool.query(
+    "INSERT INTO app_user (actor_id, email, role) VALUES ($1, 'ada@example.test', 'admin'), ($2, 'mia@example.test', 'member')",
+    [ada, mia],
+  );
+  const insertRows = (rows: StoredAuditRow[]) =>
+    pool.query(
+      "INSERT INTO auth_audit (action, outcome, user_id, detail) SELECT action, outcome, user_id, detail FROM jsonb_to_recordset($1) AS row(action text, outcome text, user_id uuid, detail jsonb)",
+      [JSON.stringify(rows)],
+    );
+  const storedRows = async () =>
+    (
+      await pool.query(
+        "SELECT action, outcome, user_id, detail, to_jsonb(auth_audit) ? 'actor_id' AS has_actor_column, to_jsonb(auth_audit) ->> 'actor_id' AS actor_id FROM auth_audit ORDER BY id",
+      )
+    ).rows;
+  return { pool, db, ada, mia, insertRows, storedRows };
+}
+
+type StoredAuditRow = {
+  action: string;
+  outcome: string;
+  user_id: string | null;
+  detail: Record<string, unknown>;
+};
+
+test("the audit log migration renames every stored action to its camelCase type, records as the actor of each successful row its by or else its user, never for a shell command, a failure, or a denial, moves by out of the detail, and keeps every row", async () => {
+  const { db, ada, mia, insertRows, storedRows } =
+    await previousAuditDatabase();
+  const shell = { via: "shell" };
+  const cases: [StoredAuditRow, string, string | null, object][] = [
+    [
+      {
+        action: "setup",
+        outcome: "success",
+        user_id: ada,
+        detail: { via: "setup-token" },
+      },
+      "setup",
+      ada,
+      { via: "setup-token" },
+    ],
+    [
+      { action: "setup", outcome: "success", user_id: ada, detail: shell },
+      "setup",
+      null,
+      shell,
+    ],
+    [
+      {
+        action: "login",
+        outcome: "success",
+        user_id: mia,
+        detail: { email: "mia@example.test" },
+      },
+      "login",
+      mia,
+      { email: "mia@example.test" },
+    ],
+    [
+      {
+        action: "login",
+        outcome: "failure",
+        user_id: null,
+        detail: { email: "nobody@example.test" },
+      },
+      "login",
+      null,
+      { email: "nobody@example.test" },
+    ],
+    [
+      {
+        action: "login",
+        outcome: "denied",
+        user_id: mia,
+        detail: { email: "mia@example.test", reason: "deactivated" },
+      },
+      "login",
+      null,
+      { email: "mia@example.test", reason: "deactivated" },
+    ],
+    [
+      {
+        action: "invite-accept",
+        outcome: "success",
+        user_id: mia,
+        detail: { inviteId: ada },
+      },
+      "inviteAccept",
+      mia,
+      { inviteId: ada },
+    ],
+    [
+      {
+        action: "admin-create",
+        outcome: "success",
+        user_id: mia,
+        detail: shell,
+      },
+      "adminCreate",
+      null,
+      shell,
+    ],
+    [
+      {
+        action: "reset-password",
+        outcome: "success",
+        user_id: mia,
+        detail: shell,
+      },
+      "resetPassword",
+      null,
+      shell,
+    ],
+    [
+      {
+        action: "set-policy",
+        outcome: "success",
+        user_id: ada,
+        detail: { passwordSignIn: false },
+      },
+      "setPolicy",
+      ada,
+      { passwordSignIn: false },
+    ],
+    [
+      {
+        action: "transfer-break-glass",
+        outcome: "success",
+        user_id: mia,
+        detail: { from: ada, via: "shell" },
+      },
+      "transferBreakGlass",
+      null,
+      { from: ada, via: "shell" },
+    ],
+    [
+      {
+        action: "break-glass",
+        outcome: "success",
+        user_id: ada,
+        detail: shell,
+      },
+      "breakGlass",
+      null,
+      shell,
+    ],
+    [
+      { action: "deactivate", outcome: "success", user_id: mia, detail: shell },
+      "deactivate",
+      null,
+      shell,
+    ],
+    [
+      {
+        action: "user-update",
+        outcome: "success",
+        user_id: mia,
+        detail: { by: ada, role: "admin" },
+      },
+      "userUpdate",
+      ada,
+      { role: "admin" },
+    ],
+    [
+      {
+        action: "sso-login",
+        outcome: "success",
+        user_id: mia,
+        detail: { subject: "idp-mia", decision: "known-identity" },
+      },
+      "ssoLogin",
+      mia,
+      { subject: "idp-mia", decision: "known-identity" },
+    ],
+    [
+      {
+        action: "sso-link",
+        outcome: "denied",
+        user_id: mia,
+        detail: { reason: "state-mismatch" },
+      },
+      "ssoLink",
+      null,
+      { reason: "state-mismatch" },
+    ],
+    [
+      {
+        action: "sso-link",
+        outcome: "success",
+        user_id: mia,
+        detail: { decision: "link-to-caller" },
+      },
+      "ssoLink",
+      mia,
+      { decision: "link-to-caller" },
+    ],
+    [
+      {
+        action: "sso-unlink",
+        outcome: "success",
+        user_id: mia,
+        detail: { identityId: ada },
+      },
+      "ssoUnlink",
+      mia,
+      { identityId: ada },
+    ],
+    [
+      {
+        action: "identity-provider-change",
+        outcome: "success",
+        user_id: ada,
+        detail: { change: "create", slug: "corp" },
+      },
+      "identityProviderChange",
+      ada,
+      { change: "create", slug: "corp" },
+    ],
+    [
+      {
+        action: "client-auth",
+        outcome: "failure",
+        user_id: null,
+        detail: { clientId: "f".repeat(32) },
+      },
+      "clientAuth",
+      null,
+      { clientId: "f".repeat(32) },
+    ],
+  ];
+  await insertRows(cases.map(([stored]) => stored));
+
+  await migrate(db, { migrationsFolder });
+
+  expect(await storedRows()).toEqual(
+    cases.map(([stored, action, actorId, detail]) => ({
+      action,
+      outcome: stored.outcome,
+      user_id: stored.user_id,
+      detail,
+      has_actor_column: true,
+      actor_id: actorId,
+    })),
+  );
+});
+
+test("the audit log migration fails on a stored action it does not know, and leaves every row as it was", async () => {
+  const { db, ada, mia, insertRows, storedRows } =
+    await previousAuditDatabase();
+  await insertRows([
+    {
+      action: "user-update",
+      outcome: "success",
+      user_id: mia,
+      detail: { by: ada, role: "admin" },
+    },
+    {
+      action: "token-create",
+      outcome: "success",
+      user_id: ada,
+      detail: {},
+    },
+  ]);
+  const before = await storedRows();
+
+  const failure = await migrate(db, { migrationsFolder }).then(
+    () => null,
+    (error: unknown) => error,
+  );
+
+  expect(failure).toMatchObject({
+    cause: { code: "23514", constraint: "auth_audit_known_action" },
+  });
+  expect(await storedRows()).toEqual(before);
+  expect(before).toEqual([
+    {
+      action: "user-update",
+      outcome: "success",
+      user_id: mia,
+      detail: { by: ada, role: "admin" },
+      has_actor_column: false,
+      actor_id: null,
+    },
+    {
+      action: "token-create",
+      outcome: "success",
+      user_id: ada,
+      detail: {},
+      has_actor_column: false,
+      actor_id: null,
+    },
+  ]);
 });

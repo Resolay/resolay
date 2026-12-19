@@ -1,8 +1,9 @@
+import type { AuditEntryType } from "@resolay/schema";
 import type { Queryable } from "../db/client.ts";
-import { type AuthAction, type AuthOutcome, authAudit } from "../db/schema.ts";
+import { type AuthOutcome, authAudit } from "../db/schema.ts";
 
 export type AuditEntry = {
-  action: AuthAction;
+  action: AuditEntryType;
   outcome: AuthOutcome;
   userId?: string | null;
   providerId?: string | null;

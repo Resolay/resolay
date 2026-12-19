@@ -116,7 +116,7 @@ export function registerIdentityProviderRoutes(
             .returning(),
         );
         await audit(tx, {
-          action: "identity-provider-change",
+          action: "identityProviderChange",
           outcome: "success",
           userId: auth.user.id,
           providerId: row.id,
@@ -196,7 +196,7 @@ export function registerIdentityProviderRoutes(
           .returning(),
       );
       await audit(tx, {
-        action: "identity-provider-change",
+        action: "identityProviderChange",
         outcome: "success",
         userId: auth.user.id,
         providerId: id,
@@ -265,7 +265,7 @@ export function registerIdentityProviderRoutes(
       if (stranded > 0) return { kind: "stranding", stranded } as const;
       await tx.delete(identityProvider).where(eq(identityProvider.id, id));
       await audit(tx, {
-        action: "identity-provider-change",
+        action: "identityProviderChange",
         outcome: "success",
         userId: auth.user.id,
         providerId: id,

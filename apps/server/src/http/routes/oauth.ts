@@ -112,7 +112,7 @@ async function authenticateClient(
   ip: string | null,
 ): Promise<{ agentId: string } | Refusal> {
   const attempt: Attempt = {
-    action: "client-auth",
+    action: "clientAuth",
     detail: { clientId: presented.clientId },
   };
   const blockedFor = await enforceFailureLimits(tx, attempt, ip);
@@ -141,7 +141,7 @@ async function authenticateClient(
     return { agentId: client.id };
   }
   await audit(tx, {
-    action: "client-auth",
+    action: "clientAuth",
     outcome: "failure",
     userId: client?.id ?? null,
     ip,

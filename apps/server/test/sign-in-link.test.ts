@@ -42,7 +42,7 @@ async function storedLinks(workspace: Workspace) {
 
 async function linkAudit(workspace: Workspace) {
   const { rows } = await workspace.pool.query(
-    "SELECT action, outcome, user_id, detail FROM auth_audit WHERE action = 'break-glass' OR (action = 'login' AND detail->>'via' = 'sign-in-link') ORDER BY id",
+    "SELECT action, outcome, user_id, detail FROM auth_audit WHERE action = 'breakGlass' OR (action = 'login' AND detail->>'via' = 'sign-in-link') ORDER BY id",
   );
   return rows;
 }
@@ -82,7 +82,7 @@ describe("a break-glass sign-in link", () => {
 
     expect(await linkAudit(workspace)).toEqual([
       {
-        action: "break-glass",
+        action: "breakGlass",
         outcome: "success",
         user_id: ada.id,
         detail: { via: "shell" },

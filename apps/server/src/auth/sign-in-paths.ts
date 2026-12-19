@@ -43,7 +43,7 @@ export async function applyPasswordSignIn(
   await lockPasswordSignIn(tx);
   if (!(await membersCanSignIn(tx, passwordSignIn))) return "sign-in-lockout";
   await audit(tx, {
-    action: "set-policy",
+    action: "setPolicy",
     outcome: "success",
     ...by,
     detail: { passwordSignIn },

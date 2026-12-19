@@ -22,7 +22,7 @@ const blockReason = "too-many-attempts";
 
 export type Attempt =
   | { action: "login"; detail: { email: string } }
-  | { action: "client-auth"; detail: { clientId: string } };
+  | { action: "clientAuth"; detail: { clientId: string } };
 
 function accountOf(attempt: Attempt): { field: string; value: string } {
   return attempt.action === "login"

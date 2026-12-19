@@ -180,7 +180,7 @@ async function apply(
     detail: Record<string, unknown>,
   ) =>
     audit(tx, {
-      action: request.intent.kind === "link" ? "sso-link" : "sso-login",
+      action: request.intent.kind === "link" ? "ssoLink" : "ssoLogin",
       outcome,
       userId,
       providerId: provider.id,

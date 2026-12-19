@@ -152,7 +152,7 @@ export function registerSsoRoutes(
     detail: Record<string, unknown>,
   ) =>
     audit(db, {
-      action: intent.kind === "link" ? "sso-link" : "sso-login",
+      action: intent.kind === "link" ? "ssoLink" : "ssoLogin",
       outcome,
       userId: intent.kind === "link" ? intent.userId : null,
       providerId,
@@ -225,7 +225,7 @@ export function registerSsoRoutes(
     const { user } = auth;
     if (user.breakGlass) {
       await audit(db, {
-        action: "sso-link",
+        action: "ssoLink",
         outcome: "denied",
         userId: user.id,
         providerId: provider.id,
@@ -358,7 +358,7 @@ export function registerSsoRoutes(
         detail: Record<string, unknown> = {},
       ) =>
         audit(tx, {
-          action: "sso-unlink",
+          action: "ssoUnlink",
           outcome,
           userId,
           providerId: target.providerId,
