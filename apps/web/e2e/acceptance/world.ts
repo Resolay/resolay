@@ -1,10 +1,8 @@
 import { expect } from "@playwright/test";
 import {
   type ActorId,
-  acceptInviteRoute,
   createAgentRoute,
   createCommentRoute,
-  createInviteRoute,
   createLabelRoute,
   createProjectRoute,
   createTaskRoute,
@@ -27,20 +25,11 @@ import {
   subscribeToTaskRoute,
   updateNotificationRoute,
   updateTaskRoute,
-  type WorkspaceRole,
 } from "@resolay/schema";
 import type { Client } from "@resolay/sdk";
 import { agentApi, signedInApi } from "../api.ts";
 import { admin, databaseUrlVariable } from "../instance.ts";
-import { fromTheApp } from "../people.ts";
-
-type Person = {
-  displayName: string;
-  handle: string;
-  email: string;
-  password: string;
-  role: WorkspaceRole;
-};
+import { joinByInvite, type Person } from "../people.ts";
 
 export const personas = {
   viewer: {
@@ -449,22 +438,7 @@ async function ensurePeople(
     )) {
       await adminApi.request(deleteInviteRoute, { params: { id: stale.id } });
     }
-    const invite = await adminApi.request(createInviteRoute, {
-      body: { email: person.email, role: person.role },
-    });
-    const token = new URLSearchParams(new URL(invite.url).hash.slice(1)).get(
-      "token",
-    );
-    if (token === null) throw new Error("An invite URL carries its token");
-    const user = await fromTheApp.request(acceptInviteRoute, {
-      params: { token },
-      body: {
-        handle: person.handle,
-        displayName: person.displayName,
-        password: person.password,
-      },
-    });
-    ids[name] = user.id;
+    ids[name] = (await joinByInvite(adminApi, person)).id;
   }
   return ids;
 }

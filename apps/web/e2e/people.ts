@@ -6,6 +6,7 @@ import {
   type Project,
   setProjectMemberRoute,
   type User,
+  type WorkspaceRole,
 } from "@resolay/schema";
 import { type Client, createClient } from "@resolay/sdk";
 import { signedInApi } from "./api.ts";
@@ -17,7 +18,15 @@ export type Reader = {
   credentials: { email: string; password: string };
 };
 
-export const fromTheApp = createClient({
+export type Person = {
+  displayName: string;
+  handle: string;
+  email: string;
+  password: string;
+  role: WorkspaceRole;
+};
+
+const fromTheApp = createClient({
   baseUrl: serverUrl.origin,
   fetch: (input, init) => {
     const headers = new Headers(init?.headers);
@@ -42,24 +51,33 @@ export async function newReader(
     email: `reader-${suffix}@example.test`,
     password: "inbox correct horse battery",
   };
-  const invite = await api.request(createInviteRoute, {
-    body: { email: credentials.email },
-  });
-  const token = new URLSearchParams(new URL(invite.url).hash.slice(1)).get(
-    "token",
-  );
-  if (token === null) throw new Error("An invite URL carries its token");
-  const user = await fromTheApp.request(acceptInviteRoute, {
-    params: { token },
-    body: {
-      handle: `reader-${suffix}`,
-      displayName: `Reader ${suffix}`,
-      password: credentials.password,
-    },
+  const user = await joinByInvite(api, {
+    ...credentials,
+    handle: `reader-${suffix}`,
+    displayName: `Reader ${suffix}`,
+    role: "member",
   });
   await api.request(setProjectMemberRoute, {
     params: { key: project.key, actorId: user.id },
     body: { role: "member" },
   });
   return { user, api: await signedInApi(credentials), credentials };
+}
+
+export async function joinByInvite(api: Client, person: Person): Promise<User> {
+  const invite = await api.request(createInviteRoute, {
+    body: { email: person.email, role: person.role },
+  });
+  const token = new URLSearchParams(new URL(invite.url).hash.slice(1)).get(
+    "token",
+  );
+  if (token === null) throw new Error("An invite URL carries its token");
+  return fromTheApp.request(acceptInviteRoute, {
+    params: { token },
+    body: {
+      handle: person.handle,
+      displayName: person.displayName,
+      password: person.password,
+    },
+  });
 }
