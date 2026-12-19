@@ -292,7 +292,7 @@ function TaskRow({ row, presentation, write, onOpen }: ItemProps) {
   const { task } = row;
   const ids = useRowIds();
   return (
-    <li className="relative flex h-10 items-center gap-2 border-line border-b px-3 text-[13px] last:border-b-0 hover:bg-hover has-[a:focus-visible]:bg-hover">
+    <li className="relative flex min-h-10 flex-wrap items-center gap-x-2 gap-y-0 border-line border-b px-3 py-1 text-[13px] md:h-10 md:flex-nowrap md:py-0 last:border-b-0 hover:bg-hover has-[a:focus-visible]:bg-hover">
       {presentation.fields.fieldPriority ? (
         <PriorityPicker id={ids.priority} task={task} write={write} />
       ) : null}
@@ -310,7 +310,7 @@ function TaskRow({ row, presentation, write, onOpen }: ItemProps) {
         aria-labelledby={`${ids.identifier} ${ids.title}`}
         aria-describedby={describedBy(ids, row, presentation)}
         onClick={(click) => onOpen(task.identifier, click)}
-        className={`flex min-w-0 flex-1 items-center ${stretchedLink}`}
+        className={`order-first flex w-full min-w-0 items-center md:order-none md:w-auto md:flex-1 ${stretchedLink}`}
       >
         <span
           id={ids.title}

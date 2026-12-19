@@ -43,7 +43,7 @@ import { CopyButton } from "../ui/copy-button.tsx";
 import { Dialog, DialogContent, DialogTrigger } from "../ui/dialog.tsx";
 import { SelectField } from "../ui/fields.tsx";
 import { ErrorAlert, FormAlert } from "../ui/form-alert.tsx";
-import { row, rowActionsColumn, rows, Section } from "../ui/section.tsx";
+import { row, rows, Section } from "../ui/section.tsx";
 import { TextField } from "../ui/text-field.tsx";
 import { useInvalidatingWrite } from "../ui/use-invalidating-write.ts";
 import { When } from "../ui/when.tsx";
@@ -151,7 +151,7 @@ function NewKey() {
             Permissions
           </legend>
           <div className="grid gap-0.5">
-            <label className="flex items-center gap-2 text-[13px]">
+            <label className="flex min-h-6 items-center gap-2 text-[13px]">
               <input
                 type="radio"
                 name="access"
@@ -166,7 +166,7 @@ function NewKey() {
               Access to all the data your account can access.
             </p>
           </div>
-          <label className="flex items-center gap-2 text-[13px]">
+          <label className="flex min-h-6 items-center gap-2 text-[13px]">
             <input
               type="radio"
               name="access"
@@ -180,7 +180,7 @@ function NewKey() {
             {offered.map((scope) => (
               <label
                 key={scope}
-                className="flex items-center gap-2 text-[13px] has-disabled:text-ink-faint"
+                className="flex min-h-6 items-center gap-2 text-[13px] has-disabled:text-ink-faint"
               >
                 <input
                   type="checkbox"
@@ -252,7 +252,7 @@ function Keys() {
   }
   return (
     <div className={`${rows} overflow-x-auto`}>
-      <table className="w-full whitespace-nowrap text-left text-[13px]">
+      <table className="key-table w-full text-left text-[13px]">
         <thead className="text-xs text-ink-muted">
           <tr className="border-line border-b">
             <th className={cell}>Name</th>
@@ -261,7 +261,7 @@ function Keys() {
             <th className={cell}>Created</th>
             <th className={cell}>Expires</th>
             <th className={cell}>Last used</th>
-            <th className={`${cell} ${rowActionsColumn}`}>
+            <th className={`${cell}`}>
               <span className="sr-only">Actions</span>
             </th>
           </tr>
@@ -272,33 +272,38 @@ function Keys() {
               key={apiKey.id}
               className="border-line border-b last:border-b-0"
             >
-              <td className={`${cell} font-medium`}>{apiKey.name}</td>
-              <td className={cell}>
+              <td data-label="Name" className={`${cell} font-medium`}>
+                {apiKey.name}
+              </td>
+              <td data-label="Prefix" className={cell}>
                 <code className="font-mono text-xs text-ink-muted">
                   {apiKey.prefix}…
                 </code>
               </td>
-              <td className={`${cell} whitespace-normal text-ink-muted`}>
+              <td
+                data-label="Permissions"
+                className={`${cell} whitespace-normal text-ink-muted`}
+              >
                 {apiKey.scopes.map((scope) => scopeLabels[scope]).join(", ")}
               </td>
-              <td className={cell}>
+              <td data-label="Created" className={cell}>
                 <When at={apiKey.createdAt} />
               </td>
-              <td className={cell}>
+              <td data-label="Expires" className={cell}>
                 {apiKey.expiresAt === null ? (
                   <span className="text-xs text-ink-muted">Never</span>
                 ) : (
                   <When at={apiKey.expiresAt} />
                 )}
               </td>
-              <td className={cell}>
+              <td data-label="Last used" className={cell}>
                 {apiKey.lastUsedAt === null ? (
                   <span className="text-xs text-ink-muted">Not yet</span>
                 ) : (
                   <When at={apiKey.lastUsedAt} />
                 )}
               </td>
-              <td className={`${cell} ${rowActionsColumn} text-right`}>
+              <td className={`${cell} text-right`}>
                 <RevokeKey apiKey={apiKey} />
               </td>
             </tr>

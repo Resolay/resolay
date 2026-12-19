@@ -239,7 +239,7 @@ export function TaskComposeDialog({
                   : (event.target.value as ProjectId),
               )
             }
-            className="h-7 max-w-56 truncate rounded-md border border-line bg-surface px-2 text-[13px] font-medium text-ink aria-invalid:border-danger"
+            className="h-7 max-w-56 truncate rounded-md border border-field-boundary bg-surface px-2 text-[13px] font-medium text-ink aria-invalid:border-danger"
           >
             <option value="">Choose a project</option>
             {projects.map((each) => (
@@ -306,7 +306,7 @@ export function TaskComposeDialog({
           </Suspense>
         )}
         <ErrorAlert error={unplacedError} />
-        <div className="flex flex-wrap items-center gap-2 pt-1">
+        <div className="sticky bottom-4 flex flex-wrap items-center gap-2 bg-surface pt-1">
           {hasContent(draft) ? (
             <Button
               variant="ghost"

@@ -26,7 +26,7 @@ import { Button } from "../ui/button.tsx";
 import { CopyButton } from "../ui/copy-button.tsx";
 import { Dialog, DialogContent, DialogTrigger } from "../ui/dialog.tsx";
 import { ErrorAlert } from "../ui/form-alert.tsx";
-import { row, rowActionsColumn, rows, Section } from "../ui/section.tsx";
+import { row, rows, Section } from "../ui/section.tsx";
 import { ShownOnce } from "../ui/shown-once.tsx";
 import { TextField } from "../ui/text-field.tsx";
 import { useInvalidatingWrite } from "../ui/use-invalidating-write.ts";
@@ -331,7 +331,7 @@ function Tokens({ agent }: { agent: Agent }) {
         <p className="text-[13px] text-ink-muted">No access tokens.</p>
       ) : (
         <div className={`${rows} overflow-x-auto`}>
-          <table className="w-full whitespace-nowrap text-left text-[13px]">
+          <table className="key-table w-full text-left text-[13px]">
             <thead className="text-xs text-ink-muted">
               <tr className="border-line border-b">
                 <th className={cell}>Prefix</th>
@@ -339,7 +339,7 @@ function Tokens({ agent }: { agent: Agent }) {
                 <th className={cell}>Created</th>
                 <th className={cell}>Expires</th>
                 <th className={cell}>Last used</th>
-                <th className={`${cell} ${rowActionsColumn}`}>
+                <th className={`${cell}`}>
                   <span className="sr-only">Actions</span>
                 </th>
               </tr>
@@ -350,28 +350,31 @@ function Tokens({ agent }: { agent: Agent }) {
                   key={token.id}
                   className="border-line border-b last:border-b-0"
                 >
-                  <td className={cell}>
+                  <td data-label="Prefix" className={cell}>
                     <code className="font-mono text-xs text-ink-muted">
                       {token.prefix}…
                     </code>
                   </td>
-                  <td className={`${cell} whitespace-normal text-ink-muted`}>
+                  <td
+                    data-label="Scopes"
+                    className={`${cell} whitespace-normal text-ink-muted`}
+                  >
                     {token.scopes.join(", ")}
                   </td>
-                  <td className={cell}>
+                  <td data-label="Created" className={cell}>
                     <When at={token.createdAt} />
                   </td>
-                  <td className={cell}>
+                  <td data-label="Expires" className={cell}>
                     <When at={token.expiresAt} />
                   </td>
-                  <td className={cell}>
+                  <td data-label="Last used" className={cell}>
                     {token.lastUsedAt === null ? (
                       <span className="text-xs text-ink-muted">Not yet</span>
                     ) : (
                       <When at={token.lastUsedAt} />
                     )}
                   </td>
-                  <td className={`${cell} ${rowActionsColumn} text-right`}>
+                  <td className={`${cell} text-right`}>
                     <Button
                       variant="ghost"
                       aria-label={`Revoke ${token.prefix}`}

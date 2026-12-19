@@ -147,6 +147,7 @@ function ChannelPreferences() {
               {shown.map((channel) => (
                 <td key={channel.key} className="px-3 py-2.5 text-center">
                   <input
+                    className="size-6"
                     type="checkbox"
                     aria-label={`${category.label} on ${channel.label}`}
                     checked={
