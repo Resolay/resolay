@@ -247,14 +247,7 @@
       },
       "OpenApiDocument": {
         "type": "object",
-        "properties": {
-          "openapi": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "openapi"
-        ],
+        "properties": {},
         "additionalProperties": {}
       },
       "Instance": {
