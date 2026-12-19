@@ -9,6 +9,7 @@
     "includes": [
       "**",
       "!packages/schema/openapi.json",
+      "!packages/mcp/tools.json",
       "!apps/server/drizzle",
       "!apps/web/src/markdown/corpus/*.md",
       "!.claude"
