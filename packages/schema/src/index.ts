@@ -22,6 +22,7 @@ export * from "./sso.ts";
 export * from "./statuses.ts";
 export * from "./tasks.ts";
 export * from "./tokens.ts";
+export * from "./totp.ts";
 export * from "./users.ts";
 export * from "./view-preferences.ts";
 export * from "./webhooks.ts";

@@ -1,5 +1,5 @@
 {
-  "id": "5f0de28b-70f1-4998-9621-820ae2818942",
+  "id": "fc65b9aa-8ffa-4e0e-981b-5d21b236e611",
   "prevId": "afc40eb4-eb0c-4065-b5f9-a77adc6568f0",
   "version": "7",
   "dialect": "postgresql",
@@ -672,6 +672,28 @@
           ],
           "isUnique": false,
           "where": "\"auth_audit\".\"action\" = 'clientAuth'",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "auth_audit_failure_user_at": {
+          "name": "auth_audit_failure_user_at",
+          "columns": [
+            {
+              "expression": "user_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"auth_audit\".\"outcome\" = 'failure'",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -3149,42 +3171,6 @@
       },
       "isRLSEnabled": false
     },
-    "public.rate_limit_bucket": {
-      "name": "rate_limit_bucket",
-      "schema": "",
-      "columns": {
-        "key": {
-          "name": "key",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "level": {
-          "name": "level",
-          "type": "double precision",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {},
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {
-        "rate_limit_bucket_level_not_negative": {
-          "name": "rate_limit_bucket_level_not_negative",
-          "value": "\"rate_limit_bucket\".\"level\" >= 0"
-        }
-      },
-      "isRLSEnabled": false
-    },
     "public.setup_token": {
       "name": "setup_token",
       "schema": "",
@@ -4288,6 +4274,154 @@
         "user_identity_email_lowercase": {
           "name": "user_identity_email_lowercase",
           "value": "\"user_identity\".\"email_at_link\" = lower(\"user_identity\".\"email_at_link\")"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.user_recovery_code": {
+      "name": "user_recovery_code",
+      "schema": "",
+      "columns": {
+        "user_id": {
+          "name": "user_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "code_hash": {
+          "name": "code_hash",
+          "type": "bytea",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "user_recovery_code_user_id_user_totp_user_id_fk": {
+          "name": "user_recovery_code_user_id_user_totp_user_id_fk",
+          "tableFrom": "user_recovery_code",
+          "tableTo": "user_totp",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "columnsTo": [
+            "user_id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "user_recovery_code_user_id_code_hash_pk": {
+          "name": "user_recovery_code_user_id_code_hash_pk",
+          "columns": [
+            "user_id",
+            "code_hash"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.user_totp": {
+      "name": "user_totp",
+      "schema": "",
+      "columns": {
+        "user_id": {
+          "name": "user_id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "secret": {
+          "name": "secret",
+          "type": "bytea",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "last_used_step": {
+          "name": "last_used_step",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "user_totp_user_id_app_user_actor_id_fk": {
+          "name": "user_totp_user_id_app_user_actor_id_fk",
+          "tableFrom": "user_totp",
+          "tableTo": "app_user",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "columnsTo": [
+            "actor_id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "user_totp_last_used_step_positive": {
+          "name": "user_totp_last_used_step_positive",
+          "value": "\"user_totp\".\"last_used_step\" > 0"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.user_totp_enrollment": {
+      "name": "user_totp_enrollment",
+      "schema": "",
+      "columns": {
+        "user_id": {
+          "name": "user_id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "completed_count": {
+          "name": "completed_count",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "user_totp_enrollment_user_id_app_user_actor_id_fk": {
+          "name": "user_totp_enrollment_user_id_app_user_actor_id_fk",
+          "tableFrom": "user_totp_enrollment",
+          "tableTo": "app_user",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "columnsTo": [
+            "actor_id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "user_totp_enrollment_completed_count_positive": {
+          "name": "user_totp_enrollment_completed_count_positive",
+          "value": "\"user_totp_enrollment\".\"completed_count\" > 0"
         }
       },
       "isRLSEnabled": false

@@ -22,7 +22,7 @@ import {
   sendForm,
   type TestApp,
 } from "./client.ts";
-import { createDatabase, type TestDatabase } from "./database.ts";
+import { closePool, createDatabase, type TestDatabase } from "./database.ts";
 import {
   addAgent,
   addUser,
@@ -47,7 +47,7 @@ const via = (address: string) => ({
 
 async function limitedWorkspace() {
   const workspace = await setUpWorkspace();
-  onTestFinished(() => workspace.pool.end());
+  onTestFinished(() => closePool(workspace.pool));
   let elapsedMs = 0;
   const now = () => new Date(startOfTheHour + elapsedMs);
   return {
@@ -828,7 +828,7 @@ describe("request rate limits", () => {
 describe("rate limit buckets in the database", () => {
   async function migrated() {
     const testDatabase = await createDatabase();
-    onTestFinished(() => testDatabase.pool.end());
+    onTestFinished(() => closePool(testDatabase.pool));
     return { ...testDatabase, db: database(testDatabase.pool) };
   }
 

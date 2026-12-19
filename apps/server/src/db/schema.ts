@@ -366,6 +366,48 @@ export const userIdentity = pgTable(
   ],
 );
 
+export const userTotp = pgTable(
+  "user_totp",
+  {
+    userId: uuid()
+      .primaryKey()
+      .references(() => appUser.actorId, { onDelete: "cascade" }),
+    secret: bytea().notNull(),
+    lastUsedStep: bigint({ mode: "number" }).notNull(),
+    createdAt: instant().notNull().defaultNow(),
+  },
+  (table) => [
+    check("user_totp_last_used_step_positive", sql`${table.lastUsedStep} > 0`),
+  ],
+);
+
+export const userTotpEnrollment = pgTable(
+  "user_totp_enrollment",
+  {
+    userId: uuid()
+      .primaryKey()
+      .references(() => appUser.actorId, { onDelete: "cascade" }),
+    completedCount: integer().notNull(),
+  },
+  (table) => [
+    check(
+      "user_totp_enrollment_completed_count_positive",
+      sql`${table.completedCount} > 0`,
+    ),
+  ],
+);
+
+export const userRecoveryCode = pgTable(
+  "user_recovery_code",
+  {
+    userId: uuid()
+      .notNull()
+      .references(() => userTotp.userId, { onDelete: "cascade" }),
+    codeHash: bytea().notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.userId, table.codeHash] })],
+);
+
 export const authOutcomes = ["success", "failure", "denied"] as const;
 
 export type AuthOutcome = (typeof authOutcomes)[number];
@@ -417,6 +459,9 @@ export const authAudit = pgTable(
     index("auth_audit_client_auth_client_id_at")
       .on(sql`(${table.detail} ->> 'clientId')`, table.at)
       .where(sql`${table.action} = 'clientAuth'`),
+    index("auth_audit_failure_user_at")
+      .on(table.userId, table.at)
+      .where(sql`${table.outcome} = 'failure'`),
   ],
 );
 
