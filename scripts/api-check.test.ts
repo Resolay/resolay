@@ -1985,12 +1985,12 @@ describe("the command in a repository", () => {
 
       git(repository, "rm", "--quiet", toolsFile);
       commit(repository, {});
-      git(repository, "tag", "v0.4.0");
+      git(repository, "tag", "v0.5.0");
       commit(repository, { [toolsFile]: tools });
       const unlisted = check(repository);
       expect(unlisted.status).toBe(1);
       expect(unlisted.output).toContain(
-        "v0.4.0 has no packages/mcp/tools.json, so the MCP tools cannot be compared.",
+        "v0.5.0 has no packages/mcp/tools.json, so the MCP tools cannot be compared.",
       );
     },
   );
@@ -2101,10 +2101,10 @@ describe("the command in a repository", () => {
   );
 
   test(
-    "the tool list kept for v0.3.0 is the base while it has the pinned digest, and an altered one exits 1",
+    "the tool list kept for v0.4.0 is the base while it has the pinned digest, and an altered one exits 1",
     startingOasdiff,
     () => {
-      const keptFile = "packages/mcp/tools.v0.3.0.json";
+      const keptFile = "packages/mcp/tools.v0.4.0.json";
       const kept = JSON.parse(
         readFileSync(new URL(`../${keptFile}`, import.meta.url), "utf8"),
       );
@@ -2113,7 +2113,7 @@ describe("the command in a repository", () => {
       mkdirSync(join(repository, "scripts"));
       copyFileSync(script, join(repository, "scripts/api-check.ts"));
       commit(repository, { [openApiFile]: documentOf(released) });
-      git(repository, "tag", "v0.3.0");
+      git(repository, "tag", "v0.4.0");
       mkdirSync(join(repository, "packages/mcp"), { recursive: true });
       copyFileSync(
         fileURLToPath(new URL(`../${keptFile}`, import.meta.url)),
@@ -2122,7 +2122,7 @@ describe("the command in a repository", () => {
       commit(repository, { [toolsFile]: kept });
       expect(check(repository)).toEqual({
         status: 0,
-        output: "No breaking API change since v0.3.0.\n",
+        output: "No breaking API change since v0.4.0.\n",
       });
 
       const withoutWhoami = {
@@ -2139,7 +2139,7 @@ describe("the command in a repository", () => {
       const altered = check(repository);
       expect(altered.status).toBe(1);
       expect(altered.output).toContain(
-        "packages/mcp/tools.v0.3.0.json is not the tool list generated from v0.3.0",
+        "packages/mcp/tools.v0.4.0.json is not the tool list generated from v0.4.0",
       );
     },
   );

@@ -9,7 +9,7 @@ The check compares two generated files against the previous release:
 - [`packages/schema/openapi.json`](https://github.com/Resolay/resolay/blob/main/packages/schema/openapi.json), which a running server answers at `GET /api/v1/openapi.json`.
 - [`packages/mcp/tools.json`](https://github.com/Resolay/resolay/blob/main/packages/mcp/tools.json), the MCP tool names and input schemas.
 
-The check reads the baseline files from the previous release tag. Since `v0.3.0` predates `tools.json`, it uses the pinned `packages/mcp/tools.v0.3.0.json` generated from that release's sources.
+The check reads the baseline files from the previous release tag. Since `v0.4.0` predates `tools.json`, it uses the pinned `packages/mcp/tools.v0.4.0.json` generated from that release's sources.
 
 It fails on a breaking change that the two files show, unless the change removes an item that the previous release marks as deprecated. For every request parameter, request body, and MCP tool input it compares the schemas in depth. These all fail:
 
@@ -19,7 +19,7 @@ It fails on a breaking change that the two files show, unless the change removes
 - A removed enum value or union alternative.
 - A tightened limit or a new or changed pattern.
 
-The check compares event payloads defined in the OpenAPI document. An existing response union can gain a tagged object variant if its discriminator value is distinct and it preserves every property required by all released variants, with compatible schemas. Changes to existing variants still go through the OpenAPI comparison.
+The check compares event payloads defined in the OpenAPI document. An existing response union can gain a tagged object variant if its discriminator value is distinct and it keeps the guarantees shared by the released variants. This includes every field they all require and, recursively, the guarantees common to those fields. A new event type can have its own payload fields while keeping the shared event envelope. Changes to existing variants still go through the OpenAPI comparison.
 
 A removal ships in a minor release. A patch release removes nothing.
 
@@ -79,7 +79,7 @@ A finding that must stand is recorded in `packages/schema/api-breaking-acknowled
 
 | Field     | Value                                          |
 | --------- | ---------------------------------------------- |
-| `baseTag` | The previous release tag, such as `v0.3.0`.    |
+| `baseTag` | The previous release tag, such as `v0.4.0`.    |
 | `file`    | Copied from the finding in the check's output. |
 | `id`      | Copied from the finding.                       |
 | `at`      | Copied from the finding.                       |

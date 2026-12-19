@@ -160,18 +160,108 @@ test(
   },
 );
 
-const TaskExportedEvent = z
-  .object({ ...TaskCreatedEvent.shape, type: z.literal("task.exported") })
-  .openapi("TaskExportedEvent");
-const EventWithTaskExported = z
-  .discriminatedUnion("type", [...Event.options, TaskExportedEvent])
-  .openapi("Event");
-const EventsPageWithTaskExported = z
-  .object({ ...EventsPage.shape, data: z.array(EventWithTaskExported) })
-  .openapi("EventsPage");
+test(
+  "passes when a new Me variant accompanies removal of a released deprecated required field",
+  comparingGeneratedResponses,
+  () => {
+    const legacy = deprecated(z.string(), "id");
+    const released = z
+      .discriminatedUnion("kind", [
+        Me.options[0].extend({ legacy }),
+        Me.options[1].extend({ legacy }),
+      ])
+      .openapi("Me");
+    const extended = z
+      .discriminatedUnion("kind", [...Me.options, SystemMe])
+      .openapi("Me");
+    expect(
+      breakingChangeIds(
+        document(meRoute, released),
+        document(meRoute, extended),
+      ),
+    ).toEqual([]);
+  },
+);
+
+test.each([
+  [
+    "keeps the shared nested field",
+    z.object({ id: z.uuid(), count: z.number().min(1), service: z.string() }),
+    [],
+  ],
+  [
+    "omits the shared nested field",
+    z.object({ count: z.number().min(1), service: z.string() }),
+    ["response-body-one-of-added"],
+  ],
+  [
+    "changes the shared nested field type",
+    z.object({ id: z.number(), count: z.number().min(1) }),
+    ["response-body-one-of-added"],
+  ],
+  [
+    "drops the minimum shared by both variants",
+    z.object({ id: z.uuid(), count: z.number() }),
+    ["response-body-one-of-added"],
+  ],
+] as const)(
+  "checks a new Me variant whose payload %s",
+  comparingGeneratedResponses,
+  (_, details, findings) => {
+    const human = Me.options[0].extend({
+      details: z.object({
+        id: z.uuid(),
+        count: z.number().min(1),
+        value: z.string(),
+        email: z.email(),
+      }),
+    });
+    const agent = Me.options[1].extend({
+      details: z.object({
+        id: z.uuid(),
+        count: z.number().min(2),
+        value: z.number(),
+        label: z.string(),
+      }),
+    });
+    const released = z.discriminatedUnion("kind", [human, agent]).openapi("Me");
+    const system = SystemMe.extend({
+      details: details.extend({ value: z.boolean() }),
+    });
+    const extended = z
+      .discriminatedUnion("kind", [human, agent, system])
+      .openapi("Me");
+    expect(
+      breakingChangeIds(
+        document(meRoute, released),
+        document(meRoute, extended),
+      ),
+    ).toEqual(findings);
+  },
+);
+
+const TaskExportedEvent = z.object({
+  ...TaskCreatedEvent.shape,
+  type: z.literal("task.exported"),
+  data: z.object({ exportId: z.uuid(), format: z.string() }),
+});
+
+function eventsPageWithTaskExported(event: z.ZodObject = TaskExportedEvent) {
+  const extended = z
+    .discriminatedUnion("type", [
+      ...Event.options,
+      event.openapi("TaskExportedEvent"),
+    ])
+    .openapi("Event");
+  return z
+    .object({ ...EventsPage.shape, data: z.array(extended) })
+    .openapi("EventsPage");
+}
+
+const EventsPageWithTaskExported = eventsPageWithTaskExported();
 
 test(
-  "passes when the generated event response gains a distinct event type",
+  "passes when the generated event response gains an event type with its own payload",
   comparingGeneratedResponses,
   () => {
     expect(
@@ -180,6 +270,22 @@ test(
         document(listEventsRoute, EventsPageWithTaskExported),
       ),
     ).toEqual([]);
+  },
+);
+
+test(
+  "fails when a new event type omits the shared seq field",
+  comparingGeneratedResponses,
+  () => {
+    const head = eventsPageWithTaskExported(
+      TaskExportedEvent.omit({ seq: true }),
+    );
+    expect(
+      breakingChangeIds(
+        document(listEventsRoute, EventsPage),
+        document(listEventsRoute, head),
+      ),
+    ).toContain("response-property-one-of-added");
   },
 );
 
