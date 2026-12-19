@@ -1,6 +1,11 @@
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { ProviderSlug, ssoFlowCookieName } from "@resolay/schema";
+import {
+  AuditEntry,
+  ProviderSlug,
+  page,
+  ssoFlowCookieName,
+} from "@resolay/schema";
 import { enableNonRepudiationChecks } from "openid-client";
 import {
   afterAll,
@@ -41,6 +46,7 @@ import { startReceiver } from "./receiver.ts";
 
 const nothingAllowed = parseEgressAllow(undefined);
 const corp = ProviderSlug.parse("corp");
+const AuditPage = page(AuditEntry);
 
 let idp: FakeOidcProvider;
 beforeAll(async () => {
@@ -80,6 +86,14 @@ async function providerAt(
   return { provider, clientSecret: clientSecretOf(provider, secretKey) };
 }
 
+async function ssoLoginEntries({ app, admin }: Workspace) {
+  const sent = await send(app, "GET", "/api/v1/audit-entries?type=ssoLogin", {
+    as: admin,
+  });
+  expect(sent.status, JSON.stringify(sent.body)).toBe(200);
+  return AuditPage.parse(sent.body).data;
+}
+
 async function startOrigin(
   answer: (path: string) => {
     status: number;
@@ -105,7 +119,7 @@ async function startOrigin(
 describe("identity provider requests follow the outbound address rule", () => {
   test("oidc discovery refuses an issuer on a private address unless RESOLAY_EGRESS_ALLOW lists it", async () => {
     const workspace = await setUpWorkspace();
-    await providerAt(workspace, idp.issuer);
+    const { provider } = await providerAt(workspace, idp.issuer);
     const strict = appFor(workspace, { egressAllow: nothingAllowed });
     const before = idp.discoveryRequests;
 
@@ -115,10 +129,17 @@ describe("identity provider requests follow the outbound address rule", () => {
       type: "urn:resolay:problem:sso-provider-unavailable",
     });
     expect(idp.discoveryRequests).toBe(before);
-    const { rows } = await workspace.pool.query(
-      "SELECT detail->>'error' AS error FROM auth_audit WHERE action = 'sso-login'",
-    );
-    expect(rows).toEqual([{ error: "egress-blocked" }]);
+    expect(await ssoLoginEntries(workspace)).toMatchObject([
+      {
+        type: "ssoLogin",
+        actor: null,
+        metadata: {
+          outcome: "failure",
+          providerId: provider.id,
+          error: "egress-blocked",
+        },
+      },
+    ]);
 
     const allowed = await workspace.app.request("/api/v1/auth/sso/corp/start");
     expect(allowed.status).toBe(302);
@@ -163,7 +184,7 @@ describe("identity provider requests follow the outbound address rule", () => {
         }),
       },
     ]);
-    await providerAt(workspace, issuer);
+    const { provider } = await providerAt(workspace, issuer);
 
     const start = await workspace.app.request("/api/v1/auth/sso/corp/start");
     expect(start.status).toBe(302);
@@ -186,11 +207,16 @@ describe("identity provider requests follow the outbound address rule", () => {
       type: "urn:resolay:problem:sso-failed",
     });
     expect(token.received).toHaveLength(0);
-    const { rows } = await workspace.pool.query(
-      "SELECT outcome, detail->>'error' AS error FROM auth_audit WHERE action = 'sso-login'",
-    );
-    expect(rows).toEqual([
-      { outcome: "failure", error: "only requests to HTTPS are allowed" },
+    expect(await ssoLoginEntries(workspace)).toMatchObject([
+      {
+        type: "ssoLogin",
+        actor: null,
+        metadata: {
+          outcome: "failure",
+          providerId: provider.id,
+          error: "only requests to HTTPS are allowed",
+        },
+      },
     ]);
   });
 
