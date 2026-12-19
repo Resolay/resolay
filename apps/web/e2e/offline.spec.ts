@@ -1,5 +1,11 @@
 import { randomBytes } from "node:crypto";
-import { expect, type Page, type Route, test } from "@playwright/test";
+import {
+  type BrowserContext,
+  expect,
+  type Page,
+  type Route,
+  test,
+} from "@playwright/test";
 import {
   createCommentRoute,
   createProjectRoute,
@@ -67,7 +73,24 @@ function answerTo(
   })()`);
 }
 
-function savedAnswersTheWorkerOwes(page: Page): () => Promise<string[]> {
+function pathAndQuery(url: string): string {
+  const { pathname, search } = new URL(url);
+  return `${pathname}${search}`;
+}
+
+function savedApiAnswers(page: Page): Promise<string[]> {
+  return page.evaluate<string[]>(`(async () => {
+    const saved = await (await caches.open("resolay-api")).keys();
+    return saved
+      .map(({ url }) => new URL(url))
+      .map(({ pathname, search }) => pathname + search)
+      .sort();
+  })()`);
+}
+
+const everythingSaved = { answeredButNotSaved: [], neverSaved: [] };
+
+function savingOf(page: Page) {
   const answered = new Set<string>();
   page.on("response", (response) => {
     const request = response.request();
@@ -77,13 +100,48 @@ function savedAnswersTheWorkerOwes(page: Page): () => Promise<string[]> {
       headers: new Headers(request.headers()),
     });
     if (response.ok() && savable !== null) {
-      answered.add(new URL(response.url()).pathname);
+      answered.add(pathAndQuery(response.url()));
     }
   });
-  return async () => {
-    const saved = new Set(await savedOutsideTheAppShell(page));
-    return [...answered].filter((path) => !saved.has(path));
+  return async (pathsTheTestReliesOn: string[]) => {
+    const saved = await savedApiAnswers(page);
+    const savedPaths = new Set(saved.map((key) => key.split("?")[0]));
+    return {
+      answeredButNotSaved: [...answered].filter((key) => !saved.includes(key)),
+      neverSaved: pathsTheTestReliesOn.filter((path) => !savedPaths.has(path)),
+    };
   };
+}
+
+type HeldAnswer =
+  | "failed"
+  | { status: number; savedAnswer: string | null; body: unknown };
+
+const heldRequestHeader = "x-held-by-the-test";
+
+async function holdTheMarkedRequest(
+  context: BrowserContext,
+  path: string,
+  finish: (route: Route) => Promise<void>,
+) {
+  let reachedTheNetwork = false;
+  let release = () => {};
+  const released = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await context.route(
+    (url) => url.pathname === path,
+    async (route) => {
+      if (route.request().headers()[heldRequestHeader] === undefined) {
+        await route.fallback();
+        return;
+      }
+      reachedTheNetwork = true;
+      await released;
+      await finish(route);
+    },
+  );
+  return { reachedTheNetwork: () => reachedTheNetwork, release };
 }
 
 function savedOutsideTheAppShell(page: Page): Promise<string[]> {
@@ -424,7 +482,7 @@ test("the worker keeps the 50 most recently opened tasks, so reopening the first
 test.describe("when the worker's own requests fail", () => {
   test.skip(
     ({ browserName }) => browserName !== "chromium",
-    "Playwright routes a service worker's requests only in Chromium",
+    "This browser cannot route service worker requests.",
   );
 
   test("when the server answers 5xx after one online visit, My tasks and the Inbox show their saved lists under the not-responding banner, which goes away when the server answers again", async ({
@@ -433,7 +491,7 @@ test.describe("when the worker's own requests fail", () => {
   }) => {
     const title = `Pitch the tent ${randomBytes(4).toString("hex")}`;
     const reader = await readerHolding(title);
-    const notYetSaved = savedAnswersTheWorkerOwes(page);
+    const unsaved = savingOf(page);
     await signInWithTheWorker(page, reader.credentials);
     await expect(page.getByRole("link", { name: title })).toBeVisible();
     await page
@@ -444,7 +502,16 @@ test.describe("when the worker's own requests fail", () => {
     await expect(
       notifications.getByRole("link", { name: title }),
     ).toBeVisible();
-    await expect.poll(notYetSaved).toEqual([]);
+    await expect
+      .poll(() =>
+        unsaved([
+          "/api/v1/instance",
+          "/api/v1/me",
+          "/api/v1/tasks",
+          "/api/v1/notifications",
+        ]),
+      )
+      .toEqual(everythingSaved);
 
     await context.route(everyApiRequest, answerServiceUnavailable);
     await page.reload();
@@ -470,14 +537,20 @@ test.describe("when the worker's own requests fail", () => {
   }) => {
     const title = `Charge the lantern ${randomBytes(4).toString("hex")}`;
     const task = await newTask(title);
-    const notYetSaved = savedAnswersTheWorkerOwes(page);
+    const unsaved = savingOf(page);
     await signInWithTheWorker(page, admin);
     await page.goto(`/tasks/${task.identifier}`);
     await expect(page.getByRole("heading", { name: title })).toBeVisible();
     await expect
-      .poll(() => savedOutsideTheAppShell(page))
-      .toContain(`/api/v1/tasks/${task.identifier}/timeline`);
-    await expect.poll(notYetSaved).toEqual([]);
+      .poll(() =>
+        unsaved([
+          "/api/v1/instance",
+          "/api/v1/me",
+          `/api/v1/tasks/${task.identifier}`,
+          `/api/v1/tasks/${task.identifier}/timeline`,
+        ]),
+      )
+      .toEqual(everythingSaved);
 
     const writesThatLeftThePage: string[] = [];
     const dropTheNetwork = async (route: Route) => {
@@ -523,14 +596,13 @@ test.describe("when the worker's own requests fail", () => {
   }) => {
     const title = `Refill the stove ${randomBytes(4).toString("hex")}`;
     const reader = await readerHolding(title);
-    const notYetSaved = savedAnswersTheWorkerOwes(page);
+    const unsaved = savingOf(page);
     await signInWithTheWorker(page, reader.credentials);
     await expect(page.getByRole("link", { name: title })).toBeVisible();
     await expect
-      .poll(() => savedOutsideTheAppShell(page))
-      .toEqual(expect.arrayContaining(["/api/v1/me", "/api/v1/tasks"]));
-    await expect.poll(notYetSaved).toEqual([]);
-    const savedBefore = await savedOutsideTheAppShell(page);
+      .poll(() => unsaved(["/api/v1/instance", "/api/v1/me", "/api/v1/tasks"]))
+      .toEqual(everythingSaved);
+    const savedBefore = await savedApiAnswers(page);
 
     await context.route(everyApiRequest, answerServiceUnavailable);
     expect(await answerTo(page, "/api/v1/tasks/NEVER-1")).toEqual({
@@ -538,6 +610,7 @@ test.describe("when the worker's own requests fail", () => {
       savedAnswer: null,
       body: serviceUnavailable,
     });
+    expect(await savedApiAnswers(page)).toEqual(savedBefore);
     expect(await answerTo(page, "/api/v1/me")).toMatchObject({
       status: 200,
       savedAnswer: "server",
@@ -546,15 +619,106 @@ test.describe("when the worker's own requests fail", () => {
     await page.reload();
     await expect(notRespondingBanner(page)).toBeVisible();
     await expect(page.getByRole("link", { name: title })).toBeVisible();
-    expect(await savedOutsideTheAppShell(page)).toEqual(
-      expect.arrayContaining(savedBefore),
-    );
+    expect(await savedApiAnswers(page)).toEqual(savedBefore);
 
     await context.unroute(everyApiRequest, answerServiceUnavailable);
     expect(await answerTo(page, "/api/v1/me")).toMatchObject({
       status: 200,
       savedAnswer: null,
       body: { id: reader.user.id },
+    });
+  });
+
+  test("a request that answers 5xx, or fails, after another person signed in passes its own outcome through instead of that person's saved answer", async ({
+    page,
+    context,
+  }) => {
+    const suffix = randomBytes(4).toString("hex");
+    const first = await readerHolding(`Wax the skis ${suffix}`);
+    const second = await readerHolding(`Tune the radio ${suffix}`);
+    const mePath = "/api/v1/me";
+    const projectsPath = "/api/v1/projects";
+    const answerOf = (path: string, headers: Record<string, string>) =>
+      `fetch(${JSON.stringify(path)}, { headers: ${JSON.stringify(headers)} }).then(
+        async (response) => ({
+          status: response.status,
+          savedAnswer: response.headers.get("resolay-saved-answer"),
+          body: await response.json(),
+        }),
+        () => "failed",
+      )`;
+    await signInWithTheWorker(page, first.credentials);
+    await expect(
+      page.getByRole("link", { name: `Wax the skis ${suffix}` }),
+    ).toBeVisible();
+
+    const me = await holdTheMarkedRequest(
+      context,
+      mePath,
+      answerServiceUnavailable,
+    );
+    const projects = await holdTheMarkedRequest(
+      context,
+      projectsPath,
+      (route) => route.abort("internetdisconnected"),
+    );
+    const held = { [heldRequestHeader]: "1" };
+    await page.evaluate(`(() => {
+      window.heldAnswers = Promise.all([
+        ${answerOf(mePath, held)},
+        ${answerOf(projectsPath, held)},
+      ]);
+    })()`);
+    await expect
+      .poll(() => [me.reachedTheNetwork(), projects.reachedTheNetwork()])
+      .toEqual([true, true]);
+
+    await page.evaluate(
+      `fetch(${JSON.stringify(loginRoute.path)}, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: ${JSON.stringify(JSON.stringify(second.credentials))},
+      })`,
+    );
+    expect(
+      await page.evaluate<HeldAnswer[]>(`Promise.all([
+        ${answerOf(mePath, {})},
+        ${answerOf(projectsPath, {})},
+      ])`),
+    ).toMatchObject([
+      { status: 200, savedAnswer: null, body: { id: second.user.id } },
+      { status: 200, savedAnswer: null },
+    ]);
+    await expect
+      .poll(() => savedApiAnswers(page))
+      .toEqual(expect.arrayContaining([mePath, projectsPath]));
+
+    me.release();
+    projects.release();
+    expect(await page.evaluate<HeldAnswer[]>("window.heldAnswers")).toEqual([
+      { status: 503, savedAnswer: null, body: serviceUnavailable },
+      "failed",
+    ]);
+  });
+
+  test("the worker removes the saved answer header from a session route's answer", async ({
+    page,
+    context,
+  }) => {
+    await page.goto("/sign-in");
+    await untilControlled(page);
+    const sessionRoute = "/api/v1/auth/answered-by-the-test";
+    await context.route(`**${sessionRoute}`, (route) =>
+      route.fulfill({
+        status: 200,
+        headers: { "resolay-saved-answer": "network" },
+        json: {},
+      }),
+    );
+    expect(await answerTo(page, sessionRoute)).toEqual({
+      status: 200,
+      savedAnswer: null,
+      body: {},
     });
   });
 
