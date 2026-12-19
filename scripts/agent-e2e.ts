@@ -1,3 +1,4 @@
+import { lookup } from "node:dns/promises";
 import { createServer } from "node:http";
 import {
   acceptInviteRoute,
@@ -19,43 +20,26 @@ import {
   updateTaskRoute,
 } from "@resolay/schema";
 import { type Client, createClient, verifyWebhook } from "@resolay/sdk";
+import { listenAddress, required, sessionClient } from "./agent-common.ts";
 
 const baseUrl = required("RESOLAY_URL");
 const setupToken = required("RESOLAY_SETUP_TOKEN");
 const receiverUrl = new URL(required("AGENT_E2E_RECEIVER_URL"));
+const listen = listenAddress("AGENT_E2E_RECEIVER_LISTEN", receiverUrl);
 const waitMs = 30_000;
-
-function required(name: string): string {
-  const value = process.env[name];
-  if (!value) throw new Error(`Set ${name}.`);
-  return value;
-}
 
 function check(condition: boolean, what: string): void {
   if (!condition) throw new Error(`Failed: ${what}`);
   console.log(`ok: ${what}`);
 }
 
-function sessionClient(): Client {
-  let cookie: string | undefined;
-  return createClient({
-    baseUrl,
-    fetch: async (input, init) => {
-      const headers = new Headers(init?.headers);
-      headers.set("origin", new URL(baseUrl).origin);
-      if (cookie) headers.set("cookie", cookie);
-      const response = await fetch(input, { ...init, headers });
-      const set = response.headers.get("set-cookie");
-      if (set) cookie = set.split(";")[0];
-      return response;
-    },
-  });
-}
-
 type Inbox = { secret: string; events: Event[]; waiters: (() => void)[] };
+
+const deliverySources = new Set<string>();
 
 function startReceiver(inboxes: Map<string, Inbox>) {
   const server = createServer((request, response) => {
+    deliverySources.add(request.socket.remoteAddress ?? "unknown");
     const chunks: Buffer[] = [];
     request.on("data", (chunk: Buffer) => chunks.push(chunk));
     request.on("end", () => {
@@ -81,7 +65,7 @@ function startReceiver(inboxes: Map<string, Inbox>) {
       }
     });
   });
-  server.listen(Number(receiverUrl.port), "0.0.0.0");
+  server.listen(listen.port, listen.host);
   return server;
 }
 
@@ -121,7 +105,7 @@ function noEvent(agent: Agent, type: Event["type"], about: Task): boolean {
   );
 }
 
-const alice = sessionClient();
+const alice = sessionClient(baseUrl);
 await alice.request(setupRoute, {
   body: {
     token: setupToken,
@@ -149,7 +133,7 @@ const statusOf = (type: StatusType) => {
 const invite = await alice.request(createInviteRoute, {
   body: { email: "bob@example.test", role: "member" },
 });
-const bob = sessionClient();
+const bob = sessionClient(baseUrl);
 const bobUser = await bob.request(acceptInviteRoute, {
   params: {
     token: new URLSearchParams(new URL(invite.url).hash.slice(1)).get(
@@ -408,4 +392,10 @@ check(
 );
 
 receiver.close();
+const serverHost = new URL(baseUrl).hostname.replace(/^\[|\]$/g, "");
+const serverAddresses = await lookup(serverHost, { all: true });
+console.log(`delivery source addresses: ${[...deliverySources].join(", ")}`);
+console.log(
+  `${serverHost} resolves to: ${serverAddresses.map((each) => each.address).join(", ")}`,
+);
 console.log("agent end to end: passed");
