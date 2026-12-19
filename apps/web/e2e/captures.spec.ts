@@ -1,15 +1,14 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "@playwright/test";
 import { capturePath, indexPage } from "./acceptance/index-page.ts";
 import {
   acceptanceAreas,
   appliesTo,
-  openScreenPage,
   screens,
-  settle,
+  showScreen,
   variants,
 } from "./acceptance/screens.ts";
 import { seedAcceptanceWorld, type World } from "./acceptance/world.ts";
@@ -62,15 +61,7 @@ for (const variant of variants) {
     }) => {
       const file = join(capturesDir, capturePath(screen, variant));
       rmSync(file, { force: true });
-      const { context, page } = await openScreenPage(
-        browser,
-        variant,
-        screen.viewer,
-      );
-      try {
-        await screen.open(page, world);
-        await settle(page, world, screen.viewer);
-        mkdirSync(dirname(file), { recursive: true });
+      await showScreen(browser, variant, screen, world, async (page) => {
         await page.screenshot({
           path: file,
           animations: "disabled",
@@ -78,9 +69,7 @@ for (const variant of variants) {
           mask: screen.masked?.(page) ?? [],
           maskColor: "#808080",
         });
-      } finally {
-        await context.close();
-      }
+      });
     });
   }
 }

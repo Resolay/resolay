@@ -12,10 +12,9 @@ import { expectFocusShown, moveFocusTo } from "./acceptance/keyboard.ts";
 import {
   appliesTo,
   type Look,
-  openScreenPage,
   type Screen,
   screens,
-  settle,
+  showScreen,
   sizes,
   zoomedWindows,
 } from "./acceptance/screens.ts";
@@ -88,23 +87,13 @@ async function eachScreen(
   const shown = screens.filter((screen) => appliesTo(screen, opening));
   test.setTimeout(shown.length * 20_000);
   for (const screen of shown) {
-    await test.step(`${screen.id}: ${screen.title}`, async () => {
-      const { context, page } = await openScreenPage(
-        browser,
-        opening,
-        screen.viewer,
-      );
-      try {
-        await screen.open(page, world);
-        await settle(page, world, screen.viewer);
+    await test.step(`${screen.id}: ${screen.title}`, () =>
+      showScreen(browser, opening, screen, world, async (page) => {
         for (const look of looks.filter((each) => appliesTo(screen, each))) {
           await showIn(page, look);
           await check(page, screen, look);
         }
-      } finally {
-        await context.close();
-      }
-    });
+      }));
   }
 }
 

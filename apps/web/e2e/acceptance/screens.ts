@@ -143,14 +143,22 @@ function signedInState(
   return state;
 }
 
-export async function openScreenPage(
+export async function showScreen(
   browser: Browser,
   look: Look,
-  viewer: Viewer,
-): Promise<{ context: BrowserContext; page: Page }> {
-  const opened = await openPageAs(browser, look, viewer);
-  await opened.page.clock.setFixedTime(frozenNow);
-  return opened;
+  screen: Screen,
+  world: World,
+  use: (page: Page) => Promise<void>,
+) {
+  const { context, page } = await openPageAs(browser, look, screen.viewer);
+  try {
+    await page.clock.setFixedTime(frozenNow);
+    await screen.open(page, world);
+    await settle(page, world, screen.viewer);
+    await use(page);
+  } finally {
+    await context.close();
+  }
 }
 
 export async function openPageAs(
@@ -174,7 +182,7 @@ export async function openPageAs(
   return { context, page: await context.newPage() };
 }
 
-export async function settle(page: Page, world: World, viewer: Viewer) {
+async function settle(page: Page, world: World, viewer: Viewer) {
   await expect(page.getByText("Loading…")).toHaveCount(0);
   const sidebar = page.getByRole("navigation", { name: "Main" });
   if (viewer !== "signedOut" && (await sidebar.isVisible())) {
