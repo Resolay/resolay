@@ -27,22 +27,37 @@ export type Credential =
   | { kind: "clientCredentials"; clientId: string; clientSecret: string }
   | { kind: "personalAccessToken"; token: string };
 
+export type SectionName =
+  | "workspace"
+  | "people"
+  | "personal access token"
+  | "agent"
+  | "projects"
+  | "labels"
+  | "agent webhook"
+  | "workspace webhook"
+  | "tasks and hand-offs"
+  | "comments"
+  | "notifications"
+  | "chat integrations"
+  | "event log views";
+
 export type Snapshot = {
-  section: string;
+  section: SectionName;
   caller: CallerName;
   path: string;
   body: Json;
 };
 
 export type WebhookEndpoint = {
-  section: string;
+  section: SectionName;
   webhookId: string;
   receiverPath: string;
   secret: string;
 };
 
 export type ChatEndpoint = {
-  section: string;
+  section: SectionName;
   integrationId: string;
   target: ChatTarget;
   manager: CallerName;
@@ -56,6 +71,7 @@ export type HandOffTarget = {
 };
 
 export type Manifest = {
+  sections: SectionName[];
   callers: Partial<Record<CallerName, Credential>>;
   snapshots: Snapshot[];
   webhooks: WebhookEndpoint[];
@@ -70,6 +86,125 @@ export function writeManifest(path: string, manifest: Manifest): void {
 
 export function readManifest(path: string): Manifest {
   return JSON.parse(readFileSync(path, "utf8")) as Manifest;
+}
+
+function credentialGaps(
+  manifest: Manifest,
+  caller: CallerName,
+  kind: Credential["kind"],
+  what: string,
+): string[] {
+  return manifest.callers[caller]?.kind === kind ? [] : [what];
+}
+
+function webhookGaps(manifest: Manifest, section: SectionName): string[] {
+  const complete = manifest.webhooks.some(
+    (webhook) =>
+      webhook.section === section &&
+      webhook.webhookId !== "" &&
+      webhook.receiverPath !== "" &&
+      webhook.secret !== "",
+  );
+  return complete ? [] : [`the ${section}'s ID, receiver path and secret`];
+}
+
+const sectionGaps: Partial<
+  Record<SectionName, (manifest: Manifest) => string[]>
+> = {
+  people: (manifest) =>
+    credentialGaps(manifest, "member", "password", "the member's password"),
+  "personal access token": (manifest) =>
+    credentialGaps(
+      manifest,
+      "memberToken",
+      "personalAccessToken",
+      "the member's personal access token",
+    ),
+  agent: (manifest) =>
+    credentialGaps(
+      manifest,
+      "agent",
+      "clientCredentials",
+      "the agent's client ID and secret",
+    ),
+  "agent webhook": (manifest) => webhookGaps(manifest, "agent webhook"),
+  "workspace webhook": (manifest) => webhookGaps(manifest, "workspace webhook"),
+  "tasks and hand-offs": (manifest) =>
+    manifest.handOff ? [] : ["the hand-off target"],
+  "chat integrations": (manifest) =>
+    (["slack", "discord"] as const)
+      .filter(
+        (target) =>
+          !manifest.chats.some(
+            (chat) =>
+              chat.section === "chat integrations" && chat.target === target,
+          ),
+      )
+      .map((target) => `the ${target} chat integration`),
+};
+
+export function manifestGaps(manifest: Manifest): string[] {
+  if (!Array.isArray(manifest.sections)) {
+    return ["the list of the sections the seed ran"];
+  }
+  return [
+    ...credentialGaps(manifest, "admin", "password", "the admin's password"),
+    ...(manifest.events.length > 0 ? [] : ["an event history"]),
+    ...manifest.sections.flatMap((section) => [
+      ...(sectionGaps[section]?.(manifest) ?? []),
+      ...(manifest.snapshots.some((snapshot) => snapshot.section === section)
+        ? []
+        : [`a snapshot of the ${section} section`]),
+    ]),
+  ];
+}
+
+const versionForm = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
+
+export function isVersion(text: string): boolean {
+  return versionForm.test(text);
+}
+
+function versionParts(version: string): number[] {
+  const match = versionForm.exec(version);
+  if (!match) throw new Error(`${version} is not a version such as 0.1.0.`);
+  return match.slice(1).map(Number);
+}
+
+export function compareVersions(a: string, b: string): number {
+  const [left, right] = [versionParts(a), versionParts(b)];
+  return (
+    left.map((part, index) => part - (right[index] ?? 0)).find((d) => d) ?? 0
+  );
+}
+
+export type SectionPlan =
+  | { decision: "run" }
+  | { decision: "skip" | "fail"; because: string };
+
+export function planSection(
+  section: { name: SectionName; since: string },
+  missingRoutes: readonly string[],
+  startPoint: string | undefined,
+): SectionPlan {
+  if (missingRoutes.length === 0) return { decision: "run" };
+  const lacks = `the server lacks ${missingRoutes.join(", ")}`;
+  if (startPoint === undefined) {
+    return {
+      decision: "fail",
+      because: `${lacks}, and with UPGRADE_START_POINT unset the server is as new as these scripts`,
+    };
+  }
+  const first = `${section.since}, the first release with the ${section.name} section`;
+  return compareVersions(startPoint, section.since) < 0
+    ? {
+        decision: "skip",
+        because: `the start point ${startPoint} predates ${first}, and ${lacks}`,
+      }
+    : {
+        decision: "fail",
+        because: `${lacks}, though the start point ${startPoint} is at or after ${first}`,
+      };
 }
 
 export function ok(what: string): void {

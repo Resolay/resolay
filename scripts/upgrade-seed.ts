@@ -77,8 +77,11 @@ import {
   type FieldPath,
   groupsMissingFrom,
   type HandOffTarget,
+  isVersion,
   itemsAt,
   type Json,
+  type Manifest,
+  manifestGaps,
   messageOf,
   numberAt,
   type OptionsArgument,
@@ -86,11 +89,13 @@ import {
   ok,
   pathOf,
   pingChat,
+  planSection,
   type Receiver,
   type RouteKey,
   readEventLog,
   receiverUrlFor,
   routeKey,
+  type SectionName,
   type SignedIn,
   type Snapshot,
   sessionCaller,
@@ -107,6 +112,12 @@ const setupToken = required("RESOLAY_SETUP_TOKEN");
 const receiverUrl = new URL(required("UPGRADE_RECEIVER_URL"));
 const listen = listenAddress("UPGRADE_RECEIVER_LISTEN", receiverUrl);
 const manifestPath = required("UPGRADE_MANIFEST");
+const startPoint = process.env.UPGRADE_START_POINT || undefined;
+if (startPoint !== undefined && !isVersion(startPoint)) {
+  throw new Error(
+    `Set UPGRADE_START_POINT to a release version such as 0.1.0, not ${startPoint}.`,
+  );
+}
 const settleMs = 30_000;
 
 const adminAccount = {
@@ -187,7 +198,8 @@ type SeededPart = {
 };
 
 type Section = {
-  name: string;
+  name: SectionName;
+  since: string;
   needs: readonly RouteKey[];
   seed(world: World): Promise<SeededPart>;
 };
@@ -330,6 +342,7 @@ function commentTypesOffered(openApiDocument: Json): string[] {
 const sections: Section[] = [
   {
     name: "workspace",
+    since: "0.1.0",
     needs: [
       updateWorkspaceRoute,
       getWorkspaceRoute,
@@ -354,6 +367,7 @@ const sections: Section[] = [
   },
   {
     name: "people",
+    since: "0.1.0",
     needs: [
       createInviteRoute,
       acceptInviteRoute,
@@ -398,6 +412,7 @@ const sections: Section[] = [
   },
   {
     name: "personal access token",
+    since: "0.1.0",
     needs: [createTokenRoute, listTokensRoute],
     seed: async (world) => {
       const member = callerOf(world, "member");
@@ -429,6 +444,7 @@ const sections: Section[] = [
   },
   {
     name: "agent",
+    since: "0.1.0",
     needs: [createAgentRoute, getAgentRoute, listAgentsRoute, oauthTokenRoute],
     seed: async (world) => {
       const created = await callerOf(world, "admin").caller.call(
@@ -452,6 +468,7 @@ const sections: Section[] = [
   },
   {
     name: "projects",
+    since: "0.1.0",
     needs: [
       createProjectRoute,
       getProjectRoute,
@@ -509,6 +526,7 @@ const sections: Section[] = [
   },
   {
     name: "labels",
+    since: "0.1.0",
     needs: [
       createLabelGroupRoute,
       createLabelRoute,
@@ -559,6 +577,7 @@ const sections: Section[] = [
   },
   {
     name: "agent webhook",
+    since: "0.1.0",
     needs: [
       setAgentWebhookRoute,
       getAgentWebhookRoute,
@@ -592,6 +611,7 @@ const sections: Section[] = [
   },
   {
     name: "workspace webhook",
+    since: "0.1.0",
     needs: [
       createWebhookRoute,
       getWebhookRoute,
@@ -632,6 +652,7 @@ const sections: Section[] = [
   },
   {
     name: "tasks and hand-offs",
+    since: "0.1.0",
     needs: [
       createTaskRoute,
       updateTaskRoute,
@@ -776,6 +797,7 @@ const sections: Section[] = [
   },
   {
     name: "comments",
+    since: "0.1.0",
     needs: [
       createCommentRoute,
       updateCommentRoute,
@@ -786,10 +808,9 @@ const sections: Section[] = [
     seed: async (world) => {
       for (const type of commentTypesOffered(world.openApiDocument)) {
         if (!hasCommentRecipe(type)) {
-          console.log(
-            `skipped: comment type ${type}, the seed has no recipe for it`,
+          throw new Error(
+            `The server offers comment type ${type}, and the seed has no recipe for it.`,
           );
-          continue;
         }
         await commentRecipes[type](world);
         ok(`wrote comments of type ${type}`);
@@ -809,6 +830,7 @@ const sections: Section[] = [
   },
   {
     name: "notifications",
+    since: "0.1.0",
     needs: [
       subscribeToTaskRoute,
       listTaskSubscribersRoute,
@@ -908,6 +930,7 @@ const sections: Section[] = [
   },
   {
     name: "chat integrations",
+    since: "0.1.0",
     needs: [
       createProjectChatIntegrationRoute,
       createMyChatIntegrationRoute,
@@ -967,6 +990,7 @@ const sections: Section[] = [
   },
   {
     name: "event log views",
+    since: "0.1.0",
     needs: [listEventsRoute],
     seed: async () => ({
       snapshots: (["member", "agent"] as const).map((caller) =>
@@ -1131,15 +1155,17 @@ try {
   await enlist(world, "admin", passwordOf(adminAccount));
   ok("setup creates the workspace, and its admin signs in with a password");
 
-  const parts: (SeededPart & { section: string })[] = [];
+  const parts: (SeededPart & { section: SectionName })[] = [];
   for (const section of sections) {
-    const missing = section.needs.filter(
-      (route) => !offered.has(routeKey(route)),
-    );
-    if (missing.length > 0) {
-      console.log(
-        `skipped: ${section.name}, the start point has no ${missing.map(routeKey).join(", ")}`,
-      );
+    const missing = section.needs
+      .map(routeKey)
+      .filter((route) => !offered.has(route));
+    const plan = planSection(section, missing, startPoint);
+    if (plan.decision === "fail") {
+      throw new Error(`The ${section.name} section must run: ${plan.because}.`);
+    }
+    if (plan.decision === "skip") {
+      console.log(`skipped: ${section.name}, ${plan.because}`);
       continue;
     }
     parts.push({ section: section.name, ...(await section.seed(world)) });
@@ -1184,7 +1210,8 @@ try {
   const events = await readEventLog(admin, 0);
   ok(`the admin reads ${events.length} events`);
 
-  writeManifest(manifestPath, {
+  const manifest: Manifest = {
+    sections: parts.map((part) => part.section),
     callers: Object.fromEntries(
       [...world.signedIn].map(([name, { credential }]) => [name, credential]),
     ),
@@ -1193,8 +1220,17 @@ try {
     chats,
     handOff: parts.find((part) => part.handOff)?.handOff ?? null,
     events,
-  });
-  ok(`wrote the manifest to ${manifestPath}`);
+  };
+  const gaps = manifestGaps(manifest);
+  if (gaps.length > 0) {
+    throw new Error(
+      `The manifest would lack ${gaps.join("; ")}, so the seed does not write it.`,
+    );
+  }
+  writeManifest(manifestPath, manifest);
+  ok(
+    `wrote the manifest of the ${manifest.sections.length} sections that ran to ${manifestPath}`,
+  );
   console.log("upgrade seed: passed");
 } catch (error) {
   console.error(`upgrade seed: failed\n${messageOf(error)}`);

@@ -1,12 +1,16 @@
 import { expect, test } from "vitest";
 import {
   commentReadBackProblems,
+  compareVersions,
   differencesFromSeeded,
   everyItem,
   excerptOf,
   groupsMissingFrom,
   isChatPing,
   type Json,
+  type Manifest,
+  manifestGaps,
+  planSection,
   redacted,
   seqsRunFromOneWithoutGap,
   type WrittenComment,
@@ -232,6 +236,153 @@ test("a written comment that reads back with another author fails naming the com
 test("a written comment missing from the list fails naming the comment", () => {
   expect(commentReadBackProblems([], [writtenByToken])).toEqual([
     "the member's comment by token c1 is not among the task's comments",
+  ]);
+});
+
+const labelsSince010 = { name: "labels", since: "0.1.0" } as const;
+const chatSince030 = { name: "chat integrations", since: "0.3.0" } as const;
+const missingLabels = ["POST /api/v1/labels"];
+
+test("a section whose routes the server offers runs", () => {
+  expect(planSection(labelsSince010, [], "0.2.0")).toEqual({ decision: "run" });
+  expect(planSection(chatSince030, [], "0.1.0")).toEqual({ decision: "run" });
+});
+
+test("a section the start point supports must run, so a missing route fails it", () => {
+  for (const startPoint of ["0.1.0", "0.2.0"]) {
+    expect(planSection(labelsSince010, missingLabels, startPoint)).toEqual({
+      decision: "fail",
+      because: `the server lacks POST /api/v1/labels, though the start point ${startPoint} is at or after 0.1.0, the first release with the labels section`,
+    });
+  }
+});
+
+test("a section newer than the start point may be skipped", () => {
+  expect(
+    planSection(chatSince030, ["POST /api/v1/chat-integrations"], "0.2.0"),
+  ).toEqual({
+    decision: "skip",
+    because:
+      "the start point 0.2.0 predates 0.3.0, the first release with the chat integrations section, and the server lacks POST /api/v1/chat-integrations",
+  });
+});
+
+test("without a start point the server is as new as the scripts, so a missing route fails", () => {
+  expect(planSection(chatSince030, missingLabels, undefined).decision).toBe(
+    "fail",
+  );
+});
+
+test("versions compare numerically, part by part", () => {
+  expect(compareVersions("0.10.0", "0.9.0")).toBeGreaterThan(0);
+  expect(compareVersions("0.9.9", "1.0.0")).toBeLessThan(0);
+  expect(compareVersions("0.2.0", "0.2.0")).toBe(0);
+  expect(
+    planSection({ name: "labels", since: "0.10.0" }, missingLabels, "0.9.0")
+      .decision,
+  ).toBe("skip");
+  expect(() => compareVersions("v0.1.0", "0.1.0")).toThrow(
+    "v0.1.0 is not a version such as 0.1.0.",
+  );
+});
+
+const completeManifest: Manifest = {
+  sections: [
+    "people",
+    "personal access token",
+    "agent",
+    "agent webhook",
+    "workspace webhook",
+    "tasks and hand-offs",
+    "chat integrations",
+  ],
+  callers: {
+    admin: { kind: "password", email: "admin@example.test", password: "a" },
+    member: { kind: "password", email: "member@example.test", password: "m" },
+    memberToken: { kind: "personalAccessToken", token: "t" },
+    agent: { kind: "clientCredentials", clientId: "c", clientSecret: "s" },
+  },
+  snapshots: (
+    [
+      "people",
+      "personal access token",
+      "agent",
+      "agent webhook",
+      "workspace webhook",
+      "tasks and hand-offs",
+      "chat integrations",
+    ] as const
+  ).map((section) => ({ section, caller: "admin", path: "/", body: null })),
+  webhooks: (["agent webhook", "workspace webhook"] as const).map(
+    (section) => ({
+      section,
+      webhookId: `w-${section}`,
+      receiverPath: `/${section}`,
+      secret: "whsec_x",
+    }),
+  ),
+  chats: (["slack", "discord"] as const).map((target) => ({
+    section: "chat integrations",
+    integrationId: `i-${target}`,
+    target,
+    manager: "admin",
+    receiverPath: `/${target}`,
+  })),
+  handOff: { taskId: "t1", agentId: "a1", agentHandle: "agent" },
+  events: [{ seq: 1 }],
+};
+
+test("a manifest with everything its sections promise has no gaps", () => {
+  expect(manifestGaps(completeManifest)).toEqual([]);
+});
+
+test("a manifest without webhooks lacks both webhook endpoints", () => {
+  expect(manifestGaps({ ...completeManifest, webhooks: [] })).toEqual([
+    "the agent webhook's ID, receiver path and secret",
+    "the workspace webhook's ID, receiver path and secret",
+  ]);
+});
+
+test("a manifest lacks what each section that ran promised", () => {
+  const { member, memberToken, agent, ...adminOnly } = completeManifest.callers;
+  expect(
+    manifestGaps({
+      ...completeManifest,
+      callers: adminOnly,
+      chats: completeManifest.chats.filter((chat) => chat.target === "slack"),
+      handOff: null,
+      events: [],
+      snapshots: completeManifest.snapshots.filter(
+        (snapshot) => snapshot.section !== "agent",
+      ),
+    }),
+  ).toEqual([
+    "an event history",
+    "the member's password",
+    "the member's personal access token",
+    "the agent's client ID and secret",
+    "a snapshot of the agent section",
+    "the hand-off target",
+    "the discord chat integration",
+  ]);
+});
+
+test("a section that did not run promises nothing", () => {
+  expect(
+    manifestGaps({
+      ...completeManifest,
+      sections: ["people"],
+      webhooks: [],
+      chats: [],
+      handOff: null,
+    }),
+  ).toEqual([]);
+});
+
+test("a manifest that does not list its sections is refused", () => {
+  const { sections, ...unlisted } = completeManifest;
+  expect(manifestGaps(unlisted as Manifest)).toEqual([
+    "the list of the sections the seed ran",
   ]);
 });
 

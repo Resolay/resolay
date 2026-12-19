@@ -16,6 +16,7 @@ import {
   differencesFromSeeded,
   itemsAt,
   type Json,
+  manifestGaps,
   messageOf,
   numberAt,
   ok,
@@ -35,6 +36,13 @@ const baseUrl = required("RESOLAY_URL");
 const receiverUrl = new URL(required("UPGRADE_RECEIVER_URL"));
 const listen = listenAddress("UPGRADE_RECEIVER_LISTEN", receiverUrl);
 const manifest = readManifest(required("UPGRADE_MANIFEST"));
+const gaps = manifestGaps(manifest);
+if (gaps.length > 0) {
+  console.error(
+    `upgrade check: refused, the manifest lacks ${gaps.join("; ")}`,
+  );
+  process.exit(1);
+}
 const differencesShown = 10;
 
 const credentialNames: Record<Credential["kind"], string> = {
