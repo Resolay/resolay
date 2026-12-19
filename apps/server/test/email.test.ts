@@ -1304,14 +1304,29 @@ describe("notifications from before email was turned on are never emailed", () =
     "%s locks the person's notifications in ID order, so it holds no later notification while it waits for an earlier one",
     async (_, write) => {
       const team = await emailTeam();
-      const { workspace, bob } = team;
+      const { workspace, project, ada, bob } = team;
       const app = appFor(workspace, { emailConfigured: true });
       await changeSettings(app, bob.credentials, emailSwitchOff);
-      await assignToBob(team, "Earlier");
-      await assignToBob(team, "Later");
-      await fanOut(database(workspace.pool));
-      const earlier = await notificationOn(workspace, bob.credentials, "ENG-1");
-      const later = await notificationOn(workspace, bob.credentials, "ENG-2");
+      const [notifiedLater, notifiedEarlier] = [
+        await newTask(workspace, ada.credentials, {
+          projectId: project.id,
+          title: "Notified later",
+        }),
+        await newTask(workspace, ada.credentials, {
+          projectId: project.id,
+          title: "Notified earlier",
+        }),
+      ];
+      for (const task of [notifiedEarlier, notifiedLater]) {
+        written(
+          await patchTask(workspace, ada.credentials, task.id, {
+            assigneeId: bob.id,
+          }),
+        );
+        await fanOut(database(workspace.pool));
+      }
+      const earlier = await notificationOn(workspace, bob.credentials, "ENG-2");
+      const later = await notificationOn(workspace, bob.credentials, "ENG-1");
       await workspace.pool.query(
         "UPDATE notification SET created_at = created_at WHERE id = $1",
         [earlier.id],
