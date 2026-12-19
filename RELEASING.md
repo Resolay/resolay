@@ -46,7 +46,7 @@ The root `package.json` holds the version. Every workspace package carries the s
 | `ghcr.io/resolay/resolay:main`          | every push to main | the head of `main`, not a release |
 | `ghcr.io/resolay/resolay:sha-<7 chars>` | every push to main | that commit on `main`             |
 
-Images built after `0.2.0` are for `linux/amd64` and `linux/arm64`. Release images after `0.2.0` are signed with cosign and carry an SBOM and a provenance attestation for each platform. The `main` and `sha-<7 chars>` images are not signed. [Verifying images](docs/verifying-images.md) has the commands.
+Images are built for `linux/amd64` and `linux/arm64`. Release images are signed with cosign and carry an SBOM and a provenance attestation for each platform. The `main` and `sha-<7 chars>` images are not signed. [Verifying images](docs/verifying-images.md) has the commands and names the early releases that are `linux/amd64` only and unsigned.
 
 Pin `X.Y.Z`, or `X.Y` to take patches, rather than `latest`. A new minor version can carry a breaking change or a migration, and `latest` moves to it without notice. `docker/compose.yaml` names `latest`, so set the tag you want there.
 
