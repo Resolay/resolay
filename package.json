@@ -21,7 +21,9 @@
     "typecheck": "tsc -b",
     "test": "vitest run",
     "build": "tsc -b packages/schema packages/sdk packages/mcp packages/cli apps/server && pnpm --filter @resolay/web build",
-    "e2e": "pnpm --filter @resolay/web e2e"
+    "e2e": "pnpm --filter @resolay/web e2e",
+    "docs:dev": "vitepress dev docs",
+    "docs:build": "vitepress build docs"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.10",
@@ -31,6 +33,7 @@
     "@types/node": "26.6.11",
     "@typescript/typescript6": "6.0.2",
     "typescript": "7.0.2",
+    "vitepress": "1.6.4",
     "vitest": "5.1.2"
   }
 }
