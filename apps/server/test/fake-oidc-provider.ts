@@ -25,6 +25,61 @@ type PendingCode = {
   user: FakeUser;
 };
 
+type IssuerLayout = (listeningOrigin: string) => {
+  origin: string;
+  issuer: string;
+  discovery: string;
+  endpoints: {
+    authorize: string;
+    token: string;
+    userinfo: string;
+    jwks: string;
+  };
+};
+
+function authentikLayout(applicationSlug: string): IssuerLayout {
+  return (origin) => {
+    const issuer = `${origin}/application/o/${applicationSlug}/`;
+    return {
+      origin,
+      issuer,
+      discovery: `${issuer}.well-known/openid-configuration`,
+      endpoints: {
+        authorize: `${origin}/application/o/authorize/`,
+        token: `${origin}/application/o/token/`,
+        userinfo: `${origin}/application/o/userinfo/`,
+        jwks: `${issuer}jwks/`,
+      },
+    };
+  };
+}
+
+function oktaLayout(
+  domain: string,
+  authorizationServerId: string | null,
+): IssuerLayout {
+  return () => {
+    const origin = `https://${domain}`;
+    const issuer =
+      authorizationServerId === null
+        ? origin
+        : `${origin}/oauth2/${authorizationServerId}`;
+    const base =
+      authorizationServerId === null ? `${origin}/oauth2/v1` : `${issuer}/v1`;
+    return {
+      origin,
+      issuer,
+      discovery: `${issuer}/.well-known/openid-configuration`,
+      endpoints: {
+        authorize: `${base}/authorize`,
+        token: `${base}/token`,
+        userinfo: `${base}/userinfo`,
+        jwks: `${base}/keys`,
+      },
+    };
+  };
+}
+
 export type FakeOidcProvider = {
   origin: string;
   issuer: string;
@@ -35,6 +90,7 @@ export type FakeOidcProvider = {
   idTokenOverrides: Record<string, unknown>;
   userinfoRequests: number;
   discoveryRequests: number;
+  fetch: typeof fetch;
   close(): Promise<void>;
 };
 
@@ -81,8 +137,21 @@ function profileOf(user: FakeUser): Omit<FakeUser, "sub"> {
   return profile;
 }
 
-export async function startFakeOidcProvider(
+export function startFakeOidcProvider(
   applicationSlug: string,
+): Promise<FakeOidcProvider> {
+  return startFakeProvider(authentikLayout(applicationSlug));
+}
+
+export function startFakeOktaProvider(
+  domain: string,
+  authorizationServerId: string | null,
+): Promise<FakeOidcProvider> {
+  return startFakeProvider(oktaLayout(domain, authorizationServerId));
+}
+
+async function startFakeProvider(
+  layout: IssuerLayout,
 ): Promise<FakeOidcProvider> {
   const { privateKey, publicKey } = await generateKeyPair("RS256");
   const jwk = {
@@ -97,14 +166,9 @@ export async function startFakeOidcProvider(
 
   const server = createServer();
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  const issuer = `${origin}/application/o/${applicationSlug}/`;
-  const endpoints = {
-    authorize: `${origin}/application/o/authorize/`,
-    token: `${origin}/application/o/token/`,
-    userinfo: `${origin}/application/o/userinfo/`,
-    jwks: `${issuer}jwks/`,
-  };
+  const listeningOrigin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const { origin, issuer, discovery, endpoints } = layout(listeningOrigin);
+  const fetchUnrouted = fetch;
 
   const provider: FakeOidcProvider = {
     origin,
@@ -118,6 +182,18 @@ export async function startFakeOidcProvider(
     idTokenOverrides: {},
     userinfoRequests: 0,
     discoveryRequests: 0,
+    fetch: (input, init) => {
+      const request = new Request(input, init);
+      const url = new URL(request.url);
+      return url.origin === origin
+        ? fetchUnrouted(
+            new Request(
+              `${listeningOrigin}${url.pathname}${url.search}`,
+              request,
+            ),
+          )
+        : fetchUnrouted(request);
+    },
     close: () =>
       new Promise((resolve, reject) =>
         server.close((error) => (error ? reject(error) : resolve())),
@@ -208,7 +284,7 @@ export async function startFakeOidcProvider(
     const url = new URL(request.url ?? "/", origin);
     const route = `${request.method} ${url.origin}${url.pathname}`;
     const handled = {
-      [`GET ${issuer}.well-known/openid-configuration`]: () => {
+      [`GET ${discovery}`]: () => {
         provider.discoveryRequests += 1;
         respond(response, 200, {
           issuer,

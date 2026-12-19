@@ -51,7 +51,7 @@ async function storedConfig(workspace: Workspace): Promise<string> {
 }
 
 describe("identity provider administration", () => {
-  test("admins read the Authentik and Generic OIDC presets as data; members cannot", async () => {
+  test("admins read the Authentik, Okta and Generic OIDC presets as data, each with its fields, optional fields and defaults; members cannot", async () => {
     const workspace = await setUpWorkspace();
     const sent = await send(
       workspace.app,
@@ -64,30 +64,54 @@ describe("identity provider administration", () => {
     expect(
       data.map((preset) => ({
         id: preset.id,
+        label: preset.label,
         fields: preset.fields.map((field) => field.name),
         secrets: preset.fields
           .filter((field) => field.secret)
           .map((field) => field.name),
+        optional: preset.fields
+          .filter((field) => !field.required)
+          .map((field) => field.name),
         emailTrust: preset.defaults.emailTrust,
+        scopes: preset.defaults.scopes,
         groups: preset.defaults.claims.groups,
       })),
     ).toEqual([
       {
         id: "authentik-oidc",
+        label: "Authentik",
         fields: ["baseUrl", "applicationSlug", "clientId", "clientSecret"],
         secrets: ["clientSecret"],
+        optional: [],
         emailTrust: "claim",
+        scopes: ["openid", "email", "profile"],
+        groups: null,
+      },
+      {
+        id: "okta-oidc",
+        label: "Okta",
+        fields: ["domain", "authorizationServerId", "clientId", "clientSecret"],
+        secrets: ["clientSecret"],
+        optional: ["authorizationServerId"],
+        emailTrust: "claim",
+        scopes: ["openid", "email", "profile"],
         groups: null,
       },
       {
         id: "generic-oidc",
+        label: "OpenID Connect",
         fields: ["issuer", "clientId", "clientSecret"],
         secrets: ["clientSecret"],
+        optional: [],
         emailTrust: "claim",
+        scopes: ["openid", "email", "profile"],
         groups: null,
       },
     ]);
     expect(data[0]?.notes).toMatch(/email_verified/);
+    expect(data[1]?.notes).toMatch(/OIDC - OpenID Connect/);
+    expect(data[1]?.notes).toMatch(/API Access Management/);
+    expect(data[1]?.notes).toMatch(/email_verified/);
 
     const mia = await addUser(workspace, "mia");
     const asMember = await send(

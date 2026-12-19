@@ -48,7 +48,7 @@ export const IssuerUrl = z
 export type IssuerUrl = z.infer<typeof IssuerUrl>;
 
 export const PresetId = z
-  .enum(["authentik-oidc", "generic-oidc"])
+  .enum(["authentik-oidc", "okta-oidc", "generic-oidc"])
   .openapi("IdentityProviderPresetId");
 export type PresetId = z.infer<typeof PresetId>;
 
@@ -185,6 +185,9 @@ export const PresetField = z
     label: z.string(),
     help: z.string(),
     secret: z.boolean(),
+    required: z.boolean().openapi({
+      description: "A field that is not required may be left blank.",
+    }),
   })
   .openapi("IdentityProviderPresetField");
 export type PresetField = z.infer<typeof PresetField>;

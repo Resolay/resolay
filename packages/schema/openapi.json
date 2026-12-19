@@ -9181,6 +9181,7 @@
         "type": "string",
         "enum": [
           "authentik-oidc",
+          "okta-oidc",
           "generic-oidc"
         ]
       },
@@ -9198,13 +9199,18 @@
           },
           "secret": {
             "type": "boolean"
+          },
+          "required": {
+            "type": "boolean",
+            "description": "A field that is not required may be left blank."
           }
         },
         "required": [
           "name",
           "label",
           "help",
-          "secret"
+          "secret",
+          "required"
         ]
       },
       "EmailTrust": {
