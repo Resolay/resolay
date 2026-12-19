@@ -123,17 +123,28 @@ test("the production build serves an installable app: a manifest with its icons,
   expect(await worker.text()).toContain(entry);
 
   await page.goto("/sign-in");
-  const chromium = await page.context().newCDPSession(page);
-  expect(await chromium.send("Page.getAppManifest", {})).toMatchObject({
-    url: new URL("/manifest.webmanifest", serverUrl).href,
-    errors: [],
-  });
   await untilControlled(page);
   expect(
     await page.evaluate<boolean>(
       `caches.match(${JSON.stringify(entry)}).then((saved) => saved !== undefined)`,
     ),
   ).toBe(true);
+});
+
+test("the browser reads the manifest the sign-in page links to without errors", async ({
+  page,
+  browserName,
+}) => {
+  test.skip(
+    browserName !== "chromium",
+    "Only Chromium reports how it parsed the manifest, through Page.getAppManifest of the Chrome DevTools Protocol",
+  );
+  await page.goto("/sign-in");
+  const chromium = await page.context().newCDPSession(page);
+  expect(await chromium.send("Page.getAppManifest", {})).toMatchObject({
+    url: new URL("/manifest.webmanifest", serverUrl).href,
+    errors: [],
+  });
 });
 
 test("after one online visit, My tasks and the Inbox open offline with their saved lists under the offline banner, which goes away back online", async ({

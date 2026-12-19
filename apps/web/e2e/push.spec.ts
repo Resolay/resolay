@@ -10,7 +10,14 @@ import { serverUrl } from "./instance.ts";
 import { newReader, type Reader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 
-test.use({ channel: "chromium" });
+test.use({
+  channel: [
+    async ({ browserName }, use) => {
+      await use(browserName === "chromium" ? "chromium" : undefined);
+    },
+    { scope: "worker" },
+  ],
+});
 
 type Received = { path: string; contentEncoding: string | undefined };
 
@@ -120,6 +127,10 @@ async function turnOnPush(page: Page) {
 
 test.describe("with notifications allowed", () => {
   test.use({ permissions: ["notifications"] });
+  test.skip(
+    ({ browserName }) => browserName === "webkit",
+    "Playwright's WebKit does not apply the notifications grant, so Notification.requestPermission() answers denied",
+  );
 
   test("Turn on push notifications subscribes with the instance's key and registers this browser, which the list shows as This device", async ({
     page,
@@ -197,7 +208,12 @@ test.describe("with notifications allowed", () => {
 
   test("a push shows its notification while a Resolay window is open and focused, with the payload's title, body, tag, and URL", async ({
     page,
+    browserName,
   }) => {
+    test.skip(
+      browserName !== "chromium",
+      "Only Chromium can deliver a push message to a service worker, through ServiceWorker.deliverPushMessage of the Chrome DevTools Protocol",
+    );
     await openPushSettings(page);
     await page.waitForFunction("navigator.serviceWorker.controller !== null");
     const chromium = await page.context().newCDPSession(page);
