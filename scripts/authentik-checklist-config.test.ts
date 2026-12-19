@@ -1,0 +1,229 @@
+import { describe, expect, test } from "vitest";
+import {
+  ChecklistConfigError,
+  checklistProviders,
+  envPrefix,
+  envSpec,
+  parseChecklistConfig,
+  parseResolayUrl,
+  redirectUriOf,
+  secretInputsOf,
+} from "./authentik-checklist-config.ts";
+
+const complete = {
+  RESOLAY_URL: "https://resolay.example.test",
+  AUTHENTIK_URL: "https://auth.example.test/",
+  APPLICATION_SLUG: "resolay",
+  CLIENT_ID: "client-id",
+  CLIENT_SECRET: "client-secret-value",
+  EMAIL_TRUST: "claim",
+  JIT_DOMAIN: "example.test",
+  BREAK_GLASS_EMAIL: "Root@example.test",
+  BREAK_GLASS_PASSWORD: "break-glass-password",
+  BREAK_GLASS_AUTHENTIK_PASSWORD: "break-glass-authentik",
+  SECOND_ADMIN_EMAIL: "second@example.test",
+  SECOND_ADMIN_PASSWORD: "second-admin-password",
+  SECOND_ADMIN_AUTHENTIK_PASSWORD: "second-admin-authentik",
+  SECOND_ADMIN_AUTHENTIK_LOGIN: "second",
+  MEMBER_EMAIL: "member@example.test",
+  MEMBER_PASSWORD: "member-password-value",
+  MEMBER_AUTHENTIK_PASSWORD: "member-authentik",
+  NEW_PERSON_1_EMAIL: "new-1@example.test",
+  NEW_PERSON_1_AUTHENTIK_PASSWORD: "new-1-authentik",
+  NEW_PERSON_2_EMAIL: "new-2@example.test",
+  NEW_PERSON_2_AUTHENTIK_PASSWORD: "new-2-authentik",
+  BREAK_GLASS_COMMAND: JSON.stringify([
+    "kubectl",
+    "exec",
+    "deploy/resolay",
+    "--",
+    "resolay-server",
+    "admin",
+    "break-glass",
+  ]),
+};
+
+function envOf(values: Record<string, string>): NodeJS.ProcessEnv {
+  return Object.fromEntries(
+    Object.entries(values).map(([name, value]) => [
+      `${envPrefix}${name}`,
+      value,
+    ]),
+  );
+}
+
+function problemsOf(values: Record<string, string>): readonly string[] {
+  try {
+    parseChecklistConfig(envOf(values), "/work");
+  } catch (error) {
+    if (error instanceof ChecklistConfigError) return error.problems;
+    throw error;
+  }
+  return [];
+}
+
+describe("parseChecklistConfig", () => {
+  test("names every missing required variable in one error and repeats no value", () => {
+    const { CLIENT_ID, MEMBER_PASSWORD, NEW_PERSON_2_EMAIL, ...rest } =
+      complete;
+    const problems = problemsOf(rest);
+    expect(problems).toEqual([
+      "Set AUTHENTIK_CHECKLIST_CLIENT_ID, AUTHENTIK_CHECKLIST_MEMBER_PASSWORD, AUTHENTIK_CHECKLIST_NEW_PERSON_2_EMAIL.",
+    ]);
+    for (const value of Object.values(rest)) {
+      expect(problems.join("\n")).not.toContain(value);
+    }
+  });
+
+  test("with nothing set, lists every required variable of the table", () => {
+    const required = envSpec
+      .filter((row) => row.required)
+      .map((row) => `${envPrefix}${row.name}`);
+    expect(problemsOf({})).toEqual([`Set ${required.join(", ")}.`]);
+  });
+
+  test("reads a complete environment, defaulting each Authentik login to the email and the report to the current directory", () => {
+    const config = parseChecklistConfig(envOf(complete), "/work");
+    expect(config.resolayUrl.href).toBe("https://resolay.example.test/");
+    expect(config.access).toBeNull();
+    expect(config.breakGlass).toEqual({
+      email: "root@example.test",
+      password: "break-glass-password",
+      authentik: {
+        variablePrefix: "AUTHENTIK_CHECKLIST_BREAK_GLASS_",
+        login: "root@example.test",
+        password: "break-glass-authentik",
+      },
+    });
+    expect(config.secondAdmin.authentik.login).toBe("second");
+    expect(config.newPerson1).toEqual({
+      email: "new-1@example.test",
+      authentik: {
+        variablePrefix: "AUTHENTIK_CHECKLIST_NEW_PERSON_1_",
+        login: "new-1@example.test",
+        password: "new-1-authentik",
+      },
+    });
+    expect(config.commands).toEqual({
+      breakGlass: [
+        "kubectl",
+        "exec",
+        "deploy/resolay",
+        "--",
+        "resolay-server",
+        "admin",
+        "break-glass",
+      ],
+      version: null,
+      restartCount: null,
+    });
+    expect(config.outputDir).toBe("/work/authentik-checklist-report");
+  });
+
+  test("takes both Access values together", () => {
+    const config = parseChecklistConfig(
+      envOf({
+        ...complete,
+        CF_ACCESS_CLIENT_ID: "access-id",
+        CF_ACCESS_CLIENT_SECRET: "access-secret",
+      }),
+      "/work",
+    );
+    expect(config.access).toEqual({
+      clientId: "access-id",
+      clientSecret: "access-secret",
+    });
+  });
+
+  test("refuses one Access value without the other and names the missing one", () => {
+    expect(
+      problemsOf({ ...complete, CF_ACCESS_CLIENT_ID: "access-id" }),
+    ).toEqual([
+      "Set AUTHENTIK_CHECKLIST_CF_ACCESS_CLIENT_SECRET too, or unset AUTHENTIK_CHECKLIST_CF_ACCESS_CLIENT_ID.",
+    ]);
+    expect(
+      problemsOf({ ...complete, CF_ACCESS_CLIENT_SECRET: "access-secret" }),
+    ).toEqual([
+      "Set AUTHENTIK_CHECKLIST_CF_ACCESS_CLIENT_ID too, or unset AUTHENTIK_CHECKLIST_CF_ACCESS_CLIENT_SECRET.",
+    ]);
+  });
+
+  test("refuses a new person outside the JIT domain", () => {
+    expect(
+      problemsOf({ ...complete, NEW_PERSON_2_EMAIL: "new-2@other.example" }),
+    ).toEqual([
+      "AUTHENTIK_CHECKLIST_NEW_PERSON_2_EMAIL must be in AUTHENTIK_CHECKLIST_JIT_DOMAIN, example.test, so that just-in-time provisioning admits the person.",
+    ]);
+  });
+
+  test("accepts only claim and always as email trust", () => {
+    expect(problemsOf({ ...complete, EMAIL_TRUST: "never" })).toEqual([
+      "AUTHENTIK_CHECKLIST_EMAIL_TRUST must be claim or always.",
+    ]);
+  });
+
+  test.each([
+    ["not JSON", "kubectl exec"],
+    ["an empty array", "[]"],
+    ["an array with a number", '["kubectl", 1]'],
+    ["an object", '{"command":"kubectl"}'],
+  ])("refuses a command that is %s", (_, command) => {
+    expect(problemsOf({ ...complete, VERSION_COMMAND: command })).toEqual([
+      'AUTHENTIK_CHECKLIST_VERSION_COMMAND must be a JSON array of strings, such as ["kubectl","exec","-n","<namespace>","deploy/resolay","--","resolay-server","admin","break-glass"].',
+    ]);
+  });
+
+  test("refuses a Resolay URL with a path", () => {
+    expect(
+      problemsOf({ ...complete, RESOLAY_URL: "https://example.test/resolay" }),
+    ).toEqual([
+      "AUTHENTIK_CHECKLIST_RESOLAY_URL must be an origin such as https://resolay.example.test, with no path, query or credentials.",
+    ]);
+  });
+});
+
+describe("parseResolayUrl", () => {
+  test("needs only the Resolay URL", () => {
+    expect(
+      parseResolayUrl(envOf({ RESOLAY_URL: "https://resolay.example.test" }))
+        .origin,
+    ).toBe("https://resolay.example.test");
+  });
+
+  test("names the variable when it is missing", () => {
+    expect(() => parseResolayUrl({})).toThrow(
+      "Set AUTHENTIK_CHECKLIST_RESOLAY_URL.",
+    );
+  });
+});
+
+test("the redirect URI of each checklist provider is its callback under the Resolay URL", () => {
+  const url = new URL("https://resolay.example.test");
+  expect([
+    redirectUriOf(url, checklistProviders.authentik.slug),
+    redirectUriOf(url, checklistProviders.genericOidc.slug),
+  ]).toEqual([
+    "https://resolay.example.test/api/v1/auth/sso/authentik-checklist/callback",
+    "https://resolay.example.test/api/v1/auth/sso/authentik-checklist-oidc/callback",
+  ]);
+});
+
+test("the secret inputs are the set values of the rows marked secret", () => {
+  const secrets = secretInputsOf(
+    envOf({ ...complete, CF_ACCESS_CLIENT_SECRET: "access-secret" }),
+  );
+  expect(secrets.sort()).toEqual(
+    [
+      "access-secret",
+      "client-secret-value",
+      "break-glass-password",
+      "break-glass-authentik",
+      "second-admin-password",
+      "second-admin-authentik",
+      "member-password-value",
+      "member-authentik",
+      "new-1-authentik",
+      "new-2-authentik",
+    ].sort(),
+  );
+});
