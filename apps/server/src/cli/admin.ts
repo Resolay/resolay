@@ -172,8 +172,9 @@ async function createAdmin(db: Database, values: Values): Promise<void> {
       });
       if (!created.created) return { result: created, events: [] };
       await audit(tx, {
-        action: "admin-create",
+        action: "adminCreate",
         outcome: "success",
+        actorId: null,
         userId: created.user.id,
         detail: { via: "shell" },
       });
@@ -204,8 +205,9 @@ async function resetPassword(db: Database, values: Values): Promise<void> {
     if (!user) return false;
     await endAccessOf(tx, user.id);
     await audit(tx, {
-      action: "reset-password",
+      action: "resetPassword",
       outcome: "success",
+      actorId: null,
       userId: user.id,
       detail: { via: "shell" },
     });
@@ -239,8 +241,9 @@ async function breakGlass(
     }
     const token = await issueSignInLink(tx, account.id);
     await audit(tx, {
-      action: "break-glass",
+      action: "breakGlass",
       outcome: "success",
+      actorId: null,
       userId: account.id,
       detail: { via: "shell" },
     });
@@ -299,8 +302,9 @@ async function transferBreakGlass(db: Database, values: Values): Promise<void> {
         .set({ breakGlass: true, role: "admin" })
         .where(eq(appUser.actorId, target.id));
       await audit(tx, {
-        action: "transfer-break-glass",
+        action: "transferBreakGlass",
         outcome: "success",
+        actorId: null,
         userId: target.id,
         detail: { from: previousRow?.id ?? null, via: "shell" },
       });
@@ -327,6 +331,7 @@ async function deactivate(db: Database, values: Values): Promise<void> {
     await audit(tx, {
       action: "deactivate",
       outcome: "success",
+      actorId: null,
       userId: before.id,
       detail: { via: "shell" },
     });

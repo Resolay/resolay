@@ -211,7 +211,7 @@ test("the Okta preset sends the secret with HTTP Basic to a provider that only a
 
 async function ssoAudit(workspace: Workspace) {
   const { rows } = await workspace.pool.query(
-    "SELECT action, outcome, detail->>'reason' AS reason, detail->>'decision' AS decision FROM auth_audit WHERE action IN ('sso-login', 'sso-link') ORDER BY at, id",
+    "SELECT action, outcome, detail->>'reason' AS reason, detail->>'decision' AS decision FROM auth_audit WHERE action IN ('ssoLogin', 'ssoLink') ORDER BY at, id",
   );
   return rows;
 }
@@ -326,7 +326,7 @@ describe.each(authorizationServers)(
         ]);
         expect(await ssoAudit(workspace)).toEqual([
           {
-            action: "sso-login",
+            action: "ssoLogin",
             outcome: "success",
             reason: null,
             decision: "provision",
@@ -381,13 +381,13 @@ describe.each(authorizationServers)(
         ).toMatchObject({ email: "nora@example.com", role: "member" });
         expect(await ssoAudit(listed)).toEqual([
           {
-            action: "sso-login",
+            action: "ssoLogin",
             outcome: "denied",
             reason: "invite-required",
             decision: null,
           },
           {
-            action: "sso-login",
+            action: "ssoLogin",
             outcome: "success",
             reason: null,
             decision: "provision",
@@ -457,13 +457,13 @@ describe.each(authorizationServers)(
         ]);
         expect(await ssoAudit(workspace)).toEqual([
           {
-            action: "sso-login",
+            action: "ssoLogin",
             outcome: "denied",
             reason: "invite-required",
             decision: null,
           },
           {
-            action: "sso-login",
+            action: "ssoLogin",
             outcome: "success",
             reason: null,
             decision: "link-by-email",
@@ -494,7 +494,7 @@ describe.each(authorizationServers)(
         expectDenied(await ssoRoundTrip(workspace.app), "link-from-settings");
         expect(await ssoAudit(workspace)).toEqual([
           {
-            action: "sso-login",
+            action: "ssoLogin",
             outcome: "denied",
             reason: "link-from-settings",
             decision: null,
@@ -531,13 +531,13 @@ describe.each(authorizationServers)(
           expect(user).toMatchObject({ id: ada.id, role: "admin" });
           expect(await ssoAudit(workspace)).toEqual([
             {
-              action: "sso-link",
+              action: "ssoLink",
               outcome: "success",
               reason: null,
               decision: "link-to-caller",
             },
             {
-              action: "sso-login",
+              action: "ssoLogin",
               outcome: "success",
               reason: null,
               decision: "known-identity",

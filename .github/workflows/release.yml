@@ -7,10 +7,6 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: release-${{ github.ref }}
-  cancel-in-progress: false
-
 jobs:
   verify:
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
@@ -23,7 +19,7 @@ jobs:
           node-version-file: .nvmrc
       - name: The tag is a 0.x version that matches package.json on main
         run: |
-          if [[ ! $GITHUB_REF_NAME =~ ^v0\.[0-9]+\.[0-9]+$ ]]; then
+          if [[ ! $GITHUB_REF_NAME =~ ^v0\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
             echo "::error::$GITHUB_REF_NAME is not a v0.Y.Z tag. Versions 1.0.0 and later are refused until the project announces version 1."
             exit 1
           fi
@@ -36,11 +32,7 @@ jobs:
             echo "::error::$GITHUB_REF_NAME points at $GITHUB_SHA, which is not on main."
             exit 1
           fi
-          highest=$(git tag --list 'v0.*.*' --sort=-version:refname | head -n 1)
-          if [ "$GITHUB_REF_NAME" != "$highest" ]; then
-            echo "::error::$GITHUB_REF_NAME is not the highest release tag, $highest. Publishing it would move latest back."
-            exit 1
-          fi
+          scripts/highest-release-tag.sh
 
   ci:
     needs: verify
@@ -51,12 +43,22 @@ jobs:
 
   publish:
     needs: [verify, ci]
+    concurrency:
+      group: release-publish
+      cancel-in-progress: false
+      queue: max
     runs-on: ${{ vars.CI_RUNNER_DOCKER || 'ubuntu-latest' }}
     permissions:
+      actions: read
       contents: write
       packages: write
+      id-token: write
+    env:
+      IDENTITY: https://github.com/${{ github.repository }}/.github/workflows/release.yml@${{ github.ref }}
     steps:
       - uses: actions/checkout@v7
+      - name: Install cosign at its pinned checksum
+        run: scripts/install-cosign.sh
       - uses: docker/setup-buildx-action@v4
       - uses: docker/login-action@v4
         with:
@@ -71,54 +73,198 @@ jobs:
           tags: |
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
+      - id: published
+        name: A version tag this workflow already signed keeps its digest
+        env:
+          IMAGE: ghcr.io/resolay/resolay:${{ steps.metadata.outputs.version }}
+        run: |
+          digest=$(scripts/published-release-digest.sh "$IMAGE" "$IDENTITY")
+          echo "digest=$digest" >>"$GITHUB_OUTPUT"
+      - id: candidate
+        name: Find the candidate artifact for this workflow run
+        if: github.run_attempt != '1'
+        uses: actions/github-script@v9
+        with:
+          script: |
+            const artifacts = await github.paginate(github.rest.actions.listWorkflowRunArtifacts, {
+              ...context.repo,
+              run_id: context.runId,
+              name: "release-candidate",
+              per_page: 100,
+            });
+            const available = artifacts.filter((artifact) => !artifact.expired);
+            if (available.length > 1) throw new Error("Multiple release-candidate artifacts exist for this run");
+            const [candidate] = available;
+            if (candidate) core.setOutput("id", candidate.id);
+      - name: A re-run without a candidate can build only if no earlier attempt pushed an image
+        if: github.run_attempt != '1' && steps.published.outputs.digest == '' && steps.candidate.outputs.id == ''
+        uses: actions/github-script@v9
+        with:
+          script: |
+            const { requireNoEarlierImagePush } = require("./scripts/release-candidate-history.ts");
+            await requireNoEarlierImagePush(Number(process.env.GITHUB_RUN_ATTEMPT), (attempt) =>
+              github.paginate(github.rest.actions.listJobsForWorkflowRunAttempt, {
+                ...context.repo,
+                run_id: context.runId,
+                attempt_number: attempt,
+                per_page: 100,
+              }),
+            );
+      - name: Download the recorded candidate from this run
+        if: steps.candidate.outputs.id != ''
+        uses: actions/download-artifact@v8
+        with:
+          artifact-ids: ${{ steps.candidate.outputs.id }}
+          github-token: ${{ github.token }}
+          run-id: ${{ github.run_id }}
+          path: ${{ runner.temp }}/release-candidate
+      - id: recorded
+        name: The recorded candidate belongs to this tag and commit
+        if: steps.candidate.outputs.id != ''
+        uses: actions/github-script@v9
+        env:
+          PUBLISHED: ${{ steps.published.outputs.digest }}
+        with:
+          script: |
+            const { readFileSync } = require("node:fs");
+            const { join } = require("node:path");
+            const { RUNNER_TEMP, GITHUB_REF_NAME: tag, GITHUB_SHA: commit, PUBLISHED: published } = process.env;
+            const record = JSON.parse(readFileSync(join(RUNNER_TEMP, "release-candidate", "candidate.json"), "utf8"));
+            const digest = record?.digest;
+            if (record?.tag !== tag || record?.commit !== commit || typeof digest !== "string" || !/^sha256:[0-9a-f]{64}$/.test(digest)) {
+              throw new Error(`The candidate record does not contain a valid digest for ${tag} at ${commit}`);
+            }
+            if (published && published !== digest) {
+              throw new Error(`${tag} names ${published}, but this run recorded ${digest}`);
+            }
+            core.setOutput("digest", digest);
       - id: build
+        name: Build and push the release candidate by digest
+        if: steps.published.outputs.digest == '' && steps.recorded.outputs.digest == ''
         uses: docker/build-push-action@v7
         with:
-          context: .
+          context: ${{ github.server_url }}/${{ github.repository }}.git#${{ github.sha }}
           file: docker/Dockerfile
-          platforms: linux/amd64
-          tags: ${{ steps.metadata.outputs.tags }}
+          platforms: linux/amd64,linux/arm64
           labels: ${{ steps.metadata.outputs.labels }}
-          push: true
+          sbom: true
+          provenance: mode=max
+          outputs: type=image,name=ghcr.io/resolay/resolay,push-by-digest=true,name-canonical=true,push=true
           cache-from: type=gha
-      - name: GitHub release with the image reference
+      - name: Record the pushed digest with its tag and commit
+        if: steps.build.outcome == 'success'
+        uses: actions/github-script@v9
+        env:
+          BUILT: ${{ steps.build.outputs.digest }}
+        with:
+          script: |
+            const { mkdirSync, writeFileSync } = require("node:fs");
+            const { join } = require("node:path");
+            const { RUNNER_TEMP, GITHUB_REF_NAME: tag, GITHUB_SHA: commit, BUILT: digest } = process.env;
+            if (!/^sha256:[0-9a-f]{64}$/.test(digest)) throw new Error(`Invalid pushed digest for ${tag}`);
+            const directory = join(RUNNER_TEMP, "release-candidate");
+            mkdirSync(directory, { recursive: true });
+            writeFileSync(join(directory, "candidate.json"), JSON.stringify({ tag, commit, digest }));
+      - name: Save the candidate for later attempts of this run
+        if: steps.build.outcome == 'success'
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-candidate
+          path: ${{ runner.temp }}/release-candidate/candidate.json
+          if-no-files-found: error
+      - name: Use the published, recorded, or newly recorded digest
+        env:
+          PUBLISHED: ${{ steps.published.outputs.digest }}
+          RECORDED: ${{ steps.recorded.outputs.digest }}
+          BUILT: ${{ steps.build.outputs.digest }}
+        run: |
+          digest=${PUBLISHED:-${RECORDED:-$BUILT}}
+          [[ $digest =~ ^sha256:[0-9a-f]{64}$ ]]
+          echo "DIGEST=$digest" >>"$GITHUB_ENV"
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+      - name: Both platforms carry an SBOM and max-mode provenance for this commit
+        run: scripts/image-attestations.sh "ghcr.io/resolay/resolay@$DIGEST" "$GITHUB_SHA"
+      - name: Ensure the candidate digest is signed by this workflow
+        if: steps.published.outputs.digest == ''
+        run: scripts/sign-release-candidate.sh "ghcr.io/resolay/resolay@$DIGEST" "$IDENTITY"
+      - name: The digest is signed by this workflow
+        run: |
+          [[ $DIGEST =~ ^sha256:[0-9a-f]{64}$ ]]
+          cosign verify "ghcr.io/resolay/resolay@$DIGEST" \
+            --certificate-identity "$IDENTITY" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com
+      - name: The tag is still the highest release tag
+        run: scripts/highest-release-tag.sh
+      - name: Point the release tags at the verified digest
+        env:
+          TAGS: ${{ steps.metadata.outputs.tags }}
+        run: |
+          tag_flags=()
+          while read -r tag; do
+            tag_flags+=(--tag "$tag")
+          done <<<"$TAGS"
+          docker buildx imagetools create "${tag_flags[@]}" "ghcr.io/resolay/resolay@$DIGEST"
+      - name: The version tag names the signed digest and verifies with the documented command
+        env:
+          IMAGE: ghcr.io/resolay/resolay:${{ steps.metadata.outputs.version }}
+        run: |
+          tagged=$(docker buildx imagetools inspect "$IMAGE" --format '{{ .Manifest.Digest }}')
+          if [ "$tagged" != "$DIGEST" ]; then
+            echo "::error::$IMAGE names $tagged, not the signed digest $DIGEST."
+            exit 1
+          fi
+          cosign verify "$IMAGE" \
+            --certificate-identity "$IDENTITY" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com
+      - name: Publish the GitHub release with the image reference and the verify commands
         uses: actions/github-script@v9
         env:
           TAG: ${{ github.ref_name }}
           VERSION: ${{ steps.metadata.outputs.version }}
-          DIGEST: ${{ steps.build.outputs.digest }}
         with:
           script: |
+            const { releaseNotes, withReleaseImage } = require('./scripts/release-image-notes.ts');
             const { TAG: tag, VERSION: version, DIGEST: digest } = process.env;
             const { owner, repo } = context.repo;
-            const imageSection = "\n\n## Image\n";
-            const withImage = (notes) =>
-              `${notes.split(imageSection)[0].trimEnd()}${imageSection}\n    ghcr.io/resolay/resolay:${version}@${digest}\n`;
-            const existing = await github.rest.repos
-              .getReleaseByTag({ owner, repo, tag })
-              .then(({ data }) => data)
-              .catch((error) => {
-                if (error.status === 404) return null;
-                throw error;
-              });
+            const image = `ghcr.io/resolay/resolay:${version}`;
+            const repository = `https://github.com/${owner}/${repo}`;
+            const verifySection = [
+              "## Verify",
+              "",
+              "Use cosign v3 or later.",
+              "",
+              `    cosign verify ${image} \\`,
+              `      --certificate-identity ${repository}/.github/workflows/release.yml@refs/tags/${tag} \\`,
+              "      --certificate-oidc-issuer https://token.actions.githubusercontent.com",
+              "",
+              `[Verifying images](${repository}/blob/${tag}/docs/verifying-images.md) shows how to read the SBOM and the provenance of each platform.`,
+            ].join("\n");
+            const releases = await github.paginate(github.rest.repos.listReleases, { owner, repo, per_page: 100 });
+            const matching = releases.filter((release) => release.tag_name === tag);
+            if (matching.length > 1) throw new Error(`Multiple GitHub releases use ${tag}`);
+            const [existing] = matching;
+            let notes = existing?.body ?? "";
+            if (!existing || (existing.draft && !releaseNotes(notes))) {
+              const { data } = await github.rest.repos.generateReleaseNotes({ owner, repo, tag_name: tag });
+              notes = notes.trim() ? `${data.body.trimEnd()}\n\n${notes}` : data.body;
+            }
+            const body = withReleaseImage(notes, image, digest, verifySection);
             if (existing) {
               await github.rest.repos.updateRelease({
                 owner,
                 repo,
                 release_id: existing.id,
-                body: withImage(existing.body ?? ""),
+                body,
+                draft: false,
               });
               return;
             }
-            const { data: generated } = await github.rest.repos.generateReleaseNotes({
-              owner,
-              repo,
-              tag_name: tag,
-            });
             await github.rest.repos.createRelease({
               owner,
               repo,
               tag_name: tag,
               name: tag,
-              body: withImage(generated.body),
+              body,
             });
