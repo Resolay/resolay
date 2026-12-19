@@ -545,7 +545,7 @@ async function pushesPerChannel(change: UpdateNotificationSettings): Promise<{
 const everyTitle = Object.values(titleOfCategory).sort();
 const pushChannels: PushChannel[] = ["desktop", "mobile"];
 
-describe("exit criterion 3: the desktop and mobile columns of the preference grid", () => {
+describe("the desktop and mobile columns of the preference grid", () => {
   test.each(
     pushChannels.flatMap((channel) =>
       categories.map((category) => [channel, category] as const),
