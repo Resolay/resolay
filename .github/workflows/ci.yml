@@ -118,6 +118,19 @@ jobs:
           push: false
       - name: Both images carry the resolay user, the entrypoint and their own platform's native modules
         run: scripts/image-layout.sh ghcr.io/resolay/resolay:latest resolay:linux-arm64
+      - uses: docker/setup-qemu-action@v4
+        with:
+          platforms: arm64
+      - name: The linux/arm64 image prints the version and hashes a password with its native module
+        run: |
+          arm64=(docker run --rm --platform linux/arm64)
+          version=$("${arm64[@]}" resolay:linux-arm64 version)
+          echo "version: $version"
+          test "$version" = "$(jq --raw-output .version package.json)"
+          hash=$("${arm64[@]}" --entrypoint node resolay:linux-arm64 --input-type=module \
+            --eval 'import { hash } from "@node-rs/argon2"; console.log(process.arch, await hash("arm64 smoke"));')
+          echo "$hash"
+          [[ $hash == "arm64 \$argon2id\$"* ]]
       - name: docker compose up reaches readiness
         run: scripts/compose-smoke.sh
       - uses: actions/setup-node@v7
