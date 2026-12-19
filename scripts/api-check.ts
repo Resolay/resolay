@@ -434,16 +434,21 @@ export function openApiBreakingChanges(
       path: string;
       text: string;
     }[];
+    const baseOperations = operationsOf(comparedBase);
+    const headOperations = operationsOf(comparedHead);
     return distinct([
       ...findings
         .filter(({ level }) => level >= oasdiffWarningLevel)
-        .map(({ id, operation, path, text }) => ({
-          file: openApiFile,
-          id,
-          at: `${operation} ${path}`,
-          text,
-        })),
-      ...requestParameterUnionChanges(comparedBase, comparedHead),
+        .map(({ id, operation, path, text }) => {
+          const at = `${operation} ${path}`;
+          return {
+            file: openApiFile,
+            id,
+            at,
+            text: `${text} [${digestOf(baseOperations.get(at), headOperations.get(at))}]`,
+          };
+        }),
+      ...requestNarrowings(baseOperations, headOperations),
     ]);
   } finally {
     rmSync(work, { recursive: true, force: true });
@@ -481,6 +486,13 @@ const keywordsComparedByRule = new Set([
   ...constraintsThatMustStayAsTheyWere,
 ]);
 
+function digestOf(before: Json | undefined, after: Json | undefined): string {
+  return createHash("sha256")
+    .update(`${canonical(before)}\n${canonical(after)}`)
+    .digest("hex")
+    .slice(0, 12);
+}
+
 function changeBetween(
   before: Json | undefined,
   after: Json | undefined,
@@ -488,18 +500,14 @@ function changeBetween(
   at: string,
   text: string,
 ): SchemaChange {
-  const digest = createHash("sha256")
-    .update(`${canonical(before)}\n${canonical(after)}`)
-    .digest("hex")
-    .slice(0, 12);
-  return { id, at, text: `${text} [${digest}]` };
+  return { id, at, text: `${text} [${digestOf(before, after)}]` };
 }
 
 type Union = { keyword: "anyOf" | "oneOf"; alternatives: Json[] };
 
 function unionOf(schema: JsonObject): Union | undefined {
   const keywords = Object.keys(schema).filter(
-    (key) => !annotationKeywords.has(key),
+    (key) => !annotationKeywords.has(key) && key !== "discriminator",
   );
   const [keyword] = keywords;
   if (keywords.length !== 1 || (keyword !== "anyOf" && keyword !== "oneOf")) {
@@ -529,9 +537,19 @@ function namesIn(value: Json | undefined): string[] {
     : [];
 }
 
-function acceptNoCommonType(a: Json, b: Json): boolean {
-  const typesOfA = isObject(a) ? typesOf(a) : undefined;
-  const typesOfB = isObject(b) ? typesOf(b) : undefined;
+function acceptNoCommonInput(a: Json, b: Json): boolean {
+  if (!isObject(a) || !isObject(b)) return false;
+  const valuesOfA = valuesOf(a);
+  const valuesOfB = valuesOf(b);
+  if (
+    valuesOfA !== undefined &&
+    valuesOfB !== undefined &&
+    !valuesOfA.some((value) => valuesOfB.some((other) => same(other, value)))
+  ) {
+    return true;
+  }
+  const typesOfA = typesOf(a);
+  const typesOfB = typesOf(b);
   if (typesOfA === undefined || typesOfB === undefined) return false;
   const numeric = (types: Json[]) =>
     types.includes("integer") || types.includes("number");
@@ -539,6 +557,45 @@ function acceptNoCommonType(a: Json, b: Json): boolean {
     !typesOfA.some((type) => typesOfB.includes(type)) &&
     !(numeric(typesOfA) && numeric(typesOfB))
   );
+}
+
+function withoutOneOfEach(alternatives: Json[], taken: Json[]): Json[] {
+  const left = [...taken];
+  return alternatives.filter((alternative) => {
+    const index = left.findIndex((other) => same(other, alternative));
+    if (index < 0) return true;
+    left.splice(index, 1);
+    return false;
+  });
+}
+
+function withIntersectionMerged(schema: JsonObject): JsonObject {
+  const { allOf, ...beside } = schema;
+  if (!Array.isArray(allOf)) return schema;
+  const merged: JsonObject = {};
+  for (const member of [beside, ...allOf]) {
+    if (!isObject(member)) return schema;
+    for (const [keyword, value] of Object.entries(
+      withIntersectionMerged(member),
+    )) {
+      const held = merged[keyword];
+      if (held === undefined || annotationKeywords.has(keyword)) {
+        merged[keyword] = value;
+      } else if (keyword === "required") {
+        merged.required = [...new Set([...namesIn(held), ...namesIn(value)])];
+      } else if (
+        keyword === "properties" &&
+        isObject(held) &&
+        isObject(value) &&
+        !Object.keys(value).some((name) => Object.hasOwn(held, name))
+      ) {
+        merged.properties = { ...held, ...value };
+      } else if (!same(held, value)) {
+        return schema;
+      }
+    }
+  }
+  return merged;
 }
 
 function alternativeNarrowings(
@@ -572,10 +629,7 @@ function alternativeNarrowings(
   if (headUnion?.keyword !== "oneOf") return refused;
   const joined =
     baseUnion?.keyword === "oneOf"
-      ? headAlternatives.filter(
-          (alternative) =>
-            !baseAlternatives.some((kept) => same(kept, alternative)),
-        )
+      ? withoutOneOfEach(headAlternatives, baseAlternatives)
       : headAlternatives;
   return [
     ...refused,
@@ -583,7 +637,7 @@ function alternativeNarrowings(
       .filter((alternative) =>
         headAlternatives.some(
           (other) =>
-            other !== alternative && !acceptNoCommonType(alternative, other),
+            other !== alternative && !acceptNoCommonInput(alternative, other),
         ),
       )
       .map((alternative) =>
@@ -609,6 +663,11 @@ export function inputNarrowings(
     return [
       changeBetween(base, head, "schema-changed", at, "the schema changed"),
     ];
+  }
+  const mergedBase = withIntersectionMerged(baseSchema);
+  const mergedHead = withIntersectionMerged(head);
+  if (mergedBase !== baseSchema || mergedHead !== head) {
+    return inputNarrowings(mergedBase, mergedHead, at);
   }
   if (unionOf(baseSchema) !== undefined || unionOf(head) !== undefined) {
     return alternativeNarrowings(baseSchema, head, at);
@@ -826,16 +885,6 @@ function dereferenced(
   );
 }
 
-function holdsUnion(schema: Json): boolean {
-  if (Array.isArray(schema)) return schema.some(holdsUnion);
-  if (!isObject(schema)) return false;
-  return (
-    Array.isArray(schema.anyOf) ||
-    Array.isArray(schema.oneOf) ||
-    Object.values(schema).some(holdsUnion)
-  );
-}
-
 const operationMethods = [
   "get",
   "put",
@@ -847,68 +896,79 @@ const operationMethods = [
   "trace",
 ];
 
-type RequestParameter = {
-  operation: string;
-  where: string;
-  name: string;
-  schema: Json;
-};
-
-function requestParametersOf(document: Json): Map<string, RequestParameter> {
+function operationsOf(document: Json): Map<string, JsonObject> {
   const componentSchemas = componentSchemasOf(document);
   const paths =
     isObject(document) && isObject(document.paths) ? document.paths : {};
-  const found = new Map<string, RequestParameter>();
+  const found = new Map<string, JsonObject>();
   for (const [path, item] of Object.entries(paths)) {
     if (!isObject(item)) continue;
     for (const method of operationMethods) {
       const operation = item[method];
       if (!isObject(operation)) continue;
-      for (const parameter of [item.parameters, operation.parameters].flatMap(
-        (parameters) => (Array.isArray(parameters) ? parameters : []),
-      )) {
-        if (
-          !isObject(parameter) ||
-          typeof parameter.in !== "string" ||
-          typeof parameter.name !== "string" ||
-          parameter.schema === undefined
-        ) {
-          continue;
-        }
-        const named = `${method.toUpperCase()} ${path}`;
-        found.set(canonical([named, parameter.in, parameter.name]), {
-          operation: named,
-          where: parameter.in,
-          name: parameter.name,
-          schema: dereferenced(parameter.schema, componentSchemas),
-        });
+      const resolved = dereferenced(
+        {
+          ...operation,
+          parameters: [item.parameters, operation.parameters].flatMap(
+            (parameters) => (Array.isArray(parameters) ? parameters : []),
+          ),
+        },
+        componentSchemas,
+      );
+      if (isObject(resolved)) {
+        found.set(`${method.toUpperCase()} ${path}`, resolved);
       }
     }
   }
   return found;
 }
 
-export function requestParameterUnionChanges(
-  base: Json,
-  head: Json,
-): Finding[] {
-  const headParameters = requestParametersOf(head);
-  return [...requestParametersOf(base)].flatMap(([key, parameter]) => {
-    const headParameter = headParameters.get(key);
+function requestSchemasOf(operation: JsonObject): Map<string, Json> {
+  const found = new Map<string, Json>();
+  for (const parameter of Array.isArray(operation.parameters)
+    ? operation.parameters
+    : []) {
     if (
-      headParameter === undefined ||
-      !(holdsUnion(parameter.schema) || holdsUnion(headParameter.schema))
+      isObject(parameter) &&
+      typeof parameter.in === "string" &&
+      typeof parameter.name === "string" &&
+      parameter.schema !== undefined
     ) {
-      return [];
+      found.set(
+        `the ${parameter.in} parameter \`${parameter.name}\``,
+        parameter.schema,
+      );
     }
-    return inputNarrowings(parameter.schema, headParameter.schema, "").map(
-      ({ id, at, text }) => ({
-        file: openApiFile,
-        id: `request-parameter-${id}`,
-        at: parameter.operation,
-        text: `the ${parameter.where} parameter \`${parameter.name}\`${at}: ${text}`,
-      }),
-    );
+  }
+  const body = operation.requestBody;
+  const content = isObject(body) && isObject(body.content) ? body.content : {};
+  for (const [mediaType, media] of Object.entries(content)) {
+    if (isObject(media) && media.schema !== undefined) {
+      found.set(`the \`${mediaType}\` request body`, media.schema);
+    }
+  }
+  return found;
+}
+
+export function requestNarrowings(
+  baseOperations: Map<string, JsonObject>,
+  headOperations: Map<string, JsonObject>,
+): Finding[] {
+  return [...baseOperations].flatMap(([operation, baseOperation]) => {
+    const headOperation = headOperations.get(operation);
+    if (headOperation === undefined) return [];
+    const headSchemas = requestSchemasOf(headOperation);
+    return [...requestSchemasOf(baseOperation)].flatMap(([place, schema]) => {
+      const headSchema = headSchemas.get(place);
+      return headSchema === undefined
+        ? []
+        : inputNarrowings(schema, headSchema, "").map(({ id, at, text }) => ({
+            file: openApiFile,
+            id: `request-input-${id}`,
+            at: operation,
+            text: `${place}${at}: ${text}`,
+          }));
+    });
   });
 }
 

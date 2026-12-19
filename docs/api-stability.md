@@ -37,7 +37,7 @@ The MCP server, the SDK, and the CLI are released with the server and carry its 
 
 ## For contributors
 
-CI compares `openapi.json` and `tools.json` with the previous release tag. It fails on a breaking change that the two files show, unless the change removes an item that the tag marks deprecated. For MCP tools it compares each input schema in depth: a removed tool or property, a property that is new and required or became required, a narrowed type, a removed enum value or union alternative, and a tightened limit or pattern all fail.
+CI compares `openapi.json` and `tools.json` with the previous release tag. It fails on a breaking change that the two files show, unless the change removes an item that the tag marks deprecated. For MCP tools, and for every request parameter and request body, it compares each input schema in depth: a removed tool or property, a property that is new and required or became required, a narrowed type, a removed enum value or union alternative, and a tightened limit or pattern all fail.
 
 The check has limits, so check these in review:
 
@@ -80,4 +80,4 @@ server.registerTool("list_holders", {
 
 `deprecated` marks a schema property, a parameter, or an MCP tool parameter. Release the deprecation first. Remove the item in a later release.
 
-A finding that must stand, such as a breaking change that already reached `main` or a pattern that only became wider, is recorded in `packages/schema/api-breaking-acknowledged.json`. An entry copies the finding's `file`, `id`, `at`, and `text` from the check's output, names the previous release in `baseTag`, and gives a `reason`. The check prints a warning for every entry it applies, and reviewers approve each new entry in the pull request that adds it. An entry applies only while its tag is the previous release. After the next release the check fails until the entry is deleted, and that release's notes list every entry under **API**. An entry that matches no finding also fails.
+A finding that must stand, such as a breaking change that already reached `main` or a pattern that only became wider, is recorded in `packages/schema/api-breaking-acknowledged.json`. An entry copies the finding's `file`, `id`, `at`, and `text` from the check's output, names the previous release in `baseTag`, and gives a `reason`. The `text` ends with a digest of the affected schema or operation before and after the change, so an entry covers that change only. When the same item changes again, the check fails until the entry is updated. The check prints a warning for every entry it applies, and reviewers approve each new entry in the pull request that adds it. An entry applies only while its tag is the previous release. After the next release the check fails until the entry is deleted, and that release's notes list every entry under **API**. An entry that matches no finding also fails.

@@ -29,7 +29,6 @@ import {
   openApiBreakingChanges,
   previousReleaseTag,
   releaseTagsIn,
-  requestParameterUnionChanges,
   workflowCommandData,
 } from "./api-check.ts";
 
@@ -195,6 +194,16 @@ function ids(base: unknown, head: unknown): string[] {
 
 function breakingChangeIds(base: Api, head: Api): string[] {
   return ids(documentOf(base), documentOf(head));
+}
+
+const ownRequestComparison = "request-input-";
+
+function fromOasdiff(found: string[]): string[] {
+  return found.filter((id) => !id.startsWith(ownRequestComparison));
+}
+
+function withoutDigest(text: string): string {
+  return text.replace(/ \[[0-9a-f]{12}\]$/, "");
 }
 
 function eventsDocument(operation: Schema) {
@@ -491,9 +500,9 @@ describe("the OpenAPI check", () => {
       "response-non-success-status-removed",
     ],
   ])("fails when %s", startingOasdiff, (_change, change, id) => {
-    expect(breakingChangeIds(released, { ...released, ...change })).toEqual([
-      id,
-    ]);
+    expect(
+      fromOasdiff(breakingChangeIds(released, { ...released, ...change })),
+    ).toEqual([id]);
   });
 
   test.each<[string, Schema, Schema, string]>([
@@ -565,7 +574,9 @@ describe("the OpenAPI check", () => {
       "response-media-type-name-specialized",
     ],
   ])("fails when %s", startingOasdiff, (_change, base, head, id) => {
-    expect(ids(eventsDocument(base), eventsDocument(head))).toEqual([id]);
+    expect(
+      fromOasdiff(ids(eventsDocument(base), eventsDocument(head))),
+    ).toEqual([id]);
   });
 
   test.each<[string, Partial<Api>]>([
@@ -778,7 +789,7 @@ describe("a request parameter that is a union", () => {
     startingOasdiff,
     () => {
       expect(changes(tasksFilteredBy(actorIdReference))).toEqual([
-        'request-parameter-alternative-removed at GET /api/v1/tasks: the query parameter `assignee`: no longer accepts the alternative `{"enum":["me"],"type":"string"}`',
+        'request-input-alternative-removed at GET /api/v1/tasks: the query parameter `assignee`: no longer accepts the alternative `{"enum":["me"],"type":"string"}`',
       ]);
     },
   );
@@ -788,7 +799,7 @@ describe("a request parameter that is a union", () => {
     startingOasdiff,
     () => {
       expect(changes(tasksFilteredBy(me))).toEqual([
-        'request-parameter-alternative-removed at GET /api/v1/tasks: the query parameter `assignee`: no longer accepts the alternative `{"format":"uuid","type":"string"}`',
+        'request-input-alternative-removed at GET /api/v1/tasks: the query parameter `assignee`: no longer accepts the alternative `{"format":"uuid","type":"string"}`',
       ]);
     },
   );
@@ -800,7 +811,7 @@ describe("a request parameter that is a union", () => {
       expect(
         changes(tasksFilteredBy(me, { type: "string", enum: ["team"] })),
       ).toEqual([
-        'request-parameter-value-narrowed at GET /api/v1/tasks: the query parameter `assignee`: accepts only the values `["team"]`',
+        'request-input-value-narrowed at GET /api/v1/tasks: the query parameter `assignee`: accepts only the values `["team"]`',
       ]);
     },
   );
@@ -819,22 +830,172 @@ describe("a request parameter that is a union", () => {
       ).toEqual([]);
     },
   );
+});
 
-  test("a parameter with no union is left to oasdiff", () => {
-    const plain = (schema: Schema) => ({
+describe("a request schema, compared beyond what oasdiff reports", () => {
+  const projectName = { type: "string", minLength: 1, maxLength: 100 };
+
+  function creatingProjectNamed(
+    name: Schema,
+    more: Record<string, Schema> = {},
+  ) {
+    return {
+      openapi: "3.1.0",
+      info: { title: "Projects", version: "1" },
       paths: {
-        "/api/v1/tasks": {
-          get: { parameters: [{ name: "q", in: "query", schema }] },
+        "/api/v1/projects": {
+          post: {
+            operationId: "createProject",
+            requestBody: {
+              required: true,
+              ...inJson({ $ref: "#/components/schemas/CreateProject" }),
+            },
+            responses: { 201: { description: "The project." } },
+          },
         },
       },
-    });
+      components: {
+        schemas: { CreateProject: object({ name, ...more }, ["name"]) },
+      },
+    };
+  }
+
+  function found(base: unknown, head: unknown): string[] {
+    return openApiBreakingChanges(base as never, head as never, oasdiff)
+      .filter(({ id }) => id.startsWith(ownRequestComparison))
+      .map(({ id, at, text }) => `${id} at ${at}: ${withoutDigest(text)}`);
+  }
+
+  const releasedProject = creatingProjectNamed(projectName);
+  const shortOrLong = {
+    anyOf: [
+      { type: "string", minLength: 1, maxLength: 10 },
+      { type: "string", minLength: 20, maxLength: 100 },
+    ],
+  };
+
+  test(
+    "fails when a body property becomes a union that leaves out inputs it accepted",
+    startingOasdiff,
+    () => {
+      expect(ids(releasedProject, creatingProjectNamed(shortOrLong))).toEqual([
+        "request-input-alternative-removed",
+      ]);
+      expect(found(releasedProject, creatingProjectNamed(shortOrLong))).toEqual(
+        [
+          'request-input-alternative-removed at POST /api/v1/projects: the `application/json` request body/properties/name: no longer accepts the alternative `{"maxLength":100,"minLength":1,"type":"string"}`',
+        ],
+      );
+    },
+  );
+
+  test(
+    "fails when a body property becomes a oneOf of itself and an alternative that overlaps it",
+    startingOasdiff,
+    () => {
+      expect(
+        found(
+          releasedProject,
+          creatingProjectNamed({
+            oneOf: [projectName, { type: "string", maxLength: 10 }],
+          }),
+        ).map((line) => line.split(" at ")[0]),
+      ).toEqual([
+        "request-input-one-of-alternative-added",
+        "request-input-one-of-alternative-added",
+      ]);
+    },
+  );
+
+  test.each<[string, Schema, string]>([
+    [
+      "takes one constant",
+      { ...handle, const: "main" },
+      'request-input-value-narrowed at POST /api/v1/events: the query parameter `filter`: accepts only the values `["main"]`',
+    ],
+    [
+      "gains a `not`",
+      { ...handle, not: { const: "all" } },
+      "request-input-schema-changed at POST /api/v1/events: the query parameter `filter`: `not` changed",
+    ],
+    [
+      "is intersected with a shorter maximum length",
+      { allOf: [handle, { type: "string", maxLength: 10 }] },
+      "request-input-constraint-tightened at POST /api/v1/events: the query parameter `filter`: `maxLength` is `10`, and was not set",
+    ],
+  ])("fails when a parameter %s", startingOasdiff, (_change, schema, line) => {
     expect(
-      requestParameterUnionChanges(
-        plain({ type: "string" }) as never,
-        plain({ type: "integer" }) as never,
+      found(
+        eventsDocument(withParameter(handle)),
+        eventsDocument(withParameter(schema)),
       ),
-    ).toEqual([]);
+    ).toEqual([line]);
   });
+
+  test.each<[string, unknown]>([
+    [
+      "an optional body property is added",
+      creatingProjectNamed(projectName, { color: { type: "string" } }),
+    ],
+    [
+      "a maximum length is raised",
+      creatingProjectNamed({ ...projectName, maxLength: 200 }),
+    ],
+    [
+      "a body property also accepts another alternative",
+      creatingProjectNamed({ anyOf: [projectName, { type: "null" }] }),
+    ],
+  ])("passes when %s", startingOasdiff, (_change, head) => {
+    expect(ids(releasedProject, head)).toEqual([]);
+  });
+
+  test(
+    "reports nothing of its own when a schema is rewritten as an intersection that accepts the same inputs, which oasdiff still fails",
+    startingOasdiff,
+    () => {
+      const asIntersection = creatingProjectNamed({
+        allOf: [
+          { type: "string", minLength: 1 },
+          { type: "string", maxLength: 100 },
+        ],
+      });
+      expect(found(releasedProject, asIntersection)).toEqual([]);
+      expect(ids(releasedProject, asIntersection)).toEqual([
+        "request-property-all-of-added",
+      ]);
+    },
+  );
+
+  test(
+    "an acknowledged restriction does not cover a further restriction of the same field",
+    startingOasdiff,
+    () => {
+      const [redOrBlue, redOnly] = [["red", "blue"], ["red"]].map((allowed) =>
+        openApiBreakingChanges(
+          releasedProject as never,
+          creatingProjectNamed({ ...projectName, enum: allowed }) as never,
+          oasdiff,
+        ),
+      );
+      const becameEnum = (findings: Finding[] = []) =>
+        findings.filter(({ id }) => id === "request-property-became-enum");
+      expect(
+        becameEnum(redOrBlue).map(({ text }) => withoutDigest(text)),
+      ).toEqual(becameEnum(redOnly).map(({ text }) => withoutDigest(text)));
+      expect(becameEnum(redOrBlue)).toHaveLength(1);
+      expect(
+        judged(
+          redOnly ?? [],
+          (redOrBlue ?? []).map((finding) => ({
+            ...finding,
+            baseTag: "v0.3.0",
+            reason: "Projects are named after their color.",
+          })),
+          "v0.3.0",
+        ).breaking,
+      ).toEqual(redOnly);
+    },
+  );
 });
 
 describe("acknowledged breaking changes", () => {
@@ -961,10 +1122,6 @@ describe("the MCP check", () => {
     });
   }
 
-  function withoutDigest(text: string): string {
-    return text.replace(/ \[[0-9a-f]{12}\]$/, "");
-  }
-
   function changes(head: McpToolList): string[] {
     return mcpToolBreakingChanges(releasedTools, head).map(
       ({ id, at, text }) => `${id} at ${at}: ${withoutDigest(text)}`,
@@ -1014,6 +1171,44 @@ describe("the MCP check", () => {
         setDue([{ type: "number" }, { type: "string" }, { type: "null" }]),
       ),
     ).toEqual([]);
+  });
+
+  test("fails when a oneOf gains a second copy of an alternative it has", () => {
+    const setDue = (alternatives: Schema[]): McpToolList => ({
+      tools: [
+        { name: "set_due", inputSchema: { oneOf: alternatives } as never },
+      ],
+    });
+    expect(
+      mcpToolBreakingChanges(
+        setDue([{ type: "string" }, { type: "number" }]),
+        setDue([{ type: "string" }, { type: "number" }, { type: "string" }]),
+      ).map(({ id }) => id),
+    ).toEqual(["mcp-one-of-alternative-added"]);
+  });
+
+  test("passes when a oneOf of literal alternatives gains one with other literals", () => {
+    const setState = (...literals: string[]): McpToolList => ({
+      tools: [
+        {
+          name: "set_state",
+          inputSchema: {
+            oneOf: literals.map((literal) => ({
+              type: "string",
+              enum: [literal],
+            })),
+          } as never,
+        },
+      ],
+    });
+    expect(
+      mcpToolBreakingChanges(setState("a", "b"), setState("a", "b", "c")),
+    ).toEqual([]);
+    expect(
+      mcpToolBreakingChanges(setState("a", "b"), setState("a", "b", "b")).map(
+        ({ id }) => id,
+      ),
+    ).toEqual(["mcp-one-of-alternative-added"]);
   });
 
   test("fails when a tool parameter is removed", () => {
