@@ -40,12 +40,13 @@ import type { AppDependencies } from "../app.ts";
 import { type AppEnv, authorizeHuman, clientInfo } from "../caller.ts";
 import { decodeCursor, pageOf } from "../pagination.ts";
 import { problem, validationProblem } from "../problem.ts";
+import { urlAllowed } from "./webhooks.ts";
 
 class SignInLockout extends Error {}
 
 export function registerIdentityProviderRoutes(
   app: OpenAPIHono<AppEnv>,
-  { db, publicUrl, secretKey }: AppDependencies,
+  { db, publicUrl, secretKey, egressAllow }: AppDependencies,
 ): void {
   app.openapi(listIdentityProviderPresetsRoute, (c) => {
     const auth = authorizeHuman(c, "admin");
@@ -87,6 +88,9 @@ export function registerIdentityProviderRoutes(
       return problem(c, "validation", { errors });
     }
     const { endpoint } = derived;
+    if (!(await urlAllowed(egressAllow, endpoint.issuer))) {
+      return problem(c, "egress-blocked");
+    }
     const config: StoredOidcConfig = {
       issuer: endpoint.issuer,
       clientId: endpoint.clientId,
@@ -149,6 +153,13 @@ export function registerIdentityProviderRoutes(
     if ("denied" in auth) return auth.denied;
     const { id } = c.req.valid("param");
     const change = c.req.valid("json");
+    const newIssuer = change.config?.issuer;
+    if (
+      newIssuer !== undefined &&
+      !(await urlAllowed(egressAllow, newIssuer))
+    ) {
+      return problem(c, "egress-blocked");
+    }
     const updated = await db.transaction(async (tx) => {
       const passwordSignIn = await lockPasswordSignIn(tx);
       const [row] = await tx

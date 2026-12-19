@@ -16,11 +16,20 @@ const privateRanges: readonly [string, number, "ipv4" | "ipv6"][] = [
   ["127.0.0.0", 8, "ipv4"],
   ["169.254.0.0", 16, "ipv4"],
   ["172.16.0.0", 12, "ipv4"],
+  ["192.0.0.0", 24, "ipv4"],
   ["192.168.0.0", 16, "ipv4"],
-  ["::", 128, "ipv6"],
-  ["::1", 128, "ipv6"],
+  ["198.18.0.0", 15, "ipv4"],
+  ["224.0.0.0", 4, "ipv4"],
+  ["240.0.0.0", 4, "ipv4"],
+  ["::", 96, "ipv6"],
+  ["64:ff9b::", 96, "ipv6"],
+  ["64:ff9b:1::", 48, "ipv6"],
+  ["2001::", 32, "ipv6"],
+  ["2002::", 16, "ipv6"],
   ["fc00::", 7, "ipv6"],
   ["fe80::", 10, "ipv6"],
+  ["fec0::", 10, "ipv6"],
+  ["ff00::", 8, "ipv6"],
 ];
 
 const blockedAddresses = new BlockList();
@@ -77,7 +86,9 @@ export function parseEgressAllow(value: string | undefined): EgressAllowList {
 }
 
 export function isPrivateAddress(address: string): boolean {
-  return blockedAddresses.check(address, family(address));
+  return (
+    isIP(address) === 0 || blockedAddresses.check(address, family(address))
+  );
 }
 
 export function hostnameAllowed(
@@ -98,6 +109,13 @@ export function explicitlyAllowed(
   return isIP(host) === 0
     ? hostnameAllowed(allow, host)
     : allow.addresses.check(host, family(host));
+}
+
+export function schemeAllowed(allow: EgressAllowList, url: URL): boolean {
+  return (
+    url.protocol === "https:" ||
+    (url.protocol === "http:" && explicitlyAllowed(allow, hostOf(url)))
+  );
 }
 
 export function destinationAllowed(

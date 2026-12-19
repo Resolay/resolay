@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { type AddressInfo, createServer, type Socket } from "node:net";
 import { WebhookWithSecret } from "@resolay/schema";
-import { afterAll, describe, expect, test } from "vitest";
+import { afterAll, describe, expect, onTestFinished, test } from "vitest";
 import { database } from "../src/db/client.ts";
 import {
   dispatchOnce,
@@ -9,7 +9,8 @@ import {
   pruneExpired,
   sendDue,
 } from "../src/events/dispatcher.ts";
-import { httpPost } from "../src/events/http-post.ts";
+import { parseEgressAllow } from "../src/events/egress.ts";
+import { httpPost, readResponseBytes } from "../src/events/http-post.ts";
 import {
   newEvent,
   systemActor,
@@ -56,6 +57,41 @@ const sockets: Socket[] = [];
 afterAll(() => {
   for (const socket of sockets) socket.destroy();
 });
+
+async function startEndlessResponder(firstChunk: string) {
+  let connectionClosed: () => void = () => {};
+  const closed = new Promise<void>((resolve) => {
+    connectionClosed = resolve;
+  });
+  const server = createServer((socket) => {
+    sockets.push(socket);
+    socket.on("error", () => {});
+    socket.write("HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n");
+    if (firstChunk !== "") {
+      socket.write(`${firstChunk.length.toString(16)}\r\n${firstChunk}\r\n`);
+    }
+    const timer = setInterval(() => socket.write("1\r\nx\r\n"), 20);
+    socket.on("close", () => {
+      clearInterval(timer);
+      connectionClosed();
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  onTestFinished(() => {
+    server.close();
+  });
+  const { port } = server.address() as AddressInfo;
+  return {
+    url: `http://127.0.0.1:${port}/`,
+    connectionClosedWithin: (milliseconds: number) =>
+      Promise.race([
+        closed.then(() => true),
+        new Promise<boolean>((resolve) =>
+          setTimeout(() => resolve(false), milliseconds),
+        ),
+      ]),
+  };
+}
 
 describe("webhook hardening", () => {
   test("a deactivated owner's subscriptions receive nothing, queued deliveries included", async () => {
@@ -120,6 +156,61 @@ describe("webhook hardening", () => {
     );
     halfAnswer.close();
     expect(result.kind).toBe("failed");
+  });
+
+  test("an ignored response body is not read past the status line", async () => {
+    const endless = await startEndlessResponder("");
+    const result = await httpPost(
+      new URL(endless.url),
+      {},
+      "{}",
+      loopbackAllowed,
+      30_000,
+    );
+    expect(result).toMatchObject({ kind: "response", status: 200, body: "" });
+    expect(await endless.connectionClosedWithin(2000)).toBe(true);
+  });
+
+  test("a response body is read up to the limit, then the connection is closed", async () => {
+    const endless = await startEndlessResponder(
+      "a".repeat(readResponseBytes + 500),
+    );
+    const result = await httpPost(
+      new URL(endless.url),
+      {},
+      "{}",
+      loopbackAllowed,
+      30_000,
+      { readBody: true },
+    );
+    expect(result).toMatchObject({
+      kind: "response",
+      status: 200,
+      body: "a".repeat(readResponseBytes),
+    });
+    expect(await endless.connectionClosedWithin(2000)).toBe(true);
+  });
+
+  test.each([
+    "0177.0.0.1",
+    "2130706433",
+    "0x7f000001",
+    "127.1",
+    "[::ffff:7f00:1]",
+    "[::7f00:1]",
+    "[64:ff9b::7f00:1]",
+  ])("a send to %s is refused as a private address", async (host) => {
+    const receiver = await startReceiver();
+    const { port } = new URL(receiver.url);
+    const result = await httpPost(
+      new URL(`https://${host}:${port}/hook`),
+      {},
+      "{}",
+      parseEgressAllow(undefined),
+      2000,
+    );
+    expect(result).toEqual({ kind: "failed", error: "egress-blocked" });
+    expect(receiver.received).toHaveLength(0);
   });
 
   test("a large backlog on one subscription does not starve another", async () => {

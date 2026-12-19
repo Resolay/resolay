@@ -4,7 +4,8 @@ import {
   ValidationProblem,
 } from "@resolay/schema";
 import { describe, expect, test } from "vitest";
-import { send } from "./client.ts";
+import { parseEgressAllow } from "../src/events/egress.ts";
+import { appFor, send } from "./client.ts";
 import {
   addIdentityProvider,
   addUser,
@@ -20,7 +21,7 @@ const authentik = {
   slug: "authentik",
   displayName: "Authentik",
   fields: {
-    baseUrl: "https://auth.example.com/",
+    baseUrl: "https://203.0.113.10/",
     applicationSlug: "resolay",
     clientId: "resolay-client",
     clientSecret,
@@ -120,7 +121,7 @@ describe("identity provider administration", () => {
       jit: { enabled: false, allowedDomains: [] },
       redirectUri: "https://resolay.test/api/v1/auth/sso/authentik/callback",
       config: {
-        issuer: "https://auth.example.com/application/o/resolay/",
+        issuer: "https://203.0.113.10/application/o/resolay/",
         clientId: "resolay-client",
         scopes: ["openid", "email", "profile"],
         claims: {
@@ -145,14 +146,22 @@ describe("identity provider administration", () => {
   test.each([
     { issuer: "http://auth.example.com/", accepted: false },
     { issuer: "http://10.0.0.5/application/o/resolay/", accepted: false },
-    { issuer: "https://auth.example.com/?tenant=1", accepted: false },
+    { issuer: "https://203.0.113.10/?tenant=1", accepted: false },
     { issuer: "ftp://auth.example.com/", accepted: false },
     { issuer: "http://127.0.0.1:9000/", accepted: true },
     { issuer: "http://localhost:9000/realms/main", accepted: true },
-    { issuer: "https://auth.example.com/realms/main", accepted: true },
+    { issuer: "https://203.0.113.10/realms/main", accepted: true },
   ])("issuer $issuer is accepted: $accepted", async ({ issuer, accepted }) => {
     const workspace = await setUpWorkspace();
-    const created = await createProvider(workspace, genericWithIssuer(issuer));
+    const loopbackByNameOrAddress = appFor(workspace, {
+      egressAllow: parseEgressAllow("127.0.0.1,localhost"),
+    });
+    const created = await send(
+      loopbackByNameOrAddress,
+      "POST",
+      "/api/v1/admin/identity-providers",
+      { as: workspace.admin, body: genericWithIssuer(issuer) },
+    );
     if (accepted) {
       expect(created.status).toBe(201);
       return;
@@ -184,11 +193,64 @@ describe("identity provider administration", () => {
     ]);
   });
 
+  test("saving an identity provider whose issuer is a private address is refused unless RESOLAY_EGRESS_ALLOW lists it", async () => {
+    const workspace = await setUpWorkspace();
+    const strict = appFor(workspace, {
+      egressAllow: parseEgressAllow(undefined),
+    });
+    const expectBlocked = (sent: { status: number; body: unknown }) => {
+      expect(sent.status).toBe(422);
+      expect(sent.body).toMatchObject({
+        type: "urn:resolay:problem:egress-blocked",
+      });
+    };
+    for (const issuer of [
+      "https://127.0.0.1/realms/main",
+      "https://10.0.0.5/realms/main",
+      "https://0177.0.0.1/realms/main",
+      "https://[::7f00:1]/realms/main",
+      "https://[64:ff9b::a00:5]/realms/main",
+      "http://127.0.0.1:9000/",
+      "http://localhost:9000/",
+    ]) {
+      expectBlocked(
+        await send(strict, "POST", "/api/v1/admin/identity-providers", {
+          as: workspace.admin,
+          body: genericWithIssuer(issuer),
+        }),
+      );
+    }
+    expectBlocked(
+      await createProvider(workspace, genericWithIssuer("http://localhost/")),
+    );
+    const { rows } = await workspace.pool.query(
+      "SELECT count(*)::int AS providers FROM identity_provider",
+    );
+    expect(rows).toEqual([{ providers: 0 }]);
+
+    const created = IdentityProvider.parse(
+      (await createProvider(workspace, authentik)).body,
+    );
+    const update = (body: unknown) =>
+      send(strict, "PATCH", `/api/v1/admin/identity-providers/${created.id}`, {
+        as: workspace.admin,
+        body,
+      });
+    expectBlocked(
+      await update({ config: { issuer: "https://127.0.0.1/realms/other" } }),
+    );
+    const renamed = await update({ displayName: "Renamed" });
+    expect(renamed.status).toBe(200);
+    expect(IdentityProvider.parse(renamed.body).config.issuer).toBe(
+      created.config.issuer,
+    );
+  });
+
   test("missing and unknown preset fields are refused with pointers into fields", async () => {
     const workspace = await setUpWorkspace();
     const sent = await createProvider(workspace, {
       ...authentik,
-      fields: { baseUrl: "https://auth.example.com", issuer: "x" },
+      fields: { baseUrl: "https://203.0.113.10", issuer: "x" },
     });
     expect(sent.status).toBe(400);
     const pointers = ValidationProblem.parse(sent.body).errors.map(
@@ -262,7 +324,7 @@ describe("identity provider administration", () => {
       [mia.id, created.id],
     );
     const path = `/api/v1/admin/identity-providers/${created.id}`;
-    const otherIssuer = "https://other.example.com/application/o/resolay/";
+    const otherIssuer = "https://203.0.113.11/application/o/resolay/";
     const update = (config: Record<string, string>) =>
       send(workspace.app, "PATCH", path, {
         as: workspace.admin,
@@ -381,7 +443,7 @@ function addProviderWithPasswordSignIn(
       enabled,
       passwordSignIn,
       fields: {
-        issuer: "https://corp.example.test/",
+        issuer: "https://203.0.113.12/",
         clientId: "resolay-client",
         clientSecret: "client-secret-value",
       },

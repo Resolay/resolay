@@ -25,9 +25,9 @@ import {
 } from "../../db/schema.ts";
 import {
   type EgressAllowList,
-  explicitlyAllowed,
   hostOf,
   resolveAllowed,
+  schemeAllowed,
 } from "../../events/egress.ts";
 import {
   headSeq,
@@ -90,11 +90,7 @@ export async function urlAllowed(
   url: string,
 ): Promise<boolean> {
   const parsed = new URL(url);
-  const host = hostOf(parsed);
-  if (parsed.protocol !== "https:" && !explicitlyAllowed(allow, host)) {
-    return false;
-  }
-  return resolveAllowed(allow, host);
+  return schemeAllowed(allow, parsed) && resolveAllowed(allow, hostOf(parsed));
 }
 
 function ownedBy(caller: Caller) {

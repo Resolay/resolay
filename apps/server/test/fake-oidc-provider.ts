@@ -33,6 +33,7 @@ export type FakeOidcProvider = {
   signInAs(user: FakeUser): void;
   idTokenCarriesProfile: boolean;
   idTokenOverrides: Record<string, unknown>;
+  discoveryOverrides: Record<string, unknown>;
   userinfoRequests: number;
   discoveryRequests: number;
   close(): Promise<void>;
@@ -116,6 +117,7 @@ export async function startFakeOidcProvider(
     },
     idTokenCarriesProfile: true,
     idTokenOverrides: {},
+    discoveryOverrides: {},
     userinfoRequests: 0,
     discoveryRequests: 0,
     close: () =>
@@ -224,6 +226,7 @@ export async function startFakeOidcProvider(
             "client_secret_post",
             "client_secret_basic",
           ],
+          ...provider.discoveryOverrides,
         });
       },
       [`GET ${endpoints.jwks}`]: () => respond(response, 200, { keys: [jwk] }),
