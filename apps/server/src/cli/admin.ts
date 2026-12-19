@@ -20,6 +20,7 @@ import {
   signInLinkLifetimeMinutes,
   signInLinkUrl,
 } from "../auth/sign-in-link.ts";
+import { turnOffTotp } from "../auth/totp.ts";
 import type { Config } from "../config.ts";
 import { type Database, database } from "../db/client.ts";
 import { deactivateActor } from "../db/deactivation.ts";
@@ -40,6 +41,7 @@ import type { SecretKey } from "../secret-box.ts";
 export const adminCommands = [
   "resolay-server admin create --email <email> --handle <handle> [--display-name <name>] [--workspace-name <name>] [--password-stdin]",
   "resolay-server admin reset-password --email <email> [--password-stdin]",
+  "resolay-server admin reset-totp --email <email>",
   "resolay-server admin break-glass --email <email>",
   "resolay-server admin transfer-break-glass --to <email>",
   "resolay-server admin deactivate --email <email>",
@@ -109,6 +111,8 @@ export async function runAdmin(
         return await createAdmin(db, values);
       case "reset-password":
         return await resetPassword(db, values);
+      case "reset-totp":
+        return await resetTotp(db, values);
       case "break-glass":
         return await breakGlass(db, config.publicUrl, values);
       case "transfer-break-glass":
@@ -216,6 +220,37 @@ async function resetPassword(db: Database, values: Values): Promise<void> {
     `Reset the password of ${email}, ended their sessions, and revoked their personal access tokens.`,
     ...(generated ? [`Password: ${password}`] : []),
   ]);
+}
+
+async function resetTotp(db: Database, values: Values): Promise<void> {
+  const email = parseOption(Email, "email", values.email);
+  const outcome = await db.transaction(async (tx) => {
+    const [user] = await tx
+      .select({ id: appUser.actorId })
+      .from(appUser)
+      .where(eq(appUser.email, email));
+    if (!user) return "unknown";
+    if (!(await turnOffTotp(tx, user.id))) return "off";
+    await audit(tx, {
+      action: "totpReset",
+      outcome: "success",
+      userId: user.id,
+      detail: { via: "shell" },
+    });
+    return "reset";
+  });
+  switch (outcome) {
+    case "unknown":
+      throw new UsageError(`No user has the email ${email}.`);
+    case "off":
+      throw new UsageError(
+        `${email} does not have two-factor authentication on.`,
+      );
+    case "reset":
+      report([
+        `Turned off two-factor authentication for ${email} and deleted their recovery codes.`,
+      ]);
+  }
 }
 
 async function breakGlass(
