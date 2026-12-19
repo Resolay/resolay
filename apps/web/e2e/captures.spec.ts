@@ -16,7 +16,7 @@ import { seedAcceptanceWorld, type World } from "./acceptance/world.ts";
 
 const capturesDir = resolve(
   fileURLToPath(new URL("..", import.meta.url)),
-  process.env.RESOLAY_CAPTURES_DIR ?? "captures",
+  process.env.RESOLAY_CAPTURES_DIR || "captures",
 );
 
 function capturedCommit(): string {

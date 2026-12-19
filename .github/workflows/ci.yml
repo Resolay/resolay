@@ -74,6 +74,15 @@ jobs:
             echo "FONTCONFIG_FILE=$libs/fonts.conf"
           } >> "$GITHUB_ENV"
       - run: pnpm e2e
+      - run: pnpm --filter @resolay/web captures
+        env:
+          RESOLAY_CAPTURES_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: web-captures
+          path: apps/web/captures
+          retention-days: 14
       - uses: actions/upload-artifact@v7
         if: failure()
         with:

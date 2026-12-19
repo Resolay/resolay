@@ -412,11 +412,14 @@ pnpm --filter @resolay/schema openapi   # regenerate packages/schema/openapi.jso
 pnpm --filter @resolay/server db:generate   # generate a migration after changing apps/server/src/db/schema.ts
 pnpm build   # build the packages, the server, and the web app
 pnpm e2e   # run the Playwright tests in apps/web/e2e against the build
+pnpm --filter @resolay/web captures   # screenshot the web acceptance screens
 ```
 
 CI fails when `openapi.json` or the migrations differ from what these commands generate.
 
 `pnpm e2e` starts an embedded Postgres and the built server on port 4319. Set `RESOLAY_E2E_PORT` to use another port. Install the browser once with `pnpm --filter @resolay/web exec playwright install chromium`. To run one file, name it, as in `pnpm e2e first-run`.
+
+`pnpm --filter @resolay/web captures` seeds a fixed workspace and screenshots each web acceptance screen in six variants: 1440×900, 390×844, and 200% zoom of a 1440×900 window, each in the light and the dark theme. It writes each screenshot to `apps/web/captures/<screen>/<variant>.png` and writes an `index.html` there that shows every screen next to its visual check. Git ignores the folder. To write elsewhere, set `RESOLAY_CAPTURES_DIR` to an absolute path or to a path relative to `apps/web`. CI runs the captures after `pnpm e2e` and uploads the folder as the `web-captures` artifact, kept for 14 days.
 
 To work on the web app with hot reload, start the server on port 3000 with `RESOLAY_PUBLIC_URL=http://localhost:5173`, then run `pnpm --filter @resolay/web dev`. Vite serves the app on port 5173 and forwards `/api` to the server.
 
