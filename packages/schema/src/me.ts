@@ -29,7 +29,13 @@ const callerFields = {
 
 export const Me = z
   .discriminatedUnion("kind", [
-    User.extend(callerFields),
+    User.extend({
+      ...callerFields,
+      hasPassword: z.boolean().openapi({
+        description:
+          "Whether the person has a password. It signs them in only while the workspace allows password sign-in.",
+      }),
+    }),
     Agent.extend(callerFields),
   ])
   .openapi("Me");

@@ -550,51 +550,6 @@
           "email"
         ]
       },
-      "SsoDeniedProblem": {
-        "type": "object",
-        "properties": {
-          "type": {
-            "type": "string",
-            "enum": [
-              "urn:resolay:problem:sso-denied"
-            ]
-          },
-          "title": {
-            "type": "string"
-          },
-          "status": {
-            "type": "number",
-            "enum": [
-              403
-            ]
-          },
-          "detail": {
-            "type": "string"
-          },
-          "reason": {
-            "$ref": "#/components/schemas/SsoDenyReason"
-          }
-        },
-        "required": [
-          "type",
-          "title",
-          "status",
-          "detail",
-          "reason"
-        ]
-      },
-      "SsoDenyReason": {
-        "type": "string",
-        "enum": [
-          "password-only",
-          "link-from-settings",
-          "deactivated",
-          "invite-required",
-          "email-in-use",
-          "email-missing",
-          "identity-in-use"
-        ]
-      },
       "Me": {
         "oneOf": [
           {
@@ -618,11 +573,16 @@
                       "$ref": "#/components/schemas/JoinedProject"
                     },
                     "description": "The projects the caller has joined."
+                  },
+                  "hasPassword": {
+                    "type": "boolean",
+                    "description": "Whether the person has a password. It signs them in only while the workspace allows password sign-in."
                   }
                 },
                 "required": [
                   "scopes",
-                  "projects"
+                  "projects",
+                  "hasPassword"
                 ]
               }
             ]
@@ -10048,7 +10008,7 @@
         ],
         "responses": {
           "302": {
-            "description": "Signed in, or the identity is linked. A sign-in also sets the session cookie.",
+            "description": "A sign-in goes to the app and sets the session cookie, or, when refused, goes to `/sign-in?denied={reason}`. A link goes to `/settings/account/security?link={slug}&result={result}`, where `result` is `linked`, `failed` when the provider refused or could not be reached, or the reason it was refused. The reasons are `password-only`, `link-from-settings`, `deactivated`, `invite-required`, `email-in-use`, `email-missing`, `identity-in-use`, `provider-already-linked`.",
             "headers": {
               "location": {
                 "schema": {
@@ -10070,21 +10030,11 @@
             }
           },
           "401": {
-            "description": "The identity provider refused, or its tokens failed validation, or a link callback arrived without the session that started it.",
+            "description": "For a sign-in, the identity provider refused or its tokens failed validation. For a link, the callback arrived without the session that started it.",
             "content": {
               "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Account resolution refused the sign-in or link. `reason` says why.",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SsoDeniedProblem"
                 }
               }
             }

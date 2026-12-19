@@ -1,4 +1,9 @@
-import { ActorId } from "@resolay/schema";
+import {
+  ActorId,
+  accountSecurityPath,
+  IdentityLinkResult,
+  SsoDenyReason,
+} from "@resolay/schema";
 import type { QueryClient } from "@tanstack/react-query";
 import {
   createRootRouteWithContext,
@@ -13,7 +18,6 @@ import {
   instanceQuery,
   myChatIntegrationsQuery,
   notificationSettingsQuery,
-  personalApiKeysQuery,
   projectsQuery,
   pushSubscriptionsQuery,
   signedInUser,
@@ -48,7 +52,11 @@ import {
   ProjectSettingsScreen,
 } from "./screens/project-settings.tsx";
 import { Pending, RouteError } from "./screens/route-error.tsx";
-import { SecurityAndAccessScreen } from "./screens/security-and-access.tsx";
+import {
+  type LinkResultSearch,
+  loadSecurityAndAccess,
+  SecurityAndAccessScreen,
+} from "./screens/security-and-access.tsx";
 import { SetupScreen } from "./screens/setup.tsx";
 import { SignInScreen } from "./screens/sign-in.tsx";
 import { SignInLinkScreen } from "./screens/sign-in-link.tsx";
@@ -94,8 +102,17 @@ const setupRoute = createRoute({
   component: SetupScreen,
 });
 
-const signInSearch = (search: Record<string, unknown>) =>
-  typeof search.redirect === "string" ? { redirect: search.redirect } : {};
+const signInSearch = (
+  search: Record<string, unknown>,
+): { redirect?: string; denied?: SsoDenyReason } => {
+  const denied = SsoDenyReason.safeParse(search.denied);
+  return {
+    ...(typeof search.redirect === "string"
+      ? { redirect: search.redirect }
+      : {}),
+    ...(denied.success ? { denied: denied.data } : {}),
+  };
+};
 
 async function leaveSignInPage({
   context: { queryClient },
@@ -113,7 +130,8 @@ const signInRoute = createRoute({
   validateSearch: signInSearch,
   beforeLoad: leaveSignInPage,
   component: function SignInRoute() {
-    return <SignInScreen redirect={signInRoute.useSearch().redirect} />;
+    const { redirect, denied } = signInRoute.useSearch();
+    return <SignInScreen redirect={redirect} denied={denied} />;
   },
 });
 
@@ -307,10 +325,21 @@ const notificationsRoute = createRoute({
 
 const securityAndAccessRoute = createRoute({
   getParentRoute: () => settingsRoute,
-  path: "/settings/account/security",
-  loader: ({ context: { queryClient } }) =>
-    queryClient.ensureQueryData(personalApiKeysQuery),
-  component: SecurityAndAccessScreen,
+  path: accountSecurityPath,
+  validateSearch: (search: Record<string, unknown>): LinkResultSearch => {
+    const result = IdentityLinkResult.safeParse(search.result);
+    return typeof search.link === "string" && result.success
+      ? { link: search.link, result: result.data }
+      : {};
+  },
+  loader: ({ context: { queryClient } }) => loadSecurityAndAccess(queryClient),
+  component: function SecurityAndAccessRoute() {
+    return (
+      <SecurityAndAccessScreen
+        linkResult={securityAndAccessRoute.useSearch()}
+      />
+    );
+  },
 });
 
 const workspaceSettingsRoute = createRoute({

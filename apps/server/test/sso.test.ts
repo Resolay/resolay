@@ -118,18 +118,27 @@ async function startFlow(
   return { start, authorizeUrl: new URL(start.headers.get("location") ?? "") };
 }
 
+type RoundTripOptions = {
+  as?: Credentials;
+  link?: boolean;
+  slug?: string;
+  startQuery?: string;
+  callbackAs?: Credentials;
+  alterCallback?: (callback: URL) => void;
+  dropFlowCookie?: boolean;
+};
+
 async function ssoRoundTrip(
   app: TestApp,
-  options: {
-    as?: Credentials;
-    link?: boolean;
-    slug?: string;
-    startQuery?: string;
-    callbackAs?: Credentials;
-    alterCallback?: (callback: URL) => void;
-    dropFlowCookie?: boolean;
-  } = {},
+  options: RoundTripOptions = {},
 ): Promise<RoundTrip> {
+  return (await authorizedAtProvider(app, options))();
+}
+
+async function authorizedAtProvider(
+  app: TestApp,
+  options: RoundTripOptions = {},
+): Promise<() => Promise<RoundTrip>> {
   const cookies: Cookies = new Map();
   sessionCookie(cookies, options.as);
   const { start, authorizeUrl } = await startFlow(app, cookies, options);
@@ -140,6 +149,16 @@ async function ssoRoundTrip(
   options.alterCallback?.(callbackUrl);
   if (options.dropFlowCookie) cookies.delete(ssoFlowCookieName);
   if ("callbackAs" in options) sessionCookie(cookies, options.callbackAs);
+  return () => finishAtCallback(app, cookies, start, authorizeUrl, callbackUrl);
+}
+
+async function finishAtCallback(
+  app: TestApp,
+  cookies: Cookies,
+  start: Response,
+  authorizeUrl: URL,
+  callbackUrl: URL,
+): Promise<RoundTrip> {
   const callback = await app.request(
     `${callbackUrl.pathname}${callbackUrl.search}`,
     { headers: { cookie: cookieHeader(cookies) } },
@@ -172,12 +191,29 @@ async function signedInUser(app: TestApp, attempt: RoundTrip): Promise<User> {
 }
 
 function expectDenied(attempt: RoundTrip, reason: string): void {
-  expect(attempt.status).toBe(403);
-  expect(attempt.body).toMatchObject({
-    type: "urn:resolay:problem:sso-denied",
-    reason,
-  });
+  expect(attempt.status).toBe(302);
+  expect(attempt.location).toBe(`${publicUrl.origin}/sign-in?denied=${reason}`);
   expect(attempt.credentials).toBeNull();
+}
+
+function expectLinkResult(
+  attempt: RoundTrip,
+  result: string,
+  slug = "corp",
+): void {
+  expect(attempt.status).toBe(302);
+  expect(attempt.location).toBe(
+    `${publicUrl.origin}/settings/account/security?link=${slug}&result=${result}`,
+  );
+  expect(attempt.credentials).toBeNull();
+}
+
+async function auditRows(workspace: Workspace, action: string) {
+  const { rows } = await workspace.pool.query(
+    "SELECT outcome, user_id, detail->>'reason' AS reason, detail->>'decision' AS decision FROM auth_audit WHERE action = $1 ORDER BY at, id",
+    [action],
+  );
+  return rows;
 }
 
 async function rowCount(workspace: Workspace, query: string): Promise<number> {
@@ -517,9 +553,6 @@ describe.each(presetsUnderTest)("single sign-on with $name", (subject) => {
     });
     const attempt = await ssoRoundTrip(workspace.app);
     expectDenied(attempt, "password-only");
-    expect(attempt.body).toMatchObject({
-      detail: "This account does not sign in through single sign-on.",
-    });
     expect(await rowCount(workspace, "user_identity")).toBe(0);
     const { rows } = await workspace.pool.query(
       "SELECT a.outcome, a.detail->>'reason' AS reason FROM auth_audit a JOIN app_user u ON u.actor_id = a.user_id WHERE u.break_glass AND a.action = 'sso-login'",
@@ -572,8 +605,7 @@ describe.each(presetsUnderTest)("single sign-on with $name", (subject) => {
       as: adaSession,
       link: true,
     });
-    expect(linked.status).toBe(302);
-    expect(linked.credentials).toBeNull();
+    expectLinkResult(linked, "linked");
     expect(await identitiesOf(workspace, adaSession)).toMatchObject([
       { subject: "idp-ada" },
     ]);
@@ -666,6 +698,237 @@ describe.each(presetsUnderTest)("single sign-on with $name", (subject) => {
       });
     }
     expect(await rowCount(workspace, "user_identity")).toBe(0);
+  });
+
+  test("an account holds one identity per provider: relinking the same identity succeeds, a different identity at that provider is refused, and each outcome is audited", async () => {
+    const workspace = await workspaceWithSso();
+    const ada = await addUser(workspace, "ada", "admin");
+    const adaSession = await passwordSession(
+      workspace,
+      "ada@example.com",
+      memberPassword,
+    );
+    const link = () =>
+      ssoRoundTrip(workspace.app, { as: adaSession, link: true });
+    idp.signInAs({ sub: "idp-ada", email: "ada@example.com" });
+    expectLinkResult(await link(), "linked");
+    expectLinkResult(await link(), "linked");
+    idp.signInAs({ sub: "idp-ada-second", email: "ada@example.com" });
+    expectLinkResult(await link(), "provider-already-linked");
+
+    expect(await identitiesOf(workspace, adaSession)).toMatchObject([
+      { subject: "idp-ada" },
+    ]);
+    expect(await auditRows(workspace, "sso-link")).toEqual([
+      {
+        outcome: "success",
+        user_id: ada.id,
+        reason: null,
+        decision: "link-to-caller",
+      },
+      {
+        outcome: "success",
+        user_id: ada.id,
+        reason: null,
+        decision: "link-to-caller",
+      },
+      {
+        outcome: "denied",
+        user_id: ada.id,
+        reason: "provider-already-linked",
+        decision: null,
+      },
+    ]);
+  });
+
+  test("unlinking the counted identity at a provider makes the earliest identity kept from before the one-per-provider rule the counted one", async () => {
+    const workspace = await workspaceWithSso();
+    const ada = await addUser(workspace, "ada", "admin");
+    const adaSession = await passwordSession(
+      workspace,
+      "ada@example.com",
+      memberPassword,
+    );
+    const link = () =>
+      ssoRoundTrip(workspace.app, { as: adaSession, link: true });
+    idp.signInAs({ sub: "idp-ada", email: "ada@example.com" });
+    expectLinkResult(await link(), "linked");
+    await workspace.pool.query(
+      `INSERT INTO user_identity (user_id, provider_id, subject, predates_one_per_provider) VALUES
+         ($1, $2, 'idp-ada-kept', true)`,
+      [ada.id, await providerIdOf(workspace, "corp")],
+    );
+    const counted = (await identitiesOf(workspace, adaSession)).find(
+      (identity) => identity.subject === "idp-ada",
+    );
+    const unlinked = await send(
+      workspace.app,
+      "DELETE",
+      `/api/v1/me/identities/${counted?.id}`,
+      { as: adaSession },
+    );
+    expect(unlinked.status).toBe(204);
+
+    idp.signInAs({ sub: "idp-ada-new", email: "ada@example.com" });
+    expectLinkResult(await link(), "provider-already-linked");
+    expect(await identitiesOf(workspace, adaSession)).toMatchObject([
+      { subject: "idp-ada-kept" },
+    ]);
+  });
+
+  test("an account links identities at several providers", async () => {
+    const workspace = await workspaceWithSso();
+    await addProvider(workspace, "corp-two");
+    await addUser(workspace, "ada", "admin");
+    const adaSession = await passwordSession(
+      workspace,
+      "ada@example.com",
+      memberPassword,
+    );
+    idp.signInAs({ sub: "idp-ada", email: "ada@example.com" });
+    for (const slug of ["corp", "corp-two"]) {
+      expectLinkResult(
+        await ssoRoundTrip(workspace.app, { as: adaSession, link: true, slug }),
+        "linked",
+        slug,
+      );
+    }
+    const identities = await identitiesOf(workspace, adaSession);
+    expect(identities.map((identity) => identity.provider.slug).sort()).toEqual(
+      ["corp", "corp-two"],
+    );
+  });
+
+  test("two links of different identities at one provider that finish at once leave the account with one of them", async () => {
+    const workspace = await workspaceWithSso();
+    await addUser(workspace, "ada", "admin");
+    const adaSession = await passwordSession(
+      workspace,
+      "ada@example.com",
+      memberPassword,
+    );
+    const callbacks = [];
+    for (const sub of ["idp-ada-one", "idp-ada-two"]) {
+      idp.signInAs({ sub, email: "ada@example.com" });
+      callbacks.push(
+        await authorizedAtProvider(workspace.app, {
+          as: adaSession,
+          link: true,
+        }),
+      );
+    }
+    const attempts = await Promise.all(callbacks.map((finish) => finish()));
+    const results = attempts.map((attempt) =>
+      new URL(attempt.location ?? "").searchParams.get("result"),
+    );
+    expect(results.sort()).toEqual(["linked", "provider-already-linked"]);
+    expect(await identitiesOf(workspace, adaSession)).toHaveLength(1);
+  });
+
+  test("linking an identity that belongs to another account is refused and audited", async () => {
+    const workspace = await workspaceWithSso();
+    await addUser(workspace, "mia");
+    idp.signInAs({
+      sub: "idp-mia",
+      email: "mia@example.com",
+      email_verified: true,
+    });
+    await signedInUser(workspace.app, await ssoRoundTrip(workspace.app));
+    const ada = await addUser(workspace, "ada", "admin");
+    const adaSession = await passwordSession(
+      workspace,
+      "ada@example.com",
+      memberPassword,
+    );
+    expectLinkResult(
+      await ssoRoundTrip(workspace.app, { as: adaSession, link: true }),
+      "identity-in-use",
+    );
+    expect(await identitiesOf(workspace, adaSession)).toEqual([]);
+    expect(await auditRows(workspace, "sso-link")).toEqual([
+      {
+        outcome: "denied",
+        user_id: ada.id,
+        reason: "identity-in-use",
+        decision: null,
+      },
+    ]);
+  });
+
+  test("a link the provider refuses returns to Security & access as failed and is audited", async () => {
+    const workspace = await workspaceWithSso();
+    const ada = await addUser(workspace, "ada", "admin");
+    const adaSession = await passwordSession(
+      workspace,
+      "ada@example.com",
+      memberPassword,
+    );
+    idp.signInAs({ sub: "idp-ada", email: "ada@example.com" });
+    const attempt = await ssoRoundTrip(workspace.app, {
+      as: adaSession,
+      link: true,
+      alterCallback: (callback) => {
+        const state = callback.searchParams.get("state") ?? "";
+        callback.search = new URLSearchParams({
+          error: "access_denied",
+          state,
+        }).toString();
+      },
+    });
+    expectLinkResult(attempt, "failed");
+    expect(await identitiesOf(workspace, adaSession)).toEqual([]);
+    expect(await auditRows(workspace, "sso-link")).toMatchObject([
+      { outcome: "failure", user_id: ada.id },
+    ]);
+  });
+
+  test("signing in by email with a second identity at a provider the account already has is refused", async () => {
+    const workspace = await workspaceWithSso();
+    const mia = await addUser(workspace, "mia");
+    idp.signInAs({
+      sub: "idp-mia",
+      email: "mia@example.com",
+      email_verified: true,
+    });
+    await signedInUser(workspace.app, await ssoRoundTrip(workspace.app));
+    idp.signInAs({
+      sub: "idp-mia-second",
+      email: "mia@example.com",
+      email_verified: true,
+    });
+    expectDenied(await ssoRoundTrip(workspace.app), "provider-already-linked");
+    expect(await rowCount(workspace, "user_identity")).toBe(1);
+    expect(await auditRows(workspace, "sso-login")).toEqual([
+      {
+        outcome: "success",
+        user_id: mia.id,
+        reason: null,
+        decision: "link-by-email",
+      },
+      {
+        outcome: "denied",
+        user_id: mia.id,
+        reason: "provider-already-linked",
+        decision: null,
+      },
+    ]);
+  });
+
+  test("me tells a person whether they have a password", async () => {
+    const workspace = await workspaceWithSso(jitForAll);
+    idp.signInAs(nora);
+    const noraAttempt = await ssoRoundTrip(workspace.app);
+    const mia = await addUser(workspace, "mia");
+    const hasPassword = async (as: Credentials) =>
+      (
+        (await send(workspace.app, "GET", "/api/v1/me", { as })).body as {
+          hasPassword: boolean;
+        }
+      ).hasPassword;
+    expect(await hasPassword(noraAttempt.credentials as Credentials)).toBe(
+      false,
+    );
+    expect(await hasPassword(mia.credentials)).toBe(true);
   });
 
   test("a pending invite is accepted through SSO with JIT off, with the invite's role", async () => {
@@ -1024,6 +1287,50 @@ describe.each(presetsUnderTest)("single sign-on with $name", (subject) => {
       type: "urn:resolay:problem:last-sign-in-method",
     });
     expect(await identitiesOf(workspace, adaSession)).toHaveLength(1);
+  });
+
+  test("while password sign-in is off, a person with identities at two providers unlinks one but not the last, and both outcomes are audited", async () => {
+    const workspace = await workspaceWithSso(jitForAll);
+    await addProvider(workspace, "corp-two");
+    idp.signInAs(nora);
+    const noraAttempt = await ssoRoundTrip(workspace.app);
+    const noraUser = await signedInUser(workspace.app, noraAttempt);
+    const noraSession = noraAttempt.credentials as Credentials;
+    await ssoRoundTrip(workspace.app, {
+      as: noraSession,
+      link: true,
+      slug: "corp-two",
+    });
+    await setPasswordSignIn(workspace, false);
+    const [first, second] = await identitiesOf(workspace, noraSession);
+    const unlink = (id: string | undefined) =>
+      send(workspace.app, "DELETE", `/api/v1/me/identities/${id}`, {
+        as: noraSession,
+      });
+
+    expect((await unlink(first?.id)).status).toBe(204);
+    const refused = await unlink(second?.id);
+    expect(refused.status).toBe(409);
+    expect(refused.body).toMatchObject({
+      type: "urn:resolay:problem:last-sign-in-method",
+    });
+    expect(await identitiesOf(workspace, noraSession)).toMatchObject([
+      { id: second?.id },
+    ]);
+    expect(await auditRows(workspace, "sso-unlink")).toEqual([
+      {
+        outcome: "success",
+        user_id: noraUser.id,
+        reason: null,
+        decision: null,
+      },
+      {
+        outcome: "denied",
+        user_id: noraUser.id,
+        reason: "last-sign-in-method",
+        decision: null,
+      },
+    ]);
   });
 
   test("deleting a provider is refused while it is someone's only way to sign in", async () => {

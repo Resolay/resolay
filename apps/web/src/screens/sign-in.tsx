@@ -1,18 +1,31 @@
-import { type Instance, loginRoute } from "@resolay/schema";
+import {
+  accountSecurityPath,
+  type Instance,
+  linkFromSettingsReasons,
+  loginRoute,
+  type SsoDenyReason,
+  ssoDenyDetail,
+} from "@resolay/schema";
 import {
   useMutation,
   useQueryClient,
   useSuspenseQuery,
 } from "@tanstack/react-query";
-import { useNavigate } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { api, instanceQuery, startSession } from "../api.ts";
 import { fieldErrors, localPath, textOf } from "../forms.ts";
 import { AuthCard } from "../ui/auth-card.tsx";
 import { Button, buttonStyles } from "../ui/button.tsx";
-import { ErrorAlert } from "../ui/form-alert.tsx";
+import { ErrorAlert, FormAlert } from "../ui/form-alert.tsx";
 import { TextField } from "../ui/text-field.tsx";
 
-export function SignInScreen({ redirect }: { redirect: string | undefined }) {
+export function SignInScreen({
+  redirect,
+  denied,
+}: {
+  redirect: string | undefined;
+  denied: SsoDenyReason | undefined;
+}) {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const { data: instance } = useSuspenseQuery(instanceQuery);
@@ -33,6 +46,7 @@ export function SignInScreen({ redirect }: { redirect: string | undefined }) {
 
   return (
     <AuthCard title={`Sign in to ${instance.workspaceName ?? "Resolay"}`}>
+      {denied === undefined ? null : <SingleSignOnDenied reason={denied} />}
       <SingleSignOnLinks providers={instance.ssoProviders} />
       {instance.passwordSignIn ? (
         <form
@@ -65,6 +79,19 @@ export function SignInScreen({ redirect }: { redirect: string | undefined }) {
         </form>
       ) : null}
     </AuthCard>
+  );
+}
+
+function SingleSignOnDenied({ reason }: { reason: SsoDenyReason }) {
+  return (
+    <FormAlert>
+      <p>{ssoDenyDetail[reason]}</p>
+      {linkFromSettingsReasons.has(reason) ? (
+        <Link to={accountSecurityPath} className="font-medium underline">
+          Go to Security &amp; access
+        </Link>
+      ) : null}
+    </FormAlert>
   );
 }
 

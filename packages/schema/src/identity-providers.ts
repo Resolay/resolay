@@ -1,6 +1,5 @@
 import { z } from "@hono/zod-openapi";
 import { DisplayName, Email } from "./actors.ts";
-import { problemFields } from "./problem.ts";
 
 export const IdentityProviderId = z
   .uuid()
@@ -246,11 +245,49 @@ export const SsoDenyReason = z
     "email-in-use",
     "email-missing",
     "identity-in-use",
+    "provider-already-linked",
   ])
   .openapi("SsoDenyReason");
 export type SsoDenyReason = z.infer<typeof SsoDenyReason>;
 
-export const SsoDeniedProblem = problemFields("sso-denied")
-  .extend({ reason: SsoDenyReason, detail: z.string() })
-  .openapi("SsoDeniedProblem");
-export type SsoDeniedProblem = z.infer<typeof SsoDeniedProblem>;
+export const accountSecurityPath = "/settings/account/security";
+
+export const ssoDenyDetail: Record<SsoDenyReason, string> = {
+  "password-only": "This account does not sign in through single sign-on.",
+  "link-from-settings":
+    "Sign in another way, then link this provider in Settings → Security & access. With no other way in, ask the server operator for break-glass access.",
+  deactivated: "This account is deactivated.",
+  "invite-required": "Ask an admin for an invite.",
+  "email-in-use":
+    "An account with this email already exists. Sign in to it, then link this provider in Settings → Security & access.",
+  "email-missing": "The identity provider did not send an email address.",
+  "identity-in-use": "This identity is already linked to another account.",
+  "provider-already-linked":
+    "This account already has a different identity at this provider. Sign in with that one, or unlink it in Settings → Security & access and try again.",
+};
+
+export const linkFromSettingsReasons: ReadonlySet<SsoDenyReason> = new Set([
+  "link-from-settings",
+  "email-in-use",
+]);
+
+export const IdentityLinkResult = z.union([
+  z.literal("linked"),
+  z.literal("failed"),
+  SsoDenyReason,
+]);
+export type IdentityLinkResult = z.infer<typeof IdentityLinkResult>;
+
+export type SignInPaths<Identity> = {
+  hasPassword: boolean;
+  identities: readonly Identity[];
+};
+
+export function canSignInWithout<Identity>(
+  paths: SignInPaths<Identity>,
+  passwordSignIn: boolean,
+  removed: (identity: Identity) => boolean,
+): boolean {
+  const passwordAccepted = paths.hasPassword && passwordSignIn;
+  return passwordAccepted || paths.identities.some((ref) => !removed(ref));
+}

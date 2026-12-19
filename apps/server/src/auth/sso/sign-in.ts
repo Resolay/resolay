@@ -187,8 +187,11 @@ async function apply(
       ip: client.ip,
       detail: { subject: claims.subject, email: claims.email, ...detail },
     });
-  const link = (userId: ActorId, signingIn: boolean) =>
-    tx
+  const link = async (
+    userId: ActorId,
+    signingIn: boolean,
+  ): Promise<SsoDenyReason | null> => {
+    const [inserted] = await tx
       .insert(userIdentity)
       .values({
         userId,
@@ -197,9 +200,13 @@ async function apply(
         emailAtLink: claims.email,
         lastLoginAt: signingIn ? sql`now()` : null,
       })
-      .onConflictDoNothing({
-        target: [userIdentity.providerId, userIdentity.subject],
-      });
+      .onConflictDoNothing()
+      .returning({ id: userIdentity.id });
+    if (inserted) return null;
+    const owner = await accountOfIdentity(tx, request);
+    if (owner?.id === userId) return null;
+    return owner ? "identity-in-use" : "provider-already-linked";
+  };
   const signIn = async (userId: ActorId): Promise<SsoOutcome> => {
     const sessionId = await startSession(tx, userId, client);
     await record("success", userId, { decision: decision.kind });
@@ -232,9 +239,11 @@ async function apply(
           ),
         );
       return noEvents(await signIn(decision.userId));
-    case "link-by-email":
-      await link(decision.userId, true);
+    case "link-by-email": {
+      const refused = await link(decision.userId, true);
+      if (refused) return noEvents(await denied(refused, decision.userId));
       return noEvents(await signIn(decision.userId));
+    }
     case "accept-invite":
     case "provision": {
       const role = decision.kind === "accept-invite" ? decision.role : "member";
@@ -246,16 +255,19 @@ async function apply(
           .set({ acceptedAt: sql`now()` })
           .where(eq(invite.id, decision.inviteId));
       }
-      await link(user.id, true);
+      const refused = await link(user.id, true);
+      if (refused) throw new Error(`A new account's identity was ${refused}`);
       return {
         result: await signIn(user.id),
         events: [actorCreated(user, user)],
       };
     }
-    case "link-to-caller":
-      await link(decision.userId, false);
+    case "link-to-caller": {
+      const refused = await link(decision.userId, false);
+      if (refused) return noEvents(await denied(refused, decision.userId));
       await record("success", decision.userId, { decision: decision.kind });
       return noEvents({ outcome: "linked", userId: decision.userId });
+    }
   }
 }
 

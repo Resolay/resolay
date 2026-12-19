@@ -1,12 +1,15 @@
 import type { OpenAPIHono } from "@hono/zod-openapi";
 import {
   ActorId,
+  accountSecurityPath,
+  canSignInWithout,
+  type IdentityLinkResult,
   LinkedIdentity,
   linkIdentityRoute,
   listIdentitiesRoute,
   type ProviderSlug,
-  type SsoDenyReason,
   ssoCallbackRoute,
+  ssoDenyDetail,
   ssoFlowCookieName,
   ssoStartRoute,
   unlinkIdentityRoute,
@@ -16,11 +19,7 @@ import type { Context } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { z } from "zod";
 import { audit } from "../../auth/audit.ts";
-import {
-  canSignInWithout,
-  lockSignInPaths,
-  passwordSignInOf,
-} from "../../auth/sign-in-paths.ts";
+import { lockSignInPaths, passwordSignInOf } from "../../auth/sign-in-paths.ts";
 import {
   authorizationRequest,
   claimsOfCallback,
@@ -34,6 +33,7 @@ import {
   type OidcProvider,
 } from "../../auth/sso/providers.ts";
 import { completeSso, type FlowIntent } from "../../auth/sso/sign-in.ts";
+import type { Transaction } from "../../db/client.ts";
 import { identityProvider, userIdentity } from "../../db/schema.ts";
 import { open, type SecretKey, seal } from "../../secret-box.ts";
 import type { AppDependencies } from "../app.ts";
@@ -55,18 +55,6 @@ const FlowCookie = OidcFlow.extend({
   expiresAt: z.number(),
 });
 type FlowCookie = z.infer<typeof FlowCookie>;
-
-const denyDetail: Record<SsoDenyReason, string> = {
-  "password-only": "This account does not sign in through single sign-on.",
-  "link-from-settings":
-    "Sign in another way, then link this provider from your settings. With no other way in, ask the server operator for break-glass access.",
-  deactivated: "This account is deactivated.",
-  "invite-required": "Ask an admin for an invite.",
-  "email-in-use":
-    "An account with this email already exists. Sign in to it, then link this provider from your settings.",
-  "email-missing": "The identity provider did not send an email address.",
-  "identity-in-use": "This identity is already linked to another account.",
-};
 
 function sealFlowCookie(key: SecretKey, cookie: FlowCookie): string {
   return seal(key, JSON.stringify(cookie)).toString("base64url");
@@ -112,11 +100,46 @@ function toLinkedIdentity(row: LinkedIdentityRow): LinkedIdentity {
   });
 }
 
+async function countEarliestIdentityAtProvider(
+  tx: Transaction,
+  userId: string,
+  providerId: string,
+): Promise<void> {
+  const [earliest] = await tx
+    .select({
+      id: userIdentity.id,
+      predatesOnePerProvider: userIdentity.predatesOnePerProvider,
+    })
+    .from(userIdentity)
+    .where(
+      and(
+        eq(userIdentity.userId, userId),
+        eq(userIdentity.providerId, providerId),
+      ),
+    )
+    .orderBy(
+      asc(userIdentity.predatesOnePerProvider),
+      asc(userIdentity.linkedAt),
+      asc(userIdentity.id),
+    )
+    .limit(1);
+  if (earliest?.predatesOnePerProvider) {
+    await tx
+      .update(userIdentity)
+      .set({ predatesOnePerProvider: false })
+      .where(eq(userIdentity.id, earliest.id));
+  }
+}
+
 export function registerSsoRoutes(
   app: OpenAPIHono<AppEnv>,
   { db, publicUrl, secretKey }: AppDependencies,
 ): void {
-  const appHome = new URL("/", publicUrl).href;
+  const appUrl = (path: string, query: Record<string, string> = {}) => {
+    const url = new URL(path, publicUrl);
+    url.search = new URLSearchParams(query).toString();
+    return url.href;
+  };
   const discover = discoveryCache();
 
   const recordFailure = (
@@ -206,7 +229,7 @@ export function registerSsoRoutes(
       });
       return problem(c, "sso-denied", {
         reason: "password-only" as const,
-        detail: denyDetail["password-only"],
+        detail: ssoDenyDetail["password-only"],
       });
     }
     const url = await startFlow(c, provider, { kind: "link", userId: user.id });
@@ -228,13 +251,23 @@ export function registerSsoRoutes(
     }
     const provider = await findEnabledProvider(db, slug);
     if (!provider) return problem(c, "not-found");
+    const showLinkResult = (result: IdentityLinkResult) =>
+      c.redirect(appUrl(accountSecurityPath, { link: slug, result }), 302);
+    const providerFailed = async (
+      error: string,
+      signInProblem: "sso-provider-unavailable" | "sso-failed",
+    ) => {
+      await recordFailure(c, provider, intent, error);
+      return intent.kind === "link"
+        ? showLinkResult("failed")
+        : problem(c, signInProblem);
+    };
     const discovered = await discover(
       provider,
       clientSecretOf(provider, secretKey),
     );
     if (!discovered.ok) {
-      await recordFailure(c, provider, intent, discovered.error);
-      return problem(c, "sso-provider-unavailable");
+      return providerFailed(discovered.error, "sso-provider-unavailable");
     }
     const currentUrl = callbackUrl(publicUrl, slug);
     currentUrl.search = new URL(c.req.url).search;
@@ -244,10 +277,7 @@ export function registerSsoRoutes(
       currentUrl,
       flow,
     );
-    if (!answer.ok) {
-      await recordFailure(c, provider, intent, answer.error);
-      return problem(c, "sso-failed");
-    }
+    if (!answer.ok) return providerFailed(answer.error, "sso-failed");
     const result = await completeSso(db, {
       provider,
       claims: answer.claims,
@@ -256,15 +286,14 @@ export function registerSsoRoutes(
     });
     switch (result.outcome) {
       case "denied":
-        return problem(c, "sso-denied", {
-          reason: result.reason,
-          detail: denyDetail[result.reason],
-        });
+        return intent.kind === "link"
+          ? showLinkResult(result.reason)
+          : c.redirect(appUrl("/sign-in", { denied: result.reason }), 302);
       case "linked":
-        return c.redirect(appHome, 302);
+        return showLinkResult("linked");
       case "signed-in":
         setSessionCookie(c, result.sessionId, publicUrl);
-        return c.redirect(appHome, 302);
+        return c.redirect(appUrl("/"), 302);
     }
   });
 
@@ -311,18 +340,25 @@ export function registerSsoRoutes(
       const target = paths?.identities.find((identity) => identity.id === id);
       if (!paths || !target) return "not-found" as const;
       const passwordSignIn = await passwordSignInOf(tx);
+      const record = (
+        outcome: "success" | "denied",
+        detail: Record<string, unknown> = {},
+      ) =>
+        audit(tx, {
+          action: "sso-unlink",
+          outcome,
+          userId,
+          providerId: target.providerId,
+          ip: clientInfo(c).ip,
+          detail: { identityId: id, ...detail },
+        });
       if (!canSignInWithout(paths, passwordSignIn, (ref) => ref.id === id)) {
+        await record("denied", { reason: "last-sign-in-method" });
         return "last-sign-in-method" as const;
       }
       await tx.delete(userIdentity).where(eq(userIdentity.id, id));
-      await audit(tx, {
-        action: "sso-unlink",
-        outcome: "success",
-        userId,
-        providerId: target.providerId,
-        ip: clientInfo(c).ip,
-        detail: { identityId: id },
-      });
+      await countEarliestIdentityAtProvider(tx, userId, target.providerId);
+      await record("success");
       return "unlinked" as const;
     });
     if (outcome !== "unlinked") return problem(c, outcome);

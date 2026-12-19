@@ -480,3 +480,47 @@ test.each([
     ]);
   },
 );
+
+test("the one identity per provider migration keeps every existing identity, counts the earliest of each person's identities at a provider, and refuses a new second one", async () => {
+  const { pool } = await createDatabase("empty");
+  const db = drizzle({ client: pool });
+  await migrate(db, {
+    migrationsFolder: migrationsUpTo("0021_failure_limit_address_index"),
+  });
+  const {
+    rows: [person],
+  } = await pool.query<{ id: string }>(
+    "INSERT INTO actor (kind, handle, display_name) VALUES ('human', 'mia', 'Mia') RETURNING id",
+  );
+  await pool.query(
+    "INSERT INTO app_user (actor_id, email, role) VALUES ($1, 'mia@example.test', 'member')",
+    [person?.id],
+  );
+  const {
+    rows: [provider],
+  } = await pool.query<{ id: string }>(
+    "INSERT INTO identity_provider (slug, display_name, preset, protocol, config, email_trust, jit) VALUES ('corp', 'Corp', 'generic-oidc', 'oidc', '{}', 'claim', '{}') RETURNING id",
+  );
+  await pool.query(
+    `INSERT INTO user_identity (user_id, provider_id, subject, linked_at) VALUES
+       ($1, $2, 'later', '2026-02-01T00:00:00Z'),
+       ($1, $2, 'earliest', '2026-01-01T00:00:00Z')`,
+    [person?.id, provider?.id],
+  );
+
+  await migrate(db, { migrationsFolder });
+
+  const { rows } = await pool.query(
+    "SELECT subject, predates_one_per_provider FROM user_identity ORDER BY linked_at",
+  );
+  expect(rows).toEqual([
+    { subject: "earliest", predates_one_per_provider: false },
+    { subject: "later", predates_one_per_provider: true },
+  ]);
+  await expect(
+    pool.query(
+      "INSERT INTO user_identity (user_id, provider_id, subject) VALUES ($1, $2, 'new')",
+      [person?.id, provider?.id],
+    ),
+  ).rejects.toThrow(/user_identity_one_per_provider/);
+});
