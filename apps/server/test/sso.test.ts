@@ -1,19 +1,6 @@
-import {
-  EventsPage,
-  LinkedIdentity,
-  page,
-  sessionCookieName,
-  ssoFlowCookieName,
-  User,
-} from "@resolay/schema";
+import { EventsPage, ssoFlowCookieName } from "@resolay/schema";
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
-import {
-  type Credentials,
-  publicUrl,
-  send,
-  session,
-  type TestApp,
-} from "./client.ts";
+import { type Credentials, publicUrl, send } from "./client.ts";
 import {
   type FakeOidcProvider,
   type FakeUser,
@@ -28,6 +15,15 @@ import {
   setUpWorkspace,
   type Workspace,
 } from "./fixtures.ts";
+import {
+  authorizedAtProvider,
+  expectDenied,
+  expectLinkResult,
+  identitiesOf,
+  passwordSession,
+  signedInUser,
+  ssoRoundTrip,
+} from "./sso-round-trip.ts";
 
 let idp: FakeOidcProvider;
 beforeAll(async () => {
@@ -59,155 +55,6 @@ const presetsUnderTest = [
 
 const jitForAll = { jit: { enabled: true, allowedDomains: [] } };
 
-const IdentityPage = page(LinkedIdentity);
-
-type Cookies = Map<string, string>;
-
-function cookieHeader(cookies: Cookies): string {
-  return [...cookies].map(([name, value]) => `${name}=${value}`).join("; ");
-}
-
-function keepCookies(cookies: Cookies, response: Response): void {
-  for (const header of response.headers.getSetCookie()) {
-    const [pair = ""] = header.split(";");
-    const name = pair.slice(0, pair.indexOf("="));
-    const value = pair.slice(pair.indexOf("=") + 1);
-    if (value === "" || /Max-Age=0/i.test(header)) cookies.delete(name);
-    else cookies.set(name, value);
-  }
-}
-
-type RoundTrip = {
-  startCookies: string[];
-  callbackCookies: string[];
-  authorizeUrl: URL;
-  callbackUrl: URL;
-  status: number;
-  location: string | null;
-  body: unknown;
-  credentials: Credentials | null;
-};
-
-function sessionCookie(cookies: Cookies, as: Credentials | undefined): void {
-  cookies.delete(sessionCookieName);
-  if (as?.kind === "session") cookies.set(sessionCookieName, as.sessionId);
-}
-
-async function startFlow(
-  app: TestApp,
-  cookies: Cookies,
-  options: { link?: boolean; slug?: string; startQuery?: string },
-): Promise<{ start: Response; authorizeUrl: URL }> {
-  const slug = options.slug ?? "corp";
-  if (options.link) {
-    const start = await app.request(`/api/v1/me/identities/${slug}/link`, {
-      method: "POST",
-      headers: { cookie: cookieHeader(cookies), origin: publicUrl.origin },
-    });
-    expect(start.status).toBe(200);
-    const { authorizationUrl } = (await start.clone().json()) as {
-      authorizationUrl: string;
-    };
-    return { start, authorizeUrl: new URL(authorizationUrl) };
-  }
-  const start = await app.request(
-    `/api/v1/auth/sso/${slug}/start${options.startQuery ?? ""}`,
-    { headers: { cookie: cookieHeader(cookies) } },
-  );
-  expect(start.status).toBe(302);
-  return { start, authorizeUrl: new URL(start.headers.get("location") ?? "") };
-}
-
-type RoundTripOptions = {
-  as?: Credentials;
-  link?: boolean;
-  slug?: string;
-  startQuery?: string;
-  callbackAs?: Credentials;
-  alterCallback?: (callback: URL) => void;
-  dropFlowCookie?: boolean;
-};
-
-async function ssoRoundTrip(
-  app: TestApp,
-  options: RoundTripOptions = {},
-): Promise<RoundTrip> {
-  return (await authorizedAtProvider(app, options))();
-}
-
-async function authorizedAtProvider(
-  app: TestApp,
-  options: RoundTripOptions = {},
-): Promise<() => Promise<RoundTrip>> {
-  const cookies: Cookies = new Map();
-  sessionCookie(cookies, options.as);
-  const { start, authorizeUrl } = await startFlow(app, cookies, options);
-  keepCookies(cookies, start);
-  const authorized = await fetch(authorizeUrl, { redirect: "manual" });
-  expect(authorized.status).toBe(302);
-  const callbackUrl = new URL(authorized.headers.get("location") ?? "");
-  options.alterCallback?.(callbackUrl);
-  if (options.dropFlowCookie) cookies.delete(ssoFlowCookieName);
-  if ("callbackAs" in options) sessionCookie(cookies, options.callbackAs);
-  return () => finishAtCallback(app, cookies, start, authorizeUrl, callbackUrl);
-}
-
-async function finishAtCallback(
-  app: TestApp,
-  cookies: Cookies,
-  start: Response,
-  authorizeUrl: URL,
-  callbackUrl: URL,
-): Promise<RoundTrip> {
-  const callback = await app.request(
-    `${callbackUrl.pathname}${callbackUrl.search}`,
-    { headers: { cookie: cookieHeader(cookies) } },
-  );
-  const sessionId = callback.headers
-    .getSetCookie()
-    .map((header) => new RegExp(`^${sessionCookieName}=([^;]+)`).exec(header))
-    .find((match) => match !== null)?.[1];
-  const text = await callback.text();
-  return {
-    startCookies: start.headers.getSetCookie(),
-    callbackCookies: callback.headers.getSetCookie(),
-    authorizeUrl,
-    callbackUrl,
-    status: callback.status,
-    location: callback.headers.get("location"),
-    body: text ? JSON.parse(text) : null,
-    credentials: sessionId ? { kind: "session", sessionId } : null,
-  };
-}
-
-async function signedInUser(app: TestApp, attempt: RoundTrip): Promise<User> {
-  expect(attempt.status).toBe(302);
-  expect(attempt.credentials).not.toBeNull();
-  const me = await send(app, "GET", "/api/v1/me", {
-    as: attempt.credentials ?? { kind: "anonymous" },
-  });
-  expect(me.status).toBe(200);
-  return User.parse(me.body);
-}
-
-function expectDenied(attempt: RoundTrip, reason: string): void {
-  expect(attempt.status).toBe(302);
-  expect(attempt.location).toBe(`${publicUrl.origin}/sign-in?denied=${reason}`);
-  expect(attempt.credentials).toBeNull();
-}
-
-function expectLinkResult(
-  attempt: RoundTrip,
-  result: string,
-  slug = "corp",
-): void {
-  expect(attempt.status).toBe(302);
-  expect(attempt.location).toBe(
-    `${publicUrl.origin}/settings/account/security?link=${slug}&result=${result}`,
-  );
-  expect(attempt.credentials).toBeNull();
-}
-
 async function auditRows(workspace: Workspace, action: string) {
   const { rows } = await workspace.pool.query(
     "SELECT outcome, user_id, detail->>'reason' AS reason, detail->>'decision' AS decision FROM auth_audit WHERE action = $1 ORDER BY at, id",
@@ -236,29 +83,6 @@ async function accountRowCounts(workspace: Workspace) {
     identities: await rowCount(workspace, "user_identity"),
     sessions: await rowCount(workspace, "web_session"),
   };
-}
-
-async function identitiesOf(
-  workspace: Workspace,
-  as: Credentials,
-): Promise<LinkedIdentity[]> {
-  const sent = await send(workspace.app, "GET", "/api/v1/me/identities", {
-    as,
-  });
-  expect(sent.status).toBe(200);
-  return IdentityPage.parse(sent.body).data;
-}
-
-async function passwordSession(
-  workspace: Workspace,
-  email: string,
-  password: string,
-): Promise<Credentials> {
-  return session(
-    await send(workspace.app, "POST", "/api/v1/auth/login", {
-      body: { email, password },
-    }),
-  );
 }
 
 async function setPasswordSignIn(
