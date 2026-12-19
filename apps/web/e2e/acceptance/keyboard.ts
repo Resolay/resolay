@@ -111,16 +111,12 @@ export type FocusKey =
   | "j"
   | "k";
 
-export async function moveFocusTo(
-  page: Page,
-  key: FocusKey,
-  target: Locator,
-  limit = 30,
-) {
+export async function moveFocusTo(page: Page, key: FocusKey, target: Locator) {
   const stops: FocusStop[] = [];
   const focused = () =>
     target.evaluate((element) => element === document.activeElement);
   while (!(await focused())) {
+    const limit = (await page.evaluate(tabbableControls, "body")).length + 2;
     expect(
       stops.length,
       `${key} pressed ${limit} times never reached ${target}; focus went to ${stops.map(({ element }) => element).join(", ")}`,

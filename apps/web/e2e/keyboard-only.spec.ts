@@ -77,12 +77,12 @@ class KeyboardOnly {
     return expectFocusShown(this.#page, target);
   }
 
-  tabTo(target: Locator, limit?: number): Promise<void> {
-    return moveFocusTo(this.#page, "Tab", target, limit);
+  tabTo(target: Locator): Promise<void> {
+    return moveFocusTo(this.#page, "Tab", target);
   }
 
-  tabBackTo(target: Locator, limit?: number): Promise<void> {
-    return moveFocusTo(this.#page, "Shift+Tab", target, limit);
+  tabBackTo(target: Locator): Promise<void> {
+    return moveFocusTo(this.#page, "Shift+Tab", target);
   }
 
   stepTo(key: FocusKey, target: Locator): Promise<void> {
@@ -382,7 +382,11 @@ test("J and K and the arrow keys move between rows on My tasks and on a project 
   const main = keys.screen.getByRole("main");
   const rows = main.locator("a[data-row]");
 
-  async function moveOpenAndComeBack(listUrl: string) {
+  async function moveOpenAndComeBack(listUrl: string, heading: string) {
+    await keys.expectAt(listUrl);
+    await expect(
+      keys.screen.getByRole("heading", { name: heading, level: 1 }),
+    ).toBeVisible();
     await expect(rows.nth(2)).toBeVisible();
     for (const [key, row] of [
       ["j", 0],
@@ -404,14 +408,16 @@ test("J and K and the arrow keys move between rows on My tasks and on a project 
     await keys.expectFocusOn(main.locator(`a[data-row][href="${opened}"]`));
   }
 
-  await moveOpenAndComeBack("/my-tasks/assigned");
+  await moveOpenAndComeBack("/my-tasks/assigned", "My tasks");
   const project = keys.screen
     .getByRole("navigation", { name: "Main" })
     .getByRole("link", { name: world.project.name, exact: true });
-  await keys.tabBackTo(project, 60);
+  await keys.tabBackTo(project);
   await keys.press("Enter");
-  await keys.expectAt(`/projects/${world.project.key}`);
-  await moveOpenAndComeBack(`/projects/${world.project.key}`);
+  await moveOpenAndComeBack(
+    `/projects/${world.project.key}`,
+    world.project.name,
+  );
 });
 
 test("below 768 pixels the navigation drawer opens from the keyboard, Tab and Shift+Tab cycle inside it, Escape closes it onto its trigger, and Enter on a page closes it and opens that page", async ({
@@ -452,7 +458,7 @@ test("below 1024 pixels Tab reaches a task's Properties toggle, Enter opens the 
   });
   const toggle = keys.screen.getByRole("button", { name: "Properties" });
   await expect(toggle).toHaveAttribute("aria-expanded", "false");
-  await keys.tabTo(toggle, 60);
+  await keys.tabTo(toggle);
   await keys.press("Enter");
   await expect(toggle).toHaveAttribute("aria-expanded", "true");
   await keys.expectFocusOn(toggle);
