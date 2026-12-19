@@ -37,6 +37,7 @@ Resolay is a self-hosted, open-source task tracker for teams of people and AI ag
 - [Audit log](operating/audit-log.md)
 - [Upgrade](operating/upgrade.md)
 - [Backup and restore](operating/backup-and-restore.md)
+- [Verifying images](verifying-images.md): the signature, the SBOM, and the provenance of a release image
 
 ## Project
 

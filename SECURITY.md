@@ -60,7 +60,9 @@ These known issues are not vulnerabilities:
 
 ## Verify an image
 
-Release images are not signed yet. Each [GitHub release](https://github.com/Resolay/resolay/releases) ends with an **Image** section that names the image with its digest:
+A [GitHub release](https://github.com/Resolay/resolay/releases) with a **Verify** section has an image that the release workflow signed with cosign. [Verifying images](docs/verifying-images.md) shows how to check the signature, the SBOM, and the provenance. The releases `0.1.0` to `0.3.0` are not signed.
+
+Each release has an **Image** section that names the image with its digest:
 
 ```
 ghcr.io/resolay/resolay:X.Y.Z@sha256:…
