@@ -1,0 +1,142 @@
+# API
+
+## Authentication
+
+| Caller  | Credential                                                                                                                                                                                                                              |
+| ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Browser | `resolay_session` cookie from `POST /api/v1/auth/login`. It expires 30 days after it was last renewed, and use renews it at most once a day. State-changing requests must send an `Origin` that matches `RESOLAY_PUBLIC_URL`.           |
+| Scripts | `Authorization: Bearer rsp_…`, a personal access token. From a signed-in session, create a token with `POST /api/v1/me/tokens` and revoke one with `DELETE /api/v1/me/tokens/{id}`. A token expires after 90 days unless set otherwise. |
+| Agents  | `Authorization: Bearer rso_…`, an access token the agent gets from `POST /oauth/token` with its client ID and secret. See [Agents](agents.md).                                                                                          |
+
+Token scopes are `read`, `tasks:write`, `comments:write`, `webhooks:manage`, and `admin`. A token never holds a scope its user lacks. `GET /api/v1/me` answers the caller, a person or an agent, with the `scopes` of the credentials it sent and the `projects` it has joined. Failed sign-ins are limited within any 15 minutes: 10 for one email from one address, 30 for one email from any address, and 100 from one address across all emails. For these limits, an IPv6 address stands for its whole /64. Client authentications at `/oauth/token` have the same three limits for a client ID, counted apart from sign-ins. Past a limit the server answers `429` with `Retry-After` until the oldest counted failure is 15 minutes old, without checking the password or secret.
+
+## Rate limits
+
+Every request to a path under `/api/v1/` or `/oauth/` counts against an hourly limit. A path that differs only by letter case or by repeated slashes, such as `/API/v1/me` or `/api//v1/me`, counts too, although it answers `404`. A request refused for its `Origin` counts as well.
+
+| Caller                                                     | Requests per hour | Counted per                                          |
+| ---------------------------------------------------------- | ----------------- | ---------------------------------------------------- |
+| A person with a personal access token                      | 2,500             | person, across all of the person's tokens            |
+| An agent with an access token                              | 5,000             | agent                                                |
+| No credentials, or credentials the server does not accept  | 600               | client address, an IPv6 address standing for its /64 |
+| A person signed in to the web app, with the session cookie | not limited       |                                                      |
+
+- **Refill.** The allowance refills continuously, not at the top of the hour: one request every 1.44 seconds for a person, every 0.72 seconds for an agent, and every 6 seconds for an address.
+- **Headers.** Each counted answer carries `X-RateLimit-Requests-Limit`, `X-RateLimit-Requests-Remaining`, and `X-RateLimit-Requests-Reset`, the time at which the whole limit is available again, in UTC epoch milliseconds.
+- **Over the limit.** The server answers `429` with the problem type `urn:resolay:problem:rate-limited` and `Retry-After`, the seconds until one request fits.
+- **Token endpoints.** `/oauth/token` and `/oauth/revoke` count per client address, also when the client ID and secret are right, because the request carries no access token. Over the limit they answer `429` with `{ "error": "invalid_request", "error_description": "Rate limited" }` and `Retry-After`.
+- **Not counted.** Requests with a valid session cookie, the web app's pages and static files, `/healthz`, and `/readyz`.
+- **Client address.** Behind a reverse proxy, set `RESOLAY_TRUSTED_PROXIES`, as [Put a reverse proxy with TLS in front](install/reverse-proxy.md) describes. Without it, every client shares the proxy's address and its 600 requests an hour.
+- **Cleanup.** Every process that serves the API deletes, once a minute, the counters of callers that sent nothing for an hour. It needs no process with the role `worker`.
+- **Test push.** `POST /api/v1/me/push-subscriptions/test` allows three requests a minute. Its answers carry `X-RateLimit-Endpoint-Requests-Limit`, `X-RateLimit-Endpoint-Requests-Remaining`, `X-RateLimit-Endpoint-Requests-Reset` in UTC epoch milliseconds, and `X-RateLimit-Endpoint-Name: pushSubscriptionTest`.
+
+The failed sign-in limits under [Authentication](#authentication) apply as well, and answer `429` with the problem type `urn:resolay:problem:too-many-attempts`.
+
+## OpenAPI document
+
+The server serves its contract as an OpenAPI 3.1 document at `GET /api/v1/openapi.json`. The request needs no credentials. The same document is in the repository at [`packages/schema/openapi.json`](https://github.com/Resolay/resolay/blob/main/packages/schema/openapi.json). It is generated from the route definitions in `packages/schema`, and CI fails when the file differs from the code.
+
+The document describes the routes under `/api/v1`, `POST /oauth/token`, `POST /oauth/revoke`, `GET /healthz`, and `GET /readyz`. The [SDK](sdk.md) is a typed client for the same routes.
+
+## Errors
+
+An error answer carries a problem document with the media type `application/problem+json`:
+
+```json
+{
+  "type": "urn:resolay:problem:not-found",
+  "title": "Not found",
+  "status": 404
+}
+```
+
+- `type` is `urn:resolay:problem:` followed by the name of the problem. Branch on `type`, not on `title`.
+- `status` repeats the HTTP status.
+- `detail` is an optional sentence about this occurrence.
+- Some problems add fields. `validation` adds `errors`, a list of objects with `in`, `pointer`, and `detail`. `in` is `body`, `query`, `path`, `header`, or `cookie`, and `pointer` is a JSON Pointer to the refused value. `migrations-pending` adds `pendingMigrations`, `events-pruned` adds `oldestSeq`, `sso-denied` adds `reason`, `scope-exceeds-caller` adds `missing`, `precondition-failed` adds `version`, and `dependency-cycle` adds `cycle`. The OpenAPI document gives a schema for some of these fields and not for all of them, so read an added field that it does not describe as it comes.
+
+An unknown path under `/api/` answers `404 not-found`. `POST /oauth/token` and `POST /oauth/revoke` answer OAuth 2.0 errors instead, a JSON object with `error`, such as `invalid_client`.
+
+The server defines these problems in [`packages/schema/src/problem.ts`](https://github.com/Resolay/resolay/blob/main/packages/schema/src/problem.ts):
+
+| Problem                      | Status | Title                                                                        |
+| ---------------------------- | ------ | ---------------------------------------------------------------------------- |
+| `validation`                 | 400    | Request validation failed                                                    |
+| `sso-flow-missing`           | 400    | No single sign-on is in progress in this browser, or it expired              |
+| `unauthenticated`            | 401    | Authentication required                                                      |
+| `invalid-credentials`        | 401    | Invalid email or password                                                    |
+| `sso-failed`                 | 401    | The identity provider's answer was rejected                                  |
+| `forbidden`                  | 403    | Not allowed                                                                  |
+| `agent-progress-agents-only` | 403    | Only agents post agent_progress comments                                     |
+| `origin-mismatch`            | 403    | Origin does not match the public URL                                         |
+| `invalid-setup-token`        | 403    | Invalid setup token                                                          |
+| `local-login-disabled`       | 403    | Password sign-in is not available for this invite                            |
+| `break-glass-protected`      | 403    | The break-glass admin can only be changed from the server CLI                |
+| `scope-exceeds-caller`       | 403    | A token cannot have scopes its creator lacks                                 |
+| `session-required`           | 403    | This needs a signed-in browser session, not a token                          |
+| `humans-only`                | 403    | Only a person can do this                                                    |
+| `sso-denied`                 | 403    | Single sign-on refused                                                       |
+| `not-found`                  | 404    | Not found                                                                    |
+| `handle-taken`               | 409    | Handle already in use                                                        |
+| `email-taken`                | 409    | Email already in use                                                         |
+| `slug-taken`                 | 409    | Slug already in use                                                          |
+| `last-sign-in-method`        | 409    | The account has no other way to sign in                                      |
+| `identity-provider-in-use`   | 409    | Linked identities depend on this identity provider                           |
+| `sign-in-lockout`            | 409    | Members would have no way to sign in                                         |
+| `project-key-taken`          | 409    | Project key already in use                                                   |
+| `name-taken`                 | 409    | Name already in use here                                                     |
+| `idempotency-key-in-use`     | 409    | A request with this Idempotency-Key is still running                         |
+| `task-tree-cycle`            | 409    | A task cannot be its own ancestor                                            |
+| `dependency-cycle`           | 409    | The edge would close a cycle of blocks edges                                 |
+| `comment-deleted`            | 409    | The comment was deleted                                                      |
+| `vapid-key-changed`          | 409    | The push subscription was made with a key that is not current                |
+| `labels-would-share-group`   | 409    | The label would give a task two labels of one group                          |
+| `last-status-of-type`        | 409    | A project keeps at least one status of each type but triage                  |
+| `events-pruned`              | 410    | Retention already pruned the requested events                                |
+| `precondition-failed`        | 412    | The task changed since the version in If-Match                               |
+| `egress-blocked`             | 422    | The URL is not an allowed destination                                        |
+| `actor-not-eligible`         | 422    | The actor does not exist, is deactivated, or cannot take this role           |
+| `invalid-move-target`        | 422    | Tasks can only move to another status of the same project                    |
+| `label-scope-mismatch`       | 422    | A label belongs to the same project as its group                             |
+| `actor-not-member`           | 422    | An assignee, delegate, or subscriber must be an active member of the project |
+| `handoff-without-change`     | 422    | A handoff note needs a write that changes the assignee or delegate           |
+| `status-not-in-project`      | 422    | A task's status belongs to the task's project                                |
+| `label-not-in-project`       | 422    | A task's labels are workspace-wide or of the task's project                  |
+| `labels-share-group`         | 422    | A task carries at most one label from each group                             |
+| `dependency-on-itself`       | 422    | A task cannot block itself                                                   |
+| `handoff-needs-change`       | 422    | A handoff note is written with its hand-off, as handoffNote                  |
+| `comment-parent-not-on-task` | 422    | A reply answers a comment of the same task                                   |
+| `idempotency-key-reused`     | 422    | This Idempotency-Key came with a different request                           |
+| `too-many-attempts`          | 429    | Too many attempts in a short time                                            |
+| `rate-limited`               | 429    | Too many requests                                                            |
+| `internal`                   | 500    | Internal server error                                                        |
+| `sso-provider-unavailable`   | 502    | The identity provider could not be reached                                   |
+| `database-unavailable`       | 503    | Database unavailable                                                         |
+| `migrations-pending`         | 503    | Database migrations pending                                                  |
+
+## Pagination
+
+A list that pages takes `limit`, from 1 to 200 and 50 by default, and `cursor`. It answers `{ "data": […], "nextCursor": "…" }`. Pass `nextCursor` as the next `cursor`. A `nextCursor` of `null` marks the last page. A cursor is opaque, and a malformed one answers `400 validation` with the pointer `/cursor`.
+
+Two lists page by sequence number instead:
+
+- `GET /api/v1/events` takes `after` and `limit`, from 1 to 500 and 100 by default, and answers `{ "data": […], "lastSeq": … }`. See [Events and webhooks](webhooks.md).
+- `GET /api/v1/webhooks/{id}/deliveries` takes `beforeSeq` and `limit`, from 1 to 200 and 50 by default, and answers `{ "data": […] }`, newest first.
+
+The SDK's `requestAll` follows `nextCursor` and returns the items of every page.
+
+## Safe retries
+
+Task writes and new comments accept `Idempotency-Key`, and `PATCH /api/v1/tasks/{ref}` also accepts `If-Match`. The last item of [Tasks](guide/tasks.md) describes both.
+
+## Stability and deprecation
+
+This section is the project's policy for changes to the API. Reviewers apply it to every pull request.
+
+Resolay does not version its API beyond `/api/v1`. An item that will be removed is first marked as deprecated, and a later release removes it. No fixed period separates the two, and no `/api/v2` is served beside `/api/v1`. You choose when to upgrade, and you update the SDK, the MCP server, and the CLI together with the server, because all of them are released at the server's version.
+
+- **Stable.** Every operation, parameter, request field, response field, request enum value, problem type, event type, and webhook header at a release tag, and the MCP tool names and input schemas.
+- **Additive.** A new operation, optional parameter, field, response enum value, event type, or problem type. Clients must ignore what they do not know.
+- **Breaking.** The removal or rename of a stable item. An optional request field that becomes required. A required response field that becomes optional or nullable. An accepted type or value that becomes narrower. A new required parameter. A changed status code or problem type for an existing case. The removal of a value from a response enum.
+- **Deprecating.** The operation, parameter, or schema property carries OpenAPI's `deprecated: true`, and its description starts with the reason, as in "Deprecated: use `x` instead." A deprecated MCP tool says "Deprecated:" at the start of its description. The release notes list each deprecation.
+- **Removing.** A breaking change is allowed only as the removal of an item that an earlier release already marked as deprecated. The release notes of that later release list the removal.
