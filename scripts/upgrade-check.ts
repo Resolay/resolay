@@ -2,7 +2,9 @@ import {
   createCommentRoute,
   getTaskRoute,
   listCommentsRoute,
+  listIdentitiesRoute,
   pingChatIntegrationRoute,
+  unlinkIdentityRoute,
   updateTaskRoute,
 } from "@resolay/schema";
 import { verifyWebhook } from "@resolay/sdk";
@@ -11,7 +13,6 @@ import {
   at,
   type CallerName,
   type Credential,
-  commentReadBackProblems,
   type Difference,
   differencesFromSeeded,
   itemsAt,
@@ -21,6 +22,7 @@ import {
   numberAt,
   ok,
   pingChat,
+  readBackProblems,
   readEventLog,
   readManifest,
   type SignedIn,
@@ -225,9 +227,10 @@ try {
       if (valueAt(listed, "nextCursor") !== null) {
         throw new Error("the task has more comments than one page holds");
       }
-      const problems = commentReadBackProblems(
+      const problems = readBackProblems(
         itemsAt(listed, "data"),
         written,
+        "the task's comments",
       );
       if (problems.length > 0) throw new Error(problems.join("; "));
       ok(
@@ -358,6 +361,51 @@ try {
       );
       ok(
         `the ${chat.target} integration at ${chat.receiverPath} posts a new delivery of its own ping to its sealed URL after the upgrade`,
+      );
+    });
+  }
+
+  const { identityFixture } = manifest;
+  if (identityFixture) {
+    await step("the member's identities after migration 0022", async () => {
+      const member = callerOf("member").caller;
+      const { earlier, later } = identityFixture;
+      const atProvider = async () =>
+        itemsAt(
+          await member.call(listIdentitiesRoute, { query: { limit: 200 } }),
+          "data",
+        ).filter(
+          (identity) =>
+            valueAt(identity, "provider", "id") === identityFixture.providerId,
+        );
+      const linked = await atProvider();
+      const problems = [
+        ...readBackProblems(
+          linked,
+          [
+            { what: "the earlier identity", ...earlier },
+            { what: "the later identity", ...later },
+          ],
+          "the member's identities at the provider",
+        ),
+        ...(linked.length === 2
+          ? []
+          : [
+              `the member has ${linked.length} identities at the provider, not 2`,
+            ]),
+      ];
+      if (problems.length > 0) throw new Error(problems.join("; "));
+      await member.call(unlinkIdentityRoute, { params: { id: earlier.id } });
+      const left = (await atProvider()).map((identity) =>
+        valueAt(identity, "id"),
+      );
+      if (left.length !== 1 || left[0] !== later.id) {
+        throw new Error(
+          `after unlinking the earlier identity the member's identities at the provider are ${JSON.stringify(left)}, not only the later ${later.id}`,
+        );
+      }
+      ok(
+        "migration 0022 keeps both of the member's identities at one provider, and unlinking the earlier one, which counts for the provider, leaves the later one as the identity the member holds there",
       );
     });
   }

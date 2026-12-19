@@ -40,7 +40,8 @@ export type SectionName =
   | "comments"
   | "notifications"
   | "chat integrations"
-  | "event log views";
+  | "event log views"
+  | "identity providers";
 
 export type Snapshot = {
   section: SectionName;
@@ -70,6 +71,28 @@ export type HandOffTarget = {
   agentHandle: string;
 };
 
+export type IdentityRow = { id: string; subject: string; linkedAt: string };
+
+export type IdentityFixture = {
+  providerId: string;
+  userId: string;
+  earlier: IdentityRow;
+  later: IdentityRow;
+};
+
+export const identityFixtureRows = {
+  earlier: {
+    id: "019b8a00-0000-7000-8000-000000000002",
+    subject: "upgrade-earlier",
+    linkedAt: "2026-01-05T09:00:00.000Z",
+  },
+  later: {
+    id: "019b8a00-0000-7000-8000-000000000001",
+    subject: "upgrade-later",
+    linkedAt: "2026-02-05T09:00:00.000Z",
+  },
+} as const satisfies Record<"earlier" | "later", IdentityRow>;
+
 export type Manifest = {
   sections: SectionName[];
   callers: Partial<Record<CallerName, Credential>>;
@@ -77,6 +100,7 @@ export type Manifest = {
   webhooks: WebhookEndpoint[];
   chats: ChatEndpoint[];
   handOff: HandOffTarget | null;
+  identityFixture: IdentityFixture | null;
   events: Json[];
 };
 
@@ -141,6 +165,8 @@ const sectionGaps: Partial<
           ),
       )
       .map((target) => `the ${target} chat integration`),
+  "identity providers": (manifest) =>
+    manifest.identityFixture ? [] : ["the identity fixture"],
 };
 
 export function manifestGaps(manifest: Manifest): string[] {
@@ -350,16 +376,18 @@ export type WrittenComment = {
   body: string;
 };
 
-export function commentReadBackProblems(
+export type ExpectedItem = { what: string; id: string } & {
+  [field: string]: Json;
+};
+
+export function readBackProblems(
   listed: readonly Json[],
-  written: readonly WrittenComment[],
+  expectedItems: readonly ExpectedItem[],
+  among: string,
 ): string[] {
-  return written.flatMap(({ what, ...expected }) => {
-    const found = listed.find(
-      (comment) => valueAt(comment, "id") === expected.id,
-    );
-    if (!found)
-      return [`${what} ${expected.id} is not among the task's comments`];
+  return expectedItems.flatMap(({ what, ...expected }) => {
+    const found = listed.find((item) => valueAt(item, "id") === expected.id);
+    if (!found) return [`${what} ${expected.id} is not among ${among}`];
     return differencesFromSeeded(expected, found).map(
       ({ path, seeded, current }) =>
         `${what} ${expected.id} reads back with ${path.slice(2)} ${JSON.stringify(current)}, not ${JSON.stringify(seeded)}`,

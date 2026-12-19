@@ -1,6 +1,5 @@
 import { expect, test } from "vitest";
 import {
-  commentReadBackProblems,
   compareVersions,
   differencesFromSeeded,
   everyItem,
@@ -11,6 +10,7 @@ import {
   type Manifest,
   manifestGaps,
   planSection,
+  readBackProblems,
   redacted,
   seqsRunFromOneWithoutGap,
   type WrittenComment,
@@ -211,12 +211,15 @@ const writtenByToken: WrittenComment = {
   body: "Commented with a token.",
 };
 
+const amongComments = "the task's comments";
+
 test("a written comment reads back with its id, author, type and body", () => {
   const { what, ...listed } = writtenByToken;
   expect(
-    commentReadBackProblems(
+    readBackProblems(
       [{ ...listed, parentId: null, deletedAt: null }],
       [writtenByToken],
+      amongComments,
     ),
   ).toEqual([]);
 });
@@ -224,9 +227,10 @@ test("a written comment reads back with its id, author, type and body", () => {
 test("a written comment that reads back with another author fails naming the comment and the field", () => {
   const { what, ...listed } = writtenByToken;
   expect(
-    commentReadBackProblems(
+    readBackProblems(
       [{ ...listed, authorId: "admin" }],
       [writtenByToken],
+      amongComments,
     ),
   ).toEqual([
     'the member\'s comment by token c1 reads back with authorId "admin", not "member"',
@@ -234,7 +238,7 @@ test("a written comment that reads back with another author fails naming the com
 });
 
 test("a written comment missing from the list fails naming the comment", () => {
-  expect(commentReadBackProblems([], [writtenByToken])).toEqual([
+  expect(readBackProblems([], [writtenByToken], amongComments)).toEqual([
     "the member's comment by token c1 is not among the task's comments",
   ]);
 });
@@ -329,8 +333,26 @@ const completeManifest: Manifest = {
     receiverPath: `/${target}`,
   })),
   handOff: { taskId: "t1", agentId: "a1", agentHandle: "agent" },
+  identityFixture: null,
   events: [{ seq: 1 }],
 };
+
+test("a manifest of a seed that ran the identity providers section needs the identity fixture", () => {
+  expect(
+    manifestGaps({
+      ...completeManifest,
+      sections: ["identity providers"],
+      snapshots: [
+        {
+          section: "identity providers",
+          caller: "admin",
+          path: "/api/v1/admin/identity-providers",
+          body: null,
+        },
+      ],
+    }),
+  ).toEqual(["the identity fixture"]);
+});
 
 test("a manifest with everything its sections promise has no gaps", () => {
   expect(manifestGaps(completeManifest)).toEqual([]);

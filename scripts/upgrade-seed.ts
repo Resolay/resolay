@@ -7,6 +7,7 @@ import {
   createAgentRoute,
   createCommentRoute,
   createDependencyRoute,
+  createIdentityProviderRoute,
   createInviteRoute,
   createLabelGroupRoute,
   createLabelRoute,
@@ -34,6 +35,7 @@ import {
   listCommentsRoute,
   listDeliveriesRoute,
   listEventsRoute,
+  listIdentityProvidersRoute,
   listInvitesRoute,
   listLabelGroupsRoute,
   listLabelsRoute,
@@ -77,6 +79,8 @@ import {
   type FieldPath,
   groupsMissingFrom,
   type HandOffTarget,
+  type IdentityFixture,
+  identityFixtureRows,
   isVersion,
   itemsAt,
   type Json,
@@ -194,6 +198,7 @@ type SeededPart = {
   webhooks?: Omit<WebhookEndpoint, "section">[];
   chats?: Omit<ChatEndpoint, "section">[];
   handOff?: HandOffTarget;
+  identityFixture?: IdentityFixture;
   inboxes?: ExpectedInbox[];
 };
 
@@ -406,6 +411,38 @@ const sections: Section[] = [
           read("admin", listUsersRoute, { query: whole }),
           read("admin", listInvitesRoute, { query: whole }),
           read("member", listActorsRoute, { query: whole }),
+        ],
+      };
+    },
+  },
+  {
+    name: "identity providers",
+    since: "0.1.0",
+    needs: [createIdentityProviderRoute, listIdentityProvidersRoute],
+    seed: async (world) => {
+      const provider = await callerOf(world, "admin").caller.call(
+        createIdentityProviderRoute,
+        {
+          body: {
+            preset: "generic-oidc",
+            slug: "upgrade-idp",
+            displayName: "Upgrade identity provider",
+            fields: {
+              issuer: "https://idp.example.test/",
+              clientId: "resolay-upgrade",
+              clientSecret: "upgrade identity provider client secret",
+            },
+          },
+        },
+      );
+      return {
+        identityFixture: {
+          providerId: textAt(provider, "id"),
+          userId: callerOf(world, "member").id,
+          ...identityFixtureRows,
+        },
+        snapshots: [
+          read("admin", listIdentityProvidersRoute, { query: whole }),
         ],
       };
     },
@@ -1219,6 +1256,8 @@ try {
     webhooks,
     chats,
     handOff: parts.find((part) => part.handOff)?.handOff ?? null,
+    identityFixture:
+      parts.find((part) => part.identityFixture)?.identityFixture ?? null,
     events,
   };
   const gaps = manifestGaps(manifest);
