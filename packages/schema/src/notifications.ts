@@ -7,7 +7,11 @@ import {
   unauthenticatedResponse,
 } from "./auth.ts";
 import { PageQuery, page } from "./pagination.ts";
-import { problemResponse, validationResponse } from "./problem.ts";
+import {
+  bodyTooLargeResponse,
+  problemResponse,
+  validationResponse,
+} from "./problem.ts";
 import {
   ActorFilter,
   ActorRef,
@@ -395,6 +399,7 @@ export const unsubscribeFromEmailRoute = createRoute({
     },
     400: validationResponse,
     403: problemResponse("`forbidden`: the token is not valid."),
+    413: bodyTooLargeResponse,
   },
 });
 
