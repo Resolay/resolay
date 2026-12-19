@@ -127,6 +127,8 @@ const ownedSignals = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
 
 let interruptedBy: NodeJS.Signals | null = null;
 
+const interruption = new AbortController();
+
 async function recorded(
   recorder: Recorder,
   step: () => Promise<void>,
@@ -874,6 +876,10 @@ async function refusedLogin(
     },
     body: JSON.stringify({ email: account.email, password: account.password }),
     redirect: "error",
+    signal: AbortSignal.any([
+      interruption.signal,
+      AbortSignal.timeout(apiAnswerMs),
+    ]),
   });
   const { status, title } = expectedText.refusedPassword;
   const answered = (await response.json().catch(() => ({}))) as {
@@ -1000,6 +1006,25 @@ async function breakGlassSignInLink(
       return `${expectedText.signInLinkPreview(email)} ${expectedText.signInAs(email)}. ${signedInAs}`;
     });
     await check(
+      "The same link does not work again while password sign-in is off",
+      () =>
+        inWindow(checklist, async (again) => {
+          await openSignInLink(again, link);
+          await expect(
+            again.getByRole("heading", {
+              name: expectedText.unusableSignInLink,
+            }),
+          ).toBeVisible();
+          await expect(
+            again.getByText(expectedText.unusableSignInLinkHelp, {
+              exact: true,
+            }),
+          ).toBeVisible();
+          await passwordSignInIs(checklist, false);
+          return `${expectedText.unusableSignInLink}. ${expectedText.unusableSignInLinkHelp}`;
+        }),
+    );
+    await check(
       "Signed in through the link, the admin turns Password sign-in back on",
       async () => {
         const passwordSignIn = await passwordSwitchOn(page);
@@ -1009,18 +1034,6 @@ async function breakGlassSignInLink(
       },
     );
   });
-  await check("The same link does not work again", () =>
-    inWindow(checklist, async (page) => {
-      await openSignInLink(page, link);
-      await expect(
-        page.getByRole("heading", { name: expectedText.unusableSignInLink }),
-      ).toBeVisible();
-      await expect(
-        page.getByText(expectedText.unusableSignInLinkHelp, { exact: true }),
-      ).toBeVisible();
-      return `${expectedText.unusableSignInLink}. ${expectedText.unusableSignInLinkHelp}`;
-    }),
-  );
   const unchanged = "The restart count is the same as before the step";
   if (restartCommand === null) {
     notRun(
@@ -1343,6 +1356,7 @@ async function checklistReport(
       console.log(`Interrupted by ${signal}. Restoring before the exit.`);
     }
     interruptedBy = signal;
+    interruption.abort();
     stopRunningCommand?.();
     void settledInTime(ledger.turningPasswordSignInOff).then(() =>
       browser?.close().catch(() => {}),

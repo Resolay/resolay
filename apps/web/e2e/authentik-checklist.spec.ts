@@ -752,13 +752,13 @@ test.describe("the Authentik checklist script", () => {
     const run = await runChecklist(world, {
       whileRunning: (child) => {
         void turningOff.reached.then(() => child.kill("SIGINT"));
+        let printed = "";
         child.stdout?.on("data", (chunk: Buffer) => {
-          if (chunk.toString().includes("Interrupted by SIGINT")) {
-            turningOff.release();
-          }
+          printed += chunk.toString();
+          if (printed.includes("Interrupted by SIGINT")) turningOff.release();
         });
       },
-    });
+    }).finally(turningOff.release);
 
     expect(run.report().interruptedBy).toBe("SIGINT");
     expect(run.exitCode).toBe(1);
