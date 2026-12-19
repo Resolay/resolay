@@ -1,6 +1,6 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
@@ -19,7 +19,10 @@ import {
   updateUserRoute,
 } from "@resolay/schema";
 import { type Client, createClient } from "@resolay/sdk";
-import { signInAtAuthentik } from "../../../scripts/authentik-checklist-login.ts";
+import {
+  signInAtAuthentik,
+  signInWithResolayPassword,
+} from "../../../scripts/authentik-checklist-login.ts";
 import type {
   ChecklistReport,
   StepResult,
@@ -32,7 +35,7 @@ import {
 } from "../../server/test/fake-oidc-provider.ts";
 import { type AccessGate, startAccessGate } from "./access-gate.ts";
 import { serverEntry } from "./instance.ts";
-import { claimPort, type Instance, startInstance } from "./start-instance.ts";
+import { type Instance, startInstance } from "./start-instance.ts";
 
 const repository = fileURLToPath(new URL("../../../", import.meta.url));
 const script = join(repository, "scripts/authentik-checklist.ts");
@@ -121,16 +124,32 @@ async function startWorld(login: {
   secondAdminEmailVerified?: boolean;
   passwordOnIdentification: boolean;
 }): Promise<World> {
+  const started: (() => Promise<void>)[] = [];
+  const stop = async () => {
+    for (const stopOne of started.reverse()) await stopOne();
+  };
+  try {
+    return await worldStartedWith(login, started, stop);
+  } catch (error) {
+    await stop();
+    throw error;
+  }
+}
+
+async function worldStartedWith(
+  login: Parameters<typeof startWorld>[0],
+  started: (() => Promise<void>)[],
+  stop: () => Promise<void>,
+): Promise<World> {
   const gate = await startAccessGate();
+  started.push(() => gate.close());
   const publicUrl = gate.origin;
   const instance = await startInstance({
-    port: await claimPort(0),
+    port: "any",
     publicUrl,
     setupToken,
-  }).catch(async (error: unknown) => {
-    await gate.close();
-    throw error;
   });
+  started.push(() => instance.stop());
   gate.forwardTo(instance.listenUrl);
   const accounts = new Map<string, FakeAccount<FakeUser>>();
   const idp = await startFakeOidcProvider(applicationSlug, {
@@ -139,6 +158,7 @@ async function startWorld(login: {
       passwordOnIdentification: login.passwordOnIdentification,
     },
   });
+  started.push(() => idp.close());
   const breakGlass = {
     email: "root@example.test",
     password: secret("resolay-root"),
@@ -194,11 +214,7 @@ async function startWorld(login: {
       await api.request(loginRoute, { body: credentials });
       return api;
     },
-    async stop() {
-      await idp.close();
-      await gate.close();
-      await instance.stop();
-    },
+    stop,
   };
   return world;
 }
@@ -227,9 +243,26 @@ type Run = {
   newPersons: [string, string];
   report(): ChecklistReport;
   markdown(): string;
+  signInToken(): string | null;
 };
 
-function variablesOf(world: World, newPersons: [string, string]) {
+function breakGlassCommandThatKeepsItsOutput(keptIn: string): string[] {
+  const run = `
+    const output = require("node:child_process").execFileSync(
+      process.execPath,
+      [${JSON.stringify(serverEntry)}, "admin", "break-glass", ...process.argv.slice(1)],
+      { encoding: "utf8" },
+    );
+    require("node:fs").writeFileSync(${JSON.stringify(keptIn)}, output);
+    process.stdout.write(output);`;
+  return [process.execPath, "-e", run, "--"];
+}
+
+function variablesOf(
+  world: World,
+  newPersons: [string, string],
+  breakGlassOutput: string,
+) {
   const node = process.execPath;
   const secrets = {
     CF_ACCESS_CLIENT_ID: world.gate.token.clientId,
@@ -265,12 +298,9 @@ function variablesOf(world: World, newPersons: [string, string]) {
       MEMBER_EMAIL: world.member.email,
       NEW_PERSON_1_EMAIL: newPersons[0],
       NEW_PERSON_2_EMAIL: newPersons[1],
-      BREAK_GLASS_COMMAND: JSON.stringify([
-        node,
-        serverEntry,
-        "admin",
-        "break-glass",
-      ]),
+      BREAK_GLASS_COMMAND: JSON.stringify(
+        breakGlassCommandThatKeepsItsOutput(breakGlassOutput),
+      ),
       VERSION_COMMAND: JSON.stringify([node, serverEntry, "version"]),
       RESTART_COUNT_COMMAND: JSON.stringify([
         node,
@@ -324,7 +354,15 @@ async function runChecklist(
   } = {},
 ): Promise<Run> {
   const outputDir = mkdtempSync(join(tmpdir(), "authentik-checklist-"));
-  const { secrets, variables } = variablesOf(world, newPersons);
+  const breakGlassOutput = join(
+    mkdtempSync(join(tmpdir(), "authentik-checklist-command-")),
+    "break-glass-output",
+  );
+  const { secrets, variables } = variablesOf(
+    world,
+    newPersons,
+    breakGlassOutput,
+  );
   const finished = await runScript(
     {
       ...Object.fromEntries(
@@ -350,6 +388,11 @@ async function runChecklist(
     report: () =>
       JSON.parse(read("authentik-checklist.json")) as ChecklistReport,
     markdown: () => read("authentik-checklist.md"),
+    signInToken: () =>
+      existsSync(breakGlassOutput)
+        ? (/#token=(\S+)/.exec(readFileSync(breakGlassOutput, "utf8"))?.[1] ??
+          null)
+        : null,
   };
 }
 
@@ -378,8 +421,9 @@ function expectNoSecretIn(run: Run): void {
     json: JSON.stringify(run.report()),
     markdown: run.markdown(),
   };
+  const token = run.signInToken();
   for (const [where, text] of Object.entries(written)) {
-    for (const value of run.secrets) {
+    for (const value of [...run.secrets, ...(token === null ? [] : [token])]) {
       expect(text.includes(value), `${where} holds a secret input`).toBe(false);
     }
     expect(text, where).not.toMatch(/token=|sign-in\/link/);
@@ -443,6 +487,8 @@ test.describe("the Authentik checklist script", () => {
     expect(run.markdown()).toContain(
       "| Step | Date | Instance version | Result |",
     );
+    expect(run.signInToken()).toMatch(/^[\w-]{20,}$/);
+    expect(run.report().interruptedBy).toBeNull();
     expectNoSecretIn(run);
     await expectRestored(world);
     expect(world.idp.accessHeaderRequests).toBe(0);
@@ -657,8 +703,140 @@ test.describe("the Authentik checklist script", () => {
       outcome: "turned back on",
       ok: true,
     });
+    expect(run.report().interruptedBy).toBe("SIGINT");
     expectNoSecretIn(run);
     await expectRestored(world);
+  });
+
+  test("when the policy cannot be read after password sign-in went off, the restoring write still turns it back on", async () => {
+    world = await startWorld({
+      memberEmailVerified: true,
+      passwordOnIdentification: false,
+    });
+    const { gate } = world;
+    const admin = await world.api();
+    const run = await runChecklist(world, {
+      whileRunning: (child) => {
+        void (async () => {
+          while (child.exitCode === null) {
+            const policy = await admin
+              .request(getAuthPolicyRoute)
+              .catch(() => ({ passwordSignIn: true }));
+            if (!policy.passwordSignIn) {
+              gate.unavailable.add(`GET ${getAuthPolicyRoute.path}`);
+              return;
+            }
+            await pause(50);
+          }
+        })();
+      },
+    });
+    gate.unavailable.clear();
+
+    expect(run.report().restored).toContainEqual({
+      what: "Password sign-in",
+      outcome: expect.stringContaining("turned back on"),
+      ok: true,
+    });
+    expect(run.exitCode).toBe(1);
+    expectNoSecretIn(run);
+    await expectRestored(world);
+  });
+
+  test("an interruption while the request that turns password sign-in off is still under way waits for it, and password sign-in ends on", async () => {
+    world = await startWorld({
+      memberEmailVerified: true,
+      passwordOnIdentification: false,
+    });
+    const turningOff = world.gate.holdNext(`PATCH ${getAuthPolicyRoute.path}`);
+    const run = await runChecklist(world, {
+      whileRunning: (child) => {
+        void turningOff.reached.then(() => child.kill("SIGINT"));
+        child.stdout?.on("data", (chunk: Buffer) => {
+          if (chunk.toString().includes("Interrupted by SIGINT")) {
+            turningOff.release();
+          }
+        });
+      },
+    });
+
+    expect(run.report().interruptedBy).toBe("SIGINT");
+    expect(run.exitCode).toBe(1);
+    expect(run.report().restored).toContainEqual({
+      what: "Password sign-in",
+      outcome: "turned back on",
+      ok: true,
+    });
+    await expectRestored(world);
+  });
+
+  test("an interruption stops a break-glass command that ignores SIGTERM, and the run still restores and ends", async () => {
+    world = await startWorld({
+      memberEmailVerified: true,
+      passwordOnIdentification: false,
+    });
+    const running = join(
+      mkdtempSync(join(tmpdir(), "authentik-checklist-command-")),
+      "running",
+    );
+    const run = await runChecklist(world, {
+      variables: {
+        BREAK_GLASS_COMMAND: JSON.stringify([
+          process.execPath,
+          "-e",
+          `process.on("SIGTERM", () => {});
+           require("node:fs").writeFileSync(${JSON.stringify(running)}, "");
+           setInterval(() => {}, 1000);`,
+          "--",
+        ]),
+      },
+      whileRunning: (child) => {
+        void (async () => {
+          while (child.exitCode === null) {
+            if (existsSync(running)) {
+              child.kill("SIGINT");
+              return;
+            }
+            await pause(50);
+          }
+        })();
+      },
+    });
+
+    expect(stepOf(run, 7)).toMatchObject({
+      status: "fail",
+      reason: expect.stringContaining("was stopped"),
+    });
+    expect(run.report().interruptedBy).toBe("SIGINT");
+    expect(run.exitCode).toBe(1);
+    await expectRestored(world);
+  });
+
+  test("the password sign-in types nothing on a page that is not at the Resolay origin", async ({
+    page,
+  }) => {
+    const impostor = "https://impostor.example.test";
+    await page.route(`${impostor}/**`, (route) =>
+      route.fulfill({
+        contentType: "text/html",
+        body: '<form><label>Email <input name="email"></label><label>Password <input name="password" type="password"></label><button>Sign in</button></form>',
+      }),
+    );
+    await page.goto(impostor);
+    await expect(
+      signInWithResolayPassword(
+        page,
+        {
+          email: "root@example.test",
+          password: "a password the impostor never sees",
+        },
+        "https://resolay.example.test",
+      ),
+    ).rejects.toThrow(
+      "it is not Resolay at https://resolay.example.test. Nothing was typed there.",
+    );
+    await expect(page.getByLabel("Email")).toHaveValue("");
+    await expect(page.getByLabel("Password")).toHaveValue("");
   });
 
   test("the login driver types nothing on a page that is not at the Authentik origin", async ({

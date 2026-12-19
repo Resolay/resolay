@@ -44,12 +44,16 @@ async function startPostgres() {
   };
 }
 
-type InstanceOptions = { port: number; publicUrl: URL; setupToken: string };
+type InstanceOptions = {
+  port: number | "any";
+  publicUrl: URL;
+  setupToken: string;
+};
 
 function startServer(
   databaseUrl: string,
   secretKey: string,
-  { port, publicUrl, setupToken }: InstanceOptions,
+  { port, publicUrl, setupToken }: InstanceOptions & { port: number },
 ): {
   process: ChildProcess;
   output: () => string;
@@ -114,17 +118,28 @@ export async function startInstance(
 ): Promise<Instance> {
   const postgres = await startPostgres();
   const secretKey = randomBytes(32).toString("base64");
-  const server = startServer(postgres.url, secretKey, options);
-  const stop = async () => {
-    await stopProcess(server.process);
-    await postgres.stop();
-  };
-  const listenUrl = new URL(`http://127.0.0.1:${options.port}`);
-  try {
-    await waitUntilReady(server.process, server.output, listenUrl);
-  } catch (error) {
-    await stop();
-    throw error;
+  const attempts = options.port === "any" ? 3 : 1;
+  let failure: unknown;
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    const port = options.port === "any" ? await claimPort(0) : options.port;
+    const server = startServer(postgres.url, secretKey, { ...options, port });
+    const listenUrl = new URL(`http://127.0.0.1:${port}`);
+    try {
+      await waitUntilReady(server.process, server.output, listenUrl);
+      return {
+        listenUrl,
+        databaseUrl: postgres.url,
+        secretKey,
+        stop: async () => {
+          await stopProcess(server.process);
+          await postgres.stop();
+        },
+      };
+    } catch (error) {
+      failure = error;
+      await stopProcess(server.process);
+    }
   }
-  return { listenUrl, databaseUrl: postgres.url, secretKey, stop };
+  await postgres.stop();
+  throw failure;
 }

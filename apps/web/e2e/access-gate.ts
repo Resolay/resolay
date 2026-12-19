@@ -1,5 +1,10 @@
 import { randomBytes } from "node:crypto";
-import { createServer, request as forward } from "node:http";
+import {
+  createServer,
+  request as forward,
+  type IncomingMessage,
+  type ServerResponse,
+} from "node:http";
 import type { AddressInfo } from "node:net";
 
 export type AccessGate = {
@@ -7,6 +12,8 @@ export type AccessGate = {
   token: { clientId: string; clientSecret: string };
   refusedRequests: number;
   redirects: Map<string, string>;
+  unavailable: Set<string>;
+  holdNext(call: string): { reached: Promise<void>; release: () => void };
   forwardTo(upstream: URL): void;
   close(): Promise<void>;
 };
@@ -16,6 +23,10 @@ const admittedCookie = "CF_Authorization";
 export async function startAccessGate(): Promise<AccessGate> {
   const admitted = randomBytes(16).toString("base64url");
   let upstream: URL | null = null;
+  const holds = new Map<
+    string,
+    { reached: () => void; released: Promise<void> }
+  >();
   const server = createServer((request, response) => {
     const byToken =
       request.headers["cf-access-client-id"] === gate.token.clientId &&
@@ -29,13 +40,28 @@ export async function startAccessGate(): Promise<AccessGate> {
       response.end("Forbidden by the access gate");
       return;
     }
-    const redirectTo = gate.redirects.get(
-      new URL(request.url ?? "/", gate.origin).pathname,
-    );
+    const { pathname } = new URL(request.url ?? "/", gate.origin);
+    const redirectTo = gate.redirects.get(pathname);
     if (redirectTo !== undefined) {
       response.writeHead(307, { location: redirectTo }).end();
       return;
     }
+    const call = `${request.method} ${pathname}`;
+    if (gate.unavailable.has(call)) {
+      response.writeHead(503).end();
+      return;
+    }
+    const held = holds.get(call);
+    if (held === undefined) return pass(request, response, byToken);
+    holds.delete(call);
+    held.reached();
+    void held.released.then(() => pass(request, response, byToken));
+  });
+  function pass(
+    request: IncomingMessage,
+    response: ServerResponse,
+    byToken: boolean,
+  ) {
     if (upstream === null) {
       response.writeHead(502).end();
       return;
@@ -66,7 +92,7 @@ export async function startAccessGate(): Promise<AccessGate> {
       response.writeHead(502).end();
     });
     request.pipe(passed);
-  });
+  }
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
     server.listen(0, "127.0.0.1", resolve);
@@ -81,6 +107,16 @@ export async function startAccessGate(): Promise<AccessGate> {
     },
     refusedRequests: 0,
     redirects: new Map(),
+    unavailable: new Set(),
+    holdNext(call) {
+      const reached = Promise.withResolvers<void>();
+      const released = Promise.withResolvers<void>();
+      holds.set(call, {
+        reached: reached.resolve,
+        released: released.promise,
+      });
+      return { reached: reached.promise, release: released.resolve };
+    },
     forwardTo(to) {
       upstream = to;
     },
