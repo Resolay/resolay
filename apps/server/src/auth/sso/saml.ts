@@ -232,7 +232,16 @@ const storedErrorMaxLength = 300;
 const echoedValueMaxLength = 80;
 
 function shortened(text: string, maxLength: number): string {
-  return text.length > maxLength ? `${text.slice(0, maxLength - 1)}…` : text;
+  const codePoints = Array.from(text);
+  return codePoints.length > maxLength
+    ? `${codePoints.slice(0, maxLength - 1).join("")}…`
+    : text;
+}
+
+function withEchoedValuesShortened(libraryMessage: string): string {
+  return libraryMessage.replace(/\S+/gu, (run) =>
+    shortened(run, echoedValueMaxLength),
+  );
 }
 
 function refusedAlgorithmIn(received: Element): string | null {
@@ -308,7 +317,9 @@ export async function claimsOfResponse(
       SAMLResponse: samlResponse,
     }));
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
+    const message = withEchoedValuesShortened(
+      error instanceof Error ? error.message : String(error),
+    );
     return !provider.config.allowIdpInitiated &&
       !received.hasAttribute("InResponseTo")
       ? {

@@ -797,6 +797,44 @@ describe("every check on a SAML response refuses before account resolution", () 
       /^The assertion has 2 Subject elements\. Exactly one is accepted\.$/,
     ));
 
+  test("a refusal text cut beside a character outside the basic plane is cut between characters, so its audit row is written", async () => {
+    const workspace = await workspaceWithSaml();
+    const algorithm = `${"a".repeat(78)}😀${"b".repeat(200)}`;
+    const xml = workspace.idp
+      .responseXml({ ...nora, inResponseTo: null })
+      .replace(sha256Algorithms.signature, algorithm);
+    const attemptsBefore = await rowCount(workspace, "auth_audit");
+    expectDenied(
+      await postResponse(workspace.app, encoded(xml)),
+      "response-refused",
+    );
+    expect(await rowCount(workspace, "auth_audit")).toBe(attemptsBefore + 1);
+    expect((await lastAttempt(workspace)).detail.error).toBe(
+      `The response uses the signature algorithm ${"a".repeat(78)}😀…. Accepted are RSA-SHA256, RSA-SHA512 and RSA-PSS with SHA-256.`,
+    );
+  });
+
+  test("a library refusal that echoes an unverified value keeps at most 80 characters of it", async () => {
+    const workspace = await workspaceWithSaml();
+    const canonicalization = `urn:example:${"c".repeat(150_000)}`;
+    const xml = workspace.idp
+      .responseXml({ ...nora, inResponseTo: null })
+      .replace(
+        /CanonicalizationMethod Algorithm="[^"]+"/,
+        `CanonicalizationMethod Algorithm="${canonicalization}"`,
+      );
+    expectDenied(
+      await postResponse(workspace.app, encoded(xml)),
+      "response-refused",
+    );
+    const { error } = (await lastAttempt(workspace)).detail;
+    expect(error).toBe(
+      `canonicalization algorithm '${canonicalization.slice(0, 78)}… is not supported`,
+    );
+    expect(error).not.toMatch(/\S{81,}/u);
+    expect(Array.from(error).length).toBeLessThanOrEqual(300);
+  });
+
   test("the stored refusal text is capped at 300 characters and echoes at most 80 of an unverified value", async () => {
     const workspace = await workspaceWithSaml();
     const longAlgorithm = `urn:example:${"a".repeat(150_000)}`;
