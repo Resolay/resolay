@@ -22,14 +22,19 @@ export function TextField({ label, hint, error, ...input }: TextFieldProps) {
         className="h-9 min-w-0 rounded-md border border-line bg-surface px-2.5 text-sm text-ink placeholder:text-ink-faint aria-invalid:border-danger"
         {...input}
       />
-      {message === undefined ? null : (
-        <p
-          id={messageId}
-          className={`text-xs ${error === undefined ? "text-ink-muted" : "text-danger"}`}
-        >
-          {message}
-        </p>
-      )}
+      <div
+        aria-live="polite"
+        className={message === undefined ? "sr-only" : undefined}
+      >
+        {message === undefined ? null : (
+          <p
+            id={messageId}
+            className={`text-xs ${error === undefined ? "text-ink-muted" : "text-danger"}`}
+          >
+            {message}
+          </p>
+        )}
+      </div>
     </div>
   );
 }
