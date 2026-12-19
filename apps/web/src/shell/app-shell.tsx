@@ -419,6 +419,11 @@ function SettingsNav({ backToApp }: { backToApp: AppPage }) {
               Applications
             </Link>
           </li>
+          <li>
+            <Link to="/settings/audit-log" className={sidebarItem}>
+              Audit log
+            </Link>
+          </li>
         </SettingsSection>
       ) : null}
       {managed.length === 0 ? null : (

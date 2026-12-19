@@ -9,6 +9,7 @@ import {
   createRootRouteWithContext,
   createRoute,
   createRouter,
+  defaultStringifySearch,
   Outlet,
   redirect,
 } from "@tanstack/react-router";
@@ -22,6 +23,7 @@ import {
   pushSubscriptionsQuery,
   signedInUser,
 } from "./api.ts";
+import { auditEntriesQueryOf, auditLogSearchOf } from "./audit-log.ts";
 import type { Layout } from "./display-options.ts";
 import {
   type AssignedSearch,
@@ -34,6 +36,7 @@ import {
   loadAgent,
   loadApplications,
 } from "./screens/applications.tsx";
+import { AuditLogScreen, loadAuditLog } from "./screens/audit-log.tsx";
 import { EmailUnsubscribeScreen } from "./screens/email-unsubscribe.tsx";
 import { InboxScreen } from "./screens/inbox.tsx";
 import { InviteScreen } from "./screens/invite.tsx";
@@ -387,6 +390,18 @@ const agentRoute = createRoute({
   },
 });
 
+const auditLogRoute = createRoute({
+  getParentRoute: () => settingsRoute,
+  path: "/settings/audit-log",
+  validateSearch: auditLogSearchOf,
+  loaderDeps: ({ search }) => ({ query: auditEntriesQueryOf(search) }),
+  loader: ({ context: { queryClient }, deps }) =>
+    loadAuditLog(queryClient, deps.query),
+  component: function AuditLogRoute() {
+    return <AuditLogScreen search={auditLogRoute.useSearch()} />;
+  },
+});
+
 const webhookRoute = createRoute({
   getParentRoute: () => settingsRoute,
   path: "/settings/api/webhooks/$id",
@@ -448,16 +463,22 @@ const routeTree = rootRoute.addChildren([
       webhookRoute,
       applicationsRoute,
       agentRoute,
+      auditLogRoute,
       projectSettingsRoute,
       unknownSettingsRoute,
     ]),
   ]),
 ]);
 
+function stringifySearchKeepingCommas(search: Record<string, unknown>) {
+  return defaultStringifySearch(search).replaceAll("%2C", ",");
+}
+
 export function createAppRouter(queryClient: QueryClient) {
   return createRouter({
     routeTree,
     context: { queryClient },
+    stringifySearch: stringifySearchKeepingCommas,
     defaultPreload: "intent",
     defaultPreloadStaleTime: 0,
     defaultPendingComponent: Pending,
