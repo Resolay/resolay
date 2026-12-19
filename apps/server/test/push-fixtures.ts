@@ -8,6 +8,7 @@ import { expect, onTestFinished } from "vitest";
 import { database } from "../src/db/client.ts";
 import { preparePushKeys } from "../src/push/vapid.ts";
 import { type Credentials, secretKey, send, session } from "./client.ts";
+import { closePool } from "./database.ts";
 import { memberPassword, setUpWorkspace, type Workspace } from "./fixtures.ts";
 import { type Browser, newBrowser } from "./push-browser.ts";
 import { type Receiver, startReceiver } from "./receiver.ts";
@@ -23,7 +24,7 @@ export type PushWorkspace = Workspace & { pushService: Receiver };
 
 export async function pushWorkspace(): Promise<PushWorkspace> {
   const workspace = await setUpWorkspace();
-  onTestFinished(() => workspace.pool.end());
+  onTestFinished(() => closePool(workspace.pool));
   await preparePushKeys(database(workspace.pool), secretKey);
   return { ...workspace, pushService: await startReceiver() };
 }

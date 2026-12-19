@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
 import { ListedUser, RecoveryCodes, TotpStatus } from "@resolay/schema";
 import { sql } from "drizzle-orm";
 import { aroundEach, describe, expect, test, vi } from "vitest";
@@ -20,8 +21,9 @@ import {
   totpStepSeconds,
 } from "../src/auth/totp.ts";
 import { database, one, type Transaction } from "../src/db/client.ts";
+import { updateWorkspaceSettings } from "../src/db/workspace.ts";
 import { type Credentials, type Sent, secretKey, send } from "./client.ts";
-import type { TestDatabase } from "./database.ts";
+import { closePool, createDatabase, type TestDatabase } from "./database.ts";
 import {
   addAgent,
   addUser,
@@ -95,7 +97,7 @@ async function requestDuringChange(
     beforeCommit?: (tx: Transaction) => unknown;
   },
 ): Promise<Sent> {
-  let settled: Promise<unknown> | undefined;
+  let pending: Promise<Sent> | undefined;
   try {
     const { response } = await database(pool).transaction(async (tx) => {
       await lock(tx);
@@ -104,7 +106,8 @@ async function requestDuringChange(
       );
       const { pid } = one(rows);
       const response = request();
-      settled = response.catch(() => {});
+      pending = response;
+      void Promise.allSettled([response]);
       await vi.waitFor(
         async () => {
           const blocked = await pool.query(
@@ -118,11 +121,26 @@ async function requestDuringChange(
       await beforeCommit?.(tx);
       return { response };
     });
-    return await response;
+    return response;
   } finally {
-    await settled;
+    await pending;
   }
 }
+
+test("closing a test pool twice shares the same pending close and calls end once", async () => {
+  const { pool } = await createDatabase();
+  const end = vi.spyOn(pool, "end");
+  const client = await pool.connect();
+  try {
+    const closing = closePool(pool);
+    expect(pool.ended).toBe(false);
+    expect(closePool(pool)).toBe(closing);
+    expect(end).toHaveBeenCalledOnce();
+  } finally {
+    client.release();
+    await closePool(pool);
+  }
+});
 
 describe("two-factor test workspaces", () => {
   let pool: TestDatabase["pool"];
@@ -397,6 +415,38 @@ describe("signing in with two-factor authentication", () => {
     expect(sessions.rowCount).toBe(1);
   });
 
+  test("turning password sign-in off while the break-glass admin waits for the account lock denies login without spending a code or creating a session", async () => {
+    const workspace = await clockedWorkspace();
+    const userId = await adminId(workspace);
+    const { recoveryCodes } = await enroll(
+      workspace,
+      workspace.admin,
+      adminPassword,
+    );
+    const [code = ""] = recoveryCodes;
+    const signedIn = await requestDuringChange(workspace, {
+      lock: (tx) => lockTotpAccount(tx, userId),
+      request: () => signIn(workspace.app, { ...root, code }),
+      beforeCommit: (tx) =>
+        updateWorkspaceSettings(tx, { passwordSignIn: false }),
+    });
+    refusedWith(signedIn, 401, "invalid-credentials");
+    expect(signedIn.sessionId).toBeNull();
+    expect(await lastLoginRow(workspace, root.email)).toEqual({
+      outcome: "denied",
+      user_id: userId,
+      detail: { email: root.email, reason: "local-login-disabled" },
+    });
+    const sessions = await workspace.pool.query(
+      "SELECT 1 FROM web_session WHERE user_id = $1",
+      [userId],
+    );
+    expect(sessions.rowCount).toBe(1);
+    expect(await totpStatus(workspace, workspace.admin)).toMatchObject({
+      recoveryCodesRemaining: recoveryCodes.length,
+    });
+  });
+
   test("a wrong password gives the same response with two-factor authentication off or on, even while enrollment state is locked", async () => {
     const workspace = await clockedWorkspace();
     const userId = await adminId(workspace);
@@ -404,18 +454,29 @@ describe("signing in with two-factor authentication", () => {
     const off = await signIn(workspace.app, attempt);
     refusedWith(off, 401, "invalid-credentials");
     await enroll(workspace, workspace.admin, adminPassword);
-    await database(workspace.pool).transaction(async (tx) => {
-      await lockTotpAccount(tx, userId);
-      await lockEnrolledTotp(tx, userId);
-      let on: Sent | undefined;
-      const response = signIn(workspace.app, attempt).then((sent) => {
-        on = sent;
+    let response: Promise<Sent> | undefined;
+    const timeout = new AbortController();
+    try {
+      await database(workspace.pool).transaction(async (tx) => {
+        await lockTotpAccount(tx, userId);
+        await lockEnrolledTotp(tx, userId);
+        response = signIn(workspace.app, attempt);
+        const on = await Promise.race([
+          response,
+          delay(3000, undefined, { signal: timeout.signal }).then(() => {
+            throw new Error("Wrong-password sign-in waited for the lock");
+          }),
+        ]);
+        expect(on).toMatchObject({
+          status: off.status,
+          body: off.body,
+          sessionId: null,
+        });
       });
-      void response.catch(() => {});
-      await expect
-        .poll(() => on, { timeout: 3000 })
-        .toMatchObject({ status: off.status, body: off.body, sessionId: null });
-    });
+    } finally {
+      timeout.abort();
+      await response;
+    }
   });
 
   test("a sign-in code that ages out while waiting for the two-factor lock is refused", async () => {
@@ -714,6 +775,24 @@ describe("signing in with two-factor authentication", () => {
     expect(await totpStatus(workspace, workspace.admin)).toMatchObject({
       enabled: true,
     });
+  });
+
+  test("a waiting request's rejection surfaces after the lock-holding transaction rolls back", async () => {
+    const workspace = await clockedWorkspace();
+    const userId = await adminId(workspace);
+    const requestFailure = new Error("Sign-in request failed");
+    await expect(
+      requestDuringChange(workspace, {
+        lock: (tx) => lockTotpAccount(tx, userId),
+        request: async () => {
+          await signIn(workspace.app, root);
+          throw requestFailure;
+        },
+        beforeCommit: () => {
+          throw new Error("Account change failed");
+        },
+      }),
+    ).rejects.toBe(requestFailure);
   });
 
   test("each person sees how many of their own recovery codes remain, whatever others have used", async () => {
