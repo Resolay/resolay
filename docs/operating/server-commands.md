@@ -15,6 +15,7 @@ The `admin` commands read the same [configuration](../install/configuration.md) 
 | -------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
 | `resolay-server admin create --email E --handle H` | Creates an admin. Before setup, creates the workspace and its break-glass admin.                     |
 | `resolay-server admin reset-password --email E`    | Sets a new password, ends the user's sessions, and revokes their personal access tokens.             |
+| `resolay-server admin reset-totp --email E`        | Turns off the user's two-factor authentication and deletes their recovery codes.                     |
 | `resolay-server admin break-glass --email E`       | Prints a one-time sign-in link for the active admin E. See [Break-glass](../sign-in/break-glass.md). |
 | `resolay-server admin transfer-break-glass --to E` | Makes another user with a password the break-glass admin, in place of the current one.               |
 | `resolay-server admin deactivate --email E`        | Deactivates any user, the break-glass admin included, and ends their access.                         |

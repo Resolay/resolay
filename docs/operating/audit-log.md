@@ -19,9 +19,20 @@ A workspace admin, with a session or a token that has the `admin` scope. Members
 | `createdBefore` | The entries created before this time.                                                 |
 | `hideSignIns`   | With `true`, everything except the `login` and `ssoLogin` entries that succeeded.     |
 
-An entry's `metadata` holds what the type recorded and its `outcome`: `success`, `failure`, or `denied`. `actor` is `null` for an admin command, a failure, and a refusal.
+An entry's `metadata` holds what the type recorded and its `outcome`: `success`, `failure`, or `denied`. `actor` is `null` for a server CLI command, a failure, and a refusal.
 
 `GET /api/v1/audit-entry-types` lists every type with what it records.
+
+## Two-factor authentication
+
+| Type                      | Records                                                                  |
+| ------------------------- | ------------------------------------------------------------------------ |
+| `totpEnable`              | A person turned on two-factor authentication.                            |
+| `totpDisable`             | A person turned off two-factor authentication.                           |
+| `totpReset`               | An admin or the server CLI removed a person's two-factor authentication. |
+| `recoveryCodesRegenerate` | A person replaced their recovery codes.                                  |
+
+A successful `login` that used two-factor authentication includes `metadata.secondFactor`. Its value is `totp` for an authenticator code or `recoveryCode` for a recovery code. The same field records which code a person used to turn off two-factor authentication.
 
 ## Retention
 

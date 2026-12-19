@@ -565,6 +565,12 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 1024
+          },
+          "code": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "For an account with two-factor authentication on: the six-digit code from the authenticator app, or a recovery code. Six digits are a code, and anything else is a recovery code. Spaces and hyphens are ignored."
           }
         },
         "required": [
@@ -944,6 +950,131 @@
           "authorizationUrl"
         ]
       },
+      "TotpStatus": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Whether the caller has two-factor authentication on."
+          },
+          "createdAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When two-factor authentication was turned on. Null while it is off."
+          },
+          "recoveryCodesRemaining": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "How many of the caller's recovery codes are still unused."
+          }
+        },
+        "required": [
+          "enabled",
+          "createdAt",
+          "recoveryCodesRemaining"
+        ]
+      },
+      "TotpEnrollment": {
+        "type": "object",
+        "properties": {
+          "secret": {
+            "type": "string",
+            "description": "The new secret in base32, to type into an authenticator app by hand."
+          },
+          "otpauthUri": {
+            "type": "string",
+            "description": "The `otpauth://totp/` URI of the secret, to show as a QR code."
+          },
+          "enrollmentToken": {
+            "type": "string",
+            "description": "Send it with a code from the authenticator app to `PUT /api/v1/me/totp` within 10 minutes."
+          }
+        },
+        "required": [
+          "secret",
+          "otpauthUri",
+          "enrollmentToken"
+        ]
+      },
+      "StartTotpEnrollment": {
+        "type": "object",
+        "properties": {
+          "password": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          }
+        },
+        "required": [
+          "password"
+        ]
+      },
+      "RecoveryCodes": {
+        "type": "object",
+        "properties": {
+          "recoveryCodes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Ten recovery codes. Each one signs in once in place of a code from the authenticator app."
+          }
+        },
+        "required": [
+          "recoveryCodes"
+        ]
+      },
+      "EnableTotp": {
+        "type": "object",
+        "properties": {
+          "enrollmentToken": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          },
+          "code": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "The current six-digit code from the authenticator app for the enrollment's secret."
+          }
+        },
+        "required": [
+          "enrollmentToken",
+          "code"
+        ]
+      },
+      "DisableTotp": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "The current six-digit code from the authenticator app, or a recovery code. Spaces and hyphens are ignored."
+          }
+        },
+        "required": [
+          "code"
+        ]
+      },
+      "RegenerateRecoveryCodes": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "The current six-digit code from the authenticator app. A recovery code is not accepted."
+          }
+        },
+        "required": [
+          "code"
+        ]
+      },
       "Invite": {
         "type": "object",
         "properties": {
@@ -1059,6 +1190,25 @@
           "handle",
           "displayName",
           "password"
+        ]
+      },
+      "ListedUser": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/User"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "totpEnabled": {
+                "type": "boolean",
+                "description": "Whether the user has two-factor authentication on."
+              }
+            },
+            "required": [
+              "totpEnabled"
+            ]
+          }
         ]
       },
       "UpdateUser": {
@@ -9600,7 +9750,7 @@
           "metadata": {
             "type": "object",
             "additionalProperties": {},
-            "description": "What the entry recorded. Its keys depend on the type. `outcome` is `success`, `failure`, or `denied`. `userId` names the person acted on when they are not the actor, and `providerId` the identity provider."
+            "description": "What the entry recorded. Its keys depend on the type. `outcome` is `success`, `failure`, or `denied`. `userId` names the person acted on when they are not the actor, and `providerId` the identity provider. A successful `login` with a second factor records `secondFactor` as `totp` for an authenticator code or `recoveryCode` for a recovery code."
           },
           "requestInformation": {
             "type": [
@@ -9906,7 +10056,7 @@
             }
           },
           "401": {
-            "description": "The email or password is wrong.",
+            "description": "invalid-credentials: the email, password, or code is wrong, or the account may not sign in with a password. totp-required: the account has two-factor authentication on, so send the request again with `code`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -9936,7 +10086,7 @@
             }
           },
           "429": {
-            "description": "Too many failed sign-ins from this address. Retry after the `Retry-After` header.",
+            "description": "Too many failed sign-ins from this address or for this email, or too many wrong codes for this account. Retry after the `Retry-After` header.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -10743,6 +10893,378 @@
         }
       }
     },
+    "/api/v1/me/totp": {
+      "get": {
+        "operationId": "getTotp",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Whether the caller has two-factor authentication on, and how many recovery codes remain.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TotpStatus"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is an agent, or the credentials lack the scope this needs.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "operationId": "enableTotp",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EnableTotp"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Two-factor authentication is on. The recovery codes appear only in this response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecoveryCodes"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation, or the enrollment token is expired, damaged, or another person's, with the pointer `/enrollmentToken`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "unauthenticated: no session. invalid-credentials: the code does not match the enrollment's secret.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is an agent or used a token instead of a session, or the origin does not match.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "totp-enabled: two-factor authentication is already on.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is larger than the server reads.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BodyTooLargeProblem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "disableTotp",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DisableTotp"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Two-factor authentication is off, and the recovery codes are deleted. Also the answer when it was already off."
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "unauthenticated: no session. invalid-credentials: the code is wrong or already used.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is an agent or used a token instead of a session, the origin does not match, or the caller is the break-glass admin, who keeps two-factor authentication on (`break-glass-protected`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is larger than the server reads.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BodyTooLargeProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many wrong codes for this account. Retry after the `Retry-After` header.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/me/totp/enrollment": {
+      "post": {
+        "operationId": "startTotpEnrollment",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StartTotpEnrollment"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "A new secret for an authenticator app. Nothing is stored until `PUT /api/v1/me/totp` confirms a code from it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TotpEnrollment"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "unauthenticated: no session. invalid-credentials: the password is wrong, or the caller has no password and signs in only through single sign-on.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is an agent or used a token instead of a session, or the origin does not match.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "totp-enabled: two-factor authentication is already on.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is larger than the server reads.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BodyTooLargeProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many wrong passwords for this account. Retry after the `Retry-After` header.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/me/totp/recovery-codes": {
+      "post": {
+        "operationId": "regenerateRecoveryCodes",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RegenerateRecoveryCodes"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Ten new recovery codes, which replace all the previous ones. They appear only in this response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecoveryCodes"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "unauthenticated: no session. invalid-credentials: the code is wrong, already used, or a recovery code, or two-factor authentication is off.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is an agent or used a token instead of a session, or the origin does not match.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is larger than the server reads.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BodyTooLargeProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many wrong codes for this account. Retry after the `Retry-After` header.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/invites": {
       "get": {
         "operationId": "listInvites",
@@ -11159,7 +11681,7 @@
                     "data": {
                       "type": "array",
                       "items": {
-                        "$ref": "#/components/schemas/User"
+                        "$ref": "#/components/schemas/ListedUser"
                       }
                     },
                     "nextCursor": {
@@ -11298,6 +11820,71 @@
               "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/BodyTooLargeProblem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/users/{id}/totp": {
+      "delete": {
+        "operationId": "resetUserTotp",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "$ref": "#/components/schemas/ActorId"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The user's two-factor authentication is off and their recovery codes are deleted, so they sign in with their password alone and can turn it on again. Also the answer when it was already off."
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is not a workspace admin or used a token instead of a session, the origin does not match, the target is the caller, who turns their own off with `DELETE /api/v1/me/totp`, or the target is the break-glass admin, whose two-factor authentication only the server CLI resets (`break-glass-protected`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such user.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
                 }
               }
             }
