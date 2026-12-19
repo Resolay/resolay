@@ -1,10 +1,16 @@
 import { randomBytes } from "node:crypto";
-import { expect, type Locator, type Page, test } from "@playwright/test";
 import { createInviteRoute, updateUserRoute } from "@resolay/schema";
 import { admin, serverUrl } from "./instance.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
+import {
+  expect,
+  fromItsOwnAddress,
+  type Locator,
+  type Page,
+  test,
+} from "./test.ts";
 
 test.use({ permissions: ["clipboard-read", "clipboard-write"] });
 
@@ -104,6 +110,7 @@ test("an admin invites a member and copies the link shown once, and after the pe
   await expect(roleOf(pending)).toHaveText("Member");
 
   const elsewhere = await browser.newContext({ baseURL: serverUrl.origin });
+  await fromItsOwnAddress(elsewhere);
   const invitee = await elsewhere.newPage();
   await invitee.goto(link);
   await invitee.getByLabel("Your name").fill(`Invitee ${id}`);
@@ -146,6 +153,7 @@ test("revoking an invite removes it from the list and its link stops working", a
   await expect(row).toHaveCount(0);
 
   const elsewhere = await browser.newContext({ baseURL: serverUrl.origin });
+  await fromItsOwnAddress(elsewhere);
   const invitee = await elsewhere.newPage();
   await invitee.goto(invite.url);
   await expect(

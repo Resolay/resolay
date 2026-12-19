@@ -1,5 +1,4 @@
 import { randomBytes } from "node:crypto";
-import { expect, type Locator, type Page, test } from "@playwright/test";
 import {
   createProjectRoute,
   createTaskRoute,
@@ -15,6 +14,7 @@ import {
 import type { Client } from "@resolay/sdk";
 import { newReader, type Reader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
+import { expect, type Locator, type Page, test } from "./test.ts";
 import { openWorkspaceMenu } from "./workspace-menu.ts";
 
 function suffix() {

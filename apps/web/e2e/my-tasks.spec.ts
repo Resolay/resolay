@@ -1,5 +1,4 @@
 import { randomBytes } from "node:crypto";
-import { expect, type Page, test } from "@playwright/test";
 import {
   createCommentRoute,
   createTaskRoute,
@@ -11,6 +10,7 @@ import {
 import type { Client } from "@resolay/sdk";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
+import { expect, type Page, test } from "./test.ts";
 
 function suffix() {
   return randomBytes(3).toString("hex");

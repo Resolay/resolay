@@ -1,5 +1,4 @@
 import { randomBytes } from "node:crypto";
-import { expect, type Locator, type Page, test } from "@playwright/test";
 import {
   createAgentRoute,
   createCommentRoute,
@@ -17,6 +16,7 @@ import type { Client } from "@resolay/sdk";
 import { agentApi } from "./api.ts";
 import { newReader, type Reader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
+import { expect, type Locator, type Page, test } from "./test.ts";
 
 const offlineMessage = "You're offline. Showing saved data.";
 

@@ -1,8 +1,8 @@
-import { expect, test } from "@playwright/test";
 import { createProjectRoute, createTaskRoute } from "@resolay/schema";
 import { signedInApi } from "./api.ts";
 import { admin } from "./instance.ts";
 import { signIn } from "./sign-in.ts";
+import { expect, test } from "./test.ts";
 
 test("a project admin changes the key, and the old task and project URLs open under the new key", async ({
   page,

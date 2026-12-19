@@ -1,4 +1,3 @@
-import { expect, type Page, test } from "@playwright/test";
 import {
   createTaskRoute,
   getTaskRoute,
@@ -10,6 +9,7 @@ import type { Client } from "@resolay/sdk";
 import { signedInApi } from "./api.ts";
 import { admin, serverUrl } from "./instance.ts";
 import { signIn } from "./sign-in.ts";
+import { expect, type Page, test } from "./test.ts";
 
 async function newTask(api: Client, title: string, description = "") {
   const [project] = await api.requestAll(listProjectsRoute);

@@ -1,8 +1,8 @@
-import { expect, test } from "@playwright/test";
 import { createInviteRoute, listProjectsRoute } from "@resolay/schema";
 import { signedInApi } from "./api.ts";
 import { admin } from "./instance.ts";
 import { signIn } from "./sign-in.ts";
+import { expect, test } from "./test.ts";
 
 const member = {
   displayName: "Bob Builder",

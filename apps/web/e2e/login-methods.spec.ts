@@ -1,5 +1,4 @@
 import { randomBytes } from "node:crypto";
-import { expect, type Page, test } from "@playwright/test";
 import {
   createInviteRoute,
   deleteIdentityProviderRoute,
@@ -13,6 +12,7 @@ import { withEnabledProvider } from "./enabled-provider.ts";
 import { admin } from "./instance.ts";
 import { signIn } from "./sign-in.ts";
 import { holdingSignInPolicy } from "./sign-in-policy-lock.ts";
+import { expect, type Page, test } from "./test.ts";
 import { openSettings } from "./workspace-menu.ts";
 
 async function openSecurity(page: Page) {

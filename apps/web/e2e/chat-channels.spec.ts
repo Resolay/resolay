@@ -1,7 +1,6 @@
 import { once } from "node:events";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { expect, test } from "@playwright/test";
 import {
   createAgentRoute,
   createTaskRoute,
@@ -13,6 +12,7 @@ import {
 import { agentApi, signedInApi } from "./api.ts";
 import { admin } from "./instance.ts";
 import { signIn } from "./sign-in.ts";
+import { expect, test } from "./test.ts";
 import { openWorkspaceMenu } from "./workspace-menu.ts";
 
 async function firstProject() {

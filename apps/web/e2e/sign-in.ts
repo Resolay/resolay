@@ -1,13 +1,10 @@
-import { expect, type Page } from "@playwright/test";
-import { fromItsOwnAddress } from "./instance.ts";
+import { expect, fromItsOwnAddress, type Page } from "./test.ts";
 
 export async function signIn(
   page: Page,
   credentials: { email: string; password: string },
 ) {
-  await page
-    .context()
-    .setExtraHTTPHeaders(Object.fromEntries([fromItsOwnAddress()]));
+  await fromItsOwnAddress(page.context());
   await page.goto("/sign-in");
   await page.getByLabel("Email").fill(credentials.email);
   await page.getByLabel("Password").fill(credentials.password);

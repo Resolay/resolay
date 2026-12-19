@@ -1,8 +1,8 @@
-import { expect, test } from "@playwright/test";
 import { createTaskRoute, listProjectsRoute, meRoute } from "@resolay/schema";
 import { signedInApi } from "./api.ts";
 import { authMarkThemes, expectAuthMark, lookOf } from "./auth-mark.ts";
 import { admin, setupToken, workspaceName } from "./instance.ts";
+import { expect, test } from "./test.ts";
 import { openWorkspaceMenu } from "./workspace-menu.ts";
 
 for (const theme of authMarkThemes) {

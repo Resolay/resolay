@@ -11,9 +11,11 @@ export const serverUrl = new URL(
 
 export const trustedProxy = serverUrl.hostname;
 
-export function fromItsOwnAddress(): [name: string, address: string] {
+export const forwardedFor = "x-forwarded-for";
+
+export function ownAddress(): string {
   const group = () => randomInt(1, 0x10000).toString(16);
-  return ["x-forwarded-for", `2001:db8:${group()}:${group()}::1`];
+  return `2001:db8:${group()}:${group()}::1`;
 }
 
 export const setupToken = "e2e-setup-token-0123456789";

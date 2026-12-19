@@ -1,10 +1,10 @@
-import { expect, type Locator, type Page, test } from "@playwright/test";
 import { getWorkspaceRoute, updateWorkspaceRoute } from "@resolay/schema";
 import type { Client } from "@resolay/sdk";
 import { answered } from "./api.ts";
 import { admin, workspaceName } from "./instance.ts";
 import { workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
+import { expect, type Locator, type Page, test } from "./test.ts";
 import { openSettings } from "./workspace-menu.ts";
 
 const defaults = {

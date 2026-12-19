@@ -1,9 +1,9 @@
 import { createHmac, hkdfSync } from "node:crypto";
-import { expect, type Page, test } from "@playwright/test";
 import { meRoute } from "@resolay/schema";
 import { signedInApi } from "./api.ts";
 import { admin, secretKeyVariable } from "./instance.ts";
 import { signIn } from "./sign-in.ts";
+import { expect, type Page, test } from "./test.ts";
 
 test.use({ serviceWorkers: "block" });
 

@@ -5,7 +5,7 @@ import {
   sessionCookieName,
 } from "@resolay/schema";
 import { type Client, createClient } from "@resolay/sdk";
-import { fromItsOwnAddress, serverUrl } from "./instance.ts";
+import { forwardedFor, ownAddress, serverUrl } from "./instance.ts";
 
 export function answered(page: Page, method: string, path: RegExp) {
   return page.waitForResponse(
@@ -15,16 +15,15 @@ export function answered(page: Page, method: string, path: RegExp) {
   );
 }
 
-export async function signedInApi(credentials: {
-  email: string;
-  password: string;
-}): Promise<Client> {
+export async function signedInApi(
+  credentials: { email: string; password: string },
+  address: string = ownAddress(),
+): Promise<Client> {
   let session: string | null = null;
-  const address = fromItsOwnAddress();
   const fetchAsBrowser: typeof fetch = async (input, init) => {
     const headers = new Headers(init?.headers);
     headers.set("origin", serverUrl.origin);
-    headers.set(...address);
+    headers.set(forwardedFor, address);
     if (session !== null) headers.set("cookie", session);
     const response = await fetch(input, { ...init, headers });
     const issued = response.headers
@@ -48,7 +47,7 @@ export async function agentApi(
   const response = await fetch(new URL("/oauth/token", serverUrl), {
     method: "POST",
     headers: {
-      ...Object.fromEntries([fromItsOwnAddress()]),
+      [forwardedFor]: ownAddress(),
       authorization: `Basic ${btoa(`${clientId}:${clientSecret}`)}`,
       "content-type": "application/x-www-form-urlencoded",
     },

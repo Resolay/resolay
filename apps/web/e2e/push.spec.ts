@@ -2,13 +2,13 @@ import { createECDH, randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { expect, type Page, test } from "@playwright/test";
 import { instanceRoute, listPushSubscriptionsRoute } from "@resolay/schema";
 import { createClient } from "@resolay/sdk";
 import { answered } from "./api.ts";
 import { serverUrl } from "./instance.ts";
 import { newReader, type Reader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
+import { expect, type Page, test } from "./test.ts";
 
 test.use({ channel: "chromium" });
 

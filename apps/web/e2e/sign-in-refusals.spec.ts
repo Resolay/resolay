@@ -1,4 +1,3 @@
-import { expect, test } from "@playwright/test";
 import {
   problemCatalog,
   problemMediaType,
@@ -7,6 +6,7 @@ import {
 } from "@resolay/schema";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
+import { expect, test } from "./test.ts";
 
 test.use({ serviceWorkers: "block" });
 

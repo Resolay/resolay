@@ -1,4 +1,3 @@
-import { expect, type Page, test } from "@playwright/test";
 import {
   createCommentRoute,
   createTaskRoute,
@@ -10,6 +9,7 @@ import { answered } from "./api.ts";
 import { admin } from "./instance.ts";
 import { newReader, type Reader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
+import { expect, type Page, test } from "./test.ts";
 
 async function setUp() {
   const { api, project } = await workspace();
