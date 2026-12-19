@@ -42,6 +42,7 @@ test("a client error is not retried", () => {
 });
 
 describe("apiFetch", () => {
+  const origin = "https://resolay.example.test";
   const tasksUrl = "/api/v1/tasks?holder=me";
   const comment = { method: "POST", body: "{}" };
 
@@ -50,7 +51,14 @@ describe("apiFetch", () => {
       onLine,
       serviceWorker: { controller: controlled ? {} : null },
     });
-    vi.stubGlobal("location", { href: "https://resolay.example.test/" });
+    vi.stubGlobal("location", { href: `${origin}/`, origin });
+  }
+
+  function theWorkerIsReplaced() {
+    vi.stubGlobal("navigator", {
+      onLine: true,
+      serviceWorker: { controller: {} },
+    });
   }
 
   function theNetwork(answer: () => Promise<Response>) {
@@ -152,23 +160,110 @@ describe("apiFetch", () => {
     expect(connectivity.current()).toBe("online");
   });
 
-  test.each([
+  test.each<[string, RequestInfo, RequestInit, boolean]>([
     ["on a route the worker does not save", "/api/v1/me/tokens", {}, true],
     ["on a write", tasksUrl, comment, true],
     ["on a page no worker controls", tasksUrl, {}, false],
+    [
+      "on another origin",
+      "https://other.example.test/api/v1/tasks?holder=me",
+      {},
+      true,
+    ],
+    [
+      "on a write given as a Request",
+      new Request(`${origin}${tasksUrl}`, comment),
+      {},
+      true,
+    ],
+    [
+      "on a Request that carries an authorization header",
+      new Request(`${origin}${tasksUrl}`, {
+        headers: { authorization: "Bearer token" },
+      }),
+      {},
+      true,
+    ],
+    [
+      "when init turns a Request into a write",
+      new Request(`${origin}${tasksUrl}`),
+      comment,
+      true,
+    ],
   ])(
     "the saved answer header is ignored %s",
-    async (_, url, init, controlled) => {
+    async (_, input, init, controlled) => {
       inABrowser({ controlled });
       answers(200, { [savedAnswerHeader]: "network" });
-      await apiFetch(url, init);
+      await apiFetch(input, init);
       expect(connectivity.current()).toBe("online");
     },
   );
+
+  test("the saved answer header is ignored when another worker took control of the page during the request", async () => {
+    inABrowser();
+    theNetwork(async () => {
+      theWorkerIsReplaced();
+      return new Response(null, {
+        headers: { [savedAnswerHeader]: "network" },
+      });
+    });
+    await apiFetch(tasksUrl);
+    expect(connectivity.current()).toBe("online");
+  });
+
+  test("the saved answer header counts on a Request whose own method and headers the worker saves", async () => {
+    inABrowser();
+    answers(200, { [savedAnswerHeader]: "server" });
+    await apiFetch(new Request(`${origin}${tasksUrl}`));
+    expect(connectivity.current()).toBe("server-not-responding");
+  });
+
+  test("a write given as a Request is not sent while offline", async () => {
+    inABrowser({ onLine: false });
+    const send = answers(201);
+    await expect(
+      apiFetch(new Request(`${origin}${tasksUrl}`, comment)),
+    ).rejects.toThrow(offlineMessage);
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  test("init's GET overrides a Request's write method, so the read is sent while offline", async () => {
+    inABrowser({ onLine: false });
+    const send = answers(200);
+    await apiFetch(new Request(`${origin}${tasksUrl}`, comment), {
+      method: "get",
+      body: null,
+    });
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  test("a saved answer that arrives after a later request got an answer from the network does not count as offline", async () => {
+    inABrowser();
+    let answerTheSlowRequest = (_: Response) => {};
+    theNetwork(
+      () =>
+        new Promise<Response>((resolve) => {
+          answerTheSlowRequest = resolve;
+        }),
+    );
+    const slow = apiFetch(tasksUrl);
+    answers(200);
+    await apiFetch(tasksUrl);
+    answerTheSlowRequest(
+      new Response(null, { headers: { [savedAnswerHeader]: "network" } }),
+    );
+    await slow;
+    expect(connectivity.current()).toBe("online");
+  });
 });
 
 test("the unread badge asks for one page of 100 and shows 99+ without following the next page", async () => {
   const requested: string[] = [];
+  vi.stubGlobal("location", {
+    href: "https://resolay.example.test/",
+    origin: "https://resolay.example.test",
+  });
   vi.stubGlobal("fetch", async (url: string) => {
     requested.push(url);
     return Response.json({

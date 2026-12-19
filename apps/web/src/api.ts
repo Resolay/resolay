@@ -55,11 +55,15 @@ import {
 } from "@tanstack/react-query";
 import type { AuditEntriesQuery } from "./audit-log.ts";
 import { forgetComposeDraft } from "./compose-draft.ts";
-import { connectivity, evidenceOf } from "./connectivity.ts";
+import {
+  connectivity,
+  evidenceOf,
+  workerSavesTheRequest,
+} from "./connectivity.ts";
 import { type Display, type DisplayView, sortOf } from "./display-options.ts";
 import { unreadBadgeOf, unreadBadgePageSize } from "./inbox.ts";
 import { type MyTasksView, myTasksRequests } from "./my-tasks.ts";
-import { offlineRuleFor } from "./offline.ts";
+import type { OfflineRequest } from "./offline.ts";
 import { mergeInSortOrder, uniqueById } from "./task-list.ts";
 import { deliveriesPageSize, olderDeliveriesBefore } from "./webhooks.ts";
 
@@ -68,43 +72,50 @@ export const offlineMessage = "You're offline. Showing saved data.";
 export const serverNotRespondingMessage =
   "Resolay isn't responding. Showing saved data.";
 
-function theWorkerSaves(
+function requestAsSent(
   input: RequestInfo | URL,
   init: RequestInit | undefined,
-): boolean {
-  if (!navigator.serviceWorker?.controller) return false;
-  const request = {
-    method: init?.method ?? "GET",
-    url: new URL(input instanceof Request ? input.url : input, location.href)
-      .href,
-    headers: new Headers(init?.headers),
+): OfflineRequest {
+  const given = input instanceof Request ? input : null;
+  return {
+    method: (init?.method ?? given?.method ?? "GET").toUpperCase(),
+    url: new URL(
+      given === null ? (input as string | URL) : given.url,
+      location.href,
+    ).href,
+    headers: new Headers(init?.headers ?? given?.headers),
   };
-  return offlineRuleFor(request) !== null;
 }
 
-let answersFromTheNetwork = 0;
+function controllingWorker(): ServiceWorker | null {
+  return navigator.serviceWorker?.controller ?? null;
+}
 
 export const apiFetch: typeof fetch = async (input, init) => {
-  const isWrite = (init?.method ?? "GET") !== "GET";
+  const request = requestAsSent(input, init);
+  const isWrite = request.method !== "GET";
   if (isWrite && connectivity.current() === "offline") {
     throw new Error(offlineMessage);
   }
-  const answersWhenSent = answersFromTheNetwork;
+  const workerWhenSent = controllingWorker();
+  const workerSaves =
+    workerWhenSent !== null && workerSavesTheRequest(request, location.origin);
+  const sent = connectivity.requestSent();
   let response: Response;
   try {
     response = await fetch(input, init);
   } catch (error) {
     if (!(error instanceof TypeError)) throw error;
-    if (answersFromTheNetwork === answersWhenSent) {
-      connectivity.observe({ kind: "network-failure" });
-    }
+    connectivity.observe({ kind: "network-failure", request: sent });
     throw isWrite ? new Error(offlineMessage) : error;
   }
-  const evidence = evidenceOf(response, {
-    answeredByTheSavingWorker: theWorkerSaves(input, init),
-  });
-  if (evidence.kind === "network-answer") answersFromTheNetwork += 1;
-  connectivity.observe(evidence);
+  connectivity.observe(
+    evidenceOf(response, {
+      request: sent,
+      answeredByTheSavingWorker:
+        workerSaves && controllingWorker() === workerWhenSent,
+    }),
+  );
   return response;
 };
 

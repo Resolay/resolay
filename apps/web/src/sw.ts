@@ -32,12 +32,16 @@ const openedTasksKey = "/offline/opened-tasks";
 let session = 0;
 let pendingWrites: Promise<unknown> = Promise.resolve();
 
-function writeInOrder(write: (cache: Cache) => Promise<void>): Promise<void> {
-  const written = pendingWrites.then(async () =>
-    write(await caches.open(apiCacheName)),
+function afterPendingWrites<T>(use: (cache: Cache) => Promise<T>): Promise<T> {
+  const used = pendingWrites.then(async () =>
+    use(await caches.open(apiCacheName)),
   );
-  pendingWrites = written.catch(() => {});
-  return written;
+  pendingWrites = used.catch(() => {});
+  return used;
+}
+
+async function fromTheNetwork(request: Request | string): Promise<Response> {
+  return withoutSavedAnswerHeader(await fetch(request));
 }
 
 self.addEventListener("install", (event) => {
@@ -69,7 +73,7 @@ self.addEventListener("fetch", (event) => {
   if (request.mode === "navigate") {
     if (!url.pathname.startsWith("/api/")) {
       event.respondWith(
-        fetch(request).then(
+        fromTheNetwork(request).then(
           (response) =>
             isServerError(response.status) ? fromPrecache(appShell) : response,
           () => fromPrecache(appShell),
@@ -135,16 +139,16 @@ async function openAt(url: string): Promise<void> {
 }
 
 async function fetchThenForgetThePerson(event: FetchEvent): Promise<Response> {
-  const response = await fetch(event.request);
+  const response = await fromTheNetwork(event.request);
   session += 1;
-  event.waitUntil(writeInOrder(forgetThePerson));
+  event.waitUntil(afterPendingWrites(forgetThePerson));
   return response;
 }
 
 async function fromPrecache(request: Request | string): Promise<Response> {
   return (
     (await caches.match(request, { cacheName: precache.name })) ??
-    fetch(request)
+    fromTheNetwork(request)
   );
 }
 
@@ -156,25 +160,31 @@ async function networkFirst(
   const startedIn = session;
   let response: Response;
   try {
-    response = withoutSavedAnswerHeader(await fetch(request));
+    response = await fromTheNetwork(request);
   } catch (error) {
-    const saved = await savedAnswer(request, "network");
+    const saved = await savedInTheSameSession(request, "network", startedIn);
     if (saved === null) throw error;
     return saved;
   }
   if (isServerError(response.status)) {
-    return (await savedAnswer(request, "server")) ?? response;
+    return (
+      (await savedInTheSameSession(request, "server", startedIn)) ?? response
+    );
   }
   event.waitUntil(save(request, response.clone(), rule, startedIn));
   return response;
 }
 
-async function savedAnswer(
+function savedInTheSameSession(
   request: Request,
   reason: SavedAnswerReason,
+  startedIn: number,
 ): Promise<Response | null> {
-  const saved = await caches.match(request, { cacheName: apiCacheName });
-  return saved === undefined ? null : savedAnswerBecause(saved, reason);
+  return afterPendingWrites(async (cache) => {
+    if (startedIn !== session) return null;
+    const saved = await cache.match(request);
+    return saved === undefined ? null : savedAnswerBecause(saved, reason);
+  });
 }
 
 function save(
@@ -183,7 +193,7 @@ function save(
   rule: OfflineRule,
   startedIn: number,
 ): Promise<void> {
-  return writeInOrder(async (cache) => {
+  return afterPendingWrites(async (cache) => {
     if (startedIn !== session) return;
     if (rule.kind === "owner") {
       await saveSignedInUser(cache, request, response);
