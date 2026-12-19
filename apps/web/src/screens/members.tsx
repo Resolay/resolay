@@ -1,6 +1,7 @@
 import {
   createInviteRoute,
   deleteInviteRoute,
+  resetUserTotpRoute,
   type UpdateUser,
   type User,
   updateUserRoute,
@@ -192,6 +193,7 @@ function MembersTable({ shown }: { shown: readonly MemberRow[] }) {
             <th className={cell}>Name</th>
             <th className={cell}>Role</th>
             <th className={cell}>Status</th>
+            <th className={`${cell} ${wideOnly}`}>Two-factor</th>
             <th className={`${cell} ${wideOnly}`}>Joined</th>
             <th className={cell}>
               <span className="sr-only">Actions</span>
@@ -210,6 +212,13 @@ function MembersTable({ shown }: { shown: readonly MemberRow[] }) {
               <td className={cell}>{roleLabels[roleOf(row)]}</td>
               <td className={`${cell} ${statusTones[row.status]}`}>
                 {statusLabels[row.status]}
+              </td>
+              <td className={`${cell} ${wideOnly}`}>
+                {row.kind === "person"
+                  ? row.user.totpEnabled
+                    ? "On"
+                    : "Off"
+                  : null}
               </td>
               <td className={`${cell} ${wideOnly}`}>
                 {row.kind === "person" ? (
@@ -264,6 +273,9 @@ function Name({ row }: { row: MemberRow }) {
       <div className="mt-0.5 text-xs text-ink-muted">@{user.handle}</div>
       <div className="mt-0.5 text-xs text-ink-muted">
         <EmailAddress email={user.email} />
+      </div>
+      <div className="mt-0.5 text-xs text-ink-muted @xl:hidden">
+        {user.totpEnabled ? "Two-factor on" : "Two-factor off"}
       </div>
       {lock === "break-glass" ? (
         <p className="mt-0.5 w-0 min-w-full text-xs text-ink-muted">
@@ -368,6 +380,23 @@ function dialogOf(
             confirm="Unsuspend"
             stale={shownPeople}
             write={() => updateUser(action.user, { deactivated: false })}
+            onDone={onDone}
+          />
+        ),
+      };
+    case "reset-two-factor":
+      return {
+        title: "Reset two-factor authentication",
+        description: `${action.user.displayName} signs in with their password alone and can turn two-factor authentication on again. Their recovery codes stop working.`,
+        body: (
+          <Confirm
+            confirm="Reset"
+            stale={[usersQuery.queryKey]}
+            write={() =>
+              api.request(resetUserTotpRoute, {
+                params: { id: action.user.id },
+              })
+            }
             onDone={onDone}
           />
         ),

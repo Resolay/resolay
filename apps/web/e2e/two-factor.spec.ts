@@ -362,6 +362,54 @@ test("at 390 pixels wide the QR code, the setup key and the recovery codes fit t
   await expectNoHorizontalScroll(page);
 });
 
+test("an admin resets a member's two-factor authentication from Members, the row then shows it off and offers no reset, and the member signs in with the password alone", async ({
+  page,
+  browser,
+}) => {
+  const reader = await newPerson();
+  await turnOnTwoFactor(reader);
+  const name = reader.user.displayName;
+  await signIn(page, admin);
+  await page.goto("/settings/members");
+  const table = page.getByRole("table", { name: "Members" });
+  const row = table.getByRole("row").filter({
+    has: page.getByText(reader.user.email, { exact: true }),
+  });
+  const twoFactor = row.locator("td:nth-child(4)");
+  await expect(twoFactor).toHaveText("On");
+  const actions = row.getByRole("button", { name: `Actions for ${name}` });
+
+  await actions.click();
+  await expect(page.getByRole("menuitem")).toHaveText([
+    "Change role…",
+    "Suspend user…",
+    "Reset two-factor authentication…",
+  ]);
+  await page
+    .getByRole("menuitem", { name: "Reset two-factor authentication…" })
+    .click();
+  const dialog = page.getByRole("dialog", {
+    name: "Reset two-factor authentication",
+  });
+  await expect(dialog).toHaveAccessibleDescription(
+    `${name} signs in with their password alone and can turn two-factor authentication on again. Their recovery codes stop working.`,
+  );
+  await dialog.getByRole("button", { name: "Reset", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(twoFactor).toHaveText("Off");
+  await expect(actions).toBeFocused();
+  await actions.click();
+  await expect(page.getByRole("menuitem")).toHaveText([
+    "Change role…",
+    "Suspend user…",
+  ]);
+  await page.keyboard.press("Escape");
+
+  const elsewhere = await browser.newContext({ baseURL: serverUrl.origin });
+  await signIn(await elsewhere.newPage(), reader.credentials);
+  await elsewhere.close();
+});
+
 test("the break-glass admin without two-factor authentication sees a banner on every page, wide and narrow, whose link opens Security & access, and a member never sees it nor asks for its status", async ({
   page,
   browser,
