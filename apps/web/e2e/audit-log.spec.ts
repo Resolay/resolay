@@ -102,7 +102,7 @@ test("an admin sees a person's sign-in and the role change they made, newest fir
   );
 });
 
-test("choosing a person and two types keeps only that person's entries of those types, the URL holds the filters in readable form, and a reload keeps them", async ({
+test("choosing a person and two types keeps only that person's entries of those types, the URL holds the filters, and a reload keeps them", async ({
   page,
 }) => {
   const { changer } = await aRoleChange();
@@ -137,7 +137,7 @@ test("choosing a person and two types keeps only that person's entries of those 
     .getByRole("menuitemcheckbox", { name: "inviteAccept", exact: true })
     .click();
   await page.keyboard.press("Escape");
-  const filtered = `/settings/audit-log?type=inviteAccept,userUpdate&actor=${changer.user.id}`;
+  const filtered = `/settings/audit-log?type=inviteAccept%2CuserUpdate&actor=${changer.user.id}`;
   await expect(page).toHaveURL(filtered);
   await expect(cellOf(entries, "Type")).toHaveText([
     "userUpdate",

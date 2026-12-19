@@ -9,7 +9,6 @@ import {
   createRootRouteWithContext,
   createRoute,
   createRouter,
-  defaultStringifySearch,
   Outlet,
   redirect,
 } from "@tanstack/react-router";
@@ -470,15 +469,10 @@ const routeTree = rootRoute.addChildren([
   ]),
 ]);
 
-function stringifySearchKeepingCommas(search: Record<string, unknown>) {
-  return defaultStringifySearch(search).replaceAll("%2C", ",");
-}
-
 export function createAppRouter(queryClient: QueryClient) {
   return createRouter({
     routeTree,
     context: { queryClient },
-    stringifySearch: stringifySearchKeepingCommas,
     defaultPreload: "intent",
     defaultPreloadStaleTime: 0,
     defaultPendingComponent: Pending,

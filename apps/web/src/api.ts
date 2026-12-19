@@ -410,8 +410,7 @@ export function auditEntriesQuery(query: AuditEntriesQuery) {
     queryKey: ["admin", "audit-entries", query],
     queryFn: ({ signal, pageParam }) =>
       api.request(listAuditEntriesRoute, {
-        query:
-          pageParam === undefined ? query : { ...query, cursor: pageParam },
+        query: { ...query, cursor: pageParam },
         signal,
       }),
     initialPageParam: undefined as string | undefined,

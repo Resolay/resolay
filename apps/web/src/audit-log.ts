@@ -24,12 +24,6 @@ export function auditTypesOf(list: unknown): AuditEntryType[] {
 
 const calendarDay = /^(\d{4})-(\d{2})-(\d{2})$/;
 
-function localMidnight(year: number, monthIndex: number, date: number): Date {
-  const midnight = new Date(2000, 0, 1);
-  midnight.setFullYear(year, monthIndex, date);
-  return midnight;
-}
-
 function localMidnightOf(day: unknown, daysLater: number): Date | null {
   if (typeof day !== "string") return null;
   const match = calendarDay.exec(day);
@@ -37,7 +31,8 @@ function localMidnightOf(day: unknown, daysLater: number): Date | null {
   const year = Number(match[1]);
   const monthIndex = Number(match[2]) - 1;
   const date = Number(match[3]);
-  const midnight = localMidnight(year, monthIndex, date);
+  const midnight = new Date(2000, 0, 1);
+  midnight.setFullYear(year, monthIndex, date);
   if (
     midnight.getFullYear() !== year ||
     midnight.getMonth() !== monthIndex ||
@@ -45,7 +40,8 @@ function localMidnightOf(day: unknown, daysLater: number): Date | null {
   ) {
     return null;
   }
-  return localMidnight(year, monthIndex, date + daysLater);
+  midnight.setDate(date + daysLater);
+  return midnight;
 }
 
 function isCalendarDay(value: unknown): value is string {
@@ -96,8 +92,6 @@ export function outcomeOf(
   return auditOutcomes.find((outcome) => outcome === metadata.outcome) ?? null;
 }
 
-export type MetadataField = { key: string; value: string };
-
 const keysNamingSomeone = new Set(["userId", "providerId"]);
 
 function shownValueOf(value: unknown): string {
@@ -109,7 +103,7 @@ function shownValueOf(value: unknown): string {
 export function metadataFieldsOf(
   metadata: AuditEntry["metadata"],
   names: ReadonlyMap<string, string>,
-): MetadataField[] {
+): { key: string; value: string }[] {
   return Object.entries(metadata)
     .filter(([key]) => key !== "outcome")
     .map(([key, value]) => ({

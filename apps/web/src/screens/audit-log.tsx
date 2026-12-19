@@ -27,6 +27,7 @@ import {
   outcomeOf,
 } from "../audit-log.ts";
 import { Button } from "../ui/button.tsx";
+import { Chevron } from "../ui/chevron.tsx";
 import { EmptyState } from "../ui/empty-state.tsx";
 import { SelectField } from "../ui/fields.tsx";
 import { FormAlert } from "../ui/form-alert.tsx";
@@ -161,16 +162,7 @@ function TypeFilter({
           <span className="truncate">
             {chosen.length === 0 ? "All types" : chosen.join(", ")}
           </span>
-          <svg viewBox="0 0 16 16" aria-hidden className="size-3.5 shrink-0">
-            <path
-              d="m4 6 4 4 4-4"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.5"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-          </svg>
+          <Chevron />
         </MenuTrigger>
         <MenuContent
           align="start"
