@@ -12,7 +12,7 @@ Token scopes are `read`, `tasks:write`, `comments:write`, `webhooks:manage`, and
 
 ## Rate limits
 
-Every request to a path under `/api/v1/` or `/oauth/` counts against an hourly limit. A path that differs only by letter case or by repeated slashes, such as `/API/v1/me` or `/api//v1/me`, counts too. It is not an API route, so it gets the answer of any unknown path: the web app's page, or `404` where the web app is not installed. A request refused for its `Origin` counts as well.
+Every request to a path under `/api/v1/` or `/oauth/` counts against an hourly limit. A path that differs only by letter case or repeated slashes, such as `/API/v1/me`, `/api/V1/me`, or `/api//v1/me`, is counted once. If it still begins with lowercase `/api/`, the API answers with its `404` problem. If it does not, the web app serves its page when installed, and the server answers `404` otherwise. A request refused for its `Origin` counts as well.
 
 | Caller                                                     | Requests per hour | Counted per                                          |
 | ---------------------------------------------------------- | ----------------- | ---------------------------------------------------- |
@@ -27,7 +27,7 @@ Every request to a path under `/api/v1/` or `/oauth/` counts against an hourly l
 - **Token endpoints.** `/oauth/token` and `/oauth/revoke` count per client address, also when the client ID and secret are right, because the request carries no access token. Over the limit they answer `429` with `{ "error": "invalid_request", "error_description": "Rate limited" }` and `Retry-After`. Any other path under `/oauth/` counts like a path under `/api/v1/`.
 - **Not counted.** Requests with a valid session cookie, the web app's pages and static files, `/healthz`, and `/readyz`.
 - **Client address.** Behind a reverse proxy, set `RESOLAY_TRUSTED_PROXIES`, as [Put a reverse proxy with TLS in front](install/reverse-proxy.md) describes. Without it, every client shares the proxy's address and its 600 requests an hour.
-- **Cleanup.** Every process that serves the API deletes, once a minute, the counters of callers that sent nothing for an hour and five minutes. The five minutes allow for server clocks that differ; keep the clocks of several API processes within that. It needs no process with the role `worker`.
+- **Cleanup.** Every process that serves the API deletes, once a minute, the counters of callers that sent nothing for an hour and five minutes. The five minutes allow for server clocks that differ. Each API process refills buckets by its own clock, so a process whose clock runs ahead refills them early; keep the clocks of several API processes in sync, for example with NTP. It needs no process with the role `worker`.
 - **Test push.** `POST /api/v1/me/push-subscriptions/test` allows three requests a minute. Its answers carry `X-RateLimit-Endpoint-Requests-Limit`, `X-RateLimit-Endpoint-Requests-Remaining`, `X-RateLimit-Endpoint-Requests-Reset` in UTC epoch milliseconds, and `X-RateLimit-Endpoint-Name: pushSubscriptionTest`.
 
 The failed sign-in limits under [Authentication](#authentication) apply as well, and answer `429` with the problem type `urn:resolay:problem:too-many-attempts`.
