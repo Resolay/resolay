@@ -11,12 +11,17 @@ Every change appends events to one ordered log. Each event has a `seq` that is g
 
 ## Outbound address rule
 
-Webhook and chat integration URLs must use `https`, and the server refuses to connect to loopback, private, link-local, and shared ranges (`127.0.0.0/8`, `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `100.64.0.0/10`, `169.254.0.0/16`, `0.0.0.0/8`, `::1`, `::`, `fc00::/7`, `fe80::/10`, and their IPv4-mapped forms). It checks the address it actually connects to on every send, and once when a URL is saved. To allow a destination on your network, list it in `RESOLAY_EGRESS_ALLOW`, comma-separated:
+Webhook, chat integration, and push subscription URLs and identity provider issuers follow this rule. They must use `https`, subject to the exceptions below. The server refuses to connect to loopback, private, link-local, shared, reserved, and multicast addresses:
+
+- IPv4: `0.0.0.0/8`, `10.0.0.0/8`, `100.64.0.0/10`, `127.0.0.0/8`, `169.254.0.0/16`, `172.16.0.0/12`, `192.0.0.0/24`, `192.168.0.0/16`, `198.18.0.0/15`, `224.0.0.0/4`, and `240.0.0.0/4`, also in their IPv4-mapped IPv6 forms.
+- IPv6: `::/96`, which includes `::`, `::1`, and IPv4-compatible addresses; `64:ff9b::/96` and `64:ff9b:1::/48` (NAT64); `::ffff:0:0:0/96` (IPv4-translated); `2001::/23` (protocol assignments, including Teredo); `2002::/16` (6to4); `fc00::/7`, `fe80::/10`, `fec0::/10`, and `ff00::/8`.
+
+The server checks the address it connects to on every request and when a URL or issuer is saved. Every identity provider request follows the rule, including requests for the discovery document, token, key set, and userinfo. Those requests do not follow redirects, time out after 10 seconds, and reject responses larger than 256 KiB. To allow a destination on your network, list it in `RESOLAY_EGRESS_ALLOW`, comma-separated:
 
 ```sh
 RESOLAY_EGRESS_ALLOW=agents.lan,*.internal,10.0.5.0/24,fd00:1::/64
 ```
 
-Entries are IP addresses, CIDR blocks, exact hostnames, or `*.suffix` names. A listed destination may also use plain `http`. The server refuses to start when an entry does not parse, and names it. Saving a URL the rule blocks answers `422 egress-blocked`, and a blocked send is recorded as a failed attempt whose `lastError` in `GET /api/v1/webhooks/{id}/deliveries` is `egress-blocked`.
+Entries are IP addresses, CIDR blocks, exact hostnames, or `*.suffix` names. A listed destination may also use plain `http`, subject to the issuer's validation rules. The server refuses to start when an entry does not parse, and names it. Saving a URL or issuer the rule blocks answers `422 egress-blocked`. A blocked webhook send is recorded as a failed attempt whose `lastError` in `GET /api/v1/webhooks/{id}/deliveries` is `egress-blocked`. A stored plain `http` URL stops receiving sends when its host leaves the list. A blocked identity provider request fails the sign-in, and the auth audit log records the error `egress-blocked`.
 
-The endpoint of a Web Push subscription passes the same rule, once when a browser registers it and again on every send.
+An identity provider on a private address or on `localhost` needs an entry in `RESOLAY_EGRESS_ALLOW`. The same holds for each endpoint its discovery document names.

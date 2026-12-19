@@ -2,6 +2,8 @@
 
 Use the `authentik-oidc` preset to sign in through Authentik.
 
+After upgrading, a provider whose issuer or endpoints resolve to a private or loopback address stops working until `RESOLAY_EGRESS_ALLOW` lists it. See the [outbound address rule](../webhooks.md#outbound-address-rule).
+
 1. In Authentik, create an OAuth2/OpenID provider with client type Confidential, add the [redirect URI](index.md#redirect-uri), and pick a signing key.
 2. Create an application that uses the provider. Its slug, such as `resolay`, goes into Resolay.
 3. Add the provider to Resolay with a personal access token that has the `admin` scope:
