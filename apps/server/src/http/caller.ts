@@ -138,7 +138,7 @@ export const refuseUnknownCredentials: MiddlewareHandler<AppEnv> = async (
   next,
 ) => (c.get("credentialsRefused") ? problem(c, "unauthenticated") : next());
 
-async function callerOfBearer(
+export async function callerOfBearer(
   db: Database,
   authorization: string,
 ): Promise<Caller | null> {

@@ -1,0 +1,160 @@
+import { createRoute, z } from "@hono/zod-openapi";
+import { ActorId, ActorSummary } from "./actors.ts";
+import { authenticated, unauthenticatedResponse } from "./auth.ts";
+import { PageQuery, page } from "./pagination.ts";
+import { validationResponse } from "./problem.ts";
+import { BooleanQuery } from "./tasks.ts";
+import { adminOnlyResponse } from "./users.ts";
+
+export const auditEntryTypes = {
+  setup:
+    "The workspace and its break-glass admin were created, through the setup page or the server CLI.",
+  login:
+    "A person signed in with a password or a sign-in link, or the attempt failed or was refused.",
+  logout: "A person signed out, which ended their browser session.",
+  inviteAccept:
+    "A person accepted an invite with a password and joined the workspace.",
+  adminCreate: "The server CLI created an admin after setup.",
+  resetPassword:
+    "The server CLI set a new password for a person and ended their sessions and personal access tokens.",
+  setPolicy: "An admin turned password sign-in on or off.",
+  transferBreakGlass:
+    "The server CLI made another person the break-glass admin.",
+  breakGlass: "The server CLI printed a one-time sign-in link for an admin.",
+  deactivate: "The server CLI deactivated a person and ended their access.",
+  userUpdate:
+    "An admin changed a person's role, or deactivated or reactivated them.",
+  ssoLogin:
+    "A person signed in through single sign-on, or the attempt failed or was refused.",
+  ssoLink:
+    "A person linked a single sign-on identity to their account, or the attempt failed or was refused.",
+  ssoUnlink:
+    "A person unlinked a single sign-on identity from their account, or was refused because it was their last way to sign in.",
+  identityProviderChange:
+    "An admin added, changed, or deleted a single sign-on identity provider.",
+  clientAuth:
+    "An agent's client ID and secret were refused at the token endpoint, or refused unchecked after too many failures.",
+  totpEnable:
+    "A person turned on two-factor authentication with an authenticator app.",
+  totpDisable: "A person turned off two-factor authentication.",
+  totpReset:
+    "An admin or the server CLI removed a person's two-factor authentication.",
+  recoveryCodesRegenerate: "A person replaced their two-factor recovery codes.",
+} as const;
+
+export type AuditEntryType = keyof typeof auditEntryTypes;
+
+export const AuditEntryType = z
+  .enum(Object.keys(auditEntryTypes) as AuditEntryType[])
+  .openapi("AuditEntryType");
+
+export const AuditEntry = z
+  .object({
+    id: z.uuid(),
+    type: AuditEntryType,
+    createdAt: z.iso.datetime(),
+    actor: z.union([ActorSummary, z.null()]).openapi({
+      description:
+        "Who acted. Null for a server CLI command, a failure, and a refusal.",
+    }),
+    ip: z.string().nullable(),
+    metadata: z.record(z.string(), z.unknown()).openapi({
+      description:
+        "What the entry recorded. Its keys depend on the type. `outcome` is `success`, `failure`, or `denied`. `userId` names the person acted on when they are not the actor, and `providerId` the identity provider.",
+    }),
+    requestInformation: z
+      .object({ userAgent: z.string().nullable() })
+      .nullable()
+      .openapi({
+        description: "Null when the entry stored no user agent.",
+      }),
+  })
+  .openapi("AuditEntry");
+export type AuditEntry = z.infer<typeof AuditEntry>;
+
+export const AuditEntryTypeDescription = z
+  .object({ type: AuditEntryType, description: z.string() })
+  .openapi("AuditEntryTypeDescription");
+export type AuditEntryTypeDescription = z.infer<
+  typeof AuditEntryTypeDescription
+>;
+
+const AuditEntryTypeList = z
+  .string()
+  .transform((list) => list.split(","))
+  .pipe(z.array(AuditEntryType));
+
+const AuditTimestamp = z.iso
+  .datetime({ offset: true })
+  .regex(/^(?!0000)\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-])/)
+  .regex(
+    /(?:Z|\+(?:(?:0\d|1[0-3]):[0-5]\d|14:00)|-(?:(?:0\d|1[01]):[0-5]\d|12:00))$/,
+  )
+  .openapi({ format: "date-time" });
+
+export const AuditEntryQuery = PageQuery.extend({
+  type: AuditEntryTypeList.default([]).openapi({
+    type: "string",
+    description:
+      "Keeps the entries of these types, given as a comma-separated list such as `login,ssoLogin`.",
+  }),
+  actorId: ActorId.optional().openapi({
+    description: "Keeps the entries that this actor made.",
+  }),
+  ip: z.union([z.ipv4(), z.ipv6()]).optional().openapi({
+    type: "string",
+    description: "Keeps the entries from this IPv4 or IPv6 address.",
+  }),
+  createdAfter: AuditTimestamp.optional().openapi({
+    description:
+      "Keeps the entries created after this time, given with a year from 0001 onward, at most six fractional-second digits, and `Z` or a UTC offset from `-12:00` through `+14:00`. Percent-encode the offset sign in the query string, as in `%2B09:00`.",
+  }),
+  createdBefore: AuditTimestamp.optional().openapi({
+    description:
+      "Keeps the entries created before this time, given as `createdAfter` is.",
+  }),
+  hideSignIns: BooleanQuery.default(false).openapi({
+    type: "string",
+    enum: ["true", "false"],
+    description:
+      "`true` leaves out the `login` and `ssoLogin` entries whose outcome is `success`.",
+  }),
+});
+export type AuditEntryQuery = z.infer<typeof AuditEntryQuery>;
+
+export const listAuditEntriesRoute = createRoute({
+  method: "get",
+  path: "/api/v1/audit-entries",
+  operationId: "listAuditEntries",
+  security: authenticated,
+  request: { query: AuditEntryQuery },
+  responses: {
+    200: {
+      description:
+        "The audit entries of the last 90 days, newest first. Older entries are left out.",
+      content: { "application/json": { schema: page(AuditEntry) } },
+    },
+    400: validationResponse,
+    401: unauthenticatedResponse,
+    403: adminOnlyResponse,
+  },
+});
+
+export const listAuditEntryTypesRoute = createRoute({
+  method: "get",
+  path: "/api/v1/audit-entry-types",
+  operationId: "listAuditEntryTypes",
+  security: authenticated,
+  responses: {
+    200: {
+      description: "Every audit entry type with what it records.",
+      content: {
+        "application/json": {
+          schema: z.object({ data: z.array(AuditEntryTypeDescription) }),
+        },
+      },
+    },
+    401: unauthenticatedResponse,
+    403: adminOnlyResponse,
+  },
+});

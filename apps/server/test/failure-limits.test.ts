@@ -332,7 +332,7 @@ describe("token endpoint failure limits", () => {
       }
       expect(await blockRows(workspace)).toEqual([
         {
-          action: "client-auth",
+          action: "clientAuth",
           user_id: null,
           ip: visitor(500),
           detail: {
