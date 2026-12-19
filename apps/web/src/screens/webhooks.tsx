@@ -45,6 +45,7 @@ import {
 import { ErrorAlert, FormAlert } from "../ui/form-alert.tsx";
 import { row, rows, Section } from "../ui/section.tsx";
 import { ShownOnce } from "../ui/shown-once.tsx";
+import { SwitchTrack } from "../ui/switch-track.tsx";
 import { TextField } from "../ui/text-field.tsx";
 import { useInvalidatingWrite } from "../ui/use-invalidating-write.ts";
 import { When } from "../ui/when.tsx";
@@ -465,14 +466,7 @@ function EnabledSwitch({ webhook }: { webhook: WebhookSubscription }) {
         className="inline-flex h-8 items-center gap-2 rounded-md px-2 text-[13px] font-medium hover:bg-hover"
       >
         Enabled
-        <span
-          aria-hidden
-          className={`flex h-4 w-7 items-center rounded-full p-0.5 transition-colors ${enabled ? "bg-focus" : "bg-line"}`}
-        >
-          <span
-            className={`size-3 rounded-full bg-surface shadow-sm transition-transform ${enabled ? "translate-x-3" : ""}`}
-          />
-        </span>
+        <SwitchTrack on={enabled} />
       </button>
       <ErrorAlert error={update.error} />
     </>

@@ -30,6 +30,7 @@ import { type DevicePush, devicePushOf } from "../push.ts";
 import { Button } from "../ui/button.tsx";
 import { ErrorAlert } from "../ui/form-alert.tsx";
 import { row, rows, Section } from "../ui/section.tsx";
+import { SwitchTrack } from "../ui/switch-track.tsx";
 import { When } from "../ui/when.tsx";
 import { ChatChannels } from "./chat-channels.tsx";
 
@@ -122,14 +123,7 @@ function ChannelPreferences() {
                   className="inline-flex items-center gap-2 rounded-md px-1 font-medium"
                 >
                   {channel.label}
-                  <span
-                    aria-hidden
-                    className={`flex h-4 w-7 items-center rounded-full p-0.5 transition-colors ${channelOn[channel.key] ? "bg-focus" : "bg-line"}`}
-                  >
-                    <span
-                      className={`size-3 rounded-full bg-surface shadow-sm transition-transform ${channelOn[channel.key] ? "translate-x-3" : ""}`}
-                    />
-                  </span>
+                  <SwitchTrack on={channelOn[channel.key]} />
                 </button>
               </th>
             ))}
