@@ -1,4 +1,7 @@
-import { IdentityProvider, type IdentityProviderPreset } from "@resolay/schema";
+import {
+  OidcIdentityProvider,
+  type OidcIdentityProviderPreset,
+} from "@resolay/schema";
 import { describe, expect, test } from "vitest";
 import {
   createBodyOf,
@@ -8,7 +11,7 @@ import {
   updateBodyOf,
 } from "./identity-providers.ts";
 
-const authentik: IdentityProviderPreset = {
+const authentik: OidcIdentityProviderPreset = {
   id: "authentik-oidc",
   protocol: "oidc",
   label: "Authentik",
@@ -157,7 +160,7 @@ describe("createBodyOf", () => {
   });
 
   test("sends a preset field that is not required as an empty string when it is left blank or missing from the form", () => {
-    const withOptionalField: IdentityProviderPreset = {
+    const withOptionalField: OidcIdentityProviderPreset = {
       ...authentik,
       fields: [
         ...authentik.fields,
@@ -218,7 +221,7 @@ describe("createBodyOf", () => {
 });
 
 describe("updateBodyOf", () => {
-  const provider = IdentityProvider.parse({
+  const provider = OidcIdentityProvider.parse({
     id: "0e8f2b4c-6f8a-4d7e-9a51-3c2d1b0a9f8e",
     slug: "company",
     displayName: "Company SSO",
