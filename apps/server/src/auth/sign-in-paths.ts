@@ -17,7 +17,11 @@ export function lastProviderDetail(change: "Disabling" | "Deleting"): string {
   return `${change} this provider would leave members no way to sign in, because it is the only enabled identity provider and password sign-in is off.`;
 }
 
-type LinkedIdentityRef = { id: string; providerId: string };
+type LinkedIdentityRef = {
+  id: string;
+  providerId: string;
+  providerEnabled: boolean;
+};
 
 export async function passwordSignInOf(
   db: Queryable,
@@ -90,8 +94,13 @@ export async function lockSignInPaths(
       id: userIdentity.id,
       userId: userIdentity.userId,
       providerId: userIdentity.providerId,
+      providerEnabled: identityProvider.enabled,
     })
     .from(userIdentity)
+    .innerJoin(
+      identityProvider,
+      eq(identityProvider.id, userIdentity.providerId),
+    )
     .where(inArray(userIdentity.userId, [...userIds]));
   return new Map(
     accounts.map((account) => [

@@ -83,6 +83,17 @@ describe("unlinking", () => {
       }),
     ).toEqual([{ allowed: true }, { allowed: true }]);
   });
+
+  test("with no password that counts, an identity whose only other identity is at a disabled provider cannot be unlinked", () => {
+    expect(
+      unlinkOf({
+        hasPassword: true,
+        passwordSignIn: false,
+        identities: [corpIdentity, googleIdentity],
+        enabledProviders: [corp],
+      }),
+    ).toEqual([{ allowed: false, reason: onlyWayInReason }, { allowed: true }]);
+  });
 });
 
 describe("methods", () => {

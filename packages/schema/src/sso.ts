@@ -99,15 +99,14 @@ export const ssoCallbackRoute = createRoute({
   },
   responses: {
     302: redirectResponse(
-      `A sign-in goes to the app and sets the session cookie, or, when refused, goes to \`/sign-in?denied={reason}\`. A link goes to \`${accountSecurityPath}?link={slug}&result={result}\`, where \`result\` is \`linked\`, \`failed\` when the provider refused or could not be reached, or the reason it was refused. The reasons are ${SsoDenyReason.options.map((reason) => `\`${reason}\``).join(", ")}.`,
+      `A sign-in goes to the app and sets the session cookie, or, when refused, goes to \`/sign-in?denied={reason}\`. A link goes to \`${accountSecurityPath}?link={slug}&result={result}\`, where \`result\` is \`linked\`, \`failed\` when the provider refused or could not be reached, or the reason it was refused. A link whose callback arrives without the session that started it goes to \`/sign-in?denied=session-changed\`. The reasons are ${SsoDenyReason.options.map((reason) => `\`${reason}\``).join(", ")}.`,
     ),
     400: problemResponse(
-      "No sign-in is in progress in this browser, or the response belongs to another one.",
+      "sso-flow-missing: no sign-in or link is in progress in this browser, or it expired. validation: the slug is malformed.",
     ),
     401: problemResponse(
-      "For a sign-in, the identity provider refused or its tokens failed validation. For a link, the callback arrived without the session that started it.",
+      "For a sign-in, the identity provider refused or its tokens failed validation.",
     ),
-    404: unknownProviderResponse,
     502: providerUnavailableResponse,
   },
 });
@@ -144,7 +143,7 @@ export const unlinkIdentityRoute = createRoute({
     ),
     404: problemResponse("No such identity belongs to the caller."),
     409: problemResponse(
-      "The caller has no other identity, and no password while password sign-in is on, so unlinking would lock the account out.",
+      "The caller has no other identity at an enabled provider, and no password while password sign-in is on, so unlinking would lock the account out.",
     ),
   },
 });
@@ -251,7 +250,7 @@ export const deleteIdentityProviderRoute = createRoute({
     403: adminOnlyResponse,
     404: problemResponse("No such provider."),
     409: problemResponse(
-      "sign-in-lockout: the provider is the only enabled one while password sign-in is off, so members would have no way to sign in. identity-provider-in-use: an active person would have no way to sign in without this provider, with no identity at another provider and no password while password sign-in is on.",
+      "sign-in-lockout: the provider is the only enabled one while password sign-in is off, so members would have no way to sign in. identity-provider-in-use: an active person would have no way to sign in without this provider, with no identity at another enabled provider and no password while password sign-in is on.",
     ),
   },
 });
