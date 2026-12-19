@@ -1016,24 +1016,48 @@ function sameFinding(a: Finding, b: Finding): boolean {
 
 const acknowledgementKeys = ["baseTag", "file", "id", "at", "text", "reason"];
 
+function isAcknowledgement(entry: Json): entry is Json & Acknowledgement {
+  return (
+    isObject(entry) &&
+    Object.keys(entry).length === acknowledgementKeys.length &&
+    acknowledgementKeys.every((key) => {
+      const value = entry[key];
+      return typeof value === "string" && value.trim() !== "";
+    })
+  );
+}
+
+function isMcpTool(tool: Json): tool is Json & McpTool {
+  return (
+    isObject(tool) &&
+    typeof tool.name === "string" &&
+    tool.inputSchema !== undefined &&
+    (tool.deprecated === undefined || typeof tool.deprecated === "boolean")
+  );
+}
+
 export function acknowledgementsIn(content: Json): Acknowledgement[] {
   if (!Array.isArray(content)) {
     throw new Error(`${acknowledgedFile} must hold a JSON array.`);
   }
   return content.map((entry, index) => {
-    const valid =
-      isObject(entry) &&
-      Object.keys(entry).length === acknowledgementKeys.length &&
-      acknowledgementKeys.every(
-        (key) => typeof entry[key] === "string" && entry[key].trim() !== "",
-      );
-    if (!valid) {
+    if (!isAcknowledgement(entry)) {
       throw new Error(
         `${acknowledgedFile}: entry ${index + 1} must have exactly the non-empty strings ${acknowledgementKeys.join(", ")}.`,
       );
     }
-    return entry as Acknowledgement;
+    return entry;
   });
+}
+
+export function mcpToolListIn(content: Json, file: string): McpToolList {
+  const tools = isObject(content) ? content.tools : undefined;
+  if (!Array.isArray(tools) || !tools.every(isMcpTool)) {
+    throw new Error(
+      `${file} must hold \`tools\`, a list of objects with a \`name\` and an \`inputSchema\`.`,
+    );
+  }
+  return { tools };
 }
 
 export function judged(
@@ -1238,9 +1262,13 @@ function main(): void {
   } else {
     findings.push(
       ...mcpToolBreakingChanges(
-        (taggedTools ??
-          workingTreeFile(generatedLater?.file ?? mcpToolsFile)) as McpToolList,
-        workingTreeFile(mcpToolsFile) as McpToolList,
+        taggedTools === undefined
+          ? mcpToolListIn(
+              workingTreeFile(generatedLater?.file ?? mcpToolsFile),
+              generatedLater?.file ?? mcpToolsFile,
+            )
+          : mcpToolListIn(taggedTools, `${baseTag}:${mcpToolsFile}`),
+        mcpToolListIn(workingTreeFile(mcpToolsFile), mcpToolsFile),
       ),
     );
   }

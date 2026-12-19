@@ -24,6 +24,7 @@ import {
   judged,
   type McpToolList,
   mcpToolBreakingChanges,
+  mcpToolListIn,
   oasdiffIn,
   onOneLine,
   openApiBreakingChanges,
@@ -1073,6 +1074,20 @@ describe("acknowledged breaking changes", () => {
       "entry 2",
     );
   });
+});
+
+test("a tool list file must hold tools that each have a name and an input schema", () => {
+  const list = { tools: [{ name: "whoami", inputSchema: { type: "object" } }] };
+  expect(mcpToolListIn(list, "packages/mcp/tools.json")).toEqual(list);
+  for (const malformed of [
+    [],
+    { tools: [{ name: "whoami" }] },
+    { tools: {} },
+  ]) {
+    expect(() => mcpToolListIn(malformed, "packages/mcp/tools.json")).toThrow(
+      "packages/mcp/tools.json must hold `tools`",
+    );
+  }
 });
 
 describe("the MCP check", () => {
