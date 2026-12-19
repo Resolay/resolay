@@ -20,6 +20,7 @@ import {
 import type { TrustedProxies } from "./client-address.ts";
 import { problem, validationHook } from "./problem.ts";
 import { registerAgentRoutes } from "./routes/agents.ts";
+import { registerAuditRoutes } from "./routes/audit.ts";
 import { registerAuthRoutes } from "./routes/auth.ts";
 import { registerChatIntegrationRoutes } from "./routes/chat-integrations.ts";
 import { registerCommentRoutes } from "./routes/comments.ts";
@@ -108,6 +109,7 @@ export function createApp(dependencies: AppDependencies) {
   registerViewPreferencesRoutes(app, dependencies);
   registerSsoRoutes(app, dependencies);
   registerIdentityProviderRoutes(app, dependencies);
+  registerAuditRoutes(app, dependencies);
   app.all("/api/*", (c) => problem(c, "not-found"));
 
   if (dependencies.webApp) serveWebApp(app, dependencies.webApp);

@@ -2,7 +2,7 @@ import { and, eq, gt, sql } from "drizzle-orm";
 import { one, type Queryable } from "../db/client.ts";
 import { actor, signInLink } from "../db/schema.ts";
 import { type UserRow, usersQuery } from "../db/users.ts";
-import type { AuditEntry } from "./audit.ts";
+import type { AuditRecord } from "./audit.ts";
 import { randomUrlToken, sha256 } from "./secrets.ts";
 import type { ClientInfo } from "./sessions.ts";
 
@@ -19,7 +19,7 @@ export type SignInLinkUse =
 export function signInLinkAudit(
   used: SignInLinkUse,
   client: ClientInfo,
-): AuditEntry {
+): AuditRecord {
   const via = { via: "sign-in-link" };
   switch (used.outcome) {
     case "unknown":

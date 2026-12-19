@@ -5,7 +5,7 @@ import type { ClientInfo } from "./sessions.ts";
 
 export const auditRetentionDays = 90;
 
-export type AuditEntry = {
+export type AuditRecord = {
   action: AuditEntryType;
   userId?: string | null;
   providerId?: string | null;
@@ -16,7 +16,7 @@ export type AuditEntry = {
   | { outcome: "failure" | "denied"; actorId?: never }
 );
 
-export async function audit(db: Queryable, entry: AuditEntry): Promise<void> {
+export async function audit(db: Queryable, entry: AuditRecord): Promise<void> {
   await db.insert(authAudit).values({
     action: entry.action,
     outcome: entry.outcome,

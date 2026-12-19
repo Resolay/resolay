@@ -48,7 +48,7 @@ Setup also creates a first project named after the workspace, with the break-gla
 
 ### Break-glass commands
 
-Run these with `docker compose exec resolay` in front. Each one writes an audit record.
+Run these with `docker compose exec resolay` in front. Each one writes an audit entry.
 
 | Command                                            | Effect                                                                                   |
 | -------------------------------------------------- | ---------------------------------------------------------------------------------------- |
@@ -77,7 +77,11 @@ When no admin can sign in, an operator with shell access to the server prints a 
 
 A link signs in only an active admin, checked both when it is printed and when it is used, and it works while password sign-in is off and whether or not the admin has a password. It works once. Opening the page does not use it, only the button does, so a chat or mail preview cannot spend it. A new link for the same admin replaces the previous one. The server stores only a hash of it. An unknown, used, or expired link shows one message.
 
-The audit log records each link printed as a `break-glass` record, each sign-in through a link as a `login` record with `via: "sign-in-link"`, and each refused link as a `login` record with the same `via` and, when the link belonged to someone, a `reason`: `expired`, `not-admin`, or `deactivated`.
+The audit log records each link printed as a `breakGlass` entry, each sign-in through a link as a `login` entry with `via: "sign-in-link"`, and each refused link as a `login` entry with the same `via` and, when the link belonged to someone, a `reason`: `expired`, `not-admin`, or `deactivated`.
+
+### Audit log
+
+Resolay records sign-ins, sign-outs, account and sign-in setting changes, and the break-glass commands as audit entries, each with its time, type, outcome, the actor when one acted, the IP address, and the user agent. A workspace admin reads them newest first at `GET /api/v1/audit-entries`, with a session or a token that has the `admin` scope, and filters them by `type`, `actorId`, `ip`, `createdAfter`, and `createdBefore`. `hideSignIns=true` leaves out successful sign-ins. `GET /api/v1/audit-entry-types` lists every type with what it records. Entries are kept for 90 days and then deleted.
 
 ### Configuration
 
@@ -197,7 +201,7 @@ Before these rules, the callback refuses a sign-in with `state-mismatch` when th
 
 A signed-in person links another provider from **Settings > Security & access**, or from a browser session with `POST /api/v1/me/identities/<slug>/link`. The answer is `{ "authorizationUrl": "…" }`. Send the browser there, and the callback links the identity only when it arrives with the same session. Without that session, the callback refuses the link with `session-changed` and sends the browser to `/sign-in?denied=session-changed`. Otherwise it sends the browser to `/settings/account/security?link=<slug>&result=<result>`, where `result` is `linked`, `failed` when the provider refused or could not be reached, or the reason the link was refused. The break-glass admin is refused before any redirect. An account has at most one identity at each provider, and can link identities at several providers. Linking the same identity again changes nothing. Linking a different identity at a provider the account already has is refused with `provider-already-linked`, and linking an identity that belongs to another account with `identity-in-use`. `GET /api/v1/me/identities` lists links, and `DELETE /api/v1/me/identities/{id}` removes one from a browser session. Resolay refuses to remove the last way into an account: another identity at an enabled provider, or a password while password sign-in is on. `GET /api/v1/me` says with `hasPassword` whether the person has a password.
 
-The auth audit log records every sign-in as `sso-login` and every link as `sso-link`, with outcome `success`, `failure` when the provider refused or could not be reached, or `denied` with its `reason`. The reasons include `state-mismatch`, `session-changed`, and `provider-disabled`. Every unlink is recorded as `sso-unlink`, with outcome `success`, or `denied` with reason `last-sign-in-method`.
+The audit log records every sign-in as `ssoLogin` and every link as `ssoLink`, with outcome `success`, `failure` when the provider refused or could not be reached, or `denied` with its `reason`. The reasons include `state-mismatch`, `session-changed`, and `provider-disabled`. Every unlink is recorded as `ssoUnlink`, with outcome `success`, or `denied` with reason `last-sign-in-method`.
 
 Identity subjects belong to the provider's issuer, so a provider's `config.issuer` cannot change while identities are linked to it. Add a new provider instead. Deleting a provider removes its linked identities. Resolay refuses it with `409 identity-provider-in-use` while an active person linked to it has no identity at another enabled provider, and no password while password sign-in is on.
 

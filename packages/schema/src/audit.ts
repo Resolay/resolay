@@ -1,4 +1,10 @@
-import { z } from "@hono/zod-openapi";
+import { createRoute, z } from "@hono/zod-openapi";
+import { ActorId, ActorSummary } from "./actors.ts";
+import { authenticated, unauthenticatedResponse } from "./auth.ts";
+import { PageQuery, page } from "./pagination.ts";
+import { validationResponse } from "./problem.ts";
+import { BooleanQuery } from "./tasks.ts";
+import { adminOnlyResponse } from "./users.ts";
 
 export const auditEntryTypes = {
   setup:
@@ -41,3 +47,106 @@ export type AuditEntryType = keyof typeof auditEntryTypes;
 export const AuditEntryType = z
   .enum(Object.keys(auditEntryTypes) as AuditEntryType[])
   .openapi("AuditEntryType");
+
+export const AuditEntry = z
+  .object({
+    id: z.uuid(),
+    type: AuditEntryType,
+    createdAt: z.iso.datetime(),
+    actor: ActorSummary.nullable().openapi({
+      description:
+        "Who acted. Null for a server CLI command, a failure, and a refusal.",
+    }),
+    ip: z.string().nullable(),
+    metadata: z.record(z.string(), z.unknown()).openapi({
+      description:
+        "What the entry recorded. Its keys depend on the type. `outcome` is `success`, `failure`, or `denied`. `userId` names the person acted on when they are not the actor, and `providerId` the identity provider.",
+    }),
+    requestInformation: z
+      .object({ userAgent: z.string().nullable() })
+      .nullable()
+      .openapi({
+        description: "Null when the entry stored no user agent.",
+      }),
+  })
+  .openapi("AuditEntry");
+export type AuditEntry = z.infer<typeof AuditEntry>;
+
+export const AuditEntryTypeDescription = z
+  .object({ type: AuditEntryType, description: z.string() })
+  .openapi("AuditEntryTypeDescription");
+export type AuditEntryTypeDescription = z.infer<
+  typeof AuditEntryTypeDescription
+>;
+
+const AuditEntryTypeList = z
+  .string()
+  .transform((list) => list.split(","))
+  .pipe(z.array(AuditEntryType));
+
+export const AuditEntryQuery = PageQuery.extend({
+  type: AuditEntryTypeList.default([]).openapi({
+    type: "string",
+    description:
+      "Keeps the entries of these types, given as a comma-separated list such as `login,ssoLogin`.",
+  }),
+  actorId: ActorId.optional().openapi({
+    description: "Keeps the entries that this actor made.",
+  }),
+  ip: z.union([z.ipv4(), z.ipv6()]).optional().openapi({
+    type: "string",
+    description: "Keeps the entries from this IPv4 or IPv6 address.",
+  }),
+  createdAfter: z.iso.datetime({ offset: true }).optional().openapi({
+    description:
+      "Keeps the entries created after this time, given with `Z` or a UTC offset such as `+09:00`. Percent-encode the offset sign in the query string, as in `%2B09:00`.",
+  }),
+  createdBefore: z.iso.datetime({ offset: true }).optional().openapi({
+    description:
+      "Keeps the entries created before this time, given as `createdAfter` is.",
+  }),
+  hideSignIns: BooleanQuery.default(false).openapi({
+    type: "string",
+    enum: ["true", "false"],
+    description:
+      "`true` leaves out the `login` and `ssoLogin` entries whose outcome is `success`.",
+  }),
+});
+export type AuditEntryQuery = z.infer<typeof AuditEntryQuery>;
+
+export const listAuditEntriesRoute = createRoute({
+  method: "get",
+  path: "/api/v1/audit-entries",
+  operationId: "listAuditEntries",
+  security: authenticated,
+  request: { query: AuditEntryQuery },
+  responses: {
+    200: {
+      description:
+        "The audit entries of the last 90 days, newest first. Older entries are deleted.",
+      content: { "application/json": { schema: page(AuditEntry) } },
+    },
+    400: validationResponse,
+    401: unauthenticatedResponse,
+    403: adminOnlyResponse,
+  },
+});
+
+export const listAuditEntryTypesRoute = createRoute({
+  method: "get",
+  path: "/api/v1/audit-entry-types",
+  operationId: "listAuditEntryTypes",
+  security: authenticated,
+  responses: {
+    200: {
+      description: "Every audit entry type with what it records.",
+      content: {
+        "application/json": {
+          schema: z.object({ data: z.array(AuditEntryTypeDescription) }),
+        },
+      },
+    },
+    401: unauthenticatedResponse,
+    403: adminOnlyResponse,
+  },
+});
