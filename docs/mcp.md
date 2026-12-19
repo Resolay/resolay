@@ -46,14 +46,19 @@ A client connected there cannot change anything, whatever its token's scopes.
 
 ## Answers
 
-| Status | Meaning                                                                                                                                                                                         |
-| ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `200`  | The JSON-RPC answer, as `application/json`. A tool the API refuses answers with `isError` and the API's problem document.                                                                       |
-| `202`  | The body held only notifications or responses, such as `notifications/initialized`. There is no answer body.                                                                                    |
-| `400`  | The body is not one JSON-RPC message (a batch is refused), or the `MCP-Protocol-Version` header names a revision the server does not support. The JSON-RPC error lists the supported revisions. |
-| `401`  | No `Authorization` header, or a token that is unknown, expired, revoked, or not an `rsp_` or `rso_` token. The body is the `unauthenticated` problem document.                                  |
-| `403`  | The request has an `Origin` header that is not the origin of `RESOLAY_PUBLIC_URL`. A request without `Origin` passes. The same host on another port is another origin.                          |
-| `405`  | `GET`, `DELETE`, or any method other than `POST`. The answer carries `Allow: POST` and a JSON-RPC error.                                                                                        |
+| Status | Meaning                                                                                                                                                                                                                                                                                                       |
+| ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `200`  | The JSON-RPC answer, as `application/json`. A tool the API refuses answers with `isError` and the API's problem document.                                                                                                                                                                                     |
+| `202`  | The body was a notification or a response, such as `notifications/initialized`. There is no answer body.                                                                                                                                                                                                      |
+| `400`  | The body is not JSON, is not a JSON-RPC message, or is a batch: send one message per request. Also a request other than `initialize` whose `MCP-Protocol-Version` header names a revision the server does not support; only this error lists the supported revisions. `initialize` does not check the header. |
+| `401`  | No `Authorization` header, or a token that is unknown, expired, revoked, or not an `rsp_` or `rso_` token. The body is the `unauthenticated` problem document.                                                                                                                                                |
+| `403`  | The request has an `Origin` header that is not the origin of `RESOLAY_PUBLIC_URL`. A request without `Origin` passes. The same host on another port is another origin.                                                                                                                                        |
+| `405`  | `GET`, `DELETE`, or any method other than `POST`. The answer carries `Allow: POST` and a JSON-RPC error.                                                                                                                                                                                                      |
+| `406`  | The `Accept` header does not name both `application/json` and `text/event-stream`.                                                                                                                                                                                                                            |
+| `413`  | The body is larger than 4 MiB.                                                                                                                                                                                                                                                                                |
+| `415`  | The `Content-Type` is not `application/json`.                                                                                                                                                                                                                                                                 |
+
+The `400`, `405`, `406`, `413`, and `415` answers carry a JSON-RPC error with a null `id`. `406` and `415` are decided before the body is read.
 
 A `401` carries the header `WWW-Authenticate: Bearer realm="resolay"`. When the request sent a credential, the header adds `error="invalid_token"`.
 

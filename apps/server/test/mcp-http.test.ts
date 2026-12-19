@@ -6,6 +6,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import {
   type CallToolResult,
   LATEST_PROTOCOL_VERSION,
+  SUPPORTED_PROTOCOL_VERSIONS,
 } from "@modelcontextprotocol/sdk/types.js";
 import { createMcpServer } from "@resolay/mcp";
 import {
@@ -125,15 +126,37 @@ async function call(
   return (await mcp.callTool({ name, arguments: args })) as CallToolResult;
 }
 
-function shapeOf(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(shapeOf);
-  if (value !== null && typeof value === "object") {
-    return Object.fromEntries(
-      Object.entries(value).map(([key, field]) => [key, shapeOf(field)]),
+function differingFields(mine: unknown, theirs: unknown, path = ""): string[] {
+  if (
+    mine !== null &&
+    theirs !== null &&
+    typeof mine === "object" &&
+    typeof theirs === "object"
+  ) {
+    const keys = new Set([...Object.keys(mine), ...Object.keys(theirs)]);
+    return [...keys].flatMap((key) =>
+      differingFields(
+        Reflect.get(mine, key),
+        Reflect.get(theirs, key),
+        `${path}/${key}`,
+      ),
     );
   }
-  return value === null ? null : typeof value;
+  return Object.is(mine, theirs) ? [] : [path];
 }
+
+const fieldsGeneratedPerTask = [
+  "/task/id",
+  "/task/identifier",
+  "/task/number",
+  "/task/createdAt",
+  "/task/updatedAt",
+  "/change/change/id",
+  "/change/change/taskId",
+  "/change/change/createdAt",
+];
+
+const maxBodyBytes = 4 * 1024 * 1024;
 
 async function post(
   app: TestApp,
@@ -219,7 +242,14 @@ describe("the MCP tools over Streamable HTTP", { timeout: 20_000 }, () => {
       expect(inProcess.isError).toBeFalsy();
       const created = TaskWriteResult.parse(overMcp.structuredContent);
       TaskWriteResult.parse(inProcess.structuredContent);
-      expect(shapeOf(overMcp)).toEqual(shapeOf(inProcess));
+      expect(fieldsGeneratedPerTask).toEqual(
+        expect.arrayContaining(
+          differingFields(
+            overMcp.structuredContent,
+            inProcess.structuredContent,
+          ),
+        ),
+      );
       expect(created.task.creatorId).toBe(
         holder === "asMia" ? crew.mia.id : crew.coder.id,
       );
@@ -398,6 +428,125 @@ describe("the MCP tools over Streamable HTTP", { timeout: 20_000 }, () => {
     });
     expect(response.status).toBe(400);
     expect(await response.json()).toMatchObject({ error: { code: -32700 } });
+  });
+
+  test("a POST that does not accept both application/json and text/event-stream gets 406, even with a body that is not JSON", async () => {
+    const { workspace, asMia } = await team();
+    const response = await workspace.app.request("/mcp", {
+      method: "POST",
+      headers: {
+        ...bearer(asMia.secret),
+        accept: "application/json",
+        "content-type": "application/json",
+      },
+      body: "{",
+    });
+    expect(response.status).toBe(406);
+    expect(await response.json()).toEqual({
+      jsonrpc: "2.0",
+      error: {
+        code: -32000,
+        message:
+          "Not Acceptable: Client must accept both application/json and text/event-stream",
+      },
+      id: null,
+    });
+  });
+
+  test("a POST with Content-Type text/plain gets 415, even with a body that is not JSON", async () => {
+    const { workspace, asMia } = await team();
+    const response = await workspace.app.request("/mcp", {
+      method: "POST",
+      headers: {
+        ...bearer(asMia.secret),
+        accept: "application/json, text/event-stream",
+        "content-type": "text/plain",
+      },
+      body: "{",
+    });
+    expect(response.status).toBe(415);
+    expect(await response.json()).toEqual({
+      jsonrpc: "2.0",
+      error: {
+        code: -32000,
+        message:
+          "Unsupported Media Type: Content-Type must be application/json",
+      },
+      id: null,
+    });
+  });
+
+  test.each([
+    {
+      sent: "with a Content-Length",
+      body: (oversized: string) => ({
+        headers: { "content-length": String(Buffer.byteLength(oversized)) },
+        body: oversized,
+      }),
+    },
+    {
+      sent: "as a stream without a Content-Length",
+      body: (oversized: string) => ({
+        headers: {},
+        body: new Blob([oversized]).stream(),
+        duplex: "half" as const,
+      }),
+    },
+  ])("a body over 4 MiB sent $sent gets 413", async ({ body }) => {
+    const { workspace, asMia } = await team();
+    const oversized = JSON.stringify({
+      ...callWhoami,
+      padding: "x".repeat(maxBodyBytes),
+    });
+    const { headers, ...sent } = body(oversized);
+    const response = await workspace.app.request("/mcp", {
+      method: "POST",
+      headers: {
+        ...bearer(asMia.secret),
+        accept: "application/json, text/event-stream",
+        "content-type": "application/json",
+        ...headers,
+      },
+      ...sent,
+    });
+    expect(response.status).toBe(413);
+    expect(await response.json()).toEqual({
+      jsonrpc: "2.0",
+      error: {
+        code: -32000,
+        message: `Payload Too Large: Request body must not exceed ${maxBodyBytes} bytes`,
+      },
+      id: null,
+    });
+  });
+
+  test("a lone notifications/initialized gets 202 with no body", async () => {
+    const { workspace, asMia } = await team();
+    const response = await post(workspace.app, "/mcp", bearer(asMia.secret), {
+      jsonrpc: "2.0",
+      method: "notifications/initialized",
+    });
+    expect(response.status).toBe(202);
+    expect(await response.text()).toBe("");
+  });
+
+  test("a tool call with an MCP-Protocol-Version the server does not support gets 400 that lists the supported revisions", async () => {
+    const { workspace, asMia } = await team();
+    const response = await post(
+      workspace.app,
+      "/mcp",
+      { ...bearer(asMia.secret), "mcp-protocol-version": "2026-07-28" },
+      callWhoami,
+    );
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({
+      jsonrpc: "2.0",
+      error: {
+        code: -32000,
+        message: `Bad Request: Unsupported protocol version: 2026-07-28 (supported versions: ${SUPPORTED_PROTOCOL_VERSIONS.join(", ")})`,
+      },
+      id: null,
+    });
   });
 
   test("no answer carries an Mcp-Session-Id: not the initialize answer, a tool call answer, nor a refusal", async () => {

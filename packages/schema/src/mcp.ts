@@ -22,7 +22,12 @@ function mcpEndpointRoute(path: string, tools: string) {
       },
       202: {
         description:
-          "The body held only notifications or responses, so there is no answer.",
+          "The body was a notification or a response, so there is no answer.",
+      },
+      400: {
+        description:
+          "The body is not JSON, is not a JSON-RPC message, or is a batch. Also a request other than `initialize` whose `MCP-Protocol-Version` header names a revision the server does not support; only this error lists the supported revisions. The answer is a JSON-RPC error.",
+        ...jsonRpcBody,
       },
       401: problemResponse(
         'No `Authorization` header, or a bearer that is not a live personal access token or agent access token. The answer carries a `WWW-Authenticate: Bearer` challenge, with `error="invalid_token"` when a credential was presented. A session cookie is never accepted.',
@@ -33,6 +38,21 @@ function mcpEndpointRoute(path: string, tools: string) {
       405: {
         description:
           "A method other than POST. The answer carries `Allow: POST` and a JSON-RPC error.",
+        ...jsonRpcBody,
+      },
+      406: {
+        description:
+          "The `Accept` header does not name both `application/json` and `text/event-stream`. The answer is a JSON-RPC error.",
+        ...jsonRpcBody,
+      },
+      413: {
+        description:
+          "The body is larger than 4 MiB. The answer is a JSON-RPC error.",
+        ...jsonRpcBody,
+      },
+      415: {
+        description:
+          "The `Content-Type` is not `application/json`. The answer is a JSON-RPC error.",
         ...jsonRpcBody,
       },
     },

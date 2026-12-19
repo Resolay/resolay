@@ -1,5 +1,11 @@
 import type { OpenAPIHono } from "@hono/zod-openapi";
+import {
+  DEFAULT_MAX_REQUEST_BODY_SIZE,
+  readRequestBody,
+  requestBodyTooLargeMessage,
+} from "@modelcontextprotocol/sdk/server/requestBody.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
+import { isJsonContentType } from "@modelcontextprotocol/sdk/shared/mediaType.js";
 import { createMcpServer } from "@resolay/mcp";
 import { mcpReadOnlyRoute, mcpRoute } from "@resolay/schema";
 import { createClient } from "@resolay/sdk";
@@ -23,11 +29,49 @@ function refusal(code: number, message: string) {
 }
 
 const methodNotAllowed = refusal(-32000, "Method not allowed.");
+const notAcceptable = refusal(
+  -32000,
+  "Not Acceptable: Client must accept both application/json and text/event-stream",
+);
+const unsupportedMediaType = refusal(
+  -32000,
+  "Unsupported Media Type: Content-Type must be application/json",
+);
+const bodyTooLarge = refusal(
+  -32000,
+  requestBodyTooLargeMessage(DEFAULT_MAX_REQUEST_BODY_SIZE),
+);
 const notJson = refusal(-32700, "Parse error: Invalid JSON");
 const batchRefused = refusal(
   -32600,
   "Invalid Request: Send one message per request.",
 );
+
+async function oneMessageOf(
+  c: Context<AppEnv>,
+): Promise<{ message: unknown } | { refused: Response }> {
+  const accept = c.req.header("accept");
+  if (
+    !accept?.includes("application/json") ||
+    !accept.includes("text/event-stream")
+  ) {
+    return { refused: c.json(notAcceptable, 406) };
+  }
+  if (!isJsonContentType(c.req.header("content-type") ?? null)) {
+    return { refused: c.json(unsupportedMediaType, 415) };
+  }
+  const body = await readRequestBody(c.req.raw, DEFAULT_MAX_REQUEST_BODY_SIZE);
+  if (body.tooLarge) return { refused: c.json(bodyTooLarge, 413) };
+  let message: unknown;
+  try {
+    message = JSON.parse(body.text);
+  } catch {
+    return { refused: c.json(notJson, 400) };
+  }
+  return Array.isArray(message)
+    ? { refused: c.json(batchRefused, 400) }
+    : { message };
+}
 
 function unauthenticated(c: Context<AppEnv>, challenged: string): Response {
   c.header("www-authenticate", challenged);
@@ -63,13 +107,8 @@ export function registerMcpRoutes(
       if (!(await callerOfBearer(db, authorization))) {
         return unauthenticated(c, invalidTokenChallenge);
       }
-      let message: unknown;
-      try {
-        message = await c.req.json();
-      } catch {
-        return c.json(notJson, 400);
-      }
-      if (Array.isArray(message)) return c.json(batchRefused, 400);
+      const body = await oneMessageOf(c);
+      if ("refused" in body) return body.refused;
       const client = createClient({
         baseUrl: publicUrl.origin,
         fetch: async (input, init) =>
@@ -83,7 +122,7 @@ export function registerMcpRoutes(
       await server.connect(transport);
       try {
         return await transport.handleRequest(c.req.raw, {
-          parsedBody: message,
+          parsedBody: body.message,
         });
       } finally {
         await server.close();
