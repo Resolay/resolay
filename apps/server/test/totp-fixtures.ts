@@ -42,6 +42,19 @@ export function codeAt(secret: string, at: Date, stepsLater = 0): string {
   );
 }
 
+export function distinctCodesAt(
+  clock: Clock,
+  secret: string,
+  stepsLater: number[],
+): string[] {
+  for (let waited = 0; waited < 10; waited++) {
+    const codes = stepsLater.map((steps) => codeAt(secret, clock.now, steps));
+    if (new Set(codes).size === codes.length) return codes;
+    passSteps(clock, 1);
+  }
+  throw new Error("The codes of these steps kept colliding");
+}
+
 export function wrongCode(secret: string, at: Date): string {
   const accepted = [codeAt(secret, at, -1), codeAt(secret, at)];
   let candidate = 0;

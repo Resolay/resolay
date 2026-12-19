@@ -25,8 +25,10 @@ import {
   confirmedStep,
   type EnrolledTotp,
   enableTotp,
+  enrollmentCountOf,
   issueEnrollmentToken,
   lockEnrolledTotp,
+  lockEnrollmentState,
   newTotpSecret,
   openEnrollmentToken,
   otpauthUri,
@@ -68,6 +70,18 @@ function refuse(c: Context<AppEnv>, refusal: CodeRefusal) {
     return problem(c, "too-many-attempts");
   }
   return problem(c, "invalid-credentials");
+}
+
+async function lockedBreakGlass(
+  tx: Transaction,
+  userId: string,
+): Promise<boolean> {
+  const [account] = await tx
+    .select({ breakGlass: appUser.breakGlass })
+    .from(appUser)
+    .where(eq(appUser.actorId, userId))
+    .for("no key update");
+  return account?.breakGlass ?? false;
 }
 
 export function registerTotpRoutes(
@@ -114,7 +128,7 @@ export function registerTotpRoutes(
     const [enrolled] = await db
       .select({
         createdAt: userTotp.createdAt,
-        recoveryCodesRemaining: sql<number>`(SELECT count(*)::int FROM ${userRecoveryCode} WHERE ${eq(userRecoveryCode.userId, auth.user.id)})`,
+        recoveryCodesRemaining: sql<number>`(SELECT count(*)::int FROM ${userRecoveryCode} WHERE ${userRecoveryCode.userId} = ${auth.user.id})`,
       })
       .from(userTotp)
       .where(eq(userTotp.userId, auth.user.id));
@@ -151,7 +165,8 @@ export function registerTotpRoutes(
       const [account] = await tx
         .select({
           passwordHash: appUser.passwordHash,
-          totpEnabled: sql<boolean>`EXISTS (SELECT 1 FROM ${userTotp} WHERE ${userTotp.userId} = ${appUser.actorId})`,
+          enrollmentCount: enrollmentCountOf(user.id),
+          totpEnabled: sql<boolean>`EXISTS (SELECT 1 FROM ${userTotp} WHERE ${userTotp.userId} = ${user.id})`,
         })
         .from(appUser)
         .where(eq(appUser.actorId, user.id));
@@ -170,7 +185,10 @@ export function registerTotpRoutes(
       }
       return account.totpEnabled
         ? ({ outcome: "totp-enabled" } as const)
-        : ({ outcome: "password-confirmed" } as const);
+        : ({
+            outcome: "password-confirmed",
+            enrollmentCount: account.enrollmentCount,
+          } as const);
     });
     switch (outcome.outcome) {
       case "blocked":
@@ -186,7 +204,7 @@ export function registerTotpRoutes(
             otpauthUri: otpauthUri(user.email, secret),
             enrollmentToken: issueEnrollmentToken(
               secretKey,
-              user.id,
+              { userId: user.id, enrollmentCount: outcome.enrollmentCount },
               secret,
               now(),
             ),
@@ -203,11 +221,16 @@ export function registerTotpRoutes(
     const { enrollmentToken, code } = c.req.valid("json");
     const userId = auth.user.id;
     const at = now();
-    const secret = openEnrollmentToken(secretKey, enrollmentToken, userId, at);
-    if (!secret) {
-      return problem(c, "validation", { errors: unusableEnrollmentToken });
-    }
     const outcome = await db.transaction(async (tx) => {
+      const { person, enabled } = await lockEnrollmentState(tx, userId);
+      if (enabled) return { outcome: "totp-enabled" } as const;
+      const secret = openEnrollmentToken(
+        secretKey,
+        enrollmentToken,
+        person,
+        at,
+      );
+      if (!secret) return { outcome: "unusable-token" } as const;
       const step = confirmedStep(secret, code, at);
       if (step === null) return { outcome: "invalid" } as const;
       const recoveryCodes = await enableTotp(
@@ -229,6 +252,8 @@ export function registerTotpRoutes(
     switch (outcome.outcome) {
       case "totp-enabled":
         return problem(c, "totp-enabled");
+      case "unusable-token":
+        return problem(c, "validation", { errors: unusableEnrollmentToken });
       case "invalid":
         return problem(c, "invalid-credentials");
       case "enabled":
@@ -239,7 +264,6 @@ export function registerTotpRoutes(
   app.openapi(disableTotpRoute, async (c) => {
     const auth = authorizeSession(c, "read");
     if ("denied" in auth) return auth.denied;
-    if (auth.user.breakGlass) return problem(c, "break-glass-protected");
     const { code } = c.req.valid("json");
     const userId = auth.user.id;
     const ip = clientInfo(c).ip;
@@ -249,6 +273,9 @@ export function registerTotpRoutes(
       detail: {},
     };
     const outcome = await db.transaction(async (tx) => {
+      if (await lockedBreakGlass(tx, userId)) {
+        return { outcome: "break-glass-protected" } as const;
+      }
       const enrolled = await lockEnrolledTotp(tx, userId);
       if (!enrolled) return { outcome: "off" } as const;
       const check = await checkCode(
@@ -269,8 +296,15 @@ export function registerTotpRoutes(
       });
       return { outcome: "off" } as const;
     });
-    if (outcome.outcome !== "off") return refuse(c, outcome);
-    return c.body(null, 204);
+    switch (outcome.outcome) {
+      case "break-glass-protected":
+        return problem(c, "break-glass-protected");
+      case "blocked":
+      case "invalid":
+        return refuse(c, outcome);
+      case "off":
+        return c.body(null, 204);
+    }
   });
 
   app.openapi(regenerateRecoveryCodesRoute, async (c) => {
@@ -301,18 +335,18 @@ export function registerTotpRoutes(
     const auth = authorizeSession(c, "admin");
     if ("denied" in auth) return auth.denied;
     const { id } = c.req.valid("param");
-    if (id === auth.user.id) return problem(c, "forbidden");
     const outcome = await db.transaction(async (tx) => {
       const [target] = await usersQuery(tx)
         .where(eq(actor.id, id))
-        .for("no key update", { of: actor });
+        .for("no key update", { of: appUser });
       if (!target) return "not-found" as const;
+      if (target.id === auth.user.id) return "forbidden" as const;
       if (target.breakGlass) return "break-glass-protected" as const;
-      if (await turnOffTotp(tx, id)) {
+      if (await turnOffTotp(tx, target.id)) {
         await audit(tx, {
           action: "totpReset",
           outcome: "success",
-          userId: id,
+          userId: target.id,
           ip: clientInfo(c).ip,
           detail: { by: auth.user.id },
         });

@@ -1,8 +1,13 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import { and, eq, lt } from "drizzle-orm";
+import { and, eq, lt, sql } from "drizzle-orm";
 import { z } from "zod";
-import type { Queryable, Transaction } from "../db/client.ts";
-import { userRecoveryCode, userTotp } from "../db/schema.ts";
+import { one, type Queryable, type Transaction } from "../db/client.ts";
+import {
+  appUser,
+  userRecoveryCode,
+  userTotp,
+  userTotpEnrollment,
+} from "../db/schema.ts";
 import { open, type SecretKey, seal } from "../secret-box.ts";
 import { sha256 } from "./secrets.ts";
 
@@ -10,6 +15,7 @@ export const totpDigits = 6;
 export const totpStepSeconds = 30;
 export const totpSecretBytes = 20;
 const totpAcceptedPreviousSteps = 1;
+const firstTotpStep = 1;
 export const enrollmentLifetimeMinutes = 10;
 export const recoveryCodeCount = 10;
 const recoveryCodeLength = 10;
@@ -99,7 +105,7 @@ function matchingStep(
   const current = totpStepAt(now);
   let matched: number | null = null;
   for (
-    let step = current - totpAcceptedPreviousSteps;
+    let step = Math.max(firstTotpStep, current - totpAcceptedPreviousSteps);
     step <= current;
     step++
   ) {
@@ -144,9 +150,12 @@ function newRecoveryCodes(): string[] {
 
 const base32SecretLength = Math.ceil((totpSecretBytes * 8) / base32Bits);
 
+export type EnrollingPerson = { userId: string; enrollmentCount: number };
+
 const EnrollmentToken = z.object({
   purpose: z.literal(enrollmentPurpose),
   userId: z.string(),
+  enrollmentCount: z.number().int(),
   secret: z.string().regex(new RegExp(`^[A-Z2-7]{${base32SecretLength}}$`)),
   expiresAt: z.number(),
 });
@@ -154,13 +163,13 @@ type EnrollmentToken = z.infer<typeof EnrollmentToken>;
 
 export function issueEnrollmentToken(
   key: SecretKey,
-  userId: string,
+  person: EnrollingPerson,
   secret: TotpSecret,
   now: Date,
 ): string {
   const token: EnrollmentToken = {
     purpose: enrollmentPurpose,
-    userId,
+    ...person,
     secret: base32Encode(secret),
     expiresAt: now.getTime() + enrollmentLifetimeMinutes * 60 * 1000,
   };
@@ -184,11 +193,14 @@ function openedEnrollmentToken(
 export function openEnrollmentToken(
   key: SecretKey,
   token: string,
-  userId: string,
+  person: EnrollingPerson,
   now: Date,
 ): TotpSecret | null {
   const opened = openedEnrollmentToken(key, token);
-  return opened && opened.userId === userId && opened.expiresAt > now.getTime()
+  return opened &&
+    opened.userId === person.userId &&
+    opened.enrollmentCount === person.enrollmentCount &&
+    opened.expiresAt > now.getTime()
     ? (base32Decode(opened.secret) as TotpSecret)
     : null;
 }
@@ -234,7 +246,36 @@ export async function enableTotp(
     })
     .onConflictDoNothing()
     .returning({ userId: userTotp.userId });
-  return enabled ? storeRecoveryCodes(tx, userId) : null;
+  if (!enabled) return null;
+  await tx
+    .insert(userTotpEnrollment)
+    .values({ userId, completedCount: 1 })
+    .onConflictDoUpdate({
+      target: userTotpEnrollment.userId,
+      set: { completedCount: sql`${userTotpEnrollment.completedCount} + 1` },
+    });
+  return storeRecoveryCodes(tx, userId);
+}
+
+export function enrollmentCountOf(userId: string) {
+  return sql<number>`coalesce((SELECT ${userTotpEnrollment.completedCount} FROM ${userTotpEnrollment} WHERE ${userTotpEnrollment.userId} = ${userId}), 0)`;
+}
+
+export async function lockEnrollmentState(
+  tx: Transaction,
+  userId: string,
+): Promise<{ person: EnrollingPerson; enabled: boolean }> {
+  const { enrollmentCount, enabled } = one(
+    await tx
+      .select({
+        enrollmentCount: enrollmentCountOf(userId),
+        enabled: sql<boolean>`EXISTS (SELECT 1 FROM ${userTotp} WHERE ${userTotp.userId} = ${userId})`,
+      })
+      .from(appUser)
+      .where(eq(appUser.actorId, userId))
+      .for("no key update"),
+  );
+  return { person: { userId, enrollmentCount }, enabled };
 }
 
 export async function replaceRecoveryCodes(

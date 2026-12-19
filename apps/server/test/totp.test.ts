@@ -2,6 +2,7 @@ import { expect, test } from "vitest";
 import {
   base32Decode,
   base32Encode,
+  confirmedStep,
   otpauthUri,
   type TotpSecret,
   totpCode,
@@ -25,6 +26,16 @@ test.each([
     );
   },
 );
+
+test("in the first minute of Unix time no step before the first is tried: at step 0 every code is refused without an error, and at step 1 only its own code is accepted", () => {
+  const stepZeroCode = totpCode(rfc6238Secret, 0);
+  const stepOneCode = totpCode(rfc6238Secret, 1);
+  expect(stepZeroCode).not.toBe(stepOneCode);
+  expect(confirmedStep(rfc6238Secret, stepZeroCode, new Date(0))).toBeNull();
+  const atStepOne = new Date(30_000);
+  expect(confirmedStep(rfc6238Secret, stepZeroCode, atStepOne)).toBeNull();
+  expect(confirmedStep(rfc6238Secret, stepOneCode, atStepOne)).toBe(1);
+});
 
 test.each([
   ["", ""],
