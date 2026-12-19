@@ -66,6 +66,7 @@ export default async function startPostgres(project: TestProject) {
   await probe.connect();
   let running = true;
   let peak = 0;
+  let crowded = 0;
   let peakRows: unknown[] = [];
   const histogram = new Map<number, number>();
   const loop = (async () => {
@@ -84,6 +85,15 @@ export default async function startPostgres(project: TestProject) {
       if (total > peak) {
         peak = total;
         peakRows = rows;
+      }
+      if (total >= 60 && crowded < 40) {
+        crowded += 1;
+        console.error(
+          "peak-probe crowded",
+          new Date().toISOString(),
+          total,
+          JSON.stringify(rows),
+        );
       }
       await new Promise((resolve) => setTimeout(resolve, 10));
     }
