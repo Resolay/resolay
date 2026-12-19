@@ -85,6 +85,7 @@ import {
   offeredRoutes,
   ok,
   pathOf,
+  pingChat,
   type Receiver,
   type RouteKey,
   readEventLog,
@@ -943,11 +944,13 @@ const sections: Section[] = [
         chats: [
           {
             integrationId: textAt(projectChannel, "id"),
+            target: "slack",
             manager: "admin",
             receiverPath: projectPath,
           },
           {
             integrationId: textAt(memberChannel, "id"),
+            target: "discord",
             manager: "member",
             receiverPath: memberPath,
           },
@@ -1088,13 +1091,14 @@ async function settleChat(
   receiver: Receiver,
   chat: ChatEndpoint,
 ): Promise<void> {
-  await callerOf(world, chat.manager).caller.call(pingChatIntegrationRoute, {
-    params: { id: chat.integrationId },
-  });
-  await receiver.waitFor(`a chat post at ${chat.receiverPath}`, () =>
-    receiver.at(chat.receiverPath).at(0),
+  await pingChat(receiver, chat, () =>
+    callerOf(world, chat.manager).caller.call(pingChatIntegrationRoute, {
+      params: { id: chat.integrationId },
+    }),
   );
-  ok(`the chat integration at ${chat.receiverPath} posts to its sealed URL`);
+  ok(
+    `the ${chat.target} integration at ${chat.receiverPath} posts its own ping to its sealed URL`,
+  );
 }
 
 function assertWholeList(request: SnapshotRequest, body: Json): void {

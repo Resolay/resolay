@@ -4,6 +4,7 @@ import {
   everyItem,
   excerptOf,
   groupsMissingFrom,
+  isChatPing,
   type Json,
   redacted,
   seqsRunFromOneWithoutGap,
@@ -153,6 +154,47 @@ test("an inbox lacks exactly the expected groups no notification names", () => {
   expect(
     groupsMissingFrom([groupOf("t2"), groupOf("t1")], [delegated, assigned]),
   ).toEqual([]);
+});
+
+const connected = "Resolay is connected to this channel.";
+const slackPing = JSON.stringify({
+  text: connected,
+  blocks: [{ type: "section", text: { type: "mrkdwn", text: connected } }],
+});
+const discordPing = JSON.stringify({
+  content: connected,
+  allowed_mentions: { parse: [] },
+});
+
+test("a chat ping is the connected line in its target's own payload", () => {
+  expect(isChatPing("slack", slackPing)).toBe(true);
+  expect(isChatPing("discord", discordPing)).toBe(true);
+  expect(isChatPing("slack", discordPing)).toBe(false);
+  expect(isChatPing("discord", slackPing)).toBe(false);
+});
+
+test("a hand-off posted to the same channel is not a ping", () => {
+  const line = "Avery Admin delegated ENG-1 Add CSV export to Upgrade agent";
+  expect(
+    isChatPing(
+      "slack",
+      JSON.stringify({
+        text: line,
+        blocks: [{ type: "section", text: { type: "mrkdwn", text: line } }],
+      }),
+    ),
+  ).toBe(false);
+  expect(
+    isChatPing(
+      "discord",
+      JSON.stringify({
+        content: line,
+        embeds: [{ title: "ENG-1 Add CSV export" }],
+        allowed_mentions: { parse: [] },
+      }),
+    ),
+  ).toBe(false);
+  expect(isChatPing("slack", "not json")).toBe(false);
 });
 
 test("seqs pass only when they run from 1 without a gap", () => {

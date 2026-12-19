@@ -1,6 +1,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingHttpHeaders } from "node:http";
 import type {
+  ChatTarget,
   listEventsRoute,
   loginRoute,
   meRoute,
@@ -42,6 +43,7 @@ export type WebhookEndpoint = {
 export type ChatEndpoint = {
   section: string;
   integrationId: string;
+  target: ChatTarget;
   manager: CallerName;
   receiverPath: string;
 };
@@ -514,6 +516,45 @@ export async function startReceiver(
         server.closeAllConnections();
       }),
   };
+}
+
+const connectedLine = "Resolay is connected to this channel.";
+
+const pingPayloads: Record<ChatTarget, Json> = {
+  slack: {
+    text: connectedLine,
+    blocks: [
+      { type: "section", text: { type: "mrkdwn", text: connectedLine } },
+    ],
+  },
+  discord: { content: connectedLine, allowed_mentions: { parse: [] } },
+};
+
+export function isChatPing(target: ChatTarget, body: string): boolean {
+  let posted: Json;
+  try {
+    posted = JSON.parse(body) as Json;
+  } catch {
+    return false;
+  }
+  return differencesFromSeeded(pingPayloads[target], posted).length === 0;
+}
+
+export async function pingChat(
+  receiver: Receiver,
+  chat: ChatEndpoint,
+  ping: () => Promise<unknown>,
+): Promise<void> {
+  const earlier = receiver.at(chat.receiverPath).length;
+  await ping();
+  await receiver.waitFor(
+    `a new ${chat.target} ping post at ${chat.receiverPath}`,
+    () =>
+      receiver
+        .at(chat.receiverPath)
+        .slice(earlier)
+        .find((delivery) => isChatPing(chat.target, delivery.body)),
+  );
 }
 
 export function receiverUrlFor(receiverUrl: URL, receiverPath: string): string {

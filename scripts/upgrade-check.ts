@@ -14,6 +14,7 @@ import {
   messageOf,
   numberAt,
   ok,
+  pingChat,
   readEventLog,
   readManifest,
   type SignedIn,
@@ -226,14 +227,13 @@ try {
 
   for (const chat of manifest.chats) {
     await step(`the chat integration at ${chat.receiverPath}`, async () => {
-      await callerOf(chat.manager).caller.call(pingChatIntegrationRoute, {
-        params: { id: chat.integrationId },
-      });
-      await receiver.waitFor(`a chat post at ${chat.receiverPath}`, () =>
-        receiver.at(chat.receiverPath).at(0),
+      await pingChat(receiver, chat, () =>
+        callerOf(chat.manager).caller.call(pingChatIntegrationRoute, {
+          params: { id: chat.integrationId },
+        }),
       );
       ok(
-        `the chat integration at ${chat.receiverPath} posts to its sealed URL after the upgrade`,
+        `the ${chat.target} integration at ${chat.receiverPath} posts a new delivery of its own ping to its sealed URL after the upgrade`,
       );
     });
   }
