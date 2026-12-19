@@ -413,11 +413,6 @@ function SettingsNav({ backToApp }: { backToApp: AppPage }) {
               Security &amp; access
             </Link>
           </li>
-          <li>
-            <Link to="/settings/audit-log" className={sidebarItem}>
-              Audit log
-            </Link>
-          </li>
         </SettingsSection>
         {me.role === "admin" ? (
           <SettingsSection title="Administration">
@@ -444,6 +439,11 @@ function SettingsNav({ backToApp }: { backToApp: AppPage }) {
             <li>
               <Link to="/settings/applications" className={sidebarItem}>
                 Applications
+              </Link>
+            </li>
+            <li>
+              <Link to="/settings/audit-log" className={sidebarItem}>
+                Audit log
               </Link>
             </li>
           </SettingsSection>

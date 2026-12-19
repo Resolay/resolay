@@ -63,6 +63,22 @@ test("a member's settings list their account pages and only the projects they ad
   await expect(
     nav.getByRole("heading", { name: "Administration" }),
   ).toHaveCount(0);
+  await expect(nav.getByRole("list").first().getByRole("link")).toHaveText([
+    "Notifications",
+    "Security & access",
+  ]);
+  for (const adminOnly of [
+    "Workspace",
+    "Members",
+    "Security",
+    "API",
+    "Applications",
+    "Audit log",
+  ]) {
+    await expect(
+      nav.getByRole("link", { name: adminOnly, exact: true }),
+    ).toHaveCount(0);
+  }
   await expect(page.getByRole("navigation", { name: "Main" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Command menu" })).toHaveCount(
     0,
