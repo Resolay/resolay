@@ -11,9 +11,9 @@ The steps use exact versions of the form `X.Y.Z`, so that the server, the agents
    ```
 
 2. Read the notes of each [release](https://github.com/Resolay/resolay/releases) between your version and the new one. A new minor version can carry a breaking change or a migration. [Stability and deprecation](../api.md#stability-and-deprecation) says what can change in the API.
-3. [Back up](backup-and-restore.md#back-up) the database.
+3. [Back up](backup-and-restore.md#back-up) the database, and [test the dump](backup-and-restore.md#test-a-dump) with a restore into a scratch database.
 4. Set the new version as the `image` of the `resolay` service in `docker/compose.yaml`, as `ghcr.io/resolay/resolay:X.Y.Z`. [RELEASING.md](https://github.com/Resolay/resolay/blob/main/RELEASING.md#images) lists the tags.
-5. Pull the image and start it, from the `docker` directory:
+5. Pull the image and start it, from the `docker` directory. Start it with the same environment as before: `POSTGRES_PASSWORD`, `RESOLAY_SECRET_KEY`, `RESOLAY_PUBLIC_URL`, and every other variable that you set, with the same `compose.override.yaml`. A different `RESOLAY_SECRET_KEY` leaves the server unable to read its encrypted values. Keep the variables in the `.env` file of the `docker` directory, readable only by you, so that no start depends on what a shell has exported:
 
    ```sh
    docker compose pull resolay

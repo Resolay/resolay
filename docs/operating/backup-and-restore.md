@@ -16,20 +16,44 @@ A dump holds every task, comment, and email address. Keep dumps outside the chec
 ```sh
 umask 077
 mkdir -p "$HOME/resolay-backups"
-partial=$(mktemp "$HOME/resolay-backups/resolay-$(date -u +%Y%m%dT%H%M%SZ)-XXXXXX")
-docker compose exec -T db pg_dump -U resolay -Fc resolay > "$partial" && mv -n "$partial" "$partial.dump"
-if [ ! -e "$partial" ]; then dump="$partial.dump"; echo "Backup complete: $dump"; else echo "Backup failed: $partial is incomplete"; fi
+dump=""
+if partial=$(mktemp "$HOME/resolay-backups/resolay-$(date -u +%Y%m%dT%H%M%SZ)-XXXXXX") &&
+  docker compose exec -T db pg_dump -U resolay -Fc resolay > "$partial" &&
+  [ -s "$partial" ] &&
+  mv -n "$partial" "$partial.dump" &&
+  [ ! -e "$partial" ] &&
+  [ -s "$partial.dump" ]; then
+  dump="$partial.dump"
+  echo "Backup complete: $dump"
+else
+  echo "Backup FAILED. No new .dump file was written." >&2
+fi
 ```
+
+The block prints `Backup complete` only when every step succeeded and the `.dump` file exists and is not empty. After any failure it prints `Backup FAILED` and leaves `dump` empty.
 
 `mktemp` creates a new file whose name carries the UTC time and six random characters, so the dump never goes into an existing file. The file gets the `.dump` suffix only when `pg_dump` succeeds, and `mv -n` does not replace an existing file. A file that ends in `.dump` is therefore a complete dump. Delete a file without the suffix: it is the rest of a failed backup.
 
 `-T` keeps the binary stream intact. The command uses the `pg_dump` of the `db` container, which matches the server's major version. A `pg_dump` older than the Postgres server refuses to run.
 
-To check that a dump is readable, list its contents:
+## Test a dump
+
+A quick check reads the dump's table of contents. It proves that the file is a dump and that its list is readable, not that every table restores:
 
 ```sh
-docker compose exec -T db pg_restore --list < "$dump" > /dev/null && echo "readable"
+docker compose exec -T db pg_restore --list < "$dump" > /dev/null && echo "The table of contents is readable"
 ```
+
+The full test is a restore into a scratch database. Run it before an upgrade, and from time to time on a recent dump. The server can keep running:
+
+```sh
+docker compose exec -T db createdb -U resolay restore_test &&
+  docker compose exec -T db pg_restore -U resolay --exit-on-error --single-transaction -d restore_test < "$dump" &&
+  echo "The dump restores"
+docker compose exec -T db dropdb -U resolay restore_test
+```
+
+`restore_test` holds only a copy of the dump, so the last command is safe. The dump is good only when the block prints `The dump restores`.
 
 ## Restore
 
@@ -50,12 +74,14 @@ The steps restore the dump into a second database first. The working database st
      -c "SELECT datname FROM pg_database WHERE datname LIKE 'resolay%' ORDER BY 1"
    ```
 
-   The command must print `resolay` and nothing else. If it also prints `resolay_restore` or `resolay_before_restore`, an earlier restore did not finish, and one of them may hold the only copy of your data. Stop here. Find out what each database holds, and do not drop one. To continue and keep it, give it a name with the date, for example:
+   The command must print `resolay` and nothing else. If it also prints `resolay_restore` or `resolay_before_restore`, an earlier restore did not finish, and one of them may hold the only copy of your data. Stop here. Find out what each database holds, and do not drop one. To continue and keep it, give it a name that starts with `kept_` and carries the date, for example:
 
    ```sh
    docker compose exec -T db psql -U resolay -d postgres \
-     -c 'ALTER DATABASE resolay_before_restore RENAME TO resolay_before_restore_20260131'
+     -c 'ALTER DATABASE resolay_before_restore RENAME TO kept_20260131_resolay_before_restore'
    ```
+
+   The new name no longer starts with `resolay`, so the list then prints `resolay` alone.
 
 3. Restore the dump into a new database, `resolay_restore`. The server can keep running during this step:
 
@@ -72,9 +98,10 @@ The steps restore the dump into a second database first. The working database st
    docker compose exec -T db psql -U resolay -d resolay_restore -c '\dt'
    ```
 
-5. Stop the server, and leave the database running:
+5. Close Resolay to everyone but you, and keep it closed until step 9. Stop the reverse proxy, or limit it to your own address. Check that the server's port is published on the loopback interface only, as [Put a reverse proxy with TLS in front](../install/reverse-proxy.md) describes. The first command must print `127.0.0.1:3000`. Then stop the server, and leave the database running:
 
    ```sh
+   docker compose port resolay 3000
    docker compose stop resolay
    ```
 
@@ -95,11 +122,15 @@ The steps restore the dump into a second database first. The working database st
    curl http://localhost:3000/readyz
    ```
 
-8. Sign in and confirm that the data is right. Keep `resolay_before_restore` for as long as you might want the earlier state back. When you are sure that you no longer need it, drop it:
+8. Take away the access that the restore brought back. [Access that a restore brings back](#access-that-a-restore-brings-back) lists what to do.
 
-   ```sh
-   docker compose exec -T db dropdb -U resolay resolay_before_restore
-   ```
+9. Open Resolay again: start the reverse proxy, or remove its limit.
+
+10. Sign in and confirm that the data is right. Keep `resolay_before_restore` for as long as you might want the earlier state back. When you are sure that you no longer need it, drop it:
+
+    ```sh
+    docker compose exec -T db dropdb -U resolay resolay_before_restore
+    ```
 
 To undo the restore before you drop `resolay_before_restore`, stop the server, swap the databases back in one transaction, and start the server:
 
@@ -110,6 +141,33 @@ docker compose exec -T db psql -U resolay -d postgres -v ON_ERROR_STOP=1 --singl
   -c 'ALTER DATABASE resolay_before_restore RENAME TO resolay'
 docker compose up --detach
 ```
+
+## Access that a restore brings back
+
+The dump holds the access of the moment of the backup, and a restore makes all of it valid again. A session or token that was ended after the backup works again. An account that was deactivated after the backup is active again. A password, a role, an agent's client secret, a webhook's signing secret, and the URL of a webhook or chat integration go back to their earlier values. A new `RESOLAY_SECRET_KEY` does not end any session or token.
+
+Resolay keeps no list of what changed after the backup, so you need your own record: who left, which credentials leaked, and what was rotated since the time in the dump's name. Resolay also has no command that ends every session or revokes every token at once. The actions below work on one person, agent, or integration at a time.
+
+While Resolay is closed, use the `resolay-server admin` [commands](server-commands.md) through `docker compose exec resolay`, and the API on the host at `http://127.0.0.1:3000` with an admin's personal access token that has full access.
+
+| After the backup                                                | Do this before you open Resolay again                                                                                                                                                         |
+| --------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A person was deactivated                                        | Deactivate them again with `resolay-server admin deactivate --email E`, or `PATCH /api/v1/users/{id}` and `{ "deactivated": true }`. Both end their sessions and tokens.                      |
+| A person lost the admin role                                    | Set the role again with `PATCH /api/v1/users/{id}` and `{ "role": "member" }`.                                                                                                                |
+| A person changed their password, signed out, or revoked a token | Run `resolay-server admin reset-password --email E`. It sets a new password, ends their sessions, and revokes their personal access tokens. No other admin action ends one person's sessions. |
+| An agent's secret was rotated, or one of its tokens revoked     | Rotate the secret with `POST /api/v1/agents/{id}/rotate-secret` from a signed-in session, or **Rotate secret** under **Administration > Applications**. It revokes every token of the agent.  |
+| An agent was deactivated                                        | Deactivate it again with `PATCH /api/v1/agents/{id}` and `{ "deactivated": true }`.                                                                                                           |
+| A webhook's secret was rotated, or its URL changed              | Set the URL again, rotate the secret with **Rotate secret**, and give the new secret to the receiver. Delete a webhook that was deleted.                                                      |
+| A chat integration's URL changed, or it was removed             | Set the URL again with `PATCH /api/v1/chat-integrations/{id}`, or remove the integration with `DELETE`.                                                                                       |
+| An invite was withdrawn                                         | Withdraw it again with `DELETE /api/v1/invites/{id}`.                                                                                                                                         |
+| An identity provider or the password sign-in switch changed     | Set them again under **Administration > Security**.                                                                                                                                           |
+| A person or an agent left a project                             | Remove them again with `DELETE /api/v1/projects/{key}/members/{actorId}`.                                                                                                                     |
+
+The rotation of an agent's secret needs a signed-in session, and a browser session works only at `RESOLAY_PUBLIC_URL`. For that action, limit the reverse proxy to your own address instead of stopping it.
+
+When you cannot tell whom a change concerned, treat every person and agent as concerned: reset each password and rotate each agent's secret.
+
+## Keep the public URL
 
 Keep `RESOLAY_PUBLIC_URL` the same. Another public URL changes the single sign-on redirect URI that each identity provider has registered, and browsers lose their push subscriptions.
 

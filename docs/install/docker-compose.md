@@ -26,7 +26,7 @@ Next, open the setup link that the server prints. [First run](first-run.md) desc
 
 ## Choose the image tag
 
-`docker/compose.yaml` runs the `latest` image. Pin a release such as `0.1.0` or `0.1` instead. [RELEASING.md](https://github.com/Resolay/resolay/blob/main/RELEASING.md) lists the image tags and how versions change. The first line of the server's log names its version, and `resolay-server version` prints it.
+`docker/compose.yaml` runs the `latest` image. Pin the newest release instead: take its version from the [releases page](https://github.com/Resolay/resolay/releases) and set the `image` of the `resolay` service to `ghcr.io/resolay/resolay:X.Y.Z`. Only the newest minor version gets security fixes, and [Upgrade](../operating/upgrade.md) describes the move to a later version. [RELEASING.md](https://github.com/Resolay/resolay/blob/main/RELEASING.md) lists the image tags and how versions change. The first line of the server's log names its version, and `resolay-server version` prints it.
 
 ## Variables the compose file passes
 

@@ -62,13 +62,13 @@ The command prints `127.0.0.1:3000`. If it prints `0.0.0.0:3000`, the override f
 
 ## 5. Forward requests
 
-The proxy forwards all paths to `localhost:3000` and sets `X-Forwarded-For`. The server reads no other forwarding header.
+The proxy forwards all paths to `127.0.0.1:3000` and sets `X-Forwarded-For`. The server reads no other forwarding header.
 
 With Caddy, which gets a certificate for the host name and sets `X-Forwarded-For` itself:
 
 ```
 resolay.example.com {
-	reverse_proxy localhost:3000
+	reverse_proxy 127.0.0.1:3000
 }
 ```
 
