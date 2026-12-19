@@ -108,7 +108,7 @@ Task writes and new comments accept `Idempotency-Key`, and `PATCH /api/v1/tasks/
 
 ## Stability and deprecation
 
-This section is the project's policy for changes to the API. Reviewers apply it to every pull request.
+This section is the project's policy for changes to the API. Reviewers apply it to every pull request, and CI runs the [API stability check](api-stability.md) against the previous release.
 
 Resolay does not version its API beyond `/api/v1`. An item that will be removed is first marked as deprecated, and a later release removes it. No fixed period separates the two, and no `/api/v2` is served beside `/api/v1`. You choose when to upgrade, and you update the SDK, the MCP server, and the CLI together with the server, because all of them are released at the server's version.
 
