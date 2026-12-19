@@ -80,6 +80,48 @@ export function messageOf(error: unknown): string {
     : `${error.message}: ${messageOf(error.cause)}`;
 }
 
+const secretKeys = new Set([
+  "secret",
+  "clientSecret",
+  "client_secret",
+  "token",
+  "access_token",
+  "refresh_token",
+  "password",
+]);
+const tokenInUrl = /([#?&]token=)[^&#]*/g;
+const redaction = "[redacted]";
+
+export function redacted(json: Json): Json {
+  if (Array.isArray(json)) return json.map(redacted);
+  if (json === null || typeof json !== "object") return json;
+  return Object.fromEntries(
+    Object.entries(json).map(([key, value]) => {
+      if (secretKeys.has(key)) return [key, redaction];
+      if (key === "url" && typeof value === "string") {
+        return [key, value.replace(tokenInUrl, `$1${redaction}`)];
+      }
+      return [key, redacted(value)];
+    }),
+  );
+}
+
+export function excerptOf(text: string, length: number): string {
+  let parsed: Json;
+  try {
+    parsed = JSON.parse(text) as Json;
+  } catch {
+    return text.slice(0, length);
+  }
+  return JSON.stringify(redacted(parsed)).slice(0, length);
+}
+
+function kindOf(json: Json): string {
+  if (json === null) return "null";
+  if (Array.isArray(json)) return "a list";
+  return typeof json === "object" ? "an object" : `a ${typeof json}`;
+}
+
 function child(json: Json | undefined, key: string | number): Json | undefined {
   if (Array.isArray(json))
     return typeof key === "number" ? json[key] : undefined;
@@ -91,7 +133,7 @@ export function at(json: Json, ...keys: (string | number)[]): Json {
   const found = keys.reduce<Json | undefined>(child, json);
   if (found === undefined) {
     throw new Error(
-      `No ${keys.join(".")} in ${JSON.stringify(json).slice(0, 300)}`,
+      `No ${keys.join(".")} in ${JSON.stringify(redacted(json)).slice(0, 300)}`,
     );
   }
   return found;
@@ -100,7 +142,7 @@ export function at(json: Json, ...keys: (string | number)[]): Json {
 export function textAt(json: Json, ...keys: (string | number)[]): string {
   const found = at(json, ...keys);
   if (typeof found !== "string") {
-    throw new Error(`${keys.join(".")} is ${JSON.stringify(found)}, not text`);
+    throw new Error(`${keys.join(".")} is ${kindOf(found)}, not text`);
   }
   return found;
 }
@@ -108,9 +150,7 @@ export function textAt(json: Json, ...keys: (string | number)[]): string {
 export function numberAt(json: Json, ...keys: (string | number)[]): number {
   const found = at(json, ...keys);
   if (typeof found !== "number") {
-    throw new Error(
-      `${keys.join(".")} is ${JSON.stringify(found)}, not a number`,
-    );
+    throw new Error(`${keys.join(".")} is ${kindOf(found)}, not a number`);
   }
   return found;
 }
@@ -260,7 +300,7 @@ function apiCaller(
     const text = await response.text();
     if (!response.ok) {
       throw new Error(
-        `${method} ${path} as ${name} answered ${response.status}: ${text.slice(0, 500)}`,
+        `${method} ${path} as ${name} answered ${response.status}: ${excerptOf(text, 500)}`,
       );
     }
     return text === "" ? null : (JSON.parse(text) as Json);
@@ -327,7 +367,7 @@ async function agentAccessToken(
   const text = await response.text();
   if (!response.ok) {
     throw new Error(
-      `POST ${oauthTokenPath} for client ${clientId} answered ${response.status}: ${text.slice(0, 500)}`,
+      `POST ${oauthTokenPath} for client ${clientId} answered ${response.status}: ${excerptOf(text, 500)}`,
     );
   }
   return textAt(JSON.parse(text) as Json, "access_token");

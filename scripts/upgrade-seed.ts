@@ -730,7 +730,7 @@ const sections: Section[] = [
         params: { ref: retiredExporter },
       });
       ok(
-        "the tasks went through five hand-offs, sub-tasks, dependencies and an archive",
+        "the tasks went through four hand-offs, sub-tasks, dependencies and an archive",
       );
 
       world.tasks = {

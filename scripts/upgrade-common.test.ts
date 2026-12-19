@@ -2,7 +2,9 @@ import { expect, test } from "vitest";
 import {
   differencesFromSeeded,
   everyItem,
+  excerptOf,
   type Json,
+  redacted,
   seqsRunFromOneWithoutGap,
   withoutField,
 } from "./upgrade-common.ts";
@@ -77,6 +79,64 @@ test("a volatile field leaves the seeded body of every list item", () => {
       ["data", everyItem, "lastUsedAt"],
     ),
   ).toEqual({ data: [{ id: "k1" }, { id: "k2" }], nextCursor: null });
+});
+
+test("every secret a response can carry is redacted by its key", () => {
+  const answer = {
+    secret: "whsec_webhook",
+    clientSecret: "agent client secret",
+    client_secret: "form client secret",
+    token: "setup token",
+    access_token: "bearer token",
+    refresh_token: "refresh token",
+    password: "upgrade admin password",
+  };
+  expect(redacted(answer)).toEqual(
+    Object.fromEntries(Object.keys(answer).map((key) => [key, "[redacted]"])),
+  );
+});
+
+test("a URL keeps its address but loses the token it carries", () => {
+  expect(
+    redacted({ url: "https://resolay.example.test/invite#token=abc123" }),
+  ).toEqual({ url: "https://resolay.example.test/invite#token=[redacted]" });
+  expect(
+    redacted({ url: "https://resolay.example.test/link?token=abc&next=%2F" }),
+  ).toEqual({
+    url: "https://resolay.example.test/link?token=[redacted]&next=%2F",
+  });
+});
+
+test("redaction reaches nested objects and list items", () => {
+  expect(
+    redacted({
+      data: [{ id: "w1", secret: "whsec_one" }],
+      created: { token: "t" },
+    }),
+  ).toEqual({
+    data: [{ id: "w1", secret: "[redacted]" }],
+    created: { token: "[redacted]" },
+  });
+});
+
+test("a key that only names a secret keeps its value", () => {
+  const answer = {
+    passwordSignIn: true,
+    hasPassword: false,
+    tokenId: "k1",
+    clientSecretCreatedAt: "2026-12-19T00:00:00.000Z",
+  };
+  expect(redacted(answer)).toEqual(answer);
+});
+
+test("an excerpt redacts before it cuts, so no part of a secret shows", () => {
+  const body = JSON.stringify({ id: "a1", clientSecret: "x".repeat(600) });
+  expect(excerptOf(body, 40)).toBe('{"id":"a1","clientSecret":"[redacted]"}');
+  expect(excerptOf(body, 10)).not.toContain("x");
+});
+
+test("an excerpt of a body that is not JSON is the body cut to length", () => {
+  expect(excerptOf("Bad Gateway from the proxy", 11)).toBe("Bad Gateway");
 });
 
 test("seqs pass only when they run from 1 without a gap", () => {
