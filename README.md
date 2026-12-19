@@ -97,6 +97,8 @@ The audit log records each link printed as a `break-glass` record, each sign-in 
 | `RESOLAY_EMAIL_FROM`                    | no       | The `From` of notification emails, an address or `Name <address>`. With neither set, email is off.                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | `PORT`                                  | no       | HTTP port, `3000` by default.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 
+The [threat model](docs/security/threat-model.md) lists the trust boundaries these settings configure, what each one stops, and the risks left to your network and reverse proxy.
+
 ## Web app
 
 The server serves the web app at `RESOLAY_PUBLIC_URL`. Paths under `/api/` belong to the API, and an unknown API path answers `404` with a problem document. The web app has these pages:
