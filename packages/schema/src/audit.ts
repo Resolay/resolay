@@ -10,7 +10,7 @@ export const auditEntryTypes = {
   setup:
     "The workspace and its break-glass admin were created through the setup page or server CLI, a setup token was wrong, or an attempt was refused after too many wrong tokens from the client address.",
   login:
-    "A person signed in with a password or a sign-in link, or the attempt failed or was refused.",
+    "A person signed in with a password or a sign-in link, or the attempt failed or was refused. A successful two-factor sign-in records the method in secondFactor.",
   logout: "A person signed out, which ended their browser session.",
   inviteAccept:
     "A person accepted an invite with a password and joined the workspace.",
@@ -60,7 +60,7 @@ export const AuditEntry = z
     ip: z.string().nullable(),
     metadata: z.record(z.string(), z.unknown()).openapi({
       description:
-        "What the entry recorded. Its keys depend on the type. `outcome` is `success`, `failure`, or `denied`. `userId` names the person acted on when they are not the actor, and `providerId` the identity provider.",
+        "What the entry recorded. Its keys depend on the type. `outcome` is `success`, `failure`, or `denied`. `userId` names the person acted on when they are not the actor, and `providerId` the identity provider. A successful `login` with a second factor records `secondFactor` as `totp` for an authenticator code or `recoveryCode` for a recovery code.",
     }),
     requestInformation: z
       .object({ userAgent: z.string().nullable() })

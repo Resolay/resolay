@@ -50,6 +50,13 @@ export type InvitePreview = z.infer<typeof InvitePreview>;
 export const AcceptInvite = NewAccount.openapi("AcceptInvite");
 export type AcceptInvite = z.infer<typeof AcceptInvite>;
 
+export const ListedUser = User.extend({
+  totpEnabled: z.boolean().openapi({
+    description: "Whether the user has two-factor authentication on.",
+  }),
+}).openapi("ListedUser");
+export type ListedUser = z.infer<typeof ListedUser>;
+
 export const UpdateUser = z
   .object({ role: WorkspaceRole, deactivated: z.boolean() })
   .partial()
@@ -170,7 +177,7 @@ export const listUsersRoute = createRoute({
   responses: {
     200: {
       description: "Every user, active or deactivated.",
-      content: { "application/json": { schema: page(User) } },
+      content: { "application/json": { schema: page(ListedUser) } },
     },
     400: validationResponse,
     401: unauthenticatedResponse,
