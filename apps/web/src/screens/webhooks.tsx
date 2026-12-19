@@ -579,8 +579,8 @@ function SigningSecret({ webhook }: { webhook: WebhookSubscription }) {
       {rotate.data === undefined ? null : (
         <ShownOnce label="Signing secret" value={rotate.data.secret}>
           <p className="text-ink-muted">
-            For the next 24 hours deliveries are signed with both the new and
-            the old secret.
+            For the next 24 hours the old secret also signs deliveries when the
+            server can open it.
           </p>
         </ShownOnce>
       )}
@@ -598,7 +598,7 @@ function SigningSecret({ webhook }: { webhook: WebhookSubscription }) {
           {confirming ? (
             <DialogContent
               title="Rotate signing secret"
-              description="Resolay makes a new signing secret. For 24 hours every delivery is signed with both the new and the old secret, then with the new one only."
+              description="Resolay makes a new signing secret. For 24 hours the old secret also signs deliveries when the server can open it."
             >
               <div className="grid gap-4">
                 <ErrorAlert error={rotate.error} />

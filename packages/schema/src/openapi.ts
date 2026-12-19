@@ -71,6 +71,7 @@ import {
   updateNotificationSettingsRoute,
 } from "./notifications.ts";
 import { oauthRevokeRoute, oauthTokenRoute } from "./oauth.ts";
+import { bodyTooLargeResponse } from "./problem.ts";
 import {
   createProjectRoute,
   getProjectRoute,
@@ -310,13 +311,17 @@ export function openApiDocument(): ReturnType<
   for (const [name, schema] of Object.entries(componentsSeenNullableFirst)) {
     registry.register(name, schema);
   }
-  for (const route of [
-    ...contractRoutes,
-    oauthTokenRoute,
-    oauthRevokeRoute,
-    mcpRoute,
-    mcpReadOnlyRoute,
-  ]) {
+  for (const route of [...contractRoutes, oauthTokenRoute, oauthRevokeRoute]) {
+    registry.registerPath(
+      "request" in route && "body" in route.request
+        ? {
+            ...route,
+            responses: { ...route.responses, 413: bodyTooLargeResponse },
+          }
+        : route,
+    );
+  }
+  for (const route of [mcpRoute, mcpReadOnlyRoute]) {
     registry.registerPath(route);
   }
   return new OpenApiGeneratorV31(registry.definitions).generateDocument(
