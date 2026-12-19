@@ -1,0 +1,23 @@
+# Server commands
+
+`resolay-server` is the entry point of the image. With Docker Compose, run a command in the running container with `docker compose exec resolay` in front, from the `docker` directory.
+
+| Command                  | Effect                                                         |
+| ------------------------ | -------------------------------------------------------------- |
+| `resolay-server serve`   | Runs the server. The image runs this command when it starts.   |
+| `resolay-server version` | Prints the version. It needs no configuration and no database. |
+
+## Admin commands
+
+The `admin` commands read the same [configuration](../install/configuration.md) as the server and connect to the database directly. Each one except `rotate-vapid-key` writes an [audit entry](audit-log.md).
+
+| Command                                            | Effect                                                                                               |
+| -------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `resolay-server admin create --email E --handle H` | Creates an admin. Before setup, creates the workspace and its break-glass admin.                     |
+| `resolay-server admin reset-password --email E`    | Sets a new password, ends the user's sessions, and revokes their personal access tokens.             |
+| `resolay-server admin break-glass --email E`       | Prints a one-time sign-in link for the active admin E. See [Break-glass](../sign-in/break-glass.md). |
+| `resolay-server admin transfer-break-glass --to E` | Makes another user with a password the break-glass admin, in place of the current one.               |
+| `resolay-server admin deactivate --email E`        | Deactivates any user, the break-glass admin included, and ends their access.                         |
+| `resolay-server admin rotate-vapid-key`            | Replaces the Web Push key pair and deletes every push subscription.                                  |
+
+`create` and `reset-password` print a generated password, or read one from stdin with `--password-stdin`. `create` also takes `--display-name`, which defaults to the handle. Before setup it takes `--workspace-name`, which defaults to `Resolay`.
