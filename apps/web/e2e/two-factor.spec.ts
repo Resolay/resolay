@@ -32,10 +32,12 @@ async function enterPassword(
 async function signInWithCode(
   page: Page,
   credentials: { email: string; password: string },
-  code: string,
+  codeOnceAsked: () => string | Promise<string>,
 ) {
   await enterPassword(page, credentials);
-  await page.getByLabel("Authentication code").fill(code);
+  const code = page.getByLabel("Authentication code");
+  await expect(code).toBeVisible();
+  await code.fill(await codeOnceAsked());
   await page.getByRole("button", { name: "Sign in" }).click();
   await expect(page.getByRole("heading", { name: "My tasks" })).toBeVisible();
 }
@@ -172,10 +174,8 @@ test("a person turns on two-factor authentication with a code from the shown set
   ).toBeVisible();
 
   await signOut(page);
-  await signInWithCode(
-    page,
-    reader.credentials,
-    await authenticator.nextCode(),
+  await signInWithCode(page, reader.credentials, () =>
+    authenticator.nextCode(),
   );
 });
 
@@ -244,13 +244,13 @@ test("turning on after another session already did says it is already on, and th
   await expect(section).toContainText("10 recovery codes left");
 });
 
-test("regenerating refuses a wrong code, then shows ten new recovery codes, and an old recovery code no longer signs in", async ({
+test("regenerating refuses a wrong code, cannot be dismissed while the answer is on its way, then shows ten new recovery codes, and an old recovery code no longer signs in", async ({
   page,
 }) => {
   const reader = await newPerson();
   const { authenticator, recoveryCodes } = await turnOnTwoFactor(reader);
   const [usedToSignIn = "", old = ""] = recoveryCodes;
-  await signInWithCode(page, reader.credentials, usedToSignIn);
+  await signInWithCode(page, reader.credentials, () => usedToSignIn);
   const section = await openTwoFactor(page);
   await expect(section).toContainText("9 recovery codes left");
 
@@ -268,8 +268,20 @@ test("regenerating refuses a wrong code, then shows ten new recovery codes, and 
   await code.fill(authenticator.wrongCode());
   await dialog.getByRole("button", { name: "Regenerate" }).click();
   await expect(code).toHaveAccessibleDescription(wrongTotpCode);
+  const answerReleased = Promise.withResolvers<void>();
+  await page.route("**/api/v1/me/totp/recovery-codes", async (route) => {
+    const response = await route.fetch();
+    await answerReleased.promise;
+    await route.fulfill({ response });
+  });
   await code.fill(await authenticator.nextCode());
   await dialog.getByRole("button", { name: "Regenerate" }).click();
+  await expect(
+    dialog.getByRole("button", { name: "Regenerate" }),
+  ).toBeDisabled();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeVisible();
+  answerReleased.resolve();
 
   const saved = shownRecoveryCodes(page);
   await expect(saved.codes).toHaveCount(10);
@@ -294,7 +306,7 @@ test("turning off refuses a wrong code in the dialog, takes a current code, and 
 }) => {
   const reader = await newPerson();
   const { authenticator, recoveryCodes } = await turnOnTwoFactor(reader);
-  await signInWithCode(page, reader.credentials, recoveryCodes[0] ?? "");
+  await signInWithCode(page, reader.credentials, () => recoveryCodes[0] ?? "");
   const section = await openTwoFactor(page);
 
   await section.getByRole("button", { name: "Turn off", exact: true }).click();
@@ -458,7 +470,7 @@ test("the break-glass admin without two-factor authentication sees a banner on e
   await elsewhere.close();
 });
 
-test("after the password, the code field has focus; a wrong code is refused with the same error as a wrong password, Back keeps the email, and Enter with the right code signs in", async ({
+test("after the password, the code field has focus; a wrong code is refused with the same error as a wrong password, Back keeps the email and moves focus to the password, and Enter with the right code signs in", async ({
   page,
 }) => {
   const reader = await newPerson();
@@ -485,6 +497,7 @@ test("after the password, the code field has focus; a wrong code is refused with
   await page.getByRole("button", { name: "Back" }).click();
   await expect(page.getByLabel("Email")).toHaveValue(reader.credentials.email);
   await expect(page.getByRole("alert")).toHaveCount(0);
+  await expect(page.getByLabel("Password")).toBeFocused();
   await page.getByLabel("Password").fill(reader.credentials.password);
   await page.getByLabel("Password").press("Enter");
   await expect(code).toBeFocused();
@@ -503,7 +516,7 @@ test("a recovery code typed in upper case with spaces signs in once, and the sam
   const typed =
     ` ${recoveryCode.slice(0, 5)} ${recoveryCode.slice(5)} `.toUpperCase();
 
-  await signInWithCode(page, reader.credentials, typed);
+  await signInWithCode(page, reader.credentials, () => typed);
   await signOut(page);
 
   await enterPassword(page, reader.credentials);

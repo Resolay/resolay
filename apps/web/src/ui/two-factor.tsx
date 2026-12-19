@@ -3,8 +3,13 @@ import {
   startTotpEnrollmentRoute,
   type TotpEnrollment,
 } from "@resolay/schema";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
-import type { ComponentProps } from "react";
+import { isProblem } from "@resolay/sdk";
+import {
+  useIsMutating,
+  useMutation,
+  useQueryClient,
+} from "@tanstack/react-query";
+import { type ComponentProps, type ReactNode, useMemo } from "react";
 import { api, totpQuery } from "../api.ts";
 import { textOf } from "../forms.ts";
 import { qrCodeOf } from "../qr-code.ts";
@@ -36,26 +41,16 @@ const codeFields = {
   },
 } satisfies Record<string, ComponentProps<typeof TextField>>;
 
-export function CodeField({
-  accepts,
-  ...field
-}: Omit<ComponentProps<typeof TextField>, "label"> & {
-  accepts: keyof typeof codeFields;
-}) {
-  return (
-    <TextField
-      name="code"
-      type="text"
-      required
-      autoComplete="one-time-code"
-      {...codeFields[accepts]}
-      {...field}
-    />
-  );
-}
+const totpWriteKey = ["totp-write"];
 
-export function typedCode(form: HTMLFormElement): string {
-  return textOf(new FormData(form), "code").trim();
+const staysOpen = {
+  onEscapeKeyDown: (event: Event) => event.preventDefault(),
+  onInteractOutside: (event: Event) => event.preventDefault(),
+};
+
+export function useStaysOpenWhile(showsRecoveryCodes: boolean) {
+  const answerPending = useIsMutating({ mutationKey: totpWriteKey }) > 0;
+  return showsRecoveryCodes || answerPending ? staysOpen : {};
 }
 
 export function useTotpWrite<Input, Output>(
@@ -63,13 +58,16 @@ export function useTotpWrite<Input, Output>(
 ) {
   const queryClient = useQueryClient();
   return useMutation({
+    mutationKey: totpWriteKey,
     mutationFn: write,
     gcTime: 0,
-    onSettled: () =>
-      queryClient.invalidateQueries({
-        queryKey: totpQuery.queryKey,
-        exact: true,
-      }),
+    onSettled: (_answer, error) =>
+      error === null || isProblem(error, "totp-enabled")
+        ? queryClient.invalidateQueries({
+            queryKey: totpQuery.queryKey,
+            exact: true,
+          })
+        : undefined,
   });
 }
 
@@ -80,6 +78,7 @@ export function CodeForm({
   submit,
   onCode,
   onStartAgain,
+  children,
 }: {
   accepts: keyof typeof codeFields;
   refusal: Refusal | null;
@@ -87,6 +86,7 @@ export function CodeForm({
   submit: string;
   onCode: (code: string) => void;
   onStartAgain?: () => void;
+  children?: ReactNode;
 }) {
   const code = useFocusOnMount<HTMLInputElement>();
   return (
@@ -94,18 +94,24 @@ export function CodeForm({
       className="grid gap-4"
       onSubmit={(event) => {
         event.preventDefault();
-        onCode(typedCode(event.currentTarget));
+        onCode(textOf(new FormData(event.currentTarget), "code"));
       }}
     >
-      <CodeField
+      <TextField
         ref={code}
-        accepts={accepts}
+        name="code"
+        type="text"
+        required
+        pattern=".*\S.*"
+        autoComplete="one-time-code"
+        {...codeFields[accepts]}
         error={refusal?.kind === "field" ? refusal.message : undefined}
       />
       <RefusalAlert refusal={refusal} onStartAgain={onStartAgain} />
       <Button type="submit" variant="primary" disabled={pending}>
         {submit}
       </Button>
+      {children}
     </form>
   );
 }
@@ -236,7 +242,7 @@ function ConfirmStep({
 }
 
 function AuthenticatorQrCode({ uri }: { uri: string }) {
-  const { size, path } = qrCodeOf(uri);
+  const { size, path } = useMemo(() => qrCodeOf(uri), [uri]);
   return (
     <svg
       role="img"

@@ -151,18 +151,15 @@ test("the banner leads the break-glass admin to Security & access, and it is gon
   });
   await dialog.getByLabel("Password").fill(admin.password);
   await dialog.getByRole("button", { name: "Continue" }).click();
-  try {
-    await turnOnWithTheShownSetupKey(page, dialog);
-    await expect(shown).toHaveCount(0);
-    await page
-      .getByRole("dialog", { name: "Save your recovery codes" })
-      .getByRole("button", { name: "I saved my recovery codes" })
-      .click();
-    await expect(twoFactor).toContainText("10 recovery codes left");
-    await page.goto("/inbox");
-    await expect(page.getByRole("heading", { name: "Inbox" })).toBeVisible();
-    await expect(shown).toHaveCount(0);
-  } finally {
-    await resetTwoFactorFromTheShell(admin.email);
-  }
+  await turnOnWithTheShownSetupKey(page, dialog);
+  await expect(shown).toHaveCount(0);
+  await page
+    .getByRole("dialog", { name: "Save your recovery codes" })
+    .getByRole("button", { name: "I saved my recovery codes" })
+    .click();
+  await expect(twoFactor).toContainText("10 recovery codes left");
+  await page.goto("/inbox");
+  await expect(page.getByRole("heading", { name: "Inbox" })).toBeVisible();
+  await expect(shown).toHaveCount(0);
+  await resetTwoFactorFromTheShell(admin.email);
 });

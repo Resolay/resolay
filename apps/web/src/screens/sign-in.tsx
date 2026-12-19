@@ -20,8 +20,7 @@ import { AuthCard } from "../ui/auth-card.tsx";
 import { Button, buttonStyles } from "../ui/button.tsx";
 import { ErrorAlert, FormAlert } from "../ui/form-alert.tsx";
 import { TextField } from "../ui/text-field.tsx";
-import { CodeField, typedCode } from "../ui/two-factor.tsx";
-import { useFocusOnMount } from "../ui/use-focus-on-mount.ts";
+import { CodeForm } from "../ui/two-factor.tsx";
 
 type SignInStep =
   | { step: "password"; email: string }
@@ -62,21 +61,29 @@ export function SignInScreen({
   if (shown.step === "code") {
     return (
       <AuthCard title={title}>
-        <CodeStep
-          error={error}
+        <CodeForm
+          accepts="totp-or-recovery-code"
+          refusal={error && { kind: "error", error }}
           pending={signIn.isPending}
-          onSubmit={(code) =>
+          submit="Sign in"
+          onCode={(code) =>
             signIn.mutate({
               email: shown.email,
               password: shown.password,
               code,
             })
           }
-          onBack={() => {
-            signIn.reset();
-            setShown({ step: "password", email: shown.email });
-          }}
-        />
+        >
+          <Button
+            variant="ghost"
+            onClick={() => {
+              signIn.reset();
+              setShown({ step: "password", email: shown.email });
+            }}
+          >
+            Back
+          </Button>
+        </CodeForm>
       </AuthCard>
     );
   }
@@ -112,6 +119,7 @@ export function SignInScreen({
             type="password"
             required
             autoComplete="current-password"
+            autoFocus={shown.email !== ""}
             error={errors.get("/password")}
           />
           <ErrorAlert error={error} />
@@ -121,38 +129,6 @@ export function SignInScreen({
         </form>
       ) : null}
     </AuthCard>
-  );
-}
-
-function CodeStep({
-  error,
-  pending,
-  onSubmit,
-  onBack,
-}: {
-  error: Error | null;
-  pending: boolean;
-  onSubmit: (code: string) => void;
-  onBack: () => void;
-}) {
-  const code = useFocusOnMount<HTMLInputElement>();
-  return (
-    <form
-      className="grid gap-4"
-      onSubmit={(event) => {
-        event.preventDefault();
-        onSubmit(typedCode(event.currentTarget));
-      }}
-    >
-      <CodeField ref={code} accepts="totp-or-recovery-code" />
-      <ErrorAlert error={error} />
-      <Button type="submit" variant="primary" disabled={pending}>
-        Sign in
-      </Button>
-      <Button variant="ghost" onClick={onBack}>
-        Back
-      </Button>
-    </form>
   );
 }
 

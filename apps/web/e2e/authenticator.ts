@@ -44,11 +44,7 @@ export function authenticatorFor(setupKey: string): Authenticator {
     async nextCode() {
       const now = Date.now();
       const current = stepAt(now);
-      const leftInCurrent = (current + 1) * stepMilliseconds - now;
-      let step = Math.max(lastUsed + 1, current - 1);
-      if (step === current - 1 && leftInCurrent < previousStepMargin) {
-        step = current;
-      }
+      const step = Math.max(lastUsed + 1, stepAt(now + previousStepMargin) - 1);
       if (step > current) {
         await expect
           .poll(() => stepAt(Date.now()), {

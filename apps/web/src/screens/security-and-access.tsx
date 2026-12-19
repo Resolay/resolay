@@ -18,7 +18,13 @@ import {
   useQueryClient,
   useSuspenseQuery,
 } from "@tanstack/react-query";
-import { type ComponentType, useId, useRef, useState } from "react";
+import {
+  type ComponentType,
+  type MouseEvent,
+  useId,
+  useRef,
+  useState,
+} from "react";
 import {
   api,
   hasPasswordQuery,
@@ -59,6 +65,7 @@ import {
   type Heading,
   RecoveryCodes,
   recoveryCodesHeading,
+  useStaysOpenWhile,
   useTotpWrite,
 } from "../ui/two-factor.tsx";
 import { useInvalidatingWrite } from "../ui/use-invalidating-write.ts";
@@ -405,6 +412,13 @@ function AuthenticatorApp() {
     null,
   );
   const actions = useRef<HTMLDivElement>(null);
+  const opener = useRef<HTMLButtonElement>(null);
+  const opens =
+    (dialog: keyof typeof twoFactorDialogs) =>
+    (event: MouseEvent<HTMLButtonElement>) => {
+      opener.current = event.currentTarget;
+      setOpened(dialog);
+    };
   const OpenedDialog = opened === null ? null : twoFactorDialogs[opened];
   return (
     <div className={rows}>
@@ -437,15 +451,15 @@ function AuthenticatorApp() {
         <div ref={actions} className="flex flex-wrap gap-2">
           {totp.enabled ? (
             <>
-              <Button onClick={() => setOpened("regenerate")}>
+              <Button onClick={opens("regenerate")}>
                 Regenerate recovery codes
               </Button>
               {me.breakGlass ? null : (
-                <Button onClick={() => setOpened("turn-off")}>Turn off</Button>
+                <Button onClick={opens("turn-off")}>Turn off</Button>
               )}
             </>
           ) : (
-            <Button onClick={() => setOpened("turn-on")}>Turn on</Button>
+            <Button onClick={opens("turn-on")}>Turn on</Button>
           )}
         </div>
       </div>
@@ -460,7 +474,10 @@ function AuthenticatorApp() {
             onDone={() => setOpened(null)}
             onCloseAutoFocus={(event) => {
               event.preventDefault();
-              actions.current?.querySelector("button")?.focus();
+              const remaining = opener.current?.isConnected
+                ? opener.current
+                : actions.current?.querySelector("button");
+              remaining?.focus();
             }}
           />
         )}
@@ -468,11 +485,6 @@ function AuthenticatorApp() {
     </div>
   );
 }
-
-const staysOpen = {
-  onEscapeKeyDown: (event: Event) => event.preventDefault(),
-  onInteractOutside: (event: Event) => event.preventDefault(),
-};
 
 const turnOnHeadings: Record<Enrollment["step"], Heading> = {
   password: {
@@ -487,10 +499,11 @@ function TurnOnTwoFactor({ onDone, onCloseAutoFocus }: TwoFactorDialogProps) {
   const [enrollment, setEnrollment] = useState<Enrollment>({
     step: "password",
   });
+  const staysOpen = useStaysOpenWhile(enrollment.step === "recovery-codes");
   return (
     <DialogContent
       {...turnOnHeadings[enrollment.step]}
-      {...(enrollment.step === "recovery-codes" ? staysOpen : {})}
+      {...staysOpen}
       onCloseAutoFocus={onCloseAutoFocus}
     >
       <EnrollmentFlow
@@ -502,6 +515,11 @@ function TurnOnTwoFactor({ onDone, onCloseAutoFocus }: TwoFactorDialogProps) {
   );
 }
 
+const regenerateHeading: Heading = {
+  title: "Regenerate recovery codes",
+  description: "Your current recovery codes stop working.",
+};
+
 function RegenerateRecoveryCodes({
   onDone,
   onCloseAutoFocus,
@@ -509,30 +527,27 @@ function RegenerateRecoveryCodes({
   const regenerate = useTotpWrite((code: string) =>
     api.request(regenerateRecoveryCodesRoute, { body: { code } }),
   );
-  if (regenerate.data !== undefined) {
-    return (
-      <DialogContent
-        {...recoveryCodesHeading}
-        {...staysOpen}
-        onCloseAutoFocus={onCloseAutoFocus}
-      >
-        <RecoveryCodes codes={regenerate.data.recoveryCodes} onDone={onDone} />
-      </DialogContent>
-    );
-  }
+  const regenerated = regenerate.data?.recoveryCodes;
+  const staysOpen = useStaysOpenWhile(regenerated !== undefined);
   return (
     <DialogContent
-      title="Regenerate recovery codes"
-      description="Your current recovery codes stop working."
+      {...(regenerated === undefined
+        ? regenerateHeading
+        : recoveryCodesHeading)}
+      {...staysOpen}
       onCloseAutoFocus={onCloseAutoFocus}
     >
-      <CodeForm
-        accepts="totp"
-        refusal={refusalOf("regenerate", regenerate.error)}
-        pending={regenerate.isPending}
-        submit="Regenerate"
-        onCode={(code) => regenerate.mutate(code)}
-      />
+      {regenerated === undefined ? (
+        <CodeForm
+          accepts="totp"
+          refusal={refusalOf("regenerate", regenerate.error)}
+          pending={regenerate.isPending}
+          submit="Regenerate"
+          onCode={(code) => regenerate.mutate(code)}
+        />
+      ) : (
+        <RecoveryCodes codes={regenerated} onDone={onDone} />
+      )}
     </DialogContent>
   );
 }
