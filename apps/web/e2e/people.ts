@@ -17,7 +17,7 @@ export type Reader = {
   credentials: { email: string; password: string };
 };
 
-const fromTheApp = createClient({
+export const fromTheApp = createClient({
   baseUrl: serverUrl.origin,
   fetch: (input, init) => {
     const headers = new Headers(init?.headers);

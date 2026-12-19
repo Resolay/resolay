@@ -14,6 +14,7 @@
     "dev": "vite",
     "build": "vite build",
     "e2e": "playwright test",
+    "captures": "playwright test --project=captures",
     "icons": "node scripts/render-icons.ts"
   },
   "devDependencies": {
