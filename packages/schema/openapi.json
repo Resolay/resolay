@@ -9548,18 +9548,15 @@
             "format": "date-time"
           },
           "actor": {
-            "allOf": [
+            "anyOf": [
               {
                 "$ref": "#/components/schemas/ActorSummary"
               },
               {
-                "type": [
-                  "object",
-                  "null"
-                ],
-                "description": "Who acted. Null for a server CLI command, a failure, and a refusal."
+                "type": "null"
               }
-            ]
+            ],
+            "description": "Who acted. Null for a server CLI command, a failure, and a refusal."
           },
           "ip": {
             "type": [
@@ -19564,10 +19561,11 @@
             "schema": {
               "type": "string",
               "format": "date-time",
-              "description": "Keeps the entries created after this time, given with `Z` or a UTC offset such as `+09:00`. Percent-encode the offset sign in the query string, as in `%2B09:00`."
+              "pattern": "(?:Z|\\+(?:(?:0\\d|1[0-3]):[0-5]\\d|14:00)|-(?:(?:0\\d|1[01]):[0-5]\\d|12:00))$",
+              "description": "Keeps the entries created after this time, given with `Z` or a UTC offset from `-12:00` through `+14:00`. Percent-encode the offset sign in the query string, as in `%2B09:00`."
             },
             "required": false,
-            "description": "Keeps the entries created after this time, given with `Z` or a UTC offset such as `+09:00`. Percent-encode the offset sign in the query string, as in `%2B09:00`.",
+            "description": "Keeps the entries created after this time, given with `Z` or a UTC offset from `-12:00` through `+14:00`. Percent-encode the offset sign in the query string, as in `%2B09:00`.",
             "name": "createdAfter",
             "in": "query"
           },
@@ -19575,6 +19573,7 @@
             "schema": {
               "type": "string",
               "format": "date-time",
+              "pattern": "(?:Z|\\+(?:(?:0\\d|1[0-3]):[0-5]\\d|14:00)|-(?:(?:0\\d|1[01]):[0-5]\\d|12:00))$",
               "description": "Keeps the entries created before this time, given as `createdAfter` is."
             },
             "required": false,

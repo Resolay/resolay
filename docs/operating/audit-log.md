@@ -10,14 +10,14 @@ A workspace admin, with a session or a token that has the `admin` scope. Members
 
 `GET /api/v1/audit-entries` lists the entries newest first, 50 to a page and at most 200 with `limit`. Pass the answer's `nextCursor` as `cursor` for the next page.
 
-| Parameter       | Keeps                                                                             |
-| --------------- | --------------------------------------------------------------------------------- |
-| `type`          | The entries of these types, as a comma-separated list such as `login,ssoLogin`.   |
-| `actorId`       | The entries that this actor made.                                                 |
-| `ip`            | The entries from this IPv4 or IPv6 address.                                       |
-| `createdAfter`  | The entries created after this time, given with `Z` or a UTC offset.              |
-| `createdBefore` | The entries created before this time.                                             |
-| `hideSignIns`   | With `true`, everything except the `login` and `ssoLogin` entries that succeeded. |
+| Parameter       | Keeps                                                                                 |
+| --------------- | ------------------------------------------------------------------------------------- |
+| `type`          | The entries of these types, as a comma-separated list such as `login,ssoLogin`.       |
+| `actorId`       | The entries that this actor made.                                                     |
+| `ip`            | The entries from this IPv4 or IPv6 address.                                           |
+| `createdAfter`  | The entries created after this time, with `Z` or an offset from `-12:00` to `+14:00`. |
+| `createdBefore` | The entries created before this time.                                                 |
+| `hideSignIns`   | With `true`, everything except the `login` and `ssoLogin` entries that succeeded.     |
 
 An entry's `metadata` holds what the type recorded and its `outcome`: `success`, `failure`, or `denied`. `actor` is `null` for an admin command, a failure, and a refusal.
 
@@ -25,4 +25,4 @@ An entry's `metadata` holds what the type recorded and its `outcome`: `success`,
 
 ## Retention
 
-Entries are kept for 90 days and then deleted.
+The API never lists entries older than 90 days (2,160 hours). A server running the `all` or `worker` role periodically deletes them. If every server runs the `api` role, expired entries remain in the database.

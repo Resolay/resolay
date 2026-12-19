@@ -497,7 +497,7 @@ describe.each(presetsUnderTest)("single sign-on with $name", (subject) => {
     ]);
   });
 
-  test("a callback in a browser that never started a sign-in is refused", async () => {
+  test("a callback without its flow cookie is refused and writes no audit entry", async () => {
     const workspace = await workspaceWithSso(jitForAll);
     idp.signInAs(nora);
     const attempt = await ssoRoundTrip(workspace.app, { dropFlowCookie: true });
@@ -505,6 +505,7 @@ describe.each(presetsUnderTest)("single sign-on with $name", (subject) => {
     expect(attempt.body).toMatchObject({
       type: "urn:resolay:problem:sso-flow-missing",
     });
+    expect(await ssoAttempts(workspace)).toEqual([]);
     expect(await rowCount(workspace, "app_user")).toBe(1);
   });
 

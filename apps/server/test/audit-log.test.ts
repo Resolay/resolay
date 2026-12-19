@@ -10,7 +10,7 @@ import {
 } from "@resolay/schema";
 import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import { audit, auditRetentionDays } from "../src/auth/audit.ts";
+import { audit } from "../src/auth/audit.ts";
 import { failureLimits } from "../src/auth/throttle.ts";
 import { database } from "../src/db/client.ts";
 import { pruneExpired } from "../src/events/dispatcher.ts";
@@ -153,8 +153,9 @@ async function seed(pool: pg.Pool, rows: Seed[]): Promise<string[]> {
   return seeded.map((row) => row.id);
 }
 
-const juneFirst = (minute: number) =>
-  new Date(Date.UTC(2026, 5, 1, 0, minute)).toISOString();
+const yesterday = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
+const yesterdayAt = (minute: number) =>
+  new Date(Date.parse(yesterday) + minute * 60_000).toISOString();
 
 function cookieOf(as: Credentials): string[] {
   return as.kind === "session" ? [`${sessionCookieName}=${as.sessionId}`] : [];
@@ -690,13 +691,12 @@ describe("each audit entry type is written by its action", () => {
     ]);
   });
 
-  test("an entry stores the request's user agent and address and answers them as requestInformation and ip, and an entry without a user agent answers requestInformation null", async () => {
+  test("an entry preserves the request's user agent and address verbatim and returns null for missing request information", async () => {
     const workspace = await setUpWorkspace();
-    const browser =
-      "Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0";
+    const userAgent = "test-agent/1.0";
     await signIn(workspace.app, "root@example.com", adminPassword, {
       peer: "2001:db8::7",
-      headers: { "user-agent": browser },
+      headers: { "user-agent": userAgent },
     });
     await signIn(workspace.app, "root@example.com", adminPassword, {
       peer: "203.0.113.9",
@@ -713,13 +713,13 @@ describe("each audit entry type is written by its action", () => {
     ).toEqual([
       ["breakGlass", null, null],
       ["login", "203.0.113.9", null],
-      ["login", "2001:db8::7", { userAgent: browser }],
+      ["login", "2001:db8::7", { userAgent }],
     ]);
     const { rows } = await workspace.pool.query(
       "SELECT user_agent FROM auth_audit WHERE id = $1",
       [withAgent?.id],
     );
-    expect(rows).toEqual([{ user_agent: browser }]);
+    expect(rows).toEqual([{ user_agent: userAgent }]);
   });
 
   test("a sign-out without a session, or with a session that already ended, writes no entry", async () => {
@@ -788,37 +788,42 @@ async function filterWorkspace() {
     updated = "",
   ] = await seed(workspace.pool, [
     {
-      at: juneFirst(0),
+      at: yesterdayAt(0),
       action: "login",
       actor_id: mia,
       user_id: mia,
       ip: "203.0.113.5",
     },
     {
-      at: juneFirst(10),
+      at: yesterdayAt(10),
       action: "login",
       outcome: "failure",
       user_id: mia,
       ip: "203.0.113.50",
     },
     {
-      at: juneFirst(20),
+      at: yesterdayAt(20),
       action: "login",
       outcome: "denied",
       user_id: mia,
       ip: "2001:db8::5",
     },
     {
-      at: juneFirst(30),
+      at: yesterdayAt(30),
       action: "ssoLogin",
       actor_id: mia,
       user_id: mia,
       ip: "::ffff:203.0.113.5",
     },
-    { at: juneFirst(40), action: "ssoLogin", outcome: "denied" },
-    { at: juneFirst(50), action: "logout", actor_id: mia, user_id: mia },
-    { at: juneFirst(60), action: "ssoLink", actor_id: mia, user_id: mia },
-    { at: juneFirst(70), action: "userUpdate", actor_id: rootId, user_id: mia },
+    { at: yesterdayAt(40), action: "ssoLogin", outcome: "denied" },
+    { at: yesterdayAt(50), action: "logout", actor_id: mia, user_id: mia },
+    { at: yesterdayAt(60), action: "ssoLink", actor_id: mia, user_id: mia },
+    {
+      at: yesterdayAt(70),
+      action: "userUpdate",
+      actor_id: rootId,
+      user_id: mia,
+    },
   ]);
   return {
     workspace,
@@ -893,8 +898,8 @@ describe("GET /audit-entries filters", () => {
     const within = (query: Record<string, string>) =>
       listed(workspace, `?${new URLSearchParams(query)}`);
     for (const createdAfter of [
-      "2026-06-01T00:50:00Z",
-      "2026-06-01T09:50:00+09:00",
+      `${yesterday}T00:50:00Z`,
+      `${yesterday}T09:50:00+09:00`,
     ]) {
       expect(await within({ createdAfter })).toEqual([
         ids.setup,
@@ -903,8 +908,8 @@ describe("GET /audit-entries filters", () => {
       ]);
     }
     for (const createdBefore of [
-      "2026-06-01T00:20:00.000Z",
-      "2026-05-31T19:20:00-05:00",
+      `${yesterday}T00:20:00.000Z`,
+      `${yesterday}T00:05:00-00:15`,
     ]) {
       expect(await within({ createdBefore })).toEqual([
         ids.failed,
@@ -913,27 +918,50 @@ describe("GET /audit-entries filters", () => {
     }
     expect(
       await within({
-        createdAfter: "2026-06-01T00:00:00Z",
-        createdBefore: "2026-06-01T00:30:00Z",
+        createdAfter: `${yesterday}T00:00:00Z`,
+        createdBefore: `${yesterday}T00:30:00Z`,
       }),
     ).toEqual([ids.refused, ids.failed]);
     const earliest = await auditPage(
       workspace,
-      `?${new URLSearchParams({ createdBefore: "2026-06-01T09:10:00+09:00" })}`,
+      `?${new URLSearchParams({ createdBefore: `${yesterday}T09:10:00+09:00` })}`,
     );
     expect(earliest.data.map((entry) => entry.createdAt)).toEqual([
-      "2026-06-01T00:00:00.000Z",
+      `${yesterday}T00:00:00.000000Z`,
     ]);
     for (const query of [
-      "createdAfter=2026-06-01T00:00:00",
-      "createdBefore=2026-06-01",
-      "createdBefore=2026-06-01T09:00:00+09:00",
+      `createdAfter=${yesterday}T00:00:00`,
+      `createdBefore=${yesterday}`,
+      `createdBefore=${yesterday}T09:00:00+09:00`,
     ]) {
       refusedAsInvalid(
         await send(workspace.app, "GET", `/api/v1/audit-entries?${query}`, {
           as: workspace.admin,
         }),
       );
+    }
+  });
+
+  test("createdAfter and createdBefore refuse UTC offsets outside -12:00 through +14:00", async () => {
+    const workspace = await setUpWorkspace();
+    for (const filter of ["createdAfter", "createdBefore"]) {
+      const query = (offset: string) =>
+        new URLSearchParams({ [filter]: `${yesterday}T12:00:00${offset}` });
+      for (const offset of ["-12:00", "+14:00"]) {
+        await auditPage(workspace, `?${query(offset)}`);
+      }
+      for (const offset of ["-12:01", "+14:01", "+16:00", "+20:00"]) {
+        const sent = await send(
+          workspace.app,
+          "GET",
+          `/api/v1/audit-entries?${query(offset)}`,
+          { as: workspace.admin },
+        );
+        refusedAsInvalid(sent);
+        expect(sent.body).toMatchObject({
+          errors: [{ in: "query", pointer: `/${filter}` }],
+        });
+      }
     }
   });
 
@@ -953,14 +981,22 @@ describe("GET /audit-entries filters", () => {
   });
 });
 
-test("createdAfter and createdBefore split two entries that are 200 microseconds apart at the instant between them", async () => {
+test("createdAfter and createdBefore exclude an entry at its own createdAt and distinguish entries 200 microseconds apart", async () => {
   const workspace = await setUpWorkspace();
   const [setup = ""] = await listed(workspace, "");
   const [earlier = "", later = ""] = await seed(workspace.pool, [
-    { at: "2026-06-01T00:00:00.000400Z", action: "logout" },
-    { at: "2026-06-01T00:00:00.000600Z", action: "logout" },
+    { at: `${yesterday}T00:00:00.000400Z`, action: "logout" },
+    { at: `${yesterday}T00:00:00.000600Z`, action: "logout" },
   ]);
-  const between = "2026-06-01T00:00:00.000500Z";
+  const [entry] = (await auditPage(workspace, "?type=logout")).data;
+  expect(entry?.id).toBe(later);
+  expect(await listed(workspace, `?createdAfter=${entry?.createdAt}`)).toEqual([
+    setup,
+  ]);
+  expect(await listed(workspace, `?createdBefore=${entry?.createdAt}`)).toEqual(
+    [earlier],
+  );
+  const between = `${yesterday}T00:00:00.000500Z`;
   expect(await listed(workspace, `?createdAfter=${between}`)).toEqual([
     setup,
     later,
@@ -970,24 +1006,65 @@ test("createdAfter and createdBefore split two entries that are 200 microseconds
   ]);
 });
 
-test("a well-formed cursor that names no entry is refused", async () => {
-  const workspace = await setUpWorkspace();
-  const cursor = Buffer.from(randomUUID()).toString("base64url");
-  refusedAsInvalid(
-    await send(workspace.app, "GET", `/api/v1/audit-entries?cursor=${cursor}`, {
-      as: workspace.admin,
-    }),
-  );
-});
-
 describe("GET /audit-entries pages", () => {
+  test("a cursor for an unknown, expired, or pruned entry gives the same validation error", async () => {
+    const workspace = await setUpWorkspace();
+    const [id] = await seed(workspace.pool, [
+      { at: yesterdayAt(0), action: "logout" },
+    ]);
+    const cursorError = async (cursor: string) => {
+      const sent = await send(
+        workspace.app,
+        "GET",
+        `/api/v1/audit-entries?cursor=${cursor}`,
+        { as: workspace.admin },
+      );
+      refusedAsInvalid(sent);
+      expect(sent.body).toMatchObject({
+        errors: [
+          { in: "query", pointer: "/cursor", detail: "Unknown cursor." },
+        ],
+      });
+    };
+    await cursorError(Buffer.from(randomUUID()).toString("base64url"));
+    const cursor = Buffer.from(id ?? "").toString("base64url");
+    expect(await listed(workspace, `?cursor=${cursor}`)).toEqual([]);
+    await workspace.pool.query(
+      "UPDATE auth_audit SET at = now() - interval '91 days' WHERE id = $1",
+      [id],
+    );
+    await cursorError(cursor);
+    await pruneExpired(database(workspace.pool));
+    await cursorError(cursor);
+  });
+
+  test("a valid nextCursor followed by punctuation or whitespace is refused", async () => {
+    const workspace = await setUpWorkspace();
+    await seed(workspace.pool, [{ at: yesterdayAt(0), action: "logout" }]);
+    const { nextCursor } = await auditPage(workspace, "?limit=1");
+    expect(nextCursor).toBeTruthy();
+    expect(
+      await listed(workspace, `?type=logout&cursor=${nextCursor}`),
+    ).toHaveLength(1);
+    for (const suffix of ["!", " "]) {
+      refusedAsInvalid(
+        await send(
+          workspace.app,
+          "GET",
+          `/api/v1/audit-entries?cursor=${encodeURIComponent(nextCursor + suffix)}`,
+          { as: workspace.admin },
+        ),
+      );
+    }
+  });
+
   test("a page holds 50 entries unless limit asks for up to 200, and a limit above 200 is refused", async () => {
     const workspace = await setUpWorkspace();
     const rootId = await adminId(workspace);
     await seed(
       workspace.pool,
       Array.from({ length: 250 }, (_, minute) => ({
-        at: juneFirst(minute),
+        at: yesterdayAt(minute),
         action: "logout" as const,
         actor_id: rootId,
         user_id: rootId,
@@ -1019,8 +1096,8 @@ describe("GET /audit-entries pages", () => {
       user_id: rootId,
     });
     const seeded = await seed(workspace.pool, [
-      ...Array.from({ length: 60 }, () => entry(juneFirst(30))),
-      ...Array.from({ length: 15 }, (_, minute) => entry(juneFirst(minute))),
+      ...Array.from({ length: 60 }, () => entry(yesterdayAt(30))),
+      ...Array.from({ length: 15 }, (_, minute) => entry(yesterdayAt(minute))),
     ]);
     const walked: AuditEntry[] = [];
     let cursor: string | null = null;
@@ -1051,7 +1128,7 @@ describe("GET /audit-entries pages", () => {
 describe("who reads the audit log", () => {
   const paths = ["/api/v1/audit-entries", "/api/v1/audit-entry-types"];
 
-  test("a member session, a member token, an agent token, and an admin token without the admin scope get 403, and a caller without credentials gets 401", async () => {
+  test("a member session, a member token, an agent token, and an admin token without the admin scope get 403 even for an invalid query, and a caller without credentials gets 401", async () => {
     const workspace = await setUpWorkspace();
     const mia = await addUser(workspace, "mia", "member", "mia@example.test");
     const coder = await addAgent(workspace, "coder");
@@ -1069,7 +1146,7 @@ describe("who reads the audit log", () => {
         [...scopesHeldBy("admin")].filter((scope) => scope !== "admin"),
       ),
     };
-    for (const path of paths) {
+    for (const path of [...paths, "/api/v1/audit-entries?limit=0"]) {
       for (const [caller, as] of Object.entries(callers)) {
         const sent = await send(workspace.app, "GET", path, { as });
         expect([sent.status, sent.body], `${caller} ${path}`).toMatchObject([
@@ -1098,28 +1175,48 @@ describe("who reads the audit log", () => {
   });
 });
 
-test(`pruneExpired deletes the entries older than ${auditRetentionDays} days and keeps the newer ones`, async () => {
+test("an entry older than 90 days is never listed even when no dispatcher has pruned it", async () => {
   const workspace = await setUpWorkspace();
+  const [setup] = await listed(workspace, "");
   await workspace.pool.query(
-    "INSERT INTO auth_audit (at, action, outcome) VALUES (now() - make_interval(days => $1, hours => 1), 'logout', 'success'), (now() - make_interval(days => $1, hours => -1), 'logout', 'success')",
-    [auditRetentionDays],
+    "INSERT INTO auth_audit (at, action, outcome) VALUES (now() - interval '2160 hours 1 minute', 'logout', 'success')",
   );
-  const [setup, kept, expired] = await listed(workspace, "");
-  expect(expired).toBeDefined();
+  expect(await listed(workspace, "")).toEqual([setup]);
+  expect(
+    (await workspace.pool.query("SELECT id FROM auth_audit")).rowCount,
+  ).toBe(2);
+});
+
+test("listing and pruning keep entries for 2160 elapsed hours across a daylight saving change", async () => {
+  const workspace = await setUpWorkspace();
+  const month = new Date().getUTCMonth();
+  const lastMonth = month || 12;
+  const nextMonth = ((month + 1) % 12) + 1;
+  await workspace.pool.query("SELECT set_config('TimeZone', $1, false)", [
+    `STD0DST,M${lastMonth}.1.0,M${nextMonth}.1.0`,
+  ]);
+  const { rows } = await workspace.pool.query<{ id: string }>(
+    "INSERT INTO auth_audit (at, action, outcome) VALUES (now() - interval '2160 hours 30 minutes', 'logout', 'success'), (now() - interval '2159 hours 30 minutes', 'logout', 'success') RETURNING id",
+  );
+  const kept = rows[1];
+  expect(await listed(workspace, "?type=logout")).toEqual([kept?.id]);
   await pruneExpired(database(workspace.pool));
-  expect(await listed(workspace, "")).toEqual([setup, kept]);
+  const remaining = await workspace.pool.query(
+    "SELECT id FROM auth_audit WHERE action = 'logout'",
+  );
+  expect(remaining.rows).toEqual([kept]);
 });
 
 test(
-  `after pruneExpired deleted entries older than ${auditRetentionDays} days, ${failureLimits["account-ip"]} recent failed sign-ins for one email from one address still block the next attempt`,
+  `after pruneExpired deleted entries older than 90 days, ${failureLimits["account-ip"]} recent failed sign-ins for one email from one address still block the next attempt`,
   slow,
   async () => {
     const workspace = await setUpWorkspace();
     const email = "nobody@example.test";
     const peer = "2001:db8:1::1";
     await workspace.pool.query(
-      "INSERT INTO auth_audit (at, action, outcome, ip, detail) VALUES (now() - make_interval(days => $1, hours => 1), 'login', 'failure', $2, $3)",
-      [auditRetentionDays, peer, { email }],
+      "INSERT INTO auth_audit (at, action, outcome, ip, detail) VALUES (now() - interval '2161 hours', 'login', 'failure', $1, $2)",
+      [peer, { email }],
     );
     for (let n = 0; n < failureLimits["account-ip"]; n++) {
       const refused = await signIn(workspace.app, email, "wrong password", {
@@ -1171,13 +1268,13 @@ test("an entry has exactly id, type, createdAt, actor, ip, metadata, and request
   const providerId = randomUUID();
   const [changed] = await seed(workspace.pool, [
     {
-      at: juneFirst(0),
+      at: yesterdayAt(0),
       action: "userUpdate",
       actor_id: rootId,
       user_id: mia,
       provider_id: providerId,
       ip: "203.0.113.5",
-      user_agent: "curl/8.11.1",
+      user_agent: "test-agent/2.0",
       detail: {
         role: "admin",
         outcome: "failure",
@@ -1205,7 +1302,7 @@ test("an entry has exactly id, type, createdAt, actor, ip, metadata, and request
   expect(item).toEqual({
     id: changed,
     type: "userUpdate",
-    createdAt: "2026-06-01T00:00:00.000Z",
+    createdAt: `${yesterday}T00:00:00.000000Z`,
     actor: {
       id: rootId,
       kind: "human",
@@ -1216,6 +1313,6 @@ test("an entry has exactly id, type, createdAt, actor, ip, metadata, and request
     },
     ip: "203.0.113.5",
     metadata: { role: "admin", outcome: "success", userId: mia, providerId },
-    requestInformation: { userAgent: "curl/8.11.1" },
+    requestInformation: { userAgent: "test-agent/2.0" },
   });
 });

@@ -53,7 +53,7 @@ export const AuditEntry = z
     id: z.uuid(),
     type: AuditEntryType,
     createdAt: z.iso.datetime(),
-    actor: ActorSummary.nullable().openapi({
+    actor: z.union([ActorSummary, z.null()]).openapi({
       description:
         "Who acted. Null for a server CLI command, a failure, and a refusal.",
     }),
@@ -84,6 +84,13 @@ const AuditEntryTypeList = z
   .transform((list) => list.split(","))
   .pipe(z.array(AuditEntryType));
 
+const AuditTimestamp = z.iso
+  .datetime({ offset: true })
+  .regex(
+    /(?:Z|\+(?:(?:0\d|1[0-3]):[0-5]\d|14:00)|-(?:(?:0\d|1[01]):[0-5]\d|12:00))$/,
+  )
+  .openapi({ format: "date-time" });
+
 export const AuditEntryQuery = PageQuery.extend({
   type: AuditEntryTypeList.default([]).openapi({
     type: "string",
@@ -97,11 +104,11 @@ export const AuditEntryQuery = PageQuery.extend({
     type: "string",
     description: "Keeps the entries from this IPv4 or IPv6 address.",
   }),
-  createdAfter: z.iso.datetime({ offset: true }).optional().openapi({
+  createdAfter: AuditTimestamp.optional().openapi({
     description:
-      "Keeps the entries created after this time, given with `Z` or a UTC offset such as `+09:00`. Percent-encode the offset sign in the query string, as in `%2B09:00`.",
+      "Keeps the entries created after this time, given with `Z` or a UTC offset from `-12:00` through `+14:00`. Percent-encode the offset sign in the query string, as in `%2B09:00`.",
   }),
-  createdBefore: z.iso.datetime({ offset: true }).optional().openapi({
+  createdBefore: AuditTimestamp.optional().openapi({
     description:
       "Keeps the entries created before this time, given as `createdAfter` is.",
   }),
