@@ -65,6 +65,11 @@ export function createApp(dependencies: AppDependencies) {
     return problem(c, "internal");
   });
 
+  app.use("/oauth/*", async (c, next) => {
+    await next();
+    c.header("Cache-Control", "no-store");
+    c.header("Pragma", "no-cache");
+  });
   app.use(requestBodyLimit);
 
   app.openapi(healthzRoute, (c) => c.json({ status: "ok" as const }, 200));

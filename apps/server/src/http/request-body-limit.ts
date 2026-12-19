@@ -2,13 +2,16 @@ import type { MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { problem } from "./problem.ts";
 
-export const defaultRequestBodyMaxBytes = 1024 * 1024;
+export const defaultRequestBodyMaxBytes = 2 * 1024 * 1024;
 export const oauthFormBodyMaxBytes = 16 * 1024;
 
 function refuseBodiesOver(maxBytes: number): MiddlewareHandler {
   return bodyLimit({
     maxSize: maxBytes,
-    onError: (c) => problem(c, "body-too-large", { maxBytes }),
+    onError: (c) => {
+      c.header("Connection", "close");
+      return problem(c, "body-too-large", { maxBytes });
+    },
   });
 }
 

@@ -28,7 +28,7 @@ From the peers in `RESOLAY_TRUSTED_PROXIES` only, the server takes the client ad
 
 ## Request size
 
-The server reads a request body of at most 1 MiB, and of at most 16 KiB under `/oauth/`. It answers a larger one with `413` and a `body-too-large` problem document that carries the limit as `maxBytes`, and stops reading. A reverse proxy in front may set a lower limit of its own.
+The request body limit is 2 MiB by default and 16 KiB under `/oauth/`. The server refuses a larger body with `413` and a `body-too-large` problem document that carries the limit as `maxBytes`, then closes the connection. A reverse proxy in front may set a lower limit of its own.
 
 ## Email
 

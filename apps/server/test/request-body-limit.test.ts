@@ -1,24 +1,31 @@
+import assert from "node:assert/strict";
 import { once } from "node:events";
-import http from "node:http";
-import type { AddressInfo, Socket } from "node:net";
+import { type AddressInfo, createConnection, type Socket } from "node:net";
 import { serve } from "@hono/node-server";
-import { problemMediaType, problemType } from "@resolay/schema";
+import {
+  CreateTask,
+  HandoffNote,
+  Label,
+  problemMediaType,
+  problemType,
+  TaskTitle,
+  TaskWriteResult,
+} from "@resolay/schema";
 import { expect, onTestFinished, test } from "vitest";
 import {
   defaultRequestBodyMaxBytes,
   oauthFormBodyMaxBytes,
 } from "../src/http/request-body-limit.ts";
-import type { TestApp } from "./client.ts";
+import { appFor, send, sendForm, type TestApp } from "./client.ts";
+import { createDatabase } from "./database.ts";
 import {
+  adminId,
   createProject,
   personalToken,
-  requestToken,
+  setMember,
   setUpWorkspace,
 } from "./fixtures.ts";
-import { postTask } from "./task-fixtures.ts";
-
-const mebibyte = 1024 * 1024;
-const floodBytes = 32 * mebibyte;
+import { newTask, person, postTask } from "./task-fixtures.ts";
 
 const bodyTooLarge = (maxBytes: number) => ({
   type: problemType("body-too-large"),
@@ -27,108 +34,96 @@ const bodyTooLarge = (maxBytes: number) => ({
   maxBytes,
 });
 
-type Flooded = {
-  status: number;
-  mediaType: string | undefined;
-  body: unknown;
-  bytesServerRead: number;
-};
+function chunk(bytes: number): string {
+  return `${bytes.toString(16)}\r\n${"a".repeat(bytes)}\r\n`;
+}
 
-async function flood(
+async function unfinishedRequest(
   app: TestApp,
-  path: string,
   framing: "content-length" | "chunked",
-): Promise<Flooded> {
-  const sockets: Socket[] = [];
-  const server = serve({ fetch: app.fetch, hostname: "127.0.0.1", port: 0 });
-  server.on("connection", (socket: Socket) => sockets.push(socket));
+) {
+  const host = "127.0.0.1";
+  const server = serve({ fetch: app.fetch, hostname: host, port: 0 });
   await once(server, "listening");
-  onTestFinished(
-    () => new Promise<void>((resolve) => server.close(() => resolve())),
-  );
   const { port } = server.address() as AddressInfo;
-  const chunk = Buffer.alloc(mebibyte, "a");
-  const answer = await new Promise<Omit<Flooded, "bytesServerRead">>(
-    (resolve, reject) => {
-      let answered = false;
-      const request = http.request(
-        `http://127.0.0.1:${port}${path}`,
-        {
-          method: "POST",
-          headers: {
-            "content-type": "application/json",
-            ...(framing === "content-length"
-              ? { "content-length": floodBytes }
-              : { "transfer-encoding": "chunked" }),
-          },
-        },
-        (response) => {
-          answered = true;
-          const parts: Buffer[] = [];
-          response.on("data", (part: Buffer) => parts.push(part));
-          response.on("end", () => {
-            request.destroy();
-            resolve({
-              status: response.statusCode ?? 0,
-              mediaType: response.headers["content-type"],
-              body: JSON.parse(Buffer.concat(parts).toString("utf8")),
-            });
-          });
-        },
-      );
-      request.on("error", (error) => {
-        if (!answered) reject(error);
-      });
-      let sent = 0;
-      const pump = () => {
-        while (!answered && sent < floodBytes) {
-          sent += chunk.length;
-          if (!request.write(chunk)) {
-            request.once("drain", pump);
-            return;
-          }
-        }
-        if (!answered) request.end();
-      };
-      pump();
-    },
+  const connection = once(server, "connection");
+  const client = createConnection({ host, port, allowHalfOpen: true });
+  onTestFinished(() => {
+    client.destroy();
+    return new Promise<void>((resolve) => server.close(() => resolve()));
+  });
+  const [socket] = (await connection) as [Socket];
+  const serverClosed = once(socket, "close");
+  const serverEnded = once(client, "end", {
+    signal: AbortSignal.timeout(2000),
+  });
+  let response = "";
+  let continuedWriting = false;
+  client.setEncoding("utf8").on("data", (data: string) => {
+    response += data;
+    if (
+      framing === "chunked" &&
+      !continuedWriting &&
+      response.includes("\r\n\r\n")
+    ) {
+      continuedWriting = true;
+      client.write(chunk(512 * 1024));
+    }
+  });
+  client.write(
+    [
+      "POST /api/v1/auth/login HTTP/1.1",
+      `Host: ${host}:${port}`,
+      "Connection: keep-alive",
+      "Content-Type: application/json",
+      framing === "content-length"
+        ? `Content-Length: ${defaultRequestBodyMaxBytes + 1}`
+        : "Transfer-Encoding: chunked",
+      "",
+      "",
+    ].join("\r\n"),
   );
-  await Promise.all(
-    sockets.map((socket) => socket.destroyed || once(socket, "close")),
-  );
+  if (framing === "chunked")
+    client.write(chunk(defaultRequestBodyMaxBytes + 1));
+  await Promise.all([serverEnded, serverClosed]);
+  const [head, body] = response.split("\r\n\r\n");
+  assert(head !== undefined && body !== undefined);
   return {
-    ...answer,
-    bytesServerRead: sockets.reduce((sum, socket) => sum + socket.bytesRead, 0),
+    head,
+    body: JSON.parse(body),
+    bytesServerRead: socket.bytesRead,
+    continuedWriting,
   };
 }
 
-test("an anonymous JSON body over the limit to POST /api/v1/auth/login is refused with 413 before it is buffered", async () => {
-  const workspace = await setUpWorkspace();
-  const flooded = await flood(
-    workspace.app,
-    "/api/v1/auth/login",
+test("an oversized Content-Length gets 413 and closes the connection before the client sends the body", async () => {
+  const app = appFor(await createDatabase());
+  const { head, body, bytesServerRead } = await unfinishedRequest(
+    app,
     "content-length",
   );
-  expect(flooded).toMatchObject({
-    status: 413,
-    mediaType: problemMediaType,
-    body: bodyTooLarge(defaultRequestBodyMaxBytes),
-  });
-  expect(flooded.bytesServerRead).toBeLessThan(floodBytes);
+  expect(head).toMatch(/^HTTP\/1\.1 413 /);
+  expect(head.toLowerCase().split("\r\n")).toContain(
+    `content-type: ${problemMediaType}`,
+  );
+  expect(head.toLowerCase().split("\r\n")).toContain("connection: close");
+  expect(body).toEqual(bodyTooLarge(defaultRequestBodyMaxBytes));
+  expect(bytesServerRead).toBeLessThan(16_384);
 });
 
-test("a chunked body without Content-Length is refused with 413 once it passes the limit", async () => {
-  const workspace = await setUpWorkspace();
-  const flooded = await flood(workspace.app, "/api/v1/auth/login", "chunked");
-  expect(flooded).toMatchObject({
-    status: 413,
-    body: bodyTooLarge(defaultRequestBodyMaxBytes),
-  });
-  expect(flooded.bytesServerRead).toBeLessThan(floodBytes);
+test("an oversized chunked body gets 413 before it ends and the server closes the connection within 2176 KiB read even when the client keeps writing", async () => {
+  const app = appFor(await createDatabase());
+  const { head, body, bytesServerRead, continuedWriting } =
+    await unfinishedRequest(app, "chunked");
+  expect(head).toMatch(/^HTTP\/1\.1 413 /);
+  expect(head.toLowerCase().split("\r\n")).toContain("connection: close");
+  expect(body).toEqual(bodyTooLarge(defaultRequestBodyMaxBytes));
+  expect(continuedWriting).toBe(true);
+  expect(bytesServerRead).toBeLessThanOrEqual(2_228_224);
 });
 
 test("a Content-Length over the limit is refused without reading the body", async () => {
-  const workspace = await setUpWorkspace();
+  const app = appFor(await createDatabase());
   let pulls = 0;
   const body = new ReadableStream<Uint8Array>(
     {
@@ -140,7 +135,7 @@ test("a Content-Length over the limit is refused without reading the body", asyn
     },
     { highWaterMark: 0 },
   );
-  const response = await workspace.app.request("/api/v1/auth/login", {
+  const response = await app.request("/api/v1/auth/login", {
     method: "POST",
     headers: {
       "content-type": "application/json",
@@ -154,8 +149,8 @@ test("a Content-Length over the limit is refused without reading the body", asyn
 });
 
 test("a body of exactly the limit is read and judged by the route", async () => {
-  const workspace = await setUpWorkspace();
-  const response = await workspace.app.request("/api/v1/auth/login", {
+  const app = appFor(await createDatabase());
+  const response = await app.request("/api/v1/auth/login", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: `"${"a".repeat(defaultRequestBodyMaxBytes - 2)}"`,
@@ -163,11 +158,24 @@ test("a body of exactly the limit is read and judged by the route", async () => 
   expect(response.status).toBe(400);
 });
 
-test("a task description of the longest allowed length in four-byte characters is accepted, written raw or fully escaped", async () => {
+function longestText({ maxLength }: { maxLength: number | null }): string {
+  assert(maxLength !== null);
+  return "😀".repeat(maxLength);
+}
+
+function escapedJson(body: object): string {
+  return JSON.stringify(body).replace(
+    /[\u0080-\uffff]/g,
+    (unit) => `\\u${unit.charCodeAt(0).toString(16).padStart(4, "0")}`,
+  );
+}
+
+test("a task description of the longest allowed length in four-byte characters is accepted, written raw or fully escaped", {
+  timeout: 20_000,
+}, async () => {
   const workspace = await setUpWorkspace();
   const project = await createProject(workspace, workspace.admin, "ENG");
-  const description = "😀".repeat(50_000);
-  expect(description).toHaveLength(100_000);
+  const description = longestText(CreateTask.shape.description.unwrap());
   const raw = await postTask(workspace, workspace.admin, {
     projectId: project.id,
     title: "Raw",
@@ -179,29 +187,96 @@ test("a task description of the longest allowed length in four-byte characters i
     "read",
     "tasks:write",
   ]);
-  const escapedDescription = "\\ud83d\\ude00".repeat(50_000);
   const escaped = await workspace.app.request("/api/v1/tasks", {
     method: "POST",
     headers: {
       "content-type": "application/json",
       authorization: `Bearer ${token.secret}`,
     },
-    body: `{"projectId":"${project.id}","title":"Escaped","description":"${escapedDescription}"}`,
+    body: escapedJson({ projectId: project.id, title: "Escaped", description }),
   });
   expect(escaped.status).toBe(201);
 });
 
-test("a form over the OAuth limit to POST /oauth/token is refused with 413", async () => {
+test("the largest bounded task update is accepted with every text field at its fully escaped maximum", {
+  timeout: 180_000,
+}, async () => {
   const workspace = await setUpWorkspace();
-  const sent = await requestToken(
-    workspace,
-    { clientId: "unknown", clientSecret: "unknown" },
-    {
-      grant_type: "client_credentials",
-      scope: "a".repeat(oauthFormBodyMaxBytes),
+  const { app, admin } = workspace;
+  const project = await createProject(workspace, admin, "ENG");
+  const task = await newTask(workspace, admin, {
+    projectId: project.id,
+    title: "Task",
+  });
+  const parent = await newTask(workspace, admin, {
+    projectId: project.id,
+    title: "Parent",
+  });
+  const upstream = await newTask(workspace, admin, {
+    projectId: project.id,
+    title: "Upstream",
+  });
+  const downstream = await newTask(workspace, admin, {
+    projectId: project.id,
+    title: "Downstream",
+  });
+  const delegate = await person(workspace, "delegate");
+  await setMember(workspace, project.key, delegate.id);
+  const label = await send(app, "POST", "/api/v1/labels", {
+    as: admin,
+    body: { name: "Work", color: "#f2994a" },
+  });
+  const labelId = Label.parse(label.body).id;
+  const token = await personalToken(workspace, admin, ["read", "tasks:write"]);
+  const title = longestText(TaskTitle);
+  const description = longestText(CreateTask.shape.description.unwrap());
+  const handoffNote = longestText(HandoffNote);
+  const response = await app.request(`/api/v1/tasks/${task.id}`, {
+    method: "PATCH",
+    headers: {
+      "content-type": "application/json",
+      authorization: `Bearer ${token.secret}`,
     },
-  );
-  expect(sent.status).toBe(413);
-  expect(sent.headers.get("content-type")).toBe(problemMediaType);
-  expect(sent.body).toEqual(bodyTooLarge(oauthFormBodyMaxBytes));
+    body: escapedJson({
+      projectId: project.id,
+      title,
+      description,
+      handoffNote,
+      statusId: task.statusId,
+      priority: 4,
+      assigneeId: await adminId(workspace),
+      delegateId: delegate.id,
+      parentId: parent.id,
+      dueOn: "2026-12-31",
+      labelIds: Array.from({ length: 50 }, () => labelId),
+      blocks: Array.from({ length: 50 }, () => downstream.id),
+      blockedBy: Array.from({ length: 50 }, () => upstream.id),
+      removeBlocks: Array.from({ length: 50 }, () => downstream.id),
+      removeBlockedBy: Array.from({ length: 50 }, () => upstream.id),
+    }),
+  });
+  expect(response.status).toBe(200);
+  const result = TaskWriteResult.parse(await response.json());
+  expect(result.task.title).toBe(title);
+  expect(result.task.description).toBe(description);
+  expect(result.change?.handoff?.body).toBe(handoffNote);
 });
+
+test.each([
+  { path: "/oauth/token", field: "scope" },
+  { path: "/oauth/revoke", field: "token" },
+])(
+  "an oversized form to POST $path gets 413 with Cache-Control no-store and Pragma no-cache",
+  async ({ path, field }) => {
+    const app = appFor(await createDatabase());
+    const sent = await sendForm(app, path, {
+      [field]: "a".repeat(oauthFormBodyMaxBytes),
+    });
+    expect(sent.status).toBe(413);
+    expect(sent.headers.get("content-type")).toBe(problemMediaType);
+    expect(sent.headers.get("connection")).toBe("close");
+    expect(sent.headers.get("cache-control")).toBe("no-store");
+    expect(sent.headers.get("pragma")).toBe("no-cache");
+    expect(sent.body).toEqual(bodyTooLarge(oauthFormBodyMaxBytes));
+  },
+);

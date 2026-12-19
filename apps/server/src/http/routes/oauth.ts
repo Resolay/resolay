@@ -205,11 +205,7 @@ export function registerOAuthRoutes(
   app: OpenAPIHono<AppEnv>,
   { db, trustedProxies }: AppDependencies,
 ): void {
-  app.use("/oauth/*", resolveClient(trustedProxies), async (c, next) => {
-    await next();
-    c.header("cache-control", "no-store");
-    c.header("pragma", "no-cache");
-  });
+  app.use("/oauth/*", resolveClient(trustedProxies));
 
   app.post(oauthTokenRoute.path, (c) =>
     asClient(c, db, async (tx, agentId, form) => {
