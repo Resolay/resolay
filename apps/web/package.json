@@ -18,6 +18,7 @@
     "icons": "node scripts/render-icons.ts"
   },
   "devDependencies": {
+    "@axe-core/playwright": "4.14.1",
     "@playwright/test": "1.65.2",
     "@resolay/schema": "workspace:*",
     "@resolay/sdk": "workspace:*",
