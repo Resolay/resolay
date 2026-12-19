@@ -92,12 +92,24 @@ jobs:
               name: "release-candidate",
               per_page: 100,
             });
-            if (artifacts.length > 1) throw new Error("Multiple release-candidate artifacts exist for this run");
-            const [candidate] = artifacts;
-            if (candidate) {
-              if (candidate.expired) throw new Error("The release-candidate artifact has expired");
-              core.setOutput("id", candidate.id);
-            }
+            const available = artifacts.filter((artifact) => !artifact.expired);
+            if (available.length > 1) throw new Error("Multiple release-candidate artifacts exist for this run");
+            const [candidate] = available;
+            if (candidate) core.setOutput("id", candidate.id);
+      - name: A re-run without a candidate can build only if no earlier attempt pushed an image
+        if: github.run_attempt != '1' && steps.published.outputs.digest == '' && steps.candidate.outputs.id == ''
+        uses: actions/github-script@v9
+        with:
+          script: |
+            const { requireNoEarlierImagePush } = require("./scripts/release-candidate-history.ts");
+            await requireNoEarlierImagePush(Number(process.env.GITHUB_RUN_ATTEMPT), (attempt) =>
+              github.paginate(github.rest.actions.listJobsForWorkflowRunAttempt, {
+                ...context.repo,
+                run_id: context.runId,
+                attempt_number: attempt,
+                per_page: 100,
+              }),
+            );
       - name: Download the recorded candidate from this run
         if: steps.candidate.outputs.id != ''
         uses: actions/download-artifact@v8
@@ -127,6 +139,7 @@ jobs:
             }
             core.setOutput("digest", digest);
       - id: build
+        name: Build and push the release candidate by digest
         if: steps.published.outputs.digest == '' && steps.recorded.outputs.digest == ''
         uses: docker/build-push-action@v7
         with:
@@ -173,7 +186,7 @@ jobs:
           node-version-file: .nvmrc
       - name: Both platforms carry an SBOM and max-mode provenance for this commit
         run: scripts/image-attestations.sh "ghcr.io/resolay/resolay@$DIGEST" "$GITHUB_SHA"
-      - name: Sign the candidate by digest if it has no signature
+      - name: Ensure the candidate digest is signed by this workflow
         if: steps.published.outputs.digest == ''
         run: scripts/sign-release-candidate.sh "ghcr.io/resolay/resolay@$DIGEST" "$IDENTITY"
       - name: The digest is signed by this workflow
@@ -232,12 +245,12 @@ jobs:
             const matching = releases.filter((release) => release.tag_name === tag);
             if (matching.length > 1) throw new Error(`Multiple GitHub releases use ${tag}`);
             const [existing] = matching;
-            let notes = releaseNotes(existing?.body ?? "");
-            if (!existing || (existing.draft && !notes)) {
+            let notes = existing?.body ?? "";
+            if (!existing || (existing.draft && !releaseNotes(notes))) {
               const { data } = await github.rest.repos.generateReleaseNotes({ owner, repo, tag_name: tag });
-              notes = data.body;
+              notes = notes.trim() ? `${data.body.trimEnd()}\n\n${notes}` : data.body;
             }
-            const body = `${withReleaseImage(notes, image, digest)}\n${verifySection}\n`;
+            const body = withReleaseImage(notes, image, digest, verifySection);
             if (existing) {
               await github.rest.repos.updateRelease({
                 owner,

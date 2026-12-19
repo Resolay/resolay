@@ -3,7 +3,8 @@ import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { expect, onTestFinished, test } from "vitest";
+import { expect, onTestFinished, test, vi } from "vitest";
+import { requireNoEarlierImagePush } from "./release-candidate-history.ts";
 import { releaseNotes, withReleaseImage } from "./release-image-notes.ts";
 
 const identity =
@@ -83,6 +84,16 @@ test("a release tag with a leading zero is refused", () => {
   expect(highestReleaseTag("v0.3.01", ["v0.3.01"])).toBe(1);
 });
 
+test("a failed remote tag lookup stops the pipeline even if it prints a matching tag", () => {
+  const result = run(
+    "highest-release-tag.sh",
+    [],
+    { git: "printf '0000\\trefs/tags/v0.4.0\\n'\nexit 23" },
+    { GITHUB_REF_NAME: "v0.4.0" },
+  );
+  expect(result.status).toBe(23);
+});
+
 function publishedReleaseDigest(docker: string, cosign: string) {
   return run("published-release-digest.sh", [image, identity], {
     docker,
@@ -159,24 +170,86 @@ test("a registry error before the exact missing-tag message stops the release", 
   ).toEqual({ status: 1, stdout: "" });
 });
 
-test("release notes end with the verified image reference", () => {
-  expect(withReleaseImage("Release notes\n", image, digest)).toBe(
-    `Release notes\n\n## Image\n\n    ${image}@${digest}\n`,
+const verifySection = "## Verify\n\nVerify the image with cosign.";
+const imageBlock = `<!-- resolay-release-image:start -->\n## Image\n\n    ${image}@${digest}\n\n${verifySection}\n<!-- resolay-release-image:end -->`;
+
+test("the generated image and verify block is appended to a body without markers", () => {
+  const existing = "Release notes\n\n## Image\n\nMaintainer notes\n";
+  expect(withReleaseImage(existing, image, digest, verifySection)).toBe(
+    `${existing}\n${imageBlock}\n`,
   );
 });
 
-test("publishing again keeps the notes and replaces the generated image section", () => {
+test("publishing again keeps maintainer text before and after the generated block", () => {
+  const before = "Release notes\r\n\r\n";
+  const after = "\r\n\r\n## Maintainer notes\r\n\r\nKeep this text.\r\n";
+  const oldBlock =
+    "<!-- resolay-release-image:start -->\r\n## Image\r\n\r\nOld image\r\n\r\n## Verify\r\n\r\nOld verify instructions\r\n<!-- resolay-release-image:end -->";
+  expect(
+    withReleaseImage(
+      `${before}${oldBlock}${after}`,
+      image,
+      digest,
+      verifySection,
+    ),
+  ).toBe(`${before}${imageBlock}${after}`);
+});
+
+test("release notes can still be read from a pre-marker body with a trailing image section", () => {
   const existing =
     "Release notes\r\n\r\n## Image\r\n\r\nOld image\r\n\r\n## Verify";
   expect(releaseNotes(existing)).toBe("Release notes");
-  expect(withReleaseImage(existing, image, digest)).toBe(
-    withReleaseImage("Release notes", image, digest),
-  );
 });
 
 test("a malformed digest cannot be put in the release notes", () => {
-  expect(() => withReleaseImage("", image, "invalid")).toThrow(
+  expect(() => withReleaseImage("", image, "invalid", verifySection)).toThrow(
     "Invalid digest",
+  );
+});
+
+const buildStep = "Build and push the release candidate by digest";
+
+test("a re-run without a candidate refuses to build if any earlier publish attempt pushed an image", async () => {
+  const listJobs = async (attempt: number) => [
+    {
+      name: "publish",
+      conclusion: "failure",
+      steps: [
+        { name: buildStep, conclusion: attempt === 1 ? "success" : "skipped" },
+      ],
+    },
+  ];
+  await expect(requireNoEarlierImagePush(3, listJobs)).rejects.toThrow(
+    "Attempt 1 pushed an image and its candidate record is unavailable. Release the next patch version.",
+  );
+});
+
+test("a re-run without a candidate can build if earlier attempts failed before the publish build", async () => {
+  const listJobs = vi.fn(async (attempt: number) =>
+    attempt === 1
+      ? [
+          {
+            name: "verify",
+            steps: [{ name: buildStep, conclusion: "success" }],
+          },
+        ]
+      : [
+          {
+            name: "publish",
+            steps: [{ name: buildStep, conclusion: "skipped" }],
+          },
+        ],
+  );
+  await expect(requireNoEarlierImagePush(3, listJobs)).resolves.toBeUndefined();
+  expect(listJobs.mock.calls).toEqual([[1], [2]]);
+});
+
+test("a re-run without a candidate refuses to build if earlier job history cannot be read", async () => {
+  const listJobs = async () => {
+    throw new Error("GitHub Actions returned HTTP 503");
+  };
+  await expect(requireNoEarlierImagePush(2, listJobs)).rejects.toThrow(
+    "Could not read release job history for attempt 1. Release the next patch version.",
   );
 });
 
@@ -201,11 +274,12 @@ test("a candidate already signed by this workflow is reused without signing agai
   });
 });
 
-test("a candidate with no signature is signed at the recorded digest", () => {
+test("a candidate is signed at the recorded digest when verification fails with multi-line output", () => {
   expect(
     signReleaseCandidate(
       `echo ${digest}`,
       `if [[ $1 == verify ]]; then
+        echo 'Error: no signatures found' >&2
         echo 'error during command execution: no signatures found' >&2
         exit 10
       fi
@@ -226,33 +300,6 @@ test("a registry response with a different digest stops the release before signi
     signReleaseCandidate(
       `echo sha256:${"b".repeat(64)}`,
       'echo "called cosign"',
-    ),
-  ).toEqual({ status: 1, stdout: "" });
-});
-
-test("a verification error stops the release without signing again", () => {
-  expect(
-    signReleaseCandidate(
-      `echo ${digest}`,
-      `if [[ $1 == verify ]]; then
-        echo 'error during command execution: unexpected status 503' >&2
-        exit 1
-      fi
-      echo 'called sign'`,
-    ),
-  ).toEqual({ status: 1, stdout: "" });
-});
-
-test("a registry error before the exact no-signature message stops signing", () => {
-  expect(
-    signReleaseCandidate(
-      `echo ${digest}`,
-      `if [[ $1 == verify ]]; then
-        echo 'unexpected status 503' >&2
-        echo 'error during command execution: no signatures found' >&2
-        exit 1
-      fi
-      echo 'called sign'`,
     ),
   ).toEqual({ status: 1, stdout: "" });
 });

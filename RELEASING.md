@@ -59,7 +59,7 @@ Never move, delete, or re-push a tag once it is pushed. Someone may already have
 Do not re-run release workflows for tags published before the first signed release. The old publish job writes unsigned image tags, including `latest`.
 
 - **A transient failure**, such as a timeout or a network, registry, or signing service error during cosign verification, calls for re-running the failed jobs from the Actions tab. What the re-run does depends on how far the failed run got:
-  - **`X.Y.Z` was not set yet**. The re-run uses the candidate artifact from the same run if it exists. It checks the artifact's tag and commit, checks the image's attestations, and signs the digest if it has no signature. If there is no recorded candidate, the re-run builds one. It verifies the image before setting any release tags.
+  - **`X.Y.Z` was not set yet**. The re-run uses the candidate artifact from the same run if it exists. It checks the artifact's tag and commit, checks the image's attestations, and signs the digest if verification with this workflow's identity fails. If there is no recorded candidate, the re-run builds one only if it confirms no earlier attempt pushed an image. If an earlier attempt pushed an image and its candidate record is gone, the re-run stops and you must release the next patch version. It verifies the image before setting any release tags.
   - **`X.Y.Z` was already set**: the re-run does not build. It checks that the image `X.Y.Z` names was signed by the release workflow for this tag, verifies it again, and points `X.Y` and `latest` at the same digest. A published version never changes its digest.
   - **A newer release tag was pushed in the meantime**: the re-run stops before it moves any tag. Leave the failed tag without a release.
 

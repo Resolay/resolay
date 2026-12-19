@@ -15,13 +15,11 @@ if [ "$actual" != "$digest" ]; then
   exit 1
 fi
 
-if verification=$(cosign verify "$candidate" \
+if cosign verify "$candidate" \
   --certificate-identity "$identity" \
-  --certificate-oidc-issuer https://token.actions.githubusercontent.com 2>&1); then
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com >/dev/null 2>&1; then
   echo "$candidate is already signed by this workflow"
-elif [ "$verification" = 'error during command execution: no signatures found' ]; then
-  cosign sign --yes "$candidate"
-else
-  echo "$verification" >&2
-  exit 1
+  exit 0
 fi
+
+cosign sign --yes "$candidate"

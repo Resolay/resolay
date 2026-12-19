@@ -6,7 +6,7 @@ highest=$(
   git ls-remote --tags --refs origin 'v0.*.*' \
     | cut -s -f 2 \
     | sed 's|^refs/tags/||' \
-    | { grep --extended-regexp '^v0\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$' || true; } \
+    | awk '/^v0\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/' \
     | sort --version-sort \
     | tail -n 1
 )
