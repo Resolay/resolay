@@ -263,7 +263,7 @@ export const ssoDenyDetail: Record<SsoDenyReason, string> = {
   "email-missing": "The identity provider did not send an email address.",
   "identity-in-use": "This identity is already linked to another account.",
   "provider-already-linked":
-    "This account already has another identity at this provider. Unlink it first.",
+    "This account already has a different identity at this provider. Sign in with that one, or unlink it in Settings → Security & access and try again.",
 };
 
 export const linkFromSettingsReasons: ReadonlySet<SsoDenyReason> = new Set([

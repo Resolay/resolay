@@ -33,6 +33,7 @@ import {
   type OidcProvider,
 } from "../../auth/sso/providers.ts";
 import { completeSso, type FlowIntent } from "../../auth/sso/sign-in.ts";
+import type { Transaction } from "../../db/client.ts";
 import { identityProvider, userIdentity } from "../../db/schema.ts";
 import { open, type SecretKey, seal } from "../../secret-box.ts";
 import type { AppDependencies } from "../app.ts";
@@ -97,6 +98,37 @@ function toLinkedIdentity(row: LinkedIdentityRow): LinkedIdentity {
     linkedAt: row.linkedAt.toISOString(),
     lastLoginAt: row.lastLoginAt?.toISOString() ?? null,
   });
+}
+
+async function countEarliestIdentityAtProvider(
+  tx: Transaction,
+  userId: string,
+  providerId: string,
+): Promise<void> {
+  const [earliest] = await tx
+    .select({
+      id: userIdentity.id,
+      predatesOnePerProvider: userIdentity.predatesOnePerProvider,
+    })
+    .from(userIdentity)
+    .where(
+      and(
+        eq(userIdentity.userId, userId),
+        eq(userIdentity.providerId, providerId),
+      ),
+    )
+    .orderBy(
+      asc(userIdentity.predatesOnePerProvider),
+      asc(userIdentity.linkedAt),
+      asc(userIdentity.id),
+    )
+    .limit(1);
+  if (earliest?.predatesOnePerProvider) {
+    await tx
+      .update(userIdentity)
+      .set({ predatesOnePerProvider: false })
+      .where(eq(userIdentity.id, earliest.id));
+  }
 }
 
 export function registerSsoRoutes(
@@ -325,6 +357,7 @@ export function registerSsoRoutes(
         return "last-sign-in-method" as const;
       }
       await tx.delete(userIdentity).where(eq(userIdentity.id, id));
+      await countEarliestIdentityAtProvider(tx, userId, target.providerId);
       await record("success");
       return "unlinked" as const;
     });

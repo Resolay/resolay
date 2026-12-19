@@ -1,4 +1,8 @@
-import { LinkedIdentity, SsoProviderSummary } from "@resolay/schema";
+import {
+  LinkedIdentity,
+  SsoProviderSummary,
+  ssoDenyDetail,
+} from "@resolay/schema";
 import { describe, expect, test } from "vitest";
 import {
   linkResultNotice,
@@ -118,7 +122,7 @@ describe("link results", () => {
   test("a refused link shows the reason in words", () => {
     expect(linkResultNotice("provider-already-linked", "Corp")).toEqual({
       tone: "error",
-      text: "This account already has another identity at this provider. Unlink it first.",
+      text: ssoDenyDetail["provider-already-linked"],
     });
   });
 

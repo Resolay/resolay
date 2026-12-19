@@ -741,6 +741,41 @@ describe.each(presetsUnderTest)("single sign-on with $name", (subject) => {
     ]);
   });
 
+  test("unlinking the counted identity at a provider makes the earliest identity kept from before the one-per-provider rule the counted one", async () => {
+    const workspace = await workspaceWithSso();
+    const ada = await addUser(workspace, "ada", "admin");
+    const adaSession = await passwordSession(
+      workspace,
+      "ada@example.com",
+      memberPassword,
+    );
+    const link = () =>
+      ssoRoundTrip(workspace.app, { as: adaSession, link: true });
+    idp.signInAs({ sub: "idp-ada", email: "ada@example.com" });
+    expectLinkResult(await link(), "linked");
+    await workspace.pool.query(
+      `INSERT INTO user_identity (user_id, provider_id, subject, predates_one_per_provider) VALUES
+         ($1, $2, 'idp-ada-kept', true)`,
+      [ada.id, await providerIdOf(workspace, "corp")],
+    );
+    const counted = (await identitiesOf(workspace, adaSession)).find(
+      (identity) => identity.subject === "idp-ada",
+    );
+    const unlinked = await send(
+      workspace.app,
+      "DELETE",
+      `/api/v1/me/identities/${counted?.id}`,
+      { as: adaSession },
+    );
+    expect(unlinked.status).toBe(204);
+
+    idp.signInAs({ sub: "idp-ada-new", email: "ada@example.com" });
+    expectLinkResult(await link(), "provider-already-linked");
+    expect(await identitiesOf(workspace, adaSession)).toMatchObject([
+      { subject: "idp-ada-kept" },
+    ]);
+  });
+
   test("an account links identities at several providers", async () => {
     const workspace = await workspaceWithSso();
     await addProvider(workspace, "corp-two");
