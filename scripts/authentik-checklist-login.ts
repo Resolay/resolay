@@ -42,17 +42,12 @@ async function observe(
   return { at: "authentik", stages: stages.filter((_, index) => shown[index]) };
 }
 
+const stageTagsInTheExecutor = `[...(document.querySelector("ak-flow-executor")?.shadowRoot?.children ?? [])]
+  .map((element) => element.tagName.toLowerCase())
+  .filter((tag) => tag.startsWith("ak-stage-"))`;
+
 function shownStageTags(page: Page): Promise<string[]> {
-  return page
-    .evaluate(() =>
-      [
-        ...(document.querySelector("ak-flow-executor")?.shadowRoot?.children ??
-          []),
-      ]
-        .map((element) => element.tagName.toLowerCase())
-        .filter((tag) => tag.startsWith("ak-stage-")),
-    )
-    .catch(() => []);
+  return page.evaluate<string[]>(stageTagsInTheExecutor).catch(() => []);
 }
 
 async function submit(
@@ -60,18 +55,18 @@ async function submit(
   shown: readonly Stage[],
   user: AuthentikUser,
 ): Promise<void> {
+  const within = { timeout: 5_000 };
+  const field = (stage: Stage) => page.locator(stageSelector[stage]).first();
   if (shown.includes("identification")) {
-    await page.locator(stageSelector.identification).first().fill(user.login);
+    await field("identification").fill(user.login, within);
   }
   if (shown.includes("password")) {
-    await page.locator(stageSelector.password).first().fill(user.password);
-  }
-  if (shown.includes("password")) {
-    await page.locator(stageSelector.password).first().press("Enter");
+    await field("password").fill(user.password, within);
+    await field("password").press("Enter", within);
   } else if (shown.includes("identification")) {
-    await page.locator(stageSelector.identification).first().press("Enter");
+    await field("identification").press("Enter", within);
   } else {
-    await page.locator(stageSelector.consent).first().click();
+    await field("consent").click(within);
   }
 }
 

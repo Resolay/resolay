@@ -1,0 +1,1173 @@
+import { execFile } from "node:child_process";
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { setTimeout as pause } from "node:timers/promises";
+import { promisify, stripVTControlCharacters } from "node:util";
+import { type Browser, chromium, expect, type Page } from "@playwright/test";
+import {
+  accountSecurityPath,
+  createIdentityProviderRoute,
+  getAuthPolicyRoute,
+  type IdentityProvider,
+  instanceRoute,
+  listIdentitiesRoute,
+  listIdentityProvidersRoute,
+  listUsersRoute,
+  loginRoute,
+  logoutRoute,
+  problemCatalog,
+  type SsoDenyReason,
+  sessionCookieName,
+  ssoDenyDetail,
+  type User,
+  unlinkIdentityRoute,
+  updateAuthPolicyRoute,
+  updateIdentityProviderRoute,
+} from "@resolay/schema";
+import { type Client, createClient } from "@resolay/sdk";
+import {
+  type Account,
+  type AuthentikUser,
+  type ChecklistConfig,
+  ChecklistConfigError,
+  type Command,
+  checklistProviders,
+  issuerOf,
+  type Person,
+  type ProviderSpec,
+  parseChecklistConfig,
+  parseResolayUrl,
+  redirectUriOf,
+  secretInputsOf,
+  variable,
+} from "./authentik-checklist-config.ts";
+import { signInAtAuthentik } from "./authentik-checklist-login.ts";
+import {
+  allStepsPassed,
+  type Check,
+  type ChecklistReport,
+  notRunSteps,
+  type Redact,
+  type RestoreItem,
+  redactDeep,
+  redactorOf,
+  renderMarkdown,
+  type StepNumber,
+  type StepResult,
+  stepResultOf,
+} from "./authentik-checklist-report.ts";
+import {
+  breakGlassOutputOf,
+  expectedText,
+  instanceVersionOf,
+  restartCountOf,
+} from "./authentik-checklist-texts.ts";
+
+const run = promisify(execFile);
+
+class CheckFailed extends Error {}
+
+class PreflightFailed extends Error {}
+
+function briefOf(error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error);
+  const [beforeCallLog = ""] = stripVTControlCharacters(message).split(
+    "Call log:",
+    1,
+  );
+  return beforeCallLog.replace(/\s+/g, " ").trim().slice(0, 400);
+}
+
+type Recorder = {
+  checks: Check[];
+  check(name: string, verify: () => Promise<string>): Promise<void>;
+  notRun(name: string, detail: string): void;
+};
+
+function recorderOf(redact: Redact, namePrefix = ""): Recorder {
+  const checks: Check[] = [];
+  return {
+    checks,
+    async check(name, verify) {
+      try {
+        const detail = await verify();
+        checks.push({ name: namePrefix + name, status: "pass", detail });
+      } catch (error) {
+        checks.push({
+          name: namePrefix + name,
+          status: "fail",
+          detail: redact(briefOf(error)),
+        });
+        throw new CheckFailed();
+      }
+    },
+    notRun(name, detail) {
+      checks.push({ name: namePrefix + name, status: "not-run", detail });
+    },
+  };
+}
+
+async function recorded(
+  recorder: Recorder,
+  step: () => Promise<void>,
+): Promise<Check[]> {
+  try {
+    await step();
+  } catch (error) {
+    if (!(error instanceof CheckFailed)) {
+      await recorder
+        .check("The step ran to its end", () => Promise.reject(error))
+        .catch(() => {});
+    }
+  }
+  return recorder.checks;
+}
+
+async function until<Found>(
+  what: string,
+  probe: () => Promise<Found | undefined>,
+  timeoutMs = 20_000,
+): Promise<Found> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const found = await probe().catch(() => undefined);
+    if (found !== undefined) return found;
+    if (Date.now() > deadline)
+      throw new Error(`Timed out waiting for ${what}.`);
+    await pause(100);
+  }
+}
+
+function accessHeadersOf(config: ChecklistConfig): Record<string, string> {
+  return config.access === null
+    ? {}
+    : {
+        "cf-access-client-id": config.access.clientId,
+        "cf-access-client-secret": config.access.clientSecret,
+      };
+}
+
+function resolayApi(config: ChecklistConfig): Client {
+  let session: string | null = null;
+  return createClient({
+    baseUrl: config.resolayUrl.origin,
+    fetch: async (input, init) => {
+      const headers = new Headers(init?.headers);
+      headers.set("origin", config.resolayUrl.origin);
+      for (const [name, value] of Object.entries(accessHeadersOf(config))) {
+        headers.set(name, value);
+      }
+      if (session !== null) headers.set("cookie", session);
+      const response = await fetch(input, { ...init, headers });
+      const issued = response.headers
+        .getSetCookie()
+        .find((cookie) => cookie.startsWith(`${sessionCookieName}=`));
+      if (issued !== undefined) session = issued.split(";", 1)[0] ?? null;
+      return response;
+    },
+  });
+}
+
+async function runCommand(
+  name: string,
+  command: Command,
+  extra: readonly string[] = [],
+): Promise<string> {
+  const [file, ...args] = command;
+  try {
+    const { stdout } = await run(file, [...args, ...extra], {
+      timeout: 120_000,
+    });
+    return stdout;
+  } catch (error) {
+    const code = (error as { code?: unknown }).code;
+    throw new Error(
+      `The command in ${name} failed${typeof code === "number" ? ` with exit code ${code}` : ""}.`,
+    );
+  }
+}
+
+type SignedIn = { account: Account; api: Client; user: User };
+
+type Prepared = {
+  workspaceName: string;
+  passwordSignInBefore: boolean;
+  breakGlass: SignedIn;
+  secondAdmin: SignedIn;
+  member: SignedIn;
+};
+
+const checklistSlugs: readonly string[] = Object.values(checklistProviders).map(
+  (provider) => provider.slug,
+);
+
+async function signedIn(
+  config: ChecklistConfig,
+  account: Account,
+  prefix: "BREAK_GLASS" | "SECOND_ADMIN" | "MEMBER",
+): Promise<SignedIn> {
+  const api = resolayApi(config);
+  try {
+    const user = await api.request(loginRoute, {
+      body: { email: account.email, password: account.password },
+    });
+    return { account, api, user };
+  } catch (error) {
+    throw new PreflightFailed(
+      `${account.email} could not sign in with ${variable(`${prefix}_PASSWORD`)}: ${briefOf(error)}`,
+    );
+  }
+}
+
+function providerFields(config: ChecklistConfig, spec: ProviderSpec) {
+  const { url, applicationSlug, clientId, clientSecret } = config.authentik;
+  return spec.preset === "authentik-oidc"
+    ? { baseUrl: url.href, applicationSlug, clientId, clientSecret }
+    : { issuer: issuerOf(url, applicationSlug), clientId, clientSecret };
+}
+
+async function convergedProvider(
+  config: ChecklistConfig,
+  admin: Client,
+  existing: readonly IdentityProvider[],
+  spec: ProviderSpec,
+): Promise<IdentityProvider> {
+  const { url, applicationSlug, clientId, clientSecret } = config.authentik;
+  const jit = { enabled: true, allowedDomains: [config.jitDomain] };
+  const found = existing.find((provider) => provider.slug === spec.slug);
+  if (found === undefined) {
+    return admin.request(createIdentityProviderRoute, {
+      body: {
+        preset: spec.preset,
+        slug: spec.slug,
+        displayName: spec.displayName,
+        enabled: true,
+        fields: providerFields(config, spec),
+        emailTrust: config.emailTrust,
+        jit,
+      },
+    });
+  }
+  if (found.preset !== spec.preset) {
+    throw new PreflightFailed(
+      `The identity provider ${spec.slug} exists with the preset ${found.preset}, not ${spec.preset}. Delete it under Settings > Security, then run again.`,
+    );
+  }
+  return admin.request(updateIdentityProviderRoute, {
+    params: { id: found.id },
+    body: {
+      displayName: spec.displayName,
+      enabled: true,
+      emailTrust: config.emailTrust,
+      jit,
+      config: {
+        issuer: issuerOf(
+          url,
+          applicationSlug,
+        ) as IdentityProvider["config"]["issuer"],
+        clientId,
+        clientSecret,
+      },
+    },
+  });
+}
+
+async function prepareProviders(
+  config: ChecklistConfig,
+  admin: Client,
+): Promise<void> {
+  const existing = await admin.requestAll(listIdentityProvidersRoute);
+  for (const spec of Object.values(checklistProviders)) {
+    const provider = await convergedProvider(
+      config,
+      admin,
+      existing,
+      spec,
+    ).catch((error: unknown) => {
+      if (error instanceof PreflightFailed) throw error;
+      throw new PreflightFailed(
+        `Resolay refused the identity provider ${spec.slug}: ${briefOf(error)}`,
+      );
+    });
+    const derived = redirectUriOf(config.resolayUrl, spec.slug);
+    if (provider.redirectUri !== derived) {
+      throw new PreflightFailed(
+        `Resolay gives the redirect URI ${provider.redirectUri} for ${spec.slug}, but ${variable("RESOLAY_URL")} gives ${derived}. Set ${variable("RESOLAY_URL")} to the public URL of the instance.`,
+      );
+    }
+  }
+}
+
+async function checklistIdentitiesOf(api: Client) {
+  const identities = await api.requestAll(listIdentitiesRoute);
+  return identities.filter((identity) =>
+    checklistSlugs.includes(identity.provider.slug),
+  );
+}
+
+async function preflight(config: ChecklistConfig): Promise<Prepared> {
+  const instance = await resolayApi(config)
+    .request(instanceRoute)
+    .catch(() => {
+      throw new PreflightFailed(
+        `${config.resolayUrl.origin} did not answer as Resolay does. Check ${variable("RESOLAY_URL")} and the Access values.`,
+      );
+    });
+  if (!instance.setupComplete || instance.workspaceName === null) {
+    throw new PreflightFailed("The instance has not finished setup.");
+  }
+  if (!instance.passwordSignIn) {
+    throw new PreflightFailed(
+      "Password sign-in is off. Turn it on under Settings > Security, then run again.",
+    );
+  }
+  const breakGlass = await signedIn(config, config.breakGlass, "BREAK_GLASS");
+  const secondAdmin = await signedIn(
+    config,
+    config.secondAdmin,
+    "SECOND_ADMIN",
+  );
+  const member = await signedIn(config, config.member, "MEMBER");
+  const roleProblems = [
+    breakGlass.user.breakGlass
+      ? null
+      : `${breakGlass.user.email} is not the break-glass admin.`,
+    secondAdmin.user.role === "admin" && !secondAdmin.user.breakGlass
+      ? null
+      : `${secondAdmin.user.email} must be an admin other than the break-glass admin.`,
+    member.user.role === "member"
+      ? null
+      : `${member.user.email} must be a member, not an admin.`,
+  ].filter((problem) => problem !== null);
+  if (roleProblems.length > 0) {
+    throw new PreflightFailed(roleProblems.join(" "));
+  }
+  const users = await breakGlass.api.requestAll(listUsersRoute);
+  const taken = (["NEW_PERSON_1", "NEW_PERSON_2"] as const).filter((prefix) => {
+    const { email } =
+      prefix === "NEW_PERSON_1" ? config.newPerson1 : config.newPerson2;
+    return users.some(
+      (user) => user.email.toLowerCase() === email.toLowerCase(),
+    );
+  });
+  if (taken.length > 0) {
+    throw new PreflightFailed(
+      `${taken.map((prefix) => variable(`${prefix}_EMAIL`)).join(" and ")} already ${taken.length === 1 ? "has" : "have"} a Resolay account. No API removes an account so that its email can be provisioned again. Use a fresh Authentik user for each run.`,
+    );
+  }
+  for (const { api, user } of [secondAdmin, member]) {
+    const linked = await checklistIdentitiesOf(api);
+    if (linked.length > 0) {
+      throw new PreflightFailed(
+        `${user.email} already has an identity at ${linked.map((identity) => identity.provider.displayName).join(" and ")}. Unlink it under Settings > Security & access, then run again.`,
+      );
+    }
+  }
+  await prepareProviders(config, breakGlass.api);
+  return {
+    workspaceName: instance.workspaceName,
+    passwordSignInBefore: instance.passwordSignIn,
+    breakGlass,
+    secondAdmin,
+    member,
+  };
+}
+
+type Checklist = {
+  config: ChecklistConfig;
+  prepared: Prepared;
+  browser: Browser;
+  redact: Redact;
+};
+
+async function openWindow({ config, browser }: Checklist): Promise<Page> {
+  const origin = config.resolayUrl.origin;
+  const context = await browser.newContext({
+    baseURL: origin,
+    serviceWorkers: "block",
+  });
+  const accessHeaders = accessHeadersOf(config);
+  if (config.access !== null) {
+    await context.route(
+      (url) => url.origin === origin,
+      async (route) => {
+        const response = await route.fetch({
+          headers: { ...route.request().headers(), ...accessHeaders },
+          maxRedirects: 0,
+        });
+        await route.fulfill({ response });
+      },
+    );
+  }
+  return context.newPage();
+}
+
+async function inWindow<Result>(
+  checklist: Checklist,
+  use: (page: Page) => Promise<Result>,
+): Promise<Result> {
+  const page = await openWindow(checklist);
+  try {
+    return await use(page);
+  } finally {
+    await page.context().close();
+  }
+}
+
+type Arrival = { signedInAs: string } | { denied: string; text: string };
+
+function deniedReasonOf(page: Page): string | null {
+  const url = new URL(page.url());
+  return url.pathname === "/sign-in" ? url.searchParams.get("denied") : null;
+}
+
+async function arrivalOf(page: Page): Promise<Arrival> {
+  return until(
+    "Resolay to open signed in or to refuse the sign-in",
+    async () => {
+      const denied = deniedReasonOf(page);
+      if (denied !== null) {
+        const text = await page.getByRole("alert").first().textContent();
+        return { denied, text: (text ?? "").replace(/\s+/g, " ").trim() };
+      }
+      const email = await page.evaluate(async () => {
+        const response = await fetch("/api/v1/me");
+        if (!response.ok) return undefined;
+        return ((await response.json()) as { email: string }).email;
+      });
+      return email === undefined ? undefined : { signedInAs: email };
+    },
+  );
+}
+
+const emailVerifiedHint = `Authentik sent email_verified: false. Add a scope mapping that sends email_verified: true, or set ${variable("EMAIL_TRUST")} to always.`;
+
+async function expectSignedInAs(page: Page, email: string): Promise<string> {
+  const arrival = await arrivalOf(page);
+  if ("denied" in arrival) {
+    const hint =
+      arrival.denied === "invite-required" ? ` ${emailVerifiedHint}` : "";
+    throw new Error(
+      `The sign-in page says "${arrival.text}" (denied=${arrival.denied}).${hint}`,
+    );
+  }
+  if (arrival.signedInAs.toLowerCase() !== email.toLowerCase()) {
+    throw new Error(`Signed in as ${arrival.signedInAs}, not ${email}.`);
+  }
+  return `Signed in as ${arrival.signedInAs}`;
+}
+
+async function expectDenied(
+  page: Page,
+  reason: SsoDenyReason,
+): Promise<string> {
+  const arrival = await arrivalOf(page);
+  if ("signedInAs" in arrival) {
+    throw new Error(
+      `Signed in as ${arrival.signedInAs} instead of the refusal denied=${reason}.`,
+    );
+  }
+  if (arrival.denied !== reason) {
+    throw new Error(
+      `The sign-in page says "${arrival.text}" (denied=${arrival.denied}), not denied=${reason}.`,
+    );
+  }
+  await expect(page.getByRole("alert").first()).toContainText(
+    ssoDenyDetail[reason],
+  );
+  return `/sign-in?denied=${reason}: ${ssoDenyDetail[reason]}`;
+}
+
+async function continueWith(
+  { config }: Checklist,
+  page: Page,
+  provider: ProviderSpec,
+  user: AuthentikUser,
+): Promise<void> {
+  await page.goto("/sign-in");
+  await signInAtAuthentik(page, user, {
+    resolayOrigin: config.resolayUrl.origin,
+    leave: () =>
+      page
+        .getByRole("link", {
+          name: expectedText.continueWith(provider.displayName),
+          exact: true,
+        })
+        .click(),
+  });
+}
+
+async function signInWithPassword(page: Page, account: Account): Promise<void> {
+  await page
+    .getByLabel(expectedText.emailField, { exact: true })
+    .fill(account.email);
+  await page
+    .getByLabel(expectedText.passwordField, { exact: true })
+    .fill(account.password);
+  await page
+    .getByRole("button", { name: expectedText.signInButton, exact: true })
+    .click();
+}
+
+async function openSignedIn(page: Page, account: Account): Promise<void> {
+  await page.goto("/sign-in");
+  await signInWithPassword(page, account);
+  await expect(
+    page.getByRole("heading", { name: expectedText.homeHeading }),
+  ).toBeVisible();
+}
+
+function signInMethodsOn(page: Page, provider: ProviderSpec) {
+  const methods = page.getByRole("region", {
+    name: expectedText.signInMethods,
+  });
+  const button = (name: string) =>
+    methods.getByRole("button", { name, exact: true });
+  const unlink = button(expectedText.unlink(provider.displayName));
+  return {
+    methods,
+    password: methods.getByText(expectedText.password, { exact: true }),
+    link: button(expectedText.link(provider.displayName)),
+    unlink,
+    identity: methods.getByRole("listitem").filter({ has: unlink }),
+  };
+}
+
+async function passwordSwitchOn(page: Page) {
+  await page.goto("/settings/security");
+  return page
+    .getByRole("region", { name: expectedText.loginMethods, exact: true })
+    .getByRole("switch", { name: expectedText.passwordSignInSwitch });
+}
+
+async function passwordSignInIs(
+  { prepared }: Checklist,
+  wanted: boolean,
+): Promise<void> {
+  await until(`password sign-in to be ${wanted ? "on" : "off"}`, async () => {
+    const policy = await prepared.breakGlass.api.request(getAuthPolicyRoute);
+    return policy.passwordSignIn === wanted ? true : undefined;
+  });
+}
+
+type ProviderRun = {
+  provider: ProviderSpec;
+  newcomer: Person;
+  secondAdminWindow: Page | null;
+};
+
+async function jitSignIn(
+  checklist: Checklist,
+  { provider, newcomer }: ProviderRun,
+  { check }: Recorder,
+): Promise<void> {
+  const { breakGlass } = checklist.prepared;
+  await check(`The new person signs in through ${provider.displayName}`, () =>
+    inWindow(checklist, async (page) => {
+      await continueWith(checklist, page, provider, newcomer.authentik);
+      return expectSignedInAs(page, newcomer.email);
+    }),
+  );
+  await check("Settings > Members lists the person as a member", () =>
+    inWindow(checklist, async (page) => {
+      await openSignedIn(page, breakGlass.account);
+      await page.goto("/settings/members");
+      const row = page
+        .getByRole("table", { name: expectedText.membersTable })
+        .getByRole("row")
+        .filter({ has: page.getByText(newcomer.email, { exact: true }) });
+      await expect(row.getByRole("cell").nth(2)).toHaveText(
+        expectedText.memberRole,
+      );
+      return `${newcomer.email}: ${expectedText.memberRole}`;
+    }),
+  );
+}
+
+async function memberLinkedByVerifiedEmail(
+  checklist: Checklist,
+  { provider }: ProviderRun,
+  { check }: Recorder,
+): Promise<void> {
+  const { member } = checklist.prepared;
+  await inWindow(checklist, async (page) => {
+    await check(
+      `The member signs in through ${provider.displayName}`,
+      async () => {
+        await continueWith(checklist, page, provider, member.account.authentik);
+        return expectSignedInAs(page, member.account.email);
+      },
+    );
+    await check(
+      `Security & access lists one identity for ${provider.displayName}`,
+      async () => {
+        await page.goto(accountSecurityPath);
+        const { unlink, identity } = signInMethodsOn(page, provider);
+        await expect(unlink).toHaveCount(1);
+        await expect(identity).toContainText(member.account.email);
+        return `One identity, ${member.account.email}`;
+      },
+    );
+  });
+}
+
+async function adminRefusedLinkingByEmail(
+  checklist: Checklist,
+  providerRun: ProviderRun,
+  { check }: Recorder,
+): Promise<void> {
+  const { provider } = providerRun;
+  const { secondAdmin } = checklist.prepared;
+  const page = await openWindow(checklist);
+  try {
+    await check(
+      `The second admin is refused through ${provider.displayName}`,
+      async () => {
+        await continueWith(
+          checklist,
+          page,
+          provider,
+          secondAdmin.account.authentik,
+        );
+        const refusal = await expectDenied(page, "link-from-settings");
+        await expect(
+          page.getByRole("link", { name: expectedText.goToSecurityAndAccess }),
+        ).toBeVisible();
+        return `${refusal} ${expectedText.goToSecurityAndAccess}`;
+      },
+    );
+    await check(
+      "Go to Security & access and the password open Sign-in methods with the password, Link and no identity",
+      async () => {
+        await page
+          .getByRole("link", { name: expectedText.goToSecurityAndAccess })
+          .click();
+        await signInWithPassword(page, secondAdmin.account);
+        await expect(
+          page.getByRole("heading", {
+            name: expectedText.securityAndAccessHeading,
+            level: 1,
+          }),
+        ).toBeVisible();
+        const { password, link, unlink } = signInMethodsOn(page, provider);
+        await expect(password).toBeVisible();
+        await expect(link).toBeVisible();
+        await expect(unlink).toHaveCount(0);
+        return `${expectedText.password}, ${expectedText.link(provider.displayName)}, no identity`;
+      },
+    );
+    providerRun.secondAdminWindow = page;
+  } finally {
+    if (providerRun.secondAdminWindow === null) await page.context().close();
+  }
+}
+
+async function breakGlassAdminRefused(
+  checklist: Checklist,
+  { provider }: ProviderRun,
+  { check }: Recorder,
+): Promise<void> {
+  const { breakGlass } = checklist.prepared;
+  await inWindow(checklist, async (page) => {
+    await check(
+      `The break-glass admin is refused through ${provider.displayName}`,
+      async () => {
+        await continueWith(
+          checklist,
+          page,
+          provider,
+          breakGlass.account.authentik,
+        );
+        return expectDenied(page, "password-only");
+      },
+    );
+    await check(
+      "After the password, Sign-in methods lists the password and offers no Link",
+      async () => {
+        await signInWithPassword(page, breakGlass.account);
+        await expect(
+          page.getByRole("heading", { name: expectedText.homeHeading }),
+        ).toBeVisible();
+        await page.goto(accountSecurityPath);
+        const { methods, password } = signInMethodsOn(page, provider);
+        await expect(password).toBeVisible();
+        await expect(
+          methods.getByRole("button", { name: /^Link / }),
+        ).toHaveCount(0);
+        return `${expectedText.password}, no Link`;
+      },
+    );
+  });
+}
+
+async function explicitLinking(
+  checklist: Checklist,
+  { provider, secondAdminWindow: page }: ProviderRun,
+  { check, notRun }: Recorder,
+): Promise<void> {
+  const { config, prepared } = checklist;
+  const { account } = prepared.secondAdmin;
+  if (page === null) {
+    notRun(
+      expectedText.link(provider.displayName),
+      "Step 3 did not leave the second admin signed in on Security & access.",
+    );
+    return;
+  }
+  await check(
+    `${expectedText.link(provider.displayName)} returns to Security & access with the identity`,
+    async () => {
+      const { methods, link, unlink, identity } = signInMethodsOn(
+        page,
+        provider,
+      );
+      await signInAtAuthentik(page, account.authentik, {
+        resolayOrigin: config.resolayUrl.origin,
+        leave: () => link.click(),
+      });
+      expect(new URL(page.url()).pathname).toBe(accountSecurityPath);
+      await expect(methods.getByRole("status")).toHaveText(
+        expectedText.linked(provider.displayName),
+      );
+      await expect(identity).toContainText(account.email);
+      await expect(unlink).toBeVisible();
+      return `${expectedText.linked(provider.displayName)} ${account.email}, ${expectedText.unlink(provider.displayName)}`;
+    },
+  );
+  await check("The second admin signs out", async () => {
+    await page.goto("/");
+    await page
+      .getByRole("button", { name: prepared.workspaceName, exact: true })
+      .click();
+    await page
+      .getByRole("menuitem", { name: expectedText.signOut, exact: true })
+      .click();
+    await expect(
+      page.getByRole("button", {
+        name: expectedText.signInButton,
+        exact: true,
+      }),
+    ).toBeVisible();
+    return "Signed out";
+  });
+  await check(`The second admin signs in through ${provider.displayName}`, () =>
+    inWindow(checklist, async (fresh) => {
+      await continueWith(checklist, fresh, provider, account.authentik);
+      return expectSignedInAs(fresh, account.email);
+    }),
+  );
+}
+
+async function refusedLogin(
+  config: ChecklistConfig,
+  account: Account,
+): Promise<string> {
+  const response = await fetch(new URL(loginRoute.path, config.resolayUrl), {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      ...accessHeadersOf(config),
+    },
+    body: JSON.stringify({ email: account.email, password: account.password }),
+  });
+  const { status, title } = problemCatalog["invalid-credentials"];
+  const answered = (await response.json().catch(() => ({}))) as {
+    title?: unknown;
+  };
+  if (response.status !== status || answered.title !== title) {
+    throw new Error(
+      `The login answered ${response.status} "${String(answered.title)}", not ${status} "${title}".`,
+    );
+  }
+  return `${account.email}: ${status} ${title}`;
+}
+
+async function passwordSignInOff(
+  checklist: Checklist,
+  { check }: Recorder,
+): Promise<void> {
+  const { config, prepared } = checklist;
+  await check(
+    "An admin turns Password sign-in off under Settings > Security",
+    () =>
+      inWindow(checklist, async (page) => {
+        await openSignedIn(page, prepared.breakGlass.account);
+        const passwordSignIn = await passwordSwitchOn(page);
+        await passwordSignIn.uncheck();
+        await passwordSignInIs(checklist, false);
+        return "Off";
+      }),
+  );
+  await check("/sign-in shows only Continue with buttons", () =>
+    inWindow(checklist, async (page) => {
+      await page.goto("/sign-in");
+      const buttons = page.getByRole("link", {
+        name: new RegExp(`^${expectedText.continueWith("")}`),
+      });
+      await expect(buttons.first()).toBeVisible();
+      await expect(
+        page.getByLabel(expectedText.passwordField, { exact: true }),
+      ).toHaveCount(0);
+      await expect(
+        page.getByRole("button", {
+          name: expectedText.signInButton,
+          exact: true,
+        }),
+      ).toHaveCount(0);
+      return (await buttons.allInnerTexts()).join(", ");
+    }),
+  );
+  await check("The member's correct password is refused", () =>
+    refusedLogin(config, prepared.member.account),
+  );
+  await check("The break-glass admin's correct password is refused", () =>
+    refusedLogin(config, prepared.breakGlass.account),
+  );
+}
+
+async function restartCount(command: Command): Promise<string> {
+  const name = variable("RESTART_COUNT_COMMAND");
+  const count = restartCountOf(await runCommand(name, command));
+  if (count === null) {
+    throw new Error(`The command in ${name} printed no restart count.`);
+  }
+  return count;
+}
+
+async function openSignInLink(page: Page, link: string): Promise<void> {
+  await page.goto(link).catch(() => {
+    throw new Error("The sign-in link did not open.");
+  });
+}
+
+async function breakGlassSignInLink(
+  checklist: Checklist,
+  { check, notRun }: Recorder,
+): Promise<void> {
+  const { config, prepared } = checklist;
+  const { email } = prepared.breakGlass.account;
+  const policy = await prepared.breakGlass.api.request(getAuthPolicyRoute);
+  if (policy.passwordSignIn) {
+    notRun(
+      "Password sign-in is still off",
+      "Step 6 did not turn password sign-in off.",
+    );
+    return;
+  }
+  const restartCommand = config.commands.restartCount;
+  let restartsBefore = "";
+  if (restartCommand !== null) {
+    await check("The restart count before the step", async () => {
+      restartsBefore = await restartCount(restartCommand);
+      return restartsBefore;
+    });
+  }
+  let link = "";
+  await check("The break-glass command prints a sign-in link", async () => {
+    const output = await runCommand(
+      variable("BREAK_GLASS_COMMAND"),
+      config.commands.breakGlass,
+      ["--email", email],
+    );
+    const parsed = breakGlassOutputOf(output, email, config.resolayUrl);
+    if (!parsed.ok) throw new Error(parsed.problem);
+    link = parsed.link;
+    return expectedText.breakGlassLinkIntro(email);
+  });
+  await inWindow(checklist, async (page) => {
+    await check("The link signs in as the break-glass admin", async () => {
+      await openSignInLink(page, link);
+      await expect(
+        page.getByText(expectedText.signInLinkPreview(email), { exact: true }),
+      ).toBeVisible();
+      await page
+        .getByRole("button", {
+          name: expectedText.signInAs(email),
+          exact: true,
+        })
+        .click();
+      const signedInAs = await expectSignedInAs(page, email);
+      return `${expectedText.signInLinkPreview(email)} ${expectedText.signInAs(email)}. ${signedInAs}`;
+    });
+    await check(
+      "Signed in through the link, the admin turns Password sign-in back on",
+      async () => {
+        const passwordSignIn = await passwordSwitchOn(page);
+        await passwordSignIn.check();
+        await passwordSignInIs(checklist, true);
+        return "On";
+      },
+    );
+  });
+  await check("The same link does not work again", () =>
+    inWindow(checklist, async (page) => {
+      await openSignInLink(page, link);
+      await expect(
+        page.getByRole("heading", { name: expectedText.unusableSignInLink }),
+      ).toBeVisible();
+      await expect(
+        page.getByText(expectedText.unusableSignInLinkHelp, { exact: true }),
+      ).toBeVisible();
+      return `${expectedText.unusableSignInLink}. ${expectedText.unusableSignInLinkHelp}`;
+    }),
+  );
+  const unchanged = "The restart count is the same as before the step";
+  if (restartCommand === null) {
+    notRun(
+      unchanged,
+      `The link checks passed. Set ${variable("RESTART_COUNT_COMMAND")} to run this check.`,
+    );
+    return;
+  }
+  await check(unchanged, async () => {
+    const restartsAfter = await restartCount(restartCommand);
+    if (restartsAfter !== restartsBefore) {
+      throw new Error(
+        `The restart count was ${restartsBefore} before and ${restartsAfter} after.`,
+      );
+    }
+    return `${restartsBefore} before, ${restartsAfter} after`;
+  });
+}
+
+const providerSteps = [
+  jitSignIn,
+  memberLinkedByVerifiedEmail,
+  adminRefusedLinkingByEmail,
+  breakGlassAdminRefused,
+  explicitLinking,
+] as const;
+
+async function providerChecks(
+  checklist: Checklist,
+  providerRun: ProviderRun,
+  namePrefixOf: (step: number) => string,
+): Promise<Check[][]> {
+  const checks: Check[][] = [];
+  try {
+    for (const [index, step] of providerSteps.entries()) {
+      const recorder = recorderOf(checklist.redact, namePrefixOf(index + 1));
+      checks.push(
+        await recorded(recorder, () => step(checklist, providerRun, recorder)),
+      );
+    }
+  } finally {
+    await providerRun.secondAdminWindow?.context().close();
+  }
+  return checks;
+}
+
+async function restorePasswordSignIn(prepared: Prepared): Promise<boolean> {
+  const { api } = prepared.breakGlass;
+  const policy = await api.request(getAuthPolicyRoute);
+  if (policy.passwordSignIn === prepared.passwordSignInBefore) return false;
+  await api.request(updateAuthPolicyRoute, {
+    body: { passwordSignIn: prepared.passwordSignInBefore },
+  });
+  return true;
+}
+
+async function runSteps(checklist: Checklist): Promise<StepResult[]> {
+  const { config, redact } = checklist;
+  const steps: StepResult[] = [];
+  const finish = (step: StepNumber, checks: Check[]) => {
+    const result = stepResultOf(step, checks, new Date().toISOString());
+    steps.push(result);
+    console.log(
+      `Step ${step}: ${result.status}${result.reason === "" ? "" : `. ${result.reason}`}`,
+    );
+  };
+  const withAuthentikPreset = await providerChecks(
+    checklist,
+    {
+      provider: checklistProviders.authentik,
+      newcomer: config.newPerson1,
+      secondAdminWindow: null,
+    },
+    () => "",
+  );
+  withAuthentikPreset.forEach((checks, index) => {
+    finish((index + 1) as StepNumber, checks);
+  });
+  const six = recorderOf(redact);
+  finish(6, await recorded(six, () => passwordSignInOff(checklist, six)));
+  const seven = recorderOf(redact);
+  finish(
+    7,
+    await recorded(seven, () => breakGlassSignInLink(checklist, seven)),
+  );
+  const eight = recorderOf(redact);
+  const withGenericOidc = await recorded(eight, async () => {
+    await eight.check(
+      "Password sign-in is as it was before the run",
+      async () => {
+        await restorePasswordSignIn(checklist.prepared);
+        return checklist.prepared.passwordSignInBefore ? "On" : "Off";
+      },
+    );
+    const repeated = await providerChecks(
+      checklist,
+      {
+        provider: checklistProviders.genericOidc,
+        newcomer: config.newPerson2,
+        secondAdminWindow: null,
+      },
+      (step) => `8.${step} `,
+    );
+    eight.checks.push(...repeated.flat());
+  });
+  finish(8, withGenericOidc);
+  return steps;
+}
+
+async function restore(
+  { config, prepared }: Pick<Checklist, "config" | "prepared">,
+  redact: Redact,
+): Promise<RestoreItem[]> {
+  const restored: RestoreItem[] = [];
+  const attempt = async (what: string, act: () => Promise<string>) => {
+    const outcome = await act().catch(
+      (error: unknown) => `not restored: ${redact(briefOf(error))}`,
+    );
+    restored.push({ what, outcome });
+  };
+  const wanted = prepared.passwordSignInBefore ? "on" : "off";
+  await attempt("Password sign-in", async () =>
+    (await restorePasswordSignIn(prepared))
+      ? `turned back ${wanted}`
+      : `already ${wanted}, as before the run`,
+  );
+  for (const { api, user } of [prepared.secondAdmin, prepared.member]) {
+    await attempt(
+      `Identities of ${user.email} at the checklist providers`,
+      async () => {
+        const linked = await checklistIdentitiesOf(api);
+        for (const identity of linked) {
+          await api.request(unlinkIdentityRoute, {
+            params: { id: identity.id },
+          });
+        }
+        return linked.length === 0
+          ? "none to unlink"
+          : `unlinked at ${linked.map((identity) => identity.provider.displayName).join(" and ")}`;
+      },
+    );
+  }
+  restored.push({
+    what: `Accounts of ${config.newPerson1.email} and ${config.newPerson2.email}`,
+    outcome:
+      "kept, because no API removes an account. Use fresh Authentik users for the next run.",
+  });
+  restored.push({
+    what: `Identity providers ${checklistSlugs.join(" and ")}`,
+    outcome: "kept, so their redirect URIs stay registered in Authentik",
+  });
+  for (const { api, user } of [
+    prepared.breakGlass,
+    prepared.secondAdmin,
+    prepared.member,
+  ]) {
+    await attempt(`The checklist's API session of ${user.email}`, async () => {
+      await api.request(logoutRoute);
+      return "signed out";
+    });
+  }
+  return restored;
+}
+
+async function instanceVersion(config: ChecklistConfig): Promise<string> {
+  if (config.commands.version === null) return instanceVersionOf("");
+  return runCommand(variable("VERSION_COMMAND"), config.commands.version).then(
+    instanceVersionOf,
+    () => instanceVersionOf(""),
+  );
+}
+
+async function checklistReport(
+  config: ChecklistConfig,
+  redact: Redact,
+): Promise<ChecklistReport> {
+  const startedAt = new Date().toISOString();
+  const head = {
+    startedAt,
+    instanceVersion: await instanceVersion(config),
+    emailTrust: config.emailTrust,
+    resolayUrl: config.resolayUrl.origin,
+  };
+  let prepared: Prepared;
+  try {
+    prepared = await preflight(config);
+  } catch (error) {
+    const reason = `Preflight failed: ${redact(briefOf(error))}`;
+    const finishedAt = new Date().toISOString();
+    return {
+      ...head,
+      finishedAt,
+      preflight: { status: "fail", reason },
+      steps: notRunSteps(reason, finishedAt),
+      restored: [],
+    };
+  }
+  let steps: StepResult[] = [];
+  let restored: RestoreItem[] = [];
+  let browser: Browser | null = null;
+  const closeBrowser = () => void browser?.close();
+  process.once("SIGINT", closeBrowser);
+  process.once("SIGTERM", closeBrowser);
+  try {
+    browser = await chromium.launch();
+    steps = await runSteps({ config, prepared, browser, redact });
+  } catch (error) {
+    steps = notRunSteps(
+      `The run stopped: ${redact(briefOf(error))}`,
+      new Date().toISOString(),
+    );
+  } finally {
+    restored = await restore({ config, prepared }, redact);
+    await browser?.close().catch(() => {});
+    process.off("SIGINT", closeBrowser);
+    process.off("SIGTERM", closeBrowser);
+  }
+  return {
+    ...head,
+    finishedAt: new Date().toISOString(),
+    preflight: { status: "pass", reason: "" },
+    steps,
+    restored,
+  };
+}
+
+async function main(redact: Redact): Promise<number> {
+  if (process.argv.includes("--print-redirect-uris")) {
+    const resolayUrl = parseResolayUrl(process.env);
+    for (const { slug } of Object.values(checklistProviders)) {
+      console.log(redirectUriOf(resolayUrl, slug));
+    }
+    return 0;
+  }
+  const config = parseChecklistConfig(process.env, process.cwd());
+  const report = redactDeep(await checklistReport(config, redact), redact);
+  await mkdir(config.outputDir, { recursive: true });
+  const json = join(config.outputDir, "authentik-checklist.json");
+  const markdown = join(config.outputDir, "authentik-checklist.md");
+  await writeFile(json, `${JSON.stringify(report, null, 2)}\n`);
+  await writeFile(markdown, renderMarkdown(report));
+  if (report.preflight.status === "fail") console.log(report.preflight.reason);
+  for (const item of report.restored) {
+    console.log(`Restore: ${item.what}: ${item.outcome}`);
+  }
+  console.log(`Report: ${json} and ${markdown}`);
+  return allStepsPassed(report) ? 0 : 1;
+}
+
+const redactSecrets = redactorOf(secretInputsOf(process.env));
+try {
+  process.exitCode = await main(redactSecrets);
+} catch (error) {
+  const problems =
+    error instanceof ChecklistConfigError
+      ? error.problems
+      : [redactSecrets(briefOf(error))];
+  for (const problem of problems) console.error(problem);
+  process.exitCode = 2;
+}
