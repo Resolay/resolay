@@ -232,9 +232,14 @@ describe("webhook hardening", () => {
     const workspace = await setUpWorkspace();
     const receiver = await startReceiver();
     const hook = await subscribe(workspace, receiver.url);
-    await send(workspace.app, "POST", `/api/v1/webhooks/${hook.id}/rotate-secret`, {
-      as: workspace.admin,
-    });
+    await send(
+      workspace.app,
+      "POST",
+      `/api/v1/webhooks/${hook.id}/rotate-secret`,
+      {
+        as: workspace.admin,
+      },
+    );
     const lostKey = parseSecretKey(randomBytes(32).toString("base64"));
     if (lostKey === null) throw new Error("the lost key did not parse");
     await workspace.pool.query(
@@ -254,7 +259,11 @@ describe("webhook hardening", () => {
       [hook.id],
     );
     expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({ state: "pending", attempt: 1, last_status: null });
+    expect(rows[0]).toMatchObject({
+      state: "pending",
+      attempt: 1,
+      last_status: null,
+    });
     expect(rows[0].last_error).toContain("dispatcher:");
   });
 
@@ -333,7 +342,11 @@ describe("the secret box", () => {
     }
     expect(isSecretAuthenticationFailure(failure)).toBe(true);
     expect(isSecretAuthenticationFailure(new Error("unrelated"))).toBe(false);
-    expect(isSecretAuthenticationFailure("Unsupported state or unable to authenticate data")).toBe(false);
+    expect(
+      isSecretAuthenticationFailure(
+        "Unsupported state or unable to authenticate data",
+      ),
+    ).toBe(false);
   });
 
   test("a sealed secret opens with its key, and a truncated tag is refused", () => {

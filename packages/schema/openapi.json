@@ -18045,7 +18045,7 @@
         ],
         "responses": {
           "200": {
-            "description": "The new secret. Deliveries carry signatures from both secrets for 24 hours.",
+            "description": "The new secret. For 24 hours the previous secret also signs deliveries when the server can open it.",
             "content": {
               "application/json": {
                 "schema": {

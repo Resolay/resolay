@@ -59,7 +59,11 @@ import {
 } from "../push/send.ts";
 import { testRequestWindowMinutes } from "../push/subscriptions.ts";
 import { readVapidKeys, type VapidKeys } from "../push/vapid.ts";
-import { isSecretAuthenticationFailure, open, type SecretKey } from "../secret-box.ts";
+import {
+  isSecretAuthenticationFailure,
+  open,
+  type SecretKey,
+} from "../secret-box.ts";
 import type { EgressAllowList } from "./egress.ts";
 import { httpPost } from "./http-post.ts";
 import { fanOutNotifications } from "./inbox.ts";
