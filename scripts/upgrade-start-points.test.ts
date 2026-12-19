@@ -4,7 +4,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, onTestFinished, test } from "vitest";
-import { startPoints } from "./upgrade-start-points.ts";
+import {
+  earlierReleasesLeftUntested,
+  startPoints,
+  tagsWithoutPublishedRelease,
+} from "./upgrade-start-points.ts";
 
 const startPointsScript = fileURLToPath(
   new URL("upgrade-start-points.ts", import.meta.url),
@@ -87,12 +91,54 @@ function repositoryWithReleases(): string {
   return repository;
 }
 
-function runStartPoints(cwd: string) {
+function runStartPoints(cwd: string, env: Record<string, string> = {}) {
+  const {
+    CI: _ci,
+    GITHUB_REPOSITORY: _repository,
+    GITHUB_TOKEN: _token,
+    ...outsideCi
+  } = process.env;
   return spawnSync(process.execPath, [startPointsScript], {
     cwd,
     encoding: "utf8",
+    env: { ...outsideCi, ...env },
   });
 }
+
+test("a release tag without a published release is no start point", () => {
+  expect(
+    tagsWithoutPublishedRelease(
+      ["v0.1.0", "v0.2.0", "v0.2.1", "nightly"],
+      ["v0.1.0", "v0.2.0"],
+    ),
+  ).toEqual(["v0.2.1"]);
+});
+
+test("an empty start point list leaves every published release that is not on this commit untested", () => {
+  expect(earlierReleasesLeftUntested([], ["v0.1.0", "v0.2.0"], [])).toEqual([
+    "v0.1.0",
+    "v0.2.0",
+  ]);
+});
+
+test("the first release, tagged on this commit, has nothing earlier to test", () => {
+  expect(earlierReleasesLeftUntested([], ["v0.1.0"], ["v0.1.0"])).toEqual([]);
+  expect(earlierReleasesLeftUntested([], [], [])).toEqual([]);
+});
+
+test("a run with a start point leaves nothing untested", () => {
+  expect(
+    earlierReleasesLeftUntested(["0.1.0"], ["v0.1.0", "v0.2.0"], []),
+  ).toEqual([]);
+});
+
+test("in CI the command refuses to list start points without the repository and a token to read its releases", () => {
+  const ran = runStartPoints(repositoryWithReleases(), { CI: "true" });
+
+  expect(ran.status).toBe(1);
+  expect(ran.stdout).toBe("");
+  expect(ran.stderr).toMatch(/GITHUB_REPOSITORY and GITHUB_TOKEN/);
+});
 
 test("the command prints one start point per line from the release tags this commit descends from, leaving out the tag on the commit itself", () => {
   const ran = runStartPoints(repositoryWithReleases());
