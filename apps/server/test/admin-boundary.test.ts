@@ -25,6 +25,7 @@ const validBodies: Record<string, unknown> = {
   deleteInvite: undefined,
   listUsers: undefined,
   updateUser: { role: "admin" },
+  resetUserTotp: undefined,
   getAuthPolicy: undefined,
   updateAuthPolicy: { passwordSignIn: true },
   updateWorkspace: { name: "Renamed" },

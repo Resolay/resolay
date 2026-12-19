@@ -24,7 +24,7 @@ export function isLoopbackHostname(hostname: string): boolean {
 }
 
 export const IssuerUrl = z
-  .url({ protocol: /^https?$/ })
+  .url({ protocol: /^https?$/, abort: true })
   .refine(
     (value) => {
       const url = new URL(value);
@@ -48,7 +48,7 @@ export const IssuerUrl = z
 export type IssuerUrl = z.infer<typeof IssuerUrl>;
 
 export const PresetId = z
-  .enum(["authentik-oidc", "generic-oidc", "generic-saml"])
+  .enum(["authentik-oidc", "okta-oidc", "generic-oidc", "generic-saml"])
   .openapi("IdentityProviderPresetId");
 export type PresetId = z.infer<typeof PresetId>;
 
@@ -59,6 +59,14 @@ export const EmailTrust = z
       "`claim` trusts an email when the mapped verified-email claim is true, `always` trusts every email this provider sends, and `never` trusts none.",
   });
 export type EmailTrust = z.infer<typeof EmailTrust>;
+
+export const TokenEndpointAuthMethod = z
+  .enum(["client_secret_basic", "client_secret_post"])
+  .openapi("TokenEndpointAuthMethod", {
+    description:
+      "How Resolay sends the client secret to the token endpoint. `client_secret_basic` uses HTTP Basic and `client_secret_post` sends it in the request body.",
+  });
+export type TokenEndpointAuthMethod = z.infer<typeof TokenEndpointAuthMethod>;
 
 const ClaimName = z.string().trim().min(1).max(100);
 
@@ -111,6 +119,7 @@ export const OidcSettings = z
     clientId: z.string().trim().min(1).max(500),
     scopes: OidcScopes,
     claims: ClaimMapping,
+    tokenEndpointAuthMethod: TokenEndpointAuthMethod,
   })
   .openapi("OidcSettings");
 export type OidcSettings = z.infer<typeof OidcSettings>;
@@ -255,6 +264,9 @@ export const CreateIdentityProvider = z
     emailTrust: EmailTrust.optional().openapi({
       description: "Defaults to the preset's choice.",
     }),
+    tokenEndpointAuthMethod: TokenEndpointAuthMethod.optional().openapi({
+      description: "Defaults to the preset's choice.",
+    }),
     jit: JitProvisioning.default({ enabled: false, allowedDomains: [] }),
     scopes: OidcScopes.optional().openapi({
       description: "For an OpenID Connect preset only.",
@@ -289,6 +301,7 @@ export const UpdateIdentityProvider = z
         clientSecret: ClientSecret,
         scopes: OidcScopes,
         claims: ClaimMapping.partial(),
+        tokenEndpointAuthMethod: TokenEndpointAuthMethod,
         metadata: SamlMetadataInput,
         attributes: SamlAttributeMapping.partial(),
         allowIdpInitiated: z.boolean(),
@@ -296,7 +309,7 @@ export const UpdateIdentityProvider = z
       .partial()
       .openapi({
         description:
-          "`issuer`, `clientId`, `clientSecret`, `scopes`, and `claims` belong to an OpenID Connect provider. `metadata`, `attributes`, and `allowIdpInitiated` belong to a SAML provider. A field of the other protocol is refused.",
+          "`issuer`, `clientId`, `clientSecret`, `scopes`, `claims`, and `tokenEndpointAuthMethod` belong to an OpenID Connect provider. `metadata`, `attributes`, and `allowIdpInitiated` belong to a SAML provider. A field of the other protocol is refused.",
       }),
   })
   .partial()
@@ -309,6 +322,9 @@ export const PresetField = z
     label: z.string(),
     help: z.string(),
     secret: z.boolean(),
+    required: z.boolean().openapi({
+      description: "A field that is not required may be left blank.",
+    }),
   })
   .openapi("IdentityProviderPresetField");
 export type PresetField = z.infer<typeof PresetField>;
@@ -328,6 +344,7 @@ export const IdentityProviderPreset = z
         protocol: z.literal("oidc"),
         defaults: z.object({
           emailTrust: EmailTrust,
+          tokenEndpointAuthMethod: TokenEndpointAuthMethod,
           scopes: OidcScopes,
           claims: ClaimMapping,
         }),

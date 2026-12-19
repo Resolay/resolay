@@ -28,6 +28,7 @@ import {
 } from "../../auth/sign-in-paths.ts";
 import {
   type OidcPreset,
+  oidcEndpointOf,
   presetFieldValues,
   presets,
   type SamlPreset,
@@ -157,7 +158,14 @@ export function registerIdentityProviderRoutes(
       "oidc",
     );
     if (errors.length > 0) return { refused: "validation", errors };
-    const endpoint = preset.toConfig(values);
+    const derived = oidcEndpointOf(preset, values);
+    if (!derived.valid) {
+      return {
+        refused: "validation",
+        errors: validationProblem("json", derived.error).errors,
+      };
+    }
+    const { endpoint } = derived;
     return {
       emailTrust: request.emailTrust ?? preset.defaults.emailTrust,
       config: {
@@ -169,6 +177,9 @@ export function registerIdentityProviderRoutes(
           ...preset.defaults.claims,
           ...request.claims,
         }),
+        tokenEndpointAuthMethod:
+          request.tokenEndpointAuthMethod ??
+          preset.defaults.tokenEndpointAuthMethod,
       },
     };
   };
@@ -179,7 +190,12 @@ export function registerIdentityProviderRoutes(
     request: CreateIdentityProvider,
   ): Promise<{ config: SamlSettings; emailTrust: EmailTrust } | Refused> => {
     const errors = [
-      ...fieldsOfOtherProtocol(request, ["scopes", "claims"], "", "saml"),
+      ...fieldsOfOtherProtocol(
+        request,
+        ["scopes", "claims", "tokenEndpointAuthMethod"],
+        "",
+        "saml",
+      ),
       ...claimTrustIssue(request.emailTrust),
       ...plainHttpIssue(request.enabled),
     ];
@@ -215,8 +231,14 @@ export function registerIdentityProviderRoutes(
       "oidc",
     );
     if (errors.length > 0) return { refused: "validation", errors };
-    const { issuer, clientId, clientSecret, scopes, claims } =
-      change.config ?? {};
+    const {
+      issuer,
+      clientId,
+      clientSecret,
+      scopes,
+      claims,
+      tokenEndpointAuthMethod,
+    } = change.config ?? {};
     if (
       issuer !== undefined &&
       issuer !== current.config.issuer &&
@@ -233,6 +255,8 @@ export function registerIdentityProviderRoutes(
           ? current.config.clientSecret
           : sealClientSecret(secretKey, clientSecret),
       claims: ClaimMapping.parse({ ...current.config.claims, ...claims }),
+      tokenEndpointAuthMethod:
+        tokenEndpointAuthMethod ?? current.config.tokenEndpointAuthMethod,
     };
   };
 
@@ -260,7 +284,14 @@ export function registerIdentityProviderRoutes(
     const errors = [
       ...fieldsOfOtherProtocol(
         change.config ?? {},
-        ["issuer", "clientId", "clientSecret", "scopes", "claims"],
+        [
+          "issuer",
+          "clientId",
+          "clientSecret",
+          "scopes",
+          "claims",
+          "tokenEndpointAuthMethod",
+        ],
         "/config",
         "saml",
       ),

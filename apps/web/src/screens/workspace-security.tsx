@@ -278,7 +278,7 @@ function NewProviderForm({
             label={field.label}
             name={`fields.${field.name}`}
             hint={field.help}
-            required
+            required={field.required}
             spellCheck={false}
             type={field.secret ? "password" : "text"}
             autoComplete={field.secret ? "new-password" : "off"}

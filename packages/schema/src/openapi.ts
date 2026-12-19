@@ -126,6 +126,14 @@ import {
   updateTaskRoute,
 } from "./tasks.ts";
 import {
+  disableTotpRoute,
+  enableTotpRoute,
+  getTotpRoute,
+  regenerateRecoveryCodesRoute,
+  resetUserTotpRoute,
+  startTotpEnrollmentRoute,
+} from "./totp.ts";
+import {
   acceptInviteRoute,
   createInviteRoute,
   deleteInviteRoute,
@@ -195,6 +203,11 @@ export const contractRoutes = [
   listIdentitiesRoute,
   linkIdentityRoute,
   unlinkIdentityRoute,
+  getTotpRoute,
+  startTotpEnrollmentRoute,
+  enableTotpRoute,
+  disableTotpRoute,
+  regenerateRecoveryCodesRoute,
   listInvitesRoute,
   createInviteRoute,
   deleteInviteRoute,
@@ -202,6 +215,7 @@ export const contractRoutes = [
   acceptInviteRoute,
   listUsersRoute,
   updateUserRoute,
+  resetUserTotpRoute,
   getAuthPolicyRoute,
   updateAuthPolicyRoute,
   getWorkspaceRoute,

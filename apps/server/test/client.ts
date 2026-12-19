@@ -33,6 +33,7 @@ export function appFor(
       | "emailConfigured"
       | "trustedProxies"
       | "publicUrl"
+      | "now"
     >
   > = {},
 ): TestApp {
@@ -45,6 +46,7 @@ export function appFor(
     egressAllow: loopbackAllowed,
     webApp: null,
     emailConfigured: false,
+    now: () => new Date(),
     ...overrides,
   });
 }

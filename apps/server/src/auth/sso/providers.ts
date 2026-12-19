@@ -13,6 +13,7 @@ import {
   samlAcsRoute,
   samlMetadataRoute,
   ssoCallbackRoute,
+  TokenEndpointAuthMethod,
 } from "@resolay/schema";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
@@ -38,6 +39,8 @@ const StoredOidcConfig = z.object({
   clientSecret: SealedClientSecret,
   scopes: OidcScopes,
   claims: ClaimMapping,
+  tokenEndpointAuthMethod:
+    TokenEndpointAuthMethod.default("client_secret_post"),
 });
 export type StoredOidcConfig = z.infer<typeof StoredOidcConfig>;
 

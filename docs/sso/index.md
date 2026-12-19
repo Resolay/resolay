@@ -1,8 +1,9 @@
 # Single sign-on
 
-People can sign in through an OpenID Connect provider. Admins add providers with `POST /api/v1/admin/identity-providers`, choosing a preset: `authentik-oidc` for Authentik, or `generic-oidc` for any provider that supports the authorization code flow with PKCE and a client secret. `GET /api/v1/admin/identity-provider-presets` lists the fields each preset asks for. The client secret is stored encrypted under `RESOLAY_SECRET_KEY` and never returned. For a SAML 2.0 identity provider, see [SAML sign-in](saml.md).
+People can sign in through an OpenID Connect provider. Admins add providers with `POST /api/v1/admin/identity-providers`, choosing a preset: `authentik-oidc` for Authentik, `okta-oidc` for Okta, or `generic-oidc` for any provider that supports the authorization code flow with PKCE and a client secret. `GET /api/v1/admin/identity-provider-presets` lists the fields each preset asks for. The client secret is stored encrypted under `RESOLAY_SECRET_KEY` and never returned. For a SAML 2.0 identity provider, see [SAML sign-in](saml.md).
 
 - [Authentik](authentik.md)
+- [Okta](okta.md)
 - [Generic OIDC](generic-oidc.md)
 - [SAML](saml.md)
 

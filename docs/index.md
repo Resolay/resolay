@@ -13,7 +13,7 @@ Resolay is a self-hosted, open-source task tracker for teams of people and AI ag
 
 - [Password sign-in](sign-in/password.md)
 - [Break-glass](sign-in/break-glass.md)
-- [Single sign-on](sso/index.md), with [Authentik](sso/authentik.md), [Generic OIDC](sso/generic-oidc.md), and [SAML](sso/saml.md)
+- [Single sign-on](sso/index.md), with [Authentik](sso/authentik.md), [Okta](sso/okta.md), [Generic OIDC](sso/generic-oidc.md), and [SAML](sso/saml.md)
 
 ## Use Resolay
 
