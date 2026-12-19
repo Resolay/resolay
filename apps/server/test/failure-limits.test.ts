@@ -81,9 +81,30 @@ async function failClientAuths(
   }
 }
 
-function answer(sent: Sent) {
-  return { status: sent.status, headers: [...sent.headers], body: sent.body };
+async function workspaceAtOneInstant(): Promise<Workspace> {
+  const workspace = await setUpWorkspace();
+  const instant = new Date();
+  return { ...workspace, app: appFor(workspace, { now: () => instant }) };
 }
+
+const countdown = "retry-after";
+
+function answerButTheCountdown(sent: Sent) {
+  return {
+    status: sent.status,
+    headers: [...sent.headers].filter(([name]) => name !== countdown),
+    body: sent.body,
+  };
+}
+
+function expectRetryAfterWithinAMinuteBefore(sent: Sent, seconds: number) {
+  const retryAfter = Number(sent.headers.get(countdown));
+  expect(Number.isInteger(retryAfter)).toBe(true);
+  expect(retryAfter).toBeLessThanOrEqual(seconds);
+  expect(retryAfter).toBeGreaterThan(seconds - 60);
+}
+
+const fiveMinutesIntoTheWindow = (failureWindowMinutes - 5) * 60;
 
 async function ageFailures(workspace: Workspace, minutes: number) {
   await workspace.pool.query(
@@ -108,7 +129,7 @@ describe("password sign-in failure limits", () => {
     `after ${failureLimits.account} failures for one email from any mix of addresses, the next attempt is refused with the same 429 whether or not the account exists, and the right password is not checked`,
     slow,
     async () => {
-      const workspace = await setUpWorkspace();
+      const workspace = await workspaceAtOneInstant();
       for (const [email, offset] of [
         [rootEmail, 0],
         [unknownEmail, 1000],
@@ -132,10 +153,11 @@ describe("password sign-in failure limits", () => {
       expect(secretChecks.passwords).toBe(checksBefore);
       expect(existing.status).toBe(429);
       expect(existing.body).toMatchObject({ title: expect.any(String) });
-      expect(existing.headers.get("retry-after")).toBe(
-        String((failureWindowMinutes - 5) * 60),
+      expectRetryAfterWithinAMinuteBefore(existing, fiveMinutesIntoTheWindow);
+      expectRetryAfterWithinAMinuteBefore(unknown, fiveMinutesIntoTheWindow);
+      expect(answerButTheCountdown(existing)).toEqual(
+        answerButTheCountdown(unknown),
       );
-      expect(answer(existing)).toEqual(answer(unknown));
     },
   );
 
@@ -224,7 +246,7 @@ describe("token endpoint failure limits", () => {
     `after ${failureLimits.account} failures for one client ID from any mix of addresses, the next attempt is refused with the same 429 whether or not the client exists, and the right secret is not checked`,
     slow,
     async () => {
-      const workspace = await setUpWorkspace();
+      const workspace = await workspaceAtOneInstant();
       const coder = await addAgent(workspace, "coder");
       for (const [clientId, offset] of [
         [coder.clientId, 0],
@@ -260,10 +282,11 @@ describe("token endpoint failure limits", () => {
           error_description: "Too many failed attempts",
         },
       ]);
-      expect(existing.headers.get("retry-after")).toBe(
-        String((failureWindowMinutes - 5) * 60),
+      expectRetryAfterWithinAMinuteBefore(existing, fiveMinutesIntoTheWindow);
+      expectRetryAfterWithinAMinuteBefore(unknown, fiveMinutesIntoTheWindow);
+      expect(answerButTheCountdown(existing)).toEqual(
+        answerButTheCountdown(unknown),
       );
-      expect(answer(existing)).toEqual(answer(unknown));
     },
   );
 
@@ -519,3 +542,64 @@ test(
     ).toBe(200);
   },
 );
+
+describe("failure limits beside the request rate limit", () => {
+  const requestsLeftAfterTheBlock = String(
+    600 - failureLimits["account-ip"] - 1,
+  );
+
+  test(
+    `the ${failureLimits["account-ip"] + 1}th failed sign-in for one email from one address answers 429 too-many-attempts, not rate-limited, and is counted as one of the address's 600 requests an hour`,
+    slow,
+    async () => {
+      const workspace = await workspaceAtOneInstant();
+      const peer = visitor(1);
+      await failSignIns(
+        workspace.app,
+        spread(failureLimits["account-ip"], () => ({ email: rootEmail, peer })),
+      );
+      const blocked = await signIn(workspace.app, rootEmail, adminPassword, {
+        peer,
+      });
+      expect([blocked.status, blocked.body]).toEqual([
+        429,
+        {
+          type: "urn:resolay:problem:too-many-attempts",
+          title: "Too many attempts in a short time",
+          status: 429,
+        },
+      ]);
+      expect(blocked.headers.get("x-ratelimit-requests-remaining")).toBe(
+        requestsLeftAfterTheBlock,
+      );
+    },
+  );
+
+  test(
+    `the ${failureLimits["account-ip"] + 1}th failed client authentication for one client ID from one address answers 429 invalid_client "Too many failed attempts", not "Rate limited", and is counted as one of the address's 600 requests an hour`,
+    slow,
+    async () => {
+      const workspace = await workspaceAtOneInstant();
+      const coder = await addAgent(workspace, "coder");
+      const peer = visitor(1);
+      await failClientAuths(
+        workspace,
+        spread(failureLimits["account-ip"], () => ({
+          clientId: coder.clientId,
+          peer,
+        })),
+      );
+      const blocked = await requestToken(workspace, coder, grant, peer);
+      expect([blocked.status, blocked.body]).toEqual([
+        429,
+        {
+          error: "invalid_client",
+          error_description: "Too many failed attempts",
+        },
+      ]);
+      expect(blocked.headers.get("x-ratelimit-requests-remaining")).toBe(
+        requestsLeftAfterTheBlock,
+      );
+    },
+  );
+});

@@ -3,7 +3,7 @@ import type {
   CreatePushSubscription,
   PushSubscription,
 } from "@resolay/schema";
-import { and, eq, or } from "drizzle-orm";
+import { and, eq, or, sql } from "drizzle-orm";
 import { sameHash } from "../auth/secrets.ts";
 import { liveSession } from "../auth/sessions.ts";
 import { type Database, one, type Transaction } from "../db/client.ts";
@@ -14,7 +14,7 @@ import {
   pushTestRequest,
   webSession,
 } from "../db/schema.ts";
-import { limitedForSeconds } from "../db/sliding-window.ts";
+import { limitedForSeconds, withinWindow } from "../db/sliding-window.ts";
 import { keyedHash, open, type SecretKey, seal } from "../secret-box.ts";
 import type { PushKeys } from "./encryption.ts";
 import { readVapidKeys } from "./vapid.ts";
@@ -119,9 +119,40 @@ export async function registerPushSubscription(
   return { kind: "registered", row };
 }
 
-type TestPushRequest =
+export type TestRequestWindow = {
+  limit: number;
+  remaining: number;
+  resetAt: number;
+};
+
+type TestPushRequest = { window: TestRequestWindow } & (
   | { kind: "queued" }
-  | { kind: "limited"; retryAfterSeconds: number };
+  | { kind: "limited"; retryAfterSeconds: number }
+);
+
+async function testRequestWindow(
+  tx: Transaction,
+  userId: ActorId,
+): Promise<TestRequestWindow> {
+  const counted = await tx
+    .select({
+      requests: sql<number>`count(*)::int`,
+      resetAt: sql<number>`ceil(extract(epoch FROM max(${pushTestRequest.requestedAt}) + make_interval(mins => ${testRequestWindowMinutes})) * 1000)::double precision`,
+    })
+    .from(pushTestRequest)
+    .where(
+      and(
+        eq(pushTestRequest.userId, userId),
+        withinWindow(pushTestRequest.requestedAt, testRequestWindowMinutes),
+      ),
+    );
+  const { requests, resetAt } = one(counted);
+  return {
+    limit: testRequestsPerWindow,
+    remaining: Math.max(0, testRequestsPerWindow - requests),
+    resetAt,
+  };
+}
 
 export async function queueTestPushes(
   db: Database,
@@ -137,9 +168,14 @@ export async function queueTestPushes(
       minutes: testRequestWindowMinutes,
     });
     if (retryAfterSeconds !== null) {
-      return { kind: "limited", retryAfterSeconds };
+      return {
+        kind: "limited",
+        retryAfterSeconds,
+        window: await testRequestWindow(tx, userId),
+      };
     }
     await tx.insert(pushTestRequest).values({ userId });
+    const window = await testRequestWindow(tx, userId);
     const subscriptions = await tx
       .select({ subscriptionId: pushSubscription.id })
       .from(pushSubscription)
@@ -148,6 +184,6 @@ export async function queueTestPushes(
     if (subscriptions.length > 0) {
       await tx.insert(pushTest).values(subscriptions);
     }
-    return { kind: "queued" };
+    return { kind: "queued", window };
   });
 }

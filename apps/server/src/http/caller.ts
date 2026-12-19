@@ -1,6 +1,7 @@
 import type { HttpBindings } from "@hono/node-server";
 import {
   type Actor,
+  type OAuthError,
   type Scope,
   samlAcsRoute,
   scopesHeldBy,
@@ -11,6 +12,7 @@ import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { holderOf } from "../auth/scopes.ts";
 import {
   type ClientInfo,
+  renewSessionOnceADay,
   sessionLifetimeDays,
   userOfSession,
 } from "../auth/sessions.ts";
@@ -24,6 +26,13 @@ import type { Database, Queryable } from "../db/client.ts";
 import { findUser } from "../db/users.ts";
 import { clientAddress, type TrustedProxies } from "./client-address.ts";
 import { problem } from "./problem.ts";
+import {
+  admitRequest,
+  bucketOf,
+  type Clock,
+  type CountedSurface,
+  countedSurface,
+} from "./rate-limit.ts";
 
 export type Caller = {
   actor: Actor;
@@ -38,7 +47,11 @@ const findActorOfKind: Record<
 
 export type AppEnv = {
   Bindings: Partial<HttpBindings>;
-  Variables: { caller: Caller | null; client: ClientInfo };
+  Variables: {
+    caller: Caller | null;
+    credentialsRefused: boolean;
+    client: ClientInfo;
+  };
 };
 
 const unsafeMethods = new Set(["POST", "PUT", "PATCH", "DELETE"]);
@@ -85,24 +98,65 @@ export function resolveClient(
   };
 }
 
+async function presentedCaller(
+  c: Context<AppEnv>,
+  db: Database,
+): Promise<Caller | "refused" | null> {
+  const authorization = c.req.header("authorization");
+  if (authorization !== undefined) {
+    return (await callerOfBearer(db, authorization)) ?? "refused";
+  }
+  const sessionId = getCookie(c, sessionCookieName);
+  return sessionId ? callerOfSession(db, sessionId) : null;
+}
+
+function rateLimited(c: Context<AppEnv>, surface: CountedSurface): Response {
+  if (surface === "api") return problem(c, "rate-limited");
+  c.header("cache-control", "no-store");
+  c.header("pragma", "no-cache");
+  const body: OAuthError = {
+    error: "invalid_request",
+    error_description: "Rate limited",
+  };
+  return c.json(body, 429);
+}
+
 export function resolveCaller(
+  db: Database,
+  now: Clock,
+): MiddlewareHandler<AppEnv> {
+  return async (c, next) => {
+    const surface = countedSurface(c.req.path);
+    if (surface === null) return next();
+    const presented = surface === "api" ? await presentedCaller(c, db) : null;
+    const caller = presented === "refused" ? null : presented;
+    const bucket = bucketOf(caller, clientInfo(c).ip);
+    if (bucket && !(await admitRequest(c, db, bucket, now()))) {
+      return rateLimited(c, surface);
+    }
+    c.set("caller", caller);
+    c.set("credentialsRefused", presented === "refused");
+    return next();
+  };
+}
+
+export const refuseUnknownCredentials: MiddlewareHandler<AppEnv> = async (
+  c,
+  next,
+) => (c.get("credentialsRefused") ? problem(c, "unauthenticated") : next());
+
+export function renewSession(
   db: Database,
   publicUrl: URL,
 ): MiddlewareHandler<AppEnv> {
   return async (c, next) => {
-    const authorization = c.req.header("authorization");
-    if (authorization !== undefined) {
-      const caller = await callerOfBearer(db, authorization);
-      if (!caller) return problem(c, "unauthenticated");
-      c.set("caller", caller);
-      return next();
+    const credential = c.get("caller")?.credential;
+    if (
+      credential?.kind === "session" &&
+      (await renewSessionOnceADay(db, credential.sessionId))
+    ) {
+      setSessionCookie(c, credential.sessionId, publicUrl);
     }
-    const sessionId = getCookie(c, sessionCookieName);
-    const session = sessionId ? await callerOfSession(db, sessionId) : null;
-    if (session?.renewed && sessionId) {
-      setSessionCookie(c, sessionId, publicUrl);
-    }
-    c.set("caller", session?.caller ?? null);
     return next();
   };
 }
@@ -127,17 +181,14 @@ export async function callerOfBearer(
 async function callerOfSession(
   db: Database,
   sessionId: string,
-): Promise<{ caller: Caller; renewed: boolean } | null> {
+): Promise<Caller | null> {
   const session = await userOfSession(db, sessionId);
   const user = session ? await findUser(db, session.userId) : null;
   if (!session || !user) return null;
   return {
-    caller: {
-      actor: user,
-      scopes: scopesHeldBy(user.role),
-      credential: { kind: "session", sessionId },
-    },
-    renewed: session.renewed,
+    actor: user,
+    scopes: scopesHeldBy(user.role),
+    credential: { kind: "session", sessionId },
   };
 }
 
