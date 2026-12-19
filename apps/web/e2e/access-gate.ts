@@ -6,13 +6,19 @@ import {
   type ServerResponse,
 } from "node:http";
 import type { AddressInfo } from "node:net";
+import { text } from "node:stream/consumers";
+
+type Intercept = (
+  body: string,
+  send: () => Promise<Response>,
+) => Promise<Response>;
 
 export type AccessGate = {
   origin: URL;
   token: { clientId: string; clientSecret: string };
   refusedRequests: number;
   redirects: Map<string, string>;
-  unavailable: Set<string>;
+  intercept: Map<string, Intercept>;
   unavailableWhen: (call: string) => boolean;
   holdNext(call: string): { reached: Promise<void>; release: () => void };
   forwardTo(upstream: URL): void;
@@ -48,8 +54,38 @@ export async function startAccessGate(): Promise<AccessGate> {
       return;
     }
     const call = `${request.method} ${pathname}`;
-    if (gate.unavailable.has(call) || gate.unavailableWhen(call)) {
+    if (gate.unavailableWhen(call)) {
       response.writeHead(503).end();
+      return;
+    }
+    const intercept = gate.intercept.get(call);
+    if (intercept && upstream) {
+      const url = new URL(pathname, upstream);
+      void text(request)
+        .then((body) =>
+          intercept(body, () =>
+            fetch(url, {
+              method: request.method ?? "GET",
+              headers: {
+                "content-type": "application/json",
+                cookie: request.headers.cookie ?? "",
+                origin: request.headers.origin ?? "",
+              },
+              body,
+              redirect: "error",
+            }),
+          ),
+        )
+        .then(async (answer) => {
+          const body = await answer.text();
+          response
+            .writeHead(answer.status, {
+              "content-type":
+                answer.headers.get("content-type") ?? "application/json",
+            })
+            .end(body);
+        })
+        .catch(() => response.writeHead(502).end());
       return;
     }
     const held = holds.get(call);
@@ -108,7 +144,7 @@ export async function startAccessGate(): Promise<AccessGate> {
     },
     refusedRequests: 0,
     redirects: new Map(),
-    unavailable: new Set(),
+    intercept: new Map(),
     unavailableWhen: () => false,
     holdNext(call) {
       const reached = Promise.withResolvers<void>();

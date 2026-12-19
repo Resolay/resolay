@@ -1,6 +1,10 @@
 import { setTimeout as pause } from "node:timers/promises";
-import type { Page } from "@playwright/test";
-import type { AuthentikUser } from "./authentik-checklist-config.ts";
+import { expect, type Page } from "@playwright/test";
+import { ssoStartRoute } from "@resolay/schema";
+import {
+  type AuthentikUser,
+  checklistProviders,
+} from "./authentik-checklist-config.ts";
 import { expectedText } from "./authentik-checklist-texts.ts";
 
 type Stage = "identification" | "password" | "consent";
@@ -65,7 +69,7 @@ async function submit(
   if (shown.includes("password")) {
     await secretTyped(
       () => field("password").fill(user.password, within),
-      `Could not type the Authentik password of ${user.variablePrefix}* into the password field.`,
+      `Could not type the Authentik password for ${user.label} into the password field.`,
     );
     await field("password").press("Enter", within);
   } else if (shown.includes("identification")) {
@@ -116,7 +120,11 @@ function stuck(
 
 export async function signInWithResolayPassword(
   page: Page,
-  credentials: { email: string; password: string },
+  credentials: {
+    email: string;
+    password: string;
+    authentik: Pick<AuthentikUser, "label">;
+  },
   resolayOrigin: string,
 ): Promise<void> {
   const origin = URL.parse(page.url())?.origin;
@@ -133,7 +141,7 @@ export async function signInWithResolayPassword(
       page
         .getByLabel(expectedText.passwordField, { exact: true })
         .fill(credentials.password),
-    `Could not type the Resolay password of ${credentials.email} into the sign-in form.`,
+    `Could not type the Resolay password for ${credentials.authentik.label} into the sign-in form.`,
   );
   await page
     .getByRole("button", { name: expectedText.signInButton, exact: true })
@@ -181,4 +189,44 @@ export async function signInAtAuthentik(
     }
     await pause(100);
   }
+}
+
+export async function expectVisibleRefusal(
+  page: Page,
+  reason: "link-from-settings" | "password-only",
+  timeout: number,
+): Promise<void> {
+  const alert = page.getByRole("alert").first();
+  await expect(alert).toBeVisible({ timeout });
+  await expect(alert).toContainText(expectedText.denied[reason], {
+    useInnerText: true,
+    timeout,
+  });
+}
+
+export async function expectProviderLinksOnly(
+  page: Page,
+  resolayOrigin: string,
+  timeout: number,
+): Promise<string> {
+  await expect(page).toHaveURL(`${resolayOrigin}/sign-in`, { timeout });
+  const panel = page.getByRole("main");
+  const providers = Object.values(checklistProviders);
+  for (const provider of providers) {
+    const link = panel.getByRole("link", {
+      name: expectedText.continueWith(provider.displayName),
+      exact: true,
+    });
+    await expect(link).toBeVisible({ timeout });
+    await expect(link).toHaveAttribute(
+      "href",
+      ssoStartRoute.path.replace("{slug}", provider.slug),
+      { timeout },
+    );
+  }
+  const controls = panel.locator(
+    'a[href], button, input, textarea, select, [role="button"], [role="link"], [role="textbox"], [contenteditable="true"]',
+  );
+  await expect(controls).toHaveCount(providers.length, { timeout });
+  return (await controls.allInnerTexts()).join(", ");
 }

@@ -181,7 +181,16 @@ export type Command = readonly [string, ...string[]];
 
 export type EmailTrustChoice = "claim" | "always";
 
+const accountLabels = {
+  BREAK_GLASS: "break-glass admin",
+  SECOND_ADMIN: "second admin",
+  MEMBER: "member",
+  NEW_PERSON_1: "new person 1",
+  NEW_PERSON_2: "new person 2",
+} as const;
+
 export type AuthentikUser = {
+  label: (typeof accountLabels)[AccountPrefix | NewcomerPrefix];
   variablePrefix: string;
   login: string;
   password: string;
@@ -369,7 +378,12 @@ function authentikUserOf(
   const password = reader.text(`${prefix}_AUTHENTIK_PASSWORD`);
   const login = reader.text(`${prefix}_AUTHENTIK_LOGIN`) ?? email;
   if (password === undefined || login === null) return null;
-  return { variablePrefix: `${envPrefix}${prefix}_`, login, password };
+  return {
+    label: accountLabels[prefix],
+    variablePrefix: `${envPrefix}${prefix}_`,
+    login,
+    password,
+  };
 }
 
 function accountOf(reader: Reader, prefix: AccountPrefix): Account | null {

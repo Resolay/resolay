@@ -119,15 +119,20 @@ describe("parseChecklistConfig", () => {
       email: "root@example.test",
       password: "break-glass-password",
       authentik: {
+        label: "break-glass admin",
         variablePrefix: "AUTHENTIK_CHECKLIST_BREAK_GLASS_",
         login: "root@example.test",
         password: "break-glass-authentik",
       },
     });
     expect(config.secondAdmin.authentik.login).toBe("second");
+    expect(config.secondAdmin.authentik.label).toBe("second admin");
+    expect(config.member.authentik.label).toBe("member");
+    expect(config.newPerson2.authentik.label).toBe("new person 2");
     expect(config.newPerson1).toEqual({
       email: "new-1@example.test",
       authentik: {
+        label: "new person 1",
         variablePrefix: "AUTHENTIK_CHECKLIST_NEW_PERSON_1_",
         login: "new-1@example.test",
         password: "new-1-authentik",

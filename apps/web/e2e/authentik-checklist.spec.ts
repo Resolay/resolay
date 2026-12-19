@@ -7,12 +7,15 @@ import { setTimeout as pause } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { expect, test } from "@playwright/test";
 import {
+  AuthPolicy,
   acceptInviteRoute,
+  createIdentityProviderRoute,
   createInviteRoute,
   getAuthPolicyRoute,
   listIdentitiesRoute,
   listIdentityProvidersRoute,
   loginRoute,
+  problemMediaType,
   sessionCookieName,
   setupRoute,
   ssoDenyDetail,
@@ -20,6 +23,8 @@ import {
 } from "@resolay/schema";
 import { type Client, createClient } from "@resolay/sdk";
 import {
+  expectProviderLinksOnly,
+  expectVisibleRefusal,
   signInAtAuthentik,
   signInWithResolayPassword,
 } from "../../../scripts/authentik-checklist-login.ts";
@@ -167,7 +172,7 @@ async function worldStartedWith(
   await admin.request(setupRoute, {
     body: {
       token: setupToken,
-      workspaceName: "Checklist",
+      workspaceName: "Command menu",
       admin: {
         email: breakGlass.email,
         handle: "root",
@@ -475,6 +480,8 @@ test.describe("the Authentik checklist script", () => {
       memberEmailVerified: true,
       passwordOnIdentification: false,
     });
+    const member = world.accounts.get(world.member.email);
+    if (member) member.password = world.member.email;
     const run = await runChecklist(world);
 
     expect(statusesOf(run)).toEqual(everyStepPasses);
@@ -489,6 +496,9 @@ test.describe("the Authentik checklist script", () => {
     );
     expect(run.signInToken()).toMatch(/^[\w-]{20,}$/);
     expect(run.report().interruptedBy).toBeNull();
+    expect(run.stdout).toContain(
+      "pass: [redacted] has one identity at each provider",
+    );
     expectNoSecretIn(run);
     await expectRestored(world);
     expect(world.idp.accessHeaderRequests).toBe(0);
@@ -585,6 +595,43 @@ test.describe("the Authentik checklist script", () => {
       run,
       "AUTHENTIK_CHECKLIST_NEW_PERSON_2_EMAIL has a pending invite",
     );
+  });
+
+  test("password and provider write failures report the status without the server title or detail", async () => {
+    world = await startWorld({
+      memberEmailVerified: true,
+      passwordOnIdentification: false,
+    });
+    const { gate } = world;
+    for (const [path, diagnostic] of [
+      [
+        loginRoute.path,
+        "Could not sign in with AUTHENTIK_CHECKLIST_BREAK_GLASS_PASSWORD",
+      ],
+      [
+        createIdentityProviderRoute.path,
+        "Resolay refused the identity provider authentik-checklist",
+      ],
+    ] as const) {
+      gate.intercept.set(`POST ${path}`, async (body) =>
+        Response.json(
+          {
+            type: "about:blank",
+            status: 400,
+            title: `echoed title ${body}`,
+            detail: `echoed detail ${body}`,
+          },
+          { status: 400, headers: { "content-type": problemMediaType } },
+        ),
+      );
+      const run = await runChecklist(world);
+      gate.intercept.clear();
+      expect(run.report().preflight.reason).toBe(
+        `Preflight failed: ${diagnostic}: HTTP 400`,
+      );
+      expect(run.exitCode).toBe(1);
+      expectNoSecretIn(run);
+    }
   });
 
   test("an API answer that redirects to another origin ends the run, and neither the access token nor a password follows the redirect", async () => {
@@ -720,25 +767,28 @@ test.describe("the Authentik checklist script", () => {
       passwordOnIdentification: false,
     });
     const { gate } = world;
-    const admin = await world.api();
-    const run = await runChecklist(world, {
-      whileRunning: (child) => {
-        void (async () => {
-          while (child.exitCode === null) {
-            const policy = await admin
-              .request(getAuthPolicyRoute)
-              .catch(() => ({ passwordSignIn: true }));
-            if (!policy.passwordSignIn) {
-              gate.unavailable.add(`GET ${getAuthPolicyRoute.path}`);
-              return;
-            }
-            await pause(50);
-          }
-        })();
+    let rejectedReads = 0;
+    gate.intercept.set(
+      `PATCH ${getAuthPolicyRoute.path}`,
+      async (body, send) => {
+        const answer = await send();
+        if (
+          answer.ok &&
+          AuthPolicy.parse(JSON.parse(body)).passwordSignIn === false
+        ) {
+          gate.unavailableWhen = (call) => {
+            if (call !== `GET ${getAuthPolicyRoute.path}`) return false;
+            rejectedReads++;
+            return true;
+          };
+        }
+        return answer;
       },
-    });
-    gate.unavailable.clear();
+    );
+    const run = await runChecklist(world);
+    gate.unavailableWhen = () => false;
 
+    expect(rejectedReads).toBeGreaterThan(0);
     expect(run.report().restored).toContainEqual({
       what: "Password sign-in",
       outcome: expect.stringContaining("turned back on"),
@@ -792,6 +842,62 @@ test.describe("the Authentik checklist script", () => {
     });
     expect(run.markdown()).toContain("- NOT RESTORED. Password sign-in");
     expect(run.exitCode).toBe(1);
+  });
+
+  test("a 504 before the disable reaches Resolay leaves the restore unconfirmed even after retrying a contradicted write, and keeps the second admin linked", async () => {
+    world = await startWorld({
+      memberEmailVerified: true,
+      passwordOnIdentification: false,
+    });
+    const { gate } = world;
+    const admin = await world.api();
+    const secondAdmin = await world.api(world.secondAdmin);
+    const member = await world.api(world.member);
+    let delayed: (() => Promise<Response>) | undefined;
+    const applied: boolean[] = [];
+    gate.intercept.set(
+      `PATCH ${getAuthPolicyRoute.path}`,
+      async (body, send) => {
+        if (AuthPolicy.parse(JSON.parse(body)).passwordSignIn === false) {
+          delayed = send;
+          return new Response(null, { status: 504 });
+        }
+        const answer = await send();
+        applied.push(
+          AuthPolicy.parse(await answer.clone().json()).passwordSignIn,
+        );
+        if (delayed) {
+          const off = await delayed();
+          applied.push(AuthPolicy.parse(await off.json()).passwordSignIn);
+          delayed = undefined;
+        }
+        return answer;
+      },
+    );
+    const run = await runChecklist(world);
+
+    expect(applied).toEqual([true, false, true, true]);
+    expect(stepOf(run, 8).reason).toContain("unconfirmed");
+    expect(run.report().restored).toContainEqual({
+      what: "Password sign-in",
+      outcome: expect.stringContaining("unconfirmed"),
+      ok: false,
+    });
+    expect(run.report().restored).toContainEqual({
+      what: `Identities of the second admin (${world.secondAdmin.email}) at the checklist providers`,
+      outcome:
+        "kept for recovery. Once password sign-in is confirmed on, unlink them under Settings > Security & access.",
+      ok: false,
+    });
+    expect(run.exitCode).toBe(1);
+    expect(await admin.request(getAuthPolicyRoute)).toEqual({
+      passwordSignIn: true,
+    });
+    expect(await secondAdmin.requestAll(listIdentitiesRoute)).toMatchObject([
+      { provider: { slug: "authentik-checklist" } },
+    ]);
+    expect(await member.requestAll(listIdentitiesRoute)).toEqual([]);
+    expectNoSecretIn(run);
   });
 
   test("when the used link's second opening does not show the refusal, step 7 fails and the admin signed in through the link still turns password sign-in back on", async () => {
@@ -861,6 +967,88 @@ test.describe("the Authentik checklist script", () => {
     await expectRestored(world);
   });
 
+  test("step 6 requires both provider links on Resolay's sign-in page and rejects every other sign-in control", async ({
+    page,
+  }) => {
+    const origin = "https://resolay.example.test";
+    const first =
+      '<a href="/api/v1/auth/sso/authentik-checklist/start">Continue with Authentik checklist</a>';
+    const second =
+      '<a href="/api/v1/auth/sso/authentik-checklist-oidc/start">Continue with Authentik checklist OIDC</a>';
+    const both = first + second;
+    await page.route("**/*", (route) =>
+      route.fulfill({
+        contentType: "text/html",
+        body: `<main>${both}</main><button>Outside</button>`,
+      }),
+    );
+    const check = () => expectProviderLinksOnly(page, origin, 200);
+    await page.goto(`${origin}/sign-in`);
+    await check();
+    for (const controls of [
+      first,
+      `${both}<input autocomplete="username">`,
+      `${both}<button>Next</button>`,
+      `${both}<a href="/link">Sign in with a link</a>`,
+      both.replace("authentik-checklist/start", "other/start"),
+    ]) {
+      await page.setContent(`<main>${controls}</main>`);
+      await expect(check()).rejects.toThrow();
+    }
+    for (const url of [
+      `${origin}/other`,
+      "https://other.example.test/sign-in",
+    ]) {
+      await page.goto(url);
+      await expect(check()).rejects.toThrow();
+    }
+  });
+
+  test("steps 3 and 4 reject a hidden refusal alert or a hidden message in a visible alert", async ({
+    page,
+  }) => {
+    for (const reason of ["link-from-settings", "password-only"] as const) {
+      const message = ssoDenyDetail[reason];
+      const check = () => expectVisibleRefusal(page, reason, 200);
+      await page.setContent(`<div role="alert"><p>${message}</p></div>`);
+      await check();
+      await page.setContent(`<div role="alert" hidden>${message}</div>`);
+      await expect(check()).rejects.toThrow();
+      await page.setContent(
+        `<div role="alert">Other text<p hidden>${message}</p></div>`,
+      );
+      await expect(check()).rejects.toThrow();
+    }
+  });
+
+  test("a failed password entry names the role without the email or password", async ({
+    page,
+  }) => {
+    const origin = "https://resolay.example.test";
+    await page.route(`${origin}/**`, (route) =>
+      route.fulfill({
+        contentType: "text/html",
+        body: '<label>Email <input></label><label>Password <input type="number"></label>',
+      }),
+    );
+    await page.goto(origin);
+    const email = "second@example.test";
+    await expect(
+      signInWithResolayPassword(
+        page,
+        {
+          email,
+          password: email,
+          authentik: { label: "second admin" },
+        },
+        origin,
+      ),
+    ).rejects.toMatchObject({
+      message:
+        "Could not type the Resolay password for second admin into the sign-in form.",
+    });
+  });
+
   test("the password sign-in types nothing on a page that is not at the Resolay origin", async ({
     page,
   }) => {
@@ -876,6 +1064,7 @@ test.describe("the Authentik checklist script", () => {
       signInWithResolayPassword(
         page,
         {
+          authentik: { label: "break-glass admin" },
           email: "root@example.test",
           password: "a password the impostor never sees",
         },
@@ -902,6 +1091,7 @@ test.describe("the Authentik checklist script", () => {
       signInAtAuthentik(
         page,
         {
+          label: "member",
           variablePrefix: "AUTHENTIK_CHECKLIST_MEMBER_",
           login: "member@example.test",
           password: "a password the impostor never sees",
@@ -933,13 +1123,15 @@ test.describe("the Authentik checklist script", () => {
   test("a run with variables missing names every one of them and starts nothing", async () => {
     const run = await runScript({
       AUTHENTIK_CHECKLIST_RESOLAY_URL: "https://resolay.example.test",
-      AUTHENTIK_CHECKLIST_MEMBER_PASSWORD:
-        "a member password that stays unsaid",
+      AUTHENTIK_CHECKLIST_MEMBER_PASSWORD: "AUTHENTIK_CHECKLIST_CLIENT_ID",
     });
     expect(run.exitCode).toBe(2);
     expect(run.stderr).toContain("AUTHENTIK_CHECKLIST_AUTHENTIK_URL");
     expect(run.stderr).toContain("AUTHENTIK_CHECKLIST_BREAK_GLASS_COMMAND");
     expect(run.stderr).not.toContain("AUTHENTIK_CHECKLIST_RESOLAY_URL,");
-    expect(run.stdout + run.stderr).not.toContain("stays unsaid");
+    expect(run.stderr).toContain("[redacted]");
+    expect(run.stdout + run.stderr).not.toContain(
+      "AUTHENTIK_CHECKLIST_CLIENT_ID",
+    );
   });
 });
