@@ -49,5 +49,5 @@ Downgrades are not supported. To go back, restore the backup from step 3. Everyt
    ```
 
 2. Set the `image` of the `resolay` service back to the exact version from step 1. Do this before anything starts the server again. The new version would migrate the restored database at once.
-3. [Restore](backup-and-restore.md#restore) the backup. Its step that starts the server then starts the earlier version.
+3. [Restore](backup-and-restore.md#restore) the backup. Every step of the restore works with the server already stopped, and its step that starts the server then starts the earlier version.
 4. Build the agents' side from the tag of the earlier version.
