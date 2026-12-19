@@ -97,17 +97,85 @@ describe("invites", () => {
     expect(hashPassword).not.toHaveBeenCalled();
   });
 
-  test("a taken handle refuses the acceptance and leaves the invite usable", async () => {
+  test("an invite acceptance with a taken handle answers 409 without hashing a password and leaves the invite usable", async () => {
     const workspace = await setUpWorkspace();
     const token = await invite(workspace, "ada@example.com");
     const path = `/api/v1/invite-tokens/${token}/accept`;
+    using hashPassword = vi.spyOn(secrets, "hashPassword");
     const taken = await send(workspace.app, "POST", path, account("root"));
     expect(taken.status).toBe(409);
     expect(taken.body).toMatchObject({
       type: "urn:resolay:problem:handle-taken",
     });
+    expect(hashPassword).not.toHaveBeenCalled();
     const retry = await send(workspace.app, "POST", path, account("ada"));
     expect(retry.status).toBe(201);
+  });
+
+  test("an invite acceptance with a taken email answers 409 without hashing a password and leaves the invite usable", async () => {
+    const workspace = await setUpWorkspace();
+    const token = await invite(workspace, "Ada@Example.com");
+    const existing = await addUser(
+      workspace,
+      "other",
+      "member",
+      "ada@example.com",
+    );
+    const path = `/api/v1/invite-tokens/${token}/accept`;
+    using hashPassword = vi.spyOn(secrets, "hashPassword");
+    const taken = await send(workspace.app, "POST", path, account("ada"));
+    expect(taken.status).toBe(409);
+    expect(taken.body).toMatchObject({
+      type: "urn:resolay:problem:email-taken",
+    });
+    expect(hashPassword).not.toHaveBeenCalled();
+    await workspace.pool.query(
+      "UPDATE app_user SET email = $1 WHERE actor_id = $2",
+      ["other@example.com", existing.id],
+    );
+    expect(
+      (await send(workspace.app, "POST", path, account("ada"))).status,
+    ).toBe(201);
+  });
+
+  test("an invite that expires while its acceptance waits for the row lock is refused without hashing a password", async () => {
+    const workspace = await setUpWorkspace();
+    const token = await invite(workspace, "ada@example.com");
+    await workspace.pool.query(
+      "UPDATE invite SET expires_at = clock_timestamp() + interval '3 seconds'",
+    );
+    const lock = await workspace.pool.connect();
+    using hashPassword = vi.spyOn(secrets, "hashPassword");
+    let pending: ReturnType<typeof send> | undefined;
+    try {
+      await lock.query("BEGIN");
+      await lock.query("SELECT id FROM invite FOR UPDATE");
+      pending = send(
+        workspace.app,
+        "POST",
+        `/api/v1/invite-tokens/${token}/accept`,
+        account("ada"),
+      );
+      await vi.waitFor(
+        async () => {
+          const { rows } = await workspace.pool.query(
+            "SELECT count(*)::integer AS count FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'",
+          );
+          expect(rows[0].count).toBeGreaterThan(0);
+        },
+        { timeout: 2000 },
+      );
+      await lock.query(
+        "SELECT pg_sleep(GREATEST(0, EXTRACT(EPOCH FROM (SELECT expires_at FROM invite LIMIT 1) - clock_timestamp()) + 0.1))",
+      );
+    } finally {
+      await lock.query("ROLLBACK");
+      lock.release();
+    }
+    const sent = await pending;
+    expect(sent?.status).toBe(404);
+    expect(sent?.sessionId).toBeNull();
+    expect(hashPassword).not.toHaveBeenCalled();
   });
 
   test("inviting an existing user's email is refused", async () => {
