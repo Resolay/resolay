@@ -37,6 +37,7 @@ import {
   pushSubscription,
   pushTest,
   pushTestRequest,
+  rateLimitBucket,
   webhookDelivery,
   webhookSubscription,
   webSession,
@@ -944,6 +945,11 @@ async function disableReceiver(
 }
 
 export async function pruneExpired(db: Database): Promise<void> {
+  await db
+    .delete(rateLimitBucket)
+    .where(
+      lte(rateLimitBucket.updatedAt, sql`now() - make_interval(hours => 1)`),
+    );
   const workspace = await readWorkspace(db);
   if (!workspace) return;
   await db.delete(event).where(

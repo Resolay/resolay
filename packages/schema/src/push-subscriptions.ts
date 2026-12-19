@@ -149,7 +149,7 @@ export const testPushSubscriptionsRoute = createRoute({
   path: "/api/v1/me/push-subscriptions/test",
   operationId: "testPushSubscriptions",
   description:
-    "Queues a test push to each of the caller's push subscriptions. At most three requests a minute.",
+    "Queues a test push to each of the caller's push subscriptions. At most three requests a minute. The answer carries `X-RateLimit-Endpoint-Requests-Limit`, `X-RateLimit-Endpoint-Requests-Remaining`, `X-RateLimit-Endpoint-Requests-Reset` in UTC epoch milliseconds, and `X-RateLimit-Endpoint-Name: pushSubscriptionTest`.",
   security: sessionOnly,
   responses: {
     202: {

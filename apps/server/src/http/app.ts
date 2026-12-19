@@ -19,6 +19,7 @@ import {
 } from "./caller.ts";
 import type { TrustedProxies } from "./client-address.ts";
 import { problem, validationHook } from "./problem.ts";
+import type { Clock } from "./rate-limit.ts";
 import { registerAgentRoutes } from "./routes/agents.ts";
 import { registerAuthRoutes } from "./routes/auth.ts";
 import { registerChatIntegrationRoutes } from "./routes/chat-integrations.ts";
@@ -49,10 +50,11 @@ export type AppDependencies = {
   egressAllow: EgressAllowList;
   webApp: WebApp | null;
   emailConfigured: boolean;
+  now: Clock;
 };
 
 export function createApp(dependencies: AppDependencies) {
-  const { pool, db, publicUrl, trustedProxies } = dependencies;
+  const { pool, db, publicUrl, trustedProxies, now } = dependencies;
   const app = new OpenAPIHono<AppEnv>({ defaultHook: validationHook });
   app.onError((error, c) => {
     if (error instanceof HTTPException && error.status < 500) {
@@ -79,17 +81,16 @@ export function createApp(dependencies: AppDependencies) {
     return c.json({ status: "ready" as const }, 200);
   });
 
-  const document = openApiDocument();
-  app.openapi(openApiDocumentRoute, (c) => c.json(document, 200));
-
   registerOAuthRoutes(app, dependencies);
 
   app.use(
     "/api/v1/*",
     originCheck(publicUrl),
     resolveClient(trustedProxies),
-    resolveCaller(db, publicUrl),
+    resolveCaller(db, publicUrl, now),
   );
+  const document = openApiDocument();
+  app.openapi(openApiDocumentRoute, (c) => c.json(document, 200));
   registerAuthRoutes(app, dependencies);
   registerTokenRoutes(app, dependencies);
   registerUserRoutes(app, dependencies);

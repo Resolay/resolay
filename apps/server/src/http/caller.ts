@@ -23,6 +23,7 @@ import type { Database, Queryable } from "../db/client.ts";
 import { findUser } from "../db/users.ts";
 import { clientAddress, type TrustedProxies } from "./client-address.ts";
 import { problem } from "./problem.ts";
+import { admitRequest, bucketOf, type Clock } from "./rate-limit.ts";
 
 export type Caller = {
   actor: Actor;
@@ -72,24 +73,37 @@ export function resolveClient(
   };
 }
 
+async function presentedCaller(
+  c: Context<AppEnv>,
+  db: Database,
+  publicUrl: URL,
+): Promise<Caller | "refused" | null> {
+  const authorization = c.req.header("authorization");
+  if (authorization !== undefined) {
+    return (await callerOfBearer(db, authorization)) ?? "refused";
+  }
+  const sessionId = getCookie(c, sessionCookieName);
+  const session = sessionId ? await callerOfSession(db, sessionId) : null;
+  if (session?.renewed && sessionId) {
+    setSessionCookie(c, sessionId, publicUrl);
+  }
+  return session?.caller ?? null;
+}
+
 export function resolveCaller(
   db: Database,
   publicUrl: URL,
+  now: Clock,
 ): MiddlewareHandler<AppEnv> {
   return async (c, next) => {
-    const authorization = c.req.header("authorization");
-    if (authorization !== undefined) {
-      const caller = await callerOfBearer(db, authorization);
-      if (!caller) return problem(c, "unauthenticated");
-      c.set("caller", caller);
-      return next();
+    const presented = await presentedCaller(c, db, publicUrl);
+    const caller = presented === "refused" ? null : presented;
+    const bucket = bucketOf(caller, clientInfo(c).ip);
+    if (bucket && !(await admitRequest(c, db, bucket, now()))) {
+      return problem(c, "rate-limited");
     }
-    const sessionId = getCookie(c, sessionCookieName);
-    const session = sessionId ? await callerOfSession(db, sessionId) : null;
-    if (session?.renewed && sessionId) {
-      setSessionCookie(c, sessionId, publicUrl);
-    }
-    c.set("caller", session?.caller ?? null);
+    if (presented === "refused") return problem(c, "unauthenticated");
+    c.set("caller", caller);
     return next();
   };
 }
