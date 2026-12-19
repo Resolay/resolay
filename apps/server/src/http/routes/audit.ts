@@ -7,24 +7,13 @@ import {
   listAuditEntriesRoute,
   listAuditEntryTypesRoute,
 } from "@resolay/schema";
-import {
-  and,
-  desc,
-  eq,
-  gt,
-  inArray,
-  lt,
-  ne,
-  notInArray,
-  or,
-  sql,
-} from "drizzle-orm";
+import { and, desc, eq, inArray, ne, notInArray, or, sql } from "drizzle-orm";
 import type { Queryable } from "../../db/client.ts";
 import { actorSummaries, toActorSummary } from "../../db/projects.ts";
 import { actor, authAudit } from "../../db/schema.ts";
 import type { AppDependencies } from "../app.ts";
 import { type AppEnv, authorizeHuman } from "../caller.ts";
-import { decodeCursor, pageOf } from "../pagination.ts";
+import { decodeCursor, pageOf, unknownCursor } from "../pagination.ts";
 import { problem } from "../problem.ts";
 
 const signIns: AuditEntryType[] = ["login", "ssoLogin"];
@@ -44,6 +33,14 @@ function auditRows(db: Queryable) {
       detail: authAudit.detail,
     })
     .from(authAudit);
+}
+
+async function entryExists(db: Queryable, id: string): Promise<boolean> {
+  const found = await db
+    .select({ id: authAudit.id })
+    .from(authAudit)
+    .where(eq(authAudit.id, id));
+  return found.length > 0;
 }
 
 type AuditRow = Awaited<ReturnType<typeof auditRows>>[number];
@@ -91,6 +88,9 @@ export function registerAuditRoutes(
     const query = c.req.valid("query");
     const start = decodeCursor(query.cursor);
     if (!start.valid) return problem(c, "validation", { errors: start.errors });
+    if (start.after !== null && !(await entryExists(db, start.after))) {
+      return problem(c, "validation", { errors: [unknownCursor] });
+    }
     const rows = await auditRows(db)
       .where(
         and(
@@ -103,10 +103,10 @@ export function registerAuditRoutes(
           query.ip === undefined ? undefined : eq(authAudit.ip, query.ip),
           query.createdAfter === undefined
             ? undefined
-            : gt(authAudit.at, new Date(query.createdAfter)),
+            : sql`${authAudit.at} > ${query.createdAfter}::timestamptz`,
           query.createdBefore === undefined
             ? undefined
-            : lt(authAudit.at, new Date(query.createdBefore)),
+            : sql`${authAudit.at} < ${query.createdBefore}::timestamptz`,
           query.hideSignIns
             ? or(
                 notInArray(authAudit.action, signIns),

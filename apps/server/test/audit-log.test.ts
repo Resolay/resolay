@@ -953,6 +953,33 @@ describe("GET /audit-entries filters", () => {
   });
 });
 
+test("createdAfter and createdBefore split two entries that are 200 microseconds apart at the instant between them", async () => {
+  const workspace = await setUpWorkspace();
+  const [setup = ""] = await listed(workspace, "");
+  const [earlier = "", later = ""] = await seed(workspace.pool, [
+    { at: "2026-06-01T00:00:00.000400Z", action: "logout" },
+    { at: "2026-06-01T00:00:00.000600Z", action: "logout" },
+  ]);
+  const between = "2026-06-01T00:00:00.000500Z";
+  expect(await listed(workspace, `?createdAfter=${between}`)).toEqual([
+    setup,
+    later,
+  ]);
+  expect(await listed(workspace, `?createdBefore=${between}`)).toEqual([
+    earlier,
+  ]);
+});
+
+test("a well-formed cursor that names no entry is refused", async () => {
+  const workspace = await setUpWorkspace();
+  const cursor = Buffer.from(randomUUID()).toString("base64url");
+  refusedAsInvalid(
+    await send(workspace.app, "GET", `/api/v1/audit-entries?cursor=${cursor}`, {
+      as: workspace.admin,
+    }),
+  );
+});
+
 describe("GET /audit-entries pages", () => {
   test("a page holds 50 entries unless limit asks for up to 200, and a limit above 200 is refused", async () => {
     const workspace = await setUpWorkspace();
