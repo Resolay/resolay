@@ -6,13 +6,7 @@ The Resolay server serves its MCP tools at `POST /mcp`, over the MCP Streamable 
 
 Point the client at `/mcp` under the server's public URL, and send the token in the `Authorization` header.
 
-With Claude Code:
-
-```sh
-claude mcp add --transport http resolay https://resolay.example.test/mcp --header "Authorization: Bearer rsp_..."
-```
-
-With a client that takes a JSON configuration:
+For a client that takes a JSON configuration:
 
 ```json
 {
