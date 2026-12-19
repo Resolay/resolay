@@ -104,24 +104,24 @@ const setupRoute = createRoute({
 
 const signInSearch = (
   search: Record<string, unknown>,
-): { redirect?: string; denied?: SsoDenyReason } => {
-  const denied = SsoDenyReason.safeParse(search.denied);
-  return {
-    ...(typeof search.redirect === "string"
-      ? { redirect: search.redirect }
-      : {}),
-    ...(denied.success ? { denied: denied.data } : {}),
-  };
-};
+): { redirect?: string | undefined; denied?: SsoDenyReason | undefined } => ({
+  redirect: typeof search.redirect === "string" ? search.redirect : undefined,
+  denied: SsoDenyReason.safeParse(search.denied).data,
+});
 
 async function leaveSignInPage({
   context: { queryClient },
+  search,
 }: {
   context: RouterContext;
+  search: { denied?: SsoDenyReason | undefined };
 }) {
   const instance = await queryClient.ensureQueryData(instanceQuery);
   if (!instance.setupComplete) throw redirect({ to: "/setup" });
-  if (await signedInUser(queryClient)) throw redirect({ to: "/" });
+  const showsRefusal = search.denied !== undefined;
+  if (!showsRefusal && (await signedInUser(queryClient))) {
+    throw redirect({ to: "/" });
+  }
 }
 
 const signInRoute = createRoute({
