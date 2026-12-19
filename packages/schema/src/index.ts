@@ -1,5 +1,6 @@
 export * from "./actors.ts";
 export * from "./agents.ts";
+export * from "./audit.ts";
 export * from "./auth.ts";
 export * from "./chat-integrations.ts";
 export * from "./comments.ts";
@@ -8,6 +9,7 @@ export * from "./events.ts";
 export * from "./health.ts";
 export * from "./identity-providers.ts";
 export * from "./labels.ts";
+export * from "./mcp.ts";
 export * from "./me.ts";
 export * from "./notifications.ts";
 export * from "./oauth.ts";

@@ -1,22 +1,32 @@
+import type { AuditEntryType } from "@resolay/schema";
+import { sql } from "drizzle-orm";
 import type { Queryable } from "../db/client.ts";
-import { type AuthAction, type AuthOutcome, authAudit } from "../db/schema.ts";
+import { authAudit } from "../db/schema.ts";
+import type { ClientInfo } from "./sessions.ts";
 
-export type AuditEntry = {
-  action: AuthAction;
-  outcome: AuthOutcome;
+const auditRetentionHours = 90 * 24;
+export const auditCutoff = sql`now() - make_interval(hours => ${auditRetentionHours})`;
+
+export type AuditRecord = {
+  action: AuditEntryType;
   userId?: string | null;
   providerId?: string | null;
-  ip?: string | null;
+  client?: ClientInfo;
   detail?: Record<string, unknown>;
-};
+} & (
+  | { outcome: "success"; actorId: string | null }
+  | { outcome: "failure" | "denied"; actorId?: never }
+);
 
-export async function audit(db: Queryable, entry: AuditEntry): Promise<void> {
+export async function audit(db: Queryable, entry: AuditRecord): Promise<void> {
   await db.insert(authAudit).values({
     action: entry.action,
     outcome: entry.outcome,
+    actorId: entry.actorId ?? null,
     userId: entry.userId ?? null,
     providerId: entry.providerId ?? null,
-    ip: entry.ip ?? null,
+    ip: entry.client?.ip ?? null,
+    userAgent: entry.client?.userAgent ?? null,
     detail: entry.detail ?? {},
   });
 }

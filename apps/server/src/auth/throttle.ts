@@ -1,16 +1,14 @@
+import type { AuditEntryType } from "@resolay/schema";
 import { and, desc, eq, ne, or, type SQL, sql } from "drizzle-orm";
 import type { Transaction } from "../db/client.ts";
-import {
-  type AuthAction,
-  authAudit,
-  failureLimitAddress,
-} from "../db/schema.ts";
+import { authAudit, failureLimitAddress } from "../db/schema.ts";
 import {
   lockWindowKey,
   windowFullForSeconds,
   withinWindow,
 } from "../db/sliding-window.ts";
 import { audit } from "./audit.ts";
+import type { ClientInfo } from "./sessions.ts";
 
 export const failureLimits = {
   "account-ip": 10,
@@ -30,16 +28,16 @@ const blockReason = "too-many-attempts";
 
 export type Attempt =
   | { action: "login"; detail: { email: string } }
-  | { action: "client-auth"; detail: { clientId: string } };
+  | { action: "clientAuth"; detail: { clientId: string } };
 
 export type AccountAttempt = {
-  action: AuthAction;
+  action: AuditEntryType;
   userId: string;
   detail: Record<string, unknown>;
 };
 
 type BlockedAttempt = {
-  action: AuthAction;
+  action: AuditEntryType;
   userId?: string;
   detail: Record<string, unknown>;
 };
@@ -58,7 +56,7 @@ const refusedAttempt = and(
 async function recordBlock(
   tx: Transaction,
   attempt: BlockedAttempt,
-  ip: string | null,
+  client: ClientInfo,
   limit: FailureLimit | `account-${AccountFailureReason}`,
   sameKey: SQL | undefined,
   counted: SQL | undefined,
@@ -84,7 +82,7 @@ async function recordBlock(
     action: attempt.action,
     outcome: "denied",
     userId: attempt.userId ?? null,
-    ip,
+    client,
     detail: { ...attempt.detail, ...block },
   });
 }
@@ -92,8 +90,9 @@ async function recordBlock(
 export async function enforceFailureLimits(
   tx: Transaction,
   attempt: Attempt,
-  ip: string | null,
+  client: ClientInfo,
 ): Promise<number | null> {
+  const { ip } = client;
   const { field, value } = accountOf(attempt);
   await lockWindowKey(tx, `${attempt.action}:account:${value}`);
   const clientKey = failureLimitAddress(sql`${ip}::inet`);
@@ -121,7 +120,7 @@ export async function enforceFailureLimits(
       minutes: failureWindowMinutes,
     });
     if (blockedFor === null) continue;
-    await recordBlock(tx, attempt, ip, limit, sameKey, refusedAttempt);
+    await recordBlock(tx, attempt, client, limit, sameKey, refusedAttempt);
     retryAfter = Math.max(retryAfter ?? 0, blockedFor);
   }
   return retryAfter;
@@ -138,7 +137,7 @@ export async function enforceAccountFailureLimit(
   tx: Transaction,
   attempt: AccountAttempt,
   reason: AccountFailureReason,
-  ip: string | null,
+  client: ClientInfo,
 ): Promise<number | null> {
   await lockAccountFailureLimit(tx, attempt.userId);
   const sameAccount = eq(authAudit.userId, attempt.userId);
@@ -157,7 +156,7 @@ export async function enforceAccountFailureLimit(
   await recordBlock(
     tx,
     attempt,
-    ip,
+    client,
     `account-${reason}`,
     sameAccount,
     failedForReason,

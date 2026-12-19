@@ -1077,7 +1077,7 @@ describe("an admin resetting two-factor authentication", () => {
 
     expect((await reset(mia.id, ada.credentials)).status).toBe(204);
     expect(await auditRows(workspace, "totpReset")).toEqual([
-      { outcome: "success", user_id: mia.id, detail: { by: ada.id } },
+      { outcome: "success", user_id: mia.id, detail: {} },
     ]);
   });
 

@@ -9,7 +9,7 @@
 
 ## Admin commands
 
-The `admin` commands read the same [configuration](../install/configuration.md) as the server and connect to the database directly. Each one except `rotate-vapid-key` writes an audit record.
+The `admin` commands read the same [configuration](../install/configuration.md) as the server and connect to the database directly. Each one except `rotate-vapid-key` writes an [audit entry](audit-log.md).
 
 | Command                                            | Effect                                                                                               |
 | -------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |

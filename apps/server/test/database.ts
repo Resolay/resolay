@@ -24,6 +24,7 @@ afterAll(async () => {
 
 export async function createDatabase(
   from: "migrated" | "empty" = "migrated",
+  options?: string,
 ): Promise<TestDatabase> {
   const adminUrl = inject("postgresAdminUrl");
   const name = `test_${randomUUID().replaceAll("-", "")}`;
@@ -39,6 +40,7 @@ export async function createDatabase(
   const pool = new pg.Pool({
     connectionString: url,
     idleTimeoutMillis: idleConnectionKeptForMilliseconds,
+    options,
   });
   openPools.push(pool);
   return { url, pool };

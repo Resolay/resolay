@@ -1,5 +1,6 @@
 import {
   type ActorId,
+  AuditEntryType,
   ChatEventType,
   type ChatIntegrationId,
   ChatTarget,
@@ -406,29 +407,9 @@ export const userRecoveryCode = pgTable(
   (table) => [primaryKey({ columns: [table.userId, table.codeHash] })],
 );
 
-export type AuthAction =
-  | "setup"
-  | "login"
-  | "logout"
-  | "invite-accept"
-  | "admin-create"
-  | "reset-password"
-  | "set-policy"
-  | "transfer-break-glass"
-  | "break-glass"
-  | "deactivate"
-  | "user-update"
-  | "sso-login"
-  | "sso-link"
-  | "sso-unlink"
-  | "identity-provider-change"
-  | "client-auth"
-  | "totpEnable"
-  | "totpDisable"
-  | "totpReset"
-  | "recoveryCodesRegenerate";
+export const authOutcomes = ["success", "failure", "denied"] as const;
 
-export type AuthOutcome = "success" | "failure" | "denied";
+export type AuthOutcome = (typeof authOutcomes)[number];
 
 export function failureLimitAddress(ip: AnyPgColumn | SQL): SQL {
   return sql`(CASE WHEN ${ip} << '::ffff:0.0.0.0/96'::inet THEN replace(host(${ip}), '::ffff:', '')::inet WHEN family(${ip}) = 6 THEN network(set_masklen(${ip}, 64))::inet ELSE ${ip} END)`;
@@ -439,14 +420,32 @@ export const authAudit = pgTable(
   {
     id: uuidv7().primaryKey(),
     at: instant().notNull().defaultNow(),
+    actorId: uuid().references(() => actor.id),
     userId: uuid(),
     providerId: uuid(),
-    action: text().notNull().$type<AuthAction>(),
+    action: text().notNull().$type<AuditEntryType>(),
     outcome: text().notNull().$type<AuthOutcome>(),
     ip: inet(),
+    userAgent: text(),
     detail: jsonb().notNull().default({}).$type<Record<string, unknown>>(),
   },
   (table) => [
+    check(
+      "auth_audit_known_action",
+      sql`${table.action} IN (${literalList(AuditEntryType.options)})`,
+    ),
+    check(
+      "auth_audit_known_outcome",
+      sql`${table.outcome} IN (${literalList(authOutcomes)})`,
+    ),
+    check(
+      "auth_audit_actor_only_on_success",
+      sql`${table.actorId} IS NULL OR ${table.outcome} = 'success'`,
+    ),
+    index("auth_audit_at").on(
+      table.at.desc().nullsFirst(),
+      table.id.desc().nullsFirst(),
+    ),
     index("auth_audit_action_at").on(table.action, table.at),
     index("auth_audit_action_failure_address_at").on(
       table.action,
@@ -458,7 +457,7 @@ export const authAudit = pgTable(
       .where(sql`${table.action} = 'login'`),
     index("auth_audit_client_auth_client_id_at")
       .on(sql`(${table.detail} ->> 'clientId')`, table.at)
-      .where(sql`${table.action} = 'client-auth'`),
+      .where(sql`${table.action} = 'clientAuth'`),
     index("auth_audit_failure_user_at")
       .on(table.userId, table.at)
       .where(sql`${table.outcome} = 'failure'`),

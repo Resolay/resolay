@@ -99,6 +99,7 @@ export const problemCatalog = {
     status: 412,
     title: "The task changed since the version in If-Match",
   },
+  "body-too-large": { status: 413, title: "Request body too large" },
   "egress-blocked": {
     status: 422,
     title: "The URL is not an allowed destination",
@@ -235,6 +236,16 @@ export type ValidationProblem = z.infer<typeof ValidationProblem>;
 export const validationResponse = {
   description: "The request failed validation.",
   content: { [problemMediaType]: { schema: ValidationProblem } },
+};
+
+export const BodyTooLargeProblem = problemFields("body-too-large")
+  .extend({ maxBytes: z.number().int().positive() })
+  .openapi("BodyTooLargeProblem");
+export type BodyTooLargeProblem = z.infer<typeof BodyTooLargeProblem>;
+
+export const bodyTooLargeResponse = {
+  description: "The request body is larger than the server reads.",
+  content: { [problemMediaType]: { schema: BodyTooLargeProblem } },
 };
 
 export const DatabaseUnavailableProblem = problemFields(
