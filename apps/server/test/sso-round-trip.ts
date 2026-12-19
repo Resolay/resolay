@@ -75,6 +75,7 @@ async function startFlow(
 }
 
 type RoundTripOptions = {
+  browserFetch?: typeof fetch;
   as?: Credentials;
   link?: boolean;
   slug?: string;
@@ -99,7 +100,9 @@ export async function authorizedAtProvider(
   sessionCookie(cookies, options.as);
   const { start, authorizeUrl } = await startFlow(app, cookies, options);
   keepCookies(cookies, start);
-  const authorized = await fetch(authorizeUrl, { redirect: "manual" });
+  const authorized = await (options.browserFetch ?? fetch)(authorizeUrl, {
+    redirect: "manual",
+  });
   expect(authorized.status).toBe(302);
   const callbackUrl = new URL(authorized.headers.get("location") ?? "");
   options.alterCallback?.(callbackUrl);

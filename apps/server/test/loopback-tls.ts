@@ -20,9 +20,11 @@ RAIgJU9eXoh6gpQyA8aCrmF1GTg7Jlj0YnSLdfztg1BdW6wCIDO9j+gLdRYbq+2n
 -----END CERTIFICATE-----
 `;
 
+export const loopbackTls = { key, cert };
+
 export function trustLoopbackCertificate() {
   const original = getCACertificates("default");
   setDefaultCACertificates([...original, cert]);
   onTestFinished(() => setDefaultCACertificates(original));
-  return { key, cert };
+  return loopbackTls;
 }
