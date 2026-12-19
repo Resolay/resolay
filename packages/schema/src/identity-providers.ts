@@ -246,6 +246,9 @@ export const SsoDenyReason = z
     "email-missing",
     "identity-in-use",
     "provider-already-linked",
+    "state-mismatch",
+    "session-changed",
+    "provider-disabled",
   ])
   .openapi("SsoDenyReason");
 export type SsoDenyReason = z.infer<typeof SsoDenyReason>;
@@ -264,6 +267,12 @@ export const ssoDenyDetail: Record<SsoDenyReason, string> = {
   "identity-in-use": "This identity is already linked to another account.",
   "provider-already-linked":
     "This account already has a different identity at this provider. Sign in with that one, or unlink it in Settings → Security & access and try again.",
+  "state-mismatch":
+    "The identity provider answered a different sign-in than the one this browser started. Try again.",
+  "session-changed":
+    "The account that started linking is no longer signed in to this browser. Sign in to it, then link the provider again in Settings → Security & access.",
+  "provider-disabled":
+    "This identity provider is no longer enabled. Sign in another way, or ask an admin.",
 };
 
 export const linkFromSettingsReasons: ReadonlySet<SsoDenyReason> = new Set([
@@ -278,16 +287,21 @@ export const IdentityLinkResult = z.union([
 ]);
 export type IdentityLinkResult = z.infer<typeof IdentityLinkResult>;
 
-export type SignInPaths<Identity> = {
+export type IdentityAtProvider = { providerEnabled: boolean };
+
+export type SignInPaths<Identity extends IdentityAtProvider> = {
   hasPassword: boolean;
   identities: readonly Identity[];
 };
 
-export function canSignInWithout<Identity>(
+export function canSignInWithout<Identity extends IdentityAtProvider>(
   paths: SignInPaths<Identity>,
   passwordSignIn: boolean,
   removed: (identity: Identity) => boolean,
 ): boolean {
   const passwordAccepted = paths.hasPassword && passwordSignIn;
-  return passwordAccepted || paths.identities.some((ref) => !removed(ref));
+  return (
+    passwordAccepted ||
+    paths.identities.some((ref) => ref.providerEnabled && !removed(ref))
+  );
 }

@@ -216,11 +216,26 @@ async function auditRows(workspace: Workspace, action: string) {
   return rows;
 }
 
+async function ssoAttempts(workspace: Workspace) {
+  const { rows } = await workspace.pool.query(
+    "SELECT action, outcome, user_id, provider_id, detail FROM auth_audit WHERE action IN ('sso-login', 'sso-link') ORDER BY at, id",
+  );
+  return rows;
+}
+
 async function rowCount(workspace: Workspace, query: string): Promise<number> {
   const { rows } = await workspace.pool.query(
     `SELECT count(*)::int AS n FROM ${query}`,
   );
   return rows[0].n;
+}
+
+async function accountRowCounts(workspace: Workspace) {
+  return {
+    users: await rowCount(workspace, "app_user"),
+    identities: await rowCount(workspace, "user_identity"),
+    sessions: await rowCount(workspace, "web_session"),
+  };
 }
 
 async function identitiesOf(
@@ -263,6 +278,20 @@ async function providerIdOf(workspace: Workspace, slug: string) {
     [slug],
   );
   return rows[0].id as string;
+}
+
+async function setProviderEnabled(
+  workspace: Workspace,
+  slug: string,
+  enabled: boolean,
+): Promise<void> {
+  const sent = await send(
+    workspace.app,
+    "PATCH",
+    `/api/v1/admin/identity-providers/${await providerIdOf(workspace, slug)}`,
+    { as: workspace.admin, body: { enabled } },
+  );
+  expect(sent.status).toBe(200);
 }
 
 async function deleteProvider(workspace: Workspace, slug: string) {
@@ -422,19 +451,50 @@ describe.each(presetsUnderTest)("single sign-on with $name", (subject) => {
     ]);
   });
 
-  test("a callback whose state differs from the browser's sign-in is refused", async () => {
+  const forgeState = (callback: URL) =>
+    callback.searchParams.set("state", "forged-state");
+
+  test("a sign-in callback whose state differs from the browser's sign-in is refused with state-mismatch, audited, and creates nothing", async () => {
     const workspace = await workspaceWithSso(jitForAll);
+    const before = await accountRowCounts(workspace);
     idp.signInAs(nora);
     const attempt = await ssoRoundTrip(workspace.app, {
-      alterCallback: (callback) =>
-        callback.searchParams.set("state", "forged-state"),
+      alterCallback: forgeState,
     });
-    expect(attempt.status).toBe(400);
-    expect(attempt.body).toMatchObject({
-      type: "urn:resolay:problem:sso-state-mismatch",
+    expectDenied(attempt, "state-mismatch");
+    expect(await accountRowCounts(workspace)).toEqual(before);
+    expect(await ssoAttempts(workspace)).toEqual([
+      {
+        action: "sso-login",
+        outcome: "denied",
+        user_id: null,
+        provider_id: await providerIdOf(workspace, "corp"),
+        detail: { reason: "state-mismatch" },
+      },
+    ]);
+  });
+
+  test("a link callback whose state differs from the browser's link returns to Security & access with state-mismatch, is audited, and links nothing", async () => {
+    const workspace = await workspaceWithSso();
+    const ada = await addUser(workspace, "ada", "admin");
+    const before = await accountRowCounts(workspace);
+    idp.signInAs({ sub: "idp-ada", email: "ada@example.test" });
+    const attempt = await ssoRoundTrip(workspace.app, {
+      as: ada.credentials,
+      link: true,
+      alterCallback: forgeState,
     });
-    expect(attempt.credentials).toBeNull();
-    expect(await rowCount(workspace, "app_user")).toBe(1);
+    expectLinkResult(attempt, "state-mismatch");
+    expect(await accountRowCounts(workspace)).toEqual(before);
+    expect(await ssoAttempts(workspace)).toEqual([
+      {
+        action: "sso-link",
+        outcome: "denied",
+        user_id: ada.id,
+        provider_id: await providerIdOf(workspace, "corp"),
+        detail: { reason: "state-mismatch" },
+      },
+    ]);
   });
 
   test("a callback in a browser that never started a sign-in is refused", async () => {
@@ -674,10 +734,11 @@ describe.each(presetsUnderTest)("single sign-on with $name", (subject) => {
     expect(await identitiesOf(workspace, ada.credentials)).toEqual([]);
   });
 
-  test("a link callback must arrive with the session that started it", async () => {
+  test("a link callback without the session that started it goes to sign-in with session-changed, is audited, and links nothing", async () => {
     const workspace = await workspaceWithSso();
     const ada = await addUser(workspace, "ada", "admin");
     const mia = await addUser(workspace, "mia");
+    const before = await accountRowCounts(workspace);
     idp.signInAs({
       sub: "idp-ada",
       email: "ada@example.com",
@@ -692,12 +753,82 @@ describe.each(presetsUnderTest)("single sign-on with $name", (subject) => {
         link: true,
         callbackAs,
       });
-      expect(attempt.status).toBe(401);
-      expect(attempt.body).toMatchObject({
-        type: "urn:resolay:problem:unauthenticated",
-      });
+      expectDenied(attempt, "session-changed");
     }
-    expect(await rowCount(workspace, "user_identity")).toBe(0);
+    expect(await accountRowCounts(workspace)).toEqual(before);
+    const refusal = {
+      action: "sso-link",
+      outcome: "denied",
+      user_id: ada.id,
+      provider_id: await providerIdOf(workspace, "corp"),
+      detail: { reason: "session-changed" },
+    };
+    expect(await ssoAttempts(workspace)).toEqual([refusal, refusal]);
+  });
+
+  test("a sign-in whose provider is disabled before the callback is refused with provider-disabled, audited, and creates nothing", async () => {
+    const workspace = await workspaceWithSso(jitForAll);
+    const before = await accountRowCounts(workspace);
+    idp.signInAs(nora);
+    const finish = await authorizedAtProvider(workspace.app);
+    await setProviderEnabled(workspace, "corp", false);
+    expectDenied(await finish(), "provider-disabled");
+    expect(await accountRowCounts(workspace)).toEqual(before);
+    expect(await ssoAttempts(workspace)).toEqual([
+      {
+        action: "sso-login",
+        outcome: "denied",
+        user_id: null,
+        provider_id: await providerIdOf(workspace, "corp"),
+        detail: { reason: "provider-disabled" },
+      },
+    ]);
+  });
+
+  test("a link whose provider is disabled before the callback returns to Security & access with provider-disabled, is audited, and links nothing", async () => {
+    const workspace = await workspaceWithSso();
+    const ada = await addUser(workspace, "ada", "admin");
+    const before = await accountRowCounts(workspace);
+    idp.signInAs({ sub: "idp-ada", email: "ada@example.test" });
+    const finish = await authorizedAtProvider(workspace.app, {
+      as: ada.credentials,
+      link: true,
+    });
+    await setProviderEnabled(workspace, "corp", false);
+    expectLinkResult(await finish(), "provider-disabled");
+    expect(await accountRowCounts(workspace)).toEqual(before);
+    expect(await ssoAttempts(workspace)).toEqual([
+      {
+        action: "sso-link",
+        outcome: "denied",
+        user_id: ada.id,
+        provider_id: await providerIdOf(workspace, "corp"),
+        detail: { reason: "provider-disabled" },
+      },
+    ]);
+  });
+
+  test("a link whose provider is deleted before the callback returns to Security & access with provider-disabled and is audited without a provider", async () => {
+    const workspace = await workspaceWithSso();
+    const ada = await addUser(workspace, "ada", "admin");
+    const before = await accountRowCounts(workspace);
+    idp.signInAs({ sub: "idp-ada", email: "ada@example.test" });
+    const finish = await authorizedAtProvider(workspace.app, {
+      as: ada.credentials,
+      link: true,
+    });
+    expect((await deleteProvider(workspace, "corp")).status).toBe(204);
+    expectLinkResult(await finish(), "provider-disabled");
+    expect(await accountRowCounts(workspace)).toEqual(before);
+    expect(await ssoAttempts(workspace)).toEqual([
+      {
+        action: "sso-link",
+        outcome: "denied",
+        user_id: ada.id,
+        provider_id: null,
+        detail: { reason: "provider-disabled" },
+      },
+    ]);
   });
 
   test("an account holds one identity per provider: relinking the same identity succeeds, a different identity at that provider is refused, and each outcome is audited", async () => {
@@ -1333,6 +1464,63 @@ describe.each(presetsUnderTest)("single sign-on with $name", (subject) => {
     ]);
   });
 
+  async function memberWithIdentitiesAtTwoProviders() {
+    const workspace = await workspaceWithSso();
+    await addProvider(workspace, "corp-two");
+    const mia = await addUser(workspace, "mia");
+    idp.signInAs({
+      sub: "idp-mia",
+      email: "mia@example.com",
+      email_verified: true,
+    });
+    const miaSession = (await ssoRoundTrip(workspace.app))
+      .credentials as Credentials;
+    await ssoRoundTrip(workspace.app, {
+      as: miaSession,
+      link: true,
+      slug: "corp-two",
+    });
+    const atCorp = (await identitiesOf(workspace, miaSession)).find(
+      (identity) => identity.provider.slug === "corp",
+    );
+    const unlinkAtCorp = () =>
+      send(workspace.app, "DELETE", `/api/v1/me/identities/${atCorp?.id}`, {
+        as: miaSession,
+      });
+    return { workspace, mia, unlinkAtCorp };
+  }
+
+  test("while password sign-in is off, an identity at a disabled provider is not another way to sign in, so unlinking the last identity at an enabled provider is refused and audited", async () => {
+    const { workspace, mia, unlinkAtCorp } =
+      await memberWithIdentitiesAtTwoProviders();
+    await setPasswordSignIn(workspace, false);
+    await setProviderEnabled(workspace, "corp-two", false);
+
+    const refused = await unlinkAtCorp();
+    expect(refused.status).toBe(409);
+    expect(refused.body).toMatchObject({
+      type: "urn:resolay:problem:last-sign-in-method",
+    });
+    expect(await rowCount(workspace, "user_identity")).toBe(2);
+    expect(await auditRows(workspace, "sso-unlink")).toEqual([
+      {
+        outcome: "denied",
+        user_id: mia.id,
+        reason: "last-sign-in-method",
+        decision: null,
+      },
+    ]);
+  });
+
+  test("while password sign-in is on, a password lets a person unlink their last identity at an enabled provider when their other identity is at a disabled provider", async () => {
+    const { workspace, unlinkAtCorp } =
+      await memberWithIdentitiesAtTwoProviders();
+    await setProviderEnabled(workspace, "corp-two", false);
+
+    expect((await unlinkAtCorp()).status).toBe(204);
+    expect(await rowCount(workspace, "user_identity")).toBe(1);
+  });
+
   test("deleting a provider is refused while it is someone's only way to sign in", async () => {
     const workspace = await workspaceWithSso(jitForAll);
     await addProvider(workspace, "corp-two");
@@ -1398,6 +1586,26 @@ describe.each(presetsUnderTest)("single sign-on with $name", (subject) => {
     await setPasswordSignIn(workspace, false);
     expectProviderInUse(await deleteProvider(workspace, "corp"));
     await setPasswordSignIn(workspace, true);
+    expect((await deleteProvider(workspace, "corp")).status).toBe(204);
+  });
+
+  test("deleting a provider is refused while it would leave someone only an identity at a disabled provider", async () => {
+    const workspace = await workspaceWithSso(jitForAll);
+    await addProvider(workspace, "corp-two");
+    idp.signInAs(nora);
+    const noraSession = (await ssoRoundTrip(workspace.app))
+      .credentials as Credentials;
+    await ssoRoundTrip(workspace.app, {
+      as: noraSession,
+      link: true,
+      slug: "corp-two",
+    });
+    await setProviderEnabled(workspace, "corp-two", false);
+
+    expectProviderInUse(await deleteProvider(workspace, "corp"));
+    expect(await rowCount(workspace, "user_identity")).toBe(2);
+
+    await setProviderEnabled(workspace, "corp-two", true);
     expect((await deleteProvider(workspace, "corp")).status).toBe(204);
   });
 

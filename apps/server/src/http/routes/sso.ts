@@ -8,6 +8,7 @@ import {
   linkIdentityRoute,
   listIdentitiesRoute,
   type ProviderSlug,
+  type SsoDenyReason,
   ssoCallbackRoute,
   ssoDenyDetail,
   ssoFlowCookieName,
@@ -30,6 +31,7 @@ import {
   callbackUrl,
   clientSecretOf,
   findEnabledProvider,
+  findProvider,
   type OidcProvider,
 } from "../../auth/sso/providers.ts";
 import { completeSso, type FlowIntent } from "../../auth/sso/sign-in.ts";
@@ -142,19 +144,20 @@ export function registerSsoRoutes(
   };
   const discover = discoveryCache();
 
-  const recordFailure = (
+  const recordAttempt = (
     c: Context<AppEnv>,
-    provider: OidcProvider,
     intent: FlowIntent,
-    error: string,
+    providerId: string | null,
+    outcome: "failure" | "denied",
+    detail: Record<string, unknown>,
   ) =>
     audit(db, {
       action: intent.kind === "link" ? "sso-link" : "sso-login",
-      outcome: "failure",
+      outcome,
       userId: intent.kind === "link" ? intent.userId : null,
-      providerId: provider.id,
+      providerId,
       ip: clientInfo(c).ip,
-      detail: { error },
+      detail,
     });
 
   const readFlow = (c: Context<AppEnv>, slug: ProviderSlug) => {
@@ -177,7 +180,9 @@ export function registerSsoRoutes(
       clientSecretOf(provider, secretKey),
     );
     if (!discovered.ok) {
-      await recordFailure(c, provider, intent, discovered.error);
+      await recordAttempt(c, intent, provider.id, "failure", {
+        error: discovered.error,
+      });
       return null;
     }
     const redirectUri = callbackUrl(publicUrl, provider.slug);
@@ -242,22 +247,32 @@ export function registerSsoRoutes(
     const { state } = c.req.valid("query");
     const flow = readFlow(c, slug);
     if (!flow) return problem(c, "sso-flow-missing");
-    if (state !== flow.state) return problem(c, "sso-state-mismatch");
     const intent: FlowIntent = flow.linkUserId
       ? { kind: "link", userId: flow.linkUserId }
       : { kind: "sign-in" };
-    if (intent.kind === "link" && c.get("caller")?.actor.id !== intent.userId) {
-      return problem(c, "unauthenticated");
-    }
-    const provider = await findEnabledProvider(db, slug);
-    if (!provider) return problem(c, "not-found");
+    const sessionChanged =
+      intent.kind === "link" && c.get("caller")?.actor.id !== intent.userId;
+    const provider = await findProvider(db, slug);
     const showLinkResult = (result: IdentityLinkResult) =>
       c.redirect(appUrl(accountSecurityPath, { link: slug, result }), 302);
+    const showRefusal = (reason: SsoDenyReason) =>
+      intent.kind === "link" && !sessionChanged
+        ? showLinkResult(reason)
+        : c.redirect(appUrl("/sign-in", { denied: reason }), 302);
+    const refuse = async (reason: SsoDenyReason) => {
+      await recordAttempt(c, intent, provider?.id ?? null, "denied", {
+        reason,
+      });
+      return showRefusal(reason);
+    };
+    if (state !== flow.state) return refuse("state-mismatch");
+    if (sessionChanged) return refuse("session-changed");
+    if (!provider?.enabled) return refuse("provider-disabled");
     const providerFailed = async (
       error: string,
       signInProblem: "sso-provider-unavailable" | "sso-failed",
     ) => {
-      await recordFailure(c, provider, intent, error);
+      await recordAttempt(c, intent, provider.id, "failure", { error });
       return intent.kind === "link"
         ? showLinkResult("failed")
         : problem(c, signInProblem);
@@ -286,9 +301,7 @@ export function registerSsoRoutes(
     });
     switch (result.outcome) {
       case "denied":
-        return intent.kind === "link"
-          ? showLinkResult(result.reason)
-          : c.redirect(appUrl("/sign-in", { denied: result.reason }), 302);
+        return showRefusal(result.reason);
       case "linked":
         return showLinkResult("linked");
       case "signed-in":

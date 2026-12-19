@@ -1,5 +1,10 @@
 import { expect, test } from "@playwright/test";
-import { problemCatalog, problemMediaType, problemType } from "@resolay/schema";
+import {
+  problemCatalog,
+  problemMediaType,
+  problemType,
+  ssoDenyDetail,
+} from "@resolay/schema";
 
 test.use({ serviceWorkers: "block" });
 
@@ -23,3 +28,16 @@ test("a sign-in refused with 429 too-many-attempts shows the server's title", as
   await page.getByRole("button", { name: "Sign in" }).click();
   await expect(page.getByText(tooManyAttempts.title)).toBeVisible();
 });
+
+for (const reason of [
+  "state-mismatch",
+  "session-changed",
+  "provider-disabled",
+] as const) {
+  test(`a single sign-on refused with ${reason} shows why on the sign-in page`, async ({
+    page,
+  }) => {
+    await page.goto(`/sign-in?denied=${reason}`);
+    await expect(page.getByRole("alert")).toHaveText(ssoDenyDetail[reason]);
+  });
+}

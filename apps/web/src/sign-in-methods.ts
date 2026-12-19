@@ -26,16 +26,23 @@ export const onlyWayInReason =
   "This is your only way to sign in, so you cannot unlink it.";
 
 export function signInMethodsOf(inputs: SignInMethodsInputs): SignInMethods {
-  const { hasPassword, passwordSignIn, identities } = inputs;
+  const { hasPassword, passwordSignIn, identities, enabledProviders } = inputs;
   const linkedSlugs = new Set(
     identities.map((identity) => identity.provider.slug),
   );
+  const enabledSlugs = new Set(
+    enabledProviders.map((provider) => provider.slug),
+  );
+  const identitiesAtProviders = identities.map((identity) => ({
+    ...identity,
+    providerEnabled: enabledSlugs.has(identity.provider.slug),
+  }));
   return {
     password: hasPassword ? { counts: passwordSignIn } : null,
     identities: identities.map((identity) => ({
       identity,
       unlink: canSignInWithout(
-        { hasPassword, identities },
+        { hasPassword, identities: identitiesAtProviders },
         passwordSignIn,
         (other) => other.id === identity.id,
       )
@@ -44,9 +51,7 @@ export function signInMethodsOf(inputs: SignInMethodsInputs): SignInMethods {
     })),
     linkable: inputs.breakGlass
       ? []
-      : inputs.enabledProviders.filter(
-          (provider) => !linkedSlugs.has(provider.slug),
-        ),
+      : enabledProviders.filter((provider) => !linkedSlugs.has(provider.slug)),
   };
 }
 

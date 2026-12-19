@@ -10,7 +10,7 @@ import {
   ProviderSlug,
   ssoCallbackRoute,
 } from "@resolay/schema";
-import { and, eq } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { z } from "zod";
 import type { Queryable } from "../../db/client.ts";
 import { identityProvider } from "../../db/schema.ts";
@@ -81,15 +81,21 @@ export function clientSecretOf(provider: OidcProvider, key: SecretKey): string {
   }
 }
 
-export async function findEnabledProvider(
+export async function findProvider(
   db: Queryable,
   slug: ProviderSlug,
 ): Promise<OidcProvider | null> {
   const [row] = await db
     .select()
     .from(identityProvider)
-    .where(
-      and(eq(identityProvider.slug, slug), eq(identityProvider.enabled, true)),
-    );
+    .where(eq(identityProvider.slug, slug));
   return row ? parseProviderRow(row) : null;
+}
+
+export async function findEnabledProvider(
+  db: Queryable,
+  slug: ProviderSlug,
+): Promise<OidcProvider | null> {
+  const provider = await findProvider(db, slug);
+  return provider?.enabled ? provider : null;
 }

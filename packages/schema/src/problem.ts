@@ -6,10 +6,6 @@ export const problemCatalog = {
     status: 400,
     title: "No single sign-on is in progress in this browser, or it expired",
   },
-  "sso-state-mismatch": {
-    status: 400,
-    title: "The identity provider answered a different sign-in",
-  },
   unauthenticated: { status: 401, title: "Authentication required" },
   "invalid-credentials": { status: 401, title: "Invalid email or password" },
   "sso-failed": {
