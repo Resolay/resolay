@@ -35,6 +35,27 @@ function migrationsUpTo(lastTag: string): string {
   return folder;
 }
 
+const rateLimitBucketTable = readFileSync(
+  join(migrationsFolder, "0023_rate_limit_bucket.sql"),
+  "utf8",
+);
+
+async function databaseOfThePreviousReleaseServedByThisOne(lastTag: string) {
+  const previous = await createDatabase("empty");
+  await migrate(drizzle({ client: previous.pool }), {
+    migrationsFolder: migrationsUpTo(lastTag),
+  });
+  await previous.pool.query(rateLimitBucketTable);
+  return previous;
+}
+
+async function migrateToThisRelease({
+  pool,
+}: Awaited<ReturnType<typeof createDatabase>>): Promise<void> {
+  await pool.query("DROP TABLE rate_limit_bucket");
+  await migrate(drizzle({ client: pool }), { migrationsFolder });
+}
+
 test("the projects migration gives every stored webhook filter an empty projectIds", async () => {
   const { pool } = await createDatabase("empty");
   const db = drizzle({ client: pool });
@@ -285,10 +306,8 @@ test("the client credentials migration deletes agent tokens, gives each existing
 });
 
 test("the task list filters migration indexes tasks by creator and assignee, and changes and comments by author and time, and a database written by the previous release then lists by creator and activity", async () => {
-  const previous = await createDatabase("empty");
-  await migrate(drizzle({ client: previous.pool }), {
-    migrationsFolder: migrationsUpTo("0015_web_push"),
-  });
+  const previous =
+    await databaseOfThePreviousReleaseServedByThisOne("0015_web_push");
   const workspace = await setUpWorkspace(previous);
   const ada = await person(workspace, "ada");
   const eng = await createProject(workspace, workspace.admin, "ENG");
@@ -318,7 +337,7 @@ test("the task list filters migration indexes tasks by creator and assignee, and
     "Seen.",
   );
 
-  await migrate(drizzle({ client: previous.pool }), { migrationsFolder });
+  await migrateToThisRelease(previous);
 
   const indexes = await previous.pool.query(
     "SELECT indexname, indexdef FROM pg_indexes WHERE indexname IN ('task_creator', 'task_assignee', 'task_change_actor', 'comment_author') ORDER BY indexname",
@@ -362,10 +381,9 @@ test("the task list filters migration indexes tasks by creator and assignee, and
 });
 
 test("the view preferences migration adds an empty table to a database written by the previous release, which then saves and reads view preferences", async () => {
-  const previous = await createDatabase("empty");
-  await migrate(drizzle({ client: previous.pool }), {
-    migrationsFolder: migrationsUpTo("0016_task_list_filters"),
-  });
+  const previous = await databaseOfThePreviousReleaseServedByThisOne(
+    "0016_task_list_filters",
+  );
   const workspace = await setUpWorkspace(previous);
   const ada = await person(workspace, "ada");
   const eng = await createProject(workspace, workspace.admin, "ENG");
@@ -375,7 +393,7 @@ test("the view preferences migration adds an empty table to a database written b
     title: "Written by the previous release",
   });
 
-  await migrate(drizzle({ client: previous.pool }), { migrationsFolder });
+  await migrateToThisRelease(previous);
 
   const indexes = await previous.pool.query(
     "SELECT indexname FROM pg_indexes WHERE tablename = 'view_preferences' ORDER BY indexname",
