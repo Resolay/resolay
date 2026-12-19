@@ -20,7 +20,7 @@ export function MenuContent({
 }
 
 export const menuItem =
-  "flex h-8 cursor-default select-none items-center gap-2 rounded-md px-2 text-ink outline-none data-highlighted:bg-hover";
+  "flex h-8 cursor-default select-none items-center gap-2 rounded-md px-2 text-ink focus-visible:-outline-offset-2 data-highlighted:bg-hover";
 
 export function MenuItem({
   className = "",
