@@ -421,6 +421,8 @@ CI fails when `openapi.json` or the migrations differ from what these commands g
 
 `pnpm --filter @resolay/web captures` seeds a fixed workspace and screenshots each web acceptance screen in six variants: 1440×900, 390×844, and 200% zoom of a 1440×900 window, each in the light and the dark theme. It writes each screenshot to `apps/web/captures/<screen>/<variant>.png` and writes an `index.html` there that shows every screen next to its visual check. Git ignores the folder. To write elsewhere, set `RESOLAY_CAPTURES_DIR` to an absolute path or to a path relative to `apps/web`. CI runs the captures after `pnpm e2e` and uploads the folder as the `web-captures` artifact, kept for 14 days.
 
+`pnpm e2e` also checks the same acceptance screens, in `apps/web/e2e/accessibility.spec.ts`. At 1440×900 and 390×844, in the light and the dark theme, axe finds no WCAG 2.2 A or AA violation. At 200% zoom of a 1440×900 and a 1280×800 window, the page does not scroll sideways, anything wider than its box sits in a region that scrolls sideways and lies on screen, no action label or line of text is cut, a table row's actions stay in view, and axe's target-size rule passes. At both zoomed windows the keyboard alone creates a task, runs a command from the command menu, opens Settings and changes a status from a list row, and every focus stop shows a focus indicator. To run only these checks, run `pnpm e2e accessibility`.
+
 To work on the web app with hot reload, start the server on port 3000 with `RESOLAY_PUBLIC_URL=http://localhost:5173`, then run `pnpm --filter @resolay/web dev`. Vite serves the app on port 5173 and forwards `/api` to the server.
 
 [TESTING.md](TESTING.md) describes the agent end-to-end test across two hosts and the agent outage test.
