@@ -3,6 +3,12 @@ import { z } from "zod";
 
 const CursorId = z.uuid();
 
+export const unknownCursor: ValidationIssue = {
+  in: "query",
+  pointer: "/cursor",
+  detail: "Unknown cursor.",
+};
+
 export type PageStart =
   | { valid: true; after: string | null }
   | { valid: false; errors: ValidationIssue[] };
@@ -14,12 +20,7 @@ export function decodeCursor(cursor: string | undefined): PageStart {
   );
   return parsed.success
     ? { valid: true, after: parsed.data }
-    : {
-        valid: false,
-        errors: [
-          { in: "query", pointer: "/cursor", detail: "Unknown cursor." },
-        ],
-      };
+    : { valid: false, errors: [unknownCursor] };
 }
 
 export function pageOf<Row extends { id: string }, Item>(

@@ -1,3 +1,4 @@
+import { createHash, randomUUID } from "node:crypto";
 import { cpSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -6,9 +7,16 @@ import { Agent } from "@resolay/schema";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { expect, test } from "vitest";
+import { failureLimits } from "../src/auth/throttle.ts";
 import { send } from "./client.ts";
 import { createDatabase, type TestDatabase } from "./database.ts";
-import { createProject, setMember, setUpWorkspace } from "./fixtures.ts";
+import {
+  createProject,
+  oauthRefused,
+  requestToken,
+  setMember,
+  setUpWorkspace,
+} from "./fixtures.ts";
 import {
   commentOn,
   listTasks,
@@ -542,7 +550,7 @@ test("the one identity per provider migration keeps every existing identity, cou
 });
 
 async function previousAuditDatabase() {
-  const { pool } = await createDatabase("empty");
+  const { url, pool } = await createDatabase("empty");
   const db = drizzle({ client: pool });
   await migrate(db, {
     migrationsFolder: migrationsUpTo("0022_one_identity_per_provider"),
@@ -566,7 +574,7 @@ async function previousAuditDatabase() {
         "SELECT action, outcome, user_id, detail, to_jsonb(auth_audit) ? 'actor_id' AS has_actor_column, to_jsonb(auth_audit) ->> 'actor_id' AS actor_id FROM auth_audit ORDER BY id",
       )
     ).rows;
-  return { pool, db, ada, mia, insertRows, storedRows };
+  return { url, pool, db, ada, mia, insertRows, storedRows };
 }
 
 type StoredAuditRow = {
@@ -842,5 +850,155 @@ test("the audit log migration fails on a stored action it does not know, and lea
       has_actor_column: false,
       actor_id: null,
     },
+  ]);
+});
+
+const tokenGrant = { grant_type: "client_credentials", scope: "read" };
+
+test("the audit log migration replaces a stored client ID that is not shaped like one with the digest the writer stores for it, keeps a well-formed client ID, and the audit log never answers the stored plaintext", async () => {
+  const previous = await previousAuditDatabase();
+  const pasted = "rss_pasted-client-secret";
+  const accented = "rss_sécret-秘密";
+  const wellFormed = "f".repeat(32);
+  await previous.insertRows([
+    {
+      action: "client-auth",
+      outcome: "failure",
+      user_id: null,
+      detail: { clientId: pasted },
+    },
+    {
+      action: "client-auth",
+      outcome: "denied",
+      user_id: null,
+      detail: { clientId: pasted, reason: "too-many-attempts", limit: "ip" },
+    },
+    {
+      action: "client-auth",
+      outcome: "failure",
+      user_id: null,
+      detail: { clientId: accented },
+    },
+    {
+      action: "client-auth",
+      outcome: "failure",
+      user_id: null,
+      detail: { clientId: wellFormed },
+    },
+  ]);
+
+  await migrate(previous.db, { migrationsFolder });
+
+  const workspace = await setUpWorkspace(previous);
+  const clientAuthEntries = async () => {
+    const sent = await send(
+      workspace.app,
+      "GET",
+      "/api/v1/audit-entries?type=clientAuth",
+      { as: workspace.admin },
+    );
+    expect(sent.status).toBe(200);
+    expect(JSON.stringify(sent.body)).not.toContain(pasted);
+    expect(JSON.stringify(sent.body)).not.toContain(accented);
+    const { data } = sent.body as {
+      data: { metadata: Record<string, unknown> }[];
+    };
+    return data.map((entry) => entry.metadata).reverse();
+  };
+  const digestOf = (value: string) =>
+    `sha256:${createHash("sha256").update(value).digest("hex")}`;
+  const migrated = await clientAuthEntries();
+  expect(migrated).toEqual([
+    { clientId: digestOf(pasted), outcome: "failure" },
+    {
+      clientId: digestOf(pasted),
+      reason: "too-many-attempts",
+      limit: "ip",
+      outcome: "denied",
+    },
+    { clientId: digestOf(accented), outcome: "failure" },
+    { clientId: wellFormed, outcome: "failure" },
+  ]);
+
+  oauthRefused(
+    await requestToken(
+      workspace,
+      { clientId: pasted, clientSecret: "rss_wrong" },
+      tokenGrant,
+    ),
+    401,
+    "invalid_client",
+  );
+  const written = (await clientAuthEntries()).at(-1);
+  expect(written).toEqual(migrated[0]);
+});
+
+test(`after the audit log migration, ${failureLimits["account-ip"]} recent failures stored for a client ID that is not shaped like one still block the next attempt with it`, async () => {
+  const previous = await previousAuditDatabase();
+  const pasted = "rss_pasted-client-secret";
+  await previous.insertRows(
+    Array.from({ length: failureLimits["account-ip"] }, () => ({
+      action: "client-auth",
+      outcome: "failure",
+      user_id: null,
+      detail: { clientId: pasted },
+    })),
+  );
+
+  await migrate(previous.db, { migrationsFolder });
+
+  const workspace = await setUpWorkspace(previous);
+  oauthRefused(
+    await requestToken(
+      workspace,
+      { clientId: pasted, clientSecret: "rss_wrong" },
+      tokenGrant,
+    ),
+    429,
+    "invalid_client",
+  );
+});
+
+test("the audit log migration succeeds on a by that is not a UUID, a by that names no actor, and a user that has no actor, records no actor for those rows, and keeps their detail", async () => {
+  const { db, mia, insertRows, storedRows } = await previousAuditDatabase();
+  const nobody = randomUUID();
+  const unreadable: StoredAuditRow[] = [
+    {
+      action: "user-update",
+      outcome: "success",
+      user_id: mia,
+      detail: { by: "not-a-uuid", role: "admin" },
+    },
+    {
+      action: "user-update",
+      outcome: "success",
+      user_id: mia,
+      detail: { by: nobody, role: "member" },
+    },
+    {
+      action: "login",
+      outcome: "success",
+      user_id: nobody,
+      detail: { email: "gone@example.test" },
+    },
+  ];
+  await insertRows(unreadable);
+
+  await migrate(db, { migrationsFolder });
+
+  expect(await storedRows()).toEqual([
+    {
+      ...unreadable[0],
+      action: "userUpdate",
+      has_actor_column: true,
+      actor_id: null,
+    },
+    {
+      ...unreadable[1],
+      action: "userUpdate",
+      has_actor_column: true,
+      actor_id: null,
+    },
+    { ...unreadable[2], has_actor_column: true, actor_id: null },
   ]);
 });
