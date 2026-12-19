@@ -70,14 +70,16 @@ const actorBucket = (
   requestsPerHour: requestsPerHour[kind],
 });
 
+const connectionsToFillWith = 3;
+
 async function spendRequests(
   { pool, now }: Pick<LimitedWorkspace, "pool" | "now">,
   bucket: Bucket,
   count: number,
 ): Promise<void> {
   const db = database(pool);
-  const lanes = Array.from({ length: 8 }, (_, lane) =>
-    Math.floor((count + lane) / 8),
+  const lanes = Array.from({ length: connectionsToFillWith }, (_, lane) =>
+    Math.floor((count + lane) / connectionsToFillWith),
   );
   const spends = await Promise.all(
     lanes.map(async (inLane) => {
