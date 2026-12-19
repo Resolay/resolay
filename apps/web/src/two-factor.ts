@@ -24,6 +24,10 @@ export const stoppedEnrollments: Record<
   },
 };
 
+export type ShownTotpStatus = Omit<TotpStatus, "recoveryCodesRemaining"> & {
+  recoveryCodesRemaining: number | null;
+};
+
 export const statusAfter = {
   enable: (recoveryCodes: readonly string[], at: Date): TotpStatus => ({
     enabled: true,
@@ -31,14 +35,14 @@ export const statusAfter = {
     recoveryCodesRemaining: recoveryCodes.length,
   }),
   regenerate: (
-    shown: TotpStatus | undefined,
+    shown: ShownTotpStatus | undefined,
     recoveryCodes: readonly string[],
-  ): TotpStatus | undefined =>
+  ): ShownTotpStatus | undefined =>
     shown && { ...shown, recoveryCodesRemaining: recoveryCodes.length },
-  foundOn: (shown: TotpStatus | undefined): TotpStatus =>
+  foundOn: (shown: ShownTotpStatus | undefined): ShownTotpStatus =>
     shown?.enabled
       ? shown
-      : { enabled: true, createdAt: null, recoveryCodesRemaining: 0 },
+      : { enabled: true, createdAt: null, recoveryCodesRemaining: null },
   disable: (): TotpStatus => ({
     enabled: false,
     createdAt: null,

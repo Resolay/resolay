@@ -440,9 +440,11 @@ function AuthenticatorApp() {
                 Turned on{" "}
                 {totp.createdAt === null ? null : <When at={totp.createdAt} />}
               </span>
-              <span className="text-xs text-ink-muted">
-                {recoveryCodesLeft(totp.recoveryCodesRemaining)}
-              </span>
+              {totp.recoveryCodesRemaining === null ? null : (
+                <span className="text-xs text-ink-muted">
+                  {recoveryCodesLeft(totp.recoveryCodesRemaining)}
+                </span>
+              )}
               {me.breakGlass ? (
                 <span className="text-xs text-ink-muted">
                   The break-glass admin keeps two-factor authentication on. Only{" "}
@@ -521,6 +523,7 @@ function TurnOnTwoFactor({ onDone, onCloseAutoFocus }: TwoFactorDialogProps) {
         enrollment={enrollment}
         hold={hold}
         onChange={setEnrollment}
+        onCancel={onDone}
         onAlreadyOn={onDone}
         onDone={onDone}
       />
@@ -565,10 +568,17 @@ function RegenerateRecoveryCodes({
           submit="Regenerate"
           onCode={(code) =>
             regenerate.submit(code, {
-              onSuccess: ({ recoveryCodes }) => setRegenerated(recoveryCodes),
+              onSuccess: ({ recoveryCodes }) => {
+                setRegenerated(recoveryCodes);
+                regenerate.reset();
+              },
             })
           }
-        />
+        >
+          <Button disabled={regenerate.isPending} onClick={onDone}>
+            Cancel
+          </Button>
+        </CodeForm>
       ) : (
         <RecoveryCodes codes={regenerated} hold={hold} onDone={onDone} />
       )}
@@ -586,7 +596,7 @@ function TurnOffTwoFactor({ onDone, onCloseAutoFocus }: TwoFactorDialogProps) {
   return (
     <DialogContent
       title="Turn off two-factor authentication"
-      description="You will sign in with your password alone."
+      description="The second-factor requirement and your recovery codes will be removed."
       {...hold.dialogEvents}
       onCloseAutoFocus={onCloseAutoFocus}
     >
@@ -596,7 +606,11 @@ function TurnOffTwoFactor({ onDone, onCloseAutoFocus }: TwoFactorDialogProps) {
         pending={turnOff.isPending}
         submit="Turn off"
         onCode={(code) => turnOff.submit(code, { onSuccess: onDone })}
-      />
+      >
+        <Button disabled={turnOff.isPending} onClick={onDone}>
+          Cancel
+        </Button>
+      </CodeForm>
     </DialogContent>
   );
 }

@@ -406,7 +406,7 @@ function dialogOf(
     case "reset-two-factor":
       return {
         title: "Reset two-factor authentication",
-        description: `${action.user.displayName} signs in with their password alone and can turn two-factor authentication on again. Their recovery codes stop working.`,
+        description: `The second-factor requirement and recovery codes for ${action.user.displayName} will be removed.`,
         body: (
           <Confirm
             confirm="Reset"

@@ -177,7 +177,7 @@ describe("statusAfter", () => {
     expect(statusAfter.foundOn(statusAfter.disable())).toEqual({
       enabled: true,
       createdAt: null,
-      recoveryCodesRemaining: 0,
+      recoveryCodesRemaining: null,
     });
     expect(statusAfter.foundOn(undefined)).toMatchObject({ enabled: true });
     const shown = statusAfter.enable(codes, turnedOn);

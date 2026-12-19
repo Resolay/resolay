@@ -2,7 +2,6 @@ import {
   enableTotpRoute,
   startTotpEnrollmentRoute,
   type TotpEnrollment,
-  type TotpStatus,
 } from "@resolay/schema";
 import { isProblem } from "@resolay/sdk";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
@@ -27,6 +26,7 @@ import {
   recoveryCodesFileName,
   recoveryCodesText,
   refusalOf,
+  type ShownTotpStatus,
   type StoppedEnrollment,
   statusAfter,
   stoppedEnrollments,
@@ -81,8 +81,8 @@ type WriteEffect<Output> = {
   issuesRecoveryCodes: boolean;
   statusAfter?: (
     answer: Output,
-    shown: TotpStatus | undefined,
-  ) => TotpStatus | undefined;
+    shown: ShownTotpStatus | undefined,
+  ) => ShownTotpStatus | undefined;
 };
 
 export function useTotpWrite<Input, Output>(
@@ -96,7 +96,7 @@ export function useTotpWrite<Input, Output>(
       void queryClient.invalidateQueries({ queryKey, exact: true });
     }
   };
-  const { mutate, error, isPending } = useMutation({
+  const { mutate, error, isPending, reset } = useMutation({
     mutationFn: write,
     gcTime: 0,
     onSuccess: (answer) => {
@@ -118,6 +118,7 @@ export function useTotpWrite<Input, Output>(
   return {
     error,
     isPending,
+    reset,
     submit(
       input: Input,
       answered: {
@@ -226,6 +227,7 @@ export const recoveryCodesHeading: Heading = {
 type EnrollmentStep = {
   hold: TwoFactorHold;
   onChange: (next: Enrollment) => void;
+  onCancel?: () => void;
 };
 
 export function EnrollmentFlow({
@@ -273,7 +275,7 @@ function stopsWhenRefused(
   };
 }
 
-function PasswordStep({ hold, onChange }: EnrollmentStep) {
+function PasswordStep({ hold, onChange, onCancel }: EnrollmentStep) {
   const start = useTotpWrite(
     hold,
     (password: string) =>
@@ -309,6 +311,11 @@ function PasswordStep({ hold, onChange }: EnrollmentStep) {
       <Button type="submit" variant="primary" disabled={start.isPending}>
         Continue
       </Button>
+      {onCancel ? (
+        <Button disabled={start.isPending} onClick={onCancel}>
+          Cancel
+        </Button>
+      ) : null}
     </form>
   );
 }
@@ -317,6 +324,7 @@ function ConfirmStep({
   enrollment,
   hold,
   onChange,
+  onCancel,
 }: EnrollmentStep & { enrollment: TotpEnrollment }) {
   const enable = useTotpWrite(
     hold,
@@ -350,7 +358,13 @@ function ConfirmStep({
             onError: stopsWhenRefused("enable", onChange),
           })
         }
-      />
+      >
+        {onCancel ? (
+          <Button disabled={enable.isPending} onClick={onCancel}>
+            Cancel
+          </Button>
+        ) : null}
+      </CodeForm>
     </div>
   );
 }
