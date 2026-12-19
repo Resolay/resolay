@@ -415,3 +415,5 @@ CI fails when `openapi.json` or the migrations differ from what these commands g
 `pnpm e2e` starts an embedded Postgres and the built server on port 4319. Set `RESOLAY_E2E_PORT` to use another port. Install the browser once with `pnpm --filter @resolay/web exec playwright install chromium`. To run one file, name it, as in `pnpm e2e first-run`.
 
 To work on the web app with hot reload, start the server on port 3000 with `RESOLAY_PUBLIC_URL=http://localhost:5173`, then run `pnpm --filter @resolay/web dev`. Vite serves the app on port 5173 and forwards `/api` to the server.
+
+[TESTING.md](TESTING.md) describes the agent end-to-end test across two hosts and the agent outage test.

@@ -1,4 +1,5 @@
 services:
   resolay:
+    image: ${AGENT_E2E_IMAGE:-ghcr.io/resolay/resolay:latest}
     extra_hosts:
       - "host.docker.internal:host-gateway"
