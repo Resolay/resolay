@@ -7,6 +7,7 @@ import {
 import type { AddressInfo } from "node:net";
 import { text } from "node:stream/consumers";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
+import { type FakeLogin, fakeAuthentikLogin } from "./fake-authentik-login.ts";
 
 export type FakeUser = {
   sub: string;
@@ -35,8 +36,13 @@ export type FakeOidcProvider = {
   idTokenOverrides: Record<string, unknown>;
   userinfoRequests: number;
   discoveryRequests: number;
+  accessHeaderRequests: number;
   close(): Promise<void>;
 };
+
+export type FakeOidcOptions = { login?: FakeLogin<FakeUser> };
+
+const accessHeaders = ["cf-access-client-id", "cf-access-client-secret"];
 
 const clientId = "resolay-client";
 const clientSecret = "fake-client-secret-value";
@@ -83,7 +89,9 @@ function profileOf(user: FakeUser): Omit<FakeUser, "sub"> {
 
 export async function startFakeOidcProvider(
   applicationSlug: string,
+  options: FakeOidcOptions = {},
 ): Promise<FakeOidcProvider> {
+  const login = options.login ? fakeAuthentikLogin(options.login) : null;
   const { privateKey, publicKey } = await generateKeyPair("RS256");
   const jwk = {
     ...(await exportJWK(publicKey)),
@@ -118,6 +126,7 @@ export async function startFakeOidcProvider(
     idTokenOverrides: {},
     userinfoRequests: 0,
     discoveryRequests: 0,
+    accessHeaderRequests: 0,
     close: () =>
       new Promise((resolve, reject) =>
         server.close((error) => (error ? reject(error) : resolve())),
@@ -163,11 +172,16 @@ export async function startFakeOidcProvider(
     });
   }
 
-  function authorize(url: URL, response: ServerResponse) {
+  function authorize(
+    request: IncomingMessage,
+    url: URL,
+    response: ServerResponse,
+  ) {
     const query = url.searchParams;
     const scopes = (query.get("scope") ?? "").split(" ");
     const redirectUri = query.get("redirect_uri");
     const codeChallenge = query.get("code_challenge");
+    const signedIn = currentUser;
     if (
       query.get("client_id") !== clientId ||
       query.get("response_type") !== "code" ||
@@ -175,24 +189,30 @@ export async function startFakeOidcProvider(
       !scopes.includes("openid") ||
       !redirectUri ||
       !codeChallenge ||
-      !currentUser
+      (!login && !signedIn)
     ) {
       return respond(response, 400, { error: "invalid_request" });
     }
-    const code = randomBytes(16).toString("base64url");
-    codes.set(code, {
-      clientId,
-      redirectUri,
-      codeChallenge,
-      nonce: query.get("nonce"),
-      user: currentUser,
-    });
-    const callback = new URL(redirectUri);
-    callback.searchParams.set("code", code);
-    const state = query.get("state");
-    if (state !== null) callback.searchParams.set("state", state);
-    response.writeHead(302, { location: callback.href });
-    response.end();
+    const callbackFor = (user: FakeUser) => {
+      const code = randomBytes(16).toString("base64url");
+      codes.set(code, {
+        clientId,
+        redirectUri,
+        codeChallenge,
+        nonce: query.get("nonce"),
+        user,
+      });
+      const callback = new URL(redirectUri);
+      callback.searchParams.set("code", code);
+      const state = query.get("state");
+      if (state !== null) callback.searchParams.set("state", state);
+      return callback.href;
+    };
+    if (login) return login.begin(request, response, callbackFor);
+    if (signedIn) {
+      response.writeHead(302, { location: callbackFor(signedIn) });
+      response.end();
+    }
   }
 
   function userinfo(request: IncomingMessage, response: ServerResponse) {
@@ -205,7 +225,18 @@ export async function startFakeOidcProvider(
   }
 
   server.on("request", (request, response) => {
+    if (accessHeaders.some((name) => request.headers[name] !== undefined)) {
+      provider.accessHeaderRequests += 1;
+    }
     const url = new URL(request.url ?? "/", origin);
+    if (login?.handles(url)) {
+      void login
+        .handle(request, response, url)
+        .catch((error: unknown) =>
+          respond(response, 500, { error: String(error) }),
+        );
+      return;
+    }
     const route = `${request.method} ${url.origin}${url.pathname}`;
     const handled = {
       [`GET ${issuer}.well-known/openid-configuration`]: () => {
@@ -227,7 +258,7 @@ export async function startFakeOidcProvider(
         });
       },
       [`GET ${endpoints.jwks}`]: () => respond(response, 200, { keys: [jwk] }),
-      [`GET ${endpoints.authorize}`]: () => authorize(url, response),
+      [`GET ${endpoints.authorize}`]: () => authorize(request, url, response),
       [`POST ${endpoints.token}`]: () => token(request, response),
       [`GET ${endpoints.userinfo}`]: () => userinfo(request, response),
     }[route];
