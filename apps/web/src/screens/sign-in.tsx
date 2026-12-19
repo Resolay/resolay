@@ -6,18 +6,28 @@ import {
   type SsoDenyReason,
   ssoDenyDetail,
 } from "@resolay/schema";
+import { isProblem } from "@resolay/sdk";
 import {
   useMutation,
   useQueryClient,
   useSuspenseQuery,
 } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
+import { useState } from "react";
 import { api, instanceQuery, startSession } from "../api.ts";
 import { fieldErrors, localPath, textOf } from "../forms.ts";
 import { AuthCard } from "../ui/auth-card.tsx";
 import { Button, buttonStyles } from "../ui/button.tsx";
 import { ErrorAlert, FormAlert } from "../ui/form-alert.tsx";
 import { TextField } from "../ui/text-field.tsx";
+import { CodeField } from "../ui/two-factor.tsx";
+import { useFocusOnMount } from "../ui/use-focus-on-mount.ts";
+
+type SignInStep =
+  | { step: "password"; email: string }
+  | { step: "code"; email: string; password: string };
+
+type SignInAttempt = { email: string; password: string; code?: string };
 
 export function SignInScreen({
   redirect,
@@ -29,23 +39,50 @@ export function SignInScreen({
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const { data: instance } = useSuspenseQuery(instanceQuery);
+  const [shown, setShown] = useState<SignInStep>({
+    step: "password",
+    email: "",
+  });
   const signIn = useMutation({
-    mutationFn: (form: FormData) =>
-      api.request(loginRoute, {
-        body: {
-          email: textOf(form, "email"),
-          password: textOf(form, "password"),
-        },
-      }),
+    mutationFn: (body: SignInAttempt) => api.request(loginRoute, { body }),
     onSuccess: async (user) => {
       startSession(queryClient, user);
       await navigate({ href: localPath(redirect) ?? "/" });
     },
+    onError: (error, { email, password }) => {
+      if (isProblem(error, "totp-required")) {
+        setShown({ step: "code", email, password });
+      }
+    },
   });
-  const errors = fieldErrors(signIn.error);
+  const error = isProblem(signIn.error, "totp-required") ? null : signIn.error;
+  const errors = fieldErrors(error);
+  const title = `Sign in to ${instance.workspaceName ?? "Resolay"}`;
+
+  if (shown.step === "code") {
+    return (
+      <AuthCard title={title}>
+        <CodeStep
+          error={error}
+          pending={signIn.isPending}
+          onSubmit={(code) =>
+            signIn.mutate({
+              email: shown.email,
+              password: shown.password,
+              code,
+            })
+          }
+          onBack={() => {
+            signIn.reset();
+            setShown({ step: "password", email: shown.email });
+          }}
+        />
+      </AuthCard>
+    );
+  }
 
   return (
-    <AuthCard title={`Sign in to ${instance.workspaceName ?? "Resolay"}`}>
+    <AuthCard title={title}>
       {denied === undefined ? null : <SingleSignOnDenied reason={denied} />}
       <SingleSignOnLinks providers={instance.ssoProviders} />
       {instance.passwordSignIn ? (
@@ -53,7 +90,11 @@ export function SignInScreen({
           className="grid gap-4"
           onSubmit={(event) => {
             event.preventDefault();
-            signIn.mutate(new FormData(event.currentTarget));
+            const form = new FormData(event.currentTarget);
+            signIn.mutate({
+              email: textOf(form, "email"),
+              password: textOf(form, "password"),
+            });
           }}
         >
           <TextField
@@ -62,6 +103,7 @@ export function SignInScreen({
             type="email"
             required
             autoComplete="email"
+            defaultValue={shown.email}
             error={errors.get("/email")}
           />
           <TextField
@@ -72,13 +114,45 @@ export function SignInScreen({
             autoComplete="current-password"
             error={errors.get("/password")}
           />
-          <ErrorAlert error={signIn.error} />
+          <ErrorAlert error={error} />
           <Button type="submit" variant="primary" disabled={signIn.isPending}>
             Sign in
           </Button>
         </form>
       ) : null}
     </AuthCard>
+  );
+}
+
+function CodeStep({
+  error,
+  pending,
+  onSubmit,
+  onBack,
+}: {
+  error: Error | null;
+  pending: boolean;
+  onSubmit: (code: string) => void;
+  onBack: () => void;
+}) {
+  const code = useFocusOnMount<HTMLInputElement>();
+  return (
+    <form
+      className="grid gap-4"
+      onSubmit={(event) => {
+        event.preventDefault();
+        onSubmit(textOf(new FormData(event.currentTarget), "code").trim());
+      }}
+    >
+      <CodeField ref={code} accepts="totp-or-recovery-code" />
+      <ErrorAlert error={error} />
+      <Button type="submit" variant="primary" disabled={pending}>
+        Sign in
+      </Button>
+      <Button variant="ghost" onClick={onBack}>
+        Back
+      </Button>
+    </form>
   );
 }
 
