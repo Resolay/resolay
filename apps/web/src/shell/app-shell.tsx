@@ -34,7 +34,7 @@ import {
   meQuery,
   projectsQuery,
   totpQuery,
-  unreadInboxCountQuery,
+  unreadInboxBadgeQuery,
 } from "../api.ts";
 import { renewPushAtStart } from "../browser-push.ts";
 import { forgetComposeDraft } from "../compose-draft.ts";
@@ -314,13 +314,13 @@ const sidebarItem =
   "relative flex h-8 shrink-0 items-center gap-2 rounded-md px-2 text-[13px] font-medium text-ink-muted hover:bg-hover hover:text-ink aria-[current=page]:bg-tint aria-[current=page]:text-ink aria-[current=page]:before:absolute aria-[current=page]:before:inset-y-1.5 aria-[current=page]:before:left-0 aria-[current=page]:before:w-0.5 aria-[current=page]:before:rounded-full aria-[current=page]:before:bg-primary";
 
 function InboxLink() {
-  const { data: unread = 0 } = useQuery(unreadInboxCountQuery);
+  const { data: badge = null } = useQuery(unreadInboxBadgeQuery);
   return (
     <Link to="/inbox" className={sidebarItem}>
       Inbox{" "}
-      {unread === 0 ? null : (
+      {badge === null ? null : (
         <span className="ml-auto min-w-5 rounded-full bg-focus px-1.5 text-center text-[11px] font-semibold text-primary-ink tabular-nums">
-          {unread}
+          {badge}
           <span className="sr-only"> unread</span>
         </span>
       )}

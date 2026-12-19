@@ -466,7 +466,7 @@ function onlyMail(receiver: SmtpReceiver): ParsedMail {
   return parseMail(mail?.raw ?? "");
 }
 
-describe("exit criterion 5: email digests", () => {
+describe("email digests", () => {
   test("an unread notification sends one digest after the delay, grouped by task with task links, Settings and unsubscribe links, both parts, and both List-Unsubscribe headers, and nothing before the delay", async () => {
     const { workspace, project, ada, bob, receiver, dispatcher } =
       await emailTeam();
@@ -657,7 +657,7 @@ const lineOfCategory: Record<NotificationCategory, string> = {
   assignments: "ada assigned ENG-1 Alpha to you",
 };
 
-describe("exit criterion 3: the email column of the preference grid", () => {
+describe("the email column of the preference grid decides email delivery", () => {
   test.each(Object.keys(lineOfCategory) as NotificationCategory[])(
     "turning off email for %s alone stops exactly that category's email, and the Inbox still gets it",
     async (category) => {
