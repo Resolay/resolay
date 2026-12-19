@@ -7,6 +7,7 @@ import {
   withinWindow,
 } from "../db/sliding-window.ts";
 import { audit } from "./audit.ts";
+import type { ClientInfo } from "./sessions.ts";
 
 export const failureLimits = {
   "account-ip": 10,
@@ -22,7 +23,7 @@ const blockReason = "too-many-attempts";
 
 export type Attempt =
   | { action: "login"; detail: { email: string } }
-  | { action: "client-auth"; detail: { clientId: string } }
+  | { action: "clientAuth"; detail: { clientId: string } }
   | { action: "setup"; detail: Record<string, never> };
 
 function accountOf(attempt: Attempt): { field: string; value: string } | null {
@@ -40,7 +41,7 @@ const refusedAttempt = and(
 async function recordBlock(
   tx: Transaction,
   attempt: Attempt,
-  ip: string | null,
+  client: ClientInfo,
   limit: FailureLimit,
   sameKey: SQL | undefined,
 ): Promise<void> {
@@ -64,7 +65,7 @@ async function recordBlock(
   await audit(tx, {
     action: attempt.action,
     outcome: "denied",
-    ip,
+    client,
     detail: { ...attempt.detail, ...block },
   });
 }
@@ -72,8 +73,9 @@ async function recordBlock(
 export async function enforceFailureLimits(
   tx: Transaction,
   attempt: Attempt,
-  ip: string | null,
+  client: ClientInfo,
 ): Promise<number | null> {
+  const { ip } = client;
   const account = accountOf(attempt);
   if (account) {
     await lockWindowKey(tx, `${attempt.action}:account:${account.value}`);
@@ -97,17 +99,21 @@ export async function enforceFailureLimits(
     );
   }
   keys.push(["ip", and(sameAction, sameIp)]);
+  const countedAttempt =
+    attempt.action === "setup"
+      ? eq(authAudit.outcome, "failure")
+      : refusedAttempt;
   let retryAfter: number | null = null;
   for (const [limit, sameKey] of keys) {
     const blockedFor = await windowFullForSeconds(tx, {
       table: authAudit,
       at: authAudit.at,
-      counted: and(sameKey, refusedAttempt),
+      counted: and(sameKey, countedAttempt),
       limit: failureLimits[limit],
       minutes: failureWindowMinutes,
     });
     if (blockedFor === null) continue;
-    await recordBlock(tx, attempt, ip, limit, sameKey);
+    await recordBlock(tx, attempt, client, limit, sameKey);
     retryAfter = Math.max(retryAfter ?? 0, blockedFor);
   }
   return retryAfter;

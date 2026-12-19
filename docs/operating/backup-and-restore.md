@@ -147,6 +147,8 @@ The steps restore the dump into a second database first. The working database st
    docker compose port resolay 3000
    ```
 
+   After Compose has started, retry the readiness command until `/readyz` answers HTTP 200 with the exact JSON body `{"status":"ready"}`. It answers HTTP 503 while the database is unavailable or migrations are pending. Do not go on until it is ready; if it never becomes ready, read `docker compose logs resolay`.
+
    The last two commands must print `api` and `127.0.0.1:3000`. `--no-build` makes Compose run the image that `compose.yaml` names and never build one from the checkout.
 
 8. Redo what was done after the backup, as [What a restore rewinds](#what-a-restore-rewinds) describes. Do not go on before this is finished, for personal chat channels too.
@@ -232,7 +234,7 @@ With a new `RESOLAY_SECRET_KEY`, Resolay starts, but it cannot read any value th
 4. Resume the chat integrations that the lost key stopped, one at a time. Each failed send counted against the integration, and after the fourth one Resolay disabled it with the `disabledReason` `failing`. `GET /api/v1/projects/{key}/chat-integrations` and `GET /api/v1/me/chat-integrations` show the reason of each one.
    - Leave an integration alone when its reason is `paused`. A person paused it on purpose.
    - Resume an integration whose reason is `failing` with `PATCH /api/v1/chat-integrations/{id}` and `{ "disabledReason": null }`, after you checked that it failed because of the key. Resuming drops the messages that queued up, and the integration posts again from the events that follow.
-5. Rotate the signing secret of each webhook twice, with **Rotate secret** on the webhook's page under **Administration > API**, and give the second secret to its receiver. For 24 hours after a rotation, the previous secret also signs each delivery. After one rotation the previous secret is the one that the lost key encrypted, and every delivery fails. A rotation does not turn a webhook on or off.
+5. Rotate the signing secret of each webhook with **Rotate secret** on the webhook's page under **Administration > API**, and give the new secret to its receiver. The server cannot open the previous secret encrypted by the lost key, so deliveries use only the new secret. A rotation does not turn a webhook on or off.
 6. Turn on again the webhooks that the lost key stopped, one at a time. The webhook's page says why a webhook is off. Use **Enabled** only when the page says that Resolay disabled the webhook after failures, and leave a webhook that an admin turned off as it is.
 7. Replace the Web Push key pair. The command also deletes every push subscription:
 

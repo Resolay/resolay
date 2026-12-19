@@ -1,4 +1,11 @@
-import { EventsPage, Instance, Project, User } from "@resolay/schema";
+import {
+  AuditEntry,
+  EventsPage,
+  Instance,
+  Project,
+  page,
+  User,
+} from "@resolay/schema";
 import { describe, expect, test, vi } from "vitest";
 import * as secrets from "../src/auth/secrets.ts";
 import { prepareSetup } from "../src/auth/setup.ts";
@@ -160,13 +167,18 @@ describe("first-run setup", () => {
     const wrong = "not-the-token";
     const setup = (token: string, peer: string) =>
       send(app, "POST", "/api/v1/setup", { body: setupBody(token), peer });
+    const peer = "2001:db8:0:64::ffff";
+
+    await pool.query(
+      "INSERT INTO auth_audit (action, outcome, ip) VALUES ('setup', 'success', $1), ('setup', 'denied', $1)",
+      [peer],
+    );
 
     for (let attempt = 1; attempt <= failureLimits.ip; attempt++) {
       const peer = `2001:db8:0:64::${attempt.toString(16)}`;
       expect((await setup(wrong, peer)).status).toBe(403);
     }
 
-    const peer = "2001:db8:0:64::ffff";
     {
       using sameHash = vi.spyOn(secrets, "sameHash");
       using hashPassword = vi.spyOn(secrets, "hashPassword");
@@ -195,11 +207,13 @@ describe("first-run setup", () => {
 
   test("a wrong setup token is recorded in the auth audit without the token", async () => {
     const { app, db, pool } = await freshInstance();
-    await prepareSetup(db, null);
+    const token = (await prepareSetup(db, null)) as string;
     const peer = "198.51.100.7";
+    const userAgent = "setup-test-client";
     const sent = await send(app, "POST", "/api/v1/setup", {
       body: setupBody("wrong-setup-token"),
       peer,
+      headers: { "user-agent": userAgent },
     });
     expect(sent.status).toBe(403);
     const { rows } = await pool.query(
@@ -212,6 +226,30 @@ describe("first-run setup", () => {
         ip: peer,
         user_id: null,
         detail: {},
+      },
+    ]);
+
+    const completed = await send(app, "POST", "/api/v1/setup", {
+      body: setupBody(token),
+      peer: "198.51.100.8",
+    });
+    expect(completed.status).toBe(201);
+    const listed = await send(
+      app,
+      "GET",
+      `/api/v1/audit-entries?type=setup&ip=${peer}`,
+      { as: session(completed) },
+    );
+    expect(listed.status).toBe(200);
+    expect(page(AuditEntry).parse(listed.body).data).toEqual([
+      {
+        id: expect.any(String),
+        type: "setup",
+        createdAt: expect.any(String),
+        actor: null,
+        ip: peer,
+        metadata: { outcome: "failure" },
+        requestInformation: { userAgent },
       },
     ]);
   });

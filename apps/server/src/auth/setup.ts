@@ -13,6 +13,7 @@ import { actorCreated } from "../events/actor-events.ts";
 import { type EventActor, transactWithEvents } from "../events/log.ts";
 import { audit } from "./audit.ts";
 import { hashPassword, randomUrlToken, sameHash, sha256 } from "./secrets.ts";
+import type { ClientInfo } from "./sessions.ts";
 import { type Attempt, enforceFailureLimits } from "./throttle.ts";
 
 export async function prepareSetup(
@@ -51,7 +52,7 @@ export async function bootstrapWorkspace(
   db: Database,
   request: BootstrapRequest,
   proof:
-    | { kind: "setup-token"; token: string; ip: string | null }
+    | { kind: "setup-token"; token: string; client: ClientInfo }
     | { kind: "shell" },
 ): Promise<BootstrapResult> {
   const { result } = await transactWithEvents<BootstrapResult>(
@@ -63,12 +64,20 @@ export async function bootstrapWorkspace(
       }
       if (proof.kind === "setup-token") {
         const attempt: Attempt = { action: "setup", detail: {} };
-        const blockedFor = await enforceFailureLimits(tx, attempt, proof.ip);
+        const blockedFor = await enforceFailureLimits(
+          tx,
+          attempt,
+          proof.client,
+        );
         if (blockedFor !== null) {
           return { result: { outcome: "blocked", blockedFor }, events: [] };
         }
         if (!(stored && sameHash(stored.tokenHash, sha256(proof.token)))) {
-          await audit(tx, { ...attempt, outcome: "failure", ip: proof.ip });
+          await audit(tx, {
+            ...attempt,
+            outcome: "failure",
+            client: proof.client,
+          });
           return { result: { outcome: "invalid-token" }, events: [] };
         }
       }
@@ -104,6 +113,9 @@ export async function bootstrapWorkspace(
       await audit(tx, {
         action: "setup",
         outcome: "success",
+        ...(proof.kind === "shell"
+          ? { actorId: null }
+          : { actorId: created.user.id, client: proof.client }),
         userId: created.user.id,
         detail: { via: proof.kind },
       });

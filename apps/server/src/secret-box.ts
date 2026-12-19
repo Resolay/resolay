@@ -43,6 +43,13 @@ export function open(key: SecretKey, sealed: Buffer): string {
   ]).toString("utf8");
 }
 
+export function isSecretAuthenticationFailure(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    error.message === "Unsupported state or unable to authenticate data"
+  );
+}
+
 export function keyedHash(
   key: SecretKey,
   purpose: string,

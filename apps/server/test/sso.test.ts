@@ -219,7 +219,7 @@ async function auditRows(workspace: Workspace, action: string) {
 
 async function ssoAttempts(workspace: Workspace) {
   const { rows } = await workspace.pool.query(
-    "SELECT action, outcome, user_id, provider_id, detail FROM auth_audit WHERE action IN ('sso-login', 'sso-link') ORDER BY at, id",
+    "SELECT action, outcome, user_id, provider_id, detail FROM auth_audit WHERE action IN ('ssoLogin', 'ssoLink') ORDER BY at, id",
   );
   return rows;
 }
@@ -466,7 +466,7 @@ describe.each(presetsUnderTest)("single sign-on with $name", (subject) => {
     expect(await accountRowCounts(workspace)).toEqual(before);
     expect(await ssoAttempts(workspace)).toEqual([
       {
-        action: "sso-login",
+        action: "ssoLogin",
         outcome: "denied",
         user_id: null,
         provider_id: await providerIdOf(workspace, "corp"),
@@ -489,7 +489,7 @@ describe.each(presetsUnderTest)("single sign-on with $name", (subject) => {
     expect(await accountRowCounts(workspace)).toEqual(before);
     expect(await ssoAttempts(workspace)).toEqual([
       {
-        action: "sso-link",
+        action: "ssoLink",
         outcome: "denied",
         user_id: ada.id,
         provider_id: await providerIdOf(workspace, "corp"),
@@ -498,7 +498,7 @@ describe.each(presetsUnderTest)("single sign-on with $name", (subject) => {
     ]);
   });
 
-  test("a callback in a browser that never started a sign-in is refused", async () => {
+  test("a callback without its flow cookie is refused and writes no audit entry", async () => {
     const workspace = await workspaceWithSso(jitForAll);
     idp.signInAs(nora);
     const attempt = await ssoRoundTrip(workspace.app, { dropFlowCookie: true });
@@ -506,6 +506,7 @@ describe.each(presetsUnderTest)("single sign-on with $name", (subject) => {
     expect(attempt.body).toMatchObject({
       type: "urn:resolay:problem:sso-flow-missing",
     });
+    expect(await ssoAttempts(workspace)).toEqual([]);
     expect(await rowCount(workspace, "app_user")).toBe(1);
   });
 
@@ -546,7 +547,7 @@ describe.each(presetsUnderTest)("single sign-on with $name", (subject) => {
     expect(
       await rowCount(
         workspace,
-        "auth_audit WHERE action = 'sso-login' AND outcome = 'failure'",
+        "auth_audit WHERE action = 'ssoLogin' AND outcome = 'failure'",
       ),
     ).toBe(1);
   });
@@ -583,7 +584,7 @@ describe.each(presetsUnderTest)("single sign-on with $name", (subject) => {
     expect(user.id).toBe(mia.id);
     expect(user.role).toBe("member");
     const { rows } = await workspace.pool.query(
-      "SELECT outcome, user_id, detail->>'decision' AS decision FROM auth_audit WHERE action = 'sso-login'",
+      "SELECT outcome, user_id, detail->>'decision' AS decision FROM auth_audit WHERE action = 'ssoLogin'",
     );
     expect(rows).toEqual([
       { outcome: "success", user_id: mia.id, decision: "link-by-email" },
@@ -616,7 +617,7 @@ describe.each(presetsUnderTest)("single sign-on with $name", (subject) => {
     expectDenied(attempt, "password-only");
     expect(await rowCount(workspace, "user_identity")).toBe(0);
     const { rows } = await workspace.pool.query(
-      "SELECT a.outcome, a.detail->>'reason' AS reason FROM auth_audit a JOIN app_user u ON u.actor_id = a.user_id WHERE u.break_glass AND a.action = 'sso-login'",
+      "SELECT a.outcome, a.detail->>'reason' AS reason FROM auth_audit a JOIN app_user u ON u.actor_id = a.user_id WHERE u.break_glass AND a.action = 'ssoLogin'",
     );
     expect(rows).toEqual([{ outcome: "denied", reason: "password-only" }]);
   });
@@ -644,7 +645,7 @@ describe.each(presetsUnderTest)("single sign-on with $name", (subject) => {
     expect(
       await rowCount(
         workspace,
-        "auth_audit WHERE action = 'sso-link' AND outcome = 'denied'",
+        "auth_audit WHERE action = 'ssoLink' AND outcome = 'denied'",
       ),
     ).toBe(1);
   });
@@ -758,7 +759,7 @@ describe.each(presetsUnderTest)("single sign-on with $name", (subject) => {
     }
     expect(await accountRowCounts(workspace)).toEqual(before);
     const refusal = {
-      action: "sso-link",
+      action: "ssoLink",
       outcome: "denied",
       user_id: ada.id,
       provider_id: await providerIdOf(workspace, "corp"),
@@ -777,7 +778,7 @@ describe.each(presetsUnderTest)("single sign-on with $name", (subject) => {
     expect(await accountRowCounts(workspace)).toEqual(before);
     expect(await ssoAttempts(workspace)).toEqual([
       {
-        action: "sso-login",
+        action: "ssoLogin",
         outcome: "denied",
         user_id: null,
         provider_id: await providerIdOf(workspace, "corp"),
@@ -800,7 +801,7 @@ describe.each(presetsUnderTest)("single sign-on with $name", (subject) => {
     expect(await accountRowCounts(workspace)).toEqual(before);
     expect(await ssoAttempts(workspace)).toEqual([
       {
-        action: "sso-link",
+        action: "ssoLink",
         outcome: "denied",
         user_id: ada.id,
         provider_id: await providerIdOf(workspace, "corp"),
@@ -823,7 +824,7 @@ describe.each(presetsUnderTest)("single sign-on with $name", (subject) => {
     expect(await accountRowCounts(workspace)).toEqual(before);
     expect(await ssoAttempts(workspace)).toEqual([
       {
-        action: "sso-link",
+        action: "ssoLink",
         outcome: "denied",
         user_id: ada.id,
         provider_id: null,
@@ -851,7 +852,7 @@ describe.each(presetsUnderTest)("single sign-on with $name", (subject) => {
     expect(await identitiesOf(workspace, adaSession)).toMatchObject([
       { subject: "idp-ada" },
     ]);
-    expect(await auditRows(workspace, "sso-link")).toEqual([
+    expect(await auditRows(workspace, "ssoLink")).toEqual([
       {
         outcome: "success",
         user_id: ada.id,
@@ -977,7 +978,7 @@ describe.each(presetsUnderTest)("single sign-on with $name", (subject) => {
       "identity-in-use",
     );
     expect(await identitiesOf(workspace, adaSession)).toEqual([]);
-    expect(await auditRows(workspace, "sso-link")).toEqual([
+    expect(await auditRows(workspace, "ssoLink")).toEqual([
       {
         outcome: "denied",
         user_id: ada.id,
@@ -1009,7 +1010,7 @@ describe.each(presetsUnderTest)("single sign-on with $name", (subject) => {
     });
     expectLinkResult(attempt, "failed");
     expect(await identitiesOf(workspace, adaSession)).toEqual([]);
-    expect(await auditRows(workspace, "sso-link")).toMatchObject([
+    expect(await auditRows(workspace, "ssoLink")).toMatchObject([
       { outcome: "failure", user_id: ada.id },
     ]);
   });
@@ -1030,7 +1031,7 @@ describe.each(presetsUnderTest)("single sign-on with $name", (subject) => {
     });
     expectDenied(await ssoRoundTrip(workspace.app), "provider-already-linked");
     expect(await rowCount(workspace, "user_identity")).toBe(1);
-    expect(await auditRows(workspace, "sso-login")).toEqual([
+    expect(await auditRows(workspace, "ssoLogin")).toEqual([
       {
         outcome: "success",
         user_id: mia.id,
@@ -1452,7 +1453,7 @@ describe.each(presetsUnderTest)("single sign-on with $name", (subject) => {
     expect(await identitiesOf(workspace, noraSession)).toMatchObject([
       { id: second?.id },
     ]);
-    expect(await auditRows(workspace, "sso-unlink")).toEqual([
+    expect(await auditRows(workspace, "ssoUnlink")).toEqual([
       {
         outcome: "success",
         user_id: noraUser.id,
@@ -1506,7 +1507,7 @@ describe.each(presetsUnderTest)("single sign-on with $name", (subject) => {
       type: "urn:resolay:problem:last-sign-in-method",
     });
     expect(await rowCount(workspace, "user_identity")).toBe(2);
-    expect(await auditRows(workspace, "sso-unlink")).toEqual([
+    expect(await auditRows(workspace, "ssoUnlink")).toEqual([
       {
         outcome: "denied",
         user_id: mia.id,
