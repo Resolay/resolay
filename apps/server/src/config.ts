@@ -47,6 +47,8 @@ const Environment = z.object({
   PORT: z.coerce.number().int().min(1).max(65535).default(3000),
 });
 
+export const environmentVariables = Object.keys(Environment.shape);
+
 export type EmailConfig = { smtpUrl: URL; from: string };
 
 export type Config = {
