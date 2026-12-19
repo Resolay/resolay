@@ -83,6 +83,7 @@ test("an admin invites a member and copies the link shown once, and after the pe
     "Name",
     "Role",
     "Status",
+    "Two-factor",
     "Joined",
     "Actions",
   ]);
@@ -389,7 +390,7 @@ test("with password sign-in on, the invite dialog adds no sign-in note", async (
   await expect(dialog.getByText("Password sign-in is off")).toHaveCount(0);
 });
 
-test("at 390 pixels wide the Members page does not scroll sideways, shows each person's email under their name, and a row's actions open", async ({
+test("at 390 pixels wide the Members page does not scroll sideways, shows each person's email and two-factor state under their name, and a row's actions open", async ({
   page,
 }) => {
   const { api, project } = await workspace();
@@ -416,6 +417,7 @@ test("at 390 pixels wide the Members page does not scroll sideways, shows each p
     "Actions",
   ]);
   await expect(row.getByText(reader.user.email, { exact: true })).toBeVisible();
+  await expect(row.getByText("Two-factor off", { exact: true })).toBeVisible();
   await expectNoHorizontalScroll(page);
   expect(
     await table.evaluate(

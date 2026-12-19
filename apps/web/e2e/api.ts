@@ -16,7 +16,7 @@ export function answered(page: Page, method: string, path: RegExp) {
 }
 
 export async function signedInApi(
-  credentials: { email: string; password: string },
+  credentials: { email: string; password: string; code?: string },
   address: string = ownAddress(),
 ): Promise<Client> {
   let session: string | null = null;

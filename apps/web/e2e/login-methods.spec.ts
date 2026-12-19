@@ -167,7 +167,7 @@ test("adding an identity provider with password sign-in unchecked adds it and tu
       await form.getByLabel("Display name", { exact: true }).fill(slug);
       await form
         .getByLabel("Issuer URL", { exact: true })
-        .fill("https://added.example.test");
+        .fill("https://203.0.113.24");
       await form.getByLabel("Client ID", { exact: true }).fill("added-client");
       await form
         .getByLabel("Client secret", { exact: true })

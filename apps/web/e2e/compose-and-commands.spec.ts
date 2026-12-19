@@ -544,6 +544,7 @@ test("on a task, the command menu opens the status and priority pickers, subscri
   await expect(trigger).toBeFocused();
 
   await page.setViewportSize({ width: 390, height: 844 });
+  await page.reload();
   await expect(
     page.getByRole("button", { name: "Properties" }),
   ).toHaveAttribute("aria-expanded", "false");

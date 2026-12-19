@@ -18,6 +18,8 @@ export function ownAddress(): string {
   return `2001:db8:${group()}:${group()}::1`;
 }
 
+export const anAddressOfItsOwn = /^2001:db8:[0-9a-f]{1,4}:[0-9a-f]{1,4}::1$/;
+
 export const setupToken = "e2e-setup-token-0123456789";
 
 export const secretKeyVariable = "RESOLAY_E2E_SECRET_KEY";

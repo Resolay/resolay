@@ -118,6 +118,9 @@ export const setupRoute = createRoute({
     400: validationResponse,
     403: problemResponse("The setup token is wrong."),
     404: problemResponse("Setup is already complete."),
+    429: problemResponse(
+      "Too many wrong setup tokens from this address. The `Retry-After` header gives the number of seconds to wait.",
+    ),
   },
 });
 

@@ -1,12 +1,12 @@
 import { randomUUID } from "node:crypto";
-import { expect, type Locator, type Page, test } from "@playwright/test";
 import { type Project, updateUserRoute } from "@resolay/schema";
 import type { Client } from "@resolay/sdk";
 import { signedInApi } from "./api.ts";
-import { admin } from "./instance.ts";
+import { admin, anAddressOfItsOwn } from "./instance.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, type Reader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
+import { expect, type Locator, type Page, test } from "./test.ts";
 import { openSettings } from "./workspace-menu.ts";
 
 async function newAdmin(api: Client, project: Project): Promise<Reader> {
@@ -86,7 +86,7 @@ test("an admin sees six fractional digits and a visible muted time alongside ent
   await expect(cellOf(roleChange, "Actor")).toContainText(
     changer.user.displayName,
   );
-  await expect(cellOf(roleChange, "IP")).toHaveText(/^(::ffff:)?127\.0\.0\.1$/);
+  await expect(cellOf(roleChange, "IP")).toHaveText(anAddressOfItsOwn);
   const changeMetadata = cellOf(roleChange, "Metadata");
   await expect(
     changeMetadata.getByText("Success", { exact: true }),

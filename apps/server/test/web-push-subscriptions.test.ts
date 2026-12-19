@@ -216,6 +216,12 @@ describe("registering a push subscription", () => {
       "http://push.example.test/send/1",
     ],
     ["https to a private address", "https://127.0.0.2/send/1"],
+    ["https to a private address in octal notation", "https://0177.0.0.2/s"],
+    ["https to a private address in decimal notation", "https://2130706434/s"],
+    ["https to a private address in hex notation", "https://0x7f000002/s"],
+    ["https to a private address in short notation", "https://127.2/s"],
+    ["https to an IPv4-compatible IPv6 address", "https://[::7f00:2]/s"],
+    ["https to a NAT64 address", "https://[64:ff9b::7f00:2]/s"],
   ];
 
   test.each(blocked)(

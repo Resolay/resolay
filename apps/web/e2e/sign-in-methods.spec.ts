@@ -136,6 +136,23 @@ test("a person whose only way in is one provider sees why its Unlink is disabled
   });
 });
 
+test("a person without a password sees no two-factor authentication section, since it adds a code to password sign-in", async ({
+  page,
+}) => {
+  await withProvider(async ({ displayName }) => {
+    idp.signInAs(newcomer());
+    await continueWith(page, displayName);
+    await expect(page.getByRole("heading", { name: "My tasks" })).toBeVisible();
+    await openSignInMethods(page);
+    await expect(
+      page.getByRole("heading", { name: "Personal API keys" }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("region", { name: "Two-factor authentication" }),
+    ).toHaveCount(0);
+  });
+});
+
 test("linking an identity that already belongs to another account returns to Security & access with the reason", async ({
   page,
   browser,
