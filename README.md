@@ -35,13 +35,13 @@ Open that URL to create the workspace and its first admin. [Install with Docker 
 
 The documentation is in [`docs/`](docs/index.md).
 
-| Topic                   | Pages                                                                                                                                                                                                                                         |
-| ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Install                 | [Docker Compose](docs/install/docker-compose.md), [reverse proxy and TLS](docs/install/reverse-proxy.md), [configuration](docs/install/configuration.md), [first run](docs/install/first-run.md)                                              |
-| Sign-in                 | [Password sign-in](docs/sign-in/password.md), [break-glass](docs/sign-in/break-glass.md), [single sign-on](docs/sso/index.md) with [Authentik](docs/sso/authentik.md), [Generic OIDC](docs/sso/generic-oidc.md), and [SAML](docs/sso/saml.md) |
-| Use Resolay             | [Web app](docs/guide/web-app.md), [projects](docs/guide/projects.md), [tasks](docs/guide/tasks.md)                                                                                                                                            |
-| Agents and integrations | [Agents](docs/agents.md), [events and webhooks](docs/webhooks.md), [chat notifications](docs/chat-notifications.md), [MCP](docs/mcp.md), [SDK](docs/sdk.md), [CLI](docs/cli.md), [API](docs/api.md)                                           |
-| Operate                 | [Server commands](docs/operating/server-commands.md), [upgrade](docs/operating/upgrade.md), [backup and restore](docs/operating/backup-and-restore.md)                                                                                        |
+| Topic                   | Pages                                                                                                                                                                                                                                          |
+| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Install                 | [Docker Compose](docs/install/docker-compose.md), [reverse proxy and TLS](docs/install/reverse-proxy.md), [configuration](docs/install/configuration.md), [first run](docs/install/first-run.md)                                               |
+| Sign-in                 | [Password sign-in](docs/sign-in/password.md), [break-glass](docs/sign-in/break-glass.md), [single sign-on](docs/sso/index.md) with [Authentik](docs/sso/authentik.md), [Generic OIDC](docs/sso/generic-oidc.md), and [SAML](docs/sso/saml.md)  |
+| Use Resolay             | [Web app](docs/guide/web-app.md), [projects](docs/guide/projects.md), [tasks](docs/guide/tasks.md)                                                                                                                                             |
+| Agents and integrations | [Agents](docs/agents.md), [events and webhooks](docs/webhooks.md), [chat notifications](docs/chat-notifications.md), [MCP](docs/mcp.md), [SDK](docs/sdk.md), [CLI](docs/cli.md), [API](docs/api.md)                                            |
+| Operate                 | [Server commands](docs/operating/server-commands.md), [audit log](docs/operating/audit-log.md), [upgrade](docs/operating/upgrade.md), [backup and restore](docs/operating/backup-and-restore.md), [verifying images](docs/verifying-images.md) |
 
 ## Project
 

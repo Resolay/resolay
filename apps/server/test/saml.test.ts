@@ -177,7 +177,7 @@ async function accountRows(workspace: Workspace) {
 
 async function lastAttempt(workspace: Workspace) {
   const { rows } = await workspace.pool.query(
-    "SELECT action, outcome, user_id, provider_id, detail FROM auth_audit WHERE action IN ('sso-login', 'sso-link') ORDER BY at DESC, id DESC LIMIT 1",
+    "SELECT action, outcome, user_id, provider_id, detail FROM auth_audit WHERE action IN ('ssoLogin', 'ssoLink') ORDER BY at DESC, id DESC LIMIT 1",
   );
   return rows[0];
 }
@@ -240,7 +240,7 @@ describe("SAML sign-in started from Resolay", () => {
     );
     expect(await rowCount(workspace, "saml_request")).toBe(0);
     expect(await lastAttempt(workspace)).toMatchObject({
-      action: "sso-login",
+      action: "ssoLogin",
       outcome: "success",
       user_id: user.id,
       provider_id: workspace.providerId,
@@ -339,7 +339,7 @@ describe("a SAML response is accepted once", () => {
     expectDenied(replayed, "response-refused");
     expect(await accountRows(workspace)).toEqual(before);
     expect(await lastAttempt(workspace)).toMatchObject({
-      action: "sso-login",
+      action: "ssoLogin",
       outcome: "denied",
       user_id: null,
       detail: { reason: "response-refused" },
@@ -498,7 +498,7 @@ describe("a SAML response belongs to the browser that started it", () => {
     expectDenied(posted, "state-mismatch");
     expect(await accountRows(workspace)).toEqual(before);
     expect(await lastAttempt(workspace)).toMatchObject({
-      action: "sso-login",
+      action: "ssoLogin",
       outcome: "denied",
       provider_id: workspace.providerId,
       detail: { reason: "state-mismatch" },
@@ -659,7 +659,7 @@ describe("every check on a SAML response refuses before account resolution", () 
     expect(await accountRows(workspace)).toEqual(before);
     const attempt = await lastAttempt(workspace);
     expect(attempt).toMatchObject({
-      action: "sso-login",
+      action: "ssoLogin",
       outcome: "denied",
       user_id: null,
       provider_id: workspace.providerId,
@@ -1264,7 +1264,7 @@ describe("linking a SAML identity from Security & access", () => {
     expectDenied(finished, "session-changed");
     expect(await rowCount(workspace, "user_identity")).toBe(0);
     expect(await lastAttempt(workspace)).toMatchObject({
-      action: "sso-link",
+      action: "ssoLink",
       outcome: "denied",
       user_id: mia.id,
       detail: { reason: "session-changed" },
@@ -1345,7 +1345,7 @@ describe("linking a SAML identity from Security & access", () => {
       { subject: "nora@example.com", provider: { slug } },
     ]);
     expect(await lastAttempt(workspace)).toMatchObject({
-      action: "sso-link",
+      action: "ssoLink",
       outcome: "success",
       user_id: mia.id,
       detail: { decision: "link-to-caller" },
@@ -1372,7 +1372,7 @@ describe("linking a SAML identity from Security & access", () => {
     expectDenied(posted, "session-changed");
     expect(await rowCount(workspace, "user_identity")).toBe(0);
     expect(await lastAttempt(workspace)).toMatchObject({
-      action: "sso-link",
+      action: "ssoLink",
       outcome: "denied",
       user_id: mia.id,
       detail: { reason: "session-changed" },

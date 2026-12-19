@@ -47,8 +47,10 @@ const sidebar = [
     text: "Operate",
     items: [
       { text: "Server commands", link: "/operating/server-commands" },
+      { text: "Audit log", link: "/operating/audit-log" },
       { text: "Upgrade", link: "/operating/upgrade" },
       { text: "Backup and restore", link: "/operating/backup-and-restore" },
+      { text: "Verifying images", link: "/verifying-images" },
     ],
   },
 ];

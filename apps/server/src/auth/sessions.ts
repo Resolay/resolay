@@ -30,8 +30,12 @@ export async function startSession(
 export async function endSession(
   db: Queryable,
   sessionId: string,
-): Promise<void> {
-  await db.delete(webSession).where(eq(webSession.idHash, sha256(sessionId)));
+): Promise<boolean> {
+  const ended = await db
+    .delete(webSession)
+    .where(eq(webSession.idHash, sha256(sessionId)))
+    .returning({ idHash: webSession.idHash });
+  return ended.length > 0;
 }
 
 export async function endSessionsOf(

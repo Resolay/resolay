@@ -107,7 +107,7 @@ export function resolveCaller(
   };
 }
 
-async function callerOfBearer(
+export async function callerOfBearer(
   db: Database,
   authorization: string,
 ): Promise<Caller | null> {

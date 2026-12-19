@@ -43,11 +43,11 @@ export function ssoCompletion({
     detail: Record<string, unknown>,
   ) =>
     audit(db, {
-      action: intent.kind === "link" ? "sso-link" : "sso-login",
+      action: intent.kind === "link" ? "ssoLink" : "ssoLogin",
       outcome,
       userId: intent.kind === "link" ? intent.userId : null,
       providerId,
-      ip: clientInfo(c).ip,
+      client: clientInfo(c),
       detail,
     });
 

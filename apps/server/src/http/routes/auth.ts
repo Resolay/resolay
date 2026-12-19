@@ -114,6 +114,7 @@ export function registerAuthRoutes(
     const result = await bootstrapWorkspace(db, request, {
       kind: "setup-token",
       token,
+      client: clientInfo(c),
     });
     switch (result.outcome) {
       case "already-complete":
@@ -133,7 +134,7 @@ export function registerAuthRoutes(
     const client = clientInfo(c);
     const throttled: Attempt = { action: "login", detail: { email } };
     const attempt = await db.transaction(async (tx): Promise<LoginAttempt> => {
-      const blockedFor = await enforceFailureLimits(tx, throttled, client.ip);
+      const blockedFor = await enforceFailureLimits(tx, throttled, client);
       if (blockedFor !== null) return { outcome: "blocked", blockedFor };
       const [account] = await tx
         .select({ ...userColumns, passwordHash: appUser.passwordHash })
@@ -150,9 +151,11 @@ export function registerAuthRoutes(
       const verdict = loginVerdict(account, hashMatches, passwordSignIn);
       await audit(tx, {
         action: "login",
-        outcome: verdict.outcome,
+        ...(verdict.outcome === "success"
+          ? { outcome: verdict.outcome, actorId: verdict.account.id }
+          : { outcome: verdict.outcome }),
         userId: account?.id ?? null,
-        ip: client.ip,
+        client,
         detail: {
           ...throttled.detail,
           ...(verdict.outcome === "denied" && { reason: verdict.reason }),
@@ -191,11 +194,7 @@ export function registerAuthRoutes(
     const attempt = await db.transaction(
       async (tx): Promise<SignInLinkAttempt> => {
         const used = await useSignInLink(tx, token);
-        await audit(tx, {
-          action: "login",
-          ip: client.ip,
-          ...signInLinkAudit(used),
-        });
+        await audit(tx, signInLinkAudit(used, client));
         if (used.outcome !== "accepted") return { outcome: "unusable" };
         const sessionId = await startSession(tx, used.account.id, client);
         return {
@@ -211,9 +210,19 @@ export function registerAuthRoutes(
   });
 
   app.openapi(logoutRoute, async (c) => {
-    const credential = c.get("caller")?.credential;
-    if (credential?.kind === "session") {
-      await endSession(db, credential.sessionId);
+    const caller = c.get("caller");
+    if (caller?.credential.kind === "session") {
+      const { sessionId } = caller.credential;
+      await db.transaction(async (tx) => {
+        if (!(await endSession(tx, sessionId))) return;
+        await audit(tx, {
+          action: "logout",
+          outcome: "success",
+          actorId: caller.actor.id,
+          userId: caller.actor.id,
+          client: clientInfo(c),
+        });
+      });
     }
     clearSessionCookie(c);
     return c.body(null, 204);

@@ -19,13 +19,16 @@ import {
 } from "./caller.ts";
 import type { TrustedProxies } from "./client-address.ts";
 import { problem, validationHook } from "./problem.ts";
+import { requestBodyLimit } from "./request-body-limit.ts";
 import { registerAgentRoutes } from "./routes/agents.ts";
+import { registerAuditRoutes } from "./routes/audit.ts";
 import { registerAuthRoutes } from "./routes/auth.ts";
 import { registerChatIntegrationRoutes } from "./routes/chat-integrations.ts";
 import { registerCommentRoutes } from "./routes/comments.ts";
 import { registerEventRoutes } from "./routes/events.ts";
 import { registerIdentityProviderRoutes } from "./routes/identity-providers.ts";
 import { registerLabelRoutes } from "./routes/labels.ts";
+import { registerMcpRoutes } from "./routes/mcp.ts";
 import { registerNotificationRoutes } from "./routes/notifications.ts";
 import { registerOAuthRoutes } from "./routes/oauth.ts";
 import { registerProjectRoutes } from "./routes/projects.ts";
@@ -65,6 +68,13 @@ export function createApp(dependencies: AppDependencies) {
     return problem(c, "internal");
   });
 
+  app.use("/oauth/*", async (c, next) => {
+    await next();
+    c.header("Cache-Control", "no-store");
+    c.header("Pragma", "no-cache");
+  });
+  app.use(requestBodyLimit);
+
   app.openapi(healthzRoute, (c) => c.json({ status: "ok" as const }, 200));
 
   app.openapi(readyzRoute, async (c) => {
@@ -84,6 +94,7 @@ export function createApp(dependencies: AppDependencies) {
   app.openapi(openApiDocumentRoute, (c) => c.json(document, 200));
 
   registerOAuthRoutes(app, dependencies);
+  registerMcpRoutes(app, dependencies);
 
   app.use(
     "/api/v1/*",
@@ -110,6 +121,7 @@ export function createApp(dependencies: AppDependencies) {
   registerSsoRoutes(app, dependencies);
   registerSamlRoutes(app, dependencies);
   registerIdentityProviderRoutes(app, dependencies);
+  registerAuditRoutes(app, dependencies);
   app.all("/api/*", (c) => problem(c, "not-found"));
 
   if (dependencies.webApp) serveWebApp(app, dependencies.webApp);

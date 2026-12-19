@@ -10,7 +10,8 @@ import {
   setUpWorkspace,
 } from "./fixtures.ts";
 
-const adminPath = /^\/api\/v1\/(invites|users|admin|webhooks|agents)(\/|$)/;
+const adminPath =
+  /^\/api\/v1\/(invites|users|admin|webhooks|agents|audit-entries|audit-entry-types)(\/|$)/;
 
 const adminRoutes = contractRoutes.filter(
   ({ method, path }) =>
@@ -61,6 +62,8 @@ const validBodies: Record<string, unknown> = {
   getAgentWebhook: undefined,
   setAgentWebhook: { url: "https://hooks.example.test/agent" },
   deleteAgentWebhook: undefined,
+  listAuditEntries: undefined,
+  listAuditEntryTypes: undefined,
 };
 
 test("every admin route has a valid request in this boundary test", () => {
@@ -69,7 +72,7 @@ test("every admin route has a valid request in this boundary test", () => {
   );
 });
 
-test("a member session, a member token and an agent token get 403 from every invites, users, admin, webhooks and agents route and from PATCH /workspace", async () => {
+test("a member session, a member token and an agent token get 403 from every invites, users, admin, webhooks, agents and audit route and from PATCH /workspace", async () => {
   const workspace = await setUpWorkspace();
   const mia = await addUser(workspace, "mia");
   const coder = await addAgent(workspace, "coder");

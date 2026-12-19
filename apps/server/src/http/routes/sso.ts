@@ -208,11 +208,11 @@ export function registerSsoRoutes(
     const { user } = auth;
     if (user.breakGlass) {
       await audit(db, {
-        action: "sso-link",
+        action: "ssoLink",
         outcome: "denied",
         userId: user.id,
         providerId: provider.id,
-        ip: clientInfo(c).ip,
+        client: clientInfo(c),
         detail: { reason: "password-only" },
       });
       return problem(c, "sso-denied", {
@@ -327,24 +327,24 @@ export function registerSsoRoutes(
       if (!paths || !target) return "not-found" as const;
       const passwordSignIn = await passwordSignInOf(tx);
       const record = (
-        outcome: "success" | "denied",
+        result: { outcome: "success"; actorId: string } | { outcome: "denied" },
         detail: Record<string, unknown> = {},
       ) =>
         audit(tx, {
-          action: "sso-unlink",
-          outcome,
+          action: "ssoUnlink",
+          ...result,
           userId,
           providerId: target.providerId,
-          ip: clientInfo(c).ip,
+          client: clientInfo(c),
           detail: { identityId: id, ...detail },
         });
       if (!canSignInWithout(paths, passwordSignIn, (ref) => ref.id === id)) {
-        await record("denied", { reason: "last-sign-in-method" });
+        await record({ outcome: "denied" }, { reason: "last-sign-in-method" });
         return "last-sign-in-method" as const;
       }
       await tx.delete(userIdentity).where(eq(userIdentity.id, id));
       await countEarliestIdentityAtProvider(tx, userId, target.providerId);
-      await record("success");
+      await record({ outcome: "success", actorId: userId });
       return "unlinked" as const;
     });
     if (outcome !== "unlinked") return problem(c, outcome);

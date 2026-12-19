@@ -362,17 +362,18 @@ export function registerIdentityProviderRoutes(
             .returning(),
         );
         await audit(tx, {
-          action: "identity-provider-change",
+          action: "identityProviderChange",
           outcome: "success",
+          actorId: auth.user.id,
           userId: auth.user.id,
           providerId: row.id,
-          ip: clientInfo(c).ip,
+          client: clientInfo(c),
           detail: { change: "create", slug: row.slug },
         });
         if (passwordSignIn !== undefined) {
           const applied = await applyPasswordSignIn(tx, passwordSignIn, {
             userId: auth.user.id,
-            ip: clientInfo(c).ip,
+            client: clientInfo(c),
           });
           if (applied === "sign-in-lockout") throw new SignInLockout();
         }
@@ -436,11 +437,12 @@ export function registerIdentityProviderRoutes(
           .returning(),
       );
       await audit(tx, {
-        action: "identity-provider-change",
+        action: "identityProviderChange",
         outcome: "success",
+        actorId: auth.user.id,
         userId: auth.user.id,
         providerId: id,
-        ip: clientInfo(c).ip,
+        client: clientInfo(c),
         detail: {
           change: "update",
           slug: current.slug,
@@ -511,11 +513,12 @@ export function registerIdentityProviderRoutes(
           .returning(),
       );
       await audit(tx, {
-        action: "identity-provider-change",
+        action: "identityProviderChange",
         outcome: "success",
+        actorId: auth.user.id,
         userId: auth.user.id,
         providerId: id,
-        ip: clientInfo(c).ip,
+        client: clientInfo(c),
         detail: { change: "refresh-metadata", slug: current.slug },
       });
       return parseProviderRow(saved);
@@ -565,11 +568,12 @@ export function registerIdentityProviderRoutes(
       if (stranded > 0) return { kind: "stranding", stranded } as const;
       await tx.delete(identityProvider).where(eq(identityProvider.id, id));
       await audit(tx, {
-        action: "identity-provider-change",
+        action: "identityProviderChange",
         outcome: "success",
+        actorId: auth.user.id,
         userId: auth.user.id,
         providerId: id,
-        ip: clientInfo(c).ip,
+        client: clientInfo(c),
         detail: { change: "delete", slug: row.slug },
       });
       return { kind: "deleted" } as const;

@@ -1,5 +1,5 @@
 {
-  "id": "01405f6a-4444-4fd7-b171-6113b38a9169",
+  "id": "afc40eb4-eb0c-4065-b5f9-a77adc6568f0",
   "prevId": "71d91dc8-1c56-4ff7-a080-6d64139ffb1e",
   "version": "7",
   "dialect": "postgresql",
@@ -512,6 +512,12 @@
           "notNull": true,
           "default": "now()"
         },
+        "actor_id": {
+          "name": "actor_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
         "user_id": {
           "name": "user_id",
           "type": "uuid",
@@ -542,6 +548,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "user_agent": {
+          "name": "user_agent",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "detail": {
           "name": "detail",
           "type": "jsonb",
@@ -551,6 +563,27 @@
         }
       },
       "indexes": {
+        "auth_audit_at": {
+          "name": "auth_audit_at",
+          "columns": [
+            {
+              "expression": "at",
+              "isExpression": false,
+              "asc": false,
+              "nulls": "first"
+            },
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": false,
+              "nulls": "first"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
         "auth_audit_action_at": {
           "name": "auth_audit_action_at",
           "columns": [
@@ -638,17 +671,44 @@
             }
           ],
           "isUnique": false,
-          "where": "\"auth_audit\".\"action\" = 'client-auth'",
+          "where": "\"auth_audit\".\"action\" = 'clientAuth'",
           "concurrently": false,
           "method": "btree",
           "with": {}
         }
       },
-      "foreignKeys": {},
+      "foreignKeys": {
+        "auth_audit_actor_id_actor_id_fk": {
+          "name": "auth_audit_actor_id_actor_id_fk",
+          "tableFrom": "auth_audit",
+          "tableTo": "actor",
+          "columnsFrom": [
+            "actor_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
-      "checkConstraints": {},
+      "checkConstraints": {
+        "auth_audit_known_action": {
+          "name": "auth_audit_known_action",
+          "value": "\"auth_audit\".\"action\" IN ('setup', 'login', 'logout', 'inviteAccept', 'adminCreate', 'resetPassword', 'setPolicy', 'transferBreakGlass', 'breakGlass', 'deactivate', 'userUpdate', 'ssoLogin', 'ssoLink', 'ssoUnlink', 'identityProviderChange', 'clientAuth', 'totpEnable', 'totpDisable', 'totpReset', 'recoveryCodesRegenerate')"
+        },
+        "auth_audit_known_outcome": {
+          "name": "auth_audit_known_outcome",
+          "value": "\"auth_audit\".\"outcome\" IN ('success', 'failure', 'denied')"
+        },
+        "auth_audit_actor_only_on_success": {
+          "name": "auth_audit_actor_only_on_success",
+          "value": "\"auth_audit\".\"actor_id\" IS NULL OR \"auth_audit\".\"outcome\" = 'success'"
+        }
+      },
       "isRLSEnabled": false
     },
     "public.chat_delivery": {
@@ -3087,104 +3147,6 @@
           "value": "\"push_vapid\".\"id\""
         }
       },
-      "isRLSEnabled": false
-    },
-    "public.saml_assertion": {
-      "name": "saml_assertion",
-      "schema": "",
-      "columns": {
-        "provider_id": {
-          "name": "provider_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "assertion_id": {
-          "name": "assertion_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "expires_at": {
-          "name": "expires_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "saml_assertion_provider_id_identity_provider_id_fk": {
-          "name": "saml_assertion_provider_id_identity_provider_id_fk",
-          "tableFrom": "saml_assertion",
-          "tableTo": "identity_provider",
-          "columnsFrom": [
-            "provider_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {
-        "saml_assertion_provider_id_assertion_id_pk": {
-          "name": "saml_assertion_provider_id_assertion_id_pk",
-          "columns": [
-            "provider_id",
-            "assertion_id"
-          ]
-        }
-      },
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.saml_request": {
-      "name": "saml_request",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "provider_id": {
-          "name": "provider_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "expires_at": {
-          "name": "expires_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "saml_request_provider_id_identity_provider_id_fk": {
-          "name": "saml_request_provider_id_identity_provider_id_fk",
-          "tableFrom": "saml_request",
-          "tableTo": "identity_provider",
-          "columnsFrom": [
-            "provider_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
       "isRLSEnabled": false
     },
     "public.setup_token": {

@@ -180,16 +180,16 @@ async function apply(
 ): Promise<WriteWithEvents<SsoOutcome>> {
   const { provider, claims, client } = request;
   const record = (
-    outcome: "success" | "denied",
+    result: { outcome: "success"; actorId: ActorId } | { outcome: "denied" },
     userId: ActorId | null,
     detail: Record<string, unknown>,
   ) =>
     audit(tx, {
-      action: request.intent.kind === "link" ? "sso-link" : "sso-login",
-      outcome,
+      action: request.intent.kind === "link" ? "ssoLink" : "ssoLogin",
+      ...result,
       userId,
       providerId: provider.id,
-      ip: client.ip,
+      client,
       detail: { subject: claims.subject, email: claims.email, ...detail },
     });
   const link = async (
@@ -214,14 +214,16 @@ async function apply(
   };
   const signIn = async (userId: ActorId): Promise<SsoOutcome> => {
     const sessionId = await startSession(tx, userId, client);
-    await record("success", userId, { decision: decision.kind });
+    await record({ outcome: "success", actorId: userId }, userId, {
+      decision: decision.kind,
+    });
     return { outcome: "signed-in", userId, sessionId };
   };
   const denied = async (
     reason: SsoDenyReason,
     userId: ActorId | null,
   ): Promise<SsoOutcome> => {
-    await record("denied", userId, { reason });
+    await record({ outcome: "denied" }, userId, { reason });
     return { outcome: "denied", reason };
   };
 
@@ -270,7 +272,11 @@ async function apply(
     case "link-to-caller": {
       const refused = await link(decision.userId, false);
       if (refused) return noEvents(await denied(refused, decision.userId));
-      await record("success", decision.userId, { decision: decision.kind });
+      await record(
+        { outcome: "success", actorId: decision.userId },
+        decision.userId,
+        { decision: decision.kind },
+      );
       return noEvents({ outcome: "linked", userId: decision.userId });
     }
   }
