@@ -72,8 +72,10 @@ import {
   type ChatEndpoint,
   type Credential,
   type Delivery,
+  type ExpectedGroup,
   everyItem,
   type FieldPath,
+  groupsMissingFrom,
   type HandOffTarget,
   itemsAt,
   type Json,
@@ -173,11 +175,14 @@ type World = {
   tasks?: SeededTasks;
 };
 
+type ExpectedInbox = { caller: CallerName; groups: ExpectedGroup[] };
+
 type SeededPart = {
   snapshots: SnapshotRequest[];
   webhooks?: Omit<WebhookEndpoint, "section">[];
   chats?: Omit<ChatEndpoint, "section">[];
   handOff?: HandOffTarget;
+  inboxes?: ExpectedInbox[];
 };
 
 type Section = {
@@ -818,10 +823,40 @@ const sections: Section[] = [
       await admin.call(subscribeToTaskRoute, {
         params: { ref: tasks.exportApi, userId: member.id },
       });
-      const inbox = itemsAt(
-        await member.caller.call(listNotificationsRoute, { query: whole }),
-        "data",
-      );
+      const memberInbox: ExpectedInbox = {
+        caller: "member",
+        groups: [
+          {
+            taskId: tasks.csvExport,
+            because: "the CSV export, which the admin handed to the member",
+          },
+          {
+            taskId: tasks.exportButton,
+            because:
+              "the export button, which the admin assigned to the member",
+          },
+          {
+            taskId: tasks.retiredExporter,
+            because: "the old exporter, which the admin assigned to the member",
+          },
+        ],
+      };
+      const adminInbox: ExpectedInbox = {
+        caller: "admin",
+        groups: [
+          {
+            taskId: tasks.csvExport,
+            because:
+              "the CSV export the admin created, on which the member commented",
+          },
+          {
+            taskId: tasks.exportButton,
+            because:
+              "the export button the admin created, which the finished export API unblocked",
+          },
+        ],
+      };
+      const inbox = await settledInbox(world, memberInbox);
       const [newest, second] = inbox;
       if (!newest || !second) {
         throw new Error(
@@ -847,6 +882,7 @@ const sections: Section[] = [
         `the member's inbox holds ${inbox.length} groups; one is read and one snoozed`,
       );
       return {
+        inboxes: [memberInbox, adminInbox],
         snapshots: [
           ...[tasks.csvExport, tasks.exportApi, tasks.exportButton].map((ref) =>
             read("admin", listTaskSubscribersRoute, {
@@ -986,6 +1022,35 @@ async function deliveriesSettled(
   }
 }
 
+async function settledInbox(
+  world: World,
+  { caller, groups }: ExpectedInbox,
+): Promise<Json[]> {
+  const owner = callerOf(world, caller).caller;
+  const deadline = Date.now() + settleMs;
+  let previousRead: string | undefined;
+  for (;;) {
+    const inbox = itemsAt(
+      await owner.call(listNotificationsRoute, {
+        query: { ...whole, includeSnoozed: "true" },
+      }),
+      "data",
+    );
+    const missing = groupsMissingFrom(inbox, groups);
+    const read = JSON.stringify(inbox);
+    if (missing.length === 0 && read === previousRead) return inbox;
+    if (Date.now() > deadline) {
+      throw new Error(
+        missing.length > 0
+          ? `After ${settleMs / 1000} s the ${caller}'s inbox still lacks the group of ${missing.map((group) => group.because).join("; ")}.`
+          : `After ${settleMs / 1000} s the ${caller}'s inbox still changes between two reads.`,
+      );
+    }
+    previousRead = read;
+    await sleep(250);
+  }
+}
+
 async function settleWebhook(
   admin: ApiCaller,
   receiver: Receiver,
@@ -1086,6 +1151,14 @@ try {
   );
   for (const webhook of webhooks) await settleWebhook(admin, receiver, webhook);
   for (const chat of chats) await settleChat(world, receiver, chat);
+  for (const { inboxes = [] } of parts) {
+    for (const inbox of inboxes) {
+      await settledInbox(world, inbox);
+      ok(
+        `the ${inbox.caller}'s inbox holds the ${inbox.groups.length} groups the seed's writes make and reads the same twice`,
+      );
+    }
+  }
 
   const snapshots: Snapshot[] = [];
   for (const { section, snapshots: requests } of parts) {

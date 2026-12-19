@@ -3,6 +3,7 @@ import {
   differencesFromSeeded,
   everyItem,
   excerptOf,
+  groupsMissingFrom,
   type Json,
   redacted,
   seqsRunFromOneWithoutGap,
@@ -137,6 +138,21 @@ test("an excerpt redacts before it cuts, so no part of a secret shows", () => {
 
 test("an excerpt of a body that is not JSON is the body cut to length", () => {
   expect(excerptOf("Bad Gateway from the proxy", 11)).toBe("Bad Gateway");
+});
+
+test("an inbox lacks exactly the expected groups no notification names", () => {
+  const groupOf = (taskId: string): Json => ({
+    id: `n-${taskId}`,
+    task: { id: taskId },
+  });
+  const delegated = { taskId: "t1", because: "the task handed to the member" };
+  const assigned = { taskId: "t2", because: "the task assigned to the member" };
+  expect(
+    groupsMissingFrom([groupOf("t1"), groupOf("t3")], [delegated, assigned]),
+  ).toEqual([assigned]);
+  expect(
+    groupsMissingFrom([groupOf("t2"), groupOf("t1")], [delegated, assigned]),
+  ).toEqual([]);
 });
 
 test("seqs pass only when they run from 1 without a gap", () => {

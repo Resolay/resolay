@@ -216,6 +216,16 @@ export function withoutField(json: Json, field: FieldPath): Json {
   return { ...others, [head]: withoutField(inner, rest) };
 }
 
+export type ExpectedGroup = { taskId: string; because: string };
+
+export function groupsMissingFrom(
+  inbox: readonly Json[],
+  expected: readonly ExpectedGroup[],
+): ExpectedGroup[] {
+  const present = new Set(inbox.map((group) => textAt(group, "task", "id")));
+  return expected.filter((group) => !present.has(group.taskId));
+}
+
 export function seqsRunFromOneWithoutGap(seqs: readonly number[]): boolean {
   return seqs.every((seq, index) => seq === index + 1);
 }
