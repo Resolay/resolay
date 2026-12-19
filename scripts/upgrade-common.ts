@@ -2,6 +2,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingHttpHeaders } from "node:http";
 import type {
   ChatTarget,
+  CommentType,
   listEventsRoute,
   loginRoute,
   meRoute,
@@ -131,8 +132,15 @@ function child(json: Json | undefined, key: string | number): Json | undefined {
   return typeof key === "string" ? json[key] : undefined;
 }
 
+export function valueAt(
+  json: Json,
+  ...keys: (string | number)[]
+): Json | undefined {
+  return keys.reduce<Json | undefined>(child, json);
+}
+
 export function at(json: Json, ...keys: (string | number)[]): Json {
-  const found = keys.reduce<Json | undefined>(child, json);
+  const found = valueAt(json, ...keys);
   if (found === undefined) {
     throw new Error(
       `No ${keys.join(".")} in ${JSON.stringify(redacted(json)).slice(0, 300)}`,
@@ -197,6 +205,31 @@ export function differencesFromSeeded(
     );
   }
   return seeded === current ? [] : [{ path, seeded, current }];
+}
+
+export type WrittenComment = {
+  what: string;
+  id: string;
+  authorId: string;
+  type: CommentType;
+  body: string;
+};
+
+export function commentReadBackProblems(
+  listed: readonly Json[],
+  written: readonly WrittenComment[],
+): string[] {
+  return written.flatMap(({ what, ...expected }) => {
+    const found = listed.find(
+      (comment) => valueAt(comment, "id") === expected.id,
+    );
+    if (!found)
+      return [`${what} ${expected.id} is not among the task's comments`];
+    return differencesFromSeeded(expected, found).map(
+      ({ path, seeded, current }) =>
+        `${what} ${expected.id} reads back with ${path.slice(2)} ${JSON.stringify(current)}, not ${JSON.stringify(seeded)}`,
+    );
+  });
 }
 
 export const everyItem = Symbol("every item");

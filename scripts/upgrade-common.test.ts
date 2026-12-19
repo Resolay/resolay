@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
 import {
+  commentReadBackProblems,
   differencesFromSeeded,
   everyItem,
   excerptOf,
@@ -8,6 +9,7 @@ import {
   type Json,
   redacted,
   seqsRunFromOneWithoutGap,
+  type WrittenComment,
   withoutField,
 } from "./upgrade-common.ts";
 
@@ -195,6 +197,42 @@ test("a hand-off posted to the same channel is not a ping", () => {
     ),
   ).toBe(false);
   expect(isChatPing("slack", "not json")).toBe(false);
+});
+
+const writtenByToken: WrittenComment = {
+  what: "the member's comment by token",
+  id: "c1",
+  authorId: "member",
+  type: "comment",
+  body: "Commented with a token.",
+};
+
+test("a written comment reads back with its id, author, type and body", () => {
+  const { what, ...listed } = writtenByToken;
+  expect(
+    commentReadBackProblems(
+      [{ ...listed, parentId: null, deletedAt: null }],
+      [writtenByToken],
+    ),
+  ).toEqual([]);
+});
+
+test("a written comment that reads back with another author fails naming the comment and the field", () => {
+  const { what, ...listed } = writtenByToken;
+  expect(
+    commentReadBackProblems(
+      [{ ...listed, authorId: "admin" }],
+      [writtenByToken],
+    ),
+  ).toEqual([
+    'the member\'s comment by token c1 reads back with authorId "admin", not "member"',
+  ]);
+});
+
+test("a written comment missing from the list fails naming the comment", () => {
+  expect(commentReadBackProblems([], [writtenByToken])).toEqual([
+    "the member's comment by token c1 is not among the task's comments",
+  ]);
 });
 
 test("seqs pass only when they run from 1 without a gap", () => {

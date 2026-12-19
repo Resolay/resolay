@@ -1,15 +1,20 @@
 import {
   createCommentRoute,
+  getTaskRoute,
+  listCommentsRoute,
   pingChatIntegrationRoute,
   updateTaskRoute,
 } from "@resolay/schema";
 import { verifyWebhook } from "@resolay/sdk";
 import { listenAddress, required } from "./agent-common.ts";
 import {
+  at,
   type CallerName,
   type Credential,
+  commentReadBackProblems,
   type Difference,
   differencesFromSeeded,
+  itemsAt,
   type Json,
   messageOf,
   numberAt,
@@ -22,6 +27,8 @@ import {
   signIn,
   startReceiver,
   textAt,
+  valueAt,
+  type WrittenComment,
 } from "./upgrade-common.ts";
 
 const baseUrl = required("RESOLAY_URL");
@@ -107,38 +114,117 @@ try {
   }
 
   const { handOff } = manifest;
-  let commentId: string | undefined;
+  const written: WrittenComment[] = [];
+  const write = async (what: string, run: () => Promise<WrittenComment>) => {
+    const comment = await step(what, run);
+    if (!comment) return;
+    written.push(comment);
+    ok(what);
+  };
+  const writtenNote = () => written.find(({ type }) => type === "handoff");
   if (handOff) {
-    await step("the admin hands a seeded task to the agent", async () => {
-      await callerOf("admin").caller.call(updateTaskRoute, {
-        params: { ref: handOff.taskId },
-        body: {
-          delegateId: handOff.agentId,
-          handoffNote: "Carry on after the upgrade.",
-        },
+    const ref = handOff.taskId;
+    const handoffNote = "Carry on after the upgrade.";
+    const comment = async (
+      as: CallerName,
+      author: CallerName,
+      what: string,
+      body: { type: "comment" | "agent_progress"; body: string },
+    ): Promise<WrittenComment> => {
+      const created = await callerOf(as).caller.call(createCommentRoute, {
+        params: { ref },
+        body,
       });
-      ok("the admin hands a seeded task to the agent with a note");
-    });
-    commentId = await step(
-      "the admin comments on the seeded task",
+      return {
+        what,
+        id: textAt(created, "id"),
+        authorId: callerOf(author).id,
+        ...body,
+      };
+    };
+    await write(
+      "the admin hands a seeded task to the agent with a note",
       async () => {
-        const comment = await callerOf("admin").caller.call(
-          createCommentRoute,
-          {
-            params: { ref: handOff.taskId },
-            body: { body: `@${handOff.agentHandle} the upgrade is done.` },
-          },
-        );
-        ok("the admin comments on the seeded task and mentions the agent");
-        return textAt(comment, "id");
+        const result = await callerOf("admin").caller.call(updateTaskRoute, {
+          params: { ref },
+          body: { delegateId: handOff.agentId, handoffNote },
+        });
+        return {
+          what: "the hand-off note",
+          id: textAt(result, "change", "handoff", "id"),
+          authorId: callerOf("admin").id,
+          type: "handoff",
+          body: handoffNote,
+        };
       },
     );
-    await step("the agent reports progress on the seeded task", async () => {
-      await callerOf("agent").caller.call(createCommentRoute, {
-        params: { ref: handOff.taskId },
-        body: { type: "agent_progress", body: "Picked up after the upgrade." },
+    await write(
+      "the admin comments on the seeded task and mentions the agent",
+      () =>
+        comment("admin", "admin", "the admin's comment", {
+          type: "comment",
+          body: `@${handOff.agentHandle} the upgrade is done.`,
+        }),
+    );
+    await write("the agent reports progress on the seeded task", () =>
+      comment("agent", "agent", "the agent's progress report", {
+        type: "agent_progress",
+        body: "Picked up after the upgrade.",
+      }),
+    );
+    await write(
+      "the member comments on the seeded task with the seeded personal access token",
+      () =>
+        comment("memberToken", "member", "the member's comment by token", {
+          type: "comment",
+          body: "Commented with a personal access token after the upgrade.",
+        }),
+    );
+
+    await step("the seeded task after the hand-off", async () => {
+      const task = await callerOf("admin").caller.call(getTaskRoute, {
+        params: { ref },
+        query: { include: "relay" },
       });
-      ok("the agent reports progress on the seeded task");
+      const note = writtenNote();
+      const lastHandOff = itemsAt(task, "relay").at(-1);
+      const differences = differencesFromSeeded(
+        {
+          delegateId: handOff.agentId,
+          holderId: handOff.agentId,
+          handoff: note
+            ? { id: note.id, body: note.body }
+            : "the hand-off write's note",
+        },
+        {
+          delegateId: at(task, "delegateId"),
+          holderId: at(task, "holderId"),
+          handoff:
+            lastHandOff === undefined ? null : at(lastHandOff, "handoff"),
+        },
+      );
+      if (differences.length > 0) throw new Error(described(differences));
+      ok(
+        "the seeded task reads back delegated to and held by the agent, its relay trail ending in the check's hand-off note",
+      );
+    });
+
+    await step("the comments the check wrote", async () => {
+      const listed = await callerOf("admin").caller.call(listCommentsRoute, {
+        params: { ref },
+        query: { limit: 200 },
+      });
+      if (valueAt(listed, "nextCursor") !== null) {
+        throw new Error("the task has more comments than one page holds");
+      }
+      const problems = commentReadBackProblems(
+        itemsAt(listed, "data"),
+        written,
+      );
+      if (problems.length > 0) throw new Error(problems.join("; "));
+      ok(
+        `the task's comments hold each of the ${written.length} comments the check wrote with its id, author, type and body`,
+      );
     });
   }
 
@@ -186,17 +272,47 @@ try {
     })) ?? [];
 
   if (handOff) {
+    const note = writtenNote();
     const delegated = appended.find(
       (event) =>
-        typeOf(event) === "task.delegated" &&
-        textAt(event, "taskId") === handOff.taskId &&
-        textAt(event, "data", "delegate", "current", "id") === handOff.agentId,
+        valueAt(event, "type") === "task.delegated" &&
+        valueAt(event, "taskId") === handOff.taskId &&
+        valueAt(event, "data", "delegate", "current", "id") ===
+          handOff.agentId &&
+        note !== undefined &&
+        valueAt(event, "data", "handoff", "id") === note.id,
     );
-    const commented = appended.find(
-      (event) =>
-        typeOf(event) === "comment.created" &&
-        textAt(event, "subject", "id") === commentId,
+    const createdEventOf = (comment: WrittenComment) =>
+      appended.find(
+        (event) =>
+          valueAt(event, "type") === "comment.created" &&
+          valueAt(event, "subject", "id") === comment.id &&
+          valueAt(event, "actor", "id") === comment.authorId,
+      );
+    await step("the events of the check's writes", async () => {
+      const missing = [
+        ...(delegated
+          ? []
+          : [
+              "the task.delegated of the hand-off to the agent, carrying its note",
+            ]),
+        ...written
+          .filter((comment) => !createdEventOf(comment))
+          .map(
+            (comment) => `the comment.created of ${comment.what} ${comment.id}`,
+          ),
+      ];
+      if (missing.length > 0) {
+        throw new Error(`the admin's event log lacks ${missing.join("; ")}`);
+      }
+      ok(
+        `the admin's event log holds the task.delegated of the hand-off and a comment.created by its author for each of the ${written.length} comments the check wrote`,
+      );
+    });
+    const adminComment = written.find(
+      ({ what }) => what === "the admin's comment",
     );
+    const commented = adminComment && createdEventOf(adminComment);
     for (const webhook of manifest.webhooks) {
       await step(`the ${webhook.section}`, async () => {
         for (const event of [delegated, commented]) {
