@@ -66,10 +66,11 @@ export function AppShell() {
       select: () => true,
     }) ?? false;
   const backToApp = useLastPageOutsideSettings();
+  const wide = useWideEnoughForTheSidebar();
   return (
     <CommandHost>
-      {useWideEnoughForTheSidebar() ? (
-        <div className="flex">
+      <div className={wide ? "flex" : undefined}>
+        {wide ? (
           <aside className="sticky top-0 flex h-dvh w-rail shrink-0 flex-col border-line border-r">
             {inSettings ? (
               <SettingsNav backToApp={backToApp} />
@@ -80,15 +81,7 @@ export function AppShell() {
               />
             )}
           </aside>
-          <div className="min-w-0 flex-1">
-            <TwoFactorBanner />
-            <main>
-              <Outlet />
-            </main>
-          </div>
-        </div>
-      ) : (
-        <>
+        ) : (
           <header className="sticky top-0 z-30 flex h-12 items-center gap-1 border-line border-b bg-surface px-2">
             {inSettings ? (
               <NavigationDrawer
@@ -128,12 +121,14 @@ export function AppShell() {
               </>
             )}
           </header>
+        )}
+        <div className={wide ? "min-w-0 flex-1" : undefined}>
           <TwoFactorBanner />
           <main>
             <Outlet />
           </main>
-        </>
-      )}
+        </div>
+      </div>
     </CommandHost>
   );
 }

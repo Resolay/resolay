@@ -6,7 +6,7 @@ import {
 import { isProblem } from "@resolay/sdk";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation, useNavigate } from "@tanstack/react-router";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { api, startSession } from "../api.ts";
 import { fieldErrors, textOf, tokenInHash } from "../forms.ts";
 import type { Enrollment } from "../two-factor.ts";
@@ -18,6 +18,7 @@ import {
   EnrollmentFlow,
   type Heading,
   recoveryCodesHeading,
+  useTwoFactorHold,
 } from "../ui/two-factor.tsx";
 
 type CreatedAdmin = { user: User; enrollment: Enrollment };
@@ -27,7 +28,11 @@ export function SetupScreen() {
   return created === null ? (
     <CreateWorkspace onCreated={setCreated} />
   ) : (
-    <AdminTwoFactor admin={created.user} initial={created.enrollment} />
+    <AdminTwoFactor
+      admin={created.user}
+      enrollment={created.enrollment}
+      onChange={(enrollment) => setCreated({ ...created, enrollment })}
+    />
   );
 }
 
@@ -51,7 +56,12 @@ function CreateWorkspace({
     select: (location) => tokenInHash(location.hash),
   });
   const [askForToken, setAskForToken] = useState(tokenFromLink === null);
+  const submitted = useRef(false);
   const setup = useMutation({
+    gcTime: 0,
+    onSettled: () => {
+      submitted.current = false;
+    },
     mutationFn: async (form: FormData): Promise<CreatedAdmin> => {
       const password = textOf(form, "password");
       const user = await api.request(setupRoute, {
@@ -84,6 +94,8 @@ function CreateWorkspace({
         className="grid gap-4"
         onSubmit={(event) => {
           event.preventDefault();
+          if (submitted.current) return;
+          submitted.current = true;
           setup.mutate(new FormData(event.currentTarget));
         }}
       >
@@ -165,14 +177,20 @@ const setUpTwoFactorHeading: Heading = {
 
 function AdminTwoFactor({
   admin,
-  initial,
+  enrollment,
+  onChange,
 }: {
   admin: User;
-  initial: Enrollment;
+  enrollment: Enrollment;
+  onChange: (next: Enrollment) => void;
 }) {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
-  const [enrollment, setEnrollment] = useState(initial);
+  const hold = useTwoFactorHold(enrollment.step === "recovery-codes");
+  const enterTheApp = () => {
+    startSession(queryClient, admin);
+    void navigate({ to: "/" });
+  };
   return (
     <AuthCard
       {...(enrollment.step === "recovery-codes"
@@ -181,11 +199,10 @@ function AdminTwoFactor({
     >
       <EnrollmentFlow
         enrollment={enrollment}
-        onChange={setEnrollment}
-        onDone={() => {
-          startSession(queryClient, admin);
-          void navigate({ to: "/" });
-        }}
+        hold={hold}
+        onChange={onChange}
+        onAlreadyOn={enterTheApp}
+        onDone={enterTheApp}
       />
     </AuthCard>
   );

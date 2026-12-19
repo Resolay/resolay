@@ -150,7 +150,7 @@ test("a person turns on two-factor authentication with a code from the shown set
     codes.join("\n"),
   );
   const downloading = page.waitForEvent("download");
-  await saved.dialog.getByRole("link", { name: "Download" }).click();
+  await saved.dialog.getByRole("button", { name: "Download" }).click();
   const download = await downloading;
   expect(download.suggestedFilename()).toBe("resolay-recovery-codes.txt");
   expect(await readFile(await download.path(), "utf8")).toBe(
@@ -220,7 +220,36 @@ test("the turn-on dialog refuses a wrong password, and a setup the server no lon
   await expect(shownRecoveryCodes(page).codes).toHaveCount(10);
 });
 
-test("turning on after another session already did says it is already on, and the row then shows it on", async ({
+test("two immediate submits of the code send one request, and two-factor authentication turns on", async ({
+  page,
+}) => {
+  const reader = await newPerson();
+  await signIn(page, reader.credentials);
+  const section = await openTwoFactor(page);
+  const dialog = await startTurningOn(
+    page,
+    section,
+    reader.credentials.password,
+  );
+  const authenticator = authenticatorFor(await shownSetupKey(dialog));
+  const confirmations: string[] = [];
+  page.on("request", (request) => {
+    if (request.method() === "PUT" && request.url().endsWith("/me/totp")) {
+      confirmations.push(request.url());
+    }
+  });
+  const code = dialog.getByLabel("6-digit code");
+  await code.fill(await authenticator.nextCode());
+  await code.evaluate((field) => {
+    const { form } = field as unknown as { form: { requestSubmit(): void } };
+    form.requestSubmit();
+    form.requestSubmit();
+  });
+  await expect(shownRecoveryCodes(page).codes).toHaveCount(10);
+  expect(confirmations).toHaveLength(1);
+});
+
+test("turning on after another session already did says it is already on, Continue closes the dialog, and the row then shows it on", async ({
   page,
 }) => {
   const reader = await newPerson();
@@ -236,15 +265,15 @@ test("turning on after another session already did says it is already on, and th
 
   await dialog.getByLabel("6-digit code").fill(await authenticator.nextCode());
   await dialog.getByRole("button", { name: "Turn on" }).click();
-  await expect(dialog.getByRole("alert")).toHaveText(
+  await expect(dialog.getByRole("alert")).toContainText(
     "Two-factor authentication is already on.",
   );
-  await page.keyboard.press("Escape");
+  await dialog.getByRole("button", { name: "Continue" }).click();
   await expect(dialog).toHaveCount(0);
   await expect(section).toContainText("10 recovery codes left");
 });
 
-test("regenerating refuses a wrong code, cannot be dismissed while the answer is on its way, then shows ten new recovery codes, and an old recovery code no longer signs in", async ({
+test("regenerating refuses a wrong code and refocuses the field, survives Escape, Back and a resize across the sidebar breakpoint while the answer is on its way, warns before a reload once the ten new recovery codes show, and an old recovery code no longer signs in", async ({
   page,
 }) => {
   const reader = await newPerson();
@@ -252,6 +281,10 @@ test("regenerating refuses a wrong code, cannot be dismissed while the answer is
   const [usedToSignIn = "", old = ""] = recoveryCodes;
   await signInWithCode(page, reader.credentials, () => usedToSignIn);
   const section = await openTwoFactor(page);
+  await expect(section).toContainText("9 recovery codes left");
+  await page.getByRole("link", { name: "Notifications" }).click();
+  await expect(page).toHaveURL("/settings/notifications");
+  await page.getByRole("link", { name: "Security & access" }).click();
   await expect(section).toContainText("9 recovery codes left");
 
   await section
@@ -268,6 +301,7 @@ test("regenerating refuses a wrong code, cannot be dismissed while the answer is
   await code.fill(authenticator.wrongCode());
   await dialog.getByRole("button", { name: "Regenerate" }).click();
   await expect(code).toHaveAccessibleDescription(wrongTotpCode);
+  await expect(code).toBeFocused();
   const answerReleased = Promise.withResolvers<void>();
   await page.route("**/api/v1/me/totp/recovery-codes", async (route) => {
     const response = await route.fetch();
@@ -281,7 +315,23 @@ test("regenerating refuses a wrong code, cannot be dismissed while the answer is
   ).toBeDisabled();
   await page.keyboard.press("Escape");
   await expect(dialog).toBeVisible();
+  await page.evaluate("history.back()");
+  await expect(dialog).toBeVisible();
+  const wide = page.viewportSize();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.locator("header.sticky")).toBeVisible();
+  await expect(dialog).toBeVisible();
   answerReleased.resolve();
+  await expect(shownRecoveryCodes(page).codes).toHaveCount(10);
+  if (wide) await page.setViewportSize(wide);
+  await expect(shownRecoveryCodes(page).codes).toHaveCount(10);
+  await page.evaluate("history.back()");
+  await expect(shownRecoveryCodes(page).codes).toHaveCount(10);
+  const leaving = page.waitForEvent("dialog");
+  void page.evaluate("location.reload()").catch(() => {});
+  const warning = await leaving;
+  expect(warning.type()).toBe("beforeunload");
+  await warning.dismiss();
 
   const saved = shownRecoveryCodes(page);
   await expect(saved.codes).toHaveCount(10);
@@ -470,7 +520,7 @@ test("the break-glass admin without two-factor authentication sees a banner on e
   await elsewhere.close();
 });
 
-test("after the password, the code field has focus; a wrong code is refused with the same error as a wrong password, Back keeps the email and moves focus to the password, and Enter with the right code signs in", async ({
+test("after the password, the code field has focus; a wrong code is refused with the same error as a wrong password, Back keeps the email and moves focus to the password, and Enter with the right code signs in while Back is disabled", async ({
   page,
 }) => {
   const reader = await newPerson();
@@ -501,8 +551,16 @@ test("after the password, the code field has focus; a wrong code is refused with
   await page.getByLabel("Password").fill(reader.credentials.password);
   await page.getByLabel("Password").press("Enter");
   await expect(code).toBeFocused();
+  const answerReleased = Promise.withResolvers<void>();
+  await page.route("**/api/v1/auth/login", async (route) => {
+    const response = await route.fetch();
+    await answerReleased.promise;
+    await route.fulfill({ response });
+  });
   await code.fill(await authenticator.nextCode());
   await code.press("Enter");
+  await expect(page.getByRole("button", { name: "Back" })).toBeDisabled();
+  answerReleased.resolve();
   await expect(page.getByRole("heading", { name: "My tasks" })).toBeVisible();
 });
 

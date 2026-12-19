@@ -22,6 +22,7 @@ import {
   type ComponentType,
   type MouseEvent,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
@@ -65,8 +66,8 @@ import {
   type Heading,
   RecoveryCodes,
   recoveryCodesHeading,
-  useStaysOpenWhile,
   useTotpWrite,
+  useTwoFactorHold,
 } from "../ui/two-factor.tsx";
 import { useInvalidatingWrite } from "../ui/use-invalidating-write.ts";
 import { When } from "../ui/when.tsx";
@@ -420,6 +421,12 @@ function AuthenticatorApp() {
       setOpened(dialog);
     };
   const OpenedDialog = opened === null ? null : twoFactorDialogs[opened];
+  useLayoutEffect(() => {
+    const openerGone = opener.current !== null && !opener.current.isConnected;
+    if (openerGone && document.activeElement === document.body) {
+      actions.current?.querySelector("button")?.focus();
+    }
+  });
   return (
     <div className={rows}>
       <div className={`${row} flex-wrap`}>
@@ -499,16 +506,18 @@ function TurnOnTwoFactor({ onDone, onCloseAutoFocus }: TwoFactorDialogProps) {
   const [enrollment, setEnrollment] = useState<Enrollment>({
     step: "password",
   });
-  const staysOpen = useStaysOpenWhile(enrollment.step === "recovery-codes");
+  const hold = useTwoFactorHold(enrollment.step === "recovery-codes");
   return (
     <DialogContent
       {...turnOnHeadings[enrollment.step]}
-      {...staysOpen}
+      {...hold.dialogEvents}
       onCloseAutoFocus={onCloseAutoFocus}
     >
       <EnrollmentFlow
         enrollment={enrollment}
+        hold={hold}
         onChange={setEnrollment}
+        onAlreadyOn={onDone}
         onDone={onDone}
       />
     </DialogContent>
@@ -524,17 +533,17 @@ function RegenerateRecoveryCodes({
   onDone,
   onCloseAutoFocus,
 }: TwoFactorDialogProps) {
-  const regenerate = useTotpWrite((code: string) =>
+  const [regenerated, setRegenerated] = useState<string[]>();
+  const hold = useTwoFactorHold(regenerated !== undefined);
+  const regenerate = useTotpWrite(hold, (code: string) =>
     api.request(regenerateRecoveryCodesRoute, { body: { code } }),
   );
-  const regenerated = regenerate.data?.recoveryCodes;
-  const staysOpen = useStaysOpenWhile(regenerated !== undefined);
   return (
     <DialogContent
       {...(regenerated === undefined
         ? regenerateHeading
         : recoveryCodesHeading)}
-      {...staysOpen}
+      {...hold.dialogEvents}
       onCloseAutoFocus={onCloseAutoFocus}
     >
       {regenerated === undefined ? (
@@ -543,23 +552,29 @@ function RegenerateRecoveryCodes({
           refusal={refusalOf("regenerate", regenerate.error)}
           pending={regenerate.isPending}
           submit="Regenerate"
-          onCode={(code) => regenerate.mutate(code)}
+          onCode={(code) =>
+            regenerate.submit(code, ({ recoveryCodes }) =>
+              setRegenerated(recoveryCodes),
+            )
+          }
         />
       ) : (
-        <RecoveryCodes codes={regenerated} onDone={onDone} />
+        <RecoveryCodes codes={regenerated} hold={hold} onDone={onDone} />
       )}
     </DialogContent>
   );
 }
 
 function TurnOffTwoFactor({ onDone, onCloseAutoFocus }: TwoFactorDialogProps) {
-  const turnOff = useTotpWrite((code: string) =>
+  const hold = useTwoFactorHold(false);
+  const turnOff = useTotpWrite(hold, (code: string) =>
     api.request(disableTotpRoute, { body: { code } }),
   );
   return (
     <DialogContent
       title="Turn off two-factor authentication"
       description="You will sign in with your password alone."
+      {...hold.dialogEvents}
       onCloseAutoFocus={onCloseAutoFocus}
     >
       <CodeForm
@@ -567,7 +582,7 @@ function TurnOffTwoFactor({ onDone, onCloseAutoFocus }: TwoFactorDialogProps) {
         refusal={refusalOf("disable", turnOff.error)}
         pending={turnOff.isPending}
         submit="Turn off"
-        onCode={(code) => turnOff.mutate(code, { onSuccess: onDone })}
+        onCode={(code) => turnOff.submit(code, onDone)}
       />
     </DialogContent>
   );

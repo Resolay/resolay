@@ -13,7 +13,7 @@ import {
   useSuspenseQuery,
 } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { api, instanceQuery, startSession } from "../api.ts";
 import { fieldErrors, localPath, textOf } from "../forms.ts";
 import { AuthCard } from "../ui/auth-card.tsx";
@@ -42,8 +42,13 @@ export function SignInScreen({
     step: "password",
     email: "",
   });
+  const attemptOnItsWay = useRef(false);
   const signIn = useMutation({
+    gcTime: 0,
     mutationFn: (body: SignInAttempt) => api.request(loginRoute, { body }),
+    onSettled: () => {
+      attemptOnItsWay.current = false;
+    },
     onSuccess: async (user) => {
       startSession(queryClient, user);
       await navigate({ href: localPath(redirect) ?? "/" });
@@ -54,6 +59,11 @@ export function SignInScreen({
       }
     },
   });
+  const attempt = (body: SignInAttempt) => {
+    if (attemptOnItsWay.current) return;
+    attemptOnItsWay.current = true;
+    signIn.mutate(body);
+  };
   const error = isProblem(signIn.error, "totp-required") ? null : signIn.error;
   const errors = fieldErrors(error);
   const title = `Sign in to ${instance.workspaceName ?? "Resolay"}`;
@@ -67,7 +77,7 @@ export function SignInScreen({
           pending={signIn.isPending}
           submit="Sign in"
           onCode={(code) =>
-            signIn.mutate({
+            attempt({
               email: shown.email,
               password: shown.password,
               code,
@@ -76,6 +86,7 @@ export function SignInScreen({
         >
           <Button
             variant="ghost"
+            disabled={signIn.isPending}
             onClick={() => {
               signIn.reset();
               setShown({ step: "password", email: shown.email });
@@ -98,7 +109,7 @@ export function SignInScreen({
           onSubmit={(event) => {
             event.preventDefault();
             const form = new FormData(event.currentTarget);
-            signIn.mutate({
+            attempt({
               email: textOf(form, "email"),
               password: textOf(form, "password"),
             });
