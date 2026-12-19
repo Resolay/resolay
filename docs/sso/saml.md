@@ -107,7 +107,7 @@ Configure the identity provider with these values:
 
 - Send the response with the HTTP-POST binding to the ACS URL.
 - Use the entity ID URL as the audience. If the identity provider imports metadata, give it the entity ID URL.
-- Sign the response and sign the assertion.
+- Sign the response and sign the assertion, with SHA-256 or stronger. Resolay refuses SHA-1.
 - Do not encrypt the assertion.
 - Send a NameID that stays the same for a person. Any format works.
 - Send the email in an attribute, or send a NameID in the `emailAddress` format.
@@ -142,7 +142,7 @@ Pasted XML does not change until you paste new XML.
 
 ## How Resolay identifies a person
 
-- The `NameID` is the person's identity at this provider, in any format.
+- The `NameID` is the person's identity at this provider, in any format. Resolay compares it exactly, including spaces and letter case.
 - The email comes from the attribute that `attributes.email` names, `email` by default. Without that attribute, a NameID in the `emailAddress` format is the email.
 - The display name comes from the attribute that `attributes.name` names, `name` by default.
 
@@ -171,10 +171,11 @@ Resolay refuses a response unless all of these hold:
 
 - A certificate from the identity provider's metadata signs the response.
 - A certificate from the identity provider's metadata signs the assertion. No setting relaxes this check.
+- Both signatures and their digests use SHA-256 or stronger. Resolay refuses SHA-1 signatures and SHA-1 digests.
 - The assertion's issuer is the entity ID from the metadata.
 - The audience is Resolay's entity ID URL.
 - The response's `Destination` is the ACS URL.
-- The `Recipient` of the bearer subject confirmation is the ACS URL.
+- One bearer subject confirmation names the ACS URL as `Recipient`, is within its own `NotOnOrAfter`, and answers the same request as the response. No subject confirmation names another `Recipient`.
 - The current time is within `NotBefore` and `NotOnOrAfter`, with 60 seconds of clock skew.
 - The assertion is at most 5 minutes old.
 - Resolay has not accepted this assertion ID before.

@@ -308,9 +308,28 @@ export const samlAcsRoute = createRoute({
   },
   responses: {
     302: redirectResponse(
-      `A sign-in goes to the app and sets the session cookie, or, when refused, goes to \`/sign-in?denied={reason}\`. A link goes to \`${accountSecurityPath}?link={slug}&result={result}\`, where \`result\` is \`linked\` or the reason it was refused. A link whose starting session has ended goes to \`/sign-in?denied=session-changed\`. The response and its assertion must both be signed by the provider, name this route as destination and recipient, name this provider's metadata URL as audience, be at most 5 minutes old, and be posted once. A response that answers a request must arrive in the browser that started it (\`state-mismatch\` otherwise). A response that answers no request is accepted only while the provider allows sign-in started at the identity provider (\`unsolicited-response\` otherwise). Any other failed check is \`response-refused\`.`,
+      `A sign-in goes to the app and sets the session cookie, or, when refused, goes to \`/sign-in?denied={reason}\`. An accepted response that answers a link goes to \`/api/v1/auth/saml/{slug}/link\`, which finishes the link with the session cookie. A refused one goes to \`${accountSecurityPath}?link={slug}&result={reason}\`, or to \`/sign-in?denied=session-changed\` when the session that started the link has ended. The response and its assertion must both be signed by the provider with SHA-256 or stronger, name this route as destination and recipient, name this provider's metadata URL as audience, be at most 5 minutes old, and be posted once. A response that answers a request must arrive in the browser that started it (\`state-mismatch\` otherwise). A response that answers no request is accepted only while the provider allows sign-in started at the identity provider (\`unsolicited-response\` otherwise). Any other failed check is \`response-refused\`.`,
     ),
     400: validationResponse,
+  },
+});
+
+export const samlLinkCookieName = "resolay_saml_link";
+
+export const samlLinkRoute = createRoute({
+  method: "get",
+  path: "/api/v1/auth/saml/{slug}/link",
+  operationId: "finishSamlIdentityLink",
+  description:
+    "The assertion consumer service sends the browser here after it accepts a response that answers a link. The identity provider's cross-site post carries no session cookie, and this same-site request does.",
+  request: { params: providerParams },
+  responses: {
+    302: redirectResponse(
+      `Goes to \`${accountSecurityPath}?link={slug}&result={result}\`, where \`result\` is \`linked\` or the reason the link was refused. A request without the session that started the link goes to \`/sign-in?denied=session-changed\`.`,
+    ),
+    400: problemResponse(
+      "sso-flow-missing: no accepted response waits in this browser, or it expired after 60 seconds. validation: the slug is malformed.",
+    ),
   },
 });
 

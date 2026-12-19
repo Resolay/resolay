@@ -1,9 +1,12 @@
 import type { OpenAPIHono } from "@hono/zod-openapi";
 import {
   ActorId,
+  Email,
   ProviderSlug,
   samlAcsRoute,
   samlFlowCookieName,
+  samlLinkCookieName,
+  samlLinkRoute,
   samlMetadataMediaType,
   samlMetadataRoute,
   samlStartRoute,
@@ -33,10 +36,12 @@ import { type SsoAttempt, ssoCompletion } from "../sso-completion.ts";
 
 const acsBodyMaxBytes = 256 * 1024;
 
+const SessionLink = z.object({ userId: ActorId, sessionHash: z.string() });
+
 const SamlFlowCookie = z.object({
   requestId: z.string(),
   slug: ProviderSlug,
-  link: z.object({ userId: ActorId, sessionHash: z.string() }).nullable(),
+  link: SessionLink.nullable(),
   expiresAt: z.number(),
 });
 type SamlFlowCookie = z.infer<typeof SamlFlowCookie>;
@@ -45,14 +50,32 @@ export type SamlFlowStart =
   | { kind: "sign-in" }
   | { kind: "link"; userId: ActorId; sessionId: string };
 
-function openFlowCookie(
+const linkHandoffSeconds = 60;
+
+const SamlLinkHandoff = z.object({
+  slug: ProviderSlug,
+  link: SessionLink,
+  claims: z.object({
+    subject: z.string(),
+    email: Email.nullable(),
+    emailVerified: z.boolean(),
+    name: z.string().nullable(),
+    username: z.string().nullable(),
+    groups: z.array(z.string()),
+  }),
+  expiresAt: z.number(),
+});
+type SamlLinkHandoff = z.infer<typeof SamlLinkHandoff>;
+
+function openSealed<Schema extends z.ZodType>(
+  schema: Schema,
   key: SecretKey,
   sealed: string | undefined,
-): SamlFlowCookie | null {
+): z.infer<Schema> | null {
   if (sealed === undefined) return null;
   try {
     const plaintext = open(key, Buffer.from(sealed, "base64url"));
-    const parsed = SamlFlowCookie.safeParse(JSON.parse(plaintext));
+    const parsed = schema.safeParse(JSON.parse(plaintext));
     return parsed.success ? parsed.data : null;
   } catch {
     return null;
@@ -103,7 +126,11 @@ export function samlFlow({
     c: Context<AppEnv>,
     slug: ProviderSlug,
   ): SamlFlowCookie | null => {
-    const flow = openFlowCookie(secretKey, getCookie(c, samlFlowCookieName));
+    const flow = openSealed(
+      SamlFlowCookie,
+      secretKey,
+      getCookie(c, samlFlowCookieName),
+    );
     deleteCookie(c, samlFlowCookieName, cookieScope(slug));
     return flow && flow.slug === slug && flow.expiresAt > Date.now()
       ? flow
@@ -117,9 +144,18 @@ export function registerSamlRoutes(
   app: OpenAPIHono<AppEnv>,
   dependencies: AppDependencies,
 ): void {
-  const { db, publicUrl } = dependencies;
+  const { db, publicUrl, secretKey } = dependencies;
   const flows = samlFlow(dependencies);
   const { refuse, complete } = ssoCompletion(dependencies);
+  const linkUrl = (slug: ProviderSlug) =>
+    new URL(samlLinkRoute.path.replace("{slug}", slug), publicUrl);
+  const linkCookieScope = (slug: ProviderSlug) =>
+    ({
+      httpOnly: true,
+      secure: true,
+      sameSite: "Lax",
+      path: linkUrl(slug).pathname,
+    }) as const;
 
   app.openapi(samlStartRoute, async (c) => {
     const { slug } = c.req.valid("param");
@@ -187,10 +223,58 @@ export function registerSamlRoutes(
     if (flow?.requestId !== answer.inResponseTo) {
       return refuse(c, started, provider.id, "state-mismatch");
     }
-    if (started.kind === "link" && started.session === "changed") {
+    if (!flow.link || started.kind !== "link") {
+      return complete(c, signIn, provider, answer.claims);
+    }
+    if (started.session === "changed") {
       return refuse(c, started, provider.id, "session-changed");
     }
-    return complete(c, started, provider, answer.claims);
+    const handoff: SamlLinkHandoff = {
+      slug,
+      link: flow.link,
+      claims: answer.claims,
+      expiresAt: Date.now() + linkHandoffSeconds * 1000,
+    };
+    setCookie(
+      c,
+      samlLinkCookieName,
+      seal(secretKey, JSON.stringify(handoff)).toString("base64url"),
+      { ...linkCookieScope(slug), maxAge: linkHandoffSeconds },
+    );
+    return c.redirect(linkUrl(slug).href, 302);
+  });
+
+  app.openapi(samlLinkRoute, async (c) => {
+    const { slug } = c.req.valid("param");
+    const handoff = openSealed(
+      SamlLinkHandoff,
+      secretKey,
+      getCookie(c, samlLinkCookieName),
+    );
+    deleteCookie(c, samlLinkCookieName, linkCookieScope(slug));
+    if (!handoff || handoff.slug !== slug || handoff.expiresAt <= Date.now()) {
+      return problem(c, "sso-flow-missing");
+    }
+    const caller = c.get("caller");
+    const sameSession =
+      caller?.credential.kind === "session" &&
+      caller.actor.id === handoff.link.userId &&
+      sessionHashOf(caller.credential.sessionId) === handoff.link.sessionHash;
+    const attempt: SsoAttempt = {
+      kind: "link",
+      slug,
+      userId: handoff.link.userId,
+      session: sameSession ? "held" : "changed",
+    };
+    const found = await findProvider(db, slug);
+    const provider = enabledWith(found, "saml");
+    if (!sameSession) {
+      return refuse(c, attempt, found?.id ?? null, "session-changed");
+    }
+    if (!provider) {
+      return refuse(c, attempt, found?.id ?? null, "provider-disabled");
+    }
+    return complete(c, attempt, provider, handoff.claims);
   });
 
   app.openapi(samlMetadataRoute, async (c) => {

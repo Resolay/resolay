@@ -92,8 +92,32 @@ export type ResponseParts = {
   notOnOrAfter?: Date;
   signed?: { response: boolean; assertion: boolean };
   signedWith?: SigningKey;
-  assertionId?: string;
+  signedUsing?: SigningAlgorithms;
+  assertionId?: string | null;
+  subjectConfirmations?: string;
 };
+
+export type SigningAlgorithms = { signature: string; digest: string };
+
+export const sha256Algorithms: SigningAlgorithms = {
+  signature: rsaSha256,
+  digest: sha256,
+};
+
+export const sha1Algorithms: SigningAlgorithms = {
+  signature: "http://www.w3.org/2000/09/xmldsig#rsa-sha1",
+  digest: "http://www.w3.org/2000/09/xmldsig#sha1",
+};
+
+export function subjectConfirmation(
+  method: "bearer" | "holder-of-key",
+  data: Record<string, string>,
+): string {
+  const attributes = Object.entries(data)
+    .map(([name, value]) => ` ${name}="${escapeXml(value)}"`)
+    .join("");
+  return `<saml:SubjectConfirmation Method="urn:oasis:names:tc:SAML:2.0:cm:${method}"><saml:SubjectConfirmationData${attributes}/></saml:SubjectConfirmation>`;
+}
 
 export type FakeSamlIdp = {
   entityId: string;
@@ -115,20 +139,25 @@ function escapeXml(value: string): string {
     .replaceAll('"', "&quot;");
 }
 
-function signElement(xml: string, id: string, key: SigningKey): string {
+function signElement(
+  xml: string,
+  xpath: string,
+  key: SigningKey,
+  algorithms: SigningAlgorithms,
+): string {
   const signature = new SignedXml({
     privateKey: key.privateKeyPem,
-    signatureAlgorithm: rsaSha256,
+    signatureAlgorithm: algorithms.signature,
     canonicalizationAlgorithm: exclusiveC14n,
   });
   signature.addReference({
-    xpath: `//*[@ID='${id}']`,
+    xpath,
     transforms: [envelopedSignature, exclusiveC14n],
-    digestAlgorithm: sha256,
+    digestAlgorithm: algorithms.digest,
   });
   signature.computeSignature(xml, {
     location: {
-      reference: `//*[@ID='${id}']/*[local-name()='Issuer']`,
+      reference: `${xpath}/*[local-name()='Issuer']`,
       action: "after",
     },
   });
@@ -155,7 +184,8 @@ export function fakeSamlIdp(
     ).toISOString();
     const issuer = escapeXml(parts.issuer ?? entityId);
     const responseId = newId();
-    const assertionId = parts.assertionId ?? newId();
+    const assertionId =
+      parts.assertionId === undefined ? newId() : parts.assertionId;
     const destination =
       parts.destination === undefined ? sp.acsUrl : parts.destination;
     const recipient =
@@ -174,10 +204,10 @@ export function fakeSamlIdp(
       `<samlp:Response xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol" xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion" ID="${responseId}" Version="2.0" IssueInstant="${issuedAt}"${destination === null ? "" : ` Destination="${escapeXml(destination)}"`}${answers}>`,
       `<saml:Issuer>${issuer}</saml:Issuer>`,
       `<samlp:Status><samlp:StatusCode Value="urn:oasis:names:tc:SAML:2.0:status:Success"/></samlp:Status>`,
-      `<saml:Assertion ID="${assertionId}" Version="2.0" IssueInstant="${issuedAt}">`,
+      `<saml:Assertion${assertionId === null ? "" : ` ID="${assertionId}"`} Version="2.0" IssueInstant="${issuedAt}">`,
       `<saml:Issuer>${issuer}</saml:Issuer>`,
       `<saml:Subject><saml:NameID Format="${parts.nameIdFormat ?? emailNameIdFormat}">${escapeXml(parts.nameId)}</saml:NameID>`,
-      `<saml:SubjectConfirmation Method="urn:oasis:names:tc:SAML:2.0:cm:bearer"><saml:SubjectConfirmationData NotOnOrAfter="${notOnOrAfter}"${recipient === null ? "" : ` Recipient="${escapeXml(recipient)}"`}${answers}/></saml:SubjectConfirmation></saml:Subject>`,
+      `${parts.subjectConfirmations ?? `<saml:SubjectConfirmation Method="urn:oasis:names:tc:SAML:2.0:cm:bearer"><saml:SubjectConfirmationData NotOnOrAfter="${notOnOrAfter}"${recipient === null ? "" : ` Recipient="${escapeXml(recipient)}"`}${answers}/></saml:SubjectConfirmation>`}</saml:Subject>`,
       `<saml:Conditions NotBefore="${notBefore}" NotOnOrAfter="${notOnOrAfter}"><saml:AudienceRestriction><saml:Audience>${escapeXml(parts.audience ?? sp.entityId)}</saml:Audience></saml:AudienceRestriction></saml:Conditions>`,
       `<saml:AuthnStatement AuthnInstant="${issuedAt}" SessionIndex="${newId()}"><saml:AuthnContext><saml:AuthnContextClassRef>urn:oasis:names:tc:SAML:2.0:ac:classes:PasswordProtectedTransport</saml:AuthnContextClassRef></saml:AuthnContext></saml:AuthnStatement>`,
       attributes === ""
@@ -188,11 +218,24 @@ export function fakeSamlIdp(
     ].join("");
     const signed = parts.signed ?? { response: true, assertion: true };
     const signer = parts.signedWith ?? key;
+    const algorithms = parts.signedUsing ?? sha256Algorithms;
     const withAssertion = signed.assertion
-      ? signElement(xml, assertionId, signer)
+      ? signElement(
+          xml,
+          assertionId === null
+            ? "//*[local-name()='Assertion']"
+            : `//*[@ID='${assertionId}']`,
+          signer,
+          algorithms,
+        )
       : xml;
     return signed.response
-      ? signElement(withAssertion, responseId, signer)
+      ? signElement(
+          withAssertion,
+          `//*[@ID='${responseId}']`,
+          signer,
+          algorithms,
+        )
       : withAssertion;
   };
 

@@ -144,6 +144,14 @@ export function serviceProviderMetadata(
   });
 }
 
+const ConfirmationData = z.object({
+  Recipient: z.string().optional(),
+  NotBefore: z.string().optional(),
+  NotOnOrAfter: z.string().optional(),
+  InResponseTo: z.string().optional(),
+});
+type ConfirmationData = z.infer<typeof ConfirmationData>;
+
 const VerifiedAssertion = z.object({
   Assertion: z.object({
     Subject: z
@@ -154,13 +162,7 @@ const VerifiedAssertion = z.object({
               z.object({
                 $: z.object({ Method: z.string().optional() }).optional(),
                 SubjectConfirmationData: z
-                  .array(
-                    z.object({
-                      $: z
-                        .object({ Recipient: z.string().optional() })
-                        .optional(),
-                    }),
-                  )
+                  .array(z.object({ $: ConfirmationData.optional() }))
                   .optional(),
               }),
             )
@@ -171,26 +173,84 @@ const VerifiedAssertion = z.object({
   }),
 });
 
-function deliveredTo(assertion: unknown, acsUrl: URL): boolean {
+function timely(data: ConfirmationData, nowMs: number): boolean {
+  const notOnOrAfterMs = Date.parse(data.NotOnOrAfter ?? "");
+  const notBeforeMs =
+    data.NotBefore === undefined ? nowMs : Date.parse(data.NotBefore);
+  return (
+    nowMs < notOnOrAfterMs + acceptedClockSkewMs &&
+    nowMs + acceptedClockSkewMs >= notBeforeMs
+  );
+}
+
+function bearerConfirmationHolds(
+  assertion: unknown,
+  acsUrl: URL,
+  inResponseTo: string | null,
+  nowMs: number,
+): boolean {
   const parsed = VerifiedAssertion.safeParse(assertion);
   if (!parsed.success) return false;
   const confirmations = (parsed.data.Assertion.Subject ?? []).flatMap(
     (subject) => subject.SubjectConfirmation ?? [],
   );
-  const recipientsOf = (confirmation: (typeof confirmations)[number]) =>
-    (confirmation.SubjectConfirmationData ?? []).map(
-      (data) => data.$?.Recipient,
-    );
-  const bearerRecipients = confirmations
+  const dataOf = (confirmation: (typeof confirmations)[number]) =>
+    (confirmation.SubjectConfirmationData ?? []).map((data) => data.$ ?? {});
+  const confirmedForThisDelivery = confirmations
     .filter((confirmation) => confirmation.$?.Method === bearerMethod)
-    .flatMap(recipientsOf);
-  const named = confirmations
-    .flatMap(recipientsOf)
-    .filter((recipient) => recipient !== undefined);
+    .flatMap(dataOf)
+    .some(
+      (data) =>
+        data.Recipient === acsUrl.href &&
+        timely(data, nowMs) &&
+        (data.InResponseTo ?? null) === inResponseTo,
+    );
+  const namesAnotherRecipient = confirmations
+    .flatMap(dataOf)
+    .some(
+      (data) => data.Recipient !== undefined && data.Recipient !== acsUrl.href,
+    );
+  return confirmedForThisDelivery && !namesAnotherRecipient;
+}
+
+const acceptedSignatureAlgorithms: ReadonlySet<string> = new Set([
+  "http://www.w3.org/2001/04/xmldsig-more#rsa-sha256",
+  "http://www.w3.org/2001/04/xmldsig-more#rsa-sha384",
+  "http://www.w3.org/2001/04/xmldsig-more#rsa-sha512",
+  "http://www.w3.org/2007/05/xmldsig-more#sha256-rsa-MGF1",
+  "http://www.w3.org/2007/05/xmldsig-more#sha384-rsa-MGF1",
+  "http://www.w3.org/2007/05/xmldsig-more#sha512-rsa-MGF1",
+  "http://www.w3.org/2001/04/xmldsig-more#ecdsa-sha256",
+  "http://www.w3.org/2001/04/xmldsig-more#ecdsa-sha384",
+  "http://www.w3.org/2001/04/xmldsig-more#ecdsa-sha512",
+]);
+
+const acceptedDigestAlgorithms: ReadonlySet<string> = new Set([
+  "http://www.w3.org/2001/04/xmlenc#sha256",
+  "http://www.w3.org/2001/04/xmldsig-more#sha384",
+  "http://www.w3.org/2001/04/xmlenc#sha512",
+]);
+
+const signatureNamespace = "http://www.w3.org/2000/09/xmldsig#";
+
+function weakAlgorithmIn(received: Element): string | null {
+  const algorithmsOf = (name: string) =>
+    Array.from(received.getElementsByTagNameNS(signatureNamespace, name)).map(
+      (method) => method.getAttribute("Algorithm") ?? "",
+    );
   return (
-    bearerRecipients.includes(acsUrl.href) &&
-    named.every((recipient) => recipient === acsUrl.href)
+    algorithmsOf("SignatureMethod").find(
+      (algorithm) => !acceptedSignatureAlgorithms.has(algorithm),
+    ) ??
+    algorithmsOf("DigestMethod").find(
+      (algorithm) => !acceptedDigestAlgorithms.has(algorithm),
+    ) ??
+    null
   );
+}
+
+function exactText(value: unknown): string | null {
+  return typeof value === "string" && value.trim() !== "" ? value : null;
 }
 
 function firstText(value: unknown): string | null {
@@ -230,6 +290,12 @@ export async function claimsOfResponse(
     Buffer.from(samlResponse, "base64").toString("utf8"),
   )?.documentElement;
   if (!received) return refused("The response is not well-formed XML.");
+  const weakAlgorithm = weakAlgorithmIn(received);
+  if (weakAlgorithm !== null) {
+    return refused(
+      `The response uses the signature or digest algorithm ${weakAlgorithm || "(none)"}. Only SHA-256 and stronger are accepted.`,
+    );
+  }
 
   let profile: Awaited<
     ReturnType<SAML["validatePostResponseAsync"]>
@@ -253,12 +319,20 @@ export async function claimsOfResponse(
       `The response's Destination is ${received.getAttribute("Destination") ?? "missing"}, not ${acsUrl.href}.`,
     );
   }
-  if (!deliveredTo(profile.getAssertion?.(), acsUrl)) {
+  const inResponseTo = exactText(profile.inResponseTo);
+  if (
+    !bearerConfirmationHolds(
+      profile.getAssertion?.(),
+      acsUrl,
+      inResponseTo,
+      Date.now(),
+    )
+  ) {
     return refused(
-      `The assertion has no bearer subject confirmation for ${acsUrl.href}, or names another Recipient.`,
+      `The assertion has no bearer subject confirmation that names ${acsUrl.href} as Recipient, is within its time window, and answers the same request as the response, or a confirmation names another Recipient.`,
     );
   }
-  const subject = firstText(profile.nameID);
+  const subject = exactText(profile.nameID);
   if (subject === null) return refused("The assertion has no NameID.");
 
   const attributes = z
@@ -270,7 +344,7 @@ export async function claimsOfResponse(
     profile.nameIDFormat === emailNameIdFormat ? emailOf(subject) : null;
   return {
     ok: true,
-    inResponseTo: firstText(profile.inResponseTo),
+    inResponseTo,
     claims: {
       subject,
       email: emailOf(firstText(attributes[mapping.email])) ?? nameIdEmail,

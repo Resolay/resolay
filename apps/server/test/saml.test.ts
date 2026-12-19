@@ -9,6 +9,7 @@ import {
   page,
   SamlIdentityProvider,
   samlFlowCookieName,
+  samlLinkCookieName,
   sessionCookieName,
   User,
   ValidationProblem,
@@ -30,12 +31,16 @@ import {
   fakeSamlIdp,
   persistentNameIdFormat,
   type ResponseParts,
+  sha1Algorithms,
+  sha256Algorithms,
   signingKey,
+  subjectConfirmation,
 } from "./fake-saml-idp.ts";
 import {
   addIdentityProvider,
   addUser,
   adminPassword,
+  memberPassword,
   setUpWorkspace,
   type Workspace,
 } from "./fixtures.ts";
@@ -375,19 +380,70 @@ describe("a SAML response is accepted once", () => {
     );
   });
 
-  test("a response and its flow cookie learned after use sign nobody in from another browser", async () => {
+  test("a response and its flow cookie learned after use sign nobody in from the attacker's browser, whose own sign-in still reaches only its own account", async () => {
     const workspace = await workspaceWithSaml();
     const victim = await signInThroughStart(workspace);
-    expectSignedIn(victim.posted);
+    const victimUser = await me(workspace.app, expectSignedIn(victim.posted));
+    const attackerFlow = await startSignIn(workspace.app);
     const before = await accountRows(workspace);
-    const attacker = await postResponse(workspace.app, victim.response, [
+    const stolen = await postResponse(workspace.app, victim.response, [
       victim.flow.flowCookie,
     ]);
-    expectDenied(attacker, "response-refused");
+    expectDenied(stolen, "response-refused");
     expect(await accountRows(workspace)).toEqual(before);
+    const own = await postResponse(
+      workspace.app,
+      workspace.idp.response({
+        nameId: "kai@example.com",
+        inResponseTo: attackerFlow.requestId,
+      }),
+      [attackerFlow.flowCookie],
+    );
+    const attackerUser = await me(workspace.app, expectSignedIn(own));
+    expect(attackerUser.email).toBe("kai@example.com");
+    expect(attackerUser.id).not.toBe(victimUser.id);
   });
 
-  test("the assertion ID is kept until the assertion expires, and the request row is spent", async () => {
+  test("two responses with different response IDs that carry the same assertion ID sign in once", async () => {
+    const workspace = await workspaceWithSaml();
+    const assertionId = "_shared-assertion";
+    const first = workspace.idp.response({
+      ...nora,
+      inResponseTo: null,
+      assertionId,
+    });
+    const second = workspace.idp.response({
+      ...nora,
+      inResponseTo: null,
+      assertionId,
+    });
+    expect(second).not.toBe(first);
+    expectSignedIn(await postResponse(workspace.app, first));
+    const before = await accountRows(workspace);
+    expectDenied(await postResponse(workspace.app, second), "response-refused");
+    expect(await accountRows(workspace)).toEqual(before);
+    expect((await lastAttempt(workspace)).detail.error).toMatch(
+      /already been received/,
+    );
+  });
+
+  test("an assertion with no ID is refused, because it could not be remembered", async () => {
+    const workspace = await workspaceWithSaml();
+    const before = await accountRows(workspace);
+    const posted = await postResponse(
+      workspace.app,
+      workspace.idp.response({
+        ...nora,
+        inResponseTo: null,
+        assertionId: null,
+      }),
+    );
+    expectDenied(posted, "response-refused");
+    expect(await accountRows(workspace)).toEqual(before);
+    expect(await rowCount(workspace, "saml_assertion")).toBe(0);
+  });
+
+  test("the assertion ID is kept until NotOnOrAfter plus the 60 second clock skew, and the request row is spent", async () => {
     const workspace = await workspaceWithSaml();
     const notOnOrAfter = new Date(Date.now() + 90_000);
     const { posted } = await signInThroughStart(workspace, { notOnOrAfter });
@@ -397,9 +453,7 @@ describe("a SAML response is accepted once", () => {
     );
     expect(rows).toHaveLength(1);
     expect(rows[0].provider_id).toBe(workspace.providerId);
-    expect(
-      Math.abs(rows[0].expires_at.getTime() - notOnOrAfter.getTime()),
-    ).toBeLessThanOrEqual(60_000);
+    expect(rows[0].expires_at.getTime()).toBe(notOnOrAfter.getTime() + 60_000);
     expect(await rowCount(workspace, "saml_request")).toBe(0);
   });
 
@@ -459,7 +513,7 @@ describe("a SAML response belongs to the browser that started it", () => {
     expect(await accountRows(workspace)).toEqual(before);
   });
 
-  test("a flow cookie of another provider's sign-in does not carry over", async () => {
+  test("a flow cookie that was altered counts as no flow cookie", async () => {
     const workspace = await workspaceWithSaml();
     const flow = await startSignIn(workspace.app);
     const response = workspace.idp.response({
@@ -580,6 +634,148 @@ describe("every check on a SAML response refuses before account resolution", () 
       detail: { reason: "response-refused" },
     });
     expect(attempt.detail.error).toEqual(expect.any(String));
+  });
+
+  async function refusedFor(
+    parts: (requestId: string) => Partial<ResponseParts>,
+    error: RegExp,
+  ): Promise<void> {
+    const workspace = await workspaceWithSaml({ emailTrust: "always" });
+    const flow = await startSignIn(workspace.app);
+    const before = await accountRows(workspace);
+    const posted = await postResponse(
+      workspace.app,
+      workspace.idp.response({
+        ...nora,
+        inResponseTo: flow.requestId,
+        ...parts(flow.requestId),
+      }),
+      [flow.flowCookie],
+    );
+    expectDenied(posted, "response-refused");
+    expect(await accountRows(workspace)).toEqual(before);
+    expect((await lastAttempt(workspace)).detail.error).toMatch(error);
+  }
+
+  const inSeconds = (count: number) =>
+    new Date(Date.now() + count * 1000).toISOString();
+  const noBearerConfirmation = /no bearer subject confirmation/;
+
+  test("an expired bearer confirmation naming the ACS beside a timely confirmation of another method is refused", () =>
+    refusedFor(
+      (requestId) => ({
+        subjectConfirmations:
+          subjectConfirmation("bearer", {
+            NotOnOrAfter: inSeconds(-600),
+            Recipient: acsUrl,
+            InResponseTo: requestId,
+          }) +
+          subjectConfirmation("holder-of-key", {
+            NotOnOrAfter: inSeconds(120),
+            InResponseTo: requestId,
+          }),
+      }),
+      noBearerConfirmation,
+    ));
+
+  test("a timely bearer confirmation without a Recipient beside an expired one naming the ACS is refused", () =>
+    refusedFor(
+      (requestId) => ({
+        subjectConfirmations:
+          subjectConfirmation("bearer", {
+            NotOnOrAfter: inSeconds(120),
+            InResponseTo: requestId,
+          }) +
+          subjectConfirmation("bearer", {
+            NotOnOrAfter: inSeconds(-600),
+            Recipient: acsUrl,
+            InResponseTo: requestId,
+          }),
+      }),
+      noBearerConfirmation,
+    ));
+
+  test("a bearer confirmation with no NotOnOrAfter is refused", () =>
+    refusedFor(
+      (requestId) => ({
+        subjectConfirmations: subjectConfirmation("bearer", {
+          Recipient: acsUrl,
+          InResponseTo: requestId,
+        }),
+      }),
+      /NotOnOrAfter|subject confirmation/,
+    ));
+
+  test("a bearer confirmation that names no request on a response that answers one is refused", () =>
+    refusedFor(
+      () => ({
+        subjectConfirmations: subjectConfirmation("bearer", {
+          NotOnOrAfter: inSeconds(120),
+          Recipient: acsUrl,
+        }),
+      }),
+      noBearerConfirmation,
+    ));
+
+  test("a bearer confirmation that answers another request than the response is refused", () =>
+    refusedFor(
+      () => ({
+        subjectConfirmations: subjectConfirmation("bearer", {
+          NotOnOrAfter: inSeconds(120),
+          Recipient: acsUrl,
+          InResponseTo: "_another-request",
+        }),
+      }),
+      /InResponseTo|subject confirmation/,
+    ));
+
+  test("a response signed with RSA-SHA1 is refused", () =>
+    refusedFor(
+      () => ({ signedUsing: sha1Algorithms }),
+      /SHA-256 and stronger/,
+    ));
+
+  test("a response signed with RSA-SHA256 over a SHA-1 digest is refused", () =>
+    refusedFor(
+      () => ({
+        signedUsing: {
+          signature: sha256Algorithms.signature,
+          digest: sha1Algorithms.digest,
+        },
+      }),
+      /SHA-256 and stronger/,
+    ));
+
+  test("a NameID of only whitespace is refused", () =>
+    refusedFor(
+      () => ({ nameId: "  ", attributes: nora.attributes }),
+      /NameID/,
+    ));
+
+  test("the subject is the exact NameID: the same name with surrounding spaces is another identity", async () => {
+    const workspace = await workspaceWithSaml();
+    const person = (nameId: string, email: string) => ({
+      nameId,
+      nameIdFormat: persistentNameIdFormat,
+      attributes: { email, name: "Nora Quinn" },
+    });
+    const plain = await signInThroughStart(
+      workspace,
+      person("u-7f3a", "nora@example.com"),
+    );
+    const padded = await signInThroughStart(
+      workspace,
+      person(" u-7f3a ", "other@example.com"),
+    );
+    const plainUser = await me(workspace.app, expectSignedIn(plain.posted));
+    const paddedUser = await me(workspace.app, expectSignedIn(padded.posted));
+    expect(paddedUser.id).not.toBe(plainUser.id);
+    const { rows } = await workspace.pool.query(
+      "SELECT subject FROM user_identity ORDER BY subject",
+    );
+    expect(rows.map((row) => row.subject).sort()).toEqual(
+      [" u-7f3a ", "u-7f3a"].sort(),
+    );
   });
 
   test("an assertion within the 60 second clock skew is accepted", async () => {
@@ -776,6 +972,99 @@ describe("linking a SAML identity from Security & access", () => {
     };
   }
 
+  const linkPath = `/api/v1/auth/saml/${slug}/link`;
+
+  async function finishLink(
+    app: TestApp,
+    accepted: Posted,
+    as: Credentials | null,
+  ): Promise<Posted> {
+    const cookies = [
+      cookieOf(accepted.setCookie, samlLinkCookieName),
+      as?.kind === "session" ? `${sessionCookieName}=${as.sessionId}` : null,
+    ].filter((cookie) => cookie !== null);
+    const response = await app.request(linkPath, {
+      headers: cookies.length === 0 ? {} : { cookie: cookies.join("; ") },
+    });
+    return {
+      status: response.status,
+      location: response.headers.get("location"),
+      sessionId: null,
+      setCookie: response.headers.get("set-cookie") ?? "",
+    };
+  }
+
+  async function acceptedLink(workspace: SamlWorkspace, as: Credentials) {
+    const link = await startLink(workspace.app, as);
+    const accepted = await postResponse(
+      workspace.app,
+      workspace.idp.response({ ...nora, inResponseTo: link.requestId }),
+      [link.flowCookie],
+    );
+    expect(accepted.location).toBe(`${publicUrl.origin}${linkPath}`);
+    return accepted;
+  }
+
+  test("a link started in one session and finished with a different live session in the browser is refused and links nothing", async () => {
+    const workspace = await workspaceWithSaml();
+    const mia = await addUser(workspace, "mia");
+    const kai = await addUser(workspace, "kai");
+    const accepted = await acceptedLink(workspace, mia.credentials);
+    const finished = await finishLink(workspace.app, accepted, kai.credentials);
+    expectDenied(finished, "session-changed");
+    expect(await rowCount(workspace, "user_identity")).toBe(0);
+    expect(await lastAttempt(workspace)).toMatchObject({
+      action: "sso-link",
+      outcome: "denied",
+      user_id: mia.id,
+      detail: { reason: "session-changed" },
+    });
+  });
+
+  test("a link finished with another session of the same person is refused, because the link belongs to the session that started it", async () => {
+    const workspace = await workspaceWithSaml();
+    const mia = await addUser(workspace, "mia");
+    const accepted = await acceptedLink(workspace, mia.credentials);
+    const second = await send(workspace.app, "POST", "/api/v1/auth/login", {
+      body: { email: "mia@example.com", password: memberPassword },
+    });
+    expect(second.sessionId).not.toBeNull();
+    const finished = await finishLink(workspace.app, accepted, {
+      kind: "session",
+      sessionId: second.sessionId as string,
+    });
+    expectDenied(finished, "session-changed");
+    expect(await rowCount(workspace, "user_identity")).toBe(0);
+  });
+
+  test("a link finished without a session, or after the session ended, is refused and links nothing", async () => {
+    const workspace = await workspaceWithSaml();
+    const mia = await addUser(workspace, "mia");
+    const accepted = await acceptedLink(workspace, mia.credentials);
+    expectDenied(
+      await finishLink(workspace.app, accepted, null),
+      "session-changed",
+    );
+    await send(workspace.app, "POST", "/api/v1/auth/logout", {
+      as: mia.credentials,
+    });
+    expectDenied(
+      await finishLink(workspace.app, accepted, mia.credentials),
+      "session-changed",
+    );
+    expect(await rowCount(workspace, "user_identity")).toBe(0);
+  });
+
+  test("the link route without an accepted response in this browser answers sso-flow-missing", async () => {
+    const workspace = await workspaceWithSaml();
+    const mia = await addUser(workspace, "mia");
+    const sent = await send(workspace.app, "GET", linkPath, {
+      as: mia.credentials,
+    });
+    expect(sent.status).toBe(400);
+    expect(Problem.parse(sent.body).type).toMatch(/sso-flow-missing$/);
+  });
+
   test("the link intent links the identity to the account whose session started it, with only the flow cookie at the ACS", async () => {
     const workspace = await workspaceWithSaml();
     const mia = await addUser(workspace, "mia", "admin");
@@ -787,10 +1076,18 @@ describe("linking a SAML identity from Security & access", () => {
       [link.flowCookie],
     );
     expect(posted.status).toBe(302);
-    expect(posted.location).toBe(
+    expect(posted.location).toBe(`${publicUrl.origin}${linkPath}`);
+    expect(posted.sessionId).toBeNull();
+    expect(posted.setCookie).toMatch(
+      new RegExp(
+        `${samlLinkCookieName}=[^;]+; Max-Age=60; Path=${linkPath}; HttpOnly; Secure; SameSite=Lax`,
+      ),
+    );
+    expect(await rowCount(workspace, "user_identity")).toBe(0);
+    const finished = await finishLink(workspace.app, posted, mia.credentials);
+    expect(finished.location).toBe(
       `${publicUrl.origin}/settings/account/security?link=${slug}&result=linked`,
     );
-    expect(posted.sessionId).toBeNull();
     const listed = await send(workspace.app, "GET", "/api/v1/me/identities", {
       as: mia.credentials,
     });
@@ -924,6 +1221,35 @@ describe("a SAML provider's configuration", () => {
         idpSsoUrl: idp.ssoUrl,
       },
     });
+  });
+
+  test("a key descriptor with no use, or an empty one, is a signing certificate, and an encryption key is not", async () => {
+    const workspace = await setUpWorkspace();
+    const idp = fakeSamlIdp({ acsUrl, entityId: spEntityId });
+    for (const [index, use] of ["", ' use=""'].entries()) {
+      const metadata = idp
+        .metadata()
+        .replace(
+          '<md:KeyDescriptor use="signing">',
+          `<md:KeyDescriptor${use}>`,
+        );
+      expect(metadata).not.toContain('use="signing"');
+      const sent = await create(workspace, {
+        slug: `unmarked-${index}`,
+        fields: { metadata },
+      });
+      expect(sent.status).toBe(201);
+      expect(SamlIdentityProvider.parse(sent.body).config.idpCerts).toEqual([
+        idp.key.certificate,
+      ]);
+    }
+    const encryptionOnly = await create(workspace, {
+      slug: "encryption-only",
+      fields: {
+        metadata: idp.metadata().replace('use="signing"', 'use="encryption"'),
+      },
+    });
+    expect(encryptionOnly.status).toBe(422);
   });
 
   test("a metadata URL is fetched when the provider is saved", async () => {

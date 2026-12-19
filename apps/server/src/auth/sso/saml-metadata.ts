@@ -96,7 +96,7 @@ export function parseIdpMetadata(xml: string): Read<IdpMetadata> {
   if (!idp) return refused("The metadata has no IDPSSODescriptor.");
 
   const signingKeys = elements(idp, metadataNamespace, "KeyDescriptor").filter(
-    (key) => (key.getAttribute("use") ?? "signing") === "signing",
+    (key) => (key.getAttribute("use") || "signing") === "signing",
   );
   const certificates = signingKeys.flatMap((key) =>
     elements(key, signatureNamespace, "X509Certificate").map((certificate) =>
