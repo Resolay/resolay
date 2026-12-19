@@ -15,7 +15,9 @@ It fails on a breaking change that the two files show, unless the change removes
 - A property that is new and required, or that became required.
 - A narrowed type.
 - A removed enum value or union alternative.
-- A tightened limit or pattern.
+- A tightened limit or a new or changed pattern.
+
+The check compares event payloads defined in the OpenAPI document. An existing response union can gain a tagged object variant if its discriminator value is distinct from the existing variants. Changes to those existing variants still go through the OpenAPI comparison.
 
 A removal ships in a minor release. A patch release removes nothing.
 
@@ -29,14 +31,14 @@ pnpm api:check
 
 `pnpm api:check` needs the full history and the release tags. In a shallow clone, run `git fetch --unshallow --tags` first. It runs on Linux and macOS and needs `curl` and `tar`.
 
-The check uses [oasdiff](https://github.com/oasdiff/oasdiff) 1.46.0. On your machine it takes that version from `PATH`. Without one, and always in CI, it downloads the release into `$XDG_CACHE_HOME/resolay`, or `~/.cache/resolay`, and verifies its checksum on every run.
+The check uses oasdiff 1.46.0. Outside CI it uses that version from `PATH` if available. Otherwise it verifies and reuses the release archive in `$XDG_CACHE_HOME/resolay` or `~/.cache/resolay`. A cache miss or checksum mismatch triggers a download, which the check verifies before caching and extracting. [oasdiff](https://github.com/oasdiff/oasdiff)
 
 ## What the check cannot see
 
 Check these in review:
 
-- **Anything outside the two files.** A problem type that no schema lists, an event payload, a webhook header, and behavior behind an unchanged schema.
-- **The direction of a pattern change.** Every changed `pattern` in a request or a tool input fails, whether it accepts more or less. Acknowledge a change that only widens the pattern, as [Acknowledge a finding](#acknowledge-a-finding) describes.
+- **Anything outside the two files.** Examples include an unlisted problem type, an undocumented webhook header, and event behavior outside the payload schema.
+- **The direction of a pattern change.** Replacing a request or tool input pattern fails even if it accepts more values. Removing a tool input pattern passes. Acknowledge a replacement that only widens the pattern. [Acknowledge a finding](#acknowledge-a-finding)
 - **A deprecated field that moves.** A deprecated field that moves to another schema counts as a new field there.
 
 ## Deprecate an item
@@ -80,6 +82,6 @@ A finding that must stand is recorded in `packages/schema/api-breaking-acknowled
 | `reason`  | Why the finding stands.                        |
 
 - **Review.** The check prints a warning for every entry it applies. Reviewers approve each new entry in the pull request that adds it.
-- **One change per entry.** The `text` of a schema finding ends with a digest of the affected schema or operation before and after the change. When that schema or operation changes again, the entry stops matching, and the check fails until the entry is updated.
+- **One change per entry.** A finding's `text` includes a digest of the values used in the comparison. For an oasdiff finding it covers the operation before and after. For an input constraint such as `maximum` it covers the changed keyword's old and new values. An edit to a different keyword can leave that entry valid.
 - **Expiry.** An entry applies only while its tag is the previous release. After the next release the check fails until the entry is deleted, and that release's notes list every entry under **API**.
 - **No stale entries.** An entry that matches no finding fails the check.

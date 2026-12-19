@@ -54,7 +54,7 @@ const additiveChangesOasdiffRanksAsError = [
   "response-mediatype-enum-value-added",
 ];
 
-const additiveOnlyWhereTheResponseUnionAlreadyExisted = new Set([
+const responseUnionAdditionFindings = new Set([
   "response-property-one-of-added",
   "response-body-one-of-added",
   "response-property-any-of-added",
@@ -373,31 +373,110 @@ function withoutDeprecatedPropertiesTheHeadRemoved(
   );
 }
 
-function unionsOnlyGainedAlternatives(
+function conjunctionOf(schema: Json): JsonObject[] {
+  if (!isObject(schema)) return [];
+  return [
+    schema,
+    ...(Array.isArray(schema.allOf) ? schema.allOf.flatMap(conjunctionOf) : []),
+  ];
+}
+
+function responseTagsOf(schema: Json): Map<string, string> {
+  const parts = conjunctionOf(schema);
+  if (
+    !parts.some(
+      (part) => part.nullable !== true && same(typesOf(part), ["object"]),
+    )
+  ) {
+    return new Map();
+  }
+  const required = new Set(parts.flatMap((part) => namesIn(part.required)));
+  const tags = new Map<string, string>();
+  for (const part of parts) {
+    if (!isObject(part.properties)) continue;
+    for (const [name, property] of Object.entries(part.properties)) {
+      if (!required.has(name) || !isObject(property)) continue;
+      const values = valuesOf(property);
+      if (values?.length === 1) tags.set(name, canonical(values[0]));
+    }
+  }
+  return tags;
+}
+
+function matchByResponseTag(
+  base: Json[],
+  head: Json[],
+  discriminator: Json | undefined,
+): [Json, Json][] | undefined {
+  const baseTags = base.map(responseTagsOf);
+  const headTags = head.map(responseTagsOf);
+  const explicitName = isObject(discriminator)
+    ? discriminator.propertyName
+    : undefined;
+  const names =
+    typeof explicitName === "string"
+      ? [explicitName]
+      : (baseTags[0]?.keys() ?? []);
+  for (const name of names) {
+    const before = baseTags.map((tags) => tags.get(name));
+    if (before.includes(undefined) || new Set(before).size !== base.length) {
+      continue;
+    }
+    const after = headTags.map((tags) => tags.get(name));
+    if (after.includes(undefined) || new Set(after).size !== head.length) {
+      return undefined;
+    }
+    const members = new Map(
+      head.map((member, index) => [after[index], member]),
+    );
+    const matched = base.flatMap((member, index): [Json, Json][] => {
+      const counterpart = members.get(before[index]);
+      return counterpart === undefined ? [] : [[member, counterpart]];
+    });
+    return matched.length === base.length ? matched : undefined;
+  }
+  return undefined;
+}
+
+function responseUnionsOnlyGainTaggedVariants(
   base: Json | undefined,
   head: Json | undefined,
+  references: WeakMap<JsonObject, string>,
 ): boolean {
   if (same(base, head)) return true;
+  const compatible = (before: Json | undefined, after: Json | undefined) =>
+    responseUnionsOnlyGainTaggedVariants(before, after, references);
   if (Array.isArray(base) && Array.isArray(head)) {
     return base.length === head.length
-      ? base.every((member, index) =>
-          unionsOnlyGainedAlternatives(member, head[index]),
-        )
+      ? base.every((member, index) => compatible(member, head[index]))
       : !holdsUnion(head);
   }
   if (!isObject(base) || !isObject(head)) return !holdsUnion(head);
   return Object.entries(head).every(([key, value]) => {
     const was = Object.hasOwn(base, key) ? base[key] : undefined;
     if (key === "oneOf" || key === "anyOf") {
-      return (
-        Array.isArray(was) &&
-        Array.isArray(value) &&
-        was.every((alternative) =>
-          value.some((kept) => same(kept, alternative)),
-        )
-      );
+      if (!Array.isArray(was) || !Array.isArray(value)) return false;
+      const tagged = matchByResponseTag(was, value, base.discriminator);
+      if (tagged !== undefined) {
+        return tagged.every(([before, after]) => compatible(before, after));
+      }
+      if (was.length !== value.length) return false;
+      const remaining = [...value];
+      return was.every((member) => {
+        const ref = isObject(member) ? references.get(member) : undefined;
+        const index = remaining.findIndex(
+          (candidate) =>
+            (ref !== undefined &&
+              isObject(candidate) &&
+              references.get(candidate) === ref) ||
+            same(member, candidate),
+        );
+        if (index < 0) return false;
+        const [matched] = remaining.splice(index, 1);
+        return compatible(member, matched);
+      });
     }
-    return was === undefined || unionsOnlyGainedAlternatives(was, value);
+    return was === undefined || compatible(was, value);
   });
 }
 
@@ -472,8 +551,9 @@ export function openApiBreakingChanges(
       path: string;
       text: string;
     }[];
-    const baseOperations = operationsOf(comparedBase);
-    const headOperations = operationsOf(comparedHead);
+    const responseReferences = new WeakMap<JsonObject, string>();
+    const baseOperations = operationsOf(comparedBase, responseReferences);
+    const headOperations = operationsOf(comparedHead, responseReferences);
     const refusedInputs = requestNarrowings(baseOperations, headOperations);
     return distinct([
       ...findings
@@ -492,10 +572,11 @@ export function openApiBreakingChanges(
             return refusedInputs.some((refused) => refused.at === at);
           }
           return !(
-            additiveOnlyWhereTheResponseUnionAlreadyExisted.has(id) &&
-            unionsOnlyGainedAlternatives(
+            responseUnionAdditionFindings.has(id) &&
+            responseUnionsOnlyGainTaggedVariants(
               baseOperations.get(at)?.responses,
               headOperations.get(at)?.responses,
+              responseReferences,
             )
           );
         }),
@@ -924,10 +1005,13 @@ export function inputNarrowings(
 function dereferenced(
   schema: Json,
   componentSchemas: JsonObject,
+  references: WeakMap<JsonObject, string>,
   open: string[] = [],
 ): Json {
   if (Array.isArray(schema)) {
-    return schema.map((member) => dereferenced(member, componentSchemas, open));
+    return schema.map((member) =>
+      dereferenced(member, componentSchemas, references, open),
+    );
   }
   if (!isObject(schema)) return schema;
   const { $ref, ...beside } = schema;
@@ -938,15 +1022,19 @@ function dereferenced(
       ? componentSchemas[name]
       : undefined;
   if (name !== undefined && isObject(named) && !open.includes(name)) {
-    return dereferenced({ ...named, ...beside }, componentSchemas, [
-      ...open,
-      name,
-    ]);
+    const resolved = dereferenced(
+      { ...named, ...beside },
+      componentSchemas,
+      references,
+      [...open, name],
+    );
+    if (isObject(resolved)) references.set(resolved, name);
+    return resolved;
   }
   return Object.fromEntries(
     Object.entries(schema).map(([key, member]) => [
       key,
-      dereferenced(member, componentSchemas, open),
+      dereferenced(member, componentSchemas, references, open),
     ]),
   );
 }
@@ -962,7 +1050,10 @@ const operationMethods = [
   "trace",
 ];
 
-function operationsOf(document: Json): Map<string, JsonObject> {
+function operationsOf(
+  document: Json,
+  references: WeakMap<JsonObject, string>,
+): Map<string, JsonObject> {
   const componentSchemas = componentSchemasOf(document);
   const paths =
     isObject(document) && isObject(document.paths) ? document.paths : {};
@@ -980,6 +1071,7 @@ function operationsOf(document: Json): Map<string, JsonObject> {
           ),
         },
         componentSchemas,
+        references,
       );
       if (isObject(resolved)) {
         found.set(`${method.toUpperCase()} ${path}`, resolved);
@@ -1042,6 +1134,61 @@ type McpTool = { name: string; deprecated?: boolean; inputSchema: Json };
 
 export type McpToolList = { tools: McpTool[] };
 
+const keywordsHoldingNamedSchemas = new Set([
+  "$defs",
+  "definitions",
+  "dependentSchemas",
+  "patternProperties",
+  "properties",
+]);
+
+const keywordsHoldingSchemas = new Set([
+  ...keywordsHoldingAlternatives,
+  "additionalItems",
+  "additionalProperties",
+  "contains",
+  "else",
+  "if",
+  "items",
+  "not",
+  "prefixItems",
+  "propertyNames",
+  "then",
+  "unevaluatedItems",
+  "unevaluatedProperties",
+]);
+
+function normalizeOpenMcpObjects(schema: Json): Json {
+  if (Array.isArray(schema)) return schema.map(normalizeOpenMcpObjects);
+  if (!isObject(schema)) return schema;
+  const normalized = Object.fromEntries(
+    Object.entries(schema).map(([keyword, value]) => {
+      if (keywordsHoldingSchemas.has(keyword)) {
+        return [keyword, normalizeOpenMcpObjects(value)];
+      }
+      if (keywordsHoldingNamedSchemas.has(keyword) && isObject(value)) {
+        return [
+          keyword,
+          Object.fromEntries(
+            Object.entries(value).map(([name, child]) => [
+              name,
+              normalizeOpenMcpObjects(child),
+            ]),
+          ),
+        ];
+      }
+      return [keyword, value];
+    }),
+  );
+  if (
+    normalized.additionalProperties === true ||
+    same(normalized.additionalProperties, {})
+  ) {
+    delete normalized.additionalProperties;
+  }
+  return normalized;
+}
+
 export function mcpToolBreakingChanges(
   base: McpToolList,
   head: McpToolList,
@@ -1051,8 +1198,8 @@ export function mcpToolBreakingChanges(
       const headTool = head.tools.find(({ name }) => name === baseTool.name);
       if (headTool !== undefined) {
         return inputNarrowings(
-          baseTool.inputSchema,
-          headTool.inputSchema,
+          normalizeOpenMcpObjects(baseTool.inputSchema),
+          normalizeOpenMcpObjects(headTool.inputSchema),
           baseTool.name,
         );
       }

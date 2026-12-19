@@ -841,7 +841,7 @@ describe("a response property that becomes a union", () => {
   );
 
   test(
-    "passes when a response property that was a oneOf gains an alternative",
+    "fails when an existing response oneOf gains an untagged alternative",
     startingOasdiff,
     () => {
       expect(
@@ -854,6 +854,19 @@ describe("a response property that becomes a union", () => {
               { $ref: "#/components/schemas/NoCounts" },
             ],
           }),
+        ),
+      ).toContain("response-property-one-of-added");
+    },
+  );
+
+  test(
+    "passes when an existing response anyOf gains a distinct tagged alternative",
+    startingOasdiff,
+    () => {
+      expect(
+        ids(
+          taskCounting({ anyOf: [created, closed] }),
+          taskCounting({ anyOf: [closed, created, eventOf("task.exported")] }),
         ),
       ).toEqual([]);
     },
@@ -1286,6 +1299,52 @@ describe("the MCP check", () => {
       { name: "whoami", inputSchema: {} },
     ],
   };
+
+  test("omitting additionalProperties, setting it to true, and using an empty schema all allow the same inputs", () => {
+    const forms = [
+      without(listTasksInput, "additionalProperties"),
+      { ...listTasksInput, additionalProperties: true },
+      { ...listTasksInput, additionalProperties: {} },
+    ];
+    for (const base of forms) {
+      for (const head of forms) {
+        expect(
+          mcpToolBreakingChanges(
+            { tools: [{ name: "list_tasks", inputSchema: base }] },
+            { tools: [{ name: "list_tasks", inputSchema: head }] },
+          ),
+        ).toEqual([]);
+      }
+    }
+  });
+
+  test("an empty additionalProperties schema does not change the identity of an input union alternative", () => {
+    const open = without(listTasksInput, "additionalProperties");
+    const withSearch = {
+      type: "object",
+      properties: { search: { type: "string" } },
+      required: ["search"],
+    };
+    expect(
+      mcpToolBreakingChanges(
+        {
+          tools: [
+            { name: "list_tasks", inputSchema: { oneOf: [open, withSearch] } },
+          ],
+        },
+        {
+          tools: [
+            {
+              name: "list_tasks",
+              inputSchema: {
+                oneOf: [{ ...open, additionalProperties: {} }, withSearch],
+              },
+            },
+          ],
+        },
+      ),
+    ).toEqual([]);
+  });
 
   function withListTasks(inputSchema: Schema): McpToolList {
     return {

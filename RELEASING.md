@@ -34,7 +34,7 @@ The root `package.json` holds the version. Every workspace package carries the s
 5. Check the result:
    - The GitHub release `vX.Y.Z` lists the merged pull requests and ends with the image reference `ghcr.io/resolay/resolay:X.Y.Z@sha256:…`.
    - `docker run --rm ghcr.io/resolay/resolay:X.Y.Z version` prints `X.Y.Z`.
-6. Add an **API** section to the release notes. List every item the release deprecates or removes, and every entry that `packages/schema/api-breaking-acknowledged.json` holds for the previous release tag. Those entries no longer apply after this release, and the API check fails until the next pull request deletes them. After the first release that contains `packages/mcp/tools.json`, also delete `packages/mcp/tools.v0.3.0.json` and its entry in `scripts/api-check.ts`. [API stability](docs/api-stability.md) describes the rules.
+6. Add an **API** section to the release notes. List every item the release deprecates or removes, and every entry that `packages/schema/api-breaking-acknowledged.json` holds for the previous release tag. Those entries no longer apply after this release, and the API check fails until the next pull request deletes them. After the first release that contains `packages/mcp/tools.json`, also delete `packages/mcp/tools.v0.3.0.json`, its fallback entry in `scripts/api-check.ts`, the test of that pinned fallback in `scripts/api-check.test.ts`, and the snapshot's exclusion in `biome.json`. [API stability](docs/api-stability.md) describes the rules.
 
 ## Images
 
