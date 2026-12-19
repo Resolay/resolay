@@ -156,6 +156,7 @@ export async function openScreenPage(
     reducedMotion: "reduce",
     locale: "en-US",
     timezoneId: "UTC",
+    permissions: ["notifications"],
     ...(viewer === "signedOut"
       ? {}
       : { storageState: await signedInState(browser, viewer) }),
@@ -295,6 +296,25 @@ async function openComposer(page: Page, world: World) {
   const composer = page.getByRole("dialog", { name: "New task" });
   await expect(composer.getByRole("textbox", { name: "Title" })).toBeFocused();
   return composer;
+}
+
+async function openSecurityAndAccess(page: Page): Promise<Locator> {
+  await visit(page, "/settings/account/security", "Security & access");
+  await expect(
+    page
+      .getByRole("list", { name: "Sign-in methods" })
+      .getByRole("listitem")
+      .first(),
+  ).toBeVisible();
+  const keys = page.getByRole("region", { name: "Personal API keys" });
+  await expect(keys.getByRole("row").nth(1)).toBeVisible();
+  return keys;
+}
+
+function keyPrefixes(page: Page): Locator[] {
+  return [
+    page.getByRole("region", { name: "Personal API keys" }).locator("code"),
+  ];
 }
 
 async function openSettingsDrawer(page: Page) {
@@ -479,7 +499,7 @@ export const screens: readonly Screen[] = [
     viewer: "viewer",
     async open(page, world) {
       const menu = await openCommandMenu(page, world);
-      await menu.getByRole("combobox").fill("image");
+      await menu.getByRole("combobox").fill("images");
       await expect(
         menu.getByRole("group", { name: "Tasks" }).getByRole("option").first(),
       ).toBeVisible();
@@ -508,27 +528,24 @@ export const screens: readonly Screen[] = [
   },
   {
     id: "settings-security-and-access",
-    title: "Settings > Security & access with sign-in methods and an API key",
+    title: "Settings > Security & access with its sign-in methods",
     areas: ["settings"],
     viewer: "viewer",
     async open(page) {
-      await visit(page, "/settings/account/security", "Security & access");
-      await expect(
-        page
-          .getByRole("list", { name: "Sign-in methods" })
-          .getByRole("listitem")
-          .first(),
-      ).toBeVisible();
-      await expect(
-        page
-          .getByRole("region", { name: "Personal API keys" })
-          .getByRole("row")
-          .nth(1),
-      ).toBeVisible();
+      await openSecurityAndAccess(page);
     },
-    masked: (page) => [
-      page.getByRole("region", { name: "Personal API keys" }).locator("code"),
-    ],
+    masked: keyPrefixes,
+  },
+  {
+    id: "settings-api-keys",
+    title: "Settings > Security & access scrolled to a personal API key",
+    areas: ["settings"],
+    viewer: "viewer",
+    async open(page) {
+      const keys = await openSecurityAndAccess(page);
+      await scrollToTop(keys.getByRole("table"));
+    },
+    masked: keyPrefixes,
   },
   {
     id: "settings-workspace",

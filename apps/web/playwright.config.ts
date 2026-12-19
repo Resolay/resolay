@@ -28,6 +28,7 @@ export default defineConfig({
       testMatch: captures,
       dependencies: ["first run"],
       default: false,
+      use: { channel: "chromium" },
     },
   ],
 });
