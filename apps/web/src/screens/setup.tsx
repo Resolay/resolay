@@ -42,8 +42,10 @@ async function enrollmentStartedWith(password: string): Promise<Enrollment> {
       body: { password },
     });
     return { step: "confirm", enrollment };
-  } catch {
-    return { step: "password" };
+  } catch (error) {
+    return {
+      step: isProblem(error, "totp-enabled") ? "already-on" : "password",
+    };
   }
 }
 
@@ -186,7 +188,7 @@ function AdminTwoFactor({
 }) {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
-  const hold = useTwoFactorHold(enrollment.step === "recovery-codes");
+  const hold = useTwoFactorHold();
   const enterTheApp = () => {
     startSession(queryClient, admin);
     void navigate({ to: "/" });

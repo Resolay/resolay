@@ -10,6 +10,8 @@ import {
   recoveryCodesText,
   refusalOf,
   showsTwoFactorBanner,
+  statusAfter,
+  stoppedEnrollments,
   type TwoFactorWrite,
 } from "./two-factor.ts";
 
@@ -120,24 +122,67 @@ describe("refusalOf", () => {
     ]);
   });
 
-  test("an expired enrollment says to start again", () => {
+  test("an expired enrollment stops the setup, which says to start again", () => {
     expect(refusalOf("enable", expiredEnrollment)).toEqual({
-      kind: "expired",
+      kind: "stopped",
+      step: "expired",
+    });
+    expect(stoppedEnrollments.expired).toEqual({
       message: "This setup expired. Start again.",
+      action: "Start again",
     });
   });
 
-  test("two-factor authentication turned on elsewhere says it is already on", () => {
+  test("two-factor authentication turned on elsewhere stops the setup, which says it is already on and offers to continue", () => {
     expect(refusalOf("start", alreadyOn)).toEqual({
-      kind: "notice",
-      message: "Two-factor authentication is already on.",
+      kind: "stopped",
+      step: "already-on",
     });
     expect(refusalOf("enable", alreadyOn)).toEqual({
-      kind: "notice",
+      kind: "stopped",
+      step: "already-on",
+    });
+    expect(stoppedEnrollments["already-on"]).toEqual({
       message: "Two-factor authentication is already on.",
+      action: "Continue",
+    });
+  });
+});
+
+describe("statusAfter", () => {
+  const codes = Array.from({ length: 10 }, (_, index) => `code${index}`);
+  const turnedOn = new Date("2026-12-19T09:00:00Z");
+
+  test("turning on shows it on since now with every issued recovery code left", () => {
+    expect(statusAfter.enable(codes, turnedOn)).toEqual({
+      enabled: true,
+      createdAt: "2026-12-19T09:00:00.000Z",
+      recoveryCodesRemaining: 10,
     });
   });
 
+  test("regenerating keeps the date and shows every new recovery code left", () => {
+    const shown = {
+      ...statusAfter.enable(codes, turnedOn),
+      recoveryCodesRemaining: 3,
+    };
+    expect(statusAfter.regenerate(shown, codes)).toEqual({
+      ...shown,
+      recoveryCodesRemaining: 10,
+    });
+    expect(statusAfter.regenerate(undefined, codes)).toBeUndefined();
+  });
+
+  test("turning off shows it off with no recovery codes", () => {
+    expect(statusAfter.disable()).toEqual({
+      enabled: false,
+      createdAt: null,
+      recoveryCodesRemaining: 0,
+    });
+  });
+});
+
+describe("refusalOf for typed fields", () => {
   test("the server's detail about the typed field shows on that field", () => {
     const tooLong = answered("validation", {
       errors: [{ in: "body", pointer: "/code", detail: "Too long." }],

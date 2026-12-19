@@ -2,10 +2,45 @@ import type { TotpEnrollment, TotpStatus, User } from "@resolay/schema";
 import { isProblem } from "@resolay/sdk";
 import { fieldErrors } from "./forms.ts";
 
+export type StoppedEnrollment = "expired" | "already-on";
+
 export type Enrollment =
   | { step: "password" }
   | { step: "confirm"; enrollment: TotpEnrollment }
-  | { step: "recovery-codes"; recoveryCodes: string[] };
+  | { step: "recovery-codes"; recoveryCodes: string[] }
+  | { step: StoppedEnrollment };
+
+export const stoppedEnrollments: Record<
+  StoppedEnrollment,
+  { message: string; action: string }
+> = {
+  expired: {
+    message: "This setup expired. Start again.",
+    action: "Start again",
+  },
+  "already-on": {
+    message: "Two-factor authentication is already on.",
+    action: "Continue",
+  },
+};
+
+export const statusAfter = {
+  enable: (recoveryCodes: readonly string[], at: Date): TotpStatus => ({
+    enabled: true,
+    createdAt: at.toISOString(),
+    recoveryCodesRemaining: recoveryCodes.length,
+  }),
+  regenerate: (
+    shown: TotpStatus | undefined,
+    recoveryCodes: readonly string[],
+  ): TotpStatus | undefined =>
+    shown && { ...shown, recoveryCodesRemaining: recoveryCodes.length },
+  disable: (): TotpStatus => ({
+    enabled: false,
+    createdAt: null,
+    recoveryCodesRemaining: 0,
+  }),
+};
 
 function inGroups(text: string, size: number, separator: string): string {
   return (text.match(new RegExp(`.{1,${size}}`, "g")) ?? []).join(separator);
@@ -44,8 +79,7 @@ export type TwoFactorWrite = "start" | "enable" | "regenerate" | "disable";
 
 export type Refusal =
   | { kind: "field"; message: string }
-  | { kind: "notice"; message: string }
-  | { kind: "expired"; message: string }
+  | { kind: "stopped"; step: StoppedEnrollment }
   | { kind: "error"; error: Error };
 
 const wrongTotpCode =
@@ -72,14 +106,11 @@ export function refusalOf(
     return { kind: "field", message: field.wrong };
   }
   if (isProblem(error, "totp-enabled")) {
-    return {
-      kind: "notice",
-      message: "Two-factor authentication is already on.",
-    };
+    return { kind: "stopped", step: "already-on" };
   }
   const invalid = fieldErrors(error);
   if (invalid.has("/enrollmentToken")) {
-    return { kind: "expired", message: "This setup expired. Start again." };
+    return { kind: "stopped", step: "expired" };
   }
   const detail = invalid.get(field.pointer);
   return detail === undefined

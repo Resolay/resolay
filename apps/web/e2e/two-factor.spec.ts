@@ -205,11 +205,18 @@ test("the turn-on dialog refuses a wrong password, and a setup the server no lon
   const code = dialog.getByLabel("6-digit code");
   await code.fill(await authenticatorFor(firstKey).nextCode());
   await code.press("Enter");
-  const expired = dialog.getByRole("alert");
-  await expect(expired).toContainText("This setup expired. Start again.");
+  await expect(dialog.getByRole("alert")).toHaveText(
+    "This setup expired. Start again.",
+  );
   await page.unrouteAll();
+  await expect(dialog.getByRole("img")).toHaveCount(0);
+  await expect(dialog.getByText(firstKey)).toHaveCount(0);
+  await expect(dialog.getByRole("button")).toHaveText(["Start again"]);
+  await expect(
+    dialog.getByRole("button", { name: "Start again" }),
+  ).toBeFocused();
 
-  await expired.getByRole("button", { name: "Start again" }).click();
+  await page.keyboard.press("Enter");
   await expect(dialog.getByLabel("Password")).toBeFocused();
   await dialog.getByLabel("Password").fill(reader.credentials.password);
   await dialog.getByRole("button", { name: "Continue" }).click();
@@ -265,9 +272,35 @@ test("turning on after another session already did says it is already on, Contin
 
   await dialog.getByLabel("6-digit code").fill(await authenticator.nextCode());
   await dialog.getByRole("button", { name: "Turn on" }).click();
-  await expect(dialog.getByRole("alert")).toContainText(
+  await expect(dialog.getByRole("alert")).toHaveText(
     "Two-factor authentication is already on.",
   );
+  await expect(dialog.getByRole("img")).toHaveCount(0);
+  await expect(dialog.getByRole("button")).toHaveText(["Continue"]);
+  await expect(dialog.getByRole("button", { name: "Continue" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(dialog).toHaveCount(0);
+  await expect(section).toContainText("10 recovery codes left");
+});
+
+test("giving the password after another session turned it on says it is already on with one Continue button, which closes the dialog", async ({
+  page,
+}) => {
+  const reader = await newPerson();
+  await signIn(page, reader.credentials);
+  const section = await openTwoFactor(page);
+  await expect(section.getByText("Off", { exact: true })).toBeVisible();
+  await turnOnTwoFactor(reader);
+
+  const dialog = await startTurningOn(
+    page,
+    section,
+    reader.credentials.password,
+  );
+  await expect(dialog.getByRole("alert")).toHaveText(
+    "Two-factor authentication is already on.",
+  );
+  await expect(dialog.getByRole("button")).toHaveText(["Continue"]);
   await dialog.getByRole("button", { name: "Continue" }).click();
   await expect(dialog).toHaveCount(0);
   await expect(section).toContainText("10 recovery codes left");
@@ -299,8 +332,14 @@ test("regenerating refuses a wrong code and refocuses the field, survives Escape
   const code = dialog.getByLabel("6-digit code");
   await expect(code).toBeFocused();
   await code.fill(authenticator.wrongCode());
-  await dialog.getByRole("button", { name: "Regenerate" }).click();
+  await code.press("Enter");
+  await expect(dialog.locator('[aria-live="polite"]')).toHaveText(
+    wrongTotpCode,
+  );
   await expect(code).toHaveAccessibleDescription(wrongTotpCode);
+  await expect(code).toHaveAttribute("aria-invalid", "true");
+  await expect(code).toBeFocused();
+  await dialog.getByRole("button", { name: "Regenerate" }).click();
   await expect(code).toBeFocused();
   const answerReleased = Promise.withResolvers<void>();
   await page.route("**/api/v1/me/totp/recovery-codes", async (route) => {
@@ -315,7 +354,8 @@ test("regenerating refuses a wrong code and refocuses the field, survives Escape
   ).toBeDisabled();
   await page.keyboard.press("Escape");
   await expect(dialog).toBeVisible();
-  await page.evaluate("history.back()");
+  await goBackAndBeReturned(page);
+  await expect(page).toHaveURL("/settings/account/security");
   await expect(dialog).toBeVisible();
   const wide = page.viewportSize();
   await page.setViewportSize({ width: 390, height: 844 });
@@ -325,7 +365,8 @@ test("regenerating refuses a wrong code and refocuses the field, survives Escape
   await expect(shownRecoveryCodes(page).codes).toHaveCount(10);
   if (wide) await page.setViewportSize(wide);
   await expect(shownRecoveryCodes(page).codes).toHaveCount(10);
-  await page.evaluate("history.back()");
+  await goBackAndBeReturned(page);
+  await expect(page).toHaveURL("/settings/account/security");
   await expect(shownRecoveryCodes(page).codes).toHaveCount(10);
   const leaving = page.waitForEvent("dialog");
   void page.evaluate("location.reload()").catch(() => {});
@@ -349,6 +390,69 @@ test("regenerating refuses a wrong code and refocuses the field, survives Escape
     signedInApi({ ...reader.credentials, code: old }),
   ).rejects.toMatchObject({ slug: "invalid-credentials" });
   await signedInApi({ ...reader.credentials, code: fresh[0] ?? "" });
+});
+
+const backThenTheHeldPageReturning = `new Promise((returned) => {
+  let traversals = 0;
+  addEventListener("popstate", function traversed() {
+    traversals += 1;
+    if (traversals < 2) return;
+    removeEventListener("popstate", traversed);
+    returned();
+  });
+  history.back();
+})`;
+
+async function goBackAndBeReturned(page: Page) {
+  await page.evaluate(backThenTheHeldPageReturning);
+}
+
+const escapesAsTheRecoveryCodesLand = `(() => {
+  const sendRequest = window.fetch;
+  const pressEscape = () =>
+    document.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "Escape",
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  window.fetch = async (...request) => {
+    const response = await sendRequest(...request);
+    const url = String(request[0] && request[0].url ? request[0].url : request[0]);
+    if (response.ok && url.endsWith("/me/totp/recovery-codes")) {
+      const everyMicrotask = (left) => {
+        pressEscape();
+        if (left > 0) queueMicrotask(() => everyMicrotask(left - 1));
+      };
+      everyMicrotask(50);
+      const tasks = new MessageChannel();
+      let tasksLeft = 20;
+      tasks.port1.onmessage = () => {
+        pressEscape();
+        if (--tasksLeft > 0) tasks.port2.postMessage(null);
+      };
+      tasks.port2.postMessage(null);
+    }
+    return response;
+  };
+})()`;
+
+test("Escape pressed at every moment between the answer landing and the recovery codes showing does not dismiss them", async ({
+  page,
+}) => {
+  const reader = await newPerson();
+  const { authenticator, recoveryCodes } = await turnOnTwoFactor(reader);
+  await page.addInitScript(escapesAsTheRecoveryCodesLand);
+  await signInWithCode(page, reader.credentials, () => recoveryCodes[0] ?? "");
+  const section = await openTwoFactor(page);
+  await section
+    .getByRole("button", { name: "Regenerate recovery codes" })
+    .click();
+  const code = page.getByLabel("6-digit code");
+  await code.fill(await authenticator.nextCode());
+  await code.press("Enter");
+  await expect(shownRecoveryCodes(page).codes).toHaveCount(10);
 });
 
 test("turning off refuses a wrong code in the dialog, takes a current code, and then the person signs in with the password alone", async ({

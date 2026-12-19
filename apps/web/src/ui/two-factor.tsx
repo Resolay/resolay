@@ -2,6 +2,7 @@ import {
   enableTotpRoute,
   startTotpEnrollmentRoute,
   type TotpEnrollment,
+  type TotpStatus,
 } from "@resolay/schema";
 import { isProblem } from "@resolay/sdk";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
@@ -26,6 +27,10 @@ import {
   recoveryCodesFileName,
   recoveryCodesText,
   refusalOf,
+  type StoppedEnrollment,
+  statusAfter,
+  stoppedEnrollments,
+  type TwoFactorWrite,
 } from "../two-factor.ts";
 import { Button } from "./button.tsx";
 import { CopyButton } from "./copy-button.tsx";
@@ -46,7 +51,7 @@ const codeFields = {
 } satisfies Record<string, ComponentProps<typeof TextField>>;
 
 export type TwoFactorHold = {
-  answerOnItsWay: RefObject<boolean>;
+  heldSinceSubmit: RefObject<boolean>;
   release: () => void;
   dialogEvents: {
     onEscapeKeyDown: (event: Event) => void;
@@ -54,19 +59,17 @@ export type TwoFactorHold = {
   };
 };
 
-export function useTwoFactorHold(showsRecoveryCodes: boolean): TwoFactorHold {
-  const answerOnItsWay = useRef(false);
-  const released = useRef(false);
-  const holds = () =>
-    answerOnItsWay.current || (showsRecoveryCodes && !released.current);
+export function useTwoFactorHold(): TwoFactorHold {
+  const heldSinceSubmit = useRef(false);
+  const holds = () => heldSinceSubmit.current;
   useBlocker({ shouldBlockFn: holds, enableBeforeUnload: holds });
   const stayOpen = (event: Event) => {
     if (holds()) event.preventDefault();
   };
   return {
-    answerOnItsWay,
+    heldSinceSubmit,
     release: () => {
-      released.current = true;
+      heldSinceSubmit.current = false;
     },
     dialogEvents: { onEscapeKeyDown: stayOpen, onInteractOutside: stayOpen },
   };
@@ -74,29 +77,55 @@ export function useTwoFactorHold(showsRecoveryCodes: boolean): TwoFactorHold {
 
 const shownTwoFactorState = [totpQuery.queryKey, usersQuery.queryKey];
 
+type WriteEffect<Output> = {
+  issuesRecoveryCodes: boolean;
+  statusAfter?: (
+    answer: Output,
+    shown: TotpStatus | undefined,
+  ) => TotpStatus | undefined;
+};
+
 export function useTotpWrite<Input, Output>(
   hold: TwoFactorHold,
   write: (input: Input) => Promise<Output>,
+  { issuesRecoveryCodes, statusAfter }: WriteEffect<Output>,
 ) {
   const queryClient = useQueryClient();
+  const revalidate = () => {
+    for (const queryKey of shownTwoFactorState) {
+      void queryClient.invalidateQueries({ queryKey, exact: true });
+    }
+  };
   const { mutate, error, isPending } = useMutation({
     mutationFn: write,
     gcTime: 0,
-    onSettled: (_answer, error) => {
-      hold.answerOnItsWay.current = false;
-      if (error !== null && !isProblem(error, "totp-enabled")) return;
-      for (const queryKey of shownTwoFactorState) {
-        void queryClient.invalidateQueries({ queryKey, exact: true });
+    onSuccess: (answer) => {
+      if (!issuesRecoveryCodes) hold.release();
+      if (statusAfter) {
+        queryClient.setQueryData(totpQuery.queryKey, (shown) =>
+          statusAfter(answer, shown),
+        );
       }
+      revalidate();
+    },
+    onError: (error) => {
+      hold.release();
+      if (isProblem(error, "totp-enabled")) revalidate();
     },
   });
   return {
     error,
     isPending,
-    submit(input: Input, onSuccess: (answer: Output) => void) {
-      if (hold.answerOnItsWay.current) return;
-      hold.answerOnItsWay.current = true;
-      mutate(input, { onSuccess });
+    submit(
+      input: Input,
+      answered: {
+        onSuccess: (answer: Output) => void;
+        onError?: (error: Error) => void;
+      },
+    ) {
+      if (hold.heldSinceSubmit.current) return;
+      hold.heldSinceSubmit.current = true;
+      mutate(input, answered);
     },
   };
 }
@@ -114,21 +143,14 @@ function useFieldFocusedAtFirstAndWhenRefused(
   return field;
 }
 
-type RefusalActions = {
-  onStartAgain?: (() => void) | undefined;
-  onAlreadyOn?: (() => void) | undefined;
-};
-
 export function CodeForm({
   accepts,
   refusal,
   pending,
   submit,
   onCode,
-  onStartAgain,
-  onAlreadyOn,
   children,
-}: RefusalActions & {
+}: {
   accepts: keyof typeof codeFields;
   refusal: Refusal | null;
   pending: boolean;
@@ -158,11 +180,7 @@ export function CodeForm({
         {...codeFields[accepts]}
         error={refusal?.kind === "field" ? refusal.message : undefined}
       />
-      <RefusalAlert
-        refusal={refusal}
-        onStartAgain={onStartAgain}
-        onAlreadyOn={onAlreadyOn}
-      />
+      <UnexpectedRefusal refusal={refusal} />
       <Button type="submit" variant="primary" disabled={pending}>
         {submit}
       </Button>
@@ -171,54 +189,28 @@ export function CodeForm({
   );
 }
 
-function AlertWithAction({
-  message,
-  action,
-  onAction,
-}: {
-  message: string;
-  action: string;
-  onAction: (() => void) | undefined;
-}) {
-  return (
-    <FormAlert>
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        {message}
-        {onAction === undefined ? null : (
-          <Button onClick={onAction}>{action}</Button>
-        )}
-      </div>
-    </FormAlert>
-  );
+function UnexpectedRefusal({ refusal }: { refusal: Refusal | null }) {
+  return refusal?.kind === "error" ? (
+    <ErrorAlert error={refusal.error} />
+  ) : null;
 }
 
-function RefusalAlert({
-  refusal,
-  onStartAgain,
-  onAlreadyOn,
-}: RefusalActions & { refusal: Refusal | null }) {
-  switch (refusal?.kind) {
-    case "notice":
-      return (
-        <AlertWithAction
-          message={refusal.message}
-          action="Continue"
-          onAction={onAlreadyOn}
-        />
-      );
-    case "expired":
-      return (
-        <AlertWithAction
-          message={refusal.message}
-          action="Start again"
-          onAction={onStartAgain}
-        />
-      );
-    case "error":
-      return <ErrorAlert error={refusal.error} />;
-    default:
-      return null;
-  }
+function StoppedStep({
+  step,
+  onAction,
+}: {
+  step: StoppedEnrollment;
+  onAction: () => void;
+}) {
+  const action = useFocusOnMount<HTMLButtonElement>();
+  return (
+    <div className="grid gap-4">
+      <FormAlert>{stoppedEnrollments[step].message}</FormAlert>
+      <Button ref={action} variant="primary" onClick={onAction}>
+        {stoppedEnrollments[step].action}
+      </Button>
+    </div>
+  );
 }
 
 export type Heading = { title: string; description?: string };
@@ -232,14 +224,18 @@ export const recoveryCodesHeading: Heading = {
 type EnrollmentStep = {
   hold: TwoFactorHold;
   onChange: (next: Enrollment) => void;
-  onAlreadyOn?: (() => void) | undefined;
 };
 
 export function EnrollmentFlow({
   enrollment,
+  onAlreadyOn,
   onDone,
   ...step
-}: EnrollmentStep & { enrollment: Enrollment; onDone: () => void }) {
+}: EnrollmentStep & {
+  enrollment: Enrollment;
+  onAlreadyOn: () => void;
+  onDone: () => void;
+}) {
   switch (enrollment.step) {
     case "password":
       return <PasswordStep {...step} />;
@@ -253,12 +249,34 @@ export function EnrollmentFlow({
           onDone={onDone}
         />
       );
+    case "expired":
+      return (
+        <StoppedStep
+          step="expired"
+          onAction={() => step.onChange({ step: "password" })}
+        />
+      );
+    case "already-on":
+      return <StoppedStep step="already-on" onAction={onAlreadyOn} />;
   }
 }
 
-function PasswordStep({ hold, onChange, onAlreadyOn }: EnrollmentStep) {
-  const start = useTotpWrite(hold, (password: string) =>
-    api.request(startTotpEnrollmentRoute, { body: { password } }),
+function stopsWhenRefused(
+  write: TwoFactorWrite,
+  onChange: (next: Enrollment) => void,
+) {
+  return (error: Error) => {
+    const refusal = refusalOf(write, error);
+    if (refusal?.kind === "stopped") onChange({ step: refusal.step });
+  };
+}
+
+function PasswordStep({ hold, onChange }: EnrollmentStep) {
+  const start = useTotpWrite(
+    hold,
+    (password: string) =>
+      api.request(startTotpEnrollmentRoute, { body: { password } }),
+    { issuesRecoveryCodes: false },
   );
   const refusal = refusalOf("start", start.error);
   const password = useFieldFocusedAtFirstAndWhenRefused(
@@ -270,10 +288,10 @@ function PasswordStep({ hold, onChange, onAlreadyOn }: EnrollmentStep) {
       className="grid gap-4"
       onSubmit={(event) => {
         event.preventDefault();
-        start.submit(
-          textOf(new FormData(event.currentTarget), "password"),
-          (enrollment) => onChange({ step: "confirm", enrollment }),
-        );
+        start.submit(textOf(new FormData(event.currentTarget), "password"), {
+          onSuccess: (enrollment) => onChange({ step: "confirm", enrollment }),
+          onError: stopsWhenRefused("start", onChange),
+        });
       }}
     >
       <TextField
@@ -285,7 +303,7 @@ function PasswordStep({ hold, onChange, onAlreadyOn }: EnrollmentStep) {
         autoComplete="current-password"
         error={refusal?.kind === "field" ? refusal.message : undefined}
       />
-      <RefusalAlert refusal={refusal} onAlreadyOn={onAlreadyOn} />
+      <UnexpectedRefusal refusal={refusal} />
       <Button type="submit" variant="primary" disabled={start.isPending}>
         Continue
       </Button>
@@ -297,12 +315,18 @@ function ConfirmStep({
   enrollment,
   hold,
   onChange,
-  onAlreadyOn,
 }: EnrollmentStep & { enrollment: TotpEnrollment }) {
-  const enable = useTotpWrite(hold, (code: string) =>
-    api.request(enableTotpRoute, {
-      body: { enrollmentToken: enrollment.enrollmentToken, code },
-    }),
+  const enable = useTotpWrite(
+    hold,
+    (code: string) =>
+      api.request(enableTotpRoute, {
+        body: { enrollmentToken: enrollment.enrollmentToken, code },
+      }),
+    {
+      issuesRecoveryCodes: true,
+      statusAfter: ({ recoveryCodes }) =>
+        statusAfter.enable(recoveryCodes, new Date()),
+    },
   );
   return (
     <div className="grid gap-4">
@@ -318,12 +342,12 @@ function ConfirmStep({
         pending={enable.isPending}
         submit="Turn on"
         onCode={(code) =>
-          enable.submit(code, ({ recoveryCodes }) =>
-            onChange({ step: "recovery-codes", recoveryCodes }),
-          )
+          enable.submit(code, {
+            onSuccess: ({ recoveryCodes }) =>
+              onChange({ step: "recovery-codes", recoveryCodes }),
+            onError: stopsWhenRefused("enable", onChange),
+          })
         }
-        onStartAgain={() => onChange({ step: "password" })}
-        onAlreadyOn={onAlreadyOn}
       />
     </div>
   );

@@ -52,6 +52,7 @@ import {
   type Enrollment,
   recoveryCodesLeft,
   refusalOf,
+  statusAfter,
 } from "../two-factor.ts";
 import { Button } from "../ui/button.tsx";
 import { CopyButton } from "../ui/copy-button.tsx";
@@ -500,13 +501,15 @@ const turnOnHeadings: Record<Enrollment["step"], Heading> = {
   },
   confirm: { title: "Turn on two-factor authentication" },
   "recovery-codes": recoveryCodesHeading,
+  expired: { title: "Turn on two-factor authentication" },
+  "already-on": { title: "Turn on two-factor authentication" },
 };
 
 function TurnOnTwoFactor({ onDone, onCloseAutoFocus }: TwoFactorDialogProps) {
   const [enrollment, setEnrollment] = useState<Enrollment>({
     step: "password",
   });
-  const hold = useTwoFactorHold(enrollment.step === "recovery-codes");
+  const hold = useTwoFactorHold();
   return (
     <DialogContent
       {...turnOnHeadings[enrollment.step]}
@@ -534,9 +537,16 @@ function RegenerateRecoveryCodes({
   onCloseAutoFocus,
 }: TwoFactorDialogProps) {
   const [regenerated, setRegenerated] = useState<string[]>();
-  const hold = useTwoFactorHold(regenerated !== undefined);
-  const regenerate = useTotpWrite(hold, (code: string) =>
-    api.request(regenerateRecoveryCodesRoute, { body: { code } }),
+  const hold = useTwoFactorHold();
+  const regenerate = useTotpWrite(
+    hold,
+    (code: string) =>
+      api.request(regenerateRecoveryCodesRoute, { body: { code } }),
+    {
+      issuesRecoveryCodes: true,
+      statusAfter: ({ recoveryCodes }, shown) =>
+        statusAfter.regenerate(shown, recoveryCodes),
+    },
   );
   return (
     <DialogContent
@@ -553,9 +563,9 @@ function RegenerateRecoveryCodes({
           pending={regenerate.isPending}
           submit="Regenerate"
           onCode={(code) =>
-            regenerate.submit(code, ({ recoveryCodes }) =>
-              setRegenerated(recoveryCodes),
-            )
+            regenerate.submit(code, {
+              onSuccess: ({ recoveryCodes }) => setRegenerated(recoveryCodes),
+            })
           }
         />
       ) : (
@@ -566,9 +576,11 @@ function RegenerateRecoveryCodes({
 }
 
 function TurnOffTwoFactor({ onDone, onCloseAutoFocus }: TwoFactorDialogProps) {
-  const hold = useTwoFactorHold(false);
-  const turnOff = useTotpWrite(hold, (code: string) =>
-    api.request(disableTotpRoute, { body: { code } }),
+  const hold = useTwoFactorHold();
+  const turnOff = useTotpWrite(
+    hold,
+    (code: string) => api.request(disableTotpRoute, { body: { code } }),
+    { issuesRecoveryCodes: false, statusAfter: statusAfter.disable },
   );
   return (
     <DialogContent
@@ -582,7 +594,7 @@ function TurnOffTwoFactor({ onDone, onCloseAutoFocus }: TwoFactorDialogProps) {
         refusal={refusalOf("disable", turnOff.error)}
         pending={turnOff.isPending}
         submit="Turn off"
-        onCode={(code) => turnOff.submit(code, onDone)}
+        onCode={(code) => turnOff.submit(code, { onSuccess: onDone })}
       />
     </DialogContent>
   );
