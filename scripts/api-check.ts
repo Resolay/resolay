@@ -58,15 +58,9 @@ const additiveChangesOasdiffRanksAsError = [
   "response-body-any-of-added",
 ];
 
-const compatibleChangesOasdiffRanksAsWarning = [
-  "request-body-wrapped-in-one-of-original-preserved",
-  "response-body-wrapped-in-one-of-original-preserved",
-];
-
 const oasdiffSeverityLevels = [
   ...breakingChangesOasdiffRanksAsInformation.map((id) => `${id} err`),
   ...additiveChangesOasdiffRanksAsError.map((id) => `${id} info`),
-  ...compatibleChangesOasdiffRanksAsWarning.map((id) => `${id} info`),
 ]
   .map((line) => `${line}\n`)
   .join("");
@@ -523,8 +517,13 @@ function typesOf(schema: JsonObject): Json[] | undefined {
 }
 
 function valuesOf(schema: JsonObject): Json[] | undefined {
-  if (Array.isArray(schema.enum)) return schema.enum;
-  return Object.hasOwn(schema, "const") ? [schema.const ?? null] : undefined;
+  const constant = Object.hasOwn(schema, "const")
+    ? [schema.const ?? null]
+    : undefined;
+  if (!Array.isArray(schema.enum)) return constant;
+  return constant === undefined
+    ? schema.enum
+    : schema.enum.filter((value) => same(value, constant[0]));
 }
 
 function shown(value: Json | undefined): string {
@@ -569,6 +568,18 @@ function withoutOneOfEach(alternatives: Json[], taken: Json[]): Json[] {
   });
 }
 
+const keywordsThatConstrainWhateverStandsBesideThem = new Set([
+  "type",
+  "enum",
+  "const",
+  "format",
+  "pattern",
+  "multipleOf",
+  "uniqueItems",
+  ...lowerBounds,
+  ...upperBounds,
+]);
+
 function withIntersectionMerged(schema: JsonObject): JsonObject {
   const { allOf, ...beside } = schema;
   if (!Array.isArray(allOf)) return schema;
@@ -579,17 +590,12 @@ function withIntersectionMerged(schema: JsonObject): JsonObject {
       withIntersectionMerged(member),
     )) {
       const held = merged[keyword];
-      if (held === undefined || annotationKeywords.has(keyword)) {
+      if (annotationKeywords.has(keyword)) {
         merged[keyword] = value;
-      } else if (keyword === "required") {
-        merged.required = [...new Set([...namesIn(held), ...namesIn(value)])];
-      } else if (
-        keyword === "properties" &&
-        isObject(held) &&
-        isObject(value) &&
-        !Object.keys(value).some((name) => Object.hasOwn(held, name))
-      ) {
-        merged.properties = { ...held, ...value };
+      } else if (!keywordsThatConstrainWhateverStandsBesideThem.has(keyword)) {
+        return schema;
+      } else if (held === undefined) {
+        merged[keyword] = value;
       } else if (!same(held, value)) {
         return schema;
       }
@@ -615,7 +621,10 @@ function alternativeNarrowings(
     const inTheSamePlace = candidates[index];
     return inTheSamePlace !== undefined &&
       baseAlternatives.length === headAlternatives.length
-      ? inTheSamePlace
+      ? inTheSamePlace.map((change) => ({
+          ...change,
+          text: `${change.text} [${digestOf(baseAlternatives, headAlternatives)}]`,
+        }))
       : [
           changeBetween(
             alternative,

@@ -204,7 +204,7 @@ function fromOasdiff(found: string[]): string[] {
 }
 
 function withoutDigest(text: string): string {
-  return text.replace(/ \[[0-9a-f]{12}\]$/, "");
+  return text.replace(/( \[[0-9a-f]{12}\])+$/, "");
 }
 
 function eventsDocument(operation: Schema) {
@@ -739,6 +739,59 @@ describe("the OpenAPI check", () => {
   );
 });
 
+describe("a response that becomes a union", () => {
+  function archiving(response: Schema) {
+    const withId = (more: Record<string, Schema>, required: string[]) =>
+      object({ id: { type: "string" }, ...more }, ["id", ...required]);
+    return {
+      openapi: "3.1.0",
+      info: { title: "Tasks", version: "1" },
+      paths: {
+        "/api/v1/tasks/{ref}/archive": {
+          post: {
+            operationId: "archiveTask",
+            parameters: [
+              {
+                name: "ref",
+                in: "path",
+                required: true,
+                schema: { type: "string" },
+              },
+            ],
+            responses: {
+              200: { description: "The task.", ...inJson(response) },
+            },
+          },
+        },
+      },
+      components: {
+        schemas: {
+          Task: withId({ title: { type: "string" } }, ["title"]),
+          HiddenTask: withId({ hidden: { type: "boolean" } }, ["hidden"]),
+        },
+      },
+    };
+  }
+
+  test(
+    "fails when a response that was one schema becomes a oneOf of it and another schema",
+    startingOasdiff,
+    () => {
+      expect(
+        ids(
+          archiving({ $ref: "#/components/schemas/Task" }),
+          archiving({
+            oneOf: [
+              { $ref: "#/components/schemas/Task" },
+              { $ref: "#/components/schemas/HiddenTask" },
+            ],
+          }),
+        ),
+      ).toEqual(["response-body-wrapped-in-one-of-original-preserved"]);
+    },
+  );
+});
+
 describe("a request parameter that is a union", () => {
   const me = { type: "string", enum: ["me"] };
   const actorIdReference = { $ref: "#/components/schemas/ActorId" };
@@ -780,9 +833,7 @@ describe("a request parameter that is a union", () => {
       releasedFilter as never,
       head as never,
       oasdiff,
-    ).map(({ id, at, text }) =>
-      `${id} at ${at}: ${text}`.replace(/ \[[0-9a-f]{12}\]$/, ""),
-    );
+    ).map(({ id, at, text }) => withoutDigest(`${id} at ${at}: ${text}`));
   }
 
   test(
@@ -1186,6 +1237,80 @@ describe("the MCP check", () => {
         setDue([{ type: "number" }, { type: "string" }, { type: "null" }]),
       ),
     ).toEqual([]);
+  });
+
+  function toolTaking(name: string, inputSchema: Schema): McpToolList {
+    return { tools: [{ name, inputSchema: inputSchema as never }] };
+  }
+
+  test("fails when an enum is intersected with one of its literals", () => {
+    const type = {
+      type: "string",
+      enum: ["comment", "handoff", "agent_progress"],
+    };
+    expect(
+      mcpToolBreakingChanges(
+        toolTaking("save_comment", object({ type })),
+        toolTaking(
+          "save_comment",
+          object({
+            type: { allOf: [type, { type: "string", const: "comment" }] },
+          }),
+        ),
+      ).map(({ id, at, text }) => `${id} at ${at}: ${withoutDigest(text)}`),
+    ).toEqual([
+      "mcp-enum-value-removed at save_comment/properties/type: removed the value `handoff`",
+      "mcp-enum-value-removed at save_comment/properties/type: removed the value `agent_progress`",
+    ]);
+  });
+
+  test("fails when a closed object is split into an intersection whose closed member lacks a property", () => {
+    const closed = {
+      type: "object",
+      properties: { taskId: { type: "string" }, body: { type: "string" } },
+      required: ["taskId", "body"],
+      additionalProperties: false,
+    };
+    expect(
+      mcpToolBreakingChanges(
+        toolTaking("save_comment", closed),
+        toolTaking("save_comment", {
+          allOf: [
+            {
+              type: "object",
+              properties: { taskId: { type: "string" } },
+              required: ["taskId"],
+              additionalProperties: false,
+            },
+            {
+              type: "object",
+              properties: { body: { type: "string" } },
+              required: ["body"],
+            },
+          ],
+        }),
+      ).map(({ id }) => id),
+    ).toContain("mcp-schema-changed");
+  });
+
+  test("a finding inside a union whose alternatives changed places carries the whole union before and after, so a further restriction is another finding", () => {
+    const uuid = { type: "string", format: "uuid" };
+    const identifier = { type: "string", pattern: "^[A-Z]+-[0-9]+$" };
+    const getTask = (...alternatives: Schema[]) =>
+      toolTaking("get_task", object({ id: { anyOf: alternatives } }));
+    const [atMostNine, atMostSix] = [9, 6].map((maxLength) =>
+      mcpToolBreakingChanges(
+        getTask(uuid, identifier),
+        getTask({ ...identifier, maxLength }, uuid),
+      ),
+    );
+    expect(atMostNine).not.toEqual([]);
+    expect(atMostNine?.map(({ id }) => id)).toEqual(
+      atMostSix?.map(({ id }) => id),
+    );
+    for (const [index, finding] of (atMostNine ?? []).entries()) {
+      expect(finding.text).not.toBe(atMostSix?.[index]?.text);
+    }
   });
 
   test("fails when a oneOf gains a second copy of an alternative it has", () => {
