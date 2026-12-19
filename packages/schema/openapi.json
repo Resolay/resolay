@@ -10052,6 +10052,16 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "Too many wrong setup tokens from this address. The `Retry-After` header gives the number of seconds to wait.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
         }
       }
