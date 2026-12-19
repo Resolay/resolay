@@ -10385,6 +10385,16 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "Too many wrong setup tokens from this address. The `Retry-After` header gives the number of seconds to wait.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
         }
       }
@@ -20914,7 +20924,7 @@
             }
           },
           "422": {
-            "description": "saml-metadata-invalid: the SAML identity provider's metadata could not be fetched or read. `detail` says why.",
+            "description": "egress-blocked: the issuer URL is not https, or it resolves to a private address that `RESOLAY_EGRESS_ALLOW` does not list. saml-metadata-invalid: the SAML identity provider's metadata could not be fetched or read. `detail` says why.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -21029,7 +21039,7 @@
             }
           },
           "422": {
-            "description": "saml-metadata-invalid: the SAML identity provider's metadata could not be fetched or read. `detail` says why.",
+            "description": "egress-blocked: the issuer URL is not https, or it resolves to a private address that `RESOLAY_EGRESS_ALLOW` does not list. saml-metadata-invalid: the SAML identity provider's metadata could not be fetched or read. `detail` says why.",
             "content": {
               "application/problem+json": {
                 "schema": {

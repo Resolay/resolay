@@ -42,6 +42,7 @@ const sidebar = [
       { text: "SDK", link: "/sdk" },
       { text: "CLI", link: "/cli" },
       { text: "API", link: "/api" },
+      { text: "API stability check", link: "/api-stability" },
     ],
   },
   {

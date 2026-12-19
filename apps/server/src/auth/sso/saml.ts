@@ -12,7 +12,7 @@ import type { Database } from "../../db/client.ts";
 import { samlAssertion, samlRequest } from "../../db/schema.ts";
 import { type SamlProvider, samlAcsUrl } from "./providers.ts";
 import type { SsoClaims } from "./resolve.ts";
-import { parseXml } from "./saml-metadata.ts";
+import { parseXml, type XmlElement } from "./xml.ts";
 
 export const samlFlowLifetimeSeconds = 10 * 60;
 const flowLifetimeMs = samlFlowLifetimeSeconds * 1000;
@@ -247,7 +247,7 @@ function withEchoedValuesShortened(libraryMessage: string): string {
   );
 }
 
-function refusedAlgorithmIn(received: Element): string | null {
+function refusedAlgorithmIn(received: XmlElement): string | null {
   const firstRefused = (name: string, accepted: ReadonlySet<string>) =>
     Array.from(received.getElementsByTagNameNS(signatureNamespace, name))
       .map((method) => method.getAttribute("Algorithm") ?? "")
@@ -306,7 +306,7 @@ export async function claimsOfResponse(
   });
   const received = parseXml(
     Buffer.from(samlResponse, "base64").toString("utf8"),
-  )?.documentElement;
+  );
   if (!received) return refused("The response is not well-formed XML.");
   const refusedAlgorithm = refusedAlgorithmIn(received);
   if (refusedAlgorithm !== null) return refused(refusedAlgorithm);
@@ -350,9 +350,7 @@ export async function claimsOfResponse(
       `The assertion has ${subjects.length} Subject elements. Exactly one is accepted.`,
     );
   }
-  const assertion = parseXml(
-    profile.getAssertionXml?.() ?? "",
-  )?.documentElement;
+  const assertion = parseXml(profile.getAssertionXml?.() ?? "");
   const authnStatements = Array.from(
     assertion?.getElementsByTagNameNS(assertionNamespace, "AuthnStatement") ??
       [],

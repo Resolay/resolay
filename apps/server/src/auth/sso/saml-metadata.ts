@@ -1,7 +1,4 @@
 import { X509Certificate } from "node:crypto";
-import http from "node:http";
-import https from "node:https";
-import { isIP } from "node:net";
 import {
   isLoopbackHostname,
   type SamlMetadataSource,
@@ -9,14 +6,9 @@ import {
   type SamlSettings,
   samlMetadataMaxBytes,
 } from "@resolay/schema";
-import { DOMParser } from "@xmldom/xmldom";
-import {
-  checkedLookup,
-  destinationAllowed,
-  type EgressAllowList,
-  EgressBlockedError,
-  hostOf,
-} from "../../events/egress.ts";
+import { checkedRequest } from "../../events/checked-request.ts";
+import type { EgressAllowList } from "../../events/egress.ts";
+import { parseXml, type XmlElement } from "./xml.ts";
 
 export type IdpMetadata = Pick<
   SamlSettings,
@@ -34,23 +26,11 @@ const signatureNamespace = "http://www.w3.org/2000/09/xmldsig#";
 const redirectBinding = "urn:oasis:names:tc:SAML:2.0:bindings:HTTP-Redirect";
 const fetchTimeoutMs = 5000;
 
-export function parseXml(xml: string): Document | null {
-  if (/<!DOCTYPE/i.test(xml)) return null;
-  let malformed = false;
-  const flag = () => {
-    malformed = true;
-  };
-  try {
-    const document = new DOMParser({
-      errorHandler: { warning: flag, error: flag, fatalError: flag },
-    }).parseFromString(xml, "text/xml");
-    return malformed || !document?.documentElement ? null : document;
-  } catch {
-    return null;
-  }
-}
-
-function elements(parent: Element, namespace: string, name: string): Element[] {
+function elements(
+  parent: XmlElement,
+  namespace: string,
+  name: string,
+): XmlElement[] {
   return Array.from(parent.getElementsByTagNameNS(namespace, name));
 }
 
@@ -74,13 +54,12 @@ function ssoUrlIsSafe(location: string): boolean {
 }
 
 export function parseIdpMetadata(xml: string): Read<IdpMetadata> {
-  const document = parseXml(xml);
-  if (!document) {
+  const root = parseXml(xml);
+  if (!root) {
     return refused(
       "The metadata is not well-formed XML, or it has a document type declaration.",
     );
   }
-  const root = document.documentElement;
   const entity =
     root.namespaceURI === metadataNamespace &&
     root.localName === "EntityDescriptor"
@@ -140,72 +119,43 @@ export function metadataSourceOf(input: string): Read<SamlMetadataSource> {
       );
 }
 
-function fetchMetadata(
+const fetchFailures: Record<string, string> = {
+  "egress-blocked":
+    "The metadata URL is not an allowed destination. An address on a private network needs an entry in RESOLAY_EGRESS_ALLOW.",
+  timeout: `The metadata URL did not answer within ${fetchTimeoutMs / 1000} seconds.`,
+};
+
+async function fetchMetadata(
   url: URL,
   allow: EgressAllowList,
 ): Promise<Read<string>> {
-  const blocked = refused(
-    "The metadata URL is not an allowed destination. An address on a private network needs an entry in RESOLAY_EGRESS_ALLOW.",
+  const result = await checkedRequest(
+    url,
+    { method: "GET", headers: { accept: "*/*" }, body: "" },
+    allow,
+    {
+      timeoutMs: fetchTimeoutMs,
+      maxResponseBytes: samlMetadataMaxBytes,
+      responseBody: "complete",
+    },
   );
-  const host = hostOf(url);
-  if (isIP(host) !== 0 && !destinationAllowed(allow, host, host)) {
-    return Promise.resolve(blocked);
+  if (result.kind === "failed") {
+    return refused(
+      fetchFailures[result.error] ??
+        `The metadata URL could not be fetched: ${result.error}`,
+    );
   }
-  const transport = url.protocol === "https:" ? https : http;
-  return new Promise((resolve) => {
-    const settle = (result: Read<string>) => {
-      clearTimeout(deadline);
-      request.destroy();
-      resolve(result);
-    };
-    const request = transport.get(
-      url,
-      { lookup: checkedLookup(allow), headers: { accept: "*/*" } },
-      (response) => {
-        if (response.statusCode !== 200) {
-          settle(
-            refused(
-              `The metadata URL answered ${response.statusCode}. Resolay follows no redirect.`,
-            ),
-          );
-          return;
-        }
-        const chunks: Buffer[] = [];
-        let bytes = 0;
-        response.on("data", (chunk: Buffer) => {
-          bytes += chunk.length;
-          if (bytes > samlMetadataMaxBytes) {
-            settle(
-              refused(
-                `The metadata is larger than ${samlMetadataMaxBytes / 1024} KB.`,
-              ),
-            );
-            return;
-          }
-          chunks.push(chunk);
-        });
-        response.on("end", () =>
-          settle({ ok: true, value: Buffer.concat(chunks).toString("utf8") }),
-        );
-      },
+  if (result.status !== 200) {
+    return refused(
+      `The metadata URL answered ${result.status}. Resolay follows no redirect.`,
     );
-    const deadline = setTimeout(
-      () =>
-        settle(
-          refused(
-            `The metadata URL did not answer within ${fetchTimeoutMs / 1000} seconds.`,
-          ),
-        ),
-      fetchTimeoutMs,
+  }
+  if (!result.readToEnd) {
+    return refused(
+      `The metadata is larger than ${samlMetadataMaxBytes / 1024} KB.`,
     );
-    request.on("error", (error) =>
-      settle(
-        error instanceof EgressBlockedError
-          ? blocked
-          : refused(`The metadata URL could not be fetched: ${error.message}`),
-      ),
-    );
-  });
+  }
+  return { ok: true, value: result.body.toString("utf8") };
 }
 
 export async function readIdpMetadata(

@@ -129,7 +129,7 @@ export async function addIdentityProvider(
       displayName: slug,
       enabled,
       fields: {
-        issuer: `https://${slug}.example.test/`,
+        issuer: `https://203.0.113.20/${slug}/`,
         clientId: "resolay-client",
         clientSecret: "client-secret-value",
       },

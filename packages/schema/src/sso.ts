@@ -166,8 +166,11 @@ export const listIdentityProviderPresetsRoute = createRoute({
   },
 });
 
-const samlMetadataInvalidResponse = problemResponse(
-  "saml-metadata-invalid: the SAML identity provider's metadata could not be fetched or read. `detail` says why.",
+const samlMetadataInvalid =
+  "saml-metadata-invalid: the SAML identity provider's metadata could not be fetched or read. `detail` says why.";
+const samlMetadataInvalidResponse = problemResponse(samlMetadataInvalid);
+const providerUrlRefusedResponse = problemResponse(
+  `egress-blocked: the issuer URL is not https, or it resolves to a private address that \`RESOLAY_EGRESS_ALLOW\` does not list. ${samlMetadataInvalid}`,
 );
 
 const identityProviderBody = {
@@ -214,7 +217,7 @@ export const createIdentityProviderRoute = createRoute({
     409: problemResponse(
       "slug-taken: another provider has this slug. sign-in-lockout: passwordSignIn is false and no provider would be enabled, this one included.",
     ),
-    422: samlMetadataInvalidResponse,
+    422: providerUrlRefusedResponse,
   },
 });
 
@@ -239,7 +242,7 @@ export const updateIdentityProviderRoute = createRoute({
     409: problemResponse(
       "identity-provider-in-use: identities are linked to the provider, so its issuer, or for SAML its entity ID, cannot change. sign-in-lockout: disabling the only enabled provider while password sign-in is off would leave members no way to sign in.",
     ),
-    422: samlMetadataInvalidResponse,
+    422: providerUrlRefusedResponse,
   },
 });
 

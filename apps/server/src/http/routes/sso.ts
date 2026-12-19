@@ -134,9 +134,9 @@ async function countEarliestIdentityAtProvider(
 
 export function registerSsoRoutes(
   app: OpenAPIHono<AppEnv>,
-  { db, publicUrl, secretKey }: AppDependencies,
+  { db, publicUrl, secretKey, egressAllow }: AppDependencies,
 ): void {
-  const discover = discoveryCache();
+  const discover = discoveryCache(egressAllow);
   const samlFlows = samlFlow({ db, publicUrl, secretKey });
   const { recordAttempt, showLinkResult, refuse, complete } = ssoCompletion({
     db,

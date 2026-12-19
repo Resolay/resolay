@@ -8,7 +8,7 @@ import { adminOnlyResponse } from "./users.ts";
 
 export const auditEntryTypes = {
   setup:
-    "The workspace and its break-glass admin were created, through the setup page or the server CLI.",
+    "The workspace and its break-glass admin were created through the setup page or server CLI, a setup token was wrong, or an attempt was refused after too many wrong tokens from the client address.",
   login:
     "A person signed in with a password or a sign-in link, or the attempt failed or was refused. A successful two-factor sign-in records the method in secondFactor.",
   logout: "A person signed out, which ended their browser session.",

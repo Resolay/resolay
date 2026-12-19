@@ -60,6 +60,7 @@ import type { AppDependencies } from "../app.ts";
 import { type AppEnv, authorizeHuman, clientInfo } from "../caller.ts";
 import { decodeCursor, pageOf } from "../pagination.ts";
 import { problem, validationProblem } from "../problem.ts";
+import { urlAllowed } from "./webhooks.ts";
 
 class SignInLockout extends Error {}
 
@@ -374,6 +375,12 @@ export function registerIdentityProviderRoutes(
         ? problem(c, "validation", { errors: derived.errors })
         : problem(c, "saml-metadata-invalid", { detail: derived.detail });
     }
+    if (
+      "issuer" in derived.config &&
+      !(await urlAllowed(egressAllow, derived.config.issuer))
+    ) {
+      return problem(c, "egress-blocked");
+    }
     const { passwordSignIn } = request;
     try {
       const created = await db.transaction(async (tx) => {
@@ -435,6 +442,14 @@ export function registerIdentityProviderRoutes(
         : null;
     if (metadata && !metadata.ok) {
       return problem(c, "saml-metadata-invalid", { detail: metadata.detail });
+    }
+    const newIssuer = change.config?.issuer;
+    if (
+      before?.protocol === "oidc" &&
+      newIssuer !== undefined &&
+      !(await urlAllowed(egressAllow, newIssuer))
+    ) {
+      return problem(c, "egress-blocked");
     }
     const updated = await db.transaction(async (tx) => {
       const passwordSignIn = await lockPasswordSignIn(tx);

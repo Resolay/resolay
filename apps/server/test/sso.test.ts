@@ -4,6 +4,7 @@ import {
   ssoFlowCookieName,
 } from "@resolay/schema";
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
+import * as secrets from "../src/auth/secrets.ts";
 import { type Credentials, publicUrl, send } from "./client.ts";
 import {
   type FakeOidcProvider,
@@ -990,6 +991,7 @@ describe.each(presetsUnderTest)("single sign-on with $name", (subject) => {
     const workspace = await workspaceWithSso();
     await setPasswordSignIn(workspace, false);
     const token = await invite(workspace, "max@example.com", "member");
+    using hashPassword = vi.spyOn(secrets, "hashPassword");
     const withPassword = await send(
       workspace.app,
       "POST",
@@ -999,6 +1001,8 @@ describe.each(presetsUnderTest)("single sign-on with $name", (subject) => {
       },
     );
     expect(withPassword.status).toBe(403);
+    expect(withPassword.headers.get("set-cookie")).toBeNull();
+    expect(hashPassword).not.toHaveBeenCalled();
     idp.signInAs({
       sub: "idp-max",
       email: "max@example.com",

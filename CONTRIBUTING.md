@@ -35,6 +35,8 @@ To work on the web app with hot reload, start the server on port 3000 with `RESO
 | Types                 | `pnpm typecheck`                                                                  | TypeScript reports an error.                                                                                |
 | Tests                 | `pnpm test`                                                                       | A Vitest test fails.                                                                                        |
 | OpenAPI drift         | `pnpm --filter @resolay/schema openapi`                                           | The command changes `packages/schema/openapi.json`. Commit the regenerated file.                            |
+| MCP tool list drift   | `pnpm --filter @resolay/mcp tools`                                                | The command changes `packages/mcp/tools.json`. Commit the regenerated file.                                 |
+| API stability         | `pnpm api:check`                                                                  | `openapi.json` or `tools.json` shows a breaking change since the previous release.                          |
 | Migration drift       | `pnpm --filter @resolay/server db:generate`                                       | The command writes a new migration into `apps/server/drizzle`. Commit the generated migration.              |
 | Documentation         | `pnpm docs:build`                                                                 | VitePress cannot build `docs/`, or a page links to a page that does not exist.                              |
 | End-to-end            | `pnpm build`, then `pnpm e2e`                                                     | A Playwright test fails.                                                                                    |
@@ -54,7 +56,7 @@ The API under `/api/v1`, the events, the webhook headers, and the MCP tools are 
 
 - Additive changes are fine: a new operation, optional parameter, field, event type, or problem type.
 - A breaking change is allowed only as the removal of an item that an earlier release already marked as deprecated.
-- To deprecate an item, set `deprecated: true` on it in the route definition and start its description with "Deprecated: use `x` instead."
+- To deprecate an item, set `deprecated: true` on it in the route definition and start its description with "Deprecated: use `x` instead." [API stability check](docs/api-stability.md) shows the helpers that do both, and how to run the check that CI applies.
 - Say in the pull request description when the change adds, deprecates, or removes anything in the contract.
 
 ## License of contributions
