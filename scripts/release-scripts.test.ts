@@ -92,6 +92,15 @@ test("a published version this workflow did not sign for this tag is refused", (
   });
 });
 
+test("a published tag whose manifest is missing is not taken for an unpublished version", () => {
+  expect(
+    publishedReleaseDigest(
+      `echo "ERROR: ghcr.io/resolay/resolay@${digest}: not found" >&2; exit 1`,
+      "exit 0",
+    ),
+  ).toEqual({ status: 1, stdout: "" });
+});
+
 test("a registry error is not taken for an unpublished version", () => {
   expect(
     publishedReleaseDigest(

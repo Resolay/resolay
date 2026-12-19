@@ -12,7 +12,7 @@ inspect_errors=$(mktemp)
 trap 'rm -f "$inspect_errors"' EXIT
 
 if ! digest=$(docker buildx imagetools inspect "$image" --format '{{ .Manifest.Digest }}' 2>"$inspect_errors"); then
-  if grep --quiet 'not found' "$inspect_errors"; then
+  if grep --quiet --fixed-strings "$image: not found" "$inspect_errors"; then
     echo "$image is not published yet" >&2
     exit 0
   fi

@@ -34,15 +34,17 @@ Each platform has its own SBOM, an SPDX document that lists the packages in the 
 
 ```sh
 digest=$(docker buildx imagetools inspect ghcr.io/resolay/resolay:X.Y.Z \
-  --format '{{ .Manifest.Digest }}')
+  --format '{{ .Manifest.Digest }}') &&
 cosign verify "ghcr.io/resolay/resolay@$digest" \
   --certificate-identity https://github.com/Resolay/resolay/.github/workflows/release.yml@refs/tags/vX.Y.Z \
-  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com &&
 docker buildx imagetools inspect "ghcr.io/resolay/resolay@$digest" \
-  --format '{{ json (index .SBOM "linux/amd64").SPDX }}'
+  --format '{{ json (index .SBOM "linux/amd64").SPDX }}' &&
 docker buildx imagetools inspect "ghcr.io/resolay/resolay@$digest" \
   --format '{{ json (index .Provenance "linux/amd64").SLSA }}'
 ```
+
+The `&&` stops at the first command that fails, so nothing is read from an image whose signature did not verify.
 
 The digest equals the one the GitHub release lists under **Image**.
 
