@@ -23,7 +23,7 @@ const cells = NotificationCategory.options.flatMap((category) =>
   NotificationChannel.options.map((channel) => [category, channel] as const),
 );
 
-describe("exit criterion 3: delivery follows the preference grid", () => {
+describe("delivery follows the preference grid", () => {
   test.each(cells)(
     "turning off %s for %s alone stops exactly that channel for that category's types",
     (category, channel) => {
