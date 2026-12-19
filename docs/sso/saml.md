@@ -1,0 +1,186 @@
+# SAML sign-in
+
+People can sign in to Resolay through a SAML 2.0 identity provider. This page shows how to connect Okta, Authentik, or another SAML 2.0 identity provider, and lists what Resolay checks on each sign-in.
+
+Resolay does not sign its requests, does not accept encrypted assertions, and has no single logout.
+
+## Service provider values
+
+Pick the provider's slug first, such as `okta`. The slug is part of every URL below. `<public url>` is your `RESOLAY_PUBLIC_URL`.
+
+| Value                                                   | URL                                             |
+| ------------------------------------------------------- | ----------------------------------------------- |
+| Assertion consumer service (ACS) URL, HTTP-POST binding | `<public url>/api/v1/auth/saml/<slug>/acs`      |
+| Entity ID and audience                                  | `<public url>/api/v1/auth/saml/<slug>/metadata` |
+| Sign-in start URL                                       | `<public url>/api/v1/auth/saml/<slug>/start`    |
+
+The entity ID URL also serves Resolay's metadata XML. The metadata is unsigned and names the `emailAddress` NameID format.
+
+## Okta
+
+1. In the Admin Console, go to **Applications and Resources** > **Applications**.
+2. Click **Create App Integration** and select **Classic experience**.
+3. Select **SAML 2.0** as the **Sign-in method**, then click **Next**.
+4. Enter a name, then click **Next**.
+5. Enter these SAML settings:
+   - **Single sign-on URL**: the ACS URL.
+   - **Audience URI (SP Entity ID)**: the entity ID URL.
+   - **Name ID format**: **EmailAddress**.
+   - **Application username format**: **Email**.
+   - **Attribute Statements (optional)**: a statement named `email` with the value `user.email`, and a statement named `name` with the value `user.firstName + " " + user.lastName`.
+6. Click **Show Advanced Settings**. Set **Response** and **Assertion Signature** so that Okta signs both. Do not set **Assertion Encryption** to **Encrypted**.
+7. Click **Next**. On the **Feedback** tab, mark the app as an internal app, then click **Finish**.
+8. Assign the app integration to the people who use Resolay.
+9. On the **Sign On** tab, copy the **Metadata URL**. Use it as `fields.metadata` when you [add the provider to Resolay](#add-the-provider-to-resolay).
+
+Okta's statement names match Resolay's default attribute names, so `attributes` can stay `{ "email": "email", "name": "name" }`.
+
+With an email NameID, a person whose email changes in Okta arrives as a new identity. Resolay does not connect that identity to the person's existing account.
+
+### Start sign-in from Resolay for Okta tiles
+
+The Okta dashboard tile of a SAML app sends a response that answers no request. To keep the tile without [sign-in started at the identity provider](#sign-in-started-at-the-identity-provider):
+
+1. Set `allowIdpInitiated` to `false` for the provider in Resolay.
+2. On the SAML app's **General** tab, click **Edit** in **App Settings**. Under **Application visibility**, select **Do not display application icon to users** and **Do not display application icon in the Okta Mobile app**.
+3. Go to **Applications and Resources** > **Applications**, click **Browse App Catalog**, and add the **Bookmark App** integration.
+4. Enter the Resolay sign-in start URL as the bookmark's URL.
+5. Assign the bookmark to the same people as the SAML app.
+
+The bookmark tile opens the start URL, and Resolay sends the request that Okta answers.
+
+## Authentik
+
+These steps follow Authentik 2026.11.
+
+1. In the Admin interface, go to **Applications** > **Applications** and click **New Application**.
+2. Enter the **Application Name** and **Slug**, then click **Next**. The slug is part of Authentik's URLs below.
+3. Select **SAML Provider** as the **Provider Type**, then click **Next**.
+4. On the **Configure SAML Provider** page, under **Protocol settings**, enter these values:
+   - **ACS URL**: the ACS URL.
+   - **Audience**: the entity ID URL.
+5. Under **Advanced protocol settings**, enter these values:
+   - **Signing Certificate**: a certificate. Authentik selects one by itself only when exactly one certificate is usable.
+   - **Sign assertions**: on. Authentik turns it on by default.
+   - **Sign responses**: on. Authentik turns it off by default, and Resolay refuses an unsigned response.
+   - **Encryption Certificate**: empty.
+   - **Property mappings**: keep the default mappings, which include **authentik default SAML Mapping: Email** and **authentik default SAML Mapping: Name**.
+   - **NameID Property Mapping**: empty.
+   - **EntityID/Issuer override**: empty.
+   - **Service Provider Binding**: **Post**. The form selects it by default.
+   - **Default NameID Policy**: **Email address**.
+6. Click **Create Application**.
+
+**Default NameID Policy** applies to sign-ins that start from the Authentik tile, which carry no request. With the default **Unspecified**, Authentik sends a hashed user ID for those sign-ins instead of the email, so the same person can arrive as two identities.
+
+Authentik's default mappings send the email and the name under URI names. Use these attribute names in Resolay:
+
+```json
+"attributes": {
+  "email": "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/emailaddress",
+  "name": "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/name"
+}
+```
+
+Use this metadata URL as `fields.metadata` when you [add the provider to Resolay](#add-the-provider-to-resolay):
+
+```
+https://auth.example.com/api/v3/providers/saml/<provider id>/metadata/?download
+```
+
+`<provider id>` is the number at the end of the provider's page address in the Admin interface. Authentik's **Copy download URL** copies `https://auth.example.com/application/saml/<application slug>/metadata/`, which redirects to the URL above. Resolay does not follow redirects, so use the URL above.
+
+Authentik warns that people can change their own email address by default. With an email NameID, a person whose email changes arrives as a new identity. Resolay does not connect that identity to the person's existing account.
+
+### Start sign-in from Resolay for Authentik tiles
+
+The application's tile in the user's library opens `https://auth.example.com/application/saml/<application slug>/init/`, which sends a response that answers no request. To keep the tile without [sign-in started at the identity provider](#sign-in-started-at-the-identity-provider):
+
+1. Set `allowIdpInitiated` to `false` for the provider in Resolay.
+2. Edit the application in Authentik. Under **UI settings**, set **Launch URL** to the Resolay sign-in start URL.
+
+The tile then opens the start URL, and Resolay sends the request that Authentik answers.
+
+## Other SAML 2.0 identity providers
+
+Configure the identity provider with these values:
+
+- Send the response with the HTTP-POST binding to the ACS URL.
+- Use the entity ID URL as the audience. If the identity provider imports metadata, give it the entity ID URL.
+- Sign the response and sign the assertion.
+- Do not encrypt the assertion.
+- Send a NameID that stays the same for a person. Any format works.
+- Send the email in an attribute, or send a NameID in the `emailAddress` format.
+- Send the display name in an attribute.
+
+The identity provider's metadata must contain its entity ID, its signing certificates, and a single sign-on service with the HTTP-Redirect binding.
+
+## Add the provider to Resolay
+
+The admin web form does not create SAML providers yet. Create the provider through the API with a personal access token that has the `admin` scope:
+
+```sh
+curl https://resolay.example.com/api/v1/admin/identity-providers \
+  --header "Authorization: Bearer $RESOLAY_ADMIN_TOKEN" \
+  --json '{"preset": "generic-saml", "slug": "okta", "displayName": "Okta",
+           "fields": {"metadata": "https://example.okta.com/<metadata url from the Sign On tab>"},
+           "attributes": {"email": "email", "name": "name"},
+           "emailTrust": "never", "allowIdpInitiated": true,
+           "jit": {"enabled": true, "allowedDomains": []}}'
+```
+
+`fields.metadata` takes the identity provider's metadata URL or its metadata XML. Resolay reads the entity ID, the signing certificates, and the HTTP-Redirect single sign-on URL from it.
+
+Resolay fetches a metadata URL when you save the provider. To fetch it again after the identity provider changes its certificates, call `POST /api/v1/admin/identity-providers/{id}/refresh-metadata`. The fetch has these limits:
+
+- The URL must use `https`. Plain `http` works only for `localhost` and `127.0.0.1`.
+- Resolay does not follow redirects.
+- The response can be at most 256 KB, and it must arrive within 5 seconds.
+- Resolay refuses private addresses unless `RESOLAY_EGRESS_ALLOW` names them. See [Outbound address rule](../../README.md#outbound-address-rule).
+
+Pasted XML does not change until you paste new XML.
+
+## How Resolay identifies a person
+
+- The `NameID` is the person's identity at this provider, in any format.
+- The email comes from the attribute that `attributes.email` names, `email` by default. Without that attribute, a NameID in the `emailAddress` format is the email.
+- The display name comes from the attribute that `attributes.name` names, `name` by default.
+
+Resolay then finds the account as described in [How a sign-in finds its account](../../README.md#how-a-sign-in-finds-its-account).
+
+## Email trust
+
+SAML has no verified-email flag, so `emailTrust` takes `never` or `always`. `claim` is not available for SAML.
+
+- `never` is the default. Resolay does not link an existing account by email and does not match invites by email. JIT provisioning without `jit.allowedDomains` still creates accounts.
+- `always` trusts every address the identity provider sends. Resolay links existing members by email, accepts invites, and applies `jit.allowedDomains`.
+
+With either setting, Resolay never links an admin account by email. An admin signs in another way and links the provider from **Settings > Security & access**. The break-glass admin never signs in through single sign-on.
+
+## Sign-in started at the identity provider
+
+`allowIdpInitiated` is `true` by default. It lets a person start from the identity provider's dashboard tile, which sends a response that answers no request.
+
+Resolay cannot tie such a response to a browser. A forged link can therefore sign a person in to an account that is not theirs. This attack is called login cross-site request forgery.
+
+With `allowIdpInitiated` set to `false`, Resolay refuses such a response with "This provider does not accept sign-in started at the identity provider. Start from the sign-in page." Make the identity provider's tile open the sign-in start URL instead, as the [Okta](#start-sign-in-from-resolay-for-okta-tiles) and [Authentik](#start-sign-in-from-resolay-for-authentik-tiles) sections show.
+
+## What Resolay checks on each response
+
+Resolay refuses a response unless all of these hold:
+
+- A certificate from the identity provider's metadata signs the response.
+- A certificate from the identity provider's metadata signs the assertion. No setting relaxes this check.
+- The assertion's issuer is the entity ID from the metadata.
+- The audience is Resolay's entity ID URL.
+- The response's `Destination` is the ACS URL.
+- The `Recipient` of the bearer subject confirmation is the ACS URL.
+- The current time is within `NotBefore` and `NotOnOrAfter`, with 60 seconds of clock skew.
+- The assertion is at most 5 minutes old.
+- Resolay has not accepted this assertion ID before.
+- `InResponseTo` names a request that this Resolay instance issued in the last 10 minutes and that has no accepted response yet.
+- The browser that sends the response is the browser that started the request.
+
+The last two checks apply to a response that answers a request. A response that answers no request has no `InResponseTo`, and Resolay accepts it only while `allowIdpInitiated` is `true`.
+
+A refused response returns the browser to the sign-in page, and the page shows the reason.
