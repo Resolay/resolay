@@ -73,6 +73,25 @@ class KeyboardOnly {
     return expect(this.#page).toHaveURL(url);
   }
 
+  async expectOn(url: string, heading: string): Promise<void> {
+    await this.expectAt(url);
+    await expect(
+      this.screen.getByRole("heading", {
+        name: heading,
+        level: 1,
+        exact: true,
+      }),
+    ).toBeVisible();
+  }
+
+  async focusFirstRow(): Promise<Locator> {
+    const row = this.screen.getByRole("main").locator("a[data-row]").first();
+    await expect(row).toBeVisible();
+    await this.press("j");
+    await this.expectFocusOn(row);
+    return row;
+  }
+
   expectFocusOn(target: Locator): Promise<void> {
     return expectFocusShown(this.#page, target);
   }
@@ -309,10 +328,7 @@ test("signing in takes only keys: Tab reaches Email, the address is typed, Tab r
   await keys.tabTo(keys.screen.getByLabel("Password", { exact: true }));
   await keys.type(personas.viewer.password);
   await keys.press("Enter");
-  await keys.expectAt("/my-tasks/assigned");
-  await expect(
-    keys.screen.getByRole("heading", { name: "My tasks", level: 1 }),
-  ).toBeVisible();
+  await keys.expectOn("/my-tasks/assigned", "My tasks");
 });
 
 test("Tab reaches Inbox, My tasks and a project in the sidebar, Enter opens each, the opened page's link is marked current, and focus stays on it", async ({
@@ -340,10 +356,7 @@ test("Tab reaches Inbox, My tasks and a project in the sidebar, Enter opens each
   for (const { link, url, heading } of pages) {
     await keys.tabTo(link);
     await keys.press("Enter");
-    await keys.expectAt(url);
-    await expect(
-      keys.screen.getByRole("heading", { name: heading, level: 1 }),
-    ).toBeVisible();
+    await keys.expectOn(url, heading);
     await expect(link).toHaveAttribute("aria-current", "page");
     await keys.expectFocusOn(link);
   }
@@ -383,10 +396,7 @@ test("J and K and the arrow keys move between rows on My tasks and on a project 
   const rows = main.locator("a[data-row]");
 
   async function moveOpenAndComeBack(listUrl: string, heading: string) {
-    await keys.expectAt(listUrl);
-    await expect(
-      keys.screen.getByRole("heading", { name: heading, level: 1 }),
-    ).toBeVisible();
+    await keys.expectOn(listUrl, heading);
     await expect(rows.nth(2)).toBeVisible();
     for (const [key, row] of [
       ["j", 0],
@@ -442,10 +452,7 @@ test("below 768 pixels the navigation drawer opens from the keyboard, Tab and Sh
   await keys.tabTo(inbox);
   await keys.press("Enter");
   await expect(drawer).toHaveCount(0);
-  await keys.expectAt("/inbox");
-  await expect(
-    keys.screen.getByRole("heading", { name: "Inbox", level: 1 }),
-  ).toBeVisible();
+  await keys.expectOn("/inbox", "Inbox");
   await expect(trigger).not.toBeFocused();
 });
 
@@ -484,10 +491,7 @@ test("C on a focused row opens New task with the title focused, Tab moves throug
     body: { projectId: project.id, title: `Sort the seed packets ${suffix()}` },
   });
   const keys = await openByKeyboard({ at: `/projects/${project.key}` });
-  const row = keys.screen.getByRole("main").locator("a[data-row]").first();
-  await expect(row).toBeVisible();
-  await keys.press("j");
-  await keys.expectFocusOn(row);
+  await keys.focusFirstRow();
   await keys.press("c");
   const composer = keys.screen.getByRole("dialog", { name: "New task" });
   await keys.expectFocusOn(composer.getByRole("textbox", { name: "Title" }));
@@ -517,10 +521,7 @@ test("in New task Tab and Shift+Tab cycle inside the dialog; Escape closes it on
   openByKeyboard,
 }) => {
   const keys = await openByKeyboard({ at: `/projects/${world.project.key}` });
-  const row = keys.screen.getByRole("main").locator("a[data-row]").first();
-  await expect(row).toBeVisible();
-  await keys.press("j");
-  await keys.expectFocusOn(row);
+  const row = await keys.focusFirstRow();
 
   await keys.press("c");
   const composer = keys.screen.getByRole("dialog", { name: "New task" });
@@ -555,10 +556,7 @@ test("Ctrl+K and Meta+K open the command menu with the search focused, Tab and S
   openByKeyboard,
 }) => {
   const keys = await openByKeyboard({ at: "/my-tasks/assigned" });
-  const row = keys.screen.getByRole("main").locator("a[data-row]").first();
-  await expect(row).toBeVisible();
-  await keys.press("j");
-  await keys.expectFocusOn(row);
+  const row = await keys.focusFirstRow();
 
   const menu = keys.screen.getByRole("dialog", { name: "Command menu" });
   const search = menu.getByRole("combobox");
@@ -656,23 +654,13 @@ test("Tab and the workspace menu reach Settings, Tab moves through the settings 
     const link = nav.getByRole("link", { name, exact: true });
     await keys.tabTo(link);
     await keys.press("Enter");
-    await keys.expectAt(url);
-    await expect(
-      keys.screen.getByRole("heading", {
-        name: heading,
-        level: 1,
-        exact: true,
-      }),
-    ).toBeVisible();
+    await keys.expectOn(url, heading);
     await expect(link).toHaveAttribute("aria-current", "page");
     await keys.expectFocusOn(link);
   }
   await keys.tabBackTo(nav.getByRole("link", { name: "Back to app" }));
   await keys.press("Enter");
-  await keys.expectAt("/my-tasks/assigned");
-  await expect(
-    keys.screen.getByRole("heading", { name: "My tasks", level: 1 }),
-  ).toBeVisible();
+  await keys.expectOn("/my-tasks/assigned", "My tasks");
 });
 
 for (const id of [
