@@ -356,7 +356,12 @@ function ProviderCard({
             value={provider.acsUrl}
           />
           <RedirectUri
-            label="Entity ID and metadata URL"
+            label="SP entity ID"
+            copyLabel="Copy SP entity ID"
+            value={provider.config.spEntityId}
+          />
+          <RedirectUri
+            label="Metadata URL"
             copyLabel="Copy metadata URL"
             value={provider.metadataUrl}
           />

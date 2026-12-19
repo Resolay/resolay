@@ -227,6 +227,7 @@ const acceptedDigestAlgorithms: ReadonlySet<string> = new Set([
 ]);
 
 const signatureNamespace = "http://www.w3.org/2000/09/xmldsig#";
+const assertionNamespace = "urn:oasis:names:tc:SAML:2.0:assertion";
 
 const storedErrorMaxLength = 300;
 const echoedValueMaxLength = 80;
@@ -345,6 +346,20 @@ export async function claimsOfResponse(
   if (subjects.length !== 1 || !onlySubject) {
     return refused(
       `The assertion has ${subjects.length} Subject elements. Exactly one is accepted.`,
+    );
+  }
+  const assertion = parseXml(
+    profile.getAssertionXml?.() ?? "",
+  )?.documentElement;
+  const authnStatements = Array.from(
+    assertion?.getElementsByTagNameNS(assertionNamespace, "AuthnStatement") ??
+      [],
+  );
+  if (
+    !authnStatements.some((statement) => statement.parentNode === assertion)
+  ) {
+    return refused(
+      "The assertion has no AuthnStatement. At least one is required.",
     );
   }
   const answersARequest = received.hasAttribute("InResponseTo");

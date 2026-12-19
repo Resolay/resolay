@@ -96,6 +96,7 @@ export type ResponseParts = {
   assertionId?: string | null;
   subjectConfirmations?: string;
   extraSubject?: string;
+  omitAuthnStatement?: boolean;
 };
 
 export type SigningAlgorithms = { signature: string; digest: string };
@@ -211,7 +212,9 @@ export function fakeSamlIdp(
       `<saml:Subject>${parts.nameId === null ? "" : `<saml:NameID Format="${parts.nameIdFormat ?? emailNameIdFormat}">${escapeXml(parts.nameId)}</saml:NameID>`}`,
       `${parts.subjectConfirmations ?? `<saml:SubjectConfirmation Method="urn:oasis:names:tc:SAML:2.0:cm:bearer"><saml:SubjectConfirmationData NotOnOrAfter="${notOnOrAfter}"${recipient === null ? "" : ` Recipient="${escapeXml(recipient)}"`}${answers}/></saml:SubjectConfirmation>`}</saml:Subject>${parts.extraSubject ?? ""}`,
       `<saml:Conditions NotBefore="${notBefore}" NotOnOrAfter="${notOnOrAfter}"><saml:AudienceRestriction><saml:Audience>${escapeXml(parts.audience ?? sp.entityId)}</saml:Audience></saml:AudienceRestriction></saml:Conditions>`,
-      `<saml:AuthnStatement AuthnInstant="${issuedAt}" SessionIndex="${newId()}"><saml:AuthnContext><saml:AuthnContextClassRef>urn:oasis:names:tc:SAML:2.0:ac:classes:PasswordProtectedTransport</saml:AuthnContextClassRef></saml:AuthnContext></saml:AuthnStatement>`,
+      parts.omitAuthnStatement
+        ? ""
+        : `<saml:AuthnStatement AuthnInstant="${issuedAt}" SessionIndex="${newId()}"><saml:AuthnContext><saml:AuthnContextClassRef>urn:oasis:names:tc:SAML:2.0:ac:classes:PasswordProtectedTransport</saml:AuthnContextClassRef></saml:AuthnContext></saml:AuthnStatement>`,
       attributes === ""
         ? ""
         : `<saml:AttributeStatement>${attributes}</saml:AttributeStatement>`,

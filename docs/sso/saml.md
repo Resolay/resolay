@@ -16,14 +16,14 @@ Pick the provider's slug first, such as `okta`. The slug is part of every URL be
 
 The entity ID URL also serves Resolay's metadata XML. The metadata is unsigned and names the `emailAddress` NameID format.
 
-SAML sign-in needs an `https` public URL. The cookie that ties a response to the browser is `Secure` and `SameSite=None`, and browsers drop such a cookie over plain `http`. Resolay refuses to enable a SAML provider while `RESOLAY_PUBLIC_URL` is plain `http`, except on `localhost` and `127.0.0.1`.
+SAML sign-in needs an `https` public URL. The cookie that ties a response to the browser is `Secure` and `SameSite=None`, and browsers drop such a cookie over plain `http`. Resolay refuses to enable a SAML provider while `RESOLAY_PUBLIC_URL` is plain `http`, except on `localhost`, addresses in `127.0.0.0/8`, and `[::1]`.
 
 Resolay stores the entity ID when you create the provider. The ACS URL follows `RESOLAY_PUBLIC_URL`. If you change `RESOLAY_PUBLIC_URL`, the stored entity ID keeps the old address, and Resolay refuses responses whose audience is the new one. After such a change, create the provider again in Resolay under the new public URL, and enter the new ACS URL and entity ID at the identity provider.
 
 ## Okta
 
 1. In the Admin Console, go to **Applications and Resources** > **Applications**.
-2. Click **Create App Integration** and select **Classic experience**.
+2. Click **Create App Integration**. If the Admin Console offers **Classic experience**, select it.
 3. Select **SAML 2.0** as the **Sign-in method**, then click **Next**.
 4. Enter a name, then click **Next**.
 5. Enter these SAML settings:
@@ -75,7 +75,7 @@ These steps follow Authentik 2026.11.
    - **Default NameID Policy**: **Email address**.
 6. Click **Create Application**.
 
-**Default NameID Policy** applies to sign-ins that start from the Authentik tile, which carry no request. With the default **Unspecified**, Authentik sends a hashed user ID for those sign-ins instead of the email, so the same person can arrive as two identities.
+Resolay sends no `NameIDPolicy` in its authentication request. Authentik uses **Default NameID Policy** to decide the NameID for sign-ins started from Resolay or from the Authentik tile. With **Unspecified**, Authentik falls back to the persistent identifier, the user's hashed ID.
 
 Authentik's default mappings send the email and the name under URI names. Use these attribute names in Resolay:
 
@@ -137,7 +137,7 @@ curl https://resolay.example.com/api/v1/admin/identity-providers \
 
 Resolay fetches a metadata URL when you save the provider. To fetch it again after the identity provider changes its certificates, call `POST /api/v1/admin/identity-providers/{id}/refresh-metadata`. The fetch has these limits:
 
-- The URL must use `https`. Plain `http` works only for `localhost` and `127.0.0.1`.
+- The URL must use `https`. Plain `http` works only for `localhost`, addresses in `127.0.0.0/8`, and `[::1]`.
 - Resolay does not follow redirects.
 - The response can be at most 256 KB, and it must arrive within 5 seconds.
 - Resolay refuses private addresses unless `RESOLAY_EGRESS_ALLOW` names them. See [Outbound address rule](../webhooks.md#outbound-address-rule).
@@ -161,6 +161,10 @@ SAML has no verified-email flag, so `emailTrust` takes `never` or `always`. `cla
 
 With either setting, Resolay never links an admin account by email. An admin signs in another way and links the provider from **Settings > Security & access**. The break-glass admin never signs in through single sign-on.
 
+## Link a SAML identity
+
+SAML linking finishes only in the session that started it. If a different session tries to finish the link, Resolay refuses it with `session-changed`.
+
 ## Sign-in started at the identity provider
 
 `allowIdpInitiated` is `true` by default. It lets a person start from the identity provider's dashboard tile, which sends a response that answers no request.
@@ -183,9 +187,11 @@ Resolay refuses a response unless all of these hold:
 - The current time is within `NotBefore` and `NotOnOrAfter`, with 60 seconds of clock skew.
 - The assertion is at most 5 minutes old.
 - Resolay has not accepted this assertion ID before.
-- `InResponseTo` names a request that this Resolay instance issued in the last 10 minutes and that has no accepted response yet.
+- `InResponseTo` names a pending request that this Resolay instance issued in the last 10 minutes.
 - The browser that sends the response is the browser that started the request.
 
 The last two checks apply to a response that answers a request. A response that answers no request has no `InResponseTo`, and Resolay accepts it only while `allowIdpInitiated` is `true`.
 
 A refused response returns the browser to the sign-in page, and the page shows the reason.
+
+A response that is refused after its request was matched also uses up that request. For example, if another browser posts the response, the person must start sign-in again.

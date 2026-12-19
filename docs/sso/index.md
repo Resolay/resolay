@@ -10,15 +10,17 @@ Workspace admins also add, edit, and delete providers in the web app under **Adm
 
 ## Redirect URI
 
-Register this redirect URI at the provider. Each provider in the API also shows it as `redirectUri`:
+Register the following redirect URI at the OpenID Connect provider. The API returns it as `redirectUri`.
 
 ```
 <RESOLAY_PUBLIC_URL>/api/v1/auth/sso/<slug>/callback
 ```
 
+For the SAML ACS URL, see [SAML service provider values](saml.md#service-provider-values).
+
 ## How a sign-in finds its account
 
-The sign-in page starts at `GET /api/v1/auth/sso/<slug>/start`, and `GET /api/v1/instance` lists the enabled providers. When the provider sends the browser back, the first matching rule decides:
+OpenID Connect sign-in starts at `GET /api/v1/auth/sso/<slug>/start`. See [SAML service provider values](saml.md#service-provider-values) for the SAML start URL. `GET /api/v1/instance` lists the enabled providers. When the provider sends the browser back, the first matching rule decides:
 
 1. An identity already linked to this provider signs in its user, unless the user is deactivated.
 2. A trusted email that belongs to a member links the identity and signs the member in, unless the member already has another identity at this provider. Admins are refused and link the provider from **Settings > Security & access** instead. The break-glass admin never signs in through single sign-on.
@@ -32,7 +34,7 @@ Before these rules, the callback refuses a sign-in with `state-mismatch` when th
 
 ## Sign-in methods
 
-A signed-in person links another provider from **Settings > Security & access**, or from a browser session with `POST /api/v1/me/identities/<slug>/link`. The answer is `{ "authorizationUrl": "…" }`. Send the browser there, and the callback links the identity only when the browser is still signed in as the account that started the link. Any session of that account counts. Otherwise the callback refuses the link with `session-changed` and sends the browser to `/sign-in?denied=session-changed`. Otherwise it sends the browser to `/settings/account/security?link=<slug>&result=<result>`, where `result` is `linked`, `failed` when the provider refused or could not be reached, or the reason the link was refused. The break-glass admin is refused before any redirect. An account has at most one identity at each provider, and can link identities at several providers. Linking the same identity again changes nothing. Linking a different identity at a provider the account already has is refused with `provider-already-linked`, and linking an identity that belongs to another account with `identity-in-use`. `GET /api/v1/me/identities` lists links, and `DELETE /api/v1/me/identities/{id}` removes one from a browser session. Resolay refuses to remove the last way into an account: another identity at an enabled provider, or a password while password sign-in is on. `GET /api/v1/me` says with `hasPassword` whether the person has a password.
+A signed-in person links another provider from **Settings > Security & access**, or from a browser session with `POST /api/v1/me/identities/<slug>/link`. The answer is `{ "authorizationUrl": "…" }`. Send the browser there. The OpenID Connect callback links the identity only when the browser is still signed in as the account that started the link. Any session of that account counts for OpenID Connect. Otherwise the callback refuses the link with `session-changed` and sends the browser to `/sign-in?denied=session-changed`. With a session of that account, it sends the browser to `/settings/account/security?link=<slug>&result=<result>`, where `result` is `linked`, `failed` when the provider refused or could not be reached, or the reason the link was refused. See [Link a SAML identity](saml.md#link-a-saml-identity) for the SAML session rule. The break-glass admin is refused before any redirect. An account has at most one identity at each provider, and can link identities at several providers. Linking the same identity again changes nothing. Linking a different identity at a provider the account already has is refused with `provider-already-linked`, and linking an identity that belongs to another account with `identity-in-use`. `GET /api/v1/me/identities` lists links, and `DELETE /api/v1/me/identities/{id}` removes one from a browser session. Resolay refuses to remove the last way into an account: another identity at an enabled provider, or a password while password sign-in is on. `GET /api/v1/me` says with `hasPassword` whether the person has a password.
 
 The auth audit log records every sign-in as `sso-login` and every link as `sso-link`, with outcome `success`, `failure` when the provider refused or could not be reached, or `denied` with its `reason`. The reasons include `state-mismatch`, `session-changed`, and `provider-disabled`. Every unlink is recorded as `sso-unlink`, with outcome `success`, or `denied` with reason `last-sign-in-method`.
 

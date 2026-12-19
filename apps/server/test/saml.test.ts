@@ -797,6 +797,12 @@ describe("every check on a SAML response refuses before account resolution", () 
       /^The assertion has 2 Subject elements\. Exactly one is accepted\.$/,
     ));
 
+  test("an assertion without an AuthnStatement is refused", () =>
+    refusedFor(
+      () => ({ omitAuthnStatement: true }),
+      /^The assertion has no AuthnStatement\. At least one is required\.$/,
+    ));
+
   test("a refusal text cut beside a character outside the basic plane is cut between characters, so its audit row is written", async () => {
     const workspace = await workspaceWithSaml();
     const algorithm = `${"a".repeat(78)}😀${"b".repeat(200)}`;
