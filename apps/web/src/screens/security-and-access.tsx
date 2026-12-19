@@ -45,6 +45,7 @@ import { SelectField } from "../ui/fields.tsx";
 import { ErrorAlert, FormAlert } from "../ui/form-alert.tsx";
 import { row, rows, Section } from "../ui/section.tsx";
 import { TextField } from "../ui/text-field.tsx";
+import { useInvalidatingWrite } from "../ui/use-invalidating-write.ts";
 import { When } from "../ui/when.tsx";
 
 export type LinkResultSearch = { link?: string; result?: IdentityLinkResult };
@@ -457,18 +458,10 @@ function IdentityRow({
           </span>
         )}
       </div>
-      {unlink.allowed ? (
-        <UnlinkIdentity identity={identity} />
-      ) : (
-        <Button
-          variant="ghost"
-          disabled
-          aria-label={`Unlink ${identity.provider.displayName}`}
-          aria-describedby={reasonId}
-        >
-          Unlink
-        </Button>
-      )}
+      <UnlinkIdentity
+        identity={identity}
+        blockedBy={unlink.allowed ? undefined : reasonId}
+      />
     </li>
   );
 }
@@ -496,20 +489,18 @@ function LinkProvider({ provider }: { provider: SsoProviderSummary }) {
   );
 }
 
-function UnlinkIdentity({ identity }: { identity: LinkedIdentity }) {
-  const queryClient = useQueryClient();
+function UnlinkIdentity({
+  identity,
+  blockedBy,
+}: {
+  identity: LinkedIdentity;
+  blockedBy: string | undefined;
+}) {
   const [confirming, setConfirming] = useState(false);
   const name = identity.provider.displayName;
-  const unlink = useMutation({
-    mutationFn: () =>
-      api.request(unlinkIdentityRoute, { params: { id: identity.id } }),
-    onSuccess: () => {
-      setConfirming(false);
-      return queryClient.invalidateQueries({
-        queryKey: linkedIdentitiesQuery.queryKey,
-      });
-    },
-  });
+  const unlink = useInvalidatingWrite([linkedIdentitiesQuery.queryKey], () =>
+    api.request(unlinkIdentityRoute, { params: { id: identity.id } }),
+  );
   return (
     <Dialog
       open={confirming}
@@ -519,7 +510,12 @@ function UnlinkIdentity({ identity }: { identity: LinkedIdentity }) {
       }}
     >
       <DialogTrigger asChild>
-        <Button variant="ghost" aria-label={`Unlink ${name}`}>
+        <Button
+          variant="ghost"
+          aria-label={`Unlink ${name}`}
+          disabled={blockedBy !== undefined}
+          aria-describedby={blockedBy}
+        >
           Unlink
         </Button>
       </DialogTrigger>
@@ -533,7 +529,11 @@ function UnlinkIdentity({ identity }: { identity: LinkedIdentity }) {
             <Button
               variant="primary"
               disabled={unlink.isPending}
-              onClick={() => unlink.mutate()}
+              onClick={() =>
+                unlink.mutate(undefined, {
+                  onSuccess: () => setConfirming(false),
+                })
+              }
             >
               Unlink
             </Button>

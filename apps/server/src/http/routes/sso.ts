@@ -103,8 +103,7 @@ export function registerSsoRoutes(
   app: OpenAPIHono<AppEnv>,
   { db, publicUrl, secretKey }: AppDependencies,
 ): void {
-  const appHome = new URL("/", publicUrl).href;
-  const appUrl = (path: string, query: Record<string, string>) => {
+  const appUrl = (path: string, query: Record<string, string> = {}) => {
     const url = new URL(path, publicUrl);
     url.search = new URLSearchParams(query).toString();
     return url.href;
@@ -222,15 +221,21 @@ export function registerSsoRoutes(
     if (!provider) return problem(c, "not-found");
     const showLinkResult = (result: IdentityLinkResult) =>
       c.redirect(appUrl(accountSecurityPath, { link: slug, result }), 302);
+    const providerFailed = async (
+      error: string,
+      signInProblem: "sso-provider-unavailable" | "sso-failed",
+    ) => {
+      await recordFailure(c, provider, intent, error);
+      return intent.kind === "link"
+        ? showLinkResult("failed")
+        : problem(c, signInProblem);
+    };
     const discovered = await discover(
       provider,
       clientSecretOf(provider, secretKey),
     );
     if (!discovered.ok) {
-      await recordFailure(c, provider, intent, discovered.error);
-      return intent.kind === "link"
-        ? showLinkResult("failed")
-        : problem(c, "sso-provider-unavailable");
+      return providerFailed(discovered.error, "sso-provider-unavailable");
     }
     const currentUrl = callbackUrl(publicUrl, slug);
     currentUrl.search = new URL(c.req.url).search;
@@ -240,12 +245,7 @@ export function registerSsoRoutes(
       currentUrl,
       flow,
     );
-    if (!answer.ok) {
-      await recordFailure(c, provider, intent, answer.error);
-      return intent.kind === "link"
-        ? showLinkResult("failed")
-        : problem(c, "sso-failed");
-    }
+    if (!answer.ok) return providerFailed(answer.error, "sso-failed");
     const result = await completeSso(db, {
       provider,
       claims: answer.claims,
@@ -261,7 +261,7 @@ export function registerSsoRoutes(
         return showLinkResult("linked");
       case "signed-in":
         setSessionCookie(c, result.sessionId, publicUrl);
-        return c.redirect(appHome, 302);
+        return c.redirect(appUrl("/"), 302);
     }
   });
 
