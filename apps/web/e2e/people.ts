@@ -9,7 +9,7 @@ import {
 } from "@resolay/schema";
 import { type Client, createClient } from "@resolay/sdk";
 import { signedInApi } from "./api.ts";
-import { admin, serverUrl } from "./instance.ts";
+import { admin, fromItsOwnAddress, serverUrl } from "./instance.ts";
 
 export type Reader = {
   user: User;
@@ -22,6 +22,7 @@ const fromTheApp = createClient({
   fetch: (input, init) => {
     const headers = new Headers(init?.headers);
     headers.set("origin", serverUrl.origin);
+    headers.set(...fromItsOwnAddress());
     return fetch(input, { ...init, headers });
   },
 });

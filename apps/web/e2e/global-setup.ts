@@ -13,6 +13,7 @@ import {
   serverEntry,
   serverUrl,
   setupToken,
+  trustedProxy,
 } from "./instance.ts";
 
 const webIndex = fileURLToPath(new URL("../dist/index.html", import.meta.url));
@@ -68,6 +69,7 @@ function startServer(
       RESOLAY_PUBLIC_URL: serverUrl.origin,
       RESOLAY_SETUP_TOKEN: setupToken,
       RESOLAY_EGRESS_ALLOW: "127.0.0.1",
+      RESOLAY_TRUSTED_PROXIES: trustedProxy,
       RESOLAY_SECRET_KEY: secretKey,
       PORT: serverUrl.port,
     },

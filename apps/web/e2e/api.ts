@@ -5,7 +5,7 @@ import {
   sessionCookieName,
 } from "@resolay/schema";
 import { type Client, createClient } from "@resolay/sdk";
-import { serverUrl } from "./instance.ts";
+import { fromItsOwnAddress, serverUrl } from "./instance.ts";
 
 export function answered(page: Page, method: string, path: RegExp) {
   return page.waitForResponse(
@@ -20,9 +20,11 @@ export async function signedInApi(credentials: {
   password: string;
 }): Promise<Client> {
   let session: string | null = null;
+  const address = fromItsOwnAddress();
   const fetchAsBrowser: typeof fetch = async (input, init) => {
     const headers = new Headers(init?.headers);
     headers.set("origin", serverUrl.origin);
+    headers.set(...address);
     if (session !== null) headers.set("cookie", session);
     const response = await fetch(input, { ...init, headers });
     const issued = response.headers
@@ -46,6 +48,7 @@ export async function agentApi(
   const response = await fetch(new URL("/oauth/token", serverUrl), {
     method: "POST",
     headers: {
+      ...Object.fromEntries([fromItsOwnAddress()]),
       authorization: `Basic ${btoa(`${clientId}:${clientSecret}`)}`,
       "content-type": "application/x-www-form-urlencoded",
     },

@@ -253,6 +253,27 @@ describe("request rate limits", () => {
   );
 
   test(
+    "a request from a peer that is not a trusted proxy is counted by the peer's address, whatever X-Forwarded-For it sends",
+    slow,
+    async () => {
+      const workspace = await limitedWorkspace();
+      const peer = "203.0.113.77";
+      const forging = (address: string) =>
+        send(workspace.app, "GET", "/api/v1/instance", {
+          peer,
+          headers: { "x-forwarded-for": address },
+        });
+      await spendRequests(workspace, addressBucket(peer), 599);
+      const last = await forging("198.51.100.1");
+      expect([last.status, requestHeaders(last).remaining]).toEqual([200, "0"]);
+      refused(await forging("198.51.100.2"), "rate-limited");
+      expect(await bucketLevels(workspace)).not.toContainEqual(
+        expect.objectContaining({ key: "ip:198.51.100.2/32" }),
+      );
+    },
+  );
+
+  test(
     "requests with a session cookie are never limited, carry no X-RateLimit-Requests headers and spend nothing, even when the person's token bucket and the address bucket are full",
     slow,
     async () => {
