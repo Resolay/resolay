@@ -127,3 +127,93 @@ The script writes the record as JSON, whether the test passes or fails, and prin
 - `chain` lists every delivered event in seq order. Its `arrivedBy` is `live` while the receiver was up, `replay` for an outage event that first arrived after the replay call at attempt 1, and `retry` for every other outage event.
 - `attemptHistogram` counts outage events by the `resolay-delivery-attempt` of their first arrival. A replayed event starts again at attempt 1.
 - `counts.duplicates` counts further copies of events that had already arrived, such as those that the replay sent again.
+
+## Sign-in checklist against Authentik
+
+`scripts/authentik-checklist.ts` runs the eight single sign-on checks against a real Authentik and a running Resolay instance, in a headless Chromium. It checks sign-in for a new person, a member and an admin, the refusals for an admin and the break-glass admin, linking from **Security & access**, password sign-in off, the break-glass sign-in link, and the same checks through the OpenID Connect preset.
+
+### Prepare
+
+- Node.js at the version in `.nvmrc`, `pnpm install`, and `pnpm --filter @resolay/web exec playwright install chromium`.
+- Authentik 2025.10 or later with an OAuth2/OpenID provider (client type Confidential) and an application that uses it. The login flow may show the identification, password and consent stages. The script drives no other stage, such as a second factor or a captcha.
+- Authentik sends `email_verified: false` by default. Add a scope mapping that sends `email_verified: true`, or set `AUTHENTIK_CHECKLIST_EMAIL_TRUST` to `always`.
+- In Resolay: the break-glass admin, a second admin and a member, each with a password and an Authentik user with the same email. Password sign-in is on.
+- In Authentik: two more users whose emails are in the allowed domain and who have no Resolay account. An account stays after the run, so use two new Authentik users for each run.
+- Print the two redirect URIs and add both to the Authentik provider:
+
+  ```sh
+  AUTHENTIK_CHECKLIST_RESOLAY_URL=https://resolay.example.test \
+    node --conditions=@resolay/source scripts/authentik-checklist.ts --print-redirect-uris
+  ```
+
+The script adds two identity providers to Resolay, `authentik-checklist` with the Authentik preset and `authentik-checklist-oidc` with the OpenID Connect preset, or updates them when they exist. Both get the email trust and the allowed domain from the variables.
+
+### Variables
+
+A command variable holds a JSON array of strings, for example `["kubectl","exec","-n","<namespace>","deploy/resolay","--","resolay-server","admin","break-glass"]`. The script runs it without a shell.
+
+| Variable | Required | Secret | Meaning |
+| --- | --- | --- | --- |
+| `AUTHENTIK_CHECKLIST_RESOLAY_URL` | yes | no | Public URL of the Resolay instance. |
+| `AUTHENTIK_CHECKLIST_CF_ACCESS_CLIENT_ID` | no | yes | Client ID of a Cloudflare Access service token in front of Resolay. Set both Access values or neither. |
+| `AUTHENTIK_CHECKLIST_CF_ACCESS_CLIENT_SECRET` | no | yes | Client secret of that service token. |
+| `AUTHENTIK_CHECKLIST_AUTHENTIK_URL` | yes | no | Base URL of Authentik. |
+| `AUTHENTIK_CHECKLIST_APPLICATION_SLUG` | yes | no | Slug of the Authentik application that uses the OAuth2/OpenID provider. |
+| `AUTHENTIK_CHECKLIST_CLIENT_ID` | yes | no | Client ID of the Authentik provider. |
+| `AUTHENTIK_CHECKLIST_CLIENT_SECRET` | yes | yes | Client secret of the Authentik provider. |
+| `AUTHENTIK_CHECKLIST_EMAIL_TRUST` | yes | no | Email trust of both checklist providers: claim or always. |
+| `AUTHENTIK_CHECKLIST_JIT_DOMAIN` | yes | no | The one allowed email domain for just-in-time provisioning on both checklist providers. |
+| `AUTHENTIK_CHECKLIST_BREAK_GLASS_EMAIL` | yes | no | Email of the break-glass admin, in Resolay and in Authentik. |
+| `AUTHENTIK_CHECKLIST_BREAK_GLASS_PASSWORD` | yes | yes | Resolay password of the break-glass admin. |
+| `AUTHENTIK_CHECKLIST_BREAK_GLASS_AUTHENTIK_PASSWORD` | yes | yes | Authentik password of the Authentik user with that email. |
+| `AUTHENTIK_CHECKLIST_BREAK_GLASS_AUTHENTIK_LOGIN` | no | no | Authentik username of that user. Defaults to the email. |
+| `AUTHENTIK_CHECKLIST_SECOND_ADMIN_EMAIL` | yes | no | Email of a second admin, in Resolay and in Authentik. |
+| `AUTHENTIK_CHECKLIST_SECOND_ADMIN_PASSWORD` | yes | yes | Resolay password of a second admin. |
+| `AUTHENTIK_CHECKLIST_SECOND_ADMIN_AUTHENTIK_PASSWORD` | yes | yes | Authentik password of the Authentik user with that email. |
+| `AUTHENTIK_CHECKLIST_SECOND_ADMIN_AUTHENTIK_LOGIN` | no | no | Authentik username of that user. Defaults to the email. |
+| `AUTHENTIK_CHECKLIST_MEMBER_EMAIL` | yes | no | Email of a member, in Resolay and in Authentik. |
+| `AUTHENTIK_CHECKLIST_MEMBER_PASSWORD` | yes | yes | Resolay password of a member. |
+| `AUTHENTIK_CHECKLIST_MEMBER_AUTHENTIK_PASSWORD` | yes | yes | Authentik password of the Authentik user with that email. |
+| `AUTHENTIK_CHECKLIST_MEMBER_AUTHENTIK_LOGIN` | no | no | Authentik username of that user. Defaults to the email. |
+| `AUTHENTIK_CHECKLIST_NEW_PERSON_1_EMAIL` | yes | no | Email of an Authentik user in JIT_DOMAIN with no Resolay account, for step 1. |
+| `AUTHENTIK_CHECKLIST_NEW_PERSON_1_AUTHENTIK_PASSWORD` | yes | yes | Authentik password of that user. |
+| `AUTHENTIK_CHECKLIST_NEW_PERSON_1_AUTHENTIK_LOGIN` | no | no | Authentik username of that user. Defaults to the email. |
+| `AUTHENTIK_CHECKLIST_NEW_PERSON_2_EMAIL` | yes | no | Email of an Authentik user in JIT_DOMAIN with no Resolay account, for step 8. |
+| `AUTHENTIK_CHECKLIST_NEW_PERSON_2_AUTHENTIK_PASSWORD` | yes | yes | Authentik password of that user. |
+| `AUTHENTIK_CHECKLIST_NEW_PERSON_2_AUTHENTIK_LOGIN` | no | no | Authentik username of that user. Defaults to the email. |
+| `AUTHENTIK_CHECKLIST_BREAK_GLASS_COMMAND` | yes | no | JSON array of strings: the command that runs resolay-server admin break-glass in the server. The checklist appends --email and the break-glass email. |
+| `AUTHENTIK_CHECKLIST_VERSION_COMMAND` | no | no | JSON array of strings: a command that prints what resolay-server version prints. |
+| `AUTHENTIK_CHECKLIST_RESTART_COUNT_COMMAND` | no | no | JSON array of strings: a command that prints the restart count of the server pod, or several counts separated by spaces. |
+| `AUTHENTIK_CHECKLIST_OUTPUT_DIR` | no | no | Directory for the report. Defaults to authentik-checklist-report in the current directory. |
+
+The script sends the two Access values only with requests to `AUTHENTIK_CHECKLIST_RESOLAY_URL`, never to Authentik. Without `AUTHENTIK_CHECKLIST_RESTART_COUNT_COMMAND`, step 7 is reported as `not-run`, because its restart check did not run. Without `AUTHENTIK_CHECKLIST_VERSION_COMMAND`, the report says `not recorded` for the version.
+
+### Run
+
+Set the variables, then run the script from the repository root:
+
+```sh
+node --conditions=@resolay/source scripts/authentik-checklist.ts
+```
+
+A missing or malformed variable ends the run before anything starts, with exit code 2 and the names of the variables to fix. Before step 1, the script checks that the instance answers, that password sign-in is on, that the three accounts sign in with their passwords and have the right roles, that the two new people have no account, and that the second admin and the member have no identity at the two checklist providers. When one of these fails, every step is reported as `not-run` with the reason.
+
+### The report
+
+The script writes `authentik-checklist.json` and `authentik-checklist.md` to the output directory, whether the steps pass or fail, and prints one line for each step. Each step is `pass`, `fail` or `not-run`, with the time it ended and, unless it passed, the first check that did not pass. The Markdown file has the table **Step | Date | Instance version | Result**, then every check, then what was restored. The exit code is 0 only when all eight steps pass, and 1 otherwise.
+
+No password, client secret, Access value, sign-in link or command output goes to the report or the terminal.
+
+### What the run restores
+
+At the end, also when a step fails, the script:
+
+- sets password sign-in back to what it was before the run;
+- unlinks the identities of the second admin and the member at the two checklist providers;
+- signs out its own API sessions.
+
+It keeps the two identity providers, so their redirect URIs stay valid, and the accounts of the two new people, because no API removes an account. An admin can suspend them under **Settings > Members**. If the script is killed before it restores, sign in with a break-glass sign-in link and turn **Password sign-in** on under **Settings > Security**.
+
+### The CI run
+
+`apps/web/e2e/authentik-checklist.spec.ts` runs the script in the `e2e` job against a server it starts, a local identity provider whose login pages have Authentik's stages and field names, and a proxy that admits only requests with the Access values. It checks a run where every step passes, a run where step 2 fails, and a failed preflight.
