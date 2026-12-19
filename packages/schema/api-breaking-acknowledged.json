@@ -1,16 +1,18 @@
 [
   {
     "baseTag": "v0.2.0",
+    "file": "packages/schema/openapi.json",
     "id": "response-non-success-status-removed",
-    "operation": "GET",
-    "path": "/api/v1/auth/sso/{slug}/callback",
-    "text": "removed the non-success response with the status `403`"
+    "at": "GET /api/v1/auth/sso/{slug}/callback",
+    "text": "removed the non-success response with the status `403`",
+    "reason": "The callback now redirects to the sign-in page with the refusal reason. The change merged before this check existed."
   },
   {
     "baseTag": "v0.2.0",
+    "file": "packages/schema/openapi.json",
     "id": "response-non-success-status-removed",
-    "operation": "GET",
-    "path": "/api/v1/auth/sso/{slug}/callback",
-    "text": "removed the non-success response with the status `404`"
+    "at": "GET /api/v1/auth/sso/{slug}/callback",
+    "text": "removed the non-success response with the status `404`",
+    "reason": "The callback now redirects to the sign-in page with the refusal reason. The change merged before this check existed."
   }
 ]

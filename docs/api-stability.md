@@ -29,7 +29,7 @@ These are not breaking, so write clients to ignore what they do not know:
 
 A deprecated operation, parameter, or field carries `deprecated: true` in the OpenAPI document, and its description starts with the reason, such as "Deprecated: use `delegateId` instead." A deprecated MCP tool starts its description the same way. The release notes list each deprecation under **API**.
 
-A deprecated item keeps working until a later release removes it. Any later release may do so, and its notes list the removal under **API**. Nothing else is removed. Responses carry no deprecation header, so read the release notes or compare `openapi.json` between the two versions before you upgrade.
+A deprecated item keeps working until a later minor release removes it, and that release's notes list the removal under **API**. A patch release removes nothing. Nothing else is removed. Responses carry no deprecation header, so read the release notes or compare `openapi.json` between the two versions before you upgrade.
 
 ## Upgrading
 
@@ -37,7 +37,15 @@ The MCP server, the SDK, and the CLI are released with the server and carry its 
 
 ## For contributors
 
-CI compares `openapi.json` and `tools.json` with the previous release tag. It fails on a breaking change that the two files show, unless the change removes an item that the tag marks deprecated. For MCP tools it catches a removed tool, a removed parameter, and a parameter that is new and required or became required. It cannot see a problem type that no schema lists, or a narrowed type in a tool parameter, so check those in review. Run the same check before you push:
+CI compares `openapi.json` and `tools.json` with the previous release tag. It fails on a breaking change that the two files show, unless the change removes an item that the tag marks deprecated. For MCP tools it compares each input schema in depth: a removed tool or property, a property that is new and required or became required, a narrowed type, a removed enum value or union alternative, and a tightened limit or pattern all fail.
+
+The check has limits, so check these in review:
+
+- It sees only the two files. A problem type that no schema lists, an event payload, a webhook header, and behavior behind an unchanged schema are outside it.
+- It cannot tell whether a changed `pattern` accepts more or less, so every changed pattern in a request or a tool input fails. Acknowledge a change that only widens the pattern, as described below.
+- A deprecated field that moves to another schema is treated as a new field there.
+
+Run the same check before you push:
 
 ```sh
 pnpm --filter @resolay/schema openapi   # regenerate packages/schema/openapi.json
@@ -72,4 +80,4 @@ server.registerTool("list_holders", {
 
 `deprecated` marks a schema property, a parameter, or an MCP tool parameter. Release the deprecation first. Remove the item in a later release.
 
-A breaking change that already reached `main` without a deprecation is recorded in `packages/schema/api-breaking-acknowledged.json` with the release tag it was found against. An entry applies only while that tag is the previous release, and the next release's notes list every entry under **API**.
+A finding that must stand, such as a breaking change that already reached `main` or a pattern that only became wider, is recorded in `packages/schema/api-breaking-acknowledged.json`. An entry copies the finding's `file`, `id`, `at`, and `text` from the check's output, names the previous release in `baseTag`, and gives a `reason`. The check prints a warning for every entry it applies, and reviewers approve each new entry in the pull request that adds it. An entry applies only while its tag is the previous release. After the next release the check fails until the entry is deleted, and that release's notes list every entry under **API**. An entry that matches no finding also fails.
