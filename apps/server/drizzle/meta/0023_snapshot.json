@@ -1,5 +1,5 @@
 {
-  "id": "8537bb51-9e30-404b-a691-f5d09352d58a",
+  "id": "aef7daf3-b769-4f8f-a2ee-8eac2835a53b",
   "prevId": "71d91dc8-1c56-4ff7-a080-6d64139ffb1e",
   "version": "7",
   "dialect": "postgresql",
@@ -4318,6 +4318,50 @@
         "user_totp_last_used_step_positive": {
           "name": "user_totp_last_used_step_positive",
           "value": "\"user_totp\".\"last_used_step\" > 0"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.user_totp_enrollment": {
+      "name": "user_totp_enrollment",
+      "schema": "",
+      "columns": {
+        "user_id": {
+          "name": "user_id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "completed_count": {
+          "name": "completed_count",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "user_totp_enrollment_user_id_app_user_actor_id_fk": {
+          "name": "user_totp_enrollment_user_id_app_user_actor_id_fk",
+          "tableFrom": "user_totp_enrollment",
+          "tableTo": "app_user",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "columnsTo": [
+            "actor_id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "user_totp_enrollment_completed_count_positive": {
+          "name": "user_totp_enrollment_completed_count_positive",
+          "value": "\"user_totp_enrollment\".\"completed_count\" > 0"
         }
       },
       "isRLSEnabled": false

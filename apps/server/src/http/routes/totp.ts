@@ -25,8 +25,10 @@ import {
   confirmedStep,
   type EnrolledTotp,
   enableTotp,
+  enrollmentCountOf,
   issueEnrollmentToken,
   lockEnrolledTotp,
+  lockEnrollmentState,
   newTotpSecret,
   openEnrollmentToken,
   otpauthUri,
@@ -123,18 +125,18 @@ export function registerTotpRoutes(
   app.openapi(getTotpRoute, async (c) => {
     const auth = authorizeHuman(c, "read");
     if ("denied" in auth) return auth.denied;
-    const [[enrolled], recoveryCodesRemaining] = await Promise.all([
-      db
-        .select({ createdAt: userTotp.createdAt })
-        .from(userTotp)
-        .where(eq(userTotp.userId, auth.user.id)),
-      db.$count(userRecoveryCode, eq(userRecoveryCode.userId, auth.user.id)),
-    ]);
+    const [enrolled] = await db
+      .select({
+        createdAt: userTotp.createdAt,
+        recoveryCodesRemaining: sql<number>`(SELECT count(*)::int FROM ${userRecoveryCode} WHERE ${userRecoveryCode.userId} = ${auth.user.id})`,
+      })
+      .from(userTotp)
+      .where(eq(userTotp.userId, auth.user.id));
     return c.json(
       {
         enabled: enrolled !== undefined,
         createdAt: enrolled?.createdAt.toISOString() ?? null,
-        recoveryCodesRemaining,
+        recoveryCodesRemaining: enrolled?.recoveryCodesRemaining ?? 0,
       },
       200,
     );
@@ -163,6 +165,7 @@ export function registerTotpRoutes(
       const [account] = await tx
         .select({
           passwordHash: appUser.passwordHash,
+          enrollmentCount: enrollmentCountOf(user.id),
           totpEnabled: sql<boolean>`EXISTS (SELECT 1 FROM ${userTotp} WHERE ${userTotp.userId} = ${user.id})`,
         })
         .from(appUser)
@@ -182,7 +185,10 @@ export function registerTotpRoutes(
       }
       return account.totpEnabled
         ? ({ outcome: "totp-enabled" } as const)
-        : ({ outcome: "password-confirmed" } as const);
+        : ({
+            outcome: "password-confirmed",
+            enrollmentCount: account.enrollmentCount,
+          } as const);
     });
     switch (outcome.outcome) {
       case "blocked":
@@ -198,7 +204,7 @@ export function registerTotpRoutes(
             otpauthUri: otpauthUri(user.email, secret),
             enrollmentToken: issueEnrollmentToken(
               secretKey,
-              user.id,
+              { userId: user.id, enrollmentCount: outcome.enrollmentCount },
               secret,
               now(),
             ),
@@ -215,11 +221,16 @@ export function registerTotpRoutes(
     const { enrollmentToken, code } = c.req.valid("json");
     const userId = auth.user.id;
     const at = now();
-    const secret = openEnrollmentToken(secretKey, enrollmentToken, userId, at);
-    if (!secret) {
-      return problem(c, "validation", { errors: unusableEnrollmentToken });
-    }
     const outcome = await db.transaction(async (tx) => {
+      const { person, enabled } = await lockEnrollmentState(tx, userId);
+      if (enabled) return { outcome: "totp-enabled" } as const;
+      const secret = openEnrollmentToken(
+        secretKey,
+        enrollmentToken,
+        person,
+        at,
+      );
+      if (!secret) return { outcome: "unusable-token" } as const;
       const step = confirmedStep(secret, code, at);
       if (step === null) return { outcome: "invalid" } as const;
       const recoveryCodes = await enableTotp(
@@ -241,6 +252,8 @@ export function registerTotpRoutes(
     switch (outcome.outcome) {
       case "totp-enabled":
         return problem(c, "totp-enabled");
+      case "unusable-token":
+        return problem(c, "validation", { errors: unusableEnrollmentToken });
       case "invalid":
         return problem(c, "invalid-credentials");
       case "enabled":

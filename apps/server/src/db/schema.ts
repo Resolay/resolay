@@ -379,6 +379,22 @@ export const userTotp = pgTable(
   ],
 );
 
+export const userTotpEnrollment = pgTable(
+  "user_totp_enrollment",
+  {
+    userId: uuid()
+      .primaryKey()
+      .references(() => appUser.actorId, { onDelete: "cascade" }),
+    completedCount: integer().notNull(),
+  },
+  (table) => [
+    check(
+      "user_totp_enrollment_completed_count_positive",
+      sql`${table.completedCount} > 0`,
+    ),
+  ],
+);
+
 export const userRecoveryCode = pgTable(
   "user_recovery_code",
   {

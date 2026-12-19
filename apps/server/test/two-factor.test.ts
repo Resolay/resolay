@@ -197,7 +197,7 @@ describe("turning two-factor authentication on", () => {
     expect(stillValid.status, JSON.stringify(stillValid.body)).toBe(200);
   });
 
-  test("while two-factor authentication is on, a new enrollment is refused with 409 totp-enabled after the password check, and so is confirming an older one", async () => {
+  test("while two-factor authentication is on, a new enrollment is refused with 409 totp-enabled after the password check, and so is confirming any token, whether its code is right or wrong", async () => {
     const workspace = await clockedWorkspace();
     const older = await startEnrollment(
       workspace,
@@ -214,14 +214,23 @@ describe("turning two-factor authentication on", () => {
       });
     refusedWith(await start(adminPassword), 409, "totp-enabled");
     refusedWith(await start("not the password"), 401, "invalid-credentials");
-    const confirmed = await send(workspace.app, "PUT", "/api/v1/me/totp", {
-      as: workspace.admin,
-      body: {
+    for (const body of [
+      {
         enrollmentToken: older.enrollmentToken,
         code: codeAt(older.secret, workspace.clock.now),
       },
-    });
-    refusedWith(confirmed, 409, "totp-enabled");
+      {
+        enrollmentToken: older.enrollmentToken,
+        code: wrongCode(older.secret, workspace.clock.now),
+      },
+      { enrollmentToken: "not-an-enrollment-token", code: "123456" },
+    ]) {
+      const confirmed = await send(workspace.app, "PUT", "/api/v1/me/totp", {
+        as: workspace.admin,
+        body,
+      });
+      refusedWith(confirmed, 409, "totp-enabled");
+    }
   });
 
   test("a wrong password at the start of an enrollment is 401 invalid-credentials and is audited", async () => {
@@ -419,6 +428,62 @@ describe("signing in with two-factor authentication", () => {
     expect(await totpStatus(workspace, workspace.admin)).toMatchObject({
       recoveryCodesRemaining: recoveryCodeCount - 2,
     });
+  });
+
+  test("an enrollment token turns two-factor authentication on once: after it is turned off, that token and every token issued before it are validation problems, so a code that already signed in cannot sign in again", async () => {
+    const workspace = await clockedWorkspace();
+    const mia = await addUser(workspace, "mia");
+    const mias = { email: "mia@example.com", password: memberPassword };
+    const unused = await startEnrollment(
+      workspace,
+      mia.credentials,
+      memberPassword,
+    );
+    const enrolled = await enroll(workspace, mia.credentials, memberPassword);
+    passSteps(workspace.clock, 1);
+    const [enrollingCode = "", spentCode = ""] = distinctCodesAt(
+      workspace.clock,
+      enrolled.secret,
+      [-1, 0],
+    );
+    expect(spentCode).not.toBe(enrollingCode);
+    expect(
+      (await signIn(workspace.app, { ...mias, code: spentCode })).status,
+    ).toBe(200);
+    const off = await send(workspace.app, "DELETE", "/api/v1/me/totp", {
+      as: mia.credentials,
+      body: { code: enrolled.recoveryCodes[0] },
+    });
+    expect(off.status, JSON.stringify(off.body)).toBe(204);
+
+    for (const [token, secret] of [
+      [enrolled.enrollmentToken, enrolled.secret],
+      [unused.enrollmentToken, unused.secret],
+    ] as const) {
+      const again = await send(workspace.app, "PUT", "/api/v1/me/totp", {
+        as: mia.credentials,
+        body: {
+          enrollmentToken: token,
+          code: codeAt(secret, workspace.clock.now, -1),
+        },
+      });
+      expect([again.status, again.body]).toMatchObject([
+        400,
+        {
+          type: "urn:resolay:problem:validation",
+          errors: [{ in: "body", pointer: "/enrollmentToken" }],
+        },
+      ]);
+    }
+    expect(await totpStatus(workspace, mia.credentials)).toEqual(offStatus);
+
+    const fresh = await enroll(workspace, mia.credentials, memberPassword);
+    expect(fresh.secret).not.toBe(enrolled.secret);
+    refusedWith(
+      await signIn(workspace.app, { ...mias, code: spentCode }),
+      401,
+      "invalid-credentials",
+    );
   });
 
   test("each person sees how many of their own recovery codes remain, whatever others have used", async () => {
