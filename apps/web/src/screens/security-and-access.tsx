@@ -575,7 +575,10 @@ function RegenerateRecoveryCodes({
             })
           }
         >
-          <Button disabled={regenerate.isPending} onClick={onDone}>
+          <Button
+            disabled={regenerate.isPending}
+            onClick={() => hold.cancel(onDone)}
+          >
             Cancel
           </Button>
         </CodeForm>
@@ -607,7 +610,10 @@ function TurnOffTwoFactor({ onDone, onCloseAutoFocus }: TwoFactorDialogProps) {
         submit="Turn off"
         onCode={(code) => turnOff.submit(code, { onSuccess: onDone })}
       >
-        <Button disabled={turnOff.isPending} onClick={onDone}>
+        <Button
+          disabled={turnOff.isPending}
+          onClick={() => hold.cancel(onDone)}
+        >
           Cancel
         </Button>
       </CodeForm>

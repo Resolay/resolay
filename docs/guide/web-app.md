@@ -2,7 +2,7 @@
 
 The server serves the web app at `RESOLAY_PUBLIC_URL`. Paths under `/api/` belong to the API, and an unknown API path answers `404` with a problem document. The web app has these pages:
 
-- **Setup.** `/setup#token=…` creates the workspace and its first admin, then turns on two-factor authentication for the admin with a code from an authenticator app, shows the admin's recovery codes once, and signs the admin in. When the link has no token, or the server rejects it, the page asks for the token.
+- **Setup.** `/setup#token=…` creates the workspace and its first admin and signs the admin in. Setup then turns on two-factor authentication with a code from an authenticator app and shows the recovery codes once; saving them opens the app. If the admin leaves setup before then, they stay signed in and see a banner linking to **Security & access**. When the link has no token, or the server rejects it, the page asks for the token.
 - **Sign in.** `/sign-in` shows each enabled single sign-on provider as a **Continue with** button. It takes an email and a password while [password sign-in](../sign-in/password.md) is on, and then, when the account has two-factor authentication on, a code from the authenticator app or a recovery code. A refused single sign-on comes back here with the reason. When the account has to link the provider itself, the page links to **Security & access**.
 - **Sign-in link.** `/sign-in/link#token=…` opens a [break-glass](../sign-in/break-glass.md) link. It names the admin it signs in as, and **Sign in as …** signs in.
 - **Invites.** `/invite#token=…` shows the invited email and creates the account from a name, a handle, and a password. While password sign-in is off, the invite asks for single sign-on instead.

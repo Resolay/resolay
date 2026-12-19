@@ -53,6 +53,7 @@ const codeFields = {
 export type TwoFactorHold = {
   heldSinceSubmit: RefObject<boolean>;
   release: () => void;
+  cancel: (onCancel: () => void) => void;
   dialogEvents: {
     onEscapeKeyDown: (event: Event) => void;
     onInteractOutside: (event: Event) => void;
@@ -70,6 +71,9 @@ export function useTwoFactorHold(): TwoFactorHold {
     heldSinceSubmit,
     release: () => {
       heldSinceSubmit.current = false;
+    },
+    cancel: (onCancel) => {
+      if (!holds()) onCancel();
     },
     dialogEvents: { onEscapeKeyDown: stayOpen, onInteractOutside: stayOpen },
   };
@@ -312,7 +316,10 @@ function PasswordStep({ hold, onChange, onCancel }: EnrollmentStep) {
         Continue
       </Button>
       {onCancel ? (
-        <Button disabled={start.isPending} onClick={onCancel}>
+        <Button
+          disabled={start.isPending}
+          onClick={() => hold.cancel(onCancel)}
+        >
           Cancel
         </Button>
       ) : null}
@@ -360,7 +367,10 @@ function ConfirmStep({
         }
       >
         {onCancel ? (
-          <Button disabled={enable.isPending} onClick={onCancel}>
+          <Button
+            disabled={enable.isPending}
+            onClick={() => hold.cancel(onCancel)}
+          >
             Cancel
           </Button>
         ) : null}

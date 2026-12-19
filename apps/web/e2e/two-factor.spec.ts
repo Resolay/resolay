@@ -113,6 +113,30 @@ test("settings dialogs can be cancelled on their editable steps", async ({
   }
 });
 
+test("submitting and cancelling in the same task keeps recovery codes visible", async ({
+  page,
+}) => {
+  const reader = await newPerson();
+  await signIn(page, reader.credentials);
+  const section = await openTwoFactor(page);
+  const dialog = await startTurningOn(
+    page,
+    section,
+    reader.credentials.password,
+  );
+  const authenticator = authenticatorFor(await shownSetupKey(dialog));
+  await dialog.getByLabel("6-digit code").fill(await authenticator.nextCode());
+  await dialog.locator("form").evaluate((form) => {
+    const cancel = form.querySelector('button[type="button"]') as {
+      click: () => void;
+    } | null;
+    if (!cancel) throw new Error("Cancel button missing");
+    form.requestSubmit();
+    cancel.click();
+  });
+  await expect(shownRecoveryCodes(page).codes).toHaveCount(10);
+});
+
 test("a person turns on two-factor authentication with a code from the shown setup key, signs out, and signs in with a fresh code", async ({
   page,
 }) => {
