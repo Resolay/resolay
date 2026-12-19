@@ -16,6 +16,10 @@ Pick the provider's slug first, such as `okta`. The slug is part of every URL be
 
 The entity ID URL also serves Resolay's metadata XML. The metadata is unsigned and names the `emailAddress` NameID format.
 
+SAML sign-in needs an `https` public URL. The cookie that ties a response to the browser is `Secure` and `SameSite=None`, and browsers drop such a cookie over plain `http`. Resolay refuses to enable a SAML provider while `RESOLAY_PUBLIC_URL` is plain `http`, except on `localhost` and `127.0.0.1`.
+
+Resolay stores the entity ID when you create the provider. The ACS URL follows `RESOLAY_PUBLIC_URL`. If you change `RESOLAY_PUBLIC_URL`, the stored entity ID keeps the old address, and Resolay refuses responses whose audience is the new one. After such a change, create the provider again in Resolay under the new public URL, and enter the new ACS URL and entity ID at the identity provider.
+
 ## Okta
 
 1. In the Admin Console, go to **Applications and Resources** > **Applications**.
@@ -107,7 +111,7 @@ Configure the identity provider with these values:
 
 - Send the response with the HTTP-POST binding to the ACS URL.
 - Use the entity ID URL as the audience. If the identity provider imports metadata, give it the entity ID URL.
-- Sign the response and sign the assertion, with SHA-256 or stronger. Resolay refuses SHA-1.
+- Sign the response and sign the assertion with RSA-SHA256 and SHA-256 digests. RSA-SHA512 with SHA-512 digests and RSA-PSS with SHA-256 also work. Resolay refuses SHA-1 and every other algorithm.
 - Do not encrypt the assertion.
 - Send a NameID that stays the same for a person. Any format works.
 - Send the email in an attribute, or send a NameID in the `emailAddress` format.
@@ -171,7 +175,7 @@ Resolay refuses a response unless all of these hold:
 
 - A certificate from the identity provider's metadata signs the response.
 - A certificate from the identity provider's metadata signs the assertion. No setting relaxes this check.
-- Both signatures and their digests use SHA-256 or stronger. Resolay refuses SHA-1 signatures and SHA-1 digests.
+- Both signatures use RSA-SHA256, RSA-SHA512, or RSA-PSS with SHA-256 (`sha256-rsa-MGF1`), and their digests use SHA-256 or SHA-512. Resolay refuses every other algorithm, including SHA-1 signatures and SHA-1 digests.
 - The assertion's issuer is the entity ID from the metadata.
 - The audience is Resolay's entity ID URL.
 - The response's `Destination` is the ACS URL.

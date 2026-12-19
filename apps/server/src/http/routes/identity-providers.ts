@@ -6,6 +6,7 @@ import {
   createIdentityProviderRoute,
   deleteIdentityProviderRoute,
   type EmailTrust,
+  isLoopbackHostname,
   listIdentityProviderPresetsRoute,
   listIdentityProvidersRoute,
   refreshIdentityProviderMetadataRoute,
@@ -115,6 +116,21 @@ export function registerIdentityProviderRoutes(
   app: OpenAPIHono<AppEnv>,
   { db, publicUrl, secretKey, egressAllow }: AppDependencies,
 ): void {
+  const flowCookieCanBeSet =
+    publicUrl.protocol === "https:" || isLoopbackHostname(publicUrl.hostname);
+
+  const plainHttpIssue = (enabled: boolean): ValidationIssue[] =>
+    enabled && !flowCookieCanBeSet
+      ? [
+          {
+            in: "body",
+            pointer: "/enabled",
+            detail:
+              "SAML sign-in needs an https public URL, because its flow cookie is Secure. Set RESOLAY_PUBLIC_URL to an https address, or keep the provider disabled.",
+          },
+        ]
+      : [];
+
   const readSamlMetadata = async (
     idpMetadata: SamlSettings["idpMetadata"],
   ): Promise<Read<SamlMetadata>> => {
@@ -165,6 +181,7 @@ export function registerIdentityProviderRoutes(
     const errors = [
       ...fieldsOfOtherProtocol(request, ["scopes", "claims"], "", "saml"),
       ...claimTrustIssue(request.emailTrust),
+      ...plainHttpIssue(request.enabled),
     ];
     if (errors.length > 0) return { refused: "validation", errors };
     const metadata = await samlMetadataFrom(preset.toConfig(values).metadata);
@@ -248,6 +265,7 @@ export function registerIdentityProviderRoutes(
         "saml",
       ),
       ...claimTrustIssue(change.emailTrust),
+      ...plainHttpIssue(change.enabled ?? current.enabled),
     ];
     if (errors.length > 0) return { refused: "validation", errors };
     const config = await withMetadata(tx, current, metadata);

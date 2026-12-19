@@ -80,7 +80,7 @@ export function signingKey(commonName = "idp.example.test"): SigningKey {
 
 export type ResponseParts = {
   inResponseTo: string | null;
-  nameId: string;
+  nameId: string | null;
   nameIdFormat?: string;
   attributes?: Record<string, string>;
   destination?: string | null;
@@ -126,6 +126,7 @@ export type FakeSamlIdp = {
   metadata(key?: SigningKey): string;
   response(parts: ResponseParts): string;
   responseXml(parts: ResponseParts): string;
+  signRoot(xml: string): string;
 };
 
 function newId(): string {
@@ -206,7 +207,7 @@ export function fakeSamlIdp(
       `<samlp:Status><samlp:StatusCode Value="urn:oasis:names:tc:SAML:2.0:status:Success"/></samlp:Status>`,
       `<saml:Assertion${assertionId === null ? "" : ` ID="${assertionId}"`} Version="2.0" IssueInstant="${issuedAt}">`,
       `<saml:Issuer>${issuer}</saml:Issuer>`,
-      `<saml:Subject><saml:NameID Format="${parts.nameIdFormat ?? emailNameIdFormat}">${escapeXml(parts.nameId)}</saml:NameID>`,
+      `<saml:Subject>${parts.nameId === null ? "" : `<saml:NameID Format="${parts.nameIdFormat ?? emailNameIdFormat}">${escapeXml(parts.nameId)}</saml:NameID>`}`,
       `${parts.subjectConfirmations ?? `<saml:SubjectConfirmation Method="urn:oasis:names:tc:SAML:2.0:cm:bearer"><saml:SubjectConfirmationData NotOnOrAfter="${notOnOrAfter}"${recipient === null ? "" : ` Recipient="${escapeXml(recipient)}"`}${answers}/></saml:SubjectConfirmation>`}</saml:Subject>`,
       `<saml:Conditions NotBefore="${notBefore}" NotOnOrAfter="${notOnOrAfter}"><saml:AudienceRestriction><saml:Audience>${escapeXml(parts.audience ?? sp.entityId)}</saml:Audience></saml:AudienceRestriction></saml:Conditions>`,
       `<saml:AuthnStatement AuthnInstant="${issuedAt}" SessionIndex="${newId()}"><saml:AuthnContext><saml:AuthnContextClassRef>urn:oasis:names:tc:SAML:2.0:ac:classes:PasswordProtectedTransport</saml:AuthnContextClassRef></saml:AuthnContext></saml:AuthnStatement>`,
@@ -255,5 +256,12 @@ export function fakeSamlIdp(
       ].join(""),
     responseXml,
     response: (parts) => encoded(responseXml(parts)),
+    signRoot: (xml) =>
+      signElement(
+        xml,
+        `//*[@ID='${/^<samlp:Response [^>]* ID="([^"]+)"/.exec(xml)?.[1]}']`,
+        key,
+        sha256Algorithms,
+      ),
   };
 }

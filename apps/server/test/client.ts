@@ -28,7 +28,11 @@ export function appFor(
   overrides: Partial<
     Pick<
       AppDependencies,
-      "egressAllow" | "webApp" | "emailConfigured" | "trustedProxies"
+      | "egressAllow"
+      | "webApp"
+      | "emailConfigured"
+      | "trustedProxies"
+      | "publicUrl"
     >
   > = {},
 ): TestApp {

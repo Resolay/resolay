@@ -427,20 +427,25 @@ describe("a SAML response is accepted once", () => {
     );
   });
 
-  test("an assertion with no ID is refused, because it could not be remembered", async () => {
+  test("an assertion with no ID cannot carry an accepted signature, so a validly signed response around it is refused", async () => {
     const workspace = await workspaceWithSaml();
-    const before = await accountRows(workspace);
-    const posted = await postResponse(
-      workspace.app,
-      workspace.idp.response({
-        ...nora,
-        inResponseTo: null,
-        assertionId: null,
-      }),
+    const xml = workspace.idp.responseXml({
+      ...nora,
+      inResponseTo: null,
+      assertionId: null,
+      signed: { response: true, assertion: false },
+    });
+    expect(/<saml:Assertion [^>]*>/.exec(xml)?.[0]).toBe(
+      xml.match(/<saml:Assertion Version="2\.0" IssueInstant="[^"]+">/)?.[0],
     );
+    const before = await accountRows(workspace);
+    const posted = await postResponse(workspace.app, encoded(xml));
     expectDenied(posted, "response-refused");
     expect(await accountRows(workspace)).toEqual(before);
     expect(await rowCount(workspace, "saml_assertion")).toBe(0);
+    expect((await lastAttempt(workspace)).detail.error).toBe(
+      "Invalid signature",
+    );
   });
 
   test("the assertion ID is kept until NotOnOrAfter plus the 60 second clock skew, and the request row is spent", async () => {
@@ -459,7 +464,7 @@ describe("a SAML response is accepted once", () => {
 
   test("expired request and assertion rows are pruned, and live ones are kept", async () => {
     const workspace = await workspaceWithSaml();
-    await startSignIn(workspace.app);
+    const pending = await startSignIn(workspace.app);
     await workspace.pool.query(
       "INSERT INTO saml_request (id, provider_id, expires_at) VALUES ('_old', $1, now() - interval '1 minute')",
       [workspace.providerId],
@@ -469,7 +474,8 @@ describe("a SAML response is accepted once", () => {
       [workspace.providerId],
     );
     await pruneExpired(dispatcherFor(workspace).db);
-    expect(await rowCount(workspace, "saml_request")).toBe(1);
+    const requests = await workspace.pool.query("SELECT id FROM saml_request");
+    expect(requests.rows).toEqual([{ id: pending.requestId }]);
     const { rows } = await workspace.pool.query(
       "SELECT assertion_id FROM saml_assertion",
     );
@@ -573,53 +579,75 @@ describe("sign-in started at the identity provider", () => {
 
 describe("every check on a SAML response refuses before account resolution", () => {
   const minutes = (count: number) => new Date(Date.now() + count * 60_000);
-  const refusals: [string, () => Partial<ResponseParts>][] = [
+  const refusals: [string, () => Partial<ResponseParts>, RegExp][] = [
     [
       "a Destination that is not the ACS URL",
       () => ({ destination: `${publicUrl.origin}/api/v1/auth/saml/other/acs` }),
+      /^The response's Destination is https:\/\/resolay\.test\/api\/v1\/auth\/saml\/other\/acs, not /,
     ],
-    ["a missing Destination", () => ({ destination: null })],
+    [
+      "a missing Destination",
+      () => ({ destination: null }),
+      /^The response's Destination is missing, not /,
+    ],
     [
       "a Recipient that is not the ACS URL",
       () => ({ recipient: "https://other.example.test/acs" }),
+      /^The assertion has no bearer subject confirmation/,
     ],
-    ["a missing Recipient", () => ({ recipient: null })],
+    [
+      "a missing Recipient",
+      () => ({ recipient: null }),
+      /^The assertion has no bearer subject confirmation/,
+    ],
     [
       "an audience that is not the SP entity ID",
       () => ({ audience: "https://other.example.test/metadata" }),
+      /audience/i,
     ],
     [
       "an expired assertion",
       () => ({ notBefore: minutes(-10), notOnOrAfter: minutes(-2) }),
+      /expired|NotOnOrAfter|subject confirmation/i,
     ],
     [
       "an assertion that is not valid yet",
       () => ({ notBefore: minutes(2), notOnOrAfter: minutes(10) }),
+      /not yet valid|NotBefore/i,
     ],
     [
       "an assertion issued more than 5 minutes ago with its window still open",
       () => ({ issuedAt: minutes(-7), notBefore: minutes(-7) }),
+      /expired|subject confirmation|age/i,
     ],
     [
       "an unsigned response around a signed assertion",
       () => ({ signed: { response: false, assertion: true } }),
+      /^Invalid document signature$/,
     ],
     [
       "a signed response around an unsigned assertion",
       () => ({ signed: { response: true, assertion: false } }),
+      /^Invalid signature$/,
     ],
     [
       "a response with no signature at all",
       () => ({ signed: { response: false, assertion: false } }),
+      /^Invalid document signature$/,
     ],
-    ["a response signed by another key", () => ({ signedWith: signingKey() })],
+    [
+      "a response signed by another key",
+      () => ({ signedWith: signingKey() }),
+      /^Invalid document signature$/,
+    ],
     [
       "an issuer that is not the provider's entity ID",
       () => ({ issuer: "https://rogue.example.test/saml" }),
+      /issuer/i,
     ],
   ];
 
-  test.each(refusals)("%s is refused", async (_rule, parts) => {
+  test.each(refusals)("%s is refused", async (_rule, parts, error) => {
     const workspace = await workspaceWithSaml({ emailTrust: "always" });
     const before = await accountRows(workspace);
     const { posted } = await signInThroughStart(workspace, parts());
@@ -633,7 +661,7 @@ describe("every check on a SAML response refuses before account resolution", () 
       provider_id: workspace.providerId,
       detail: { reason: "response-refused" },
     });
-    expect(attempt.detail.error).toEqual(expect.any(String));
+    expect(attempt.detail.error).toMatch(error);
   });
 
   async function refusedFor(
@@ -732,7 +760,7 @@ describe("every check on a SAML response refuses before account resolution", () 
   test("a response signed with RSA-SHA1 is refused", () =>
     refusedFor(
       () => ({ signedUsing: sha1Algorithms }),
-      /SHA-256 and stronger/,
+      /^The response uses the signature or digest algorithm http:\/\/www\.w3\.org\/2000\/09\/xmldsig#(rsa-)?sha1\. Accepted are /,
     ));
 
   test("a response signed with RSA-SHA256 over a SHA-1 digest is refused", () =>
@@ -743,8 +771,19 @@ describe("every check on a SAML response refuses before account resolution", () 
           digest: sha1Algorithms.digest,
         },
       }),
-      /SHA-256 and stronger/,
+      /^The response uses the signature or digest algorithm http:\/\/www\.w3\.org\/2000\/09\/xmldsig#(rsa-)?sha1\. Accepted are /,
     ));
+
+  test("a response signed with RSA-SHA512 over SHA-512 digests is accepted", async () => {
+    const workspace = await workspaceWithSaml();
+    const { posted } = await signInThroughStart(workspace, {
+      signedUsing: {
+        signature: "http://www.w3.org/2001/04/xmldsig-more#rsa-sha512",
+        digest: "http://www.w3.org/2001/04/xmlenc#sha512",
+      },
+    });
+    expectSignedIn(posted);
+  });
 
   test("a NameID of only whitespace is refused", () =>
     refusedFor(
@@ -786,6 +825,51 @@ describe("every check on a SAML response refuses before account resolution", () 
     expectSignedIn(posted);
   });
 
+  async function expectWrappingRefused(
+    workspace: SamlWorkspace,
+    flowCookie: string,
+    xml: string,
+    error: RegExp,
+  ): Promise<void> {
+    const before = await accountRows(workspace);
+    expectDenied(
+      await postResponse(workspace.app, encoded(xml), [flowCookie]),
+      "response-refused",
+    );
+    expect(await accountRows(workspace)).toEqual(before);
+    expect((await lastAttempt(workspace)).detail.error).toMatch(error);
+  }
+
+  test("an assertion without a NameID is refused even when an attribute is named nameID", async () => {
+    const workspace = await workspaceWithSaml({ emailTrust: "always" });
+    const flow = await startSignIn(workspace.app);
+    const xml = workspace.idp.responseXml({
+      nameId: null,
+      attributes: { nameID: "root@example.com", email: "root@example.com" },
+      inResponseTo: flow.requestId,
+    });
+    expect(xml).not.toContain("<saml:NameID");
+    await expectWrappingRefused(
+      workspace,
+      flow.flowCookie,
+      xml,
+      /^The assertion's subject has no NameID, or more than one\.$/,
+    );
+  });
+
+  test("a response that answers no request is not bound to one by an attribute named inResponseTo", async () => {
+    const workspace = await workspaceWithSaml();
+    const posted = await postResponse(
+      workspace.app,
+      workspace.idp.response({
+        ...nora,
+        attributes: { ...nora.attributes, inResponseTo: "_forged-request" },
+        inResponseTo: null,
+      }),
+    );
+    expectSignedIn(posted);
+  });
+
   test("a signature-wrapping attempt is refused: a forged assertion beside the signed one", async () => {
     const workspace = await workspaceWithSaml({ emailTrust: "always" });
     const flow = await startSignIn(workspace.app);
@@ -805,12 +889,80 @@ describe("every check on a SAML response refuses before account resolution", () 
       "<saml:Assertion ",
       `${forged}<saml:Assertion `,
     );
-    const before = await accountRows(workspace);
-    expectDenied(
-      await postResponse(workspace.app, encoded(wrapped), [flow.flowCookie]),
-      "response-refused",
+    await expectWrappingRefused(
+      workspace,
+      flow.flowCookie,
+      wrapped,
+      /^Invalid document signature$/,
     );
-    expect(await accountRows(workspace)).toEqual(before);
+  });
+
+  const forgedAdminAssertion = (idp: FakeSamlIdp, requestId: string) =>
+    idp
+      .responseXml({
+        nameId: "root@example.com",
+        attributes: { email: "root@example.com" },
+        inResponseTo: requestId,
+        signed: { response: false, assertion: false },
+      })
+      .replace(/^.*?(<saml:Assertion .*<\/saml:Assertion>).*$/s, "$1");
+
+  const signedAssertionOf = (xml: string) =>
+    /<saml:Assertion .*<\/saml:Assertion>/s.exec(xml)?.[0] as string;
+
+  test("a signature-wrapping attempt is refused under a valid response signature: a forged assertion beside the signed one", async () => {
+    const workspace = await workspaceWithSaml({ emailTrust: "always" });
+    const flow = await startSignIn(workspace.app);
+    const withSignedAssertion = workspace.idp.responseXml({
+      ...nora,
+      inResponseTo: flow.requestId,
+      signed: { response: false, assertion: true },
+    });
+    const twoAssertions = withSignedAssertion.replace(
+      "<saml:Assertion ",
+      `${forgedAdminAssertion(workspace.idp, flow.requestId)}<saml:Assertion `,
+    );
+    await expectWrappingRefused(
+      workspace,
+      flow.flowCookie,
+      workspace.idp.signRoot(twoAssertions),
+      /^Invalid signature: multiple assertions$/,
+    );
+  });
+
+  test("a signature-wrapping attempt is refused under a valid response signature: a forged assertion that borrows the signature of the signed one inside it", async () => {
+    const workspace = await workspaceWithSaml({ emailTrust: "always" });
+    const flow = await startSignIn(workspace.app);
+    const signedAssertion = signedAssertionOf(
+      workspace.idp.responseXml({
+        ...nora,
+        inResponseTo: flow.requestId,
+        signed: { response: false, assertion: true },
+      }),
+    );
+    const borrowedSignature =
+      /<(?:ds:)?Signature .*<\/(?:ds:)?Signature>/s.exec(
+        signedAssertion,
+      )?.[0] as string;
+    const forged = forgedAdminAssertion(workspace.idp, flow.requestId)
+      .replace("</saml:Issuer>", `</saml:Issuer>${borrowedSignature}`)
+      .replace(
+        "</saml:Assertion>",
+        `<saml:Advice>${signedAssertion}</saml:Advice></saml:Assertion>`,
+      );
+    const response = workspace.idp
+      .responseXml({
+        ...nora,
+        inResponseTo: flow.requestId,
+        signed: { response: false, assertion: false },
+      })
+      .replace(/<saml:Assertion .*<\/saml:Assertion>/s, forged);
+    await expectWrappingRefused(
+      workspace,
+      flow.flowCookie,
+      workspace.idp.signRoot(response),
+      /^Invalid signature: Referenced node does not refer to its parent element$/,
+    );
   });
 
   test("a signature-wrapping attempt is refused: the signed assertion moved into a wrapper under a forged one", async () => {
@@ -835,12 +987,12 @@ describe("every check on a SAML response refuses before account resolution", () 
         "</saml:Assertion>",
         `<saml:Advice>${signedAssertion}</saml:Advice></saml:Assertion>`,
       );
-    const before = await accountRows(workspace);
-    expectDenied(
-      await postResponse(workspace.app, encoded(forged), [flow.flowCookie]),
-      "response-refused",
+    await expectWrappingRefused(
+      workspace,
+      flow.flowCookie,
+      forged,
+      /^Invalid document signature$/,
     );
-    expect(await accountRows(workspace)).toEqual(before);
   });
 
   test("a signature-wrapping attempt is refused: a signed response nested inside a forged response", async () => {
@@ -861,12 +1013,12 @@ describe("every check on a SAML response refuses before account resolution", () 
         "</samlp:Response>",
         `<samlp:Extensions>${genuine}</samlp:Extensions></samlp:Response>`,
       );
-    const before = await accountRows(workspace);
-    expectDenied(
-      await postResponse(workspace.app, encoded(forged), [flow.flowCookie]),
-      "response-refused",
+    await expectWrappingRefused(
+      workspace,
+      flow.flowCookie,
+      forged,
+      /^Invalid document signature$/,
     );
-    expect(await accountRows(workspace)).toEqual(before);
   });
 
   test("a response that is not XML, or carries a document type, is refused", async () => {
@@ -1221,6 +1373,53 @@ describe("a SAML provider's configuration", () => {
         idpSsoUrl: idp.ssoUrl,
       },
     });
+  });
+
+  test("a SAML provider cannot be enabled while the public URL is plain http outside localhost, because the flow cookie is Secure", async () => {
+    const workspace = await setUpWorkspace();
+    const idp = fakeSamlIdp({ acsUrl, entityId: spEntityId });
+    const plainHttp = appFor(workspace, {
+      publicUrl: new URL("http://resolay.example.test"),
+    });
+    const asAdmin = (method: string, path: string, body: unknown) =>
+      send(plainHttp, method, path, {
+        as: workspace.admin,
+        origin: "http://resolay.example.test",
+        body,
+      });
+    const provider = {
+      preset: "generic-saml",
+      slug,
+      displayName: "Corp",
+      fields: { metadata: idp.metadata() },
+    };
+    const enabled = await asAdmin(
+      "POST",
+      "/api/v1/admin/identity-providers",
+      provider,
+    );
+    expect(enabled.status).toBe(400);
+    expect(ValidationProblem.parse(enabled.body).errors).toMatchObject([
+      {
+        pointer: "/enabled",
+        detail: expect.stringMatching(/https public URL/),
+      },
+    ]);
+    const disabled = await asAdmin("POST", "/api/v1/admin/identity-providers", {
+      ...provider,
+      enabled: false,
+    });
+    expect(disabled.status).toBe(201);
+    const { id } = SamlIdentityProvider.parse(disabled.body);
+    const turnedOn = await asAdmin(
+      "PATCH",
+      `/api/v1/admin/identity-providers/${id}`,
+      { enabled: true },
+    );
+    expect(turnedOn.status).toBe(400);
+    expect(await rowCount(workspace, "identity_provider WHERE enabled")).toBe(
+      0,
+    );
   });
 
   test("a key descriptor with no use, or an empty one, is a signing certificate, and an encryption key is not", async () => {

@@ -152,25 +152,30 @@ const ConfirmationData = z.object({
 });
 type ConfirmationData = z.infer<typeof ConfirmationData>;
 
+const VerifiedSubject = z.object({
+  NameID: z
+    .array(
+      z.object({
+        _: z.string().optional(),
+        $: z.object({ Format: z.string().optional() }).optional(),
+      }),
+    )
+    .optional(),
+  SubjectConfirmation: z
+    .array(
+      z.object({
+        $: z.object({ Method: z.string().optional() }).optional(),
+        SubjectConfirmationData: z
+          .array(z.object({ $: ConfirmationData.optional() }))
+          .optional(),
+      }),
+    )
+    .optional(),
+});
+type VerifiedSubject = z.infer<typeof VerifiedSubject>;
+
 const VerifiedAssertion = z.object({
-  Assertion: z.object({
-    Subject: z
-      .array(
-        z.object({
-          SubjectConfirmation: z
-            .array(
-              z.object({
-                $: z.object({ Method: z.string().optional() }).optional(),
-                SubjectConfirmationData: z
-                  .array(z.object({ $: ConfirmationData.optional() }))
-                  .optional(),
-              }),
-            )
-            .optional(),
-        }),
-      )
-      .optional(),
-  }),
+  Assertion: z.object({ Subject: z.array(VerifiedSubject).optional() }),
 });
 
 function timely(data: ConfirmationData, nowMs: number): boolean {
@@ -184,14 +189,12 @@ function timely(data: ConfirmationData, nowMs: number): boolean {
 }
 
 function bearerConfirmationHolds(
-  assertion: unknown,
+  subjects: VerifiedSubject[],
   acsUrl: URL,
   inResponseTo: string | null,
   nowMs: number,
 ): boolean {
-  const parsed = VerifiedAssertion.safeParse(assertion);
-  if (!parsed.success) return false;
-  const confirmations = (parsed.data.Assertion.Subject ?? []).flatMap(
+  const confirmations = subjects.flatMap(
     (subject) => subject.SubjectConfirmation ?? [],
   );
   const dataOf = (confirmation: (typeof confirmations)[number]) =>
@@ -215,19 +218,12 @@ function bearerConfirmationHolds(
 
 const acceptedSignatureAlgorithms: ReadonlySet<string> = new Set([
   "http://www.w3.org/2001/04/xmldsig-more#rsa-sha256",
-  "http://www.w3.org/2001/04/xmldsig-more#rsa-sha384",
   "http://www.w3.org/2001/04/xmldsig-more#rsa-sha512",
   "http://www.w3.org/2007/05/xmldsig-more#sha256-rsa-MGF1",
-  "http://www.w3.org/2007/05/xmldsig-more#sha384-rsa-MGF1",
-  "http://www.w3.org/2007/05/xmldsig-more#sha512-rsa-MGF1",
-  "http://www.w3.org/2001/04/xmldsig-more#ecdsa-sha256",
-  "http://www.w3.org/2001/04/xmldsig-more#ecdsa-sha384",
-  "http://www.w3.org/2001/04/xmldsig-more#ecdsa-sha512",
 ]);
 
 const acceptedDigestAlgorithms: ReadonlySet<string> = new Set([
   "http://www.w3.org/2001/04/xmlenc#sha256",
-  "http://www.w3.org/2001/04/xmldsig-more#sha384",
   "http://www.w3.org/2001/04/xmlenc#sha512",
 ]);
 
@@ -293,7 +289,7 @@ export async function claimsOfResponse(
   const weakAlgorithm = weakAlgorithmIn(received);
   if (weakAlgorithm !== null) {
     return refused(
-      `The response uses the signature or digest algorithm ${weakAlgorithm || "(none)"}. Only SHA-256 and stronger are accepted.`,
+      `The response uses the signature or digest algorithm ${weakAlgorithm || "(none)"}. Accepted are RSA-SHA256, RSA-SHA512 and RSA-PSS with SHA-256 for signatures, and SHA-256 and SHA-512 for digests.`,
     );
   }
 
@@ -316,24 +312,28 @@ export async function claimsOfResponse(
 
   if (received.getAttribute("Destination") !== acsUrl.href) {
     return refused(
-      `The response's Destination is ${received.getAttribute("Destination") ?? "missing"}, not ${acsUrl.href}.`,
+      `The response's Destination is ${received.getAttribute("Destination") || "missing"}, not ${acsUrl.href}.`,
     );
   }
-  const inResponseTo = exactText(profile.inResponseTo);
-  if (
-    !bearerConfirmationHolds(
-      profile.getAssertion?.(),
-      acsUrl,
-      inResponseTo,
-      Date.now(),
-    )
-  ) {
+  const verified = VerifiedAssertion.safeParse(profile.getAssertion?.());
+  if (!verified.success) {
+    return refused("The verified assertion could not be read.");
+  }
+  const subjects = verified.data.Assertion.Subject ?? [];
+  const inResponseTo = received.hasAttribute("InResponseTo")
+    ? exactText(received.getAttribute("InResponseTo"))
+    : null;
+  if (!bearerConfirmationHolds(subjects, acsUrl, inResponseTo, Date.now())) {
     return refused(
       `The assertion has no bearer subject confirmation that names ${acsUrl.href} as Recipient, is within its time window, and answers the same request as the response, or a confirmation names another Recipient.`,
     );
   }
-  const subject = exactText(profile.nameID);
-  if (subject === null) return refused("The assertion has no NameID.");
+  const nameIds = subjects.flatMap((each) => each.NameID ?? []);
+  const subject = nameIds.length === 1 ? exactText(nameIds[0]?._) : null;
+  if (subject === null) {
+    return refused("The assertion's subject has no NameID, or more than one.");
+  }
+  const nameIdFormat = nameIds[0]?.$?.Format;
 
   const attributes = z
     .record(z.string(), z.unknown())
@@ -341,7 +341,7 @@ export async function claimsOfResponse(
     .parse(profile.attributes);
   const mapping = provider.config.attributes;
   const nameIdEmail =
-    profile.nameIDFormat === emailNameIdFormat ? emailOf(subject) : null;
+    nameIdFormat === emailNameIdFormat ? emailOf(subject) : null;
   return {
     ok: true,
     inResponseTo,
