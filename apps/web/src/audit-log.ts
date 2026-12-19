@@ -71,7 +71,9 @@ export function auditLogSearchOf(
 }
 
 export function hasAuditLogFilter(search: AuditLogSearch): boolean {
-  return Object.values(search).some((filter) => filter !== undefined);
+  return Object.values(auditLogSearchOf(search)).some(
+    (filter) => filter !== undefined,
+  );
 }
 
 function hasFourDigitUtcYear(instant: Date): boolean {

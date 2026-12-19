@@ -103,7 +103,7 @@ test("an admin sees a person's sign-in and the role change they made, newest fir
   );
 });
 
-test("choosing a person and two types keeps only that person's entries of those types, the URL holds the filters, and a reload keeps them", async ({
+test("choosing a person and two types from the menu named Type keeps only that person's entries of those types, the URL holds the filters, and a reload keeps them", async ({
   page,
 }) => {
   const { changer } = await aRoleChange();
@@ -125,7 +125,8 @@ test("choosing a person and two types keeps only that person's entries of those 
   const typeFilter = page.getByRole("button", { name: /^Type / });
   await expect(typeFilter).toHaveText("All types");
   await typeFilter.click();
-  const menu = page.getByRole("menu");
+  const menu = page.getByRole("menu", { name: "Type", exact: true });
+  await expect(menu).toBeVisible();
   const userUpdate = menu.getByRole("menuitemcheckbox", {
     name: "userUpdate",
     exact: true,

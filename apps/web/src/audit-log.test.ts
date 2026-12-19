@@ -111,6 +111,12 @@ describe("the audit log search in the URL", () => {
     });
   });
 
+  test("a parameter that is not one of the five filters, such as utm_source, does not count as a filter", () => {
+    const merged = { ...auditLogSearchOf({}), utm_source: "test" };
+    expect(hasAuditLogFilter(merged)).toBe(false);
+    expect(hasAuditLogFilter({ ...merged, to: "2026-12-19" })).toBe(true);
+  });
+
   test("has a filter only when one is set", () => {
     expect(hasAuditLogFilter(auditLogSearchOf({ actor: "bad" }))).toBe(false);
     expect(hasAuditLogFilter({})).toBe(false);
