@@ -1,0 +1,687 @@
+import { randomBytes } from "node:crypto";
+import {
+  test as base,
+  expect,
+  type Locator,
+  type Page,
+} from "@playwright/test";
+import {
+  createProjectRoute,
+  createTaskRoute,
+  listNotificationsRoute,
+  meRoute,
+  type Project,
+  setProjectMemberRoute,
+} from "@resolay/schema";
+import type { Client } from "@resolay/sdk";
+import {
+  activeFocusStop,
+  expectFocusShown,
+  type FocusKey,
+  type FocusStop,
+  moveFocusTo,
+  tabbableControls,
+} from "./acceptance/keyboard.ts";
+import {
+  openPageAs,
+  type Screen,
+  screens,
+  sizes,
+  type Viewer,
+} from "./acceptance/screens.ts";
+import {
+  personas,
+  seedAcceptanceWorld,
+  type World,
+} from "./acceptance/world.ts";
+import { signedInApi } from "./api.ts";
+import { workspaceName } from "./instance.ts";
+
+type TabScope = { kind: "page" } | { kind: "dialog"; name: string };
+
+type Walk = {
+  stops: FocusStop[];
+  ended: "left the page" | "came back to where it started";
+};
+
+function path(stops: FocusStop[]): string[] {
+  return stops.map(({ id, element }) => `${id} ${element}`);
+}
+
+class KeyboardOnly {
+  readonly screen: Locator;
+  readonly #page: Page;
+
+  constructor(page: Page) {
+    this.#page = page;
+    this.screen = page.locator(":root");
+  }
+
+  press(key: string): Promise<void> {
+    return this.#page.keyboard.press(key);
+  }
+
+  type(text: string): Promise<void> {
+    return this.#page.keyboard.type(text);
+  }
+
+  async back(): Promise<void> {
+    await this.#page.goBack();
+  }
+
+  expectAt(url: string | RegExp): Promise<void> {
+    return expect(this.#page).toHaveURL(url);
+  }
+
+  expectFocusOn(target: Locator): Promise<void> {
+    return expectFocusShown(this.#page, target);
+  }
+
+  tabTo(target: Locator, limit?: number): Promise<void> {
+    return moveFocusTo(this.#page, "Tab", target, limit);
+  }
+
+  tabBackTo(target: Locator, limit?: number): Promise<void> {
+    return moveFocusTo(this.#page, "Shift+Tab", target, limit);
+  }
+
+  stepTo(key: FocusKey, target: Locator): Promise<void> {
+    return moveFocusTo(this.#page, key, target);
+  }
+
+  async tabThrough(targets: Locator[]): Promise<void> {
+    for (const target of targets) {
+      await this.press("Tab");
+      await this.expectFocusOn(target);
+    }
+  }
+
+  async expectTabOrder(scope: TabScope): Promise<void> {
+    const within = scope.kind === "page" ? "body" : '[role="dialog"]';
+    const controls = await this.#page.evaluate(tabbableControls, within);
+    const limit = 2 * controls.length + 4;
+    const forward = await this.#walk("Tab", limit);
+    const where = scope.kind === "page" ? null : scope.name;
+    expect(
+      forward.stops
+        .filter(({ dialog }) => dialog !== where)
+        .map(({ element }) => element),
+      scope.kind === "page"
+        ? "stops inside a dialog"
+        : `stops outside ${where}`,
+    ).toEqual([]);
+    if (scope.kind === "dialog") {
+      expect(forward.ended, `Tab cycles inside ${where}`).toBe(
+        "came back to where it started",
+      );
+    }
+    expect(
+      (await this.#page.evaluate(tabbableControls, within))
+        .filter(({ visited }) => !visited)
+        .map(({ element }) => element),
+      `controls Tab never reached; it went ${path(forward.stops).join(", ")}`,
+    ).toEqual([]);
+    expect(
+      forward.stops.flatMap(({ missingIndicator }) => missingIndicator ?? []),
+      "focus stops without a visible focus indicator",
+    ).toEqual([]);
+    const backward = await this.#walk("Shift+Tab", limit);
+    const [start, ...rest] = forward.stops;
+    const reversed =
+      forward.ended === "left the page"
+        ? [...forward.stops].reverse()
+        : [...(start === undefined ? [] : [start]), ...rest.reverse()];
+    expect(
+      path(backward.stops),
+      "Shift+Tab visits the same stops in reverse",
+    ).toEqual(path(reversed));
+    expect(backward.ended, "Shift+Tab ends the way Tab did").toBe(
+      forward.ended,
+    );
+  }
+
+  async #walk(key: "Tab" | "Shift+Tab", limit: number): Promise<Walk> {
+    const start = await this.#page.evaluate(activeFocusStop);
+    const stops = start.id === null ? [] : [start];
+    for (let press = 0; press < limit; press++) {
+      await this.press(key);
+      const stop = await this.#page.evaluate(activeFocusStop);
+      if (stop.id === null) return { stops, ended: "left the page" };
+      if (stop.id === stops[0]?.id) {
+        return { stops, ended: "came back to where it started" };
+      }
+      expect(
+        path(stops),
+        `${key} reached ${stop.element} a second time before leaving`,
+      ).not.toContain(`${stop.id} ${stop.element}`);
+      stops.push(stop);
+    }
+    throw new Error(
+      `${key} pressed ${limit} times never left the page or came back to where it started: ${path(stops).join(", ")}`,
+    );
+  }
+}
+
+type Size = "desktop" | "narrow";
+
+type Start = { size?: Size } & (
+  | { at: string; as?: Viewer }
+  | { screen: Screen }
+);
+
+function sizeOf(id: Size) {
+  const size = sizes.find((each) => each.id === id);
+  if (size === undefined) throw new Error(`No size ${id}`);
+  return size;
+}
+
+function recordNonKeyboardInput() {
+  const seen: string[] = [];
+  let keyDown = false;
+  Object.assign(window, { nonKeyboardInput: seen });
+  for (const type of ["pointerdown", "mousedown", "touchstart", "wheel"]) {
+    addEventListener(
+      type,
+      (event) => {
+        if (event.isTrusted) seen.push(type);
+      },
+      { capture: true },
+    );
+  }
+  addEventListener(
+    "keydown",
+    () => {
+      keyDown = true;
+    },
+    { capture: true },
+  );
+  addEventListener(
+    "keyup",
+    () => {
+      keyDown = false;
+    },
+    { capture: true },
+  );
+  addEventListener(
+    "beforeinput",
+    (event) => {
+      if (!keyDown) seen.push(`${event.inputType} without a key press`);
+    },
+    { capture: true },
+  );
+}
+
+let world: World;
+
+const test = base.extend<{
+  openByKeyboard: (start: Start) => Promise<KeyboardOnly>;
+}>({
+  openByKeyboard: async ({ browser }, use) => {
+    const opened: Page[] = [];
+    try {
+      await use(async (start) => {
+        const { page } = await openPageAs(
+          browser,
+          { ...sizeOf(start.size ?? "desktop"), colorScheme: "light" },
+          "screen" in start ? start.screen.viewer : (start.as ?? "viewer"),
+        );
+        opened.push(page);
+        await page.addInitScript(recordNonKeyboardInput);
+        if ("screen" in start) await start.screen.open(page, world);
+        else await page.goto(start.at);
+        return new KeyboardOnly(page);
+      });
+      for (const page of opened) {
+        expect(
+          await page.evaluate<string[]>("window.nonKeyboardInput"),
+          "input that did not come from the keyboard",
+        ).toEqual([]);
+      }
+    } finally {
+      for (const page of opened) await page.context().close();
+    }
+  },
+});
+
+test.beforeAll(async () => {
+  test.setTimeout(180_000);
+  world = await seedAcceptanceWorld();
+});
+
+function suffix() {
+  return randomBytes(3).toString("hex").toUpperCase();
+}
+
+async function drillProject(): Promise<{ api: Client; project: Project }> {
+  const api = await signedInApi(personas.viewer);
+  const key = `K${suffix()}`;
+  const project = await api.request(createProjectRoute, {
+    body: { key, name: `Drills ${key}` },
+  });
+  return { api, project };
+}
+
+async function notificationsForTheViewer(count: number): Promise<string[]> {
+  const { api: viewerApi, project } = await drillProject();
+  const memberApi = await signedInApi(personas.member);
+  const viewer = await viewerApi.request(meRoute);
+  const member = await memberApi.request(meRoute);
+  await viewerApi.request(setProjectMemberRoute, {
+    params: { key: project.key, actorId: member.id },
+    body: { role: "member" },
+  });
+  const titles: string[] = [];
+  for (let index = 0; index < count; index++) {
+    const title = `Check the gutter ${index + 1} ${suffix()}`;
+    await memberApi.request(createTaskRoute, {
+      body: { projectId: project.id, title, assigneeId: viewer.id },
+    });
+    titles.push(title);
+  }
+  await expect
+    .poll(
+      async () =>
+        (
+          await viewerApi.requestAll(listNotificationsRoute, {
+            query: { limit: 200 },
+          })
+        )
+          .map(({ task }) => task.title)
+          .filter((title) => titles.includes(title)).length,
+      { timeout: 15_000 },
+    )
+    .toBe(count);
+  return titles;
+}
+
+function screenOf(id: string): Screen {
+  const screen = screens.find((each) => each.id === id);
+  if (screen === undefined) throw new Error(`No screen ${id}`);
+  return screen;
+}
+
+test("signing in takes only keys: Tab reaches Email, the address is typed, Tab reaches Password, the passphrase is typed, and Enter lands on My tasks", async ({
+  openByKeyboard,
+}) => {
+  const keys = await openByKeyboard({ as: "signedOut", at: "/sign-in" });
+  await keys.tabTo(keys.screen.getByLabel("Email", { exact: true }));
+  await keys.type(personas.viewer.email);
+  await keys.tabTo(keys.screen.getByLabel("Password", { exact: true }));
+  await keys.type(personas.viewer.password);
+  await keys.press("Enter");
+  await keys.expectAt("/my-tasks/assigned");
+  await expect(
+    keys.screen.getByRole("heading", { name: "My tasks", level: 1 }),
+  ).toBeVisible();
+});
+
+test("Tab reaches Inbox, My tasks and a project in the sidebar, Enter opens each, the opened page's link is marked current, and focus stays on it", async ({
+  openByKeyboard,
+}) => {
+  const keys = await openByKeyboard({ at: "/my-tasks/assigned" });
+  const nav = keys.screen.getByRole("navigation", { name: "Main" });
+  const pages = [
+    {
+      link: nav.getByRole("link", { name: /^Inbox/ }),
+      url: "/inbox",
+      heading: "Inbox",
+    },
+    {
+      link: nav.getByRole("link", { name: "My tasks", exact: true }),
+      url: "/my-tasks/assigned",
+      heading: "My tasks",
+    },
+    {
+      link: nav.getByRole("link", { name: world.project.name, exact: true }),
+      url: `/projects/${world.project.key}`,
+      heading: world.project.name,
+    },
+  ];
+  for (const { link, url, heading } of pages) {
+    await keys.tabTo(link);
+    await keys.press("Enter");
+    await keys.expectAt(url);
+    await expect(
+      keys.screen.getByRole("heading", { name: heading, level: 1 }),
+    ).toBeVisible();
+    await expect(link).toHaveAttribute("aria-current", "page");
+    await keys.expectFocusOn(link);
+  }
+});
+
+test("Tab reaches the My tasks tabs from the top of the page, Enter opens Created, Subscribed and Activity in turn, Shift+Tab goes back to Assigned, and focus stays on each opened tab", async ({
+  openByKeyboard,
+}) => {
+  const keys = await openByKeyboard({ at: "/my-tasks/assigned" });
+  const tabs = keys.screen.getByRole("navigation", { name: "My tasks" });
+  const open = async (label: string, url: string) => {
+    const tab = tabs.getByRole("link", { name: label, exact: true });
+    await keys.press("Enter");
+    await keys.expectAt(url);
+    await expect(tab).toHaveAttribute("aria-current", "page");
+    await keys.expectFocusOn(tab);
+  };
+  for (const [label, url] of [
+    ["Created", "/my-tasks/created"],
+    ["Subscribed", "/my-tasks/subscribed"],
+    ["Activity", "/my-tasks/activity"],
+  ] as const) {
+    await keys.tabTo(tabs.getByRole("link", { name: label, exact: true }));
+    await open(label, url);
+  }
+  await keys.tabBackTo(
+    tabs.getByRole("link", { name: "Assigned", exact: true }),
+  );
+  await open("Assigned", "/my-tasks/assigned");
+});
+
+test("J and K and the arrow keys move between rows on My tasks and on a project list, Enter opens the focused row, and Back returns focus to it", async ({
+  openByKeyboard,
+}) => {
+  const keys = await openByKeyboard({ at: "/my-tasks/assigned" });
+  const main = keys.screen.getByRole("main");
+  const rows = main.locator("a[data-row]");
+
+  async function moveOpenAndComeBack(listUrl: string) {
+    await expect(rows.nth(2)).toBeVisible();
+    for (const [key, row] of [
+      ["j", 0],
+      ["j", 1],
+      ["k", 0],
+      ["ArrowDown", 1],
+      ["ArrowDown", 2],
+      ["ArrowUp", 1],
+    ] as const) {
+      await keys.press(key);
+      await keys.expectFocusOn(rows.nth(row));
+    }
+    const opened = await rows.nth(1).getAttribute("href");
+    if (opened === null) throw new Error("A row links to its task");
+    await keys.press("Enter");
+    await keys.expectAt(opened);
+    await keys.back();
+    await keys.expectAt(listUrl);
+    await keys.expectFocusOn(main.locator(`a[data-row][href="${opened}"]`));
+  }
+
+  await moveOpenAndComeBack("/my-tasks/assigned");
+  const project = keys.screen
+    .getByRole("navigation", { name: "Main" })
+    .getByRole("link", { name: world.project.name, exact: true });
+  await keys.tabBackTo(project, 60);
+  await keys.press("Enter");
+  await keys.expectAt(`/projects/${world.project.key}`);
+  await moveOpenAndComeBack(`/projects/${world.project.key}`);
+});
+
+test("below 768 pixels the navigation drawer opens from the keyboard, Tab and Shift+Tab cycle inside it, Escape closes it onto its trigger, and Enter on a page closes it and opens that page", async ({
+  openByKeyboard,
+}) => {
+  const keys = await openByKeyboard({
+    size: "narrow",
+    at: "/my-tasks/assigned",
+  });
+  const trigger = keys.screen.getByRole("button", { name: "Open navigation" });
+  await keys.tabTo(trigger);
+  await keys.press("Enter");
+  const drawer = keys.screen.getByRole("dialog", { name: workspaceName });
+  await expect(drawer.getByRole("navigation", { name: "Main" })).toBeVisible();
+  await keys.expectTabOrder({ kind: "dialog", name: workspaceName });
+  await keys.press("Escape");
+  await expect(drawer).toHaveCount(0);
+  await keys.expectFocusOn(trigger);
+
+  await keys.press("Enter");
+  const inbox = drawer.getByRole("link", { name: /^Inbox/ });
+  await keys.tabTo(inbox);
+  await keys.press("Enter");
+  await expect(drawer).toHaveCount(0);
+  await keys.expectAt("/inbox");
+  await expect(
+    keys.screen.getByRole("heading", { name: "Inbox", level: 1 }),
+  ).toBeVisible();
+  await expect(trigger).not.toBeFocused();
+});
+
+test("below 1024 pixels Tab reaches a task's Properties toggle, Enter opens the section, Tab reaches its Status picker, and Space on the toggle closes it", async ({
+  openByKeyboard,
+}) => {
+  const keys = await openByKeyboard({
+    size: "narrow",
+    at: `/tasks/${world.tasks.imagePipeline}`,
+  });
+  const toggle = keys.screen.getByRole("button", { name: "Properties" });
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await keys.tabTo(toggle, 60);
+  await keys.press("Enter");
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  await keys.expectFocusOn(toggle);
+  await keys.tabTo(
+    keys.screen
+      .getByRole("region", { name: "Properties" })
+      .getByRole("button", { name: /^Status: / }),
+  );
+  await keys.tabBackTo(toggle);
+  await keys.press("Space");
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await expect(
+    keys.screen.getByRole("region", { name: "Properties" }),
+  ).toBeHidden();
+  await keys.expectFocusOn(toggle);
+});
+
+test("C on a focused row opens New task with the title focused, Tab moves through Description, Status, Priority, Assignee, Discard, Cancel and Create task, and Enter on Create task creates the task, opens it and focuses its title", async ({
+  openByKeyboard,
+}) => {
+  const { api, project } = await drillProject();
+  await api.request(createTaskRoute, {
+    body: { projectId: project.id, title: `Sort the seed packets ${suffix()}` },
+  });
+  const keys = await openByKeyboard({ at: `/projects/${project.key}` });
+  const row = keys.screen.getByRole("main").locator("a[data-row]").first();
+  await expect(row).toBeVisible();
+  await keys.press("j");
+  await keys.expectFocusOn(row);
+  await keys.press("c");
+  const composer = keys.screen.getByRole("dialog", { name: "New task" });
+  await keys.expectFocusOn(composer.getByRole("textbox", { name: "Title" }));
+  await expect(composer.getByLabel("Status", { exact: true })).toBeEnabled();
+  await expect(
+    composer.getByRole("textbox", { name: "Description" }),
+  ).toBeVisible();
+  const title = `Label the seed trays ${suffix()}`;
+  await keys.type(title);
+  await keys.tabThrough([
+    composer.getByRole("textbox", { name: "Description" }),
+    composer.getByLabel("Status", { exact: true }),
+    composer.getByLabel("Priority", { exact: true }),
+    composer.getByLabel("Assignee", { exact: true }),
+    composer.getByRole("button", { name: "Discard" }),
+    composer.getByRole("button", { name: "Cancel" }),
+    composer.getByRole("button", { name: "Create task" }),
+  ]);
+  await keys.press("Enter");
+  await keys.expectAt(`/tasks/${project.key}-2`);
+  await keys.expectFocusOn(
+    keys.screen.getByRole("heading", { level: 1, name: title, exact: true }),
+  );
+});
+
+test("in New task Tab and Shift+Tab cycle inside the dialog; Escape closes it onto the row it was opened from, C brings back the typed title, and Discard by keyboard forgets it", async ({
+  openByKeyboard,
+}) => {
+  const keys = await openByKeyboard({ at: `/projects/${world.project.key}` });
+  const row = keys.screen.getByRole("main").locator("a[data-row]").first();
+  await expect(row).toBeVisible();
+  await keys.press("j");
+  await keys.expectFocusOn(row);
+
+  await keys.press("c");
+  const composer = keys.screen.getByRole("dialog", { name: "New task" });
+  const title = composer.getByRole("textbox", { name: "Title" });
+  await keys.expectFocusOn(title);
+  await expect(composer.getByLabel("Status", { exact: true })).toBeEnabled();
+  await expect(
+    composer.getByRole("textbox", { name: "Description" }),
+  ).toBeVisible();
+  await keys.expectTabOrder({ kind: "dialog", name: "New task" });
+  const draft = `Sketch the footer ${suffix()}`;
+  await keys.type(draft);
+  await keys.press("Escape");
+  await expect(composer).toHaveCount(0);
+  await keys.expectFocusOn(row);
+
+  await keys.press("c");
+  await expect(title).toHaveValue(draft);
+  await keys.tabTo(composer.getByRole("button", { name: "Discard" }));
+  await keys.press("Enter");
+  await expect(composer).toHaveCount(0);
+  await keys.expectFocusOn(row);
+
+  await keys.press("c");
+  await expect(title).toHaveValue("");
+  await keys.press("Escape");
+  await expect(composer).toHaveCount(0);
+  await keys.expectFocusOn(row);
+});
+
+test("Ctrl+K and Meta+K open the command menu with the search focused, Tab and Shift+Tab stay inside it, Escape returns focus to the row, typing filters it, the arrows move the active command, and Enter runs it and focuses the new page's heading", async ({
+  openByKeyboard,
+}) => {
+  const keys = await openByKeyboard({ at: "/my-tasks/assigned" });
+  const row = keys.screen.getByRole("main").locator("a[data-row]").first();
+  await expect(row).toBeVisible();
+  await keys.press("j");
+  await keys.expectFocusOn(row);
+
+  const menu = keys.screen.getByRole("dialog", { name: "Command menu" });
+  const search = menu.getByRole("combobox");
+  await keys.press("Control+k");
+  await keys.expectFocusOn(search);
+  await keys.expectTabOrder({ kind: "dialog", name: "Command menu" });
+  await keys.press("Escape");
+  await expect(menu).toHaveCount(0);
+  await keys.expectFocusOn(row);
+
+  await keys.press("Meta+k");
+  await keys.expectFocusOn(search);
+  await keys.type("go to");
+  const active = menu.getByRole("option", { selected: true });
+  await expect(active).toHaveText("Go to Inbox");
+  await keys.press("ArrowDown");
+  await expect(active).toHaveText("Go to My tasks");
+  await keys.press("ArrowUp");
+  await expect(active).toHaveText("Go to Inbox");
+  await keys.press("Enter");
+  await keys.expectAt("/inbox");
+  await expect(menu).toHaveCount(0);
+  await keys.expectFocusOn(
+    keys.screen.getByRole("heading", { name: "Inbox", level: 1 }),
+  );
+});
+
+test("in the Inbox J reaches the newest notification, U marks it read and unread, H opens Snooze and Enter on 1 hour snoozes it onto the next one, and Backspace archives a notification and focuses its neighbor", async ({
+  openByKeyboard,
+}) => {
+  const [oldest, middle, newest] = await notificationsForTheViewer(3);
+  if (oldest === undefined || middle === undefined || newest === undefined) {
+    throw new Error("Three notifications were created");
+  }
+  const keys = await openByKeyboard({ at: "/inbox" });
+  const list = keys.screen.getByRole("list", { name: "Notifications" });
+  const row = (title: string) => list.getByRole("link", { name: title });
+  await expect(row(oldest)).toBeVisible();
+
+  await keys.press("j");
+  await keys.expectFocusOn(row(newest));
+  await keys.press("u");
+  await expect(row(newest)).not.toContainText("Unread");
+  await keys.press("u");
+  await expect(row(newest)).toContainText("Unread");
+  await keys.expectFocusOn(row(newest));
+
+  await keys.press("j");
+  await keys.expectFocusOn(row(middle));
+  await keys.press("h");
+  const snooze = keys.screen.getByRole("dialog", { name: "Snooze until" });
+  await keys.tabTo(snooze.getByRole("button", { name: "1 hour" }));
+  await keys.press("Enter");
+  await expect(snooze).toHaveCount(0);
+  await expect(row(middle)).toHaveCount(0);
+  await keys.expectFocusOn(row(oldest));
+
+  await keys.press("k");
+  await keys.expectFocusOn(row(newest));
+  await keys.press("Backspace");
+  await expect(row(newest)).toHaveCount(0);
+  await keys.expectFocusOn(row(oldest));
+  await keys.press("Backspace");
+  await expect(row(oldest)).toHaveCount(0);
+  await keys.expectFocusOn(list.locator("a[data-row]").first());
+});
+
+test("Tab and the workspace menu reach Settings, Tab moves through the settings navigation, Enter opens Security & access and a project's settings, and Back to app returns to the page Settings was opened from", async ({
+  openByKeyboard,
+}) => {
+  const keys = await openByKeyboard({ at: "/my-tasks/assigned" });
+  await keys.tabTo(
+    keys.screen.getByRole("button", { name: workspaceName, exact: true }),
+  );
+  await keys.press("Enter");
+  await keys.stepTo(
+    "ArrowDown",
+    keys.screen.getByRole("menuitem", { name: "Settings" }),
+  );
+  await keys.press("Enter");
+  await keys.expectAt("/settings/notifications");
+  const nav = keys.screen.getByRole("navigation", { name: "Settings" });
+  for (const { name, url, heading } of [
+    {
+      name: "Security & access",
+      url: "/settings/account/security",
+      heading: "Security & access",
+    },
+    {
+      name: world.project.name,
+      url: `/projects/${world.project.key}/settings`,
+      heading: "Settings",
+    },
+  ]) {
+    const link = nav.getByRole("link", { name, exact: true });
+    await keys.tabTo(link);
+    await keys.press("Enter");
+    await keys.expectAt(url);
+    await expect(
+      keys.screen.getByRole("heading", {
+        name: heading,
+        level: 1,
+        exact: true,
+      }),
+    ).toBeVisible();
+    await expect(link).toHaveAttribute("aria-current", "page");
+    await keys.expectFocusOn(link);
+  }
+  await keys.tabBackTo(nav.getByRole("link", { name: "Back to app" }));
+  await keys.press("Enter");
+  await keys.expectAt("/my-tasks/assigned");
+  await expect(
+    keys.screen.getByRole("heading", { name: "My tasks", level: 1 }),
+  ).toBeVisible();
+});
+
+for (const id of [
+  "my-tasks-assigned",
+  "inbox",
+  "project-list",
+  "project-board",
+  "task-detail",
+  "settings-security-and-access",
+]) {
+  const screen = screenOf(id);
+  test(`${screen.title}: Tab visits every control once and leaves the page, every stop shows a focus indicator, and Shift+Tab visits them in reverse`, async ({
+    openByKeyboard,
+  }) => {
+    const keys = await openByKeyboard({ screen });
+    await keys.expectTabOrder({ kind: "page" });
+  });
+}

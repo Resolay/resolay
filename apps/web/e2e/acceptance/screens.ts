@@ -148,6 +148,16 @@ export async function openScreenPage(
   look: Look,
   viewer: Viewer,
 ): Promise<{ context: BrowserContext; page: Page }> {
+  const opened = await openPageAs(browser, look, viewer);
+  await opened.page.clock.setFixedTime(frozenNow);
+  return opened;
+}
+
+export async function openPageAs(
+  browser: Browser,
+  look: Look,
+  viewer: Viewer,
+): Promise<{ context: BrowserContext; page: Page }> {
   const context = await browser.newContext({
     baseURL: serverUrl.origin,
     viewport: look.viewport,
@@ -161,9 +171,7 @@ export async function openScreenPage(
       ? {}
       : { storageState: await signedInState(browser, viewer) }),
   });
-  const page = await context.newPage();
-  await page.clock.setFixedTime(frozenNow);
-  return { context, page };
+  return { context, page: await context.newPage() };
 }
 
 export async function settle(page: Page, world: World, viewer: Viewer) {

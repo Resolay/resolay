@@ -62,6 +62,47 @@ export function activeFocusStop(): FocusStop {
   };
 }
 
+export type Tabbable = { element: string; visited: boolean };
+
+export function tabbableControls(within: string): Tabbable[] {
+  const visited =
+    (window as Window & { focusStops?: Map<Element, number> }).focusStops ??
+    new Map<Element, number>();
+  const root = document.querySelector(within);
+  if (root === null) throw new Error(`Nothing matches ${within}`);
+  return [
+    ...root.querySelectorAll<HTMLElement>(
+      "a[href], button, input, select, textarea, summary, iframe, [tabindex], [contenteditable]",
+    ),
+  ]
+    .filter(
+      (control) =>
+        (control.tabIndex >= 0 ||
+          (control.isContentEditable && !control.hasAttribute("tabindex"))) &&
+        !control.matches(":disabled") &&
+        control.closest("[inert]") === null &&
+        !(control.parentElement?.isContentEditable ?? false) &&
+        !(
+          control instanceof HTMLInputElement &&
+          control.type === "radio" &&
+          !control.checked &&
+          (control.form ?? document).querySelector(
+            `input[type="radio"][name="${CSS.escape(control.name)}"]:checked`,
+          ) !== null
+        ) &&
+        control.checkVisibility({ visibilityProperty: true }),
+    )
+    .map((control) => {
+      const name =
+        control.getAttribute("aria-label") ??
+        (control.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 60);
+      return {
+        element: `<${control.tagName.toLowerCase()}> "${name}"`,
+        visited: visited.has(control),
+      };
+    });
+}
+
 export type FocusKey =
   | "Tab"
   | "Shift+Tab"
