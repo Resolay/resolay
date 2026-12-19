@@ -6,6 +6,8 @@ import {
   type Notification,
   type NotificationCategory,
   NotificationSettings,
+  openApiDocument,
+  problemMediaType,
   type UpdateNotificationSettings,
 } from "@resolay/schema";
 import { SMTPServer } from "smtp-server";
@@ -183,6 +185,18 @@ const otherSecretKey = parseSecretKey(
 ) as SecretKey;
 
 describe("one-click unsubscribe", () => {
+  test("OpenAPI lists the 413 problem response for one-click email unsubscribe", () => {
+    const operation =
+      openApiDocument().paths?.["/api/v1/email-unsubscribe"]?.post;
+    expect(operation?.responses?.["413"]).toMatchObject({
+      content: {
+        [problemMediaType]: {
+          schema: { $ref: "#/components/schemas/BodyTooLargeProblem" },
+        },
+      },
+    });
+  });
+
   test("a mail client's one-click POST, with no Origin and no cookie, turns the email channel off and nothing else", async () => {
     const { app, ada } = await unsubscribeTeam();
     const earlier: UpdateNotificationSettings = {
