@@ -1,5 +1,6 @@
 export * from "./actors.ts";
 export * from "./agents.ts";
+export * from "./audit.ts";
 export * from "./auth.ts";
 export * from "./chat-integrations.ts";
 export * from "./comments.ts";
