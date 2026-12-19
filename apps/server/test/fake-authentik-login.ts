@@ -133,15 +133,24 @@ export function fakeAuthentikLogin<User>(login: FakeLogin<User>) {
     flow.error = null;
   }
 
-  function show(response: ServerResponse, flow: Flow<User>, id: string) {
+  function show(
+    response: ServerResponse,
+    flow: Flow<User>,
+    id: string,
+    resumed: boolean,
+  ) {
     if (flow.stage !== "done") {
       return html(response, stagePage(flow, passwordOnIdentification));
+    }
+    if (!resumed) {
+      return html(response, redirectPage(`${flowPath}?flow=${id}&resume=1`));
     }
     flows.delete(id);
     const account =
       flow.login === null ? undefined : login.accounts.get(flow.login);
     if (!account) throw new Error("A finished flow has an account");
-    html(response, redirectPage(flow.finish(account.user)));
+    response.writeHead(302, { location: flow.finish(account.user) });
+    response.end();
   }
 
   function submit(flow: Flow<User>, form: URLSearchParams): string | null {
@@ -221,16 +230,18 @@ export function fakeAuthentikLogin<User>(login: FakeLogin<User>) {
         response.end("No such flow");
         return;
       }
-      if (request.method !== "POST") return show(response, flow, id);
+      if (request.method !== "POST") {
+        return show(response, flow, id, url.searchParams.has("resume"));
+      }
       const signedIn = submit(flow, new URLSearchParams(await text(request)));
-      if (signedIn === null) return show(response, flow, id);
+      if (signedIn === null) return show(response, flow, id, false);
       const session = randomBytes(16).toString("base64url");
       sessions.set(session, signedIn);
       response.setHeader(
         "set-cookie",
         `${sessionCookie}=${session}; Path=/; HttpOnly; SameSite=Lax`,
       );
-      show(response, flow, id);
+      show(response, flow, id, false);
     },
   };
 }

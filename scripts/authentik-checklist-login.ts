@@ -1,0 +1,133 @@
+import { setTimeout as pause } from "node:timers/promises";
+import type { Page } from "@playwright/test";
+import type { AuthentikUser } from "./authentik-checklist-config.ts";
+
+type Stage = "identification" | "password" | "consent";
+
+type Observed = { at: "resolay" } | { at: "authentik"; stages: Stage[] };
+
+const stageSelector = {
+  identification: 'input[name="uidField"]:visible',
+  password: 'input[name="password"]:visible',
+  consent: 'ak-stage-consent button[type="submit"]:visible',
+} as const satisfies Record<Stage, string>;
+
+const stages = Object.keys(stageSelector) as Stage[];
+
+export class AuthentikLoginError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "AuthentikLoginError";
+  }
+}
+
+function isShown(page: Page, stage: Stage): Promise<boolean> {
+  return page
+    .locator(stageSelector[stage])
+    .first()
+    .isVisible()
+    .catch(() => false);
+}
+
+async function observe(
+  page: Page,
+  resolayOrigin: string,
+  leftFrom: string,
+): Promise<Observed> {
+  const url = page.url();
+  if (url !== leftFrom && URL.parse(url)?.origin === resolayOrigin) {
+    return { at: "resolay" };
+  }
+  const shown = await Promise.all(stages.map((stage) => isShown(page, stage)));
+  return { at: "authentik", stages: stages.filter((_, index) => shown[index]) };
+}
+
+function shownStageTags(page: Page): Promise<string[]> {
+  return page
+    .evaluate(() =>
+      [
+        ...(document.querySelector("ak-flow-executor")?.shadowRoot?.children ??
+          []),
+      ]
+        .map((element) => element.tagName.toLowerCase())
+        .filter((tag) => tag.startsWith("ak-stage-")),
+    )
+    .catch(() => []);
+}
+
+async function submit(
+  page: Page,
+  shown: readonly Stage[],
+  user: AuthentikUser,
+): Promise<void> {
+  if (shown.includes("identification")) {
+    await page.locator(stageSelector.identification).first().fill(user.login);
+  }
+  if (shown.includes("password")) {
+    await page.locator(stageSelector.password).first().fill(user.password);
+  }
+  if (shown.includes("password")) {
+    await page.locator(stageSelector.password).first().press("Enter");
+  } else if (shown.includes("identification")) {
+    await page.locator(stageSelector.identification).first().press("Enter");
+  } else {
+    await page.locator(stageSelector.consent).first().click();
+  }
+}
+
+function stuck(
+  stayedOn: readonly Stage[],
+  unknownTags: readonly string[],
+  user: AuthentikUser,
+): AuthentikLoginError {
+  const whose = `the Authentik user of ${user.variablePrefix}*`;
+  if (stayedOn.length > 0) {
+    return new AuthentikLoginError(
+      `Authentik stayed on the ${stayedOn.join(" and ")} stage for ${whose}. Check that user's login and password.`,
+    );
+  }
+  if (unknownTags.length > 0) {
+    return new AuthentikLoginError(
+      `Authentik showed ${unknownTags.join(", ")} for ${whose}. The checklist drives only these stages: ${stages.join(", ")}.`,
+    );
+  }
+  return new AuthentikLoginError(
+    `The browser did not come back from Authentik for ${whose}.`,
+  );
+}
+
+export async function signInAtAuthentik(
+  page: Page,
+  user: AuthentikUser,
+  options: {
+    resolayOrigin: string;
+    leave: () => Promise<void>;
+    timeoutMs?: number;
+  },
+): Promise<void> {
+  const leftFrom = page.url();
+  await options.leave();
+  const deadline = Date.now() + (options.timeoutMs ?? 60_000);
+  const submitted = new Set<Stage>();
+  for (;;) {
+    const observed = await observe(page, options.resolayOrigin, leftFrom);
+    if (observed.at === "resolay") return;
+    const unsubmitted = observed.stages.filter(
+      (stage) => !submitted.has(stage),
+    );
+    if (
+      unsubmitted.length > 0 &&
+      unsubmitted.length === observed.stages.length
+    ) {
+      const sent = await submit(page, unsubmitted, user).then(
+        () => true,
+        () => false,
+      );
+      if (sent) for (const stage of unsubmitted) submitted.add(stage);
+    }
+    if (Date.now() > deadline) {
+      throw stuck(observed.stages, await shownStageTags(page), user);
+    }
+    await pause(100);
+  }
+}
