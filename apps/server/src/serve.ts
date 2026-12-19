@@ -76,6 +76,7 @@ export async function serve(config: Config): Promise<void> {
             egressAllow,
             webApp,
             emailConfigured: config.email !== null,
+            now: () => new Date(),
           }).fetch,
           port: config.port,
         });

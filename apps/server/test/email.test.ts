@@ -46,6 +46,7 @@ import {
   sendForm,
   type TestApp,
 } from "./client.ts";
+import { closePool } from "./database.ts";
 import {
   createProject,
   setMember,
@@ -162,7 +163,7 @@ function unsubscribePath(token: string): string {
 
 async function workspaceForThisTest(): Promise<Workspace> {
   const workspace = await setUpWorkspace();
-  onTestFinished(() => workspace.pool.end());
+  onTestFinished(() => closePool(workspace.pool));
   return workspace;
 }
 

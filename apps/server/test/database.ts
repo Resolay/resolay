@@ -5,13 +5,21 @@ import { templateDatabase } from "./postgres.global.ts";
 
 export type TestDatabase = { url: string; pool: pg.Pool };
 
-const idleConnectionLifetimeMs = 500;
+const idleConnectionKeptForMilliseconds = 1_000;
 
 const openPools: pg.Pool[] = [];
+const closingPools = new WeakMap<pg.Pool, Promise<void>>();
+
+export function closePool(pool: pg.Pool): Promise<void> {
+  const closing = closingPools.get(pool);
+  if (closing) return closing;
+  const closed = pool.end();
+  closingPools.set(pool, closed);
+  return closed;
+}
+
 afterAll(async () => {
-  await Promise.all(
-    openPools.splice(0).flatMap((pool) => (pool.ended ? [] : [pool.end()])),
-  );
+  await Promise.all(openPools.splice(0).map(closePool));
 });
 
 export async function createDatabase(
@@ -31,7 +39,7 @@ export async function createDatabase(
   const url = adminUrl.replace(/\/postgres$/, `/${name}`);
   const pool = new pg.Pool({
     connectionString: url,
-    idleTimeoutMillis: idleConnectionLifetimeMs,
+    idleTimeoutMillis: idleConnectionKeptForMilliseconds,
     options,
   });
   openPools.push(pool);
