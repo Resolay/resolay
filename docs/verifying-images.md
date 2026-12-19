@@ -1,6 +1,6 @@
 # Verifying images
 
-The release workflow builds `ghcr.io/resolay/resolay:X.Y.Z` for `linux/amd64` and `linux/arm64`, signs it with [cosign](https://docs.sigstore.dev/cosign/system_config/installation/), and attaches an SBOM and a build provenance for each platform. A release published this way has a **Verify** section in its [GitHub release](https://github.com/Resolay/resolay/releases). Earlier releases, `0.1.0` and `0.2.0` among them, have no such section: they are built for `linux/amd64` only and are not signed. The `main` and `sha-<7 chars>` images are built for both platforms and are not signed.
+The release workflow builds `ghcr.io/resolay/resolay:X.Y.Z` for `linux/amd64` and `linux/arm64`, signs it with [cosign](https://docs.sigstore.dev/cosign/system_config/installation/), and attaches an SBOM and a build provenance for each platform. A release published this way has a **Verify** section in its [GitHub release](https://github.com/Resolay/resolay/releases). Earlier releases, `0.1.0` to `0.3.0` among them, have no such section: they are built for `linux/amd64` only and are not signed. The `main` and `sha-<7 chars>` images are built for both platforms and are not signed.
 
 In the commands below, replace `X.Y.Z` with the version you run. The certificate identity ends with the release tag, which is the version with a `v` in front.
 

@@ -11,7 +11,11 @@ RUN useradd --uid 10001 --user-group --no-create-home --shell /usr/sbin/nologin 
   && cp --archive /etc/passwd /etc/group /etc/shadow /etc/gshadow /rootfs/etc/ \
   && ln --symbolic /app/dist/cli/main.js /rootfs/usr/local/bin/resolay-server
 ARG TARGETARCH
-RUN case "$TARGETARCH" in amd64) cpu=x64 ;; *) cpu=$TARGETARCH ;; esac \
+RUN case "$TARGETARCH" in \
+    amd64) cpu=x64 ;; \
+    arm64) cpu=arm64 ;; \
+    *) echo "TARGETARCH is '$TARGETARCH'. This image builds for linux/amd64 and linux/arm64 with BuildKit." >&2; exit 1 ;; \
+  esac \
   && pnpm deploy --prod --filter @resolay/server --os=linux --libc=glibc --cpu="$cpu" /rootfs/app \
   && chmod +x /rootfs/app/dist/cli/main.js
 

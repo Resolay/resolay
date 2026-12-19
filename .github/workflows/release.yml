@@ -8,7 +8,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: release
   cancel-in-progress: false
 
 jobs:
@@ -36,11 +36,7 @@ jobs:
             echo "::error::$GITHUB_REF_NAME points at $GITHUB_SHA, which is not on main."
             exit 1
           fi
-          highest=$(git tag --list 'v0.*.*' --sort=-version:refname | head -n 1)
-          if [ "$GITHUB_REF_NAME" != "$highest" ]; then
-            echo "::error::$GITHUB_REF_NAME is not the highest release tag, $highest. Publishing it would move latest back."
-            exit 1
-          fi
+          scripts/highest-release-tag.sh
 
   ci:
     needs: verify
@@ -80,25 +76,50 @@ jobs:
           context: .
           file: docker/Dockerfile
           platforms: linux/amd64,linux/arm64
-          tags: ${{ steps.metadata.outputs.tags }}
           labels: ${{ steps.metadata.outputs.labels }}
           sbom: true
           provenance: mode=max
-          push: true
+          outputs: type=image,name=ghcr.io/resolay/resolay,push-by-digest=true,name-canonical=true,push=true
           cache-from: type=gha
       - name: Sign the image index by digest
         env:
           DIGEST: ${{ steps.build.outputs.digest }}
         run: cosign sign --yes "ghcr.io/resolay/resolay@$DIGEST"
-      - name: The pushed tag verifies with the documented commands
+      - name: The untagged digest is signed by this workflow and carries an SBOM and max-mode provenance for both platforms
         env:
-          IMAGE: ghcr.io/resolay/resolay:${{ steps.metadata.outputs.version }}
+          IMAGE: ghcr.io/resolay/resolay@${{ steps.build.outputs.digest }}
           IDENTITY: https://github.com/${{ github.repository }}/.github/workflows/release.yml@${{ github.ref }}
         run: |
           cosign verify "$IMAGE" \
             --certificate-identity "$IDENTITY" \
             --certificate-oidc-issuer https://token.actions.githubusercontent.com
           scripts/image-attestations.sh "$IMAGE"
+      - name: The tag is still the highest release tag
+        run: scripts/highest-release-tag.sh
+      - name: Point the release tags at the verified digest
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+          TAGS: ${{ steps.metadata.outputs.tags }}
+        run: |
+          tag_flags=()
+          while read -r tag; do
+            tag_flags+=(--tag "$tag")
+          done <<<"$TAGS"
+          docker buildx imagetools create "${tag_flags[@]}" "ghcr.io/resolay/resolay@$DIGEST"
+      - name: The version tag names the signed digest and verifies with the documented command
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+          IMAGE: ghcr.io/resolay/resolay:${{ steps.metadata.outputs.version }}
+          IDENTITY: https://github.com/${{ github.repository }}/.github/workflows/release.yml@${{ github.ref }}
+        run: |
+          tagged=$(docker buildx imagetools inspect "$IMAGE" --format '{{ json .Manifest }}' | jq --raw-output .digest)
+          if [ "$tagged" != "$DIGEST" ]; then
+            echo "::error::$IMAGE names $tagged, not the signed digest $DIGEST."
+            exit 1
+          fi
+          cosign verify "$IMAGE" \
+            --certificate-identity "$IDENTITY" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com
       - name: GitHub release with the image reference and the verify commands
         uses: actions/github-script@v9
         env:
