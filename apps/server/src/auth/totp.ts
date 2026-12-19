@@ -265,6 +265,12 @@ export async function lockEnrollmentState(
   tx: Transaction,
   userId: string,
 ): Promise<{ person: EnrollingPerson; enabled: boolean }> {
+  const account = eq(appUser.actorId, userId);
+  await tx
+    .select({ userId: appUser.actorId })
+    .from(appUser)
+    .where(account)
+    .for("no key update");
   const { enrollmentCount, enabled } = one(
     await tx
       .select({
@@ -272,8 +278,7 @@ export async function lockEnrollmentState(
         enabled: sql<boolean>`EXISTS (SELECT 1 FROM ${userTotp} WHERE ${userTotp.userId} = ${userId})`,
       })
       .from(appUser)
-      .where(eq(appUser.actorId, userId))
-      .for("no key update"),
+      .where(account),
   );
   return { person: { userId, enrollmentCount }, enabled };
 }

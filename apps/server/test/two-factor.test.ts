@@ -486,6 +486,53 @@ describe("signing in with two-factor authentication", () => {
     );
   });
 
+  test("a confirmation that waited for another change to the account counts the enrollment that change completed, and refuses its older token", async () => {
+    const workspace = await clockedWorkspace();
+    const mia = await addUser(workspace, "mia");
+    const enrollment = await startEnrollment(
+      workspace,
+      mia.credentials,
+      memberPassword,
+    );
+    const other = await workspace.pool.connect();
+    try {
+      await other.query("BEGIN");
+      await other.query(
+        "SELECT 1 FROM app_user WHERE actor_id = $1 FOR UPDATE",
+        [mia.id],
+      );
+      await other.query(
+        "INSERT INTO user_totp_enrollment (user_id, completed_count) VALUES ($1, 1)",
+        [mia.id],
+      );
+      const waiting = send(workspace.app, "PUT", "/api/v1/me/totp", {
+        as: mia.credentials,
+        body: {
+          enrollmentToken: enrollment.enrollmentToken,
+          code: codeAt(enrollment.secret, workspace.clock.now),
+        },
+      });
+      await vi.waitFor(async () => {
+        const { rows } = await workspace.pool.query(
+          "SELECT count(*)::int AS waiting FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'",
+        );
+        expect(rows).toEqual([{ waiting: 1 }]);
+      });
+      await other.query("COMMIT");
+      const confirmed = await waiting;
+      expect([confirmed.status, confirmed.body]).toMatchObject([
+        400,
+        {
+          type: "urn:resolay:problem:validation",
+          errors: [{ in: "body", pointer: "/enrollmentToken" }],
+        },
+      ]);
+    } finally {
+      other.release();
+    }
+    expect(await totpStatus(workspace, mia.credentials)).toEqual(offStatus);
+  });
+
   test("each person sees how many of their own recovery codes remain, whatever others have used", async () => {
     const workspace = await clockedWorkspace();
     const mia = await addUser(workspace, "mia");
@@ -676,7 +723,7 @@ describe("recovery codes and turning two-factor authentication off", () => {
     ]);
   });
 
-  test("the break-glass admin cannot turn it off, and another admin cannot reset it", async () => {
+  test("the break-glass admin cannot turn it off or reset their own, and another admin cannot reset it", async () => {
     const workspace = await clockedWorkspace();
     const { secret } = await enroll(workspace, workspace.admin, adminPassword);
     passSteps(workspace.clock, 1);
@@ -685,6 +732,13 @@ describe("recovery codes and turning two-factor authentication off", () => {
       body: { code: codeAt(secret, workspace.clock.now) },
     });
     refusedWith(off, 403, "break-glass-protected");
+    const ownReset = await send(
+      workspace.app,
+      "DELETE",
+      `/api/v1/users/${await adminId(workspace)}/totp`,
+      { as: workspace.admin },
+    );
+    refusedWith(ownReset, 403, "break-glass-protected");
 
     const ada = await addUser(workspace, "ada", "admin");
     const reset = await send(
