@@ -10,6 +10,11 @@ Resolay (resonate + relay) is a self-hosted, open-source task tracker for teams 
 
 You need Docker with the compose plugin and a checkout of this repository.
 
+Read these two points before you run the commands:
+
+- **The commands are for a trial on your own machine.** The compose file publishes port 3000 as plain HTTP on every interface of the host. On a host that others can reach, follow [Put a reverse proxy with TLS in front](docs/install/reverse-proxy.md) before the first `docker compose up`.
+- **Keep both generated values.** Every later `docker compose` command needs `POSTGRES_PASSWORD` and `RESOLAY_SECRET_KEY` in its environment, and a restore needs `RESOLAY_SECRET_KEY`. Store the key in a secret store, separate from the database dumps.
+
 ```sh
 cd docker
 export POSTGRES_PASSWORD=$(openssl rand -hex 24)

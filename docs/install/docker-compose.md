@@ -4,6 +4,11 @@ Resolay ships as one image, `ghcr.io/resolay/resolay`, that runs beside Postgres
 
 ## Start the stack
 
+Read these two points before you run the commands:
+
+- The commands publish port 3000 on every interface of the host, without TLS. On a host that others can reach, write the override file of [Put a reverse proxy with TLS in front](reverse-proxy.md) before the first `docker compose up`.
+- Keep both generated values. Every later `docker compose` command needs them in its environment. A restore also needs `RESOLAY_SECRET_KEY`, so keep the key in a secret store, separate from the database dumps. See [Backup and restore](../operating/backup-and-restore.md).
+
 ```sh
 cd docker
 export POSTGRES_PASSWORD=$(openssl rand -hex 24)
@@ -11,10 +16,6 @@ export RESOLAY_SECRET_KEY=$(openssl rand -base64 32)
 docker compose up --detach
 curl http://localhost:3000/readyz
 ```
-
-Keep both values. Every later `docker compose` command needs them in its environment. A restore also needs `RESOLAY_SECRET_KEY`, so keep the key in a secret store, separate from the database dumps. See [Backup and restore](../operating/backup-and-restore.md).
-
-These commands publish port 3000 on every interface of the host, without TLS. On a host that others can reach, write the override file of [Put a reverse proxy with TLS in front](reverse-proxy.md) before the first `docker compose up`.
 
 The stack has two services:
 
