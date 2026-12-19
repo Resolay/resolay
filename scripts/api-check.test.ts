@@ -3,6 +3,7 @@ import {
   copyFileSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -23,10 +24,13 @@ import {
   judged,
   type McpToolList,
   mcpToolBreakingChanges,
+  mcpToolListIn,
   oasdiffIn,
+  onOneLine,
   openApiBreakingChanges,
   previousReleaseTag,
-  releaseTagsNotAt,
+  releaseTagsIn,
+  workflowCommandData,
 } from "./api-check.ts";
 
 const startingOasdiff = { timeout: 120_000 };
@@ -191,6 +195,16 @@ function ids(base: unknown, head: unknown): string[] {
 
 function breakingChangeIds(base: Api, head: Api): string[] {
   return ids(documentOf(base), documentOf(head));
+}
+
+const ownRequestComparison = "request-input-";
+
+function fromOasdiff(found: string[]): string[] {
+  return found.filter((id) => !id.startsWith(ownRequestComparison));
+}
+
+function withoutDigest(text: string): string {
+  return text.replace(/( \[[0-9a-f]{12}\])+$/, "");
 }
 
 function eventsDocument(operation: Schema) {
@@ -487,9 +501,9 @@ describe("the OpenAPI check", () => {
       "response-non-success-status-removed",
     ],
   ])("fails when %s", startingOasdiff, (_change, change, id) => {
-    expect(breakingChangeIds(released, { ...released, ...change })).toEqual([
-      id,
-    ]);
+    expect(
+      fromOasdiff(breakingChangeIds(released, { ...released, ...change })),
+    ).toEqual([id]);
   });
 
   test.each<[string, Schema, Schema, string]>([
@@ -561,7 +575,9 @@ describe("the OpenAPI check", () => {
       "response-media-type-name-specialized",
     ],
   ])("fails when %s", startingOasdiff, (_change, base, head, id) => {
-    expect(ids(eventsDocument(base), eventsDocument(head))).toEqual([id]);
+    expect(
+      fromOasdiff(ids(eventsDocument(base), eventsDocument(head))),
+    ).toEqual([id]);
   });
 
   test.each<[string, Partial<Api>]>([
@@ -723,6 +739,433 @@ describe("the OpenAPI check", () => {
   );
 });
 
+describe("a response that becomes a union", () => {
+  function archiving(response: Schema) {
+    const withId = (more: Record<string, Schema>, required: string[]) =>
+      object({ id: { type: "string" }, ...more }, ["id", ...required]);
+    return {
+      openapi: "3.1.0",
+      info: { title: "Tasks", version: "1" },
+      paths: {
+        "/api/v1/tasks/{ref}/archive": {
+          post: {
+            operationId: "archiveTask",
+            parameters: [
+              {
+                name: "ref",
+                in: "path",
+                required: true,
+                schema: { type: "string" },
+              },
+            ],
+            responses: {
+              200: { description: "The task.", ...inJson(response) },
+            },
+          },
+        },
+      },
+      components: {
+        schemas: {
+          Task: withId({ title: { type: "string" } }, ["title"]),
+          HiddenTask: withId({ hidden: { type: "boolean" } }, ["hidden"]),
+        },
+      },
+    };
+  }
+
+  test(
+    "fails when a response that was one schema becomes a oneOf of it and another schema",
+    startingOasdiff,
+    () => {
+      expect(
+        ids(
+          archiving({ $ref: "#/components/schemas/Task" }),
+          archiving({
+            oneOf: [
+              { $ref: "#/components/schemas/Task" },
+              { $ref: "#/components/schemas/HiddenTask" },
+            ],
+          }),
+        ),
+      ).toEqual(["response-body-wrapped-in-one-of-original-preserved"]);
+    },
+  );
+});
+
+describe("a response property that becomes a union", () => {
+  const counts = { $ref: "#/components/schemas/ChildCounts" };
+  const hiddenCounts = { $ref: "#/components/schemas/HiddenCounts" };
+
+  function taskCounting(childCounts: Schema) {
+    return {
+      openapi: "3.1.0",
+      info: { title: "Tasks", version: "1" },
+      paths: {
+        "/api/v1/task": {
+          get: {
+            operationId: "getTask",
+            responses: {
+              200: {
+                description: "The task.",
+                ...inJson({ $ref: "#/components/schemas/Task" }),
+              },
+            },
+          },
+        },
+      },
+      components: {
+        schemas: {
+          Task: object({ id: { type: "string" }, childCounts }, [
+            "id",
+            "childCounts",
+          ]),
+          ChildCounts: object({ open: { type: "integer" } }, ["open"]),
+          HiddenCounts: object({ hidden: { type: "boolean" } }, ["hidden"]),
+          NoCounts: object({ none: { type: "boolean" } }, ["none"]),
+        },
+      },
+    };
+  }
+
+  test(
+    "fails when a response property that was one schema becomes a oneOf of it and another schema",
+    startingOasdiff,
+    () => {
+      expect(
+        ids(
+          taskCounting(counts),
+          taskCounting({ oneOf: [counts, hiddenCounts] }),
+        ),
+      ).toContain("response-property-one-of-added");
+    },
+  );
+
+  test(
+    "passes when a response property that was a oneOf gains an alternative",
+    startingOasdiff,
+    () => {
+      expect(
+        ids(
+          taskCounting({ oneOf: [counts, hiddenCounts] }),
+          taskCounting({
+            oneOf: [
+              counts,
+              hiddenCounts,
+              { $ref: "#/components/schemas/NoCounts" },
+            ],
+          }),
+        ),
+      ).toEqual([]);
+    },
+  );
+});
+
+describe("a request parameter that is a union", () => {
+  const me = { type: "string", enum: ["me"] };
+  const actorIdReference = { $ref: "#/components/schemas/ActorId" };
+
+  function tasksFilteredBy(...alternatives: Schema[]) {
+    return {
+      openapi: "3.1.0",
+      info: { title: "Tasks", version: "1" },
+      paths: {
+        "/api/v1/tasks": {
+          get: {
+            operationId: "listTasks",
+            parameters: [
+              {
+                name: "assignee",
+                in: "query",
+                required: false,
+                description: "An actor ID, or `me` for the caller.",
+                schema: {
+                  anyOf: alternatives,
+                  description: "An actor ID, or `me` for the caller.",
+                },
+              },
+            ],
+            responses: { 200: { description: "The tasks." } },
+          },
+        },
+      },
+      components: {
+        schemas: { ActorId: { type: "string", format: "uuid" } },
+      },
+    };
+  }
+
+  const releasedFilter = tasksFilteredBy(me, actorIdReference);
+
+  function changes(head: unknown): string[] {
+    return openApiBreakingChanges(
+      releasedFilter as never,
+      head as never,
+      oasdiff,
+    ).map(({ id, at, text }) => withoutDigest(`${id} at ${at}: ${text}`));
+  }
+
+  test(
+    "fails when the alternative `me` is removed from the assignee filter",
+    startingOasdiff,
+    () => {
+      expect(changes(tasksFilteredBy(actorIdReference))).toEqual([
+        'request-input-alternative-removed at GET /api/v1/tasks: the query parameter `assignee`: no longer accepts the alternative `{"enum":["me"],"type":"string"}`',
+      ]);
+    },
+  );
+
+  test(
+    "fails when the actor ID alternative is removed from the assignee filter",
+    startingOasdiff,
+    () => {
+      expect(changes(tasksFilteredBy(me))).toEqual([
+        'request-input-alternative-removed at GET /api/v1/tasks: the query parameter `assignee`: no longer accepts the alternative `{"format":"uuid","type":"string"}`',
+      ]);
+    },
+  );
+
+  test(
+    "fails when the actor ID alternative is replaced by another literal",
+    startingOasdiff,
+    () => {
+      expect(
+        changes(tasksFilteredBy(me, { type: "string", enum: ["team"] })),
+      ).toEqual([
+        'request-input-value-narrowed at GET /api/v1/tasks: the query parameter `assignee`: accepts only the values `["team"]`',
+      ]);
+    },
+  );
+
+  test(
+    "passes when an alternative is added to the assignee filter",
+    startingOasdiff,
+    () => {
+      expect(
+        changes(
+          tasksFilteredBy(me, actorIdReference, {
+            type: "string",
+            enum: ["team"],
+          }),
+        ),
+      ).toEqual([]);
+    },
+  );
+});
+
+describe("a request schema, compared beyond what oasdiff reports", () => {
+  const projectName = { type: "string", minLength: 1, maxLength: 100 };
+
+  function creatingProjectNamed(
+    name: Schema,
+    more: Record<string, Schema> = {},
+  ) {
+    return {
+      openapi: "3.1.0",
+      info: { title: "Projects", version: "1" },
+      paths: {
+        "/api/v1/projects": {
+          post: {
+            operationId: "createProject",
+            requestBody: {
+              required: true,
+              ...inJson({ $ref: "#/components/schemas/CreateProject" }),
+            },
+            responses: { 201: { description: "The project." } },
+          },
+        },
+      },
+      components: {
+        schemas: { CreateProject: object({ name, ...more }, ["name"]) },
+      },
+    };
+  }
+
+  function found(base: unknown, head: unknown): string[] {
+    return openApiBreakingChanges(base as never, head as never, oasdiff)
+      .filter(({ id }) => id.startsWith(ownRequestComparison))
+      .map(({ id, at, text }) => `${id} at ${at}: ${withoutDigest(text)}`);
+  }
+
+  const releasedProject = creatingProjectNamed(projectName);
+  const shortOrLong = {
+    anyOf: [
+      { type: "string", minLength: 1, maxLength: 10 },
+      { type: "string", minLength: 20, maxLength: 100 },
+    ],
+  };
+
+  test(
+    "fails when a body property becomes a union that leaves out inputs it accepted",
+    startingOasdiff,
+    () => {
+      expect(ids(releasedProject, creatingProjectNamed(shortOrLong))).toEqual([
+        "request-input-alternative-removed",
+      ]);
+      expect(found(releasedProject, creatingProjectNamed(shortOrLong))).toEqual(
+        [
+          'request-input-alternative-removed at POST /api/v1/projects: the `application/json` request body/properties/name: no longer accepts the alternative `{"maxLength":100,"minLength":1,"type":"string"}`',
+        ],
+      );
+    },
+  );
+
+  function creatingProjectFrom(body: Schema) {
+    return {
+      ...releasedProject,
+      paths: {
+        "/api/v1/projects": {
+          post: {
+            operationId: "createProject",
+            requestBody: { required: true, ...inJson(body) },
+            responses: { 201: { description: "The project." } },
+          },
+        },
+      },
+    };
+  }
+
+  const createProject = { $ref: "#/components/schemas/CreateProject" };
+
+  test(
+    "passes when a request body becomes a oneOf of itself and an alternative of another type",
+    startingOasdiff,
+    () => {
+      expect(
+        ids(
+          releasedProject,
+          creatingProjectFrom({ oneOf: [createProject, { type: "string" }] }),
+        ),
+      ).toEqual([]);
+    },
+  );
+
+  test(
+    "fails when a request body becomes a oneOf of itself and an alternative that overlaps it",
+    startingOasdiff,
+    () => {
+      expect(
+        ids(
+          releasedProject,
+          creatingProjectFrom({
+            oneOf: [createProject, object({ name: projectName })],
+          }),
+        ).sort(),
+      ).toEqual([
+        "request-body-wrapped-in-one-of-original-preserved",
+        "request-input-one-of-alternative-added",
+      ]);
+    },
+  );
+
+  test(
+    "fails when a body property becomes a oneOf of itself and an alternative that overlaps it",
+    startingOasdiff,
+    () => {
+      expect(
+        found(
+          releasedProject,
+          creatingProjectNamed({
+            oneOf: [projectName, { type: "string", maxLength: 10 }],
+          }),
+        ).map((line) => line.split(" at ")[0]),
+      ).toEqual([
+        "request-input-one-of-alternative-added",
+        "request-input-one-of-alternative-added",
+      ]);
+    },
+  );
+
+  test.each<[string, Schema, string]>([
+    [
+      "takes one constant",
+      { ...handle, const: "main" },
+      'request-input-value-narrowed at POST /api/v1/events: the query parameter `filter`: accepts only the values `["main"]`',
+    ],
+    [
+      "gains a `not`",
+      { ...handle, not: { const: "all" } },
+      "request-input-schema-changed at POST /api/v1/events: the query parameter `filter`: `not` changed",
+    ],
+    [
+      "is intersected with a shorter maximum length",
+      { allOf: [handle, { type: "string", maxLength: 10 }] },
+      "request-input-constraint-tightened at POST /api/v1/events: the query parameter `filter`: `maxLength` is `10`, and was not set",
+    ],
+  ])("fails when a parameter %s", startingOasdiff, (_change, schema, line) => {
+    expect(
+      found(
+        eventsDocument(withParameter(handle)),
+        eventsDocument(withParameter(schema)),
+      ),
+    ).toEqual([line]);
+  });
+
+  test.each<[string, unknown]>([
+    [
+      "an optional body property is added",
+      creatingProjectNamed(projectName, { color: { type: "string" } }),
+    ],
+    [
+      "a maximum length is raised",
+      creatingProjectNamed({ ...projectName, maxLength: 200 }),
+    ],
+    [
+      "a body property also accepts another alternative",
+      creatingProjectNamed({ anyOf: [projectName, { type: "null" }] }),
+    ],
+  ])("passes when %s", startingOasdiff, (_change, head) => {
+    expect(ids(releasedProject, head)).toEqual([]);
+  });
+
+  test(
+    "reports nothing of its own when a schema is rewritten as an intersection that accepts the same inputs, which oasdiff still fails",
+    startingOasdiff,
+    () => {
+      const asIntersection = creatingProjectNamed({
+        allOf: [
+          { type: "string", minLength: 1 },
+          { type: "string", maxLength: 100 },
+        ],
+      });
+      expect(found(releasedProject, asIntersection)).toEqual([]);
+      expect(ids(releasedProject, asIntersection)).toEqual([
+        "request-property-all-of-added",
+      ]);
+    },
+  );
+
+  test(
+    "an acknowledged restriction does not cover a further restriction of the same field",
+    startingOasdiff,
+    () => {
+      const [redOrBlue, redOnly] = [["red", "blue"], ["red"]].map((allowed) =>
+        openApiBreakingChanges(
+          releasedProject as never,
+          creatingProjectNamed({ ...projectName, enum: allowed }) as never,
+          oasdiff,
+        ),
+      );
+      const becameEnum = (findings: Finding[] = []) =>
+        findings.filter(({ id }) => id === "request-property-became-enum");
+      expect(
+        becameEnum(redOrBlue).map(({ text }) => withoutDigest(text)),
+      ).toEqual(becameEnum(redOnly).map(({ text }) => withoutDigest(text)));
+      expect(becameEnum(redOrBlue)).toHaveLength(1);
+      expect(
+        judged(
+          redOnly ?? [],
+          (redOrBlue ?? []).map((finding) => ({
+            ...finding,
+            baseTag: "v0.3.0",
+            reason: "Projects are named after their color.",
+          })),
+          "v0.3.0",
+        ).breaking,
+      ).toEqual(redOnly);
+    },
+  );
+});
+
 describe("acknowledged breaking changes", () => {
   const finding: Finding = {
     file: "packages/schema/openapi.json",
@@ -800,6 +1243,20 @@ describe("acknowledged breaking changes", () => {
   });
 });
 
+test("a tool list file must hold tools that each have a name and an input schema", () => {
+  const list = { tools: [{ name: "whoami", inputSchema: { type: "object" } }] };
+  expect(mcpToolListIn(list, "packages/mcp/tools.json")).toEqual(list);
+  for (const malformed of [
+    [],
+    { tools: [{ name: "whoami" }] },
+    { tools: {} },
+  ]) {
+    expect(() => mcpToolListIn(malformed, "packages/mcp/tools.json")).toThrow(
+      "packages/mcp/tools.json must hold `tools`",
+    );
+  }
+});
+
 describe("the MCP check", () => {
   const listTasksInput = {
     type: "object",
@@ -849,9 +1306,166 @@ describe("the MCP check", () => {
 
   function changes(head: McpToolList): string[] {
     return mcpToolBreakingChanges(releasedTools, head).map(
-      ({ id, at, text }) => `${id} at ${at}: ${text}`,
+      ({ id, at, text }) => `${id} at ${at}: ${withoutDigest(text)}`,
     );
   }
+
+  test("a finding's text ends with a digest of the schema before and after, so an acknowledgement covers one change only", () => {
+    const [asString, asBoolean] = ["string", "boolean"].map((type) =>
+      mcpToolBreakingChanges(releasedTools, withProperty("limit", { type })),
+    );
+    expect(asString?.map(({ text }) => withoutDigest(text))).toEqual(
+      asBoolean?.map(({ text }) => withoutDigest(text)),
+    );
+    expect(asString?.[0]?.text).toMatch(/ \[[0-9a-f]{12}\]$/);
+    expect(asString?.[0]?.text).not.toBe(asBoolean?.[0]?.text);
+    expect(
+      judged(
+        asBoolean ?? [],
+        (asString ?? []).map((finding) => ({
+          ...finding,
+          baseTag: "v0.3.0",
+          reason: "Limits are sent as strings now.",
+        })),
+        "v0.3.0",
+      ).breaking,
+    ).toEqual(asBoolean);
+  });
+
+  test("fails when an alternative joins a oneOf and may match what another alternative matches", () => {
+    const setDue = (alternatives: Schema[]): McpToolList => ({
+      tools: [
+        { name: "set_due", inputSchema: { oneOf: alternatives } as never },
+      ],
+    });
+    const released = setDue([{ type: "number" }, { type: "string" }]);
+    expect(
+      mcpToolBreakingChanges(
+        released,
+        setDue([{ type: "number" }, { type: "string" }, { type: "integer" }]),
+      ).map(({ id, text }) => `${id}: ${withoutDigest(text)}`),
+    ).toEqual([
+      'mcp-one-of-alternative-added: the alternative `{"type":"integer"}` joined a `oneOf`, which refuses an input that matches two alternatives',
+    ]);
+    expect(
+      mcpToolBreakingChanges(
+        released,
+        setDue([{ type: "number" }, { type: "string" }, { type: "null" }]),
+      ),
+    ).toEqual([]);
+  });
+
+  function toolTaking(name: string, inputSchema: Schema): McpToolList {
+    return { tools: [{ name, inputSchema: inputSchema as never }] };
+  }
+
+  test("fails when an enum is intersected with one of its literals", () => {
+    const type = {
+      type: "string",
+      enum: ["comment", "handoff", "agent_progress"],
+    };
+    expect(
+      mcpToolBreakingChanges(
+        toolTaking("save_comment", object({ type })),
+        toolTaking(
+          "save_comment",
+          object({
+            type: { allOf: [type, { type: "string", const: "comment" }] },
+          }),
+        ),
+      ).map(({ id, at, text }) => `${id} at ${at}: ${withoutDigest(text)}`),
+    ).toEqual([
+      "mcp-enum-value-removed at save_comment/properties/type: removed the value `handoff`",
+      "mcp-enum-value-removed at save_comment/properties/type: removed the value `agent_progress`",
+    ]);
+  });
+
+  test("fails when a closed object is split into an intersection whose closed member lacks a property", () => {
+    const closed = {
+      type: "object",
+      properties: { taskId: { type: "string" }, body: { type: "string" } },
+      required: ["taskId", "body"],
+      additionalProperties: false,
+    };
+    expect(
+      mcpToolBreakingChanges(
+        toolTaking("save_comment", closed),
+        toolTaking("save_comment", {
+          allOf: [
+            {
+              type: "object",
+              properties: { taskId: { type: "string" } },
+              required: ["taskId"],
+              additionalProperties: false,
+            },
+            {
+              type: "object",
+              properties: { body: { type: "string" } },
+              required: ["body"],
+            },
+          ],
+        }),
+      ).map(({ id }) => id),
+    ).toContain("mcp-schema-changed");
+  });
+
+  test("a finding inside a union whose alternatives changed places carries the whole union before and after, so a further restriction is another finding", () => {
+    const uuid = { type: "string", format: "uuid" };
+    const identifier = { type: "string", pattern: "^[A-Z]+-[0-9]+$" };
+    const getTask = (...alternatives: Schema[]) =>
+      toolTaking("get_task", object({ id: { anyOf: alternatives } }));
+    const [atMostNine, atMostSix] = [9, 6].map((maxLength) =>
+      mcpToolBreakingChanges(
+        getTask(uuid, identifier),
+        getTask({ ...identifier, maxLength }, uuid),
+      ),
+    );
+    expect(atMostNine).not.toEqual([]);
+    expect(atMostNine?.map(({ id }) => id)).toEqual(
+      atMostSix?.map(({ id }) => id),
+    );
+    for (const [index, finding] of (atMostNine ?? []).entries()) {
+      expect(finding.text).not.toBe(atMostSix?.[index]?.text);
+    }
+  });
+
+  test("fails when a oneOf gains a second copy of an alternative it has", () => {
+    const setDue = (alternatives: Schema[]): McpToolList => ({
+      tools: [
+        { name: "set_due", inputSchema: { oneOf: alternatives } as never },
+      ],
+    });
+    expect(
+      mcpToolBreakingChanges(
+        setDue([{ type: "string" }, { type: "number" }]),
+        setDue([{ type: "string" }, { type: "number" }, { type: "string" }]),
+      ).map(({ id }) => id),
+    ).toEqual(["mcp-one-of-alternative-added"]);
+  });
+
+  test("passes when a oneOf of literal alternatives gains one with other literals", () => {
+    const setState = (...literals: string[]): McpToolList => ({
+      tools: [
+        {
+          name: "set_state",
+          inputSchema: {
+            oneOf: literals.map((literal) => ({
+              type: "string",
+              enum: [literal],
+            })),
+          } as never,
+        },
+      ],
+    });
+    expect(
+      mcpToolBreakingChanges(setState("a", "b"), setState("a", "b", "c")),
+    ).toEqual([]);
+    expect(
+      mcpToolBreakingChanges(setState("a", "b"), setState("a", "b", "b")).map(
+        ({ id }) => id,
+      ),
+    ).toEqual(["mcp-one-of-alternative-added"]);
+  });
 
   test("fails when a tool parameter is removed", () => {
     expect(
@@ -1043,7 +1657,7 @@ describe("the MCP check", () => {
             inputSchema: { anyOf: [{ type: "string" }, { type: "null" }] },
           },
         ],
-      }).map(({ id, text }) => `${id}: ${text}`),
+      }).map(({ id, text }) => `${id}: ${withoutDigest(text)}`),
     ).toEqual([
       'mcp-alternative-removed: no longer accepts the alternative `{"type":"integer"}`',
     ]);
@@ -1132,21 +1746,35 @@ describe("the tag the check compares with", () => {
     expect(previousReleaseTag(["v0.1.0"], ["v0.1.0"])).toBeUndefined();
   });
 
-  test("the origin's release tags count unless they are HEAD's own, annotated or not", () => {
+  test("the origin's release tags are read with the commit each points at, annotated or not", () => {
     expect(
-      releaseTagsNotAt(
-        "c0ffee",
+      releaseTagsIn(
         [
           "aaaaaa\trefs/tags/v0.1.0",
           "decade\trefs/tags/v0.1.0^{}",
-          "bbbbbb\trefs/tags/v0.2.0",
-          "c0ffee\trefs/tags/v0.2.0^{}",
           "c0ffee\trefs/tags/v0.3.0",
           "facade\trefs/tags/nightly",
           "",
         ].join("\n"),
       ),
-    ).toEqual(["v0.1.0"]);
+    ).toEqual([
+      { tag: "v0.1.0", commit: "decade" },
+      { tag: "v0.3.0", commit: "c0ffee" },
+    ]);
+  });
+});
+
+describe("what the check prints for the workflow runner", () => {
+  test("a workflow command's data has %, carriage return and line feed escaped", () => {
+    expect(workflowCommandData("100% done\r\n::error::forged")).toBe(
+      "100%25 done%0D%0A::error::forged",
+    );
+  });
+
+  test("a failure line stays on one line", () => {
+    expect(onOneLine("first\n::warning::forged\rlast")).toBe(
+      "first%0A::warning::forged%0Dlast",
+    );
   });
 });
 
@@ -1357,12 +1985,131 @@ describe("the command in a repository", () => {
       const inCi = check(clone, { CI: "true" });
       expect(inCi.status).toBe(1);
       expect(inCi.output).toContain(
-        "The repository has the release tags v0.3.0, but none of them is merged into HEAD here",
+        "HEAD contains the origin's release tags v0.3.0, but this checkout does not have them, so the check would compare with nothing.",
       );
       expect(check(clone)).toEqual({
         status: 0,
         output: "No earlier release tag, so there is no API to compare with.\n",
       });
+    },
+  );
+
+  test(
+    "in CI, a clone that lacks the origin's newest release tag exits 1 instead of comparing with an older release",
+    startingOasdiff,
+    () => {
+      const origin = repositoryAt(released);
+      git(origin, "tag", "v0.3.0");
+      commit(origin, { [openApiFile]: documentOf(withDueOn) });
+      git(origin, "tag", "--annotate", "--message", "0.4.0", "v0.4.0");
+      commit(origin, {});
+      const clone = join(temporaryDirectory(), "clone");
+      git(origin, "clone", "--quiet", `file://${origin}`, clone);
+      expect(check(clone, { CI: "true" })).toEqual({
+        status: 0,
+        output: "No breaking API change since v0.4.0.\n",
+      });
+
+      git(clone, "tag", "--delete", "v0.4.0");
+      const inCi = check(clone, { CI: "true" });
+      expect(inCi.status).toBe(1);
+      expect(inCi.output).toContain(
+        "HEAD contains the origin's release tags v0.4.0, but this checkout does not have them, so the check would compare with v0.3.0.",
+      );
+      expect(check(clone)).toEqual({
+        status: 0,
+        output: "No breaking API change since v0.3.0.\n",
+      });
+    },
+  );
+
+  test(
+    "in CI, a release tag on a later commit of the origin that HEAD does not contain is no error",
+    startingOasdiff,
+    () => {
+      const origin = repositoryAt(released);
+      git(origin, "tag", "v0.3.0");
+      commit(origin, {});
+      const clone = join(temporaryDirectory(), "clone");
+      git(origin, "clone", "--quiet", `file://${origin}`, clone);
+      commit(origin, {});
+      git(origin, "tag", "v0.4.0");
+      expect(check(clone, { CI: "true" })).toEqual({
+        status: 0,
+        output: "No breaking API change since v0.3.0.\n",
+      });
+    },
+  );
+
+  test(
+    "the tool list kept for v0.3.0 is the base while it has the pinned digest, and an altered one exits 1",
+    startingOasdiff,
+    () => {
+      const keptFile = "packages/mcp/tools.v0.3.0.json";
+      const kept = JSON.parse(
+        readFileSync(new URL(`../${keptFile}`, import.meta.url), "utf8"),
+      );
+      const repository = temporaryDirectory();
+      git(repository, "init", "--quiet", "--initial-branch", "main");
+      mkdirSync(join(repository, "scripts"));
+      copyFileSync(script, join(repository, "scripts/api-check.ts"));
+      commit(repository, { [openApiFile]: documentOf(released) });
+      git(repository, "tag", "v0.3.0");
+      mkdirSync(join(repository, "packages/mcp"), { recursive: true });
+      copyFileSync(
+        fileURLToPath(new URL(`../${keptFile}`, import.meta.url)),
+        join(repository, keptFile),
+      );
+      commit(repository, { [toolsFile]: kept });
+      expect(check(repository)).toEqual({
+        status: 0,
+        output: "No breaking API change since v0.3.0.\n",
+      });
+
+      const withoutWhoami = {
+        tools: kept.tools.filter(
+          ({ name }: { name: string }) => name !== "whoami",
+        ),
+      };
+      commit(repository, { [toolsFile]: withoutWhoami });
+      const removed = check(repository);
+      expect(removed.status).toBe(1);
+      expect(removed.output).toContain("(mcp-tool-removed)");
+
+      commit(repository, { [keptFile]: withoutWhoami });
+      const altered = check(repository);
+      expect(altered.status).toBe(1);
+      expect(altered.output).toContain(
+        "packages/mcp/tools.v0.3.0.json is not the tool list generated from v0.3.0",
+      );
+    },
+  );
+
+  test(
+    "an acknowledgement's reason cannot start a workflow command of its own",
+    startingOasdiff,
+    () => {
+      const repository = repositoryAt(released);
+      git(repository, "tag", "v0.3.0");
+      commit(repository, {
+        [toolsFile]: { tools: [] },
+        "packages/schema/api-breaking-acknowledged.json": [
+          {
+            baseTag: "v0.3.0",
+            file: toolsFile,
+            id: "mcp-tool-removed",
+            at: "whoami",
+            text: "removed the tool without deprecation",
+            reason: "100% unused.\n::error::forged",
+          },
+        ],
+      });
+      const { status, output } = check(repository, { GITHUB_ACTIONS: "true" });
+      expect(status).toBe(0);
+      expect(output.split("\n")[0]).toMatch(
+        /Reason: 100%25 unused\.%0A::error::forged$/,
+      );
+      expect(output.split("\n")).toHaveLength(3);
     },
   );
 

@@ -13,6 +13,7 @@ import {
 } from "../../../scripts/api-check.ts";
 import { ActorId } from "../src/actors.ts";
 import { deprecated } from "../src/deprecation.ts";
+import { DueOn } from "../src/tasks.ts";
 
 const startingOasdiff = 120_000;
 
@@ -32,6 +33,7 @@ function documentWhoseTaskHas(shape: z.ZodRawShape) {
   const task = z.object(shape).openapi("Task");
   const inJson = { content: { "application/json": { schema: task } } };
   const registry = new OpenAPIRegistry();
+  registry.register("DueOn", DueOn);
   registry.registerPath(
     createRoute({
       method: "put",
@@ -95,7 +97,94 @@ test("the API check fails when that property is removed with no release that dep
   timeout: startingOasdiff,
 }, () => {
   expect(breakingChangeIds(released, removed).sort()).toEqual([
+    "request-input-property-removed",
     "request-property-removed",
     "response-optional-property-removed",
   ]);
+});
+
+function documentWhoseTasksPageBy(cursor: z.ZodType) {
+  const registry = new OpenAPIRegistry();
+  registry.registerPath(
+    createRoute({
+      method: "get",
+      path: "/api/v1/tasks",
+      operationId: "listTasks",
+      request: { query: z.object({ cursor }) },
+      responses: { 200: { description: "The tasks." } },
+    }),
+  );
+  return JSON.parse(
+    JSON.stringify(
+      new OpenApiGeneratorV31(registry.definitions).generateDocument({
+        openapi: "3.1.0",
+        info: { title: "Tasks", version: "1" },
+      }),
+    ),
+  );
+}
+
+test("the API check fails when the cursor parameter is intersected with a maximum length, which the generator writes as allOf", {
+  timeout: startingOasdiff,
+}, () => {
+  const intersected = documentWhoseTasksPageBy(
+    z.intersection(z.string().min(1), z.string().max(10)).optional(),
+  );
+  expect(
+    intersected.paths["/api/v1/tasks"].get.parameters[0].schema.allOf,
+  ).toHaveLength(2);
+  expect(
+    breakingChangeIds(
+      documentWhoseTasksPageBy(z.string().min(1).optional()),
+      intersected,
+    ),
+  ).toContain("request-input-constraint-tightened");
+});
+
+const releasedWithDueOn = documentWhoseTaskHas({
+  delegateId: ActorId,
+  dueOn: z.nullable(DueOn),
+});
+const deprecatingDueOn = documentWhoseTaskHas({
+  delegateId: ActorId,
+  dueOn: deprecated(z.nullable(DueOn), "dueDate"),
+});
+
+test("a nullable property that refers to a named schema is generated as a wrapped reference, and inline once it is deprecated", () => {
+  expect(releasedWithDueOn.components.schemas.Task.properties.dueOn).toEqual({
+    allOf: [
+      { $ref: "#/components/schemas/DueOn" },
+      { type: ["string", "null"] },
+    ],
+  });
+  expect(deprecatingDueOn.components.schemas.Task.properties.dueOn).toEqual({
+    type: ["string", "null"],
+    format: "date",
+    example: "2026-12-31",
+    deprecated: true,
+    description: "Deprecated: use `dueDate` instead.",
+  });
+});
+
+test("the API check passes when a nullable property that refers to a named schema is deprecated", {
+  timeout: startingOasdiff,
+}, () => {
+  expect(breakingChangeIds(releasedWithDueOn, deprecatingDueOn)).toEqual([]);
+});
+
+test("the API check passes when that nullable property is removed after a release deprecated it", {
+  timeout: startingOasdiff,
+}, () => {
+  expect(breakingChangeIds(deprecatingDueOn, removed)).toEqual([]);
+});
+
+test("the API check fails when that nullable property stops accepting null", {
+  timeout: startingOasdiff,
+}, () => {
+  expect(
+    breakingChangeIds(
+      releasedWithDueOn,
+      documentWhoseTaskHas({ delegateId: ActorId, dueOn: DueOn }),
+    ),
+  ).not.toEqual([]);
 });
