@@ -1,7 +1,7 @@
 import dns from "node:dns";
 import https from "node:https";
 import { syncBuiltinESMExports } from "node:module";
-import { IdentityProvider, IssuerUrl } from "@resolay/schema";
+import { IssuerUrl, OidcIdentityProvider } from "@resolay/schema";
 import {
   afterAll,
   beforeAll,
@@ -12,7 +12,12 @@ import {
   test,
   vi,
 } from "vitest";
-import { endpointFromFields, presets } from "../src/auth/sso/presets.ts";
+import {
+  type OidcPreset,
+  oidcEndpointOf,
+  presetFieldValues,
+  presets,
+} from "../src/auth/sso/presets.ts";
 import { type Credentials, publicUrl, send } from "./client.ts";
 import {
   type FakeOidcProvider,
@@ -37,6 +42,20 @@ import {
 } from "./sso-round-trip.ts";
 
 const domain = "acme.okta.example.test";
+
+function oidcPreset(id: keyof typeof presets): OidcPreset {
+  const preset = presets[id];
+  if (preset.protocol !== "oidc") throw new Error(`${id} is not OIDC`);
+  return preset;
+}
+
+function endpointFromFields(
+  preset: OidcPreset,
+  fields: Record<string, string>,
+) {
+  const parsed = presetFieldValues(preset, fields);
+  return parsed.valid ? oidcEndpointOf(preset, parsed.values) : parsed;
+}
 
 function routeProviderToLoopback(provider: FakeOidcProvider) {
   const { hostname, port } = new URL(provider.listeningOrigin);
@@ -71,7 +90,7 @@ function routeProviderToLoopback(provider: FakeOidcProvider) {
 }
 
 function oktaIssuer(fields: Record<string, string>) {
-  const derived = endpointFromFields(presets["okta-oidc"], {
+  const derived = endpointFromFields(oidcPreset("okta-oidc"), {
     clientId: "resolay-client",
     clientSecret: "client-secret-value",
     ...fields,
@@ -176,7 +195,7 @@ describe("the Okta preset derives the issuer from the Okta domain and the author
 test("field values that pass their own checks but give an issuer that is not a valid URL are refused as a validation error at fields, not thrown", () => {
   const derived = endpointFromFields(
     {
-      ...presets["generic-oidc"],
+      ...oidcPreset("generic-oidc"),
       fields: [{ name: "host", label: "Host", help: "", kind: "text" }],
       toConfig: ({ host }) => ({
         issuer: IssuerUrl.parse(`https://${host}`),
@@ -243,7 +262,7 @@ test("the Okta preset sends the secret with HTTP Basic to a provider that only a
     );
     expect(created.status).toBe(201);
     expect(
-      IdentityProvider.parse(created.body).config.tokenEndpointAuthMethod,
+      OidcIdentityProvider.parse(created.body).config.tokenEndpointAuthMethod,
     ).toBe("client_secret_basic");
     okta.signInAs(nora);
     const attempt = await ssoRoundTrip(workspace.app, {
@@ -306,7 +325,7 @@ describe.each(authorizationServers)(
     describe.each(presetsUnderTest)("single sign-on with $name", (subject) => {
       async function workspaceWithSso(
         settings: Record<string, unknown> = {},
-      ): Promise<Workspace & { provider: IdentityProvider }> {
+      ): Promise<Workspace & { provider: OidcIdentityProvider }> {
         const workspace = await setUpWorkspace();
         const created = await send(
           workspace.app,
@@ -324,7 +343,10 @@ describe.each(authorizationServers)(
           },
         );
         expect(created.status).toBe(201);
-        return { ...workspace, provider: IdentityProvider.parse(created.body) };
+        return {
+          ...workspace,
+          provider: OidcIdentityProvider.parse(created.body),
+        };
       }
 
       test("the provider is stored with the Okta issuer and the standard scopes and claims, with email trust never by default for the Okta preset and claim for Generic OIDC", async () => {
