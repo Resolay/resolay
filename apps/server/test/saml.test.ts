@@ -26,6 +26,7 @@ import {
   type TestApp,
 } from "./client.ts";
 import {
+  emailNameIdFormat,
   encoded,
   type FakeSamlIdp,
   fakeSamlIdp,
@@ -1832,7 +1833,7 @@ describe("a SAML provider's configuration", () => {
     expect(pasted.status).toBe(200);
   });
 
-  test("the SP metadata names the entity ID, the ACS with the HTTP-POST binding, and the emailAddress NameID format, unsigned", async () => {
+  test("the SP metadata advertises the persistent NameID format and not emailAddress", async () => {
     const workspace = await workspaceWithSaml();
     const response = await workspace.app.request(
       `/api/v1/auth/saml/${slug}/metadata`,
@@ -1849,8 +1850,9 @@ describe("a SAML provider's configuration", () => {
       ),
     );
     expect(xml).toContain(
-      "<NameIDFormat>urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress</NameIDFormat>",
+      `<NameIDFormat>${persistentNameIdFormat}</NameIDFormat>`,
     );
+    expect(xml).not.toContain(emailNameIdFormat);
     expect(xml).toContain('WantAssertionsSigned="true"');
     expect(xml).not.toContain("Signature");
     expect(xml).not.toContain("KeyDescriptor");

@@ -22,6 +22,8 @@ const databaseClockGraceMs = acceptedClockSkewMs;
 
 const emailNameIdFormat =
   "urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress";
+const persistentNameIdFormat =
+  "urn:oasis:names:tc:SAML:2.0:nameid-format:persistent";
 const bearerMethod = "urn:oasis:names:tc:SAML:2.0:cm:bearer";
 
 function requestStore(db: Database, providerId: string): CacheProvider {
@@ -140,7 +142,7 @@ export function serviceProviderMetadata(
   return generateServiceProviderMetadata({
     issuer: provider.config.spEntityId,
     callbackUrl: samlAcsUrl(publicUrl, provider.slug).href,
-    identifierFormat: emailNameIdFormat,
+    identifierFormat: persistentNameIdFormat,
     wantAssertionsSigned: true,
   });
 }

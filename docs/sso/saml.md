@@ -6,19 +6,19 @@ Resolay does not sign its requests, does not accept encrypted assertions, and ha
 
 ## Service provider values
 
-Pick the provider's slug first, such as `okta`. The slug is part of every URL below. `<public url>` is your `RESOLAY_PUBLIC_URL`.
+Pick the provider's slug first, such as `okta`. The slug is part of every URL below.
 
-| Value                                                   | URL                                             |
-| ------------------------------------------------------- | ----------------------------------------------- |
-| Assertion consumer service (ACS) URL, HTTP-POST binding | `<public url>/api/v1/auth/saml/<slug>/acs`      |
-| Entity ID and audience                                  | `<public url>/api/v1/auth/saml/<slug>/metadata` |
-| Sign-in start URL                                       | `<public url>/api/v1/auth/saml/<slug>/start`    |
+| Value                                                   | URL                                                     |
+| ------------------------------------------------------- | ------------------------------------------------------- |
+| Assertion consumer service (ACS) URL, HTTP-POST binding | `<RESOLAY_PUBLIC_URL>/api/v1/auth/saml/<slug>/acs`      |
+| Metadata URL                                            | `<RESOLAY_PUBLIC_URL>/api/v1/auth/saml/<slug>/metadata` |
+| Sign-in start URL                                       | `<RESOLAY_PUBLIC_URL>/api/v1/auth/saml/<slug>/start`    |
 
-The entity ID URL also serves Resolay's metadata XML. The metadata is unsigned and names the `emailAddress` NameID format.
+The unsigned metadata advertises the persistent NameID format (`urn:oasis:names:tc:SAML:2.0:nameid-format:persistent`). Use the provider's stored **SP entity ID** (`config.spEntityId`) as the audience. It starts out equal to the metadata URL.
 
 SAML sign-in needs an `https` public URL. The cookie that ties a response to the browser is `Secure` and `SameSite=None`, and browsers drop such a cookie over plain `http`. Resolay refuses to enable a SAML provider while `RESOLAY_PUBLIC_URL` is plain `http`, except on `localhost`, addresses in `127.0.0.0/8`, and `[::1]`.
 
-Resolay stores the entity ID when you create the provider. If you change `RESOLAY_PUBLIC_URL`, keep the existing provider: its stored entity ID remains the audience Resolay checks, and the identity provider can keep that old entity ID. Update the ACS URL at the identity provider to `<new public url>/api/v1/auth/saml/<slug>/acs`. The metadata served at the new URL names the stored entity ID and the new ACS URL.
+If you change `RESOLAY_PUBLIC_URL`, keep the existing provider and continue using its stored SP entity ID as the audience. Update the ACS URL at the identity provider and any separate **Recipient** and **Destination** fields to the new ACS URL. Update any bookmarks or other sign-in start URLs, such as the Okta Bookmark App URL. The metadata at the new URL contains the stored entity ID and the new ACS URL.
 
 ## Okta
 
@@ -28,7 +28,7 @@ Resolay stores the entity ID when you create the provider. If you change `RESOLA
 4. Enter a name, then click **Next**.
 5. Enter these SAML settings:
    - **Single sign-on URL**: the ACS URL.
-   - **Audience URI (SP Entity ID)**: the entity ID URL.
+   - **Audience URI (SP Entity ID)**: the stored SP entity ID.
    - **Name ID format**: **Unspecified**.
    - **Application username format**: **Custom**. Enter `user.getInternalProperty("id")` as the expression for the application username.
    - **Attribute Statements (optional)**: a statement named `email` with the value `user.email`, and a statement named `name` with the value `user.firstName + " " + user.lastName`.
@@ -37,7 +37,7 @@ Resolay stores the entity ID when you create the provider. If you change `RESOLA
 8. Assign the app integration to the people who use Resolay.
 9. On the **Sign On** tab, copy the **Metadata URL**. Use it as `fields.metadata` when you [add the provider to Resolay](#add-the-provider-to-resolay).
 
-Okta's statement names match Resolay's default attribute names, so `attributes` can stay `{ "email": "email", "name": "name" }`.
+Okta labels the section optional. With this NameID setup, the `email` statement is required for just-in-time (JIT) provisioning and matching invites. When the NameID has no linked identity and no valid email attribute is available, Resolay refuses sign-in with `email-missing` before attempting any email-based match or provisioning. Okta's statement names match Resolay's defaults, so `attributes` can stay `{ "email": "email", "name": "name" }`.
 
 Okta sends the user ID as the stable NameID and the email and name as attributes. An email address can be reassigned to another person; if it were used as the NameID, Resolay would resolve the linked identity before checking email trust, allowing the new holder to reach the previous holder's account.
 
@@ -62,9 +62,10 @@ These steps follow Authentik 2026.11.
 3. Select **SAML Provider** as the **Provider Type**, then click **Next**.
 4. On the **Configure SAML Provider** page, under **Protocol settings**, enter these values:
    - **ACS URL**: the ACS URL.
-   - **Audience**: the entity ID URL.
+   - **Audience**: the stored SP entity ID.
 5. Under **Advanced protocol settings**, enter these values:
-   - **Signing Certificate**: a certificate. Authentik selects one by itself only when exactly one certificate is usable.
+   - Select an RSA certificate under **Signing Certificate**. Authentik selects a certificate automatically when exactly one is usable.
+   - Use RSA-SHA256 for signing and SHA-256 for the **Digest algorithm**. See [Authentik's signing certificate settings](https://docs.goauthentik.io/add-secure-apps/providers/saml/#signing-certificates).
    - **Sign assertions**: on. Authentik turns it on by default.
    - **Sign responses**: on. Authentik turns it off by default, and Resolay refuses an unsigned response.
    - **Encryption Certificate**: empty.
@@ -110,7 +111,7 @@ The tile then opens the start URL, and Resolay sends the request that Authentik 
 Configure the identity provider with these values:
 
 - Send the response with the HTTP-POST binding to the ACS URL.
-- Use the entity ID URL as the audience. If the identity provider imports metadata, give it the entity ID URL.
+- Use the provider's stored `config.spEntityId`, shown as **SP entity ID** in the admin UI, as the audience. If the identity provider imports metadata, use the current metadata URL `<RESOLAY_PUBLIC_URL>/api/v1/auth/saml/<slug>/metadata`. After importing into Authentik, verify that **Default NameID Policy** is **Persistent**.
 - Sign the response and sign the assertion with RSA-SHA256 and SHA-256 digests. RSA-SHA512 with SHA-512 digests and RSA-PSS with SHA-256 also work. Resolay refuses SHA-1 and every other algorithm.
 - Do not encrypt the assertion.
 - Send a NameID that stays the same for a person. Any format works.
@@ -163,7 +164,7 @@ With either setting, Resolay never links an admin account by email. An admin sig
 
 ## Link a SAML identity
 
-SAML linking finishes only in the session that started it. If a different session tries to finish the link, Resolay refuses it with `session-changed`.
+SAML linking finishes only in the session that started it. After the ACS accepts the response and matches it to the link request, Resolay checks that session before handing off to the link endpoint. The link endpoint checks the session again before finishing.
 
 ## Sign-in started at the identity provider
 
@@ -177,22 +178,21 @@ With `allowIdpInitiated` set to `false`, Resolay refuses such a response with "T
 
 Resolay refuses a response unless all of these hold:
 
-- A certificate from the identity provider's metadata signs the response.
-- A certificate from the identity provider's metadata signs the assertion. No setting relaxes this check.
-- Both signatures use RSA-SHA256, RSA-SHA512, or RSA-PSS with SHA-256 (`sha256-rsa-MGF1`), and their digests use SHA-256 or SHA-512. Resolay refuses every other algorithm, including SHA-1 signatures and SHA-1 digests.
+- The response decodes to well-formed XML.
+- The response contains exactly one unencrypted assertion with an `ID`.
+- Certificates from the identity provider's metadata sign both the response and the assertion. The signatures use RSA-SHA256, RSA-SHA512, or RSA-PSS with SHA-256 (`sha256-rsa-MGF1`), and the digests use SHA-256 or SHA-512.
+- The assertion's `Issuer` equals the identity provider's entity ID. The response's `Issuer`, when present, must match it too.
+- The assertion's audience matches the provider's stored SP entity ID (`config.spEntityId`).
+- The response's `Destination` is the current ACS URL.
+- The assertion contains exactly one `Subject` with exactly one nonblank `NameID`.
+- At least one bearer `SubjectConfirmation` names the current ACS URL as `Recipient`. Its `NotOnOrAfter` is required and still valid, and its `NotBefore` is satisfied when present. Its `InResponseTo` matches the response's, or both omit it. No subject confirmation names a different `Recipient`.
 - The assertion contains at least one `AuthnStatement`.
-- The assertion's issuer is the entity ID from the metadata.
-- The audience is Resolay's entity ID URL.
-- The response's `Destination` is the ACS URL.
-- One bearer subject confirmation names the ACS URL as `Recipient`, is within its own `NotOnOrAfter`, and answers the same request as the response. No subject confirmation names another `Recipient`.
-- The current time is within `NotBefore` and `NotOnOrAfter`, with 60 seconds of clock skew.
-- The assertion is at most 5 minutes old, allowing 60 seconds of clock skew.
-- Resolay has not accepted this assertion ID before.
-- `InResponseTo` names a pending request that this Resolay instance issued in the last 10 minutes.
-- The browser that sends the response is the browser that started the request.
+- The assertion is within its `Conditions` time window and at most 5 minutes old based on its `IssueInstant`. Resolay allows 60 seconds of clock skew for these checks and the bearer confirmation's time window.
+- The assertion ID is new for this provider. Resolay can record the ID even when a later check refuses the response.
+- For a response that answers a request, `InResponseTo` names a pending request for this provider from the last 10 minutes, and the response arrives in the same browser with the matching flow cookie.
 
-The last two checks apply to a response that answers a request. A response that answers no request has no `InResponseTo`, and Resolay accepts it only while `allowIdpInitiated` is `true`.
+A response that answers no request has no `InResponseTo`. Resolay accepts it only for sign-in and only while `allowIdpInitiated` is `true`.
 
-A refused sign-in returns the browser to the sign-in page, which shows the reason. A refused link returns to **Security & access** with the reason if the starting session is intact; otherwise it goes to the sign-in page with `session-changed`.
+A refused sign-in goes to the sign-in page with its denial reason. A refused link goes to **Security & access** with its reason while the starting session is intact. Without that session, early refusals such as `provider-disabled` or `response-refused` go to the sign-in page with their original reason. If the response passes validation and matches the link request but the starting session has ended, Resolay redirects to the sign-in page with `session-changed`. The link endpoint uses that same reason if the session changes before the link completes.
 
-A response that is refused after its request was matched also uses up that request. For example, if another browser posts the response, the person must start sign-in again.
+Resolay consumes the pending request before checking the browser's flow cookie. A refusal at that point, such as `state-mismatch`, requires starting a new request.
