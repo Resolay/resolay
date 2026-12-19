@@ -291,6 +291,25 @@ test("the Inbox link shows the unread count and drops it once everything is read
   ).toBeVisible();
 });
 
+test.describe("while more unread notifications exist than one page holds", () => {
+  test.use({ serviceWorkers: "block" });
+
+  test("the Inbox link shows 99+ unread", async ({ page }) => {
+    const { reader } = await setUp();
+    await page.route(
+      "**/api/v1/notifications?unreadOnly=true&limit=100",
+      (route) => route.fulfill({ json: { data: [], nextCursor: "next" } }),
+    );
+
+    await signIn(page, reader.credentials);
+    await expect(
+      page
+        .getByRole("navigation", { name: "Main" })
+        .getByRole("link", { name: "Inbox 99+ unread" }),
+    ).toBeVisible();
+  });
+});
+
 test("a person subscribes to a task and unsubscribes again, and each choice holds after a reload", async ({
   page,
 }) => {

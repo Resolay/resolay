@@ -8,6 +8,7 @@ import {
   type KeyPress,
   newestShownId,
   snoozeChoices,
+  unreadBadgeOf,
 } from "./inbox.ts";
 
 function press(code: string, modifiers: Partial<KeyPress> = {}): KeyPress {
@@ -167,6 +168,29 @@ describe("newestShownId", () => {
 
   test("names nothing when nothing is shown", () => {
     expect(newestShownId([])).toBeNull();
+  });
+});
+
+describe("unreadBadgeOf", () => {
+  const rows = (count: number) => Array.from({ length: count }, () => ({}));
+
+  test("shows no badge when nothing is unread", () => {
+    expect(unreadBadgeOf({ data: [], nextCursor: null })).toBeNull();
+  });
+
+  test.each([
+    [1, "1"],
+    [99, "99"],
+  ])("shows the exact count for %i unread", (count, badge) => {
+    expect(unreadBadgeOf({ data: rows(count), nextCursor: null })).toBe(badge);
+  });
+
+  test("shows 99+ for a full page of 100 unread, even when no further page follows", () => {
+    expect(unreadBadgeOf({ data: rows(100), nextCursor: null })).toBe("99+");
+  });
+
+  test("shows 99+ when the server says more unread follow", () => {
+    expect(unreadBadgeOf({ data: rows(5), nextCursor: "next" })).toBe("99+");
   });
 });
 

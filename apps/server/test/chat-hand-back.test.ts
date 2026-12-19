@@ -29,7 +29,7 @@ async function call(
   return { status: response.status, body: await response.json() };
 }
 
-test("v1 exit criterion 7: a hand-back posts exactly one message to the user's personal Discord and Slack channels, naming the task and the note, linking to the task, and pinging nobody for @everyone in the title", async () => {
+test("a hand-back posts exactly one message to the user's personal Discord and Slack channels, naming the task and the note, linking to the task, and pinging nobody for @everyone in the title", async () => {
   const workspace = await setUpWorkspace();
   const mia = await person(workspace, "mia");
   const project = await projectWithStatuses(workspace, mia.credentials, "ENG");
