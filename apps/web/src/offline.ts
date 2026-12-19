@@ -108,6 +108,38 @@ export function savedAnswerReasonOf(
   return reason === "network" || reason === "server" ? reason : null;
 }
 
+export async function savedAnswerInTheSameSession({
+  lookUp,
+  sessionChanged,
+  reason,
+}: {
+  lookUp: () => Promise<Response | undefined>;
+  sessionChanged: () => boolean;
+  reason: SavedAnswerReason;
+}): Promise<Response | null> {
+  const saved = await lookUp().catch(() => undefined);
+  if (saved === undefined || sessionChanged()) return null;
+  return savedAnswerBecause(saved, reason);
+}
+
+export async function answerNetworkFirst(
+  fromTheNetwork: () => Promise<Response>,
+  saved: (reason: SavedAnswerReason) => Promise<Response | null>,
+): Promise<{ response: Response; savable: boolean }> {
+  let response: Response;
+  try {
+    response = withoutSavedAnswerHeader(await fromTheNetwork());
+  } catch (networkError) {
+    const fallback = await saved("network");
+    if (fallback === null) throw networkError;
+    return { response: fallback, savable: false };
+  }
+  if (isServerError(response.status)) {
+    return { response: (await saved("server")) ?? response, savable: false };
+  }
+  return { response, savable: true };
+}
+
 export function openTask(
   order: readonly string[],
   ref: string,

@@ -13,7 +13,7 @@ export type SentRequest = number;
 export type Evidence =
   | { kind: "network-failure"; request: SentRequest }
   | { kind: "saved-answer"; reason: SavedAnswerReason; request: SentRequest }
-  | { kind: "network-answer"; status: number }
+  | { kind: "network-answer"; status: number; request: SentRequest }
   | { kind: "browser-online" };
 
 export function workerSavesTheRequest(
@@ -37,7 +37,7 @@ export function evidenceOf(
     ? savedAnswerReasonOf(response)
     : null;
   return reason === null
-    ? { kind: "network-answer", status: response.status }
+    ? { kind: "network-answer", status: response.status, request }
     : { kind: "saved-answer", reason, request };
 }
 
@@ -64,10 +64,17 @@ export function createConnectivity(browserIsOnline: () => boolean) {
         }
         return;
       case "network-answer":
-        apply({ kind: "browser-online" });
+        networkDown = false;
+        lastSentBeforeTheNetworkAnswered = Math.max(
+          lastSentBeforeTheNetworkAnswered,
+          evidence.request,
+        );
         if (!isServerError(evidence.status)) {
           serverNotResponding = false;
-          lastSentBeforeTheServerAnswered = requestsSent;
+          lastSentBeforeTheServerAnswered = Math.max(
+            lastSentBeforeTheServerAnswered,
+            evidence.request,
+          );
         }
         return;
       case "browser-online":

@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import {
+  answerNetworkFirst,
   changesSession,
   isServerError,
   type OfflineRequest,
@@ -8,6 +9,7 @@ import {
   openTask,
   savedAnswerBecause,
   savedAnswerHeader,
+  savedAnswerInTheSameSession,
   savedAnswerReasonOf,
   withoutSavedAnswerHeader,
 } from "./offline.ts";
@@ -220,6 +222,140 @@ describe("the saved answer header", () => {
       expect(savedAnswerReasonOf(new Response(null))).toBeNull();
     },
   );
+});
+
+describe("a saved answer as a fallback", () => {
+  const saved = () => Response.json({ title: "Pack the tent" });
+  const sameSession = () => false;
+
+  test("the saved answer is returned with its reason while the session is the one the request started in", async () => {
+    const fallback = await savedAnswerInTheSameSession({
+      lookUp: async () => saved(),
+      sessionChanged: sameSession,
+      reason: "server",
+    });
+    expect(fallback && savedAnswerReasonOf(fallback)).toBe("server");
+  });
+
+  test("nothing saved is a miss", async () => {
+    expect(
+      await savedAnswerInTheSameSession({
+        lookUp: async () => undefined,
+        sessionChanged: sameSession,
+        reason: "network",
+      }),
+    ).toBeNull();
+  });
+
+  test("a session that changes while the cache is being read is a miss, so another person's saved answer is never returned", async () => {
+    let session = 1;
+    const startedIn = session;
+    let finishTheLookup = (_: Response) => {};
+    const fallback = savedAnswerInTheSameSession({
+      lookUp: () =>
+        new Promise<Response>((resolve) => {
+          finishTheLookup = resolve;
+        }),
+      sessionChanged: () => startedIn !== session,
+      reason: "server",
+    });
+    session += 1;
+    finishTheLookup(saved());
+    expect(await fallback).toBeNull();
+  });
+
+  test("a cache that cannot be read is a miss", async () => {
+    expect(
+      await savedAnswerInTheSameSession({
+        lookUp: () => Promise.reject(new Error("The cache is unavailable")),
+        sessionChanged: sameSession,
+        reason: "server",
+      }),
+    ).toBeNull();
+  });
+});
+
+describe("answering from the network first", () => {
+  const unreadableCache = (reason: "network" | "server") =>
+    savedAnswerInTheSameSession({
+      lookUp: () => Promise.reject(new Error("The cache is unavailable")),
+      sessionChanged: () => false,
+      reason,
+    });
+  const savedTent = async (reason: "network" | "server") =>
+    savedAnswerBecause(Response.json({ title: "Pack the tent" }), reason);
+  const forgedUnavailable = () =>
+    Response.json(
+      { title: "Service unavailable" },
+      { status: 503, headers: { [savedAnswerHeader]: "network" } },
+    );
+
+  test("an answer that is not a 5xx is returned without the header and is savable", async () => {
+    const { response, savable } = await answerNetworkFirst(
+      async () =>
+        new Response("fresh", { headers: { [savedAnswerHeader]: "server" } }),
+      savedTent,
+    );
+    expect(savable).toBe(true);
+    expect(response.headers.has(savedAnswerHeader)).toBe(false);
+    expect(await response.text()).toBe("fresh");
+  });
+
+  test("a 5xx with a saved answer returns the saved answer marked server, and the 5xx is not savable", async () => {
+    const { response, savable } = await answerNetworkFirst(
+      async () => forgedUnavailable(),
+      savedTent,
+    );
+    expect(savable).toBe(false);
+    expect(response.status).toBe(200);
+    expect(savedAnswerReasonOf(response)).toBe("server");
+  });
+
+  test("a network failure with a saved answer returns the saved answer marked network", async () => {
+    const { response, savable } = await answerNetworkFirst(
+      () => Promise.reject(new TypeError("Failed to fetch")),
+      savedTent,
+    );
+    expect(savable).toBe(false);
+    expect(savedAnswerReasonOf(response)).toBe("network");
+  });
+
+  test("a 5xx without a saved answer passes through with its status and body, without the header, and is not savable", async () => {
+    const { response, savable } = await answerNetworkFirst(
+      async () => forgedUnavailable(),
+      async () => null,
+    );
+    expect(savable).toBe(false);
+    expect(response.status).toBe(503);
+    expect(response.headers.has(savedAnswerHeader)).toBe(false);
+    expect(await response.json()).toEqual({ title: "Service unavailable" });
+  });
+
+  test("a network failure without a saved answer rejects with the network's own error", async () => {
+    const networkError = new TypeError("Failed to fetch");
+    await expect(
+      answerNetworkFirst(
+        () => Promise.reject(networkError),
+        async () => null,
+      ),
+    ).rejects.toBe(networkError);
+  });
+
+  test("a 5xx while the cache cannot be read passes the 5xx through instead of failing the request", async () => {
+    const { response } = await answerNetworkFirst(
+      async () => forgedUnavailable(),
+      unreadableCache,
+    );
+    expect(response.status).toBe(503);
+    expect(response.headers.has(savedAnswerHeader)).toBe(false);
+  });
+
+  test("a network failure while the cache cannot be read rejects with the network's own error, not the cache's", async () => {
+    const networkError = new TypeError("Failed to fetch");
+    await expect(
+      answerNetworkFirst(() => Promise.reject(networkError), unreadableCache),
+    ).rejects.toBe(networkError);
+  });
 });
 
 describe("isServerError", () => {

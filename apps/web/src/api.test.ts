@@ -231,11 +231,34 @@ describe("apiFetch", () => {
   test("init's GET overrides a Request's write method, so the read is sent while offline", async () => {
     inABrowser({ onLine: false });
     const send = answers(200);
-    await apiFetch(new Request(`${origin}${tasksUrl}`, comment), {
-      method: "get",
-      body: null,
+    await apiFetch(new Request(`${origin}${tasksUrl}`, { method: "POST" }), {
+      method: "GET",
     });
     expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  test("a request that cannot be built, such as a GET with a body, fails before it is sent and is not a network failure", async () => {
+    inABrowser();
+    const send = answers(200);
+    await expect(
+      apiFetch(tasksUrl, { method: "GET", body: "{}" }),
+    ).rejects.toBeInstanceOf(TypeError);
+    expect(send).not.toHaveBeenCalled();
+    expect(connectivity.current()).toBe("online");
+  });
+
+  test("a request aborted through its signal is not a network failure, whatever the abort reason is", async () => {
+    inABrowser();
+    const aborting = new AbortController();
+    const reason = new TypeError("Left the page");
+    theNetwork(() => {
+      aborting.abort(reason);
+      return Promise.reject(reason);
+    });
+    await expect(apiFetch(tasksUrl, { signal: aborting.signal })).rejects.toBe(
+      reason,
+    );
+    expect(connectivity.current()).toBe("online");
   });
 
   test("a saved answer that arrives after a later request got an answer from the network does not count as offline", async () => {

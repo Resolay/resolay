@@ -64,7 +64,6 @@ import {
 import { type Display, type DisplayView, sortOf } from "./display-options.ts";
 import { unreadBadgeOf, unreadBadgePageSize } from "./inbox.ts";
 import { type MyTasksView, myTasksRequests } from "./my-tasks.ts";
-import type { OfflineRequest } from "./offline.ts";
 import { mergeInSortOrder, uniqueById } from "./task-list.ts";
 import type { ShownTotpStatus } from "./two-factor.ts";
 import { deliveriesPageSize, olderDeliveriesBefore } from "./webhooks.ts";
@@ -77,16 +76,10 @@ export const serverNotRespondingMessage =
 function requestAsSent(
   input: RequestInfo | URL,
   init: RequestInit | undefined,
-): OfflineRequest {
-  const given = input instanceof Request ? input : null;
-  return {
-    method: (init?.method ?? given?.method ?? "GET").toUpperCase(),
-    url: new URL(
-      given === null ? (input as string | URL) : given.url,
-      location.href,
-    ).href,
-    headers: new Headers(init?.headers ?? given?.headers),
-  };
+): Request {
+  return input instanceof Request
+    ? new Request(input.clone(), init)
+    : new Request(new URL(input, location.href), init);
 }
 
 function controllingWorker(): ServiceWorker | null {
@@ -107,7 +100,7 @@ export const apiFetch: typeof fetch = async (input, init) => {
   try {
     response = await fetch(input, init);
   } catch (error) {
-    if (!(error instanceof TypeError)) throw error;
+    if (!(error instanceof TypeError) || request.signal.aborted) throw error;
     connectivity.observe({ kind: "network-failure", request: sent });
     throw isWrite ? new Error(offlineMessage) : error;
   }

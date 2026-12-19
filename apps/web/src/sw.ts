@@ -1,13 +1,13 @@
 import type { Instance, PushPayload } from "@resolay/schema";
 import {
+  answerNetworkFirst,
   apiCacheName,
   changesSession,
   isServerError,
   type OfflineRule,
   offlineRuleFor,
   openTask,
-  type SavedAnswerReason,
-  savedAnswerBecause,
+  savedAnswerInTheSameSession,
   withoutSavedAnswerHeader,
 } from "./offline.ts";
 import {
@@ -146,10 +146,10 @@ async function fetchThenForgetThePerson(event: FetchEvent): Promise<Response> {
 }
 
 async function fromPrecache(request: Request | string): Promise<Response> {
-  return (
-    (await caches.match(request, { cacheName: precache.name })) ??
-    fromTheNetwork(request)
-  );
+  const precached = await caches.match(request, { cacheName: precache.name });
+  return precached === undefined
+    ? fromTheNetwork(request)
+    : withoutSavedAnswerHeader(precached);
 }
 
 async function networkFirst(
@@ -158,33 +158,19 @@ async function networkFirst(
 ): Promise<Response> {
   const { request } = event;
   const startedIn = session;
-  let response: Response;
-  try {
-    response = await fromTheNetwork(request);
-  } catch (error) {
-    const saved = await savedInTheSameSession(request, "network", startedIn);
-    if (saved === null) throw error;
-    return saved;
+  const { response, savable } = await answerNetworkFirst(
+    () => fetch(request),
+    (reason) =>
+      savedAnswerInTheSameSession({
+        lookUp: () => afterPendingWrites((cache) => cache.match(request)),
+        sessionChanged: () => startedIn !== session,
+        reason,
+      }),
+  );
+  if (savable) {
+    event.waitUntil(save(request, response.clone(), rule, startedIn));
   }
-  if (isServerError(response.status)) {
-    return (
-      (await savedInTheSameSession(request, "server", startedIn)) ?? response
-    );
-  }
-  event.waitUntil(save(request, response.clone(), rule, startedIn));
   return response;
-}
-
-function savedInTheSameSession(
-  request: Request,
-  reason: SavedAnswerReason,
-  startedIn: number,
-): Promise<Response | null> {
-  return afterPendingWrites(async (cache) => {
-    if (startedIn !== session) return null;
-    const saved = await cache.match(request);
-    return saved === undefined ? null : savedAnswerBecause(saved, reason);
-  });
 }
 
 function save(

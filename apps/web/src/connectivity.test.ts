@@ -23,9 +23,10 @@ const savedAfterServerError = (request: SentRequest): Evidence => ({
   request,
 });
 const browserOnline: Evidence = { kind: "browser-online" };
-const answered = (status: number): Evidence => ({
+const answered = (status: number, request: SentRequest): Evidence => ({
   kind: "network-answer",
   status,
+  request,
 });
 
 function browserOnlineConnectivity() {
@@ -54,7 +55,7 @@ describe("network down", () => {
     (status) => {
       const connectivity = browserOnlineConnectivity();
       connectivity.observe(networkFailure(connectivity.requestSent()));
-      connectivity.observe(answered(status));
+      connectivity.observe(answered(status, connectivity.requestSent()));
       expect(connectivity.current()).toBe("online");
     },
   );
@@ -88,7 +89,7 @@ describe("server not responding", () => {
     (status) => {
       const connectivity = browserOnlineConnectivity();
       connectivity.observe(savedAfterServerError(connectivity.requestSent()));
-      connectivity.observe(answered(status));
+      connectivity.observe(answered(status, connectivity.requestSent()));
       expect(connectivity.current()).toBe("online");
     },
   );
@@ -97,10 +98,10 @@ describe("server not responding", () => {
     "a %i answer from the network neither ends it nor starts it",
     (status) => {
       const connectivity = browserOnlineConnectivity();
-      connectivity.observe(answered(status));
+      connectivity.observe(answered(status, connectivity.requestSent()));
       expect(connectivity.current()).toBe("online");
       connectivity.observe(savedAfterServerError(connectivity.requestSent()));
-      connectivity.observe(answered(status));
+      connectivity.observe(answered(status, connectivity.requestSent()));
       expect(connectivity.current()).toBe("server-not-responding");
     },
   );
@@ -118,7 +119,7 @@ describe("server not responding", () => {
     const connectivity = browserOnlineConnectivity();
     connectivity.observe(savedAfterServerError(connectivity.requestSent()));
     connectivity.observe(networkFailure(connectivity.requestSent()));
-    connectivity.observe(answered(503));
+    connectivity.observe(answered(503, connectivity.requestSent()));
     expect(connectivity.current()).toBe("server-not-responding");
   });
 
@@ -142,8 +143,7 @@ describe("evidence from a request sent before a recovery", () => {
     (_, evidence) => {
       const connectivity = browserOnlineConnectivity();
       const slow = connectivity.requestSent();
-      connectivity.requestSent();
-      connectivity.observe(answered(200));
+      connectivity.observe(answered(200, connectivity.requestSent()));
       connectivity.observe(evidence(slow));
       expect(connectivity.current()).toBe("online");
     },
@@ -167,8 +167,7 @@ describe("evidence from a request sent before a recovery", () => {
   test("a saved answer after a 5xx that arrives after a later request got a non-5xx answer does not start server-not-responding", () => {
     const connectivity = browserOnlineConnectivity();
     const slow = connectivity.requestSent();
-    connectivity.requestSent();
-    connectivity.observe(answered(200));
+    connectivity.observe(answered(200, connectivity.requestSent()));
     connectivity.observe(savedAfterServerError(slow));
     expect(connectivity.current()).toBe("online");
   });
@@ -177,17 +176,77 @@ describe("evidence from a request sent before a recovery", () => {
     const connectivity = browserOnlineConnectivity();
     const slow = connectivity.requestSent();
     connectivity.observe(browserOnline);
-    connectivity.observe(answered(503));
+    connectivity.observe(answered(503, connectivity.requestSent()));
     connectivity.observe(savedAfterServerError(slow));
     expect(connectivity.current()).toBe("server-not-responding");
   });
 
   test("a failure of a request sent after the recovery counts", () => {
     const connectivity = browserOnlineConnectivity();
-    connectivity.requestSent();
-    connectivity.observe(answered(200));
+    connectivity.observe(answered(200, connectivity.requestSent()));
     connectivity.observe(networkFailure(connectivity.requestSent()));
     expect(connectivity.current()).toBe("offline");
+  });
+});
+
+describe("two requests in flight, whichever finishes first", () => {
+  function twoSent() {
+    const connectivity = browserOnlineConnectivity();
+    const earlier = connectivity.requestSent();
+    const later = connectivity.requestSent();
+    return { connectivity, earlier, later };
+  }
+
+  test.each([
+    ["fails at the network level", networkFailure],
+    ["gets a saved answer after a network failure", savedAfterNetworkFailure],
+  ])(
+    "the earlier one answers, then the later one %s: the app is offline, because the answer says nothing about a request sent after it",
+    (_, failure) => {
+      const { connectivity, earlier, later } = twoSent();
+      connectivity.observe(answered(200, earlier));
+      connectivity.observe(failure(later));
+      expect(connectivity.current()).toBe("offline");
+    },
+  );
+
+  test.each([
+    ["fails at the network level", networkFailure],
+    ["gets a saved answer after a network failure", savedAfterNetworkFailure],
+  ])(
+    "the later one %s, then the earlier one answers: the app is online, because the network answered last",
+    (_, failure) => {
+      const { connectivity, earlier, later } = twoSent();
+      connectivity.observe(failure(later));
+      connectivity.observe(answered(200, earlier));
+      expect(connectivity.current()).toBe("online");
+    },
+  );
+
+  test("the earlier one gets a non-5xx answer, then the later one gets a saved answer after a 5xx: the server is not responding", () => {
+    const { connectivity, earlier, later } = twoSent();
+    connectivity.observe(answered(200, earlier));
+    connectivity.observe(savedAfterServerError(later));
+    expect(connectivity.current()).toBe("server-not-responding");
+  });
+
+  test("the later one gets a saved answer after a 5xx, then the earlier one gets a non-5xx answer: the app is online", () => {
+    const { connectivity, earlier, later } = twoSent();
+    connectivity.observe(savedAfterServerError(later));
+    connectivity.observe(answered(200, earlier));
+    expect(connectivity.current()).toBe("online");
+  });
+
+  test("an answer to an earlier request never moves a recovery back, so a failure sent before the latest answer stays ignored", () => {
+    const connectivity = browserOnlineConnectivity();
+    const first = connectivity.requestSent();
+    const slow = connectivity.requestSent();
+    const last = connectivity.requestSent();
+    connectivity.observe(answered(200, last));
+    connectivity.observe(answered(200, first));
+    connectivity.observe(networkFailure(slow));
+    connectivity.observe(savedAfterServerError(slow));
+    expect(connectivity.current()).toBe("online");
   });
 });
 
@@ -196,13 +255,13 @@ describe("subscribers", () => {
     const connectivity = browserOnlineConnectivity();
     const notify = vi.fn();
     const unsubscribe = connectivity.subscribe(notify);
-    connectivity.observe(answered(200));
+    connectivity.observe(answered(200, connectivity.requestSent()));
     expect(notify).toHaveBeenCalledTimes(0);
     connectivity.observe(savedAfterServerError(connectivity.requestSent()));
     connectivity.observe(savedAfterServerError(connectivity.requestSent()));
     expect(notify).toHaveBeenCalledTimes(1);
     unsubscribe();
-    connectivity.observe(answered(200));
+    connectivity.observe(answered(200, connectivity.requestSent()));
     expect(notify).toHaveBeenCalledTimes(1);
   });
 });
@@ -230,16 +289,16 @@ describe("evidenceOf", () => {
         request,
         answeredByTheSavingWorker: false,
       }),
-    ).toEqual(answered(503));
+    ).toEqual(answered(503, request));
   });
 
   test("an unmarked response, or one with an unknown reason, is a network answer with its status", () => {
     const fromTheSavingWorker = { request, answeredByTheSavingWorker: true };
     expect(
       evidenceOf(new Response(null, { status: 404 }), fromTheSavingWorker),
-    ).toEqual(answered(404));
+    ).toEqual(answered(404, request));
     expect(evidenceOf(marked("proxy"), fromTheSavingWorker)).toEqual(
-      answered(200),
+      answered(200, request),
     );
   });
 });
