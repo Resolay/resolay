@@ -113,7 +113,15 @@ jobs:
           fetch-depth: 0
           fetch-tags: true
           persist-credentials: false
+      - name: The release's cosign installs at its pinned checksum
+        run: scripts/install-cosign.sh
+      - run: cosign version
       - uses: docker/setup-buildx-action@v4
+      - name: Buildx reads a tag's digest and the release reads a missing tag as not published
+        run: |
+          [[ $(docker buildx imagetools inspect node:26-slim --format '{{ .Manifest.Digest }}') =~ ^sha256:[0-9a-f]{64}$ ]]
+          unpublished=$(scripts/published-release-digest.sh docker.io/library/node:no-such-tag-for-resolay-ci no-identity)
+          [ -z "$unpublished" ]
       - name: Build the image, also under a tag of this run that the upgrade test starts
         id: build
         uses: docker/build-push-action@v7
@@ -127,6 +135,30 @@ jobs:
           push: false
           cache-from: type=gha
           cache-to: type=gha,mode=max
+      - name: Build the linux/arm64 image without emulation
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: docker/Dockerfile
+          platforms: linux/arm64
+          tags: resolay:linux-arm64
+          load: true
+          push: false
+      - name: Both images carry the resolay user, the entrypoint and their own platform's native modules
+        run: scripts/image-layout.sh ghcr.io/resolay/resolay:latest resolay:linux-arm64
+      - uses: docker/setup-qemu-action@v4
+        with:
+          platforms: arm64
+      - name: The linux/arm64 image prints the version and hashes a password with its native module
+        run: |
+          arm64=(docker run --rm --platform linux/arm64)
+          version=$("${arm64[@]}" resolay:linux-arm64 version)
+          echo "version: $version"
+          test "$version" = "$(jq --raw-output .version package.json)"
+          hash=$("${arm64[@]}" --entrypoint node resolay:linux-arm64 --input-type=module \
+            --eval 'import { hash } from "@node-rs/argon2"; console.log(process.arch, await hash("arm64 smoke"));')
+          echo "$hash"
+          [[ $hash == "arm64 \$argon2id\$"* ]]
       - name: docker compose up reaches readiness
         run: scripts/compose-smoke.sh
       - uses: actions/setup-node@v7
@@ -214,7 +246,7 @@ jobs:
         with:
           context: .
           file: docker/Dockerfile
-          platforms: linux/amd64
+          platforms: linux/amd64,linux/arm64
           tags: ${{ steps.metadata.outputs.tags }}
           labels: ${{ steps.metadata.outputs.labels }}
           push: true

@@ -41,7 +41,7 @@ The documentation is in [`docs/`](docs/index.md).
 | Sign-in                 | [Password sign-in](docs/sign-in/password.md), [break-glass](docs/sign-in/break-glass.md), [single sign-on](docs/sso/index.md) with [Authentik](docs/sso/authentik.md) and [Generic OIDC](docs/sso/generic-oidc.md)                                |
 | Use Resolay             | [Web app](docs/guide/web-app.md), [projects](docs/guide/projects.md), [tasks](docs/guide/tasks.md)                                                                                                                                                |
 | Agents and integrations | [Agents](docs/agents.md), [events and webhooks](docs/webhooks.md), [chat notifications](docs/chat-notifications.md), [MCP](docs/mcp.md), [SDK](docs/sdk.md), [CLI](docs/cli.md), [API](docs/api.md), [API stability check](docs/api-stability.md) |
-| Operate                 | [Server commands](docs/operating/server-commands.md), [audit log](docs/operating/audit-log.md), [upgrade](docs/operating/upgrade.md), [backup and restore](docs/operating/backup-and-restore.md)                                                  |
+| Operate                 | [Server commands](docs/operating/server-commands.md), [audit log](docs/operating/audit-log.md), [upgrade](docs/operating/upgrade.md), [backup and restore](docs/operating/backup-and-restore.md), [verifying images](docs/verifying-images.md)    |
 
 ## Project
 
