@@ -351,7 +351,7 @@ export function MarkdownEditor({
       data-invalid={invalid || undefined}
       className={
         variant === "field"
-          ? "relative rounded-md border border-line bg-surface text-sm focus-within:border-focus data-invalid:border-danger"
+          ? "relative rounded-md border border-field-boundary bg-surface text-sm focus-within:border-focus data-invalid:border-danger"
           : "relative"
       }
     >

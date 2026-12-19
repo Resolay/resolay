@@ -522,7 +522,7 @@ function RedirectUri({ value, hint }: { value: string | null; hint?: string }) {
           value={value ?? ""}
           placeholder="Enter a valid slug to see the redirect URI."
           aria-describedby={hint === undefined ? undefined : hintId}
-          className="h-9 min-w-0 flex-1 rounded-md border border-line bg-hover/60 px-2.5 font-mono text-xs text-ink placeholder:font-sans placeholder:text-ink-muted"
+          className="h-9 min-w-0 flex-1 rounded-md border border-field-boundary bg-hover/60 px-2.5 font-mono text-xs text-ink placeholder:font-sans placeholder:text-ink-muted"
         />
         {value === null ? null : (
           <CopyButton label="Copy redirect URI" value={value} />

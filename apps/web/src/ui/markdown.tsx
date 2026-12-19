@@ -87,9 +87,11 @@ export function MarkdownEditor(props: MarkdownEditorProps) {
           className={
             props.variant === "bare"
               ? "min-h-16"
-              : "min-h-20 rounded-md border border-line bg-surface"
+              : "min-h-20 rounded-md border border-field-boundary bg-surface px-2.5 py-2 text-ink-muted"
           }
-        />
+        >
+          {props.defaultValue || props.placeholder}
+        </div>
       }
     >
       <LoadedEditor {...props} />

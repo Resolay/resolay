@@ -199,6 +199,23 @@ test("C and Ctrl+K are left to fields, editors, input methods, key repeats and o
   await expect(dialog).toHaveCount(0);
 });
 
+test("the composer description placeholder is visible before validation", async ({
+  page,
+}) => {
+  const { api } = await workspace();
+  const project = await newProject(api, "Description");
+  const reader = await newReader(api, project);
+  await signIn(page, reader.credentials);
+  await visit(page, `/projects/${project.key}`);
+  await page.getByRole("button", { name: "New task", exact: true }).click();
+  const placeholder = composer(page).locator(".md-placeholder");
+  await expect(placeholder).toBeVisible();
+  await expect(placeholder).toHaveAttribute(
+    "data-placeholder",
+    "Add description…",
+  );
+});
+
 test("C opens New task in the project the page shows with the title focused, a board column starts it in that column's status, the project's default status applies otherwise, and the new task opens", async ({
   page,
 }) => {
