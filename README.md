@@ -251,7 +251,7 @@ Every change appends events to one ordered log. Each event has a `seq` that is g
 Webhook, chat integration, and push subscription URLs and identity provider issuers must use `https`, and the server refuses to connect to loopback, private, link-local, shared, reserved, and multicast addresses:
 
 - IPv4: `0.0.0.0/8`, `10.0.0.0/8`, `100.64.0.0/10`, `127.0.0.0/8`, `169.254.0.0/16`, `172.16.0.0/12`, `192.0.0.0/24`, `192.168.0.0/16`, `198.18.0.0/15`, `224.0.0.0/4`, and `240.0.0.0/4`, also in their IPv4-mapped IPv6 forms.
-- IPv6: `::/96`, which holds `::`, `::1`, and the IPv4-compatible addresses, then `64:ff9b::/96` and `64:ff9b:1::/48` (NAT64), `2001::/32` (Teredo), `2002::/16` (6to4), `fc00::/7`, `fe80::/10`, `fec0::/10`, and `ff00::/8`.
+- IPv6: `::/96`, which holds `::`, `::1`, and the IPv4-compatible addresses, then `::ffff:0:0:0/96` (IPv4-translated), `64:ff9b::/96` and `64:ff9b:1::/48` (NAT64), `2001::/23` (protocol assignments, Teredo among them), `2002::/16` (6to4), `fc00::/7`, `fe80::/10`, `fec0::/10`, and `ff00::/8`.
 
 It checks the address it actually connects to on every request, and once when a URL or an issuer is saved. The same rule covers every request to an identity provider: the discovery document and the token, key set, and userinfo endpoints that the document names. Those requests do not follow redirects, time out after 10 seconds, and refuse a response larger than 256 KiB. To allow a destination on your network, list it in `RESOLAY_EGRESS_ALLOW`, comma-separated:
 

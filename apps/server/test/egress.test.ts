@@ -66,7 +66,7 @@ describe("the outbound address rule", () => {
     expect(isPrivateAddress("2606:4700::1111")).toBe(false);
   });
 
-  test("the outbound rule refuses reserved, multicast, NAT64, 6to4, Teredo and IPv4-compatible addresses", () => {
+  test("the outbound rule refuses reserved, multicast, NAT64, 6to4, Teredo, IPv4-translated and IPv4-compatible addresses", () => {
     for (const address of [
       "192.0.0.1",
       "198.18.0.1",
@@ -85,6 +85,9 @@ describe("the outbound address rule", () => {
       "2002:7f00:1::1",
       "2001::1",
       "2001:0:4136:e378:8000:63bf:3fff:fdd2",
+      "2001:1::1",
+      "2001:1ff:ffff::1",
+      "::ffff:0:7f00:1",
       "ff02::1",
       "ff05::1:3",
       "fec0::1",
@@ -101,7 +104,7 @@ describe("the outbound address rule", () => {
       "198.20.0.1",
       "223.255.255.254",
       "2001:4860:4860::8888",
-      "2001:1::1",
+      "2001:200::1",
       "2003::1",
       "64:ff9a::1",
     ]) {
