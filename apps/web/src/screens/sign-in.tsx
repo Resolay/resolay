@@ -5,6 +5,7 @@ import {
   loginRoute,
   type SsoDenyReason,
   ssoDenyDetail,
+  ssoStartPath,
 } from "@resolay/schema";
 import {
   useMutation,
@@ -106,7 +107,7 @@ export function SingleSignOnLinks({
       {providers.map((provider) => (
         <a
           key={provider.slug}
-          href={`/api/v1/auth/sso/${encodeURIComponent(provider.slug)}/start`}
+          href={ssoStartPath(provider)}
           className={buttonStyles("secondary")}
         >
           Continue with {provider.displayName}

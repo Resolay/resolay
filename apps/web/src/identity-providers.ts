@@ -2,8 +2,8 @@ import {
   type ClaimMapping,
   type createIdentityProviderRoute,
   type EmailTrust,
-  type IdentityProvider,
-  type IdentityProviderPreset,
+  type OidcIdentityProvider,
+  type OidcIdentityProviderPreset,
   ProviderSlug,
   ssoCallbackRoute,
   type updateIdentityProviderRoute,
@@ -74,7 +74,7 @@ function settingsOf(inputs: ProviderSettingsInputs) {
 }
 
 export function createBodyOf(
-  preset: IdentityProviderPreset,
+  preset: OidcIdentityProviderPreset,
   inputs: NewProviderInputs,
 ): CreateProviderBody {
   return {
@@ -103,7 +103,7 @@ function sameClaims(next: ClaimMapping, current: ClaimMapping): boolean {
 }
 
 export function updateBodyOf(
-  provider: IdentityProvider,
+  provider: OidcIdentityProvider,
   inputs: ProviderChangeInputs,
 ): UpdateProviderBody {
   const current = provider.config;

@@ -6,6 +6,8 @@ import {
   type IdentityProvider,
   type IdentityProviderPreset,
   type JitProvisioning,
+  type OidcIdentityProvider,
+  type OidcIdentityProviderPreset,
   updateAuthPolicyRoute,
   updateIdentityProviderRoute,
 } from "@resolay/schema";
@@ -65,7 +67,8 @@ function IdentityProviders() {
   const { data: providers } = useSuspenseQuery(identityProvidersQuery);
   const { data: presets } = useSuspenseQuery(identityProviderPresetsQuery);
   const [adding, setAdding] = useState(false);
-  const [firstPreset] = presets;
+  const formPresets = presets.filter((preset) => preset.protocol === "oidc");
+  const [firstPreset] = formPresets;
   return (
     <div className="mx-auto grid max-w-3xl gap-10 px-6 py-8">
       <header>
@@ -86,7 +89,7 @@ function IdentityProviders() {
         )}
         {firstPreset === undefined ? null : adding ? (
           <NewProviderForm
-            presets={presets}
+            presets={formPresets}
             firstPreset={firstPreset}
             onClose={() => setAdding(false)}
           />
@@ -187,8 +190,8 @@ function NewProviderForm({
   firstPreset,
   onClose,
 }: {
-  presets: IdentityProviderPreset[];
-  firstPreset: IdentityProviderPreset;
+  presets: OidcIdentityProviderPreset[];
+  firstPreset: OidcIdentityProviderPreset;
   onClose: () => void;
 }) {
   const { data: policy } = useSuspenseQuery(authPolicyQuery);
@@ -340,18 +343,35 @@ function ProviderCard({
             {presetLabel} · {provider.enabled ? "Enabled" : "Disabled"}
           </p>
         </div>
-        {editing ? null : (
+        {editing || provider.protocol === "saml" ? null : (
           <Button onClick={() => setEditing(true)}>Edit configuration</Button>
         )}
         <DeleteProvider provider={provider} />
       </header>
-      <RedirectUri value={provider.redirectUri} />
-      {editing ? (
-        <EditProviderForm
-          provider={provider}
-          onClose={() => setEditing(false)}
-        />
-      ) : null}
+      {provider.protocol === "saml" ? (
+        <>
+          <RedirectUri
+            label="ACS URL"
+            copyLabel="Copy ACS URL"
+            value={provider.acsUrl}
+          />
+          <RedirectUri
+            label="Entity ID and metadata URL"
+            copyLabel="Copy metadata URL"
+            value={provider.metadataUrl}
+          />
+        </>
+      ) : (
+        <>
+          <RedirectUri value={provider.redirectUri} />
+          {editing ? (
+            <EditProviderForm
+              provider={provider}
+              onClose={() => setEditing(false)}
+            />
+          ) : null}
+        </>
+      )}
     </section>
   );
 }
@@ -360,7 +380,7 @@ function EditProviderForm({
   provider,
   onClose,
 }: {
-  provider: IdentityProvider;
+  provider: OidcIdentityProvider;
   onClose: () => void;
 }) {
   const [replacingSecret, setReplacingSecret] = useState(false);
@@ -507,13 +527,23 @@ function DeleteProvider({ provider }: { provider: IdentityProvider }) {
   );
 }
 
-function RedirectUri({ value, hint }: { value: string | null; hint?: string }) {
+function RedirectUri({
+  value,
+  hint,
+  label = "Redirect URI",
+  copyLabel = "Copy redirect URI",
+}: {
+  value: string | null;
+  hint?: string;
+  label?: string;
+  copyLabel?: string;
+}) {
   const id = useId();
   const hintId = `${id}-hint`;
   return (
     <div className="grid gap-1.5">
       <label htmlFor={id} className="text-[13px] font-medium">
-        Redirect URI
+        {label}
       </label>
       <div className="flex items-center gap-2">
         <input
@@ -525,7 +555,7 @@ function RedirectUri({ value, hint }: { value: string | null; hint?: string }) {
           className="h-9 min-w-0 flex-1 rounded-md border border-line bg-hover/60 px-2.5 font-mono text-xs text-ink placeholder:font-sans placeholder:text-ink-faint"
         />
         {value === null ? null : (
-          <CopyButton label="Copy redirect URI" value={value} />
+          <CopyButton label={copyLabel} value={value} />
         )}
       </div>
       {hint === undefined ? null : (

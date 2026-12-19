@@ -1,6 +1,6 @@
 import {
-  IdentityProvider,
   IdentityProviderPresetList,
+  OidcIdentityProvider,
   ValidationProblem,
 } from "@resolay/schema";
 import { describe, expect, test } from "vitest";
@@ -69,7 +69,10 @@ describe("identity provider administration", () => {
           .filter((field) => field.secret)
           .map((field) => field.name),
         emailTrust: preset.defaults.emailTrust,
-        groups: preset.defaults.claims.groups,
+        groups:
+          preset.protocol === "saml"
+            ? preset.defaults.attributes.groups
+            : preset.defaults.claims.groups,
       })),
     ).toEqual([
       {
@@ -86,8 +89,18 @@ describe("identity provider administration", () => {
         emailTrust: "claim",
         groups: null,
       },
+      {
+        id: "generic-saml",
+        fields: ["metadata"],
+        secrets: [],
+        emailTrust: "never",
+        groups: null,
+      },
     ]);
     expect(data[0]?.notes).toMatch(/email_verified/);
+    expect(data[2]?.notes).toMatch(
+      /must sign both the response and the assertion/,
+    );
 
     const mia = await addUser(workspace, "mia");
     const asMember = await send(
@@ -110,7 +123,7 @@ describe("identity provider administration", () => {
     const workspace = await setUpWorkspace();
     const created = await createProvider(workspace, authentik);
     expect(created.status).toBe(201);
-    const provider = IdentityProvider.parse(created.body);
+    const provider = OidcIdentityProvider.parse(created.body);
     expect(provider).toMatchObject({
       slug: "authentik",
       preset: "authentik-oidc",
@@ -166,7 +179,7 @@ describe("identity provider administration", () => {
 
   test("an http issuer outside loopback is refused on update too", async () => {
     const workspace = await setUpWorkspace();
-    const created = IdentityProvider.parse(
+    const created = OidcIdentityProvider.parse(
       (await createProvider(workspace, authentik)).body,
     );
     const sent = await send(
@@ -216,7 +229,7 @@ describe("identity provider administration", () => {
 
   test("an update changes settings and re-encrypts a new client secret without returning it", async () => {
     const workspace = await setUpWorkspace();
-    const created = IdentityProvider.parse(
+    const created = OidcIdentityProvider.parse(
       (await createProvider(workspace, authentik)).body,
     );
     const before = await storedConfig(workspace);
@@ -236,7 +249,7 @@ describe("identity provider administration", () => {
       },
     );
     expect(sent.status).toBe(200);
-    expect(IdentityProvider.parse(sent.body)).toMatchObject({
+    expect(OidcIdentityProvider.parse(sent.body)).toMatchObject({
       displayName: "Company login",
       emailTrust: "always",
       jit: { enabled: true, allowedDomains: ["example.com"] },
@@ -253,7 +266,7 @@ describe("identity provider administration", () => {
 
   test("the issuer cannot change while identities are linked to the provider", async () => {
     const workspace = await setUpWorkspace();
-    const created = IdentityProvider.parse(
+    const created = OidcIdentityProvider.parse(
       (await createProvider(workspace, authentik)).body,
     );
     const mia = await addUser(workspace, "mia");
@@ -293,14 +306,14 @@ describe("identity provider administration", () => {
     await workspace.pool.query("DELETE FROM user_identity");
     const movedLater = await update({ issuer: otherIssuer });
     expect(movedLater.status).toBe(200);
-    expect(IdentityProvider.parse(movedLater.body).config.issuer).toBe(
+    expect(OidcIdentityProvider.parse(movedLater.body).config.issuer).toBe(
       otherIssuer,
     );
   });
 
   test("deleting a provider removes it and every identity linked to it", async () => {
     const workspace = await setUpWorkspace();
-    const created = IdentityProvider.parse(
+    const created = OidcIdentityProvider.parse(
       (await createProvider(workspace, authentik)).body,
     );
     const mia = await addUser(workspace, "mia");

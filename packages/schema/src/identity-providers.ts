@@ -347,6 +347,10 @@ export const IdentityProviderPreset = z
   ])
   .openapi("IdentityProviderPreset");
 export type IdentityProviderPreset = z.infer<typeof IdentityProviderPreset>;
+export type OidcIdentityProviderPreset = Extract<
+  IdentityProviderPreset,
+  { protocol: "oidc" }
+>;
 
 export const IdentityProviderPresetList = z
   .object({ data: z.array(IdentityProviderPreset) })

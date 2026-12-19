@@ -14,6 +14,8 @@ import {
   LinkedIdentityId,
   ProviderSlug,
   SsoDenyReason,
+  type SsoProtocol,
+  type SsoProviderSummary,
   UpdateIdentityProvider,
 } from "./identity-providers.ts";
 import { PageQuery, page } from "./pagination.ts";
@@ -311,6 +313,18 @@ export const samlAcsRoute = createRoute({
     400: validationResponse,
   },
 });
+
+const startRoutePath: Record<SsoProtocol, string> = {
+  oidc: ssoStartRoute.path,
+  saml: samlStartRoute.path,
+};
+
+export function ssoStartPath(provider: SsoProviderSummary): string {
+  return startRoutePath[provider.protocol].replace(
+    "{slug}",
+    encodeURIComponent(provider.slug),
+  );
+}
 
 export const samlMetadataRoute = createRoute({
   method: "get",
