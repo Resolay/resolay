@@ -213,12 +213,6 @@ export function registerOAuthRoutes(
   app: OpenAPIHono<AppEnv>,
   { db }: AppDependencies,
 ): void {
-  app.use("/oauth/*", async (c, next) => {
-    await next();
-    c.header("cache-control", "no-store");
-    c.header("pragma", "no-cache");
-  });
-
   app.post(oauthTokenRoute.path, (c) =>
     asClient(c, db, async (tx, agentId, form) => {
       const scopes = requestedScopes(form);
