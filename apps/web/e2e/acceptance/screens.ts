@@ -68,7 +68,7 @@ export const zoomedWindows = {
   "1280x800": { viewport: { width: 640, height: 400 }, deviceScaleFactor: 2 },
 } as const;
 
-const sizes = [
+export const sizes = [
   {
     id: "desktop",
     label: "Desktop 1440×900",
