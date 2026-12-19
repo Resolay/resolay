@@ -54,7 +54,8 @@ test("a tool whose description starts with the deprecation reason is marked depr
       },
       {
         name: "save_label",
-        description: "Replaces the tool that is Deprecated: create_label.",
+        description:
+          "Saves a label. Deprecated: create_label is the older tool.",
         inputSchema: {},
       },
       { name: "whoami", inputSchema: {} },

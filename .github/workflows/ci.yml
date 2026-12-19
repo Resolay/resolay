@@ -42,6 +42,8 @@ jobs:
         run: |
           pnpm --filter @resolay/server db:generate
           test -z "$(git status --porcelain apps/server/drizzle)"
+      - name: Documentation site builds without dead links
+        run: pnpm docs:build
 
   e2e:
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
