@@ -10052,6 +10052,16 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "Too many wrong setup tokens from this address. The `Retry-After` header gives the number of seconds to wait.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
         }
       }
@@ -20369,6 +20379,16 @@
                 }
               }
             }
+          },
+          "422": {
+            "description": "The URL is not https, or it resolves to a private address that `RESOLAY_EGRESS_ALLOW` does not list.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
         }
       }
@@ -20471,6 +20491,16 @@
               "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/BodyTooLargeProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The URL is not https, or it resolves to a private address that `RESOLAY_EGRESS_ALLOW` does not list.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
                 }
               }
             }

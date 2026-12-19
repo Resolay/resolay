@@ -149,16 +149,38 @@ export function registerUserRoutes(
   app.openapi(acceptInviteRoute, async (c) => {
     const { token } = c.req.valid("param");
     const account = c.req.valid("json");
-    const passwordHash = await hashPassword(account.password);
     const client = clientInfo(c);
     const { result } = await transactWithEvents<AcceptOutcome>(
       db,
       async (tx) => {
         const [row] = await pendingInviteByToken(tx, token).for("update");
         if (!row) return { result: { outcome: "not-found" }, events: [] };
+        const [unexpired] = await tx
+          .select({ id: invite.id })
+          .from(invite)
+          .where(
+            and(
+              eq(invite.id, row.id),
+              gt(invite.expiresAt, sql`clock_timestamp()`),
+            ),
+          );
+        if (!unexpired) return { result: { outcome: "not-found" }, events: [] };
         if (!(await passwordSignInOf(tx))) {
           return { result: { outcome: "local-login-disabled" }, events: [] };
         }
+        const [handleTaken] = await tx
+          .select({ id: actor.id })
+          .from(actor)
+          .where(eq(actor.handle, account.handle));
+        if (handleTaken)
+          return { result: { outcome: "handle-taken" }, events: [] };
+        const [emailTaken] = await tx
+          .select({ id: appUser.actorId })
+          .from(appUser)
+          .where(eq(appUser.email, row.email));
+        if (emailTaken)
+          return { result: { outcome: "email-taken" }, events: [] };
+        const passwordHash = await hashPassword(account.password);
         const created = await createUser(tx, {
           ...account,
           email: row.email,

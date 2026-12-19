@@ -1,4 +1,4 @@
-import { Invite, User } from "@resolay/schema";
+import { Invite, ListedUser } from "@resolay/schema";
 import { describe, expect, test } from "vitest";
 import {
   actionsOf,
@@ -8,6 +8,7 @@ import {
   type MemberRow,
   memberRowsOf,
   nameOf,
+  withoutTwoFactor,
 } from "./members.ts";
 
 function person(
@@ -19,9 +20,10 @@ function person(
     role: "admin" | "member";
     breakGlass: boolean;
     deactivatedAt: string | null;
+    totpEnabled: boolean;
   }> = {},
-): User {
-  return User.parse({
+): ListedUser {
+  return ListedUser.parse({
     id: `0190f6a0-0000-7000-8000-00000000000${n}`,
     kind: "human",
     handle: `person-${n}`,
@@ -31,6 +33,7 @@ function person(
     breakGlass: false,
     createdAt: "2026-12-01T09:00:00.000Z",
     deactivatedAt: null,
+    totpEnabled: false,
     ...fields,
   });
 }
@@ -76,7 +79,7 @@ const otto = person(4, {
 const adminInvite = invite(1, { email: "boss@example.test", role: "admin" });
 const memberInvite = invite(2, { email: "new.hire@example.test" });
 
-function rowsSeenBy(me: User): MemberRow[] {
+function rowsSeenBy(me: ListedUser): MemberRow[] {
   return memberRowsOf(
     [ada, grace, linus, otto],
     [adminInvite, memberInvite],
@@ -217,5 +220,46 @@ describe("actionsOf", () => {
 
   test("an invite can be revoked", () => {
     expect(actionKinds("boss@example.test")).toEqual(["revoke"]);
+  });
+
+  test("a person with two-factor authentication on can also have it reset, whether active or suspended", () => {
+    const rows = memberRowsOf(
+      [
+        person(5, { handle: "tess", totpEnabled: true }),
+        person(6, {
+          handle: "sam",
+          totpEnabled: true,
+          deactivatedAt: "2026-12-05T09:00:00.000Z",
+        }),
+      ],
+      [],
+      grace,
+    );
+    expect(rows.map((row) => actionsOf(row).map(({ kind }) => kind))).toEqual([
+      ["change-role", "suspend", "reset-two-factor"],
+      ["change-role", "unsuspend", "reset-two-factor"],
+    ]);
+  });
+
+  test("a reset shows that person's two-factor authentication off and leaves everyone else as they were", () => {
+    const tess = person(5, { handle: "tess", totpEnabled: true });
+    const sam = person(6, { handle: "sam", totpEnabled: true });
+    expect(withoutTwoFactor(tess, tess.id)).toEqual({
+      ...tess,
+      totpEnabled: false,
+    });
+    expect(withoutTwoFactor(sam, tess.id)).toBe(sam);
+  });
+
+  test("two-factor authentication on the break-glass admin's row or the signed-in admin's own row is not offered for reset", () => {
+    const rows = memberRowsOf(
+      [
+        { ...ada, totpEnabled: true },
+        { ...grace, totpEnabled: true },
+      ],
+      [],
+      grace,
+    );
+    expect(rows.map(actionsOf)).toEqual([[], []]);
   });
 });

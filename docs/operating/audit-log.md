@@ -1,6 +1,6 @@
 # Audit log
 
-Resolay records sign-ins, sign-outs, account and sign-in setting changes, and the [admin commands](server-commands.md#admin-commands) as audit entries. Each entry has its time, type, outcome, the actor when one acted, the IP address, and the user agent.
+Resolay records workspace setup, sign-ins, sign-outs, account and sign-in setting changes, and the [admin commands](server-commands.md#admin-commands) as audit entries. Each entry has its time, type, outcome, the actor when one acted, the IP address, and the user agent.
 
 ## Web app
 
@@ -26,6 +26,8 @@ A workspace admin, with a session or a token that has the `admin` scope. Members
 An entry's `metadata` holds what the type recorded and its `outcome`: `success`, `failure`, or `denied`. `actor` is `null` for a server CLI command, a failure, and a refusal.
 
 `GET /api/v1/audit-entry-types` lists every type with what it records.
+
+Filter by `type=setup` to see completed setup, wrong setup tokens (`failure`), and attempts refused by the client address limit (`denied`). Setup entries omit the submitted token.
 
 ## Two-factor authentication
 

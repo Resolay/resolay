@@ -394,6 +394,53 @@ describe("the outbound address rule", () => {
       "actor.created",
     );
   });
+
+  test("a stored plain http URL is refused at send time once RESOLAY_EGRESS_ALLOW no longer lists its host", async () => {
+    const workspace = await setUpWorkspace();
+    const receiver = await startReceiver();
+    const byName = receiver.url.replace("127.0.0.1", "localhost");
+    const hook = await subscribe(workspace, receiver.url);
+    await workspace.pool.query("UPDATE webhook_subscription SET url = $1", [
+      byName,
+    ]);
+    await addUser(workspace, "mia");
+    await dispatchOnce(
+      dispatcherFor(workspace, parseEgressAllow("127.0.0.0/8,::1")),
+    );
+    expect(receiver.received).toHaveLength(0);
+    const [delivery] = await deliveries(workspace, hook.id);
+    expect(delivery).toMatchObject({
+      state: "pending",
+      attempt: 1,
+      lastError: "egress-blocked",
+    });
+  });
+
+  test.each([
+    "https://0177.0.0.1/hook",
+    "https://2130706433/hook",
+    "https://0x7f000001/hook",
+    "https://127.1/hook",
+    "https://[::ffff:7f00:1]/hook",
+    "https://[::7f00:1]/hook",
+    "https://[64:ff9b::7f00:1]/hook",
+    "https://[2002:7f00:1::1]/hook",
+    "https://198.18.0.1/hook",
+    "https://240.0.0.1/hook",
+  ])("saving %s is refused as a private address", async (url) => {
+    const workspace = await setUpWorkspace();
+    const strict = appFor(workspace, {
+      egressAllow: parseEgressAllow(undefined),
+    });
+    const refused = await send(strict, "POST", "/api/v1/webhooks", {
+      as: workspace.admin,
+      body: { url },
+    });
+    expect(refused.status).toBe(422);
+    expect(refused.body).toMatchObject({
+      type: "urn:resolay:problem:egress-blocked",
+    });
+  });
 });
 
 test("the running dispatcher wakes on NOTIFY instead of waiting for its 5-second poll", async () => {
