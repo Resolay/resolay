@@ -2,12 +2,30 @@ import { drizzle, type NodePgDatabase } from "drizzle-orm/node-postgres";
 import type pg from "pg";
 import * as schema from "./schema.ts";
 
-export type Database = NodePgDatabase<typeof schema>;
+export type Database = NodePgDatabase<typeof schema> & { $client: pg.Pool };
 export type Transaction = Parameters<Parameters<Database["transaction"]>[0]>[0];
 export type Queryable = Database | Transaction;
 
 export function database(pool: pg.Pool): Database {
   return drizzle({ client: pool, schema, casing: "snake_case" });
+}
+
+export async function transactOnWatchedConnection<Result>(
+  db: Database,
+  work: (tx: Transaction, connectionLost: AbortSignal) => Promise<Result>,
+): Promise<Result> {
+  const client = await db.$client.connect();
+  const lost = new AbortController();
+  const abort = (error: Error) => lost.abort(error);
+  client.on("error", abort);
+  try {
+    return await drizzle({ client, schema, casing: "snake_case" }).transaction(
+      (tx) => work(tx, lost.signal),
+    );
+  } finally {
+    client.off("error", abort);
+    client.release(lost.signal.aborted);
+  }
 }
 
 export function one<Row>(rows: readonly Row[]): Row {

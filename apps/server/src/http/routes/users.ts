@@ -24,7 +24,7 @@ import {
 import { one, type Queryable } from "../../db/client.ts";
 import { deactivateActor } from "../../db/deactivation.ts";
 import { lockNotificationFanOut } from "../../db/locks.ts";
-import { skipEmailOfUnread } from "../../db/notifications.ts";
+import { skipEmailNotYetSent } from "../../db/notifications.ts";
 import {
   actor,
   appUser,
@@ -263,7 +263,7 @@ export function registerUserRoutes(
           .set({ deactivatedAt: null })
           .where(eq(actor.id, id));
         if (target.deactivatedAt !== null) {
-          await skipEmailOfUnread(tx, eq(notification.userId, id));
+          await skipEmailNotYetSent(tx, eq(notification.userId, id));
         }
       }
       await audit(tx, {

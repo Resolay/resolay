@@ -26,7 +26,12 @@ import { liveSession } from "../auth/sessions.ts";
 import { type ChatNotice, connectedLine } from "../chat/content.ts";
 import { chatNoticeOf } from "../chat/notice.ts";
 import { type ChatTargetRules, chatTargets } from "../chat/targets.ts";
-import type { Database, Queryable, Transaction } from "../db/client.ts";
+import {
+  type Database,
+  type Queryable,
+  type Transaction,
+  transactOnWatchedConnection,
+} from "../db/client.ts";
 import { holdEmailConfiguration, lockEmailOfPerson } from "../db/locks.ts";
 import {
   actor,
@@ -355,34 +360,67 @@ function stillClaimedBy(delivery: ClaimedDelivery): SQL | undefined {
   );
 }
 
+const acceptedDigestWriteTries = 3;
+
 async function sendClaimedDigest(
   pass: EmailPass,
   delivery: ClaimedDelivery,
   digest: Digest,
 ): Promise<void> {
-  await pass.db.transaction(async (tx) => {
-    await holdEmailConfiguration(tx);
-    await lockEmailOfPerson(tx, digest.userId);
-    const [stillClaimedHere] = await tx
-      .select({ id: notificationEmail.id })
-      .from(notificationEmail)
-      .where(
-        and(
-          eq(notificationEmail.id, Number(delivery.key)),
-          stillClaimedBy(delivery),
-        ),
-      )
-      .for("update");
-    if (!stillClaimedHere) return;
-    const underLock = { ...pass, db: tx };
-    await record(
-      underLock,
-      emailQueue,
-      delivery,
-      delivery.attempt + 1,
-      await sendDigest(underLock, pass.email, digest, deliveryTimeoutMs),
-    );
-  });
+  const attempt = delivery.attempt + 1;
+  const send: { accepted?: Outcome } = {};
+  try {
+    await transactOnWatchedConnection(pass.db, async (tx, connectionLost) => {
+      await holdEmailConfiguration(tx);
+      await lockEmailOfPerson(tx, digest.userId);
+      const [stillClaimedHere] = await tx
+        .select({ id: notificationEmail.id })
+        .from(notificationEmail)
+        .where(
+          and(
+            eq(notificationEmail.id, Number(delivery.key)),
+            stillClaimedBy(delivery),
+          ),
+        )
+        .for("update");
+      if (!stillClaimedHere) return;
+      const underLock = { ...pass, db: tx };
+      const outcome = await sendDigest(
+        underLock,
+        pass.email,
+        digest,
+        AbortSignal.any([
+          AbortSignal.timeout(deliveryTimeoutMs),
+          connectionLost,
+        ]),
+      );
+      if (outcome.kind === "succeeded") send.accepted = outcome;
+      await record(underLock, emailQueue, delivery, attempt, outcome);
+    });
+  } catch (error) {
+    if (!send.accepted) throw error;
+    await recordAcceptedDigest(pass, delivery, attempt, send.accepted);
+  }
+}
+
+async function recordAcceptedDigest(
+  pass: EmailPass,
+  delivery: ClaimedDelivery,
+  attempt: number,
+  accepted: Outcome,
+): Promise<void> {
+  let failure: unknown;
+  for (let tries = 0; tries < acceptedDigestWriteTries; tries += 1) {
+    try {
+      await record(pass, emailQueue, delivery, attempt, accepted);
+      return;
+    } catch (error) {
+      failure = error;
+    }
+  }
+  process.stderr.write(
+    `dispatcher: an accepted email digest was not recorded: ${String(failure)}\n`,
+  );
 }
 
 const emailQueue: Queue<EmailPass> = {

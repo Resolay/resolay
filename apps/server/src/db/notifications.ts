@@ -12,8 +12,18 @@ import {
   type UpdateNotification,
   type UpdateNotificationSettings,
 } from "@resolay/schema";
-import { and, eq, inArray, isNull, lte, type SQL, sql } from "drizzle-orm";
-import type { AnyPgColumn } from "drizzle-orm/pg-core";
+import {
+  and,
+  asc,
+  eq,
+  inArray,
+  isNull,
+  lte,
+  or,
+  type SQL,
+  sql,
+} from "drizzle-orm";
+import type { AnyPgColumn, PgUpdateSetSource } from "drizzle-orm/pg-core";
 import { z } from "zod";
 import {
   asksForEmail,
@@ -49,7 +59,7 @@ const InboxRow = z.object({
 type InboxRow = z.infer<typeof InboxRow>;
 
 export const awake = (snoozedUntilAt: SQL | AnyPgColumn) =>
-  sql`(${snoozedUntilAt} IS NULL OR ${snoozedUntilAt} <= now())`;
+  sql`(${snoozedUntilAt} IS NULL OR ${snoozedUntilAt} <= statement_timestamp())`;
 
 export const neverEmailedNorSkipped = and(
   isNull(notification.emailedAt),
@@ -62,27 +72,42 @@ const inADigestNotYetSent = inArray(
     WHERE ${notificationEmail.state} = 'pending')`,
 );
 
-export async function skipEmailOfUnread(
+async function updateInIdOrder(
+  db: Queryable,
+  where: SQL | undefined,
+  change: PgUpdateSetSource<typeof notification>,
+): Promise<void> {
+  const locked = db
+    .$with("locked")
+    .as(
+      db
+        .select({ id: notification.id })
+        .from(notification)
+        .where(where)
+        .orderBy(asc(notification.id))
+        .for("update"),
+    );
+  await db
+    .with(locked)
+    .update(notification)
+    .set(change)
+    .where(inArray(notification.id, db.select({ id: locked.id }).from(locked)));
+}
+
+export async function skipEmailNotYetSent(
   db: Queryable,
   scope?: SQL,
 ): Promise<void> {
-  for (const notYetSent of [
-    isNull(notification.emailedAt),
-    inADigestNotYetSent,
-  ]) {
-    await db
-      .update(notification)
-      .set({ emailSkippedAt: sql`now()` })
-      .where(
-        and(
-          isNull(notification.readAt),
-          isNull(notification.archivedAt),
-          isNull(notification.emailSkippedAt),
-          notYetSent,
-          scope,
-        ),
-      );
-  }
+  await updateInIdOrder(
+    db,
+    and(
+      isNull(notification.archivedAt),
+      isNull(notification.emailSkippedAt),
+      or(isNull(notification.emailedAt), inADigestNotYetSent),
+      scope,
+    ),
+    { emailSkippedAt: sql`now()` },
+  );
 }
 
 export const archivedNow = { archivedAt: sql`now()`, snoozedUntilAt: null };
@@ -245,22 +270,15 @@ export async function updateGroup(
   change: UpdateNotification,
 ): Promise<void> {
   if (change.read === undefined && change.snoozedUntilAt === undefined) return;
-  await db
-    .update(notification)
-    .set({
-      ...(change.read !== undefined && {
-        readAt: change.read
-          ? sql`coalesce(${notification.readAt}, now())`
-          : null,
-      }),
-      ...(change.snoozedUntilAt !== undefined && {
-        snoozedUntilAt:
-          change.snoozedUntilAt === null
-            ? null
-            : new Date(change.snoozedUntilAt),
-      }),
-    })
-    .where(groupUpTo(reader, named));
+  await updateInIdOrder(db, groupUpTo(reader, named), {
+    ...(change.read !== undefined && {
+      readAt: change.read ? sql`coalesce(${notification.readAt}, now())` : null,
+    }),
+    ...(change.snoozedUntilAt !== undefined && {
+      snoozedUntilAt:
+        change.snoozedUntilAt === null ? null : new Date(change.snoozedUntilAt),
+    }),
+  });
 }
 
 export async function archiveGroup(
@@ -268,10 +286,7 @@ export async function archiveGroup(
   reader: Actor,
   named: NamedNotification,
 ): Promise<void> {
-  await db
-    .update(notification)
-    .set(archivedNow)
-    .where(groupUpTo(reader, named));
+  await updateInIdOrder(db, groupUpTo(reader, named), archivedNow);
 }
 
 function shownUpTo(reader: Actor, eventSeq: number): SQL | undefined {
@@ -294,10 +309,11 @@ export async function readAllUpTo(
   reader: Actor,
   eventSeq: number,
 ): Promise<void> {
-  await db
-    .update(notification)
-    .set({ readAt: sql`now()` })
-    .where(and(shownUpTo(reader, eventSeq), isNull(notification.readAt)));
+  await updateInIdOrder(
+    db,
+    and(shownUpTo(reader, eventSeq), isNull(notification.readAt)),
+    { readAt: sql`now()` },
+  );
 }
 
 export async function archiveReadUpTo(
@@ -305,13 +321,11 @@ export async function archiveReadUpTo(
   reader: Actor,
   eventSeq: number,
 ): Promise<void> {
-  await db
-    .update(notification)
-    .set(archivedNow)
-    .where(
-      and(
-        shownUpTo(reader, eventSeq),
-        sql`NOT EXISTS (
+  await updateInIdOrder(
+    db,
+    and(
+      shownUpTo(reader, eventSeq),
+      sql`NOT EXISTS (
           SELECT 1 FROM ${notification} other
           WHERE other.user_id = ${notification.userId}
             AND other.task_id = ${notification.taskId}
@@ -319,8 +333,9 @@ export async function archiveReadUpTo(
             AND other.archived_at IS NULL
             AND other.read_at IS NULL
             AND ${awake(sql.raw("other.snoozed_until_at"))})`,
-      ),
-    );
+    ),
+    archivedNow,
+  );
 }
 
 export async function storedSettings(
@@ -365,7 +380,7 @@ export async function mergeSettings(
     const merged = mergedSettings(stored, change);
     const gainingEmail = categoriesGainingEmail(stored, merged);
     if (gainingEmail.length > 0) {
-      await skipEmailOfUnread(
+      await skipEmailNotYetSent(
         tx,
         and(
           eq(notification.userId, userId),

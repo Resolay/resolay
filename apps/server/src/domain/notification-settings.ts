@@ -82,6 +82,10 @@ export function categoriesGainingEmail(
   before: NotificationSettings,
   after: NotificationSettings,
 ): NotificationCategory[] {
+  const switchTurnedOn =
+    !before.notificationChannelPreferences.email &&
+    after.notificationChannelPreferences.email;
+  if (switchTurnedOn) return [...NotificationCategory.options];
   const emailedBefore = new Set(categoriesWithEmailOn(before));
   return categoriesWithEmailOn(after).filter(
     (category) => !emailedBefore.has(category),

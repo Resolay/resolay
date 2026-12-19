@@ -34,7 +34,7 @@ import {
 import {
   awake,
   neverEmailedNorSkipped,
-  skipEmailOfUnread,
+  skipEmailNotYetSent,
 } from "../db/notifications.ts";
 import {
   actor,
@@ -97,7 +97,7 @@ export async function prepareEmailAtStart(
       .set({ configured })
       .where(ne(instanceEmail.configured, configured))
       .returning({ id: instanceEmail.id });
-    if (configured && changed.length > 0) await skipEmailOfUnread(tx);
+    if (configured && changed.length > 0) await skipEmailNotYetSent(tx);
   });
 }
 
@@ -287,7 +287,7 @@ export async function sendDigest(
   deps: DigestSend,
   email: EmailDelivery,
   digest: Digest,
-  timeoutMs: number,
+  stop: AbortSignal,
 ): Promise<Outcome> {
   const user = await findUser(deps.db, digest.userId);
   if (!user || user.deactivatedAt !== null) {
@@ -316,7 +316,7 @@ export async function sendDigest(
       from: email.from,
       to: user.email,
       ...message,
-      signal: AbortSignal.timeout(timeoutMs),
+      signal: stop,
     });
     return { kind: "succeeded", status: replyCodeOf(sent.response) ?? 250 };
   } catch (error) {
