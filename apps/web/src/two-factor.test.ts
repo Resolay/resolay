@@ -1,0 +1,161 @@
+import { type Problem, problemCatalog, problemType } from "@resolay/schema";
+import { ProblemError } from "@resolay/sdk";
+import { describe, expect, test } from "vitest";
+import {
+  groupedRecoveryCode,
+  groupedSetupKey,
+  recoveryCodesFile,
+  recoveryCodesFileName,
+  recoveryCodesLeft,
+  recoveryCodesText,
+  refusalOf,
+  showsTwoFactorBanner,
+  type TwoFactorWrite,
+} from "./two-factor.ts";
+
+function answered(
+  slug: keyof typeof problemCatalog,
+  extra: Partial<Problem> = {},
+): ProblemError {
+  return new ProblemError({
+    type: problemType(slug),
+    ...problemCatalog[slug],
+    ...extra,
+  });
+}
+
+const wrongCredentials = answered("invalid-credentials");
+const alreadyOn = answered("totp-enabled");
+const tooManyAttempts = answered("too-many-attempts");
+const expiredEnrollment = answered("validation", {
+  errors: [
+    {
+      in: "body",
+      pointer: "/enrollmentToken",
+      detail:
+        "The enrollment token is expired, damaged, or another person's. Start the enrollment again.",
+    },
+  ],
+});
+
+const writes: TwoFactorWrite[] = ["start", "enable", "regenerate", "disable"];
+
+describe("display", () => {
+  test("the setup key reads in groups of four", () => {
+    expect(groupedSetupKey("JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXQ")).toBe(
+      "JBSW Y3DP EHPK 3PXP JBSW Y3DP EHPK 3PXQ",
+    );
+  });
+
+  test("a recovery code reads as two groups of five joined by a hyphen", () => {
+    expect(groupedRecoveryCode("k7m2qa4zrt")).toBe("k7m2q-a4zrt");
+  });
+
+  test("the copied recovery codes are one grouped code per line", () => {
+    expect(recoveryCodesText(["k7m2qa4zrt", "p3xw9bn6dd"])).toBe(
+      "k7m2q-a4zrt\np3xw9-bn6dd",
+    );
+  });
+
+  test("the downloaded file names Resolay on its first line, then lists one grouped code per line", () => {
+    expect(recoveryCodesFileName).toBe("resolay-recovery-codes.txt");
+    expect(recoveryCodesFile(["k7m2qa4zrt", "p3xw9bn6dd"]).split("\n")).toEqual(
+      ["Resolay recovery codes", "", "k7m2q-a4zrt", "p3xw9-bn6dd", ""],
+    );
+  });
+
+  test("the remaining recovery codes are counted in the singular only for one", () => {
+    expect([0, 1, 2, 10].map(recoveryCodesLeft)).toEqual([
+      "0 recovery codes left",
+      "1 recovery code left",
+      "2 recovery codes left",
+      "10 recovery codes left",
+    ]);
+  });
+});
+
+describe("showsTwoFactorBanner", () => {
+  test("only the break-glass admin with two-factor authentication off sees the banner", () => {
+    expect(showsTwoFactorBanner({ breakGlass: true }, { enabled: false })).toBe(
+      true,
+    );
+    expect(showsTwoFactorBanner({ breakGlass: true }, { enabled: true })).toBe(
+      false,
+    );
+    expect(
+      showsTwoFactorBanner({ breakGlass: false }, { enabled: false }),
+    ).toBe(false);
+  });
+
+  test("the banner waits for the two-factor status instead of guessing", () => {
+    expect(showsTwoFactorBanner({ breakGlass: true }, undefined)).toBe(false);
+  });
+});
+
+describe("refusalOf", () => {
+  test("no error shows no refusal", () => {
+    expect(writes.map((write) => refusalOf(write, null))).toEqual([
+      null,
+      null,
+      null,
+      null,
+    ]);
+  });
+
+  test("wrong credentials show on the field, as a wrong password while starting and as a wrong code after", () => {
+    expect(writes.map((write) => refusalOf(write, wrongCredentials))).toEqual([
+      { kind: "field", message: "Wrong password." },
+      {
+        kind: "field",
+        message: "Wrong code. Enter the code your authenticator app shows now.",
+      },
+      {
+        kind: "field",
+        message: "Wrong code. Enter the code your authenticator app shows now.",
+      },
+      {
+        kind: "field",
+        message: "Wrong code. Enter a current code or an unused recovery code.",
+      },
+    ]);
+  });
+
+  test("an expired enrollment says to start again", () => {
+    expect(refusalOf("enable", expiredEnrollment)).toEqual({
+      kind: "expired",
+      message: "This setup expired. Start again.",
+    });
+  });
+
+  test("two-factor authentication turned on elsewhere says it is already on", () => {
+    expect(refusalOf("start", alreadyOn)).toEqual({
+      kind: "notice",
+      message: "Two-factor authentication is already on.",
+    });
+    expect(refusalOf("enable", alreadyOn)).toEqual({
+      kind: "notice",
+      message: "Two-factor authentication is already on.",
+    });
+  });
+
+  test("the server's detail about the typed field shows on that field", () => {
+    const tooLong = answered("validation", {
+      errors: [{ in: "body", pointer: "/code", detail: "Too long." }],
+    });
+    expect(refusalOf("disable", tooLong)).toEqual({
+      kind: "field",
+      message: "Too long.",
+    });
+  });
+
+  test("anything else, such as too many attempts, falls through to the error alert", () => {
+    expect(
+      writes.map((write) => refusalOf(write, tooManyAttempts)?.kind),
+    ).toEqual(["error", "error", "error", "error"]);
+    const offline = new Error("You're offline.");
+    expect(refusalOf("regenerate", offline)).toEqual({
+      kind: "error",
+      error: offline,
+    });
+  });
+});
