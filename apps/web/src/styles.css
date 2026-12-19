@@ -163,7 +163,7 @@
   }
 
   .md-editor {
-    @apply min-h-16 outline-none;
+    @apply min-h-16;
   }
 
   .md-editor .md-placeholder::before {

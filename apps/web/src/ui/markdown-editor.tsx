@@ -146,6 +146,7 @@ export function MarkdownEditor({
   const initial = useRef({
     defaultValue,
     label,
+    variant,
     submits: onSubmit !== undefined,
   });
 
@@ -246,7 +247,10 @@ export function MarkdownEditor({
           ...initial.current.label,
           role: "textbox",
           "aria-multiline": "true",
-          class: "markdown md-editor",
+          class:
+            initial.current.variant === "field"
+              ? "markdown md-editor min-h-20 rounded-md px-2.5 py-2 outline-offset-3"
+              : "markdown md-editor",
         },
         nodeViews: {
           list_item: checklistItem,
@@ -347,7 +351,7 @@ export function MarkdownEditor({
       data-invalid={invalid || undefined}
       className={
         variant === "field"
-          ? "relative rounded-md border border-line bg-surface px-2.5 py-2 text-sm focus-within:border-focus data-invalid:border-danger"
+          ? "relative rounded-md border border-line bg-surface text-sm focus-within:border-focus data-invalid:border-danger"
           : "relative"
       }
     >
