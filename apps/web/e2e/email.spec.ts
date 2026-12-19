@@ -3,7 +3,7 @@ import { meRoute } from "@resolay/schema";
 import { signedInApi } from "./api.ts";
 import { admin, secretKeyVariable } from "./instance.ts";
 import { signIn } from "./sign-in.ts";
-import { expect, type Page, test } from "./test.ts";
+import { expect, fetchFromItsOwnAddress, type Page, test } from "./test.ts";
 
 test.use({ serviceWorkers: "block" });
 
@@ -16,7 +16,7 @@ const categories = [
 
 async function serveInstanceWithEmail(page: Page, emailConfigured: boolean) {
   await page.route("**/api/v1/instance", async (route) => {
-    const response = await route.fetch();
+    const response = await fetchFromItsOwnAddress(route, page.context());
     await route.fulfill({
       response,
       json: { ...(await response.json()), emailConfigured },
