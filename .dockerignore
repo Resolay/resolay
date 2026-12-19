@@ -4,3 +4,5 @@
 .git
 .github
 .env
+**/*.dump
+**/resolay-[0-9]*T[0-9]*Z-*
