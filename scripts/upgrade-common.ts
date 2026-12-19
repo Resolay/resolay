@@ -1,0 +1,472 @@
+import { readFileSync, writeFileSync } from "node:fs";
+import { createServer, type IncomingHttpHeaders } from "node:http";
+import type {
+  listEventsRoute,
+  loginRoute,
+  meRoute,
+  oauthTokenRoute,
+  Scope,
+} from "@resolay/schema";
+import type { ContractRoute, RequestOptions } from "@resolay/sdk";
+import type { ListenAddress } from "./agent-common.ts";
+
+export type Json =
+  | null
+  | boolean
+  | number
+  | string
+  | Json[]
+  | { [key: string]: Json };
+
+export type CallerName = "admin" | "member" | "memberToken" | "agent";
+
+export type Credential =
+  | { kind: "password"; email: string; password: string }
+  | { kind: "clientCredentials"; clientId: string; clientSecret: string }
+  | { kind: "personalAccessToken"; token: string };
+
+export type Snapshot = {
+  section: string;
+  caller: CallerName;
+  path: string;
+  body: Json;
+};
+
+export type WebhookEndpoint = {
+  section: string;
+  webhookId: string;
+  receiverPath: string;
+  secret: string;
+};
+
+export type ChatEndpoint = {
+  section: string;
+  integrationId: string;
+  manager: CallerName;
+  receiverPath: string;
+};
+
+export type HandOffTarget = {
+  taskId: string;
+  agentId: string;
+  agentHandle: string;
+};
+
+export type Manifest = {
+  sections: string[];
+  callers: Partial<Record<CallerName, Credential>>;
+  snapshots: Snapshot[];
+  webhooks: WebhookEndpoint[];
+  chats: ChatEndpoint[];
+  handOff: HandOffTarget | null;
+  events: Json[];
+};
+
+export function writeManifest(path: string, manifest: Manifest): void {
+  writeFileSync(path, `${JSON.stringify(manifest, null, 2)}\n`);
+}
+
+export function readManifest(path: string): Manifest {
+  return JSON.parse(readFileSync(path, "utf8")) as Manifest;
+}
+
+export function ok(what: string): void {
+  console.log(`ok: ${what}`);
+}
+
+export function messageOf(error: unknown): string {
+  if (!(error instanceof Error)) return String(error);
+  return error.cause === undefined
+    ? error.message
+    : `${error.message}: ${messageOf(error.cause)}`;
+}
+
+function child(json: Json | undefined, key: string | number): Json | undefined {
+  if (Array.isArray(json))
+    return typeof key === "number" ? json[key] : undefined;
+  if (json === null || typeof json !== "object") return undefined;
+  return typeof key === "string" ? json[key] : undefined;
+}
+
+export function at(json: Json, ...keys: (string | number)[]): Json {
+  const found = keys.reduce<Json | undefined>(child, json);
+  if (found === undefined) {
+    throw new Error(
+      `No ${keys.join(".")} in ${JSON.stringify(json).slice(0, 300)}`,
+    );
+  }
+  return found;
+}
+
+export function textAt(json: Json, ...keys: (string | number)[]): string {
+  const found = at(json, ...keys);
+  if (typeof found !== "string") {
+    throw new Error(`${keys.join(".")} is ${JSON.stringify(found)}, not text`);
+  }
+  return found;
+}
+
+export function numberAt(json: Json, ...keys: (string | number)[]): number {
+  const found = at(json, ...keys);
+  if (typeof found !== "number") {
+    throw new Error(
+      `${keys.join(".")} is ${JSON.stringify(found)}, not a number`,
+    );
+  }
+  return found;
+}
+
+export function itemsAt(json: Json, ...keys: (string | number)[]): Json[] {
+  const found = at(json, ...keys);
+  if (!Array.isArray(found)) {
+    throw new Error(`${keys.join(".")} is not a list`);
+  }
+  return found;
+}
+
+export type Difference = {
+  path: string;
+  seeded: Json;
+  current: Json | undefined;
+};
+
+export function differencesFromSeeded(
+  seeded: Json,
+  current: Json | undefined,
+  path = "$",
+): Difference[] {
+  if (Array.isArray(seeded)) {
+    if (!Array.isArray(current) || current.length !== seeded.length) {
+      return [{ path, seeded, current }];
+    }
+    return seeded.flatMap((item, index) =>
+      differencesFromSeeded(item, current[index], `${path}[${index}]`),
+    );
+  }
+  if (seeded !== null && typeof seeded === "object") {
+    if (
+      current === null ||
+      typeof current !== "object" ||
+      Array.isArray(current)
+    ) {
+      return [{ path, seeded, current }];
+    }
+    return Object.entries(seeded).flatMap(([key, value]) =>
+      differencesFromSeeded(value, current[key], `${path}.${key}`),
+    );
+  }
+  return seeded === current ? [] : [{ path, seeded, current }];
+}
+
+export const everyItem = Symbol("every item");
+export type FieldPath = readonly (string | typeof everyItem)[];
+
+export function withoutField(json: Json, field: FieldPath): Json {
+  const [head, ...rest] = field;
+  if (head === undefined) return json;
+  if (head === everyItem) {
+    return Array.isArray(json)
+      ? json.map((item) => withoutField(item, rest))
+      : json;
+  }
+  if (json === null || typeof json !== "object" || Array.isArray(json)) {
+    return json;
+  }
+  const { [head]: inner, ...others } = json;
+  if (inner === undefined || rest.length === 0) return others;
+  return { ...others, [head]: withoutField(inner, rest) };
+}
+
+export function seqsRunFromOneWithoutGap(seqs: readonly number[]): boolean {
+  return seqs.every((seq, index) => seq === index + 1);
+}
+
+export type RouteKey = { method: string; path: string };
+
+export function routeKey(route: RouteKey): string {
+  return `${route.method.toUpperCase()} ${route.path}`;
+}
+
+export function offeredRoutes(openApiDocument: Json): Set<string> {
+  const paths = at(openApiDocument, "paths");
+  if (paths === null || typeof paths !== "object" || Array.isArray(paths)) {
+    throw new Error("The OpenAPI document has no paths object.");
+  }
+  return new Set(
+    Object.entries(paths).flatMap(([path, operations]) =>
+      operations !== null &&
+      typeof operations === "object" &&
+      !Array.isArray(operations)
+        ? Object.keys(operations).map((method) => routeKey({ method, path }))
+        : [],
+    ),
+  );
+}
+
+export type OptionsArgument<R extends ContractRoute> =
+  object extends RequestOptions<R>
+    ? [options?: RequestOptions<R>]
+    : [options: RequestOptions<R>];
+
+type LooseOptions = {
+  params?: Record<string, unknown>;
+  query?: Record<string, unknown>;
+  body?: unknown;
+};
+
+export function pathOf(route: RouteKey, options?: unknown): string {
+  const { params = {}, query = {} } = (options ?? {}) as LooseOptions;
+  const path = route.path.replace(/\{(\w+)\}/g, (_, name: string) =>
+    encodeURIComponent(String(params[name])),
+  );
+  const search = new URLSearchParams();
+  for (const [name, value] of Object.entries(query)) {
+    if (value !== undefined) search.set(name, String(value));
+  }
+  const text = search.toString();
+  return text === "" ? path : `${path}?${text}`;
+}
+
+export type ApiCaller = {
+  readonly name: CallerName;
+  send(method: string, path: string, body?: unknown): Promise<Json>;
+  call<R extends ContractRoute>(
+    route: R,
+    ...options: OptionsArgument<R>
+  ): Promise<Json>;
+};
+
+type Authorization = {
+  apply(headers: Headers): void;
+  remember(response: Response): void;
+};
+
+function apiCaller(
+  baseUrl: string,
+  name: CallerName,
+  authorization: Authorization,
+): ApiCaller {
+  const base = baseUrl.replace(/\/+$/, "");
+  const origin = new URL(baseUrl).origin;
+  async function send(method: string, path: string, body?: unknown) {
+    const headers = new Headers({ origin });
+    if (body !== undefined) headers.set("content-type", "application/json");
+    authorization.apply(headers);
+    const response = await fetch(`${base}${path}`, {
+      method,
+      headers,
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+    authorization.remember(response);
+    const text = await response.text();
+    if (!response.ok) {
+      throw new Error(
+        `${method} ${path} as ${name} answered ${response.status}: ${text.slice(0, 500)}`,
+      );
+    }
+    return text === "" ? null : (JSON.parse(text) as Json);
+  }
+  return {
+    name,
+    send,
+    call: (route, ...[options]) =>
+      send(
+        route.method.toUpperCase(),
+        pathOf(route, options),
+        (options as LooseOptions | undefined)?.body,
+      ),
+  };
+}
+
+export function sessionCaller(baseUrl: string, name: CallerName): ApiCaller {
+  let cookie: string | undefined;
+  return apiCaller(baseUrl, name, {
+    apply: (headers) => {
+      if (cookie) headers.set("cookie", cookie);
+    },
+    remember: (response) => {
+      const set = response.headers.get("set-cookie");
+      if (set) cookie = set.split(";")[0];
+    },
+  });
+}
+
+function bearerCaller(
+  baseUrl: string,
+  name: CallerName,
+  token: string,
+): ApiCaller {
+  return apiCaller(baseUrl, name, {
+    apply: (headers) => headers.set("authorization", `Bearer ${token}`),
+    remember: () => {},
+  });
+}
+
+const loginPath: (typeof loginRoute)["path"] = "/api/v1/auth/login";
+const oauthTokenPath: (typeof oauthTokenRoute)["path"] = "/oauth/token";
+export const mePath: (typeof meRoute)["path"] = "/api/v1/me";
+const agentScopes: readonly Scope[] = ["read", "tasks:write", "comments:write"];
+
+async function agentAccessToken(
+  baseUrl: string,
+  { clientId, clientSecret }: { clientId: string; clientSecret: string },
+): Promise<string> {
+  const response = await fetch(
+    `${baseUrl.replace(/\/+$/, "")}${oauthTokenPath}`,
+    {
+      method: "POST",
+      headers: {
+        authorization: `Basic ${btoa(`${encodeURIComponent(clientId)}:${encodeURIComponent(clientSecret)}`)}`,
+        "content-type": "application/x-www-form-urlencoded",
+      },
+      body: new URLSearchParams({
+        grant_type: "client_credentials",
+        scope: agentScopes.join(" "),
+      }).toString(),
+    },
+  );
+  const text = await response.text();
+  if (!response.ok) {
+    throw new Error(
+      `POST ${oauthTokenPath} for client ${clientId} answered ${response.status}: ${text.slice(0, 500)}`,
+    );
+  }
+  return textAt(JSON.parse(text) as Json, "access_token");
+}
+
+async function authenticated(
+  baseUrl: string,
+  name: CallerName,
+  credential: Credential,
+): Promise<ApiCaller> {
+  switch (credential.kind) {
+    case "password": {
+      const caller = sessionCaller(baseUrl, name);
+      await caller.send("POST", loginPath, {
+        email: credential.email,
+        password: credential.password,
+      });
+      return caller;
+    }
+    case "clientCredentials":
+      return bearerCaller(
+        baseUrl,
+        name,
+        await agentAccessToken(baseUrl, credential),
+      );
+    case "personalAccessToken":
+      return bearerCaller(baseUrl, name, credential.token);
+  }
+}
+
+export type SignedIn = { caller: ApiCaller; id: string; handle: string };
+
+export async function signIn(
+  baseUrl: string,
+  name: CallerName,
+  credential: Credential,
+): Promise<SignedIn> {
+  const caller = await authenticated(baseUrl, name, credential);
+  const me = await caller.send("GET", mePath);
+  return { caller, id: textAt(me, "id"), handle: textAt(me, "handle") };
+}
+
+const eventsPath: (typeof listEventsRoute)["path"] = "/api/v1/events";
+const eventPageSize = 500;
+
+export async function readEventLog(
+  caller: ApiCaller,
+  after: number,
+): Promise<Json[]> {
+  const events: Json[] = [];
+  for (let cursor = after; ; ) {
+    const page = await caller.send(
+      "GET",
+      `${eventsPath}?after=${cursor}&limit=${eventPageSize}`,
+    );
+    const data = itemsAt(page, "data");
+    events.push(...data);
+    if (data.length < eventPageSize) return events;
+    cursor = numberAt(page, "lastSeq");
+  }
+}
+
+export type Delivery = {
+  path: string;
+  headers: Record<string, string>;
+  body: string;
+};
+
+export type Receiver = {
+  at(path: string): readonly Delivery[];
+  waitFor<Found>(what: string, find: () => Found | undefined): Promise<Found>;
+  close(): Promise<void>;
+};
+
+function flatHeaders(headers: IncomingHttpHeaders): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(headers).flatMap(([name, value]) =>
+      value === undefined
+        ? []
+        : [[name, Array.isArray(value) ? value.join(", ") : value]],
+    ),
+  );
+}
+
+export async function startReceiver(
+  listen: ListenAddress,
+  waitMs = 30_000,
+): Promise<Receiver> {
+  const deliveries: Delivery[] = [];
+  const waiters: (() => void)[] = [];
+  const server = createServer((request, response) => {
+    const chunks: Buffer[] = [];
+    request.on("data", (chunk: Buffer) => chunks.push(chunk));
+    request.on("end", () => {
+      response.writeHead(204).end();
+      deliveries.push({
+        path: request.url ?? "/",
+        headers: flatHeaders(request.headers),
+        body: Buffer.concat(chunks).toString("utf8"),
+      });
+      for (const wake of waiters.splice(0)) wake();
+    });
+  });
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(listen.port, listen.host, () => {
+      server.off("error", reject);
+      resolve();
+    });
+  });
+  return {
+    at: (path) => deliveries.filter((delivery) => delivery.path === path),
+    waitFor: async (what, find) => {
+      const deadline = Date.now() + waitMs;
+      for (;;) {
+        const found = find();
+        if (found !== undefined) return found;
+        const left = deadline - Date.now();
+        if (left <= 0) {
+          throw new Error(`Waited ${waitMs / 1000} s for ${what}.`);
+        }
+        await new Promise<void>((resolve) => {
+          const timer = setTimeout(resolve, left);
+          waiters.push(() => {
+            clearTimeout(timer);
+            resolve();
+          });
+        });
+      }
+    },
+    close: () =>
+      new Promise((resolve, reject) => {
+        server.close((error) => (error ? reject(error) : resolve()));
+        server.closeAllConnections();
+      }),
+  };
+}
+
+export function receiverUrlFor(receiverUrl: URL, receiverPath: string): string {
+  return new URL(receiverPath.slice(1), receiverUrl).href;
+}
