@@ -227,6 +227,10 @@ export async function expectProviderLinksOnly(
   const controls = panel.locator(
     'a[href], button, input, textarea, select, [role="button"], [role="link"], [role="textbox"], [contenteditable="true"]',
   );
-  await expect(controls).toHaveCount(providers.length, { timeout });
+  const [startPrefix, startSuffix] = ssoStartRoute.path.split("{slug}");
+  const providerLinks = panel
+    .locator(`a[href^="${startPrefix}"][href$="${startSuffix}"]`)
+    .filter({ hasText: /^Continue with .+$/ });
+  await expect(controls).toHaveCount(await providerLinks.count(), { timeout });
   return (await controls.allInnerTexts()).join(", ");
 }

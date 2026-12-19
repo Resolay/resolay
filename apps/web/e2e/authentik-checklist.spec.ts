@@ -475,16 +475,33 @@ test.describe("the Authentik checklist script", () => {
     world = undefined;
   });
 
-  test("all eight steps pass against an Authentik-shaped provider behind an access gate, the run restores password sign-in and unlinks what it linked, and the access token reaches only Resolay", async () => {
+  test("all eight steps pass with a third enabled provider behind an access gate, the run restores password sign-in and unlinks what it linked, and the access token reaches only Resolay", async () => {
     world = await startWorld({
       memberEmailVerified: true,
       passwordOnIdentification: false,
+    });
+    await (await world.api()).request(createIdentityProviderRoute, {
+      body: {
+        preset: "generic-oidc",
+        slug: "extra-provider",
+        displayName: "Extra provider",
+        fields: {
+          issuer: "https://extra.example.test",
+          clientId: "extra",
+          clientSecret: "extra-secret",
+        },
+      },
     });
     const member = world.accounts.get(world.member.email);
     if (member) member.password = world.member.email;
     const run = await runChecklist(world);
 
     expect(statusesOf(run)).toEqual(everyStepPasses);
+    expect(stepOf(run, 6).checks).toContainEqual({
+      name: "/sign-in shows only Continue with buttons",
+      status: "pass",
+      detail: expect.stringContaining("Continue with Extra provider"),
+    });
     expect(run.exitCode, run.stderr).toBe(0);
     expect(run.report()).toMatchObject({
       instanceVersion: expect.stringMatching(/^\d+\.\d+\.\d+/),
@@ -512,7 +529,9 @@ test.describe("the Authentik checklist script", () => {
       listIdentityProvidersRoute,
     );
     expect(printed.stdout.trim().split("\n")).toEqual(
-      providers.map((provider) => provider.redirectUri),
+      providers
+        .filter((provider) => provider.slug !== "extra-provider")
+        .map((provider) => provider.redirectUri),
     );
   });
 
@@ -727,23 +746,25 @@ test.describe("the Authentik checklist script", () => {
       memberEmailVerified: true,
       passwordOnIdentification: false,
     });
-    const admin = await world.api();
-    const run = await runChecklist(world, {
-      whileRunning: (child) => {
-        void (async () => {
-          while (child.exitCode === null) {
-            const policy = await admin
-              .request(getAuthPolicyRoute)
-              .catch(() => ({ passwordSignIn: true }));
-            if (!policy.passwordSignIn) {
-              child.kill("SIGINT");
-              return;
-            }
-            await pause(50);
-          }
-        })();
+    const childReady = Promise.withResolvers<ChildProcess>();
+    let signalSent = false;
+    world.gate.intercept.set(
+      `PATCH ${getAuthPolicyRoute.path}`,
+      async (body, send) => {
+        const answer = await send();
+        if (
+          answer.ok &&
+          AuthPolicy.parse(JSON.parse(body)).passwordSignIn === false
+        ) {
+          signalSent = (await childReady.promise).kill("SIGINT");
+        }
+        return answer;
       },
+    );
+    const run = await runChecklist(world, {
+      whileRunning: (child) => childReady.resolve(child),
     });
+    expect(signalSent).toBe(true);
 
     expect(run.stdout).toContain("Interrupted by SIGINT");
     expect(run.exitCode).toBe(1);
@@ -982,25 +1003,29 @@ test.describe("the Authentik checklist script", () => {
         body: `<main>${both}</main><button>Outside</button>`,
       }),
     );
-    const check = () => expectProviderLinksOnly(page, origin, 200);
+    const check = () => expectProviderLinksOnly(page, origin, 5_000);
     await page.goto(`${origin}/sign-in`);
     await check();
-    for (const controls of [
-      first,
-      `${both}<input autocomplete="username">`,
-      `${both}<button>Next</button>`,
-      `${both}<a href="/link">Sign in with a link</a>`,
-      both.replace("authentik-checklist/start", "other/start"),
+    for (const [controls, failure] of [
+      [first, /toBeVisible[\s\S]*Authentik checklist OIDC/],
+      [`${both}<input autocomplete="username">`, "toHaveCount"],
+      [`${both}<button>Next</button>`, "toHaveCount"],
+      [`${both}<a href="/link">Sign in with a link</a>`, "toHaveCount"],
+      [`${both}<a href="/link">Continue with Extra</a>`, "toHaveCount"],
+      [
+        both.replace("authentik-checklist/start", "other/start"),
+        "toHaveAttribute",
+      ],
     ]) {
       await page.setContent(`<main>${controls}</main>`);
-      await expect(check()).rejects.toThrow();
+      await expect(check()).rejects.toThrow(failure);
     }
     for (const url of [
       `${origin}/other`,
       "https://other.example.test/sign-in",
     ]) {
       await page.goto(url);
-      await expect(check()).rejects.toThrow();
+      await expect(check()).rejects.toThrow("toHaveURL");
     }
   });
 
@@ -1009,15 +1034,15 @@ test.describe("the Authentik checklist script", () => {
   }) => {
     for (const reason of ["link-from-settings", "password-only"] as const) {
       const message = ssoDenyDetail[reason];
-      const check = () => expectVisibleRefusal(page, reason, 200);
+      const check = () => expectVisibleRefusal(page, reason, 5_000);
       await page.setContent(`<div role="alert"><p>${message}</p></div>`);
       await check();
       await page.setContent(`<div role="alert" hidden>${message}</div>`);
-      await expect(check()).rejects.toThrow();
+      await expect(check()).rejects.toThrow("toBeVisible");
       await page.setContent(
         `<div role="alert">Other text<p hidden>${message}</p></div>`,
       );
-      await expect(check()).rejects.toThrow();
+      await expect(check()).rejects.toThrow("toContainText");
     }
   });
 
