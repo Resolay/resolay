@@ -54,6 +54,7 @@ import {
 import { forgetComposeDraft } from "./compose-draft.ts";
 import { connectivity, evidenceOf } from "./connectivity.ts";
 import { type Display, type DisplayView, sortOf } from "./display-options.ts";
+import { unreadBadgeOf, unreadBadgePageSize } from "./inbox.ts";
 import { type MyTasksView, myTasksRequests } from "./my-tasks.ts";
 import { offlineRuleFor } from "./offline.ts";
 import { mergeInSortOrder, uniqueById } from "./task-list.ts";
@@ -302,15 +303,15 @@ export const inboxQuery = queryOptions({
     }),
 });
 
-export const unreadInboxCountQuery = queryOptions({
+export const unreadInboxBadgeQuery = queryOptions({
   queryKey: ["notifications", "unread-count"],
   queryFn: async ({ signal }) =>
-    (
-      await api.requestAll(listNotificationsRoute, {
-        query: { unreadOnly: "true", limit: 200 },
+    unreadBadgeOf(
+      await api.request(listNotificationsRoute, {
+        query: { unreadOnly: "true", limit: unreadBadgePageSize },
         signal,
-      })
-    ).length,
+      }),
+    ),
   refetchInterval: 30_000,
 });
 

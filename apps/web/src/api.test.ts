@@ -1,6 +1,12 @@
 import { ProblemError } from "@resolay/sdk";
+import { QueryClient } from "@tanstack/react-query";
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { apiFetch, offlineMessage, shouldRetry } from "./api.ts";
+import {
+  apiFetch,
+  offlineMessage,
+  shouldRetry,
+  unreadInboxBadgeQuery,
+} from "./api.ts";
 import { connectivity } from "./connectivity.ts";
 import { savedAnswerHeader } from "./offline.ts";
 
@@ -159,4 +165,22 @@ describe("apiFetch", () => {
       expect(connectivity.current()).toBe("online");
     },
   );
+});
+
+test("the unread badge asks for one page of 100 and shows 99+ without following the next page", async () => {
+  const requested: string[] = [];
+  vi.stubGlobal("fetch", async (url: string) => {
+    requested.push(url);
+    return Response.json({
+      data: [],
+      nextCursor: url.includes("cursor=") ? null : "next",
+    });
+  });
+
+  const badge = await new QueryClient().fetchQuery(unreadInboxBadgeQuery);
+
+  expect(badge).toBe("99+");
+  expect(requested).toEqual([
+    "/api/v1/notifications?unreadOnly=true&limit=100",
+  ]);
 });
