@@ -9,6 +9,16 @@ import {
 } from "@resolay/schema";
 import { z } from "zod";
 
+const hostnameError =
+  "Use a hostname such as sso.example.com, or its https URL, with no path and no port.";
+
+function isUrlHostname(hostname: string): boolean {
+  return (
+    URL.canParse(`https://${hostname}`) &&
+    new URL(`https://${hostname}`).hostname === hostname
+  );
+}
+
 const fieldKinds = {
   url: IssuerUrl,
   slug: z
@@ -27,9 +37,10 @@ const fieldKinds = {
         .string()
         .max(253)
         .regex(/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/, {
-          error:
-            "Use a hostname such as sso.example.com, or its https URL, with no path and no port.",
-        }),
+          error: hostnameError,
+          abort: true,
+        })
+        .refine(isUrlHostname, { error: hostnameError }),
     ),
   identifier: z
     .string()
@@ -137,7 +148,7 @@ export const presets: Record<PresetId, Preset> = {
     id: "okta-oidc",
     label: "Okta",
     notes:
-      "In Okta, create an app integration with the sign-in method OIDC - OpenID Connect and the application type Web Application, and add the redirect URI shown for this provider under Sign-in redirect URIs. Leave the authorization server ID blank to use the org authorization server, which every Okta org has. A custom authorization server, including the one named default, needs Okta's API Access Management product. Okta sends email_verified as true once it has verified a person's primary email, so with email trust set to claim, Resolay links existing accounts by email, accepts invites, and applies a JIT domain list only for those people.",
+      "In Okta, create an app integration with the sign-in method OIDC - OpenID Connect and the application type Web Application, and add the redirect URI shown for this provider under Sign-in redirect URIs. Leave the authorization server ID blank to use the org authorization server, which every Okta org has. A custom authorization server, including the one named default, needs Okta's API Access Management product. Email trust starts at never, because Okta advises against relying on email_verified to prove that a person owns an address. With never, people sign in through linked identities and through JIT provisioning without a domain list, and Resolay neither links existing accounts by email, accepts invites, nor applies a JIT domain list through Okta. Set email trust to always if Okta is the authority for every address it sends.",
     fields: [
       {
         name: "domain",
@@ -164,7 +175,7 @@ export const presets: Record<PresetId, Preset> = {
       clientSecret,
     }),
     defaults: {
-      emailTrust: "claim",
+      emailTrust: "never",
       scopes: standardScopes,
       claims: standardClaims,
     },
@@ -221,7 +232,17 @@ export function endpointFromFields(
     .safeParse({ fields });
   if (!parsed.success) return { valid: false, error: parsed.error };
   const values = parsed.data.fields as Record<string, string>;
-  return { valid: true, endpoint: preset.toConfig(values) };
+  try {
+    return { valid: true, endpoint: preset.toConfig(values) };
+  } catch (error) {
+    if (!(error instanceof z.ZodError)) throw error;
+    return {
+      valid: false,
+      error: new z.ZodError(
+        error.issues.map((issue) => ({ ...issue, path: ["fields"] })),
+      ),
+    };
+  }
 }
 
 export function toPresetDefinition(preset: Preset): IdentityProviderPreset {

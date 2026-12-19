@@ -179,7 +179,7 @@ Resolay derives the issuer `https://auth.example.com/application/o/resolay/`. Au
 
 ### Okta
 
-Use the `okta-oidc` preset with `fields` `domain`, `authorizationServerId`, `clientId`, and `clientSecret`. Resolay derives the issuer `https://<domain>` when `authorizationServerId` is blank, which is Okta's org authorization server, and `https://<domain>/oauth2/<authorizationServerId>` for a custom authorization server. [Sign in with Okta](docs/sso/okta.md) has the set-up steps.
+Use the `okta-oidc` preset with `fields` `domain`, `authorizationServerId`, `clientId`, and `clientSecret`. Resolay derives the issuer `https://<domain>` when `authorizationServerId` is blank, which is Okta's org authorization server, and `https://<domain>/oauth2/<authorizationServerId>` for a custom authorization server. The preset sets `emailTrust` to `never`, so Okta emails link no existing account and accept no invite until you set `emailTrust` to `always`. [Sign in with Okta](docs/sso/okta.md) has the set-up steps.
 
 ### Generic OIDC
 

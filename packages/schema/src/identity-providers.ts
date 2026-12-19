@@ -24,7 +24,7 @@ export function isLoopbackHostname(hostname: string): boolean {
 }
 
 export const IssuerUrl = z
-  .url({ protocol: /^https?$/ })
+  .url({ protocol: /^https?$/, abort: true })
   .refine(
     (value) => {
       const url = new URL(value);

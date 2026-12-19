@@ -1,4 +1,4 @@
-import { IdentityProvider } from "@resolay/schema";
+import { IdentityProvider, IssuerUrl } from "@resolay/schema";
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import { endpointFromFields, presets } from "../src/auth/sso/presets.ts";
 import { type Credentials, publicUrl, send } from "./client.ts";
@@ -128,6 +128,25 @@ describe("the Okta preset derives the issuer from the Okta domain and the author
   });
 });
 
+test("field values that pass their own checks but give an issuer that is not a valid URL are refused as a validation error at fields, not thrown", () => {
+  const derived = endpointFromFields(
+    {
+      ...presets["generic-oidc"],
+      fields: [{ name: "host", label: "Host", help: "", kind: "text" }],
+      toConfig: ({ host }) => ({
+        issuer: IssuerUrl.parse(`https://${host}`),
+        clientId: "resolay-client",
+        clientSecret: "client-secret-value",
+      }),
+    },
+    { host: "not a host" },
+  );
+  expect(derived.valid).toBe(false);
+  expect(
+    derived.valid ? [] : derived.error.issues.map((issue) => issue.path),
+  ).toEqual([["fields"]]);
+});
+
 const authorizationServers = [
   {
     server: "the org authorization server",
@@ -148,6 +167,8 @@ const nora: FakeUser = {
   name: "Nora North",
   preferred_username: "nora@example.com",
 };
+
+const trustingTheClaim = { emailTrust: "claim" };
 
 async function ssoAudit(workspace: Workspace) {
   const { rows } = await workspace.pool.query(
@@ -173,6 +194,7 @@ describe.each(authorizationServers)(
       {
         name: "the Okta preset",
         preset: "okta-oidc",
+        defaultEmailTrust: "never",
         fields: () => ({
           domain,
           authorizationServerId: authorizationServerId ?? "",
@@ -183,6 +205,7 @@ describe.each(authorizationServers)(
       {
         name: "Generic OIDC pointed at the same issuer",
         preset: "generic-oidc",
+        defaultEmailTrust: "claim",
         fields: () => ({
           issuer: okta.issuer,
           clientId: okta.clientId,
@@ -215,11 +238,11 @@ describe.each(authorizationServers)(
         return { ...workspace, provider: IdentityProvider.parse(created.body) };
       }
 
-      test("the provider is stored with the Okta issuer, the standard scopes and claims, and email trust claim", async () => {
+      test("the provider is stored with the Okta issuer and the standard scopes and claims, with email trust never by default for the Okta preset and claim for Generic OIDC", async () => {
         const { provider } = await workspaceWithSso();
         expect(provider).toMatchObject({
           protocol: "oidc",
-          emailTrust: "claim",
+          emailTrust: subject.defaultEmailTrust,
           jit: { enabled: false, allowedDomains: [] },
           redirectUri: `${publicUrl.origin}/api/v1/auth/sso/corp/callback`,
           config: {
@@ -274,6 +297,7 @@ describe.each(authorizationServers)(
 
       test("an ID token without profile claims is completed from the Okta userinfo endpoint", async () => {
         const workspace = await workspaceWithSso({
+          ...trustingTheClaim,
           jit: { enabled: true, allowedDomains: ["example.com"] },
         });
         okta.signInAs(nora);
@@ -305,8 +329,9 @@ describe.each(authorizationServers)(
         ).toMatchObject({ email: "nora@example.com", role: "member" });
       });
 
-      test("JIT with a domain list admits a newcomer only when email_verified is true", async () => {
+      test("with email trust claim, JIT with a domain list admits a newcomer only when email_verified is true", async () => {
         const listed = await workspaceWithSso({
+          ...trustingTheClaim,
           jit: { enabled: true, allowedDomains: ["example.com"] },
         });
         okta.signInAs({ ...nora, email_verified: false });
@@ -331,8 +356,40 @@ describe.each(authorizationServers)(
         ]);
       });
 
-      test("an existing member is linked by email when email_verified is true and refused when it is false", async () => {
+      test("left at the preset's default email trust, the Okta preset links no existing member by email even when email_verified is true, and Generic OIDC links that member", async () => {
         const workspace = await workspaceWithSso();
+        const mia = await addUser(workspace, "mia");
+        okta.signInAs({
+          sub: "okta-mia",
+          email: "mia@example.com",
+          email_verified: true,
+        });
+        const attempt = await ssoRoundTrip(workspace.app);
+        if (subject.defaultEmailTrust === "never") {
+          expectDenied(attempt, "invite-required");
+          expect(await identitiesOf(workspace, mia.credentials)).toEqual([]);
+        } else {
+          expect(await signedInUser(workspace.app, attempt)).toMatchObject({
+            id: mia.id,
+          });
+        }
+      });
+
+      test("with email trust always, an existing member is linked by email even when email_verified is false", async () => {
+        const workspace = await workspaceWithSso({ emailTrust: "always" });
+        const mia = await addUser(workspace, "mia");
+        okta.signInAs({
+          sub: "okta-mia",
+          email: "mia@example.com",
+          email_verified: false,
+        });
+        expect(
+          await signedInUser(workspace.app, await ssoRoundTrip(workspace.app)),
+        ).toMatchObject({ id: mia.id, role: "member" });
+      });
+
+      test("with email trust claim, an existing member is linked by email when email_verified is true and refused when it is false", async () => {
+        const workspace = await workspaceWithSso(trustingTheClaim);
         const mia = await addUser(workspace, "mia");
         okta.signInAs({
           sub: "okta-mia",
@@ -366,8 +423,8 @@ describe.each(authorizationServers)(
         ]);
       });
 
-      test("an invite is accepted with its role when email_verified is true and refused when it is false", async () => {
-        const workspace = await workspaceWithSso();
+      test("with email trust claim, an invite is accepted with its role when email_verified is true and refused when it is false", async () => {
+        const workspace = await workspaceWithSso(trustingTheClaim);
         await invite(workspace, "ivy@example.com", "admin");
         const ivy = { sub: "okta-ivy", email: "ivy@example.com" };
         okta.signInAs({ ...ivy, email_verified: false });
@@ -378,8 +435,8 @@ describe.each(authorizationServers)(
         ).toMatchObject({ email: "ivy@example.com", role: "admin" });
       });
 
-      test("an admin is not linked by email even when email_verified is true, and is told to link from settings", async () => {
-        const workspace = await workspaceWithSso();
+      test("with email trust claim, an admin is not linked by email even when email_verified is true, and is told to link from settings", async () => {
+        const workspace = await workspaceWithSso(trustingTheClaim);
         await addUser(workspace, "ada", "admin");
         okta.signInAs({
           sub: "okta-ada",
@@ -397,46 +454,49 @@ describe.each(authorizationServers)(
         ]);
       });
 
-      test("an admin signed in with a password links an Okta identity from settings, whatever email_verified says, and then signs in with it", async () => {
-        const workspace = await workspaceWithSso();
-        const ada = await addUser(workspace, "ada", "admin");
-        const adaSession = await passwordSession(
-          workspace,
-          "ada@example.com",
-          memberPassword,
-        );
-        okta.signInAs({
-          sub: "okta-ada",
-          email: "ada.personal@elsewhere.example.com",
-          email_verified: false,
-        });
-        expectLinkResult(
-          await ssoRoundTrip(workspace.app, { as: adaSession, link: true }),
-          "linked",
-        );
-        expect(await identitiesOf(workspace, adaSession)).toMatchObject([
-          { subject: "okta-ada", provider: { slug: "corp" } },
-        ]);
-        const user = await signedInUser(
-          workspace.app,
-          await ssoRoundTrip(workspace.app),
-        );
-        expect(user).toMatchObject({ id: ada.id, role: "admin" });
-        expect(await ssoAudit(workspace)).toEqual([
-          {
-            action: "sso-link",
-            outcome: "success",
-            reason: null,
-            decision: "link-to-caller",
-          },
-          {
-            action: "sso-login",
-            outcome: "success",
-            reason: null,
-            decision: "known-identity",
-          },
-        ]);
-      });
+      test.each([true, false])(
+        "an admin signed in with a password links an Okta identity from settings when email_verified is %s, and then signs in with it",
+        async (emailVerified) => {
+          const workspace = await workspaceWithSso();
+          const ada = await addUser(workspace, "ada", "admin");
+          const adaSession = await passwordSession(
+            workspace,
+            "ada@example.com",
+            memberPassword,
+          );
+          okta.signInAs({
+            sub: "okta-ada",
+            email: "ada.personal@elsewhere.example.com",
+            email_verified: emailVerified,
+          });
+          expectLinkResult(
+            await ssoRoundTrip(workspace.app, { as: adaSession, link: true }),
+            "linked",
+          );
+          expect(await identitiesOf(workspace, adaSession)).toMatchObject([
+            { subject: "okta-ada", provider: { slug: "corp" } },
+          ]);
+          const user = await signedInUser(
+            workspace.app,
+            await ssoRoundTrip(workspace.app),
+          );
+          expect(user).toMatchObject({ id: ada.id, role: "admin" });
+          expect(await ssoAudit(workspace)).toEqual([
+            {
+              action: "sso-link",
+              outcome: "success",
+              reason: null,
+              decision: "link-to-caller",
+            },
+            {
+              action: "sso-login",
+              outcome: "success",
+              reason: null,
+              decision: "known-identity",
+            },
+          ]);
+        },
+      );
     });
   },
 );

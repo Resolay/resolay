@@ -53,16 +53,30 @@ The answer shows the derived `config.issuer` and the `redirectUri` to register i
 
 ## Email trust
 
-The preset sets `emailTrust` to `claim`, which trusts an email only when Okta sends `email_verified` as `true`. Okta sends `true` once it has verified the person's primary email.
+The preset sets `emailTrust` to `never`. Okta's developer documentation advises against relying on the `email_verified` claim to decide whether a person has verified ownership of their email address, so Resolay does not treat an Okta email as proof of who the person is unless you say so.
 
-For a person whose `email_verified` is `false`:
+With `never`:
 
-- They still sign in through an identity that is already linked.
-- JIT still creates their account when the provider has no domain list.
-- Resolay does not link them to an existing account by email, does not accept a pending invite for them, and does not admit them through a JIT domain list.
+- A person signs in through an identity that is already linked.
+- JIT creates an account for a new person when the provider has no domain list.
+- Resolay does not link a person to an existing account by email, does not accept a pending invite through Okta, and does not admit anyone through a JIT domain list. An invited person accepts the invite link first, then links Okta from **Settings** > **Security & access**.
 
-Set `emailTrust` to `always` only if every address in your Okta org belongs to the person who holds it. Admins are never linked by email. They link Okta from **Settings** > **Security & access** after signing in another way.
+Set `emailTrust` to `always` when Okta is the authority for the email addresses it sends, which is the usual case when your organization manages its people's addresses in Okta. Then invites and JIT domain lists work through Okta, and members are linked to their existing accounts by email. Choose it in the **Email trust** field when you add the provider, or pass `"emailTrust": "always"` in the API request.
+
+`claim`, which trusts an email only when Okta sends `email_verified` as `true`, is not recommended for Okta, for the reason above.
+
+Whatever the setting, admins are never linked by email. They link Okta from **Settings** > **Security & access** after signing in another way.
+
+## Okta dashboard tile
+
+This step is optional. To let people open Resolay from their Okta dashboard, edit the app's **General Settings** in Okta:
+
+1. Set **Login initiated by** to **Either Okta or App**.
+2. Under **Login flow**, choose the option that redirects to the app to start the sign-in. Do not choose **Send ID Token directly to app (Okta Simplified)**, because Resolay always starts the sign-in itself.
+3. Set **Initiate login URI** to `<RESOLAY_PUBLIC_URL>/api/v1/auth/sso/<slug>/start`, for example `https://resolay.example.com/api/v1/auth/sso/okta/start`.
+
+The tile then sends the browser to Resolay, which starts an ordinary sign-in with Okta.
 
 ## Generic OIDC with Okta
 
-The `generic-oidc` preset pointed at the same issuer behaves the same as the Okta preset. Use it when you want to type the issuer yourself.
+The `generic-oidc` preset pointed at the same issuer signs people in the same way as the Okta preset. Its `emailTrust` starts at `claim`, so set it to `never` or `always` as described above. Use it when you want to type the issuer yourself.

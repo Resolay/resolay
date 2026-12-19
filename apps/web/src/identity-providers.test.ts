@@ -155,6 +155,32 @@ describe("createBodyOf", () => {
     expect(body.fields).toEqual(typed.fields);
   });
 
+  test("sends a preset field that is not required as an empty string when it is left blank or missing from the form", () => {
+    const withOptionalField: IdentityProviderPreset = {
+      ...authentik,
+      fields: [
+        ...authentik.fields,
+        {
+          name: "authorizationServerId",
+          label: "Authorization server ID",
+          help: "",
+          secret: false,
+          required: false,
+        },
+      ],
+    };
+    expect(createBodyOf(withOptionalField, typed).fields).toEqual({
+      ...typed.fields,
+      authorizationServerId: "",
+    });
+    expect(
+      createBodyOf(withOptionalField, {
+        ...typed,
+        fields: { ...typed.fields, authorizationServerId: "" },
+      }).fields,
+    ).toEqual({ ...typed.fields, authorizationServerId: "" });
+  });
+
   test("splits allowed email domains on commas and whitespace and drops empty entries", () => {
     const domainsOf = (allowedDomains: string) =>
       createBodyOf(authentik, { ...typed, allowedDomains }).jit?.allowedDomains;

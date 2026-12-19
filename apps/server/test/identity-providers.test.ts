@@ -93,7 +93,7 @@ describe("identity provider administration", () => {
         fields: ["domain", "authorizationServerId", "clientId", "clientSecret"],
         secrets: ["clientSecret"],
         optional: ["authorizationServerId"],
-        emailTrust: "claim",
+        emailTrust: "never",
         scopes: ["openid", "email", "profile"],
         groups: null,
       },
@@ -112,6 +112,7 @@ describe("identity provider administration", () => {
     expect(data[1]?.notes).toMatch(/OIDC - OpenID Connect/);
     expect(data[1]?.notes).toMatch(/API Access Management/);
     expect(data[1]?.notes).toMatch(/email_verified/);
+    expect(data[1]?.notes).toMatch(/Email trust starts at never/);
 
     const mia = await addUser(workspace, "mia");
     const asMember = await send(
@@ -227,6 +228,47 @@ describe("identity provider administration", () => {
       ]),
     );
   });
+
+  test.each([
+    [
+      "an Okta domain and authorization server ID",
+      {
+        preset: "okta-oidc",
+        fields: {
+          domain: "acme.okta.example.test:8443",
+          clientId: "resolay-client",
+          clientSecret,
+        },
+      },
+      "/fields/domain",
+    ],
+    [
+      "a Generic OIDC issuer",
+      {
+        preset: "generic-oidc",
+        fields: {
+          issuer: "https://not a host",
+          clientId: "resolay-client",
+          clientSecret,
+        },
+      },
+      "/fields/issuer",
+    ],
+  ])(
+    "%s that is not a valid URL host is refused as a validation error at its field, not answered with a server error",
+    async (_, provider, pointer) => {
+      const workspace = await setUpWorkspace();
+      const sent = await createProvider(workspace, {
+        slug: "corp",
+        displayName: "Corp",
+        ...provider,
+      });
+      expect(sent.status).toBe(400);
+      expect(ValidationProblem.parse(sent.body).errors).toMatchObject([
+        { pointer },
+      ]);
+    },
+  );
 
   test("a second provider with the same slug is refused", async () => {
     const workspace = await setUpWorkspace();
