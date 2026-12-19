@@ -88,7 +88,7 @@ function serviceProvider(
   db: Database,
   provider: SamlProvider,
   acsUrl: URL,
-  requestId: string,
+  nextRequestId: string | null = null,
 ): SAML {
   const { config } = provider;
   return new SAML({
@@ -108,7 +108,9 @@ function serviceProvider(
     requestIdExpirationPeriodMs: flowLifetimeMs,
     rejectReplayedAssertions: true,
     cacheProvider: requestStore(db, provider.id),
-    generateUniqueId: () => requestId,
+    ...(nextRequestId === null
+      ? {}
+      : { generateUniqueId: () => nextRequestId }),
     identifierFormat: null,
     disableRequestedAuthnContext: true,
   });
@@ -233,7 +235,7 @@ export async function claimsOfResponse(
     ReturnType<SAML["validatePostResponseAsync"]>
   >["profile"];
   try {
-    const saml = serviceProvider(db, provider, acsUrl, "");
+    const saml = serviceProvider(db, provider, acsUrl);
     ({ profile } = await saml.validatePostResponseAsync({
       SAMLResponse: samlResponse,
     }));
