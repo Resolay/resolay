@@ -9,33 +9,28 @@ import { type AppEnv, callerOfBearer } from "../caller.ts";
 import { problem } from "../problem.ts";
 
 const endpoints = [
-  { path: mcpRoute.path, readOnly: false, scope: "read write" },
-  { path: mcpReadOnlyRoute.path, readOnly: true, scope: "read" },
+  { path: mcpRoute.path, readOnly: false },
+  { path: mcpReadOnlyRoute.path, readOnly: true },
 ] as const;
 
-type Endpoint = (typeof endpoints)[number];
+const challenge = 'Bearer realm="resolay"';
+const invalidTokenChallenge = `${challenge}, error="invalid_token"`;
 
 const forwardedHeaders = ["user-agent", "x-forwarded-for"];
 
-const methodNotAllowed = {
-  jsonrpc: "2.0",
-  error: { code: -32000, message: "Method not allowed." },
-  id: null,
-};
+function refusal(code: number, message: string) {
+  return { jsonrpc: "2.0", error: { code, message }, id: null };
+}
 
-function unauthenticated(
-  c: Context<AppEnv>,
-  publicUrl: URL,
-  endpoint: Endpoint,
-  presented: boolean,
-): Response {
-  const challenge = [
-    'Bearer realm="resolay"',
-    `resource_metadata="${publicUrl.origin}/.well-known/oauth-protected-resource${endpoint.path}"`,
-    `scope="${endpoint.scope}"`,
-    ...(presented ? ['error="invalid_token"'] : []),
-  ];
-  c.header("www-authenticate", challenge.join(", "));
+const methodNotAllowed = refusal(-32000, "Method not allowed.");
+const notJson = refusal(-32700, "Parse error: Invalid JSON");
+const batchRefused = refusal(
+  -32600,
+  "Invalid Request: Send one message per request.",
+);
+
+function unauthenticated(c: Context<AppEnv>, challenged: string): Response {
+  c.header("www-authenticate", challenged);
   return problem(c, "unauthenticated");
 }
 
@@ -63,11 +58,18 @@ export function registerMcpRoutes(
       }
       const authorization = c.req.header("authorization");
       if (authorization === undefined) {
-        return unauthenticated(c, publicUrl, endpoint, false);
+        return unauthenticated(c, challenge);
       }
       if (!(await callerOfBearer(db, authorization))) {
-        return unauthenticated(c, publicUrl, endpoint, true);
+        return unauthenticated(c, invalidTokenChallenge);
       }
+      let message: unknown;
+      try {
+        message = await c.req.json();
+      } catch {
+        return c.json(notJson, 400);
+      }
+      if (Array.isArray(message)) return c.json(batchRefused, 400);
       const client = createClient({
         baseUrl: publicUrl.origin,
         fetch: async (input, init) =>
@@ -80,7 +82,9 @@ export function registerMcpRoutes(
       });
       await server.connect(transport);
       try {
-        return await transport.handleRequest(c.req.raw);
+        return await transport.handleRequest(c.req.raw, {
+          parsedBody: message,
+        });
       } finally {
         await server.close();
       }

@@ -19574,7 +19574,7 @@
             "description": "The body held only notifications or responses, so there is no answer."
           },
           "401": {
-            "description": "No `Authorization` header, or a bearer that is not a live personal access token or agent access token. The answer carries a `WWW-Authenticate: Bearer` challenge with a `resource_metadata` URL and the scopes of the endpoint, and `error=\"invalid_token\"` when a credential was presented. A session cookie is never accepted.",
+            "description": "No `Authorization` header, or a bearer that is not a live personal access token or agent access token. The answer carries a `WWW-Authenticate: Bearer` challenge, with `error=\"invalid_token\"` when a credential was presented. A session cookie is never accepted.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -19645,7 +19645,7 @@
             "description": "The body held only notifications or responses, so there is no answer."
           },
           "401": {
-            "description": "No `Authorization` header, or a bearer that is not a live personal access token or agent access token. The answer carries a `WWW-Authenticate: Bearer` challenge with a `resource_metadata` URL and the scopes of the endpoint, and `error=\"invalid_token\"` when a credential was presented. A session cookie is never accepted.",
+            "description": "No `Authorization` header, or a bearer that is not a live personal access token or agent access token. The answer carries a `WWW-Authenticate: Bearer` challenge, with `error=\"invalid_token\"` when a credential was presented. A session cookie is never accepted.",
             "content": {
               "application/problem+json": {
                 "schema": {

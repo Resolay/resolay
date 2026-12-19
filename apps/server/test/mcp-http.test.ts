@@ -47,11 +47,7 @@ const readTools = [
   "get_notifications",
 ];
 
-const mcpChallenge =
-  'Bearer realm="resolay", resource_metadata="https://resolay.test/.well-known/oauth-protected-resource/mcp", scope="read write"';
-
-const readOnlyChallenge =
-  'Bearer realm="resolay", resource_metadata="https://resolay.test/.well-known/oauth-protected-resource/mcp/readonly", scope="read"';
+const mcpChallenge = 'Bearer realm="resolay"';
 
 const initialize = {
   jsonrpc: "2.0",
@@ -230,16 +226,13 @@ describe("the MCP tools over Streamable HTTP", { timeout: 20_000 }, () => {
     },
   );
 
-  test.each([
-    { endpoint: "/mcp", challenge: mcpChallenge },
-    { endpoint: "/mcp/readonly", challenge: readOnlyChallenge },
-  ])(
-    "a POST to $endpoint without an Authorization header gets 401 with a Bearer challenge for its own resource and scopes",
-    async ({ endpoint, challenge }) => {
+  test.each(["/mcp", "/mcp/readonly"])(
+    "a POST to %s without an Authorization header gets 401 with a Bearer challenge that names no error",
+    async (endpoint) => {
       const { workspace } = await team();
       const response = await post(workspace.app, endpoint, {});
       expect(response.status).toBe(401);
-      expect(response.headers.get("www-authenticate")).toBe(challenge);
+      expect(response.headers.get("www-authenticate")).toBe(mcpChallenge);
       expect(await response.json()).toMatchObject({
         type: problemType("unauthenticated"),
       });
@@ -370,6 +363,42 @@ describe("the MCP tools over Streamable HTTP", { timeout: 20_000 }, () => {
       });
     },
   );
+
+  test("a batch of messages gets 400, so a request cancelled in its own batch cannot leave the answer pending", async () => {
+    const { workspace, asMia } = await team();
+    const response = await post(workspace.app, "/mcp", bearer(asMia.secret), [
+      callWhoami,
+      {
+        jsonrpc: "2.0",
+        method: "notifications/cancelled",
+        params: { requestId: callWhoami.id },
+      },
+    ]);
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({
+      jsonrpc: "2.0",
+      error: {
+        code: -32600,
+        message: "Invalid Request: Send one message per request.",
+      },
+      id: null,
+    });
+  });
+
+  test("a body that is not JSON gets 400 with a JSON-RPC parse error", async () => {
+    const { workspace, asMia } = await team();
+    const response = await workspace.app.request("/mcp", {
+      method: "POST",
+      headers: {
+        ...bearer(asMia.secret),
+        accept: "application/json, text/event-stream",
+        "content-type": "application/json",
+      },
+      body: "{",
+    });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ error: { code: -32700 } });
+  });
 
   test("no answer carries an Mcp-Session-Id: not the initialize answer, a tool call answer, nor a refusal", async () => {
     const { workspace, asMia } = await team();

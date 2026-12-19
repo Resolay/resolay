@@ -25,7 +25,7 @@ function mcpEndpointRoute(path: string, tools: string) {
           "The body held only notifications or responses, so there is no answer.",
       },
       401: problemResponse(
-        'No `Authorization` header, or a bearer that is not a live personal access token or agent access token. The answer carries a `WWW-Authenticate: Bearer` challenge with a `resource_metadata` URL and the scopes of the endpoint, and `error="invalid_token"` when a credential was presented. A session cookie is never accepted.',
+        'No `Authorization` header, or a bearer that is not a live personal access token or agent access token. The answer carries a `WWW-Authenticate: Bearer` challenge, with `error="invalid_token"` when a credential was presented. A session cookie is never accepted.',
       ),
       403: problemResponse(
         "An `Origin` header other than the server's public URL.",
