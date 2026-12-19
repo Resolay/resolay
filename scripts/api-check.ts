@@ -79,7 +79,7 @@ const mcpToolsFile = "packages/mcp/tools.json";
 const acknowledgedFile = "packages/schema/api-breaking-acknowledged.json";
 
 const mcpToolsOfReleasesBeforeTheToolList: Record<string, string> = {
-  "v0.2.0": "packages/mcp/tools.v0.2.0.json",
+  "v0.3.0": "packages/mcp/tools.v0.3.0.json",
 };
 
 export type Finding = { file: string; id: string; at: string; text: string };
