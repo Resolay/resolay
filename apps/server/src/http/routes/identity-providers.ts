@@ -96,6 +96,9 @@ export function registerIdentityProviderRoutes(
         ...preset.defaults.claims,
         ...request.claims,
       }),
+      tokenEndpointAuthMethod:
+        request.tokenEndpointAuthMethod ??
+        preset.defaults.tokenEndpointAuthMethod,
     };
     const { passwordSignIn } = request;
     try {
@@ -116,17 +119,18 @@ export function registerIdentityProviderRoutes(
             .returning(),
         );
         await audit(tx, {
-          action: "identity-provider-change",
+          action: "identityProviderChange",
           outcome: "success",
+          actorId: auth.user.id,
           userId: auth.user.id,
           providerId: row.id,
-          ip: clientInfo(c).ip,
+          client: clientInfo(c),
           detail: { change: "create", slug: row.slug },
         });
         if (passwordSignIn !== undefined) {
           const applied = await applyPasswordSignIn(tx, passwordSignIn, {
             userId: auth.user.id,
-            ip: clientInfo(c).ip,
+            client: clientInfo(c),
           });
           if (applied === "sign-in-lockout") throw new SignInLockout();
         }
@@ -162,8 +166,14 @@ export function registerIdentityProviderRoutes(
       if (disables && !(await membersCanSignIn(tx, passwordSignIn, id))) {
         return "sign-in-lockout" as const;
       }
-      const { issuer, clientId, clientSecret, scopes, claims } =
-        change.config ?? {};
+      const {
+        issuer,
+        clientId,
+        clientSecret,
+        scopes,
+        claims,
+        tokenEndpointAuthMethod,
+      } = change.config ?? {};
       if (issuer !== undefined && issuer !== current.config.issuer) {
         const [linked] = await tx
           .select({ id: userIdentity.id })
@@ -181,6 +191,8 @@ export function registerIdentityProviderRoutes(
             ? current.config.clientSecret
             : sealClientSecret(secretKey, clientSecret),
         claims: ClaimMapping.parse({ ...current.config.claims, ...claims }),
+        tokenEndpointAuthMethod:
+          tokenEndpointAuthMethod ?? current.config.tokenEndpointAuthMethod,
       };
       const saved = one(
         await tx
@@ -196,11 +208,12 @@ export function registerIdentityProviderRoutes(
           .returning(),
       );
       await audit(tx, {
-        action: "identity-provider-change",
+        action: "identityProviderChange",
         outcome: "success",
+        actorId: auth.user.id,
         userId: auth.user.id,
         providerId: id,
-        ip: clientInfo(c).ip,
+        client: clientInfo(c),
         detail: {
           change: "update",
           slug: current.slug,
@@ -265,11 +278,12 @@ export function registerIdentityProviderRoutes(
       if (stranded > 0) return { kind: "stranding", stranded } as const;
       await tx.delete(identityProvider).where(eq(identityProvider.id, id));
       await audit(tx, {
-        action: "identity-provider-change",
+        action: "identityProviderChange",
         outcome: "success",
+        actorId: auth.user.id,
         userId: auth.user.id,
         providerId: id,
-        ip: clientInfo(c).ip,
+        client: clientInfo(c),
         detail: { change: "delete", slug: row.slug },
       });
       return { kind: "deleted" } as const;

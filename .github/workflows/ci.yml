@@ -9,6 +9,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   check:
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
@@ -30,6 +34,8 @@ jobs:
         run: |
           pnpm --filter @resolay/server db:generate
           test -z "$(git status --porcelain apps/server/drizzle)"
+      - name: Documentation site builds without dead links
+        run: pnpm docs:build
 
   e2e:
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
@@ -85,18 +91,62 @@ jobs:
 
   image:
     runs-on: ${{ vars.CI_RUNNER_DOCKER || 'ubuntu-latest' }}
+    permissions:
+      contents: read
+      packages: read
     steps:
-      - uses: actions/checkout@v7
+      - name: Check out with the full history and the release tags, which name the upgrade test's start points
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+      - name: The release's cosign installs at its pinned checksum
+        run: scripts/install-cosign.sh
+      - run: cosign version
       - uses: docker/setup-buildx-action@v4
-      - uses: docker/build-push-action@v7
+      - name: Buildx reads a tag's digest and the release reads a missing tag as not published
+        run: |
+          [[ $(docker buildx imagetools inspect node:26-slim --format '{{ .Manifest.Digest }}') =~ ^sha256:[0-9a-f]{64}$ ]]
+          unpublished=$(scripts/published-release-digest.sh docker.io/library/node:no-such-tag-for-resolay-ci no-identity)
+          [ -z "$unpublished" ]
+      - name: Build the image, also under a tag of this run that the upgrade test starts
+        id: build
+        uses: docker/build-push-action@v7
         with:
           context: .
           file: docker/Dockerfile
-          tags: ghcr.io/resolay/resolay:latest
+          tags: |
+            ghcr.io/resolay/resolay:latest
+            resolay-upgrade:under-test-${{ github.run_id }}-${{ github.run_attempt }}
           load: true
           push: false
           cache-from: type=gha
           cache-to: type=gha,mode=max
+      - name: Build the linux/arm64 image without emulation
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: docker/Dockerfile
+          platforms: linux/arm64
+          tags: resolay:linux-arm64
+          load: true
+          push: false
+      - name: Both images carry the resolay user, the entrypoint and their own platform's native modules
+        run: scripts/image-layout.sh ghcr.io/resolay/resolay:latest resolay:linux-arm64
+      - uses: docker/setup-qemu-action@v4
+        with:
+          platforms: arm64
+      - name: The linux/arm64 image prints the version and hashes a password with its native module
+        run: |
+          arm64=(docker run --rm --platform linux/arm64)
+          version=$("${arm64[@]}" resolay:linux-arm64 version)
+          echo "version: $version"
+          test "$version" = "$(jq --raw-output .version package.json)"
+          hash=$("${arm64[@]}" --entrypoint node resolay:linux-arm64 --input-type=module \
+            --eval 'import { hash } from "@node-rs/argon2"; console.log(process.arch, await hash("arm64 smoke"));')
+          echo "$hash"
+          [[ $hash == "arm64 \$argon2id\$"* ]]
       - name: docker compose up reaches readiness
         run: scripts/compose-smoke.sh
       - uses: actions/setup-node@v7
@@ -112,6 +162,50 @@ jobs:
           AGENT_OUTAGE_ACTIVITY_SECONDS: "10"
           AGENT_OUTAGE_RETRY_WAIT_SECONDS: "30"
         run: bash scripts/agent-outage.sh
+      - name: Upgrade test, keep the registry sign-in in a directory that only this job uses
+        run: |
+          job_config=$RUNNER_TEMP/upgrade-docker-config
+          shared_config=${DOCKER_CONFIG:-$HOME/.docker}
+          active_context=$(docker context show)
+          mkdir -m 700 "$job_config"
+          (umask 077 && printf '{"auths":{"registry.invalid":{}}}\n' > "$job_config/config.json")
+          for kept in cli-plugins contexts; do
+            if [ -e "$shared_config/$kept" ]; then
+              ln -s "$shared_config/$kept" "$job_config/$kept"
+            fi
+          done
+          if [ -z "${DOCKER_HOST:-}" ] && [ -z "${DOCKER_CONTEXT:-}" ] && [ "$active_context" != default ]; then
+            echo "DOCKER_CONTEXT=$active_context" >> "$GITHUB_ENV"
+          fi
+          {
+            echo "DOCKER_CONFIG=$job_config"
+            echo "UPGRADE_DOCKER_CONFIG=$job_config"
+          } >> "$GITHUB_ENV"
+      - name: Upgrade test, sign in to ghcr.io to pull the start point images
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Upgrade test, the sign-in is stored in this job's config.json and in no credential helper
+        run: |
+          config=$UPGRADE_DOCKER_CONFIG/config.json
+          if grep --quiet --extended-regexp '"(credsStore|credHelpers)"' "$config" || ! grep --quiet '"ghcr.io"' "$config"; then
+            echo "::error::docker login did not store the ghcr.io sign-in in $config. A credential helper would hold it outside this job."
+            exit 1
+          fi
+      - name: Upgrade test, from the newest patch of each earlier minor release to the image built from this commit
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          UPGRADE_IMAGE_UNDER_TEST: resolay-upgrade:under-test-${{ github.run_id }}-${{ github.run_attempt }}
+          UPGRADE_IMAGE_UNDER_TEST_ID: ${{ steps.build.outputs.imageid }} ${{ steps.build.outputs.digest }}
+        run: bash scripts/upgrade-test.sh
+      - name: Upgrade test, sign out of ghcr.io in this job's directory only
+        if: always() && env.UPGRADE_DOCKER_CONFIG != ''
+        run: docker --config "$UPGRADE_DOCKER_CONFIG" logout ghcr.io || true
+      - name: Drop this run's image tag
+        if: always() && steps.build.outcome == 'success'
+        run: docker image rm "resolay-upgrade:under-test-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" || true
 
   publish:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -140,7 +234,7 @@ jobs:
         with:
           context: .
           file: docker/Dockerfile
-          platforms: linux/amd64
+          platforms: linux/amd64,linux/arm64
           tags: ${{ steps.metadata.outputs.tags }}
           labels: ${{ steps.metadata.outputs.labels }}
           push: true

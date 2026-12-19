@@ -16,6 +16,8 @@ import {
   listActorsRoute,
   listAgentsRoute,
   listAgentTokensRoute,
+  listAuditEntriesRoute,
+  listAuditEntryTypesRoute,
   listDeliveriesRoute,
   listIdentitiesRoute,
   listIdentityProviderPresetsRoute,
@@ -51,6 +53,7 @@ import {
   type QueryClient,
   queryOptions,
 } from "@tanstack/react-query";
+import type { AuditEntriesQuery } from "./audit-log.ts";
 import { forgetComposeDraft } from "./compose-draft.ts";
 import { connectivity, evidenceOf } from "./connectivity.ts";
 import { type Display, type DisplayView, sortOf } from "./display-options.ts";
@@ -434,6 +437,25 @@ export function webhookDeliveriesQuery(id: WebhookId) {
       ).data,
     initialPageParam: undefined as EventSeq | undefined,
     getNextPageParam: olderDeliveriesBefore,
+  });
+}
+
+export const auditEntryTypesQuery = queryOptions({
+  queryKey: ["admin", "audit-entry-types"],
+  queryFn: async ({ signal }) =>
+    (await api.request(listAuditEntryTypesRoute, { signal })).data,
+});
+
+export function auditEntriesQuery(query: AuditEntriesQuery) {
+  return infiniteQueryOptions({
+    queryKey: ["admin", "audit-entries", query],
+    queryFn: ({ signal, pageParam }) =>
+      api.request(listAuditEntriesRoute, {
+        query: { ...query, cursor: pageParam },
+        signal,
+      }),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (page) => page.nextCursor ?? undefined,
   });
 }
 
