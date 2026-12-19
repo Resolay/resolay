@@ -62,10 +62,25 @@ if [ "$unresolved" -ne 0 ]; then
 fi
 
 printf '<?xml version="1.0"?>\n<fontconfig><dir>%s/root/usr/share/fonts</dir><cachedir>%s/fontconfig</cachedir></fontconfig>\n' "$libs" "$libs" > "$libs/fonts.conf"
+unpacked_data=(
+  "__EGL_VENDOR_LIBRARY_DIRS=usr/share/glvnd/egl_vendor.d"
+  "LIBGL_DRIVERS_PATH=usr/lib/$arch/dri"
+  "GBM_BACKENDS_PATH=usr/lib/$arch/gbm"
+  "XKB_CONFIG_ROOT=usr/share/X11/xkb"
+  "GIO_EXTRA_MODULES=usr/lib/$arch/gio/modules"
+  "GST_PLUGIN_SYSTEM_PATH=usr/lib/$arch/gstreamer-1.0"
+  "GST_PLUGIN_SCANNER=usr/lib/$arch/gstreamer1.0/gstreamer-1.0/gst-plugin-scanner"
+)
 {
   echo "LD_LIBRARY_PATH=$LD_LIBRARY_PATH"
   echo "FONTCONFIG_FILE=$libs/fonts.conf"
   echo "PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS=1"
+  echo "XDG_DATA_DIRS=$libs/root/usr/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+  for variable in "${unpacked_data[@]}"; do
+    if [ -e "$libs/root/${variable#*=}" ]; then
+      echo "${variable%%=*}=$libs/root/${variable#*=}"
+    fi
+  done
 } > "$libs/env"
 if [ -n "${GITHUB_ENV:-}" ]; then
   cat "$libs/env" >> "$GITHUB_ENV"
