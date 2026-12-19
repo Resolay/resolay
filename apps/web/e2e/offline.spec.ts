@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page, type Route, test } from "@playwright/test";
 import {
   createCommentRoute,
   createProjectRoute,
@@ -9,6 +9,7 @@ import {
   loginRoute,
   updateTaskRoute,
 } from "@resolay/schema";
+import { offlineRuleFor } from "../src/offline.ts";
 import { signedInApi } from "./api.ts";
 import { admin, serverUrl } from "./instance.ts";
 import { newReader, type Reader, workspace } from "./people.ts";
@@ -32,6 +33,57 @@ async function signInWithTheWorker(
 
 function offlineBanner(page: Page) {
   return page.getByRole("status").filter({ hasText: offlineMessage });
+}
+
+function notRespondingBanner(page: Page) {
+  return page
+    .getByRole("status")
+    .filter({ hasText: "Resolay isn't responding. Showing saved data." });
+}
+
+const everyRequest = "**/*";
+const everyApiRequest = "**/api/**";
+const serviceUnavailable = { title: "Service unavailable", status: 503 };
+
+async function answerServiceUnavailable(route: Route) {
+  await route.fulfill({
+    status: 503,
+    headers: { "resolay-saved-answer": "network" },
+    json: serviceUnavailable,
+  });
+}
+
+function answerTo(
+  page: Page,
+  path: string,
+): Promise<{ status: number; savedAnswer: string | null; body: unknown }> {
+  return page.evaluate(`(async () => {
+    const response = await fetch(${JSON.stringify(path)});
+    return {
+      status: response.status,
+      savedAnswer: response.headers.get("resolay-saved-answer"),
+      body: await response.json(),
+    };
+  })()`);
+}
+
+function savedAnswersTheWorkerOwes(page: Page): () => Promise<string[]> {
+  const answered = new Set<string>();
+  page.on("response", (response) => {
+    const request = response.request();
+    const savable = offlineRuleFor({
+      method: request.method(),
+      url: response.url(),
+      headers: new Headers(request.headers()),
+    });
+    if (response.ok() && savable !== null) {
+      answered.add(new URL(response.url()).pathname);
+    }
+  });
+  return async () => {
+    const saved = new Set(await savedOutsideTheAppShell(page));
+    return [...answered].filter((path) => !saved.has(path));
+  };
 }
 
 function savedOutsideTheAppShell(page: Page): Promise<string[]> {
@@ -367,4 +419,157 @@ test("the worker keeps the 50 most recently opened tasks, so reopening the first
         ...[...middle, last].map((ref) => `/api/v1/tasks/${ref}`),
       ].sort(),
     );
+});
+
+test.describe("when the worker's own requests fail", () => {
+  test.skip(
+    ({ browserName }) => browserName !== "chromium",
+    "Playwright routes a service worker's requests only in Chromium",
+  );
+
+  test("when the server answers 5xx after one online visit, My tasks and the Inbox show their saved lists under the not-responding banner, which goes away when the server answers again", async ({
+    page,
+    context,
+  }) => {
+    const title = `Pitch the tent ${randomBytes(4).toString("hex")}`;
+    const reader = await readerHolding(title);
+    const notYetSaved = savedAnswersTheWorkerOwes(page);
+    await signInWithTheWorker(page, reader.credentials);
+    await expect(page.getByRole("link", { name: title })).toBeVisible();
+    await page
+      .getByRole("navigation", { name: "Main" })
+      .getByRole("link", { name: /^Inbox/ })
+      .click();
+    const notifications = page.getByRole("list", { name: "Notifications" });
+    await expect(
+      notifications.getByRole("link", { name: title }),
+    ).toBeVisible();
+    await expect.poll(notYetSaved).toEqual([]);
+
+    await context.route(everyApiRequest, answerServiceUnavailable);
+    await page.reload();
+    await expect(notRespondingBanner(page)).toBeVisible();
+    await expect(
+      notifications.getByRole("link", { name: title }),
+    ).toBeVisible();
+    await page.goto("/");
+    await expect(page.getByRole("heading", { name: "My tasks" })).toBeVisible();
+    await expect(page.getByRole("link", { name: title })).toBeVisible();
+    await expect(notRespondingBanner(page)).toBeVisible();
+    await expect(offlineBanner(page)).toBeHidden();
+
+    await context.unroute(everyApiRequest, answerServiceUnavailable);
+    await page.getByRole("link", { name: title }).click();
+    await expect(page.getByRole("heading", { name: title })).toBeVisible();
+    await expect(notRespondingBanner(page)).toBeHidden();
+  });
+
+  test("when the network drops while navigator.onLine stays true, the offline banner shows and a comment fails with the offline message and is not sent", async ({
+    page,
+    context,
+  }) => {
+    const title = `Charge the lantern ${randomBytes(4).toString("hex")}`;
+    const task = await newTask(title);
+    const notYetSaved = savedAnswersTheWorkerOwes(page);
+    await signInWithTheWorker(page, admin);
+    await page.goto(`/tasks/${task.identifier}`);
+    await expect(page.getByRole("heading", { name: title })).toBeVisible();
+    await expect
+      .poll(() => savedOutsideTheAppShell(page))
+      .toContain(`/api/v1/tasks/${task.identifier}/timeline`);
+    await expect.poll(notYetSaved).toEqual([]);
+
+    const writesThatLeftThePage: string[] = [];
+    const dropTheNetwork = async (route: Route) => {
+      if (route.request().method() !== "GET") {
+        writesThatLeftThePage.push(route.request().url());
+      }
+      await route.abort("internetdisconnected");
+    };
+    await context.route(everyRequest, dropTheNetwork);
+    await page.reload();
+    await expect(offlineBanner(page)).toBeVisible();
+    await expect(page.getByRole("heading", { name: title })).toBeVisible();
+    expect(await page.evaluate<boolean>("navigator.onLine")).toBe(true);
+    await page.getByLabel("Comment", { exact: true }).click();
+    await page.keyboard.type("Written through a dead network");
+    await page.keyboard.press("ControlOrMeta+Enter");
+    await expect(page.getByRole("alert")).toHaveText(offlineMessage);
+    expect(writesThatLeftThePage).toEqual([]);
+
+    await context.unroute(everyRequest, dropTheNetwork);
+    await page
+      .getByRole("navigation", { name: "Main" })
+      .getByRole("link", { name: "My tasks" })
+      .click();
+    await expect(page.getByRole("heading", { name: "My tasks" })).toBeVisible();
+    await expect(offlineBanner(page)).toBeHidden();
+    const { data: timeline } = await (await signedInApi(admin)).request(
+      getTaskTimelineRoute,
+      { params: { ref: task.identifier } },
+    );
+    expect(timeline.filter((item) => item.kind === "comment")).toEqual([]);
+  });
+
+  test("a 5xx without a saved answer passes through without the saved answer header, and a 5xx on /me answers the saved person and keeps what is saved", async ({
+    page,
+    context,
+  }) => {
+    const title = `Refill the stove ${randomBytes(4).toString("hex")}`;
+    const reader = await readerHolding(title);
+    const notYetSaved = savedAnswersTheWorkerOwes(page);
+    await signInWithTheWorker(page, reader.credentials);
+    await expect(page.getByRole("link", { name: title })).toBeVisible();
+    await expect
+      .poll(() => savedOutsideTheAppShell(page))
+      .toEqual(expect.arrayContaining(["/api/v1/me", "/api/v1/tasks"]));
+    await expect.poll(notYetSaved).toEqual([]);
+    const savedBefore = await savedOutsideTheAppShell(page);
+
+    await context.route(everyApiRequest, answerServiceUnavailable);
+    expect(await answerTo(page, "/api/v1/tasks/NEVER-1")).toEqual({
+      status: 503,
+      savedAnswer: null,
+      body: serviceUnavailable,
+    });
+    expect(await answerTo(page, "/api/v1/me")).toMatchObject({
+      status: 200,
+      savedAnswer: "server",
+      body: { id: reader.user.id },
+    });
+    await page.reload();
+    await expect(notRespondingBanner(page)).toBeVisible();
+    await expect(page.getByRole("link", { name: title })).toBeVisible();
+    expect(await savedOutsideTheAppShell(page)).toEqual(
+      expect.arrayContaining(savedBefore),
+    );
+
+    await context.unroute(everyApiRequest, answerServiceUnavailable);
+    expect(await answerTo(page, "/api/v1/me")).toMatchObject({
+      status: 200,
+      savedAnswer: null,
+      body: { id: reader.user.id },
+    });
+  });
+
+  test("a navigation that answers 5xx opens the app shell", async ({
+    page,
+    context,
+  }) => {
+    const title = `Dry the boots ${randomBytes(4).toString("hex")}`;
+    const reader = await readerHolding(title);
+    await signInWithTheWorker(page, reader.credentials);
+    await expect(page.getByRole("link", { name: title })).toBeVisible();
+
+    let navigationsAnswered = 0;
+    await context.route("**/my-tasks/assigned", async (route) => {
+      navigationsAnswered += 1;
+      await route.fulfill({ status: 502, body: "Bad gateway" });
+    });
+    await page.goto("/my-tasks/assigned");
+    await expect(page.getByRole("heading", { name: "My tasks" })).toBeVisible();
+    await expect(page.getByRole("link", { name: title })).toBeVisible();
+    await expect(page.getByText("Bad gateway")).toHaveCount(0);
+    expect(navigationsAnswered).toBe(1);
+  });
 });
