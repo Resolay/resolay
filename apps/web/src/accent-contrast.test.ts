@@ -84,9 +84,9 @@ const rules = [
     least: 4.5,
   },
   {
-    rule: "muted text reaches 4.5:1 on the tint",
+    rule: "muted text reaches 4.5:1 on the surface, canvas, hover and tint",
     foreground: "--ink-muted",
-    backgrounds: ["--tint"],
+    backgrounds: ["--surface", "--canvas", "--hover", "--tint"],
     least: 4.5,
   },
   {

@@ -2,7 +2,7 @@ import { type ComponentProps, useId, useState } from "react";
 import { MarkdownEditor, type MarkdownEditorProps } from "./markdown.tsx";
 
 const control =
-  "rounded-md border border-line bg-surface px-2.5 text-sm text-ink placeholder:text-ink-faint aria-invalid:border-danger";
+  "rounded-md border border-line bg-surface px-2.5 text-sm text-ink placeholder:text-ink-muted aria-invalid:border-danger";
 
 type Labelled = { label: string; error?: string | undefined };
 

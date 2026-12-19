@@ -160,7 +160,7 @@ function Members({ me }: { me: User }) {
             <InviteDialog />
           </div>
           {shown.length === 0 ? (
-            <p className="text-[13px] text-ink-faint">No members match.</p>
+            <p className="text-[13px] text-ink-muted">No members match.</p>
           ) : (
             <MembersTable shown={shown} />
           )}
@@ -215,7 +215,7 @@ function MembersTable({ shown }: { shown: readonly MemberRow[] }) {
                 {row.kind === "person" ? (
                   <When at={row.user.createdAt} />
                 ) : (
-                  <span className="text-xs text-ink-faint">
+                  <span className="text-xs text-ink-muted">
                     Expires <When at={row.invite.expiresAt} />
                   </span>
                 )}

@@ -145,7 +145,7 @@ function Webhooks() {
           </ShownOnce>
         )}
         {webhooks.length === 0 ? (
-          <p className="text-[13px] text-ink-faint">No webhooks.</p>
+          <p className="text-[13px] text-ink-muted">No webhooks.</p>
         ) : (
           <ul aria-label="Webhooks" className={rows}>
             {webhooks.map((webhook) => (
@@ -375,7 +375,7 @@ function CheckboxGroup({
             />
             <span className="min-w-0 break-words">
               {option.label}{" "}
-              <span className="break-all font-mono text-xs text-ink-faint">
+              <span className="break-all font-mono text-xs text-ink-muted">
                 {option.detail}
               </span>
             </span>
@@ -685,7 +685,7 @@ function Deliveries({ webhook }: { webhook: WebhookSubscription }) {
       )}
       <ErrorAlert error={ping.error} />
       {shown.length === 0 ? (
-        <p className="text-[13px] text-ink-faint">No deliveries yet.</p>
+        <p className="text-[13px] text-ink-muted">No deliveries yet.</p>
       ) : (
         <div className={`${rows} overflow-x-auto`}>
           <table className="w-full whitespace-nowrap text-left text-[13px]">

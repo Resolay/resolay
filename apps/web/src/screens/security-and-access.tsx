@@ -248,7 +248,7 @@ const cell = "px-3 py-1.5 font-normal";
 function Keys() {
   const { data: keys } = useSuspenseQuery(personalApiKeysQuery);
   if (keys.length === 0) {
-    return <p className="text-[13px] text-ink-faint">No API keys.</p>;
+    return <p className="text-[13px] text-ink-muted">No API keys.</p>;
   }
   return (
     <div className={`${rows} overflow-x-auto`}>
@@ -286,14 +286,14 @@ function Keys() {
               </td>
               <td className={cell}>
                 {apiKey.expiresAt === null ? (
-                  <span className="text-xs text-ink-faint">Never</span>
+                  <span className="text-xs text-ink-muted">Never</span>
                 ) : (
                   <When at={apiKey.expiresAt} />
                 )}
               </td>
               <td className={cell}>
                 {apiKey.lastUsedAt === null ? (
-                  <span className="text-xs text-ink-faint">Not yet</span>
+                  <span className="text-xs text-ink-muted">Not yet</span>
                 ) : (
                   <When at={apiKey.lastUsedAt} />
                 )}
@@ -446,7 +446,7 @@ function IdentityRow({
           <span>
             Last sign-in{" "}
             {identity.lastLoginAt === null ? (
-              <span className="text-ink-faint">Not yet</span>
+              <span className="text-ink-muted">Not yet</span>
             ) : (
               <When at={identity.lastLoginAt} />
             )}

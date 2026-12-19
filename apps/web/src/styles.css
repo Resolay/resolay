@@ -167,7 +167,7 @@
   }
 
   .md-editor .md-placeholder::before {
-    @apply pointer-events-none absolute text-ink-faint;
+    @apply pointer-events-none absolute text-ink-muted;
     content: attr(data-placeholder);
   }
 

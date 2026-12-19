@@ -264,7 +264,7 @@ function InboxRow({
           </span>
           <span className="flex items-baseline gap-2 text-ink-muted">
             <span className="shrink-0">{inboxSentence(item)}</span>
-            <span className="min-w-0 flex-1 truncate text-ink-faint">
+            <span className="min-w-0 flex-1 truncate">
               {item.comment?.excerpt}
             </span>
             {item.snoozedUntilAt === null ? null : (

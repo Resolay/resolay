@@ -551,7 +551,7 @@ function Labels({ project }: { project: Project }) {
                   : groupName.get(label.groupId)}
               </span>
               {label.projectId === null ? (
-                <span className="text-xs text-ink-faint">Workspace</span>
+                <span className="text-xs text-ink-muted">Workspace</span>
               ) : (
                 <Button
                   variant="ghost"

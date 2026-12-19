@@ -5,7 +5,7 @@ const timeFormat = new Intl.DateTimeFormat(undefined, {
 
 export function When({ at }: { at: string }) {
   return (
-    <time dateTime={at} className="text-xs text-ink-faint">
+    <time dateTime={at} className="text-xs text-ink-muted">
       {timeFormat.format(new Date(at))}
     </time>
   );

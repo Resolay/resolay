@@ -326,7 +326,7 @@ function ProjectNav() {
       </button>
       <div id={groupId} hidden={!expanded}>
         {projects.length === 0 ? (
-          <p className="px-2 py-1 text-xs text-ink-faint">No projects yet</p>
+          <p className="px-2 py-1 text-xs text-ink-muted">No projects yet</p>
         ) : (
           <ul className="grid gap-px">
             {projects.map((project) => (

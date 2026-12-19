@@ -389,7 +389,7 @@ function GroupTitle({
         <PriorityIcon priority={heading.priority} decorative />
       ) : null}
       <span className="text-ink">{headingLabel(heading)}</span>
-      <span className="text-ink-faint">{count}</span>
+      <span className="text-ink-muted">{count}</span>
     </h2>
   );
 }

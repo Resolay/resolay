@@ -147,7 +147,7 @@ export function CommandPalette({
             options[activeIndex]?.run();
           }
         }}
-        className="h-12 shrink-0 rounded-t-xl border-line border-b bg-transparent px-4 text-sm text-ink placeholder:text-ink-faint focus-visible:-outline-offset-2"
+        className="h-12 shrink-0 rounded-t-xl border-line border-b bg-transparent px-4 text-sm text-ink placeholder:text-ink-muted focus-visible:-outline-offset-2"
       />
       <div
         id={listId}

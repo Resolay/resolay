@@ -189,7 +189,7 @@ export function MarkdownEditor({
           option.kind === "person" ? (
             <>
               {option.name}{" "}
-              <span className="text-ink-faint">@{option.handle}</span>
+              <span className="text-ink-muted">@{option.handle}</span>
             </>
           ) : (
             <>

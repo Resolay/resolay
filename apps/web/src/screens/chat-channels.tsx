@@ -98,7 +98,7 @@ export function ChatChannels({
     <Section title="Chat channels">
       <p className="-mt-2 text-[13px] text-ink-muted">{description}</p>
       {integrations.length === 0 ? (
-        <p className="text-[13px] text-ink-faint">No channels.</p>
+        <p className="text-[13px] text-ink-muted">No channels.</p>
       ) : (
         <ul className={rows}>
           {integrations.map((integration) => {

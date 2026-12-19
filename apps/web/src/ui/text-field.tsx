@@ -19,7 +19,7 @@ export function TextField({ label, hint, error, ...input }: TextFieldProps) {
         id={id}
         aria-invalid={error === undefined ? undefined : true}
         aria-describedby={message === undefined ? undefined : messageId}
-        className="h-9 min-w-0 rounded-md border border-line bg-surface px-2.5 text-sm text-ink placeholder:text-ink-faint aria-invalid:border-danger"
+        className="h-9 min-w-0 rounded-md border border-line bg-surface px-2.5 text-sm text-ink placeholder:text-ink-muted aria-invalid:border-danger"
         {...input}
       />
       {message === undefined ? null : (

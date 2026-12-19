@@ -95,7 +95,7 @@ function Applications() {
           in the projects it joins.
         </p>
         {agents.length === 0 ? (
-          <p className="text-[13px] text-ink-faint">No agents.</p>
+          <p className="text-[13px] text-ink-muted">No agents.</p>
         ) : (
           <ul aria-label="Agents" className={rows}>
             {agents.map((agent) => (
@@ -328,7 +328,7 @@ function Tokens({ agent }: { agent: Agent }) {
   return (
     <Section title="Access tokens">
       {tokens.length === 0 ? (
-        <p className="text-[13px] text-ink-faint">No access tokens.</p>
+        <p className="text-[13px] text-ink-muted">No access tokens.</p>
       ) : (
         <div className={`${rows} overflow-x-auto`}>
           <table className="w-full whitespace-nowrap text-left text-[13px]">
@@ -366,7 +366,7 @@ function Tokens({ agent }: { agent: Agent }) {
                   </td>
                   <td className={cell}>
                     {token.lastUsedAt === null ? (
-                      <span className="text-xs text-ink-faint">Not yet</span>
+                      <span className="text-xs text-ink-muted">Not yet</span>
                     ) : (
                       <When at={token.lastUsedAt} />
                     )}
