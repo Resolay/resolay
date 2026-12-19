@@ -220,10 +220,10 @@ export function registerTotpRoutes(
     if ("denied" in auth) return auth.denied;
     const { enrollmentToken, code } = c.req.valid("json");
     const userId = auth.user.id;
-    const at = now();
     const outcome = await db.transaction(async (tx) => {
       const { person, enabled } = await lockEnrollmentState(tx, userId);
       if (enabled) return { outcome: "totp-enabled" } as const;
+      const at = now();
       const secret = openEnrollmentToken(
         secretKey,
         enrollmentToken,

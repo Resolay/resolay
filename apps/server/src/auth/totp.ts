@@ -261,16 +261,22 @@ export function enrollmentCountOf(userId: string) {
   return sql<number>`coalesce((SELECT ${userTotpEnrollment.completedCount} FROM ${userTotpEnrollment} WHERE ${userTotpEnrollment.userId} = ${userId}), 0)`;
 }
 
+export async function lockTotpAccount(
+  tx: Transaction,
+  userId: string,
+): Promise<void> {
+  await tx
+    .select({ userId: appUser.actorId })
+    .from(appUser)
+    .where(eq(appUser.actorId, userId))
+    .for("no key update");
+}
+
 export async function lockEnrollmentState(
   tx: Transaction,
   userId: string,
 ): Promise<{ person: EnrollingPerson; enabled: boolean }> {
-  const account = eq(appUser.actorId, userId);
-  await tx
-    .select({ userId: appUser.actorId })
-    .from(appUser)
-    .where(account)
-    .for("no key update");
+  await lockTotpAccount(tx, userId);
   const { enrollmentCount, enabled } = one(
     await tx
       .select({
@@ -278,7 +284,7 @@ export async function lockEnrollmentState(
         enabled: sql<boolean>`EXISTS (SELECT 1 FROM ${userTotp} WHERE ${userTotp.userId} = ${userId})`,
       })
       .from(appUser)
-      .where(account),
+      .where(eq(appUser.actorId, userId)),
   );
   return { person: { userId, enrollmentCount }, enabled };
 }

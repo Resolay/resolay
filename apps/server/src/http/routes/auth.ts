@@ -33,6 +33,7 @@ import {
 import {
   anySecondFactor,
   lockEnrolledTotp,
+  lockTotpAccount,
   type SecondFactor,
   spendSecondFactor,
 } from "../../auth/totp.ts";
@@ -72,6 +73,13 @@ type LoginVerdict =
   | { outcome: "totp-required" }
   | { outcome: "blocked"; blockedFor: number };
 
+function loginAccounts(tx: Transaction) {
+  return tx
+    .select({ ...userColumns, passwordHash: appUser.passwordHash })
+    .from(appUser)
+    .innerJoin(actor, eq(actor.id, appUser.actorId));
+}
+
 function loginVerdict(
   account: LoginAccount | undefined,
   hashMatches: boolean,
@@ -92,18 +100,29 @@ function loginVerdict(
 type SecondFactorCheck = {
   secretKey: SecretKey;
   code: string | undefined;
-  now: Date;
+  now: () => Date;
   attempt: Attempt;
   ip: string | null;
 };
 
 async function withSecondFactor(
   tx: Transaction,
-  verdict: LoginVerdict,
+  initialVerdict: LoginVerdict,
   { secretKey, code, now, attempt, ip }: SecondFactorCheck,
 ): Promise<LoginVerdict> {
+  if (initialVerdict.outcome !== "success") return initialVerdict;
+  const userId = initialVerdict.account.id;
+  await lockTotpAccount(tx, userId);
+  const [[account], passwordSignIn] = await Promise.all([
+    loginAccounts(tx).where(eq(appUser.actorId, userId)),
+    passwordSignInOf(tx),
+  ]);
+  const verdict = loginVerdict(
+    account,
+    account?.passwordHash === initialVerdict.account.passwordHash,
+    passwordSignIn,
+  );
   if (verdict.outcome !== "success") return verdict;
-  const userId = verdict.account.id;
   const enrolled = await lockEnrolledTotp(tx, userId);
   if (!enrolled) return verdict;
   if (code === undefined) return { outcome: "totp-required" };
@@ -119,7 +138,7 @@ async function withSecondFactor(
     secretKey,
     enrolled,
     code,
-    now,
+    now(),
     anySecondFactor,
   );
   return secondFactor
@@ -207,11 +226,7 @@ export function registerAuthRoutes(
     const attempt = await db.transaction(async (tx): Promise<LoginAttempt> => {
       const blockedFor = await enforceFailureLimits(tx, throttled, client.ip);
       if (blockedFor !== null) return { outcome: "blocked", blockedFor };
-      const [account] = await tx
-        .select({ ...userColumns, passwordHash: appUser.passwordHash })
-        .from(appUser)
-        .innerJoin(actor, eq(actor.id, appUser.actorId))
-        .where(eq(appUser.email, email));
+      const [account] = await loginAccounts(tx).where(eq(appUser.email, email));
       const [hashMatches, passwordSignIn] = await Promise.all([
         verifyPassword(
           account?.passwordHash ?? (await passwordHashForUnknownUser()),
@@ -222,7 +237,7 @@ export function registerAuthRoutes(
       const verdict = await withSecondFactor(
         tx,
         loginVerdict(account, hashMatches, passwordSignIn),
-        { secretKey, code, now: now(), attempt: throttled, ip: client.ip },
+        { secretKey, code, now, attempt: throttled, ip: client.ip },
       );
       const audited = loginAuditOf(verdict);
       if (audited) {

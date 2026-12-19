@@ -1,5 +1,5 @@
 import { RecoveryCodes, TotpEnrollment } from "@resolay/schema";
-import { expect } from "vitest";
+import { expect, onTestFinished } from "vitest";
 import {
   base32Decode,
   type TotpSecret,
@@ -15,6 +15,7 @@ import {
   send,
   type TestApp,
 } from "./client.ts";
+import { closePool, createDatabase } from "./database.ts";
 import { setUpWorkspace, type Workspace } from "./fixtures.ts";
 
 export type Clock = { now: Date };
@@ -22,7 +23,9 @@ export type Clock = { now: Date };
 export type ClockedWorkspace = Workspace & { clock: Clock };
 
 export async function clockedWorkspace(): Promise<ClockedWorkspace> {
-  const workspace = await setUpWorkspace();
+  const testDatabase = await createDatabase();
+  onTestFinished(() => closePool(testDatabase.pool));
+  const workspace = await setUpWorkspace(testDatabase);
   const clock = { now: new Date("2026-12-19T09:00:00Z") };
   return {
     ...workspace,
