@@ -408,7 +408,7 @@ describe("the password sign-in switch", () => {
       expect(sent.status, who).toBe(200);
     }
     const { rows } = await workspace.pool.query(
-      "SELECT user_id, detail FROM auth_audit WHERE action = 'set-policy' ORDER BY id",
+      "SELECT user_id, detail FROM auth_audit WHERE action = 'setPolicy' ORDER BY id",
     );
     expect(rows).toEqual([
       { user_id: await adminId(workspace), detail: { passwordSignIn: false } },

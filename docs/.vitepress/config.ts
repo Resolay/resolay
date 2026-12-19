@@ -19,6 +19,7 @@ const sidebar = [
       { text: "Break-glass", link: "/sign-in/break-glass" },
       { text: "Single sign-on", link: "/sso/" },
       { text: "Authentik", link: "/sso/authentik" },
+      { text: "Okta", link: "/sso/okta" },
       { text: "Generic OIDC", link: "/sso/generic-oidc" },
     ],
   },
@@ -46,8 +47,10 @@ const sidebar = [
     text: "Operate",
     items: [
       { text: "Server commands", link: "/operating/server-commands" },
+      { text: "Audit log", link: "/operating/audit-log" },
       { text: "Upgrade", link: "/operating/upgrade" },
       { text: "Backup and restore", link: "/operating/backup-and-restore" },
+      { text: "Verifying images", link: "/verifying-images" },
     ],
   },
   {

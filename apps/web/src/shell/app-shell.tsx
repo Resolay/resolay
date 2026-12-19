@@ -33,6 +33,7 @@ import {
 } from "../api.ts";
 import { renewPushAtStart } from "../browser-push.ts";
 import { forgetComposeDraft } from "../compose-draft.ts";
+import { Chevron } from "../ui/chevron.tsx";
 import { Dialog, DialogTrigger, DrawerContent } from "../ui/dialog.tsx";
 import { KeystoneMark } from "../ui/keystone-mark.tsx";
 import {
@@ -419,6 +420,11 @@ function SettingsNav({ backToApp }: { backToApp: AppPage }) {
               Applications
             </Link>
           </li>
+          <li>
+            <Link to="/settings/audit-log" className={sidebarItem}>
+              Audit log
+            </Link>
+          </li>
         </SettingsSection>
       ) : null}
       {managed.length === 0 ? null : (
@@ -494,25 +500,6 @@ function WorkspaceMenu({ workspaceName }: { workspaceName: string }) {
         <MenuItem onSelect={() => signOut.mutate()}>Sign out</MenuItem>
       </MenuContent>
     </Menu>
-  );
-}
-
-function Chevron({ className = "" }: { className?: string }) {
-  return (
-    <svg
-      viewBox="0 0 16 16"
-      aria-hidden
-      className={`size-3.5 shrink-0 ${className}`}
-    >
-      <path
-        d="m4 6 4 4 4-4"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.5"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </svg>
   );
 }
 

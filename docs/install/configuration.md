@@ -28,6 +28,10 @@ From the peers in `RESOLAY_TRUSTED_PROXIES` only, the server takes the client ad
 
 The [threat model](../security/threat-model.md) lists the trust boundaries these settings configure, what each one stops, and the risks left to your network and reverse proxy.
 
+## Request size
+
+The request body limit is 2 MiB by default and 16 KiB under `/oauth/`. The limit applies to every method that carries a body; the server ignores and discards a body sent with `GET`, `HEAD`, or `TRACE`. It refuses a larger body with `413` and a `body-too-large` problem document that carries the limit as `maxBytes`, then closes the connection. `/mcp` keeps its own 4 MiB limit and answers a larger body with a JSON-RPC error. A reverse proxy in front may set a lower limit of its own.
+
 ## Email
 
 `RESOLAY_SMTP_URL` is `smtps://user:password@host:465`, or `smtp://` to upgrade with STARTTLS when the server offers it. `RESOLAY_EMAIL_FROM` is an address or `Name <address>`. Unread notifications go out as one email per person once the oldest is 15 minutes old. With neither variable set, email is off. With only one of them set, the server refuses to start.

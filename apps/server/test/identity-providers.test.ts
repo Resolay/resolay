@@ -4,6 +4,7 @@ import {
   ValidationProblem,
 } from "@resolay/schema";
 import { describe, expect, test } from "vitest";
+import { parseProviderRow } from "../src/auth/sso/providers.ts";
 import { send } from "./client.ts";
 import {
   addIdentityProvider,
@@ -50,8 +51,35 @@ async function storedConfig(workspace: Workspace): Promise<string> {
   return rows[0].config;
 }
 
+test("a stored OIDC config without a token endpoint auth method reads as client_secret_post", () => {
+  const provider = parseProviderRow({
+    id: "0e8f2b4c-6f8a-4d7e-9a51-3c2d1b0a9f8e",
+    slug: "okta",
+    displayName: "Okta",
+    enabled: true,
+    preset: "okta-oidc",
+    protocol: "oidc",
+    config: {
+      issuer: "https://acme.okta.example.test",
+      clientId: "resolay-client",
+      clientSecret: "c2VhbGVk",
+      scopes: ["openid", "email", "profile"],
+      claims: {
+        email: "email",
+        emailVerified: "email_verified",
+        name: "name",
+        username: "preferred_username",
+        groups: null,
+      },
+    },
+    emailTrust: "never",
+    jit: { enabled: false, allowedDomains: [] },
+  });
+  expect(provider.config.tokenEndpointAuthMethod).toBe("client_secret_post");
+});
+
 describe("identity provider administration", () => {
-  test("admins read the Authentik and Generic OIDC presets as data; members cannot", async () => {
+  test("admins read the Authentik, Okta and Generic OIDC presets as data, each with its fields, optional fields and defaults; members cannot", async () => {
     const workspace = await setUpWorkspace();
     const sent = await send(
       workspace.app,
@@ -64,30 +92,59 @@ describe("identity provider administration", () => {
     expect(
       data.map((preset) => ({
         id: preset.id,
+        label: preset.label,
         fields: preset.fields.map((field) => field.name),
         secrets: preset.fields
           .filter((field) => field.secret)
           .map((field) => field.name),
+        optional: preset.fields
+          .filter((field) => !field.required)
+          .map((field) => field.name),
         emailTrust: preset.defaults.emailTrust,
+        tokenEndpointAuthMethod: preset.defaults.tokenEndpointAuthMethod,
+        scopes: preset.defaults.scopes,
         groups: preset.defaults.claims.groups,
       })),
     ).toEqual([
       {
         id: "authentik-oidc",
+        label: "Authentik",
         fields: ["baseUrl", "applicationSlug", "clientId", "clientSecret"],
         secrets: ["clientSecret"],
+        optional: [],
         emailTrust: "claim",
+        tokenEndpointAuthMethod: "client_secret_post",
+        scopes: ["openid", "email", "profile"],
+        groups: null,
+      },
+      {
+        id: "okta-oidc",
+        label: "Okta",
+        fields: ["domain", "authorizationServerId", "clientId", "clientSecret"],
+        secrets: ["clientSecret"],
+        optional: ["authorizationServerId"],
+        emailTrust: "never",
+        tokenEndpointAuthMethod: "client_secret_basic",
+        scopes: ["openid", "email", "profile"],
         groups: null,
       },
       {
         id: "generic-oidc",
+        label: "OpenID Connect",
         fields: ["issuer", "clientId", "clientSecret"],
         secrets: ["clientSecret"],
+        optional: [],
         emailTrust: "claim",
+        tokenEndpointAuthMethod: "client_secret_post",
+        scopes: ["openid", "email", "profile"],
         groups: null,
       },
     ]);
     expect(data[0]?.notes).toMatch(/email_verified/);
+    expect(data[1]?.notes).toMatch(/OIDC - OpenID Connect/);
+    expect(data[1]?.notes).toMatch(/API Access Management/);
+    expect(data[1]?.notes).toMatch(/email_verified/);
+    expect(data[1]?.notes).toMatch(/Email trust starts at never/);
 
     const mia = await addUser(workspace, "mia");
     const asMember = await send(
@@ -122,6 +179,7 @@ describe("identity provider administration", () => {
       config: {
         issuer: "https://auth.example.com/application/o/resolay/",
         clientId: "resolay-client",
+        tokenEndpointAuthMethod: "client_secret_post",
         scopes: ["openid", "email", "profile"],
         claims: {
           email: "email",
@@ -140,6 +198,18 @@ describe("identity provider administration", () => {
     );
     expect(JSON.stringify(listed.body)).not.toContain(clientSecret);
     expect(await storedConfig(workspace)).not.toContain(clientSecret);
+  });
+
+  test("creating a provider can override the preset's token endpoint auth method", async () => {
+    const workspace = await setUpWorkspace();
+    const created = await createProvider(workspace, {
+      ...authentik,
+      tokenEndpointAuthMethod: "client_secret_basic",
+    });
+    expect(created.status).toBe(201);
+    expect(
+      IdentityProvider.parse(created.body).config.tokenEndpointAuthMethod,
+    ).toBe("client_secret_basic");
   });
 
   test.each([
@@ -204,6 +274,74 @@ describe("identity provider administration", () => {
     );
   });
 
+  test.each([
+    [
+      "an Okta domain with a port",
+      {
+        preset: "okta-oidc",
+        fields: {
+          domain: "acme.okta.example.test:8443",
+          authorizationServerId: "default",
+          clientId: "resolay-client",
+          clientSecret,
+        },
+      },
+      "/fields/domain",
+    ],
+    [
+      "an Okta domain with an invalid encoded label",
+      {
+        preset: "okta-oidc",
+        fields: {
+          domain: "xn--a.com",
+          authorizationServerId: "default",
+          clientId: "resolay-client",
+          clientSecret,
+        },
+      },
+      "/fields/domain",
+    ],
+    [
+      "an Okta authorization server ID with a slash",
+      {
+        preset: "okta-oidc",
+        fields: {
+          domain: "acme.okta.example.test",
+          authorizationServerId: "default/v1",
+          clientId: "resolay-client",
+          clientSecret,
+        },
+      },
+      "/fields/authorizationServerId",
+    ],
+    [
+      "a Generic OIDC issuer that is not a URL",
+      {
+        preset: "generic-oidc",
+        fields: {
+          issuer: "https://not a host",
+          clientId: "resolay-client",
+          clientSecret,
+        },
+      },
+      "/fields/issuer",
+    ],
+  ])(
+    "%s is refused as a validation error at its field, not answered with a server error",
+    async (_, provider, pointer) => {
+      const workspace = await setUpWorkspace();
+      const sent = await createProvider(workspace, {
+        slug: "corp",
+        displayName: "Corp",
+        ...provider,
+      });
+      expect(sent.status).toBe(400);
+      expect(ValidationProblem.parse(sent.body).errors).toMatchObject([
+        { pointer },
+      ]);
+    },
+  );
+
   test("a second provider with the same slug is refused", async () => {
     const workspace = await setUpWorkspace();
     expect((await createProvider(workspace, authentik)).status).toBe(201);
@@ -251,7 +389,7 @@ describe("identity provider administration", () => {
     expect(after).not.toContain(rotated);
   });
 
-  test("the issuer cannot change while identities are linked to the provider", async () => {
+  test("linked identities prevent issuer changes but allow token endpoint auth method changes", async () => {
     const workspace = await setUpWorkspace();
     const created = IdentityProvider.parse(
       (await createProvider(workspace, authentik)).body,
@@ -287,8 +425,12 @@ describe("identity provider administration", () => {
     const kept = await update({
       issuer: created.config.issuer,
       clientId: "rotated-client",
+      tokenEndpointAuthMethod: "client_secret_basic",
     });
     expect(kept.status).toBe(200);
+    expect(
+      IdentityProvider.parse(kept.body).config.tokenEndpointAuthMethod,
+    ).toBe("client_secret_basic");
 
     await workspace.pool.query("DELETE FROM user_identity");
     const movedLater = await update({ issuer: otherIssuer });
@@ -427,14 +569,14 @@ describe("sign-in lockout", () => {
     expect(sent.status).toBe(201);
     expect(await passwordSignInNow(workspace)).toBe(false);
     const { rows } = await workspace.pool.query(
-      "SELECT action, detail FROM auth_audit WHERE action IN ('identity-provider-change', 'set-policy') ORDER BY id",
+      "SELECT action, detail FROM auth_audit WHERE action IN ('identityProviderChange', 'setPolicy') ORDER BY id",
     );
     expect(rows).toEqual([
       {
-        action: "identity-provider-change",
+        action: "identityProviderChange",
         detail: { change: "create", slug: "corp" },
       },
-      { action: "set-policy", detail: { passwordSignIn: false } },
+      { action: "setPolicy", detail: { passwordSignIn: false } },
     ]);
   });
 

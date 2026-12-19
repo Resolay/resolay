@@ -1,8 +1,9 @@
 # Single sign-on
 
-People can sign in through an OpenID Connect provider. Admins add providers with `POST /api/v1/admin/identity-providers`, choosing a preset: `authentik-oidc` for Authentik, or `generic-oidc` for any provider that supports the authorization code flow with PKCE and a client secret. `GET /api/v1/admin/identity-provider-presets` lists the fields each preset asks for. The client secret is stored encrypted under `RESOLAY_SECRET_KEY` and never returned.
+People can sign in through an OpenID Connect provider. Admins add providers with `POST /api/v1/admin/identity-providers`, choosing a preset: `authentik-oidc` for Authentik, `okta-oidc` for Okta, or `generic-oidc` for any provider that supports the authorization code flow with PKCE and a client secret. `GET /api/v1/admin/identity-provider-presets` lists the fields each preset asks for. The client secret is stored encrypted under `RESOLAY_SECRET_KEY` and never returned.
 
 - [Authentik](authentik.md)
+- [Okta](okta.md)
 - [Generic OIDC](generic-oidc.md)
 
 Workspace admins also add, edit, and delete providers in the web app under **Administration > Security**. [Password sign-in](../sign-in/password.md) describes the switch that makes single sign-on the only way in.
@@ -33,7 +34,7 @@ Before these rules, the callback refuses a sign-in with `state-mismatch` when th
 
 A signed-in person links another provider from **Settings > Security & access**, or from a browser session with `POST /api/v1/me/identities/<slug>/link`. The answer is `{ "authorizationUrl": "…" }`. Send the browser there, and the callback links the identity only when the browser is still signed in as the account that started the link. Any session of that account counts. Otherwise the callback refuses the link with `session-changed` and sends the browser to `/sign-in?denied=session-changed`. Otherwise it sends the browser to `/settings/account/security?link=<slug>&result=<result>`, where `result` is `linked`, `failed` when the provider refused or could not be reached, or the reason the link was refused. The break-glass admin is refused before any redirect. An account has at most one identity at each provider, and can link identities at several providers. Linking the same identity again changes nothing. Linking a different identity at a provider the account already has is refused with `provider-already-linked`, and linking an identity that belongs to another account with `identity-in-use`. `GET /api/v1/me/identities` lists links, and `DELETE /api/v1/me/identities/{id}` removes one from a browser session. Resolay refuses to remove the last way into an account: another identity at an enabled provider, or a password while password sign-in is on. `GET /api/v1/me` says with `hasPassword` whether the person has a password.
 
-The auth audit log records every sign-in as `sso-login` and every link as `sso-link`, with outcome `success`, `failure` when the provider refused or could not be reached, or `denied` with its `reason`. The reasons include `state-mismatch`, `session-changed`, and `provider-disabled`. Every unlink is recorded as `sso-unlink`, with outcome `success`, or `denied` with reason `last-sign-in-method`.
+The [audit log](../operating/audit-log.md) records sign-ins as `ssoLogin` and links as `ssoLink`. A callback with a missing or expired flow cookie writes no entry. Recorded attempts have outcome `success`, `failure` when the provider refused or could not be reached, or `denied` with its `reason`. The reasons include `state-mismatch`, `session-changed`, and `provider-disabled`. Every unlink is recorded as `ssoUnlink`, with outcome `success`, or `denied` with reason `last-sign-in-method`.
 
 ## Change or delete a provider
 
