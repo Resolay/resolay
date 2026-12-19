@@ -54,6 +54,7 @@ import {
   updateLabelGroupRoute,
   updateLabelRoute,
 } from "./labels.ts";
+import { mcpReadOnlyRoute, mcpRoute } from "./mcp.ts";
 import { meRoute } from "./me.ts";
 import {
   archiveNotificationRoute,
@@ -306,7 +307,13 @@ export function openApiDocument(): ReturnType<
   for (const [name, schema] of Object.entries(componentsSeenNullableFirst)) {
     registry.register(name, schema);
   }
-  for (const route of [...contractRoutes, oauthTokenRoute, oauthRevokeRoute]) {
+  for (const route of [
+    ...contractRoutes,
+    oauthTokenRoute,
+    oauthRevokeRoute,
+    mcpRoute,
+    mcpReadOnlyRoute,
+  ]) {
     registry.registerPath(route);
   }
   return new OpenApiGeneratorV31(registry.definitions).generateDocument(
