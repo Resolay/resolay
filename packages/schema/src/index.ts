@@ -8,6 +8,7 @@ export * from "./events.ts";
 export * from "./health.ts";
 export * from "./identity-providers.ts";
 export * from "./labels.ts";
+export * from "./mcp.ts";
 export * from "./me.ts";
 export * from "./notifications.ts";
 export * from "./oauth.ts";

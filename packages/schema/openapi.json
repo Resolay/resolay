@@ -19536,6 +19536,244 @@
           }
         }
       }
+    },
+    "/mcp": {
+      "post": {
+        "description": "Serves every Resolay MCP tool over the MCP Streamable HTTP transport, without sessions. The body is one MCP JSON-RPC message, sent with `Accept: application/json, text/event-stream`. Each tool call is an API call of the caller, under the token's scopes and the caller's permissions.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": {}
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The JSON-RPC answer, as `application/json`. A tool the API refuses answers with `isError` and the API's problem.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {},
+                  "additionalProperties": {}
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "The body was a notification or a response, so there is no answer."
+          },
+          "400": {
+            "description": "The body is not JSON, is not a JSON-RPC message, or is a batch. Also a request other than `initialize` whose `MCP-Protocol-Version` header names a revision the server does not support; only this error lists the supported revisions. The answer is a JSON-RPC error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {},
+                  "additionalProperties": {}
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No `Authorization` header, or a bearer that is not a live personal access token or agent access token. The answer carries a `WWW-Authenticate: Bearer` challenge, with `error=\"invalid_token\"` when a credential was presented. A session cookie is never accepted.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "An `Origin` header other than the server's public URL.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "A method other than POST. The answer carries `Allow: POST` and a JSON-RPC error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {},
+                  "additionalProperties": {}
+                }
+              }
+            }
+          },
+          "406": {
+            "description": "The `Accept` header does not name both `application/json` and `text/event-stream`. The answer is a JSON-RPC error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {},
+                  "additionalProperties": {}
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is larger than 4 MiB. The answer is a JSON-RPC error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {},
+                  "additionalProperties": {}
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The `Content-Type` is not `application/json`. The answer is a JSON-RPC error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {},
+                  "additionalProperties": {}
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/mcp/readonly": {
+      "post": {
+        "description": "Serves the Resolay MCP tools that only read over the MCP Streamable HTTP transport, without sessions. The body is one MCP JSON-RPC message, sent with `Accept: application/json, text/event-stream`. Each tool call is an API call of the caller, under the token's scopes and the caller's permissions.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": {}
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The JSON-RPC answer, as `application/json`. A tool the API refuses answers with `isError` and the API's problem.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {},
+                  "additionalProperties": {}
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "The body was a notification or a response, so there is no answer."
+          },
+          "400": {
+            "description": "The body is not JSON, is not a JSON-RPC message, or is a batch. Also a request other than `initialize` whose `MCP-Protocol-Version` header names a revision the server does not support; only this error lists the supported revisions. The answer is a JSON-RPC error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {},
+                  "additionalProperties": {}
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No `Authorization` header, or a bearer that is not a live personal access token or agent access token. The answer carries a `WWW-Authenticate: Bearer` challenge, with `error=\"invalid_token\"` when a credential was presented. A session cookie is never accepted.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "An `Origin` header other than the server's public URL.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "A method other than POST. The answer carries `Allow: POST` and a JSON-RPC error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {},
+                  "additionalProperties": {}
+                }
+              }
+            }
+          },
+          "406": {
+            "description": "The `Accept` header does not name both `application/json` and `text/event-stream`. The answer is a JSON-RPC error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {},
+                  "additionalProperties": {}
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The body is larger than 4 MiB. The answer is a JSON-RPC error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {},
+                  "additionalProperties": {}
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The `Content-Type` is not `application/json`. The answer is a JSON-RPC error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {},
+                  "additionalProperties": {}
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "webhooks": {}
