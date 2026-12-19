@@ -554,9 +554,7 @@ function RedirectUri({
           aria-describedby={hint === undefined ? undefined : hintId}
           className="h-9 min-w-0 flex-1 rounded-md border border-line bg-hover/60 px-2.5 font-mono text-xs text-ink placeholder:font-sans placeholder:text-ink-faint"
         />
-        {value === null ? null : (
-          <CopyButton label={copyLabel} value={value} />
-        )}
+        {value === null ? null : <CopyButton label={copyLabel} value={value} />}
       </div>
       {hint === undefined ? null : (
         <p id={hintId} className="text-xs text-ink-muted">

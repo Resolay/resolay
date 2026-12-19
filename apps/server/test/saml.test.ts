@@ -5,8 +5,8 @@ import { inflateRawSync } from "node:zlib";
 import {
   Instance,
   LinkedIdentity,
-  page,
   Problem,
+  page,
   SamlIdentityProvider,
   samlFlowCookieName,
   sessionCookieName,
@@ -34,8 +34,8 @@ import {
 } from "./fake-saml-idp.ts";
 import {
   addIdentityProvider,
-  adminPassword,
   addUser,
+  adminPassword,
   setUpWorkspace,
   type Workspace,
 } from "./fixtures.ts";
@@ -130,8 +130,7 @@ async function postResponse(
   return {
     status: response.status,
     location: response.headers.get("location"),
-    sessionId:
-      cookieOf(setCookie, sessionCookieName)?.split("=")[1] ?? null,
+    sessionId: cookieOf(setCookie, sessionCookieName)?.split("=")[1] ?? null,
     setCookie,
   };
 }
@@ -192,9 +191,7 @@ async function signInThroughStart(
     inResponseTo: flow.requestId,
     ...parts,
   });
-  const posted = await postResponse(workspace.app, response, [
-    flow.flowCookie,
-  ]);
+  const posted = await postResponse(workspace.app, response, [flow.flowCookie]);
   return { flow, response, posted };
 }
 
@@ -208,7 +205,8 @@ describe("SAML sign-in started from Resolay", () => {
     expect(flow.redirect.searchParams.has("Signature")).toBe(false);
     expect(flow.request).toContain(`AssertionConsumerServiceURL="${acsUrl}"`);
     expect(flow.request).toContain(`>${spEntityId}</saml:Issuer>`);
-    expect(flow.request).not.toContain("NameIDPolicy");
+    expect(flow.request).not.toMatch(/NameIDPolicy[^>]*Format/);
+    expect(flow.request).not.toContain("RequestedAuthnContext");
     expect(flow.setCookie).toMatch(/HttpOnly/i);
     expect(flow.setCookie).toMatch(/Secure/i);
     expect(flow.setCookie).toMatch(/SameSite=None/i);
@@ -607,7 +605,10 @@ describe("every check on a SAML response refuses before account resolution", () 
         signed: { response: false, assertion: false },
       })
       .replace(/^.*?(<saml:Assertion .*<\/saml:Assertion>).*$/s, "$1");
-    const wrapped = genuine.replace("<saml:Assertion ", `${forged}<saml:Assertion `);
+    const wrapped = genuine.replace(
+      "<saml:Assertion ",
+      `${forged}<saml:Assertion `,
+    );
     const before = await accountRows(workspace);
     expectDenied(
       await postResponse(workspace.app, encoded(wrapped), [flow.flowCookie]),
@@ -729,7 +730,7 @@ describe("the Origin check and the ACS", () => {
     expect(linkStart.status).toBe(403);
   });
 
-  test("a post without a SAMLResponse is a validation problem, and a body over 256 KB is refused", async () => {
+  test("a post without a SAMLResponse, or with a body over 256 KB, is a validation problem", async () => {
     const workspace = await workspaceWithSaml();
     const empty = await workspace.app.request(acsPath, {
       method: "POST",
@@ -742,7 +743,10 @@ describe("the Origin check and the ACS", () => {
       headers: { "content-type": "application/x-www-form-urlencoded" },
       body: `SAMLResponse=${"A".repeat(300 * 1024)}`,
     });
-    expect(huge.status).toBe(413);
+    expect(huge.status).toBe(400);
+    expect(ValidationProblem.parse(await huge.json()).errors).toEqual([
+      { in: "body", pointer: "", detail: "The body is larger than 256 KB." },
+    ]);
   });
 });
 
@@ -981,7 +985,10 @@ describe("a SAML provider's configuration", () => {
       idp.metadata().replace(/<md:KeyDescriptor.*<\/md:KeyDescriptor>/, ""),
       idp
         .metadata()
-        .replace(idp.key.certificate, Buffer.from("no cert").toString("base64")),
+        .replace(
+          idp.key.certificate,
+          Buffer.from("no cert").toString("base64"),
+        ),
       idp.metadata().replace(/HTTP-Redirect/, "HTTP-Artifact"),
       "<html>Sign in</html>",
     ];
@@ -1146,9 +1153,14 @@ describe("a SAML provider's configuration", () => {
       as: workspace.admin,
     });
     expect(oidc.status).toBe(400);
-    const pasted = await send(workspace.app, "POST", path(workspace.providerId), {
-      as: workspace.admin,
-    });
+    const pasted = await send(
+      workspace.app,
+      "POST",
+      path(workspace.providerId),
+      {
+        as: workspace.admin,
+      },
+    );
     expect(pasted.status).toBe(200);
   });
 

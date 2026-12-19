@@ -9,9 +9,9 @@ import {
   PresetId,
   ProviderSlug,
   SamlSettings,
+  type SsoProtocol,
   samlAcsRoute,
   samlMetadataRoute,
-  type SsoProtocol,
   ssoCallbackRoute,
 } from "@resolay/schema";
 import { eq } from "drizzle-orm";

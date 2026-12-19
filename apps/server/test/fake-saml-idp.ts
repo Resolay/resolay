@@ -70,7 +70,10 @@ export function signingKey(commonName = "idp.example.test"): SigningKey {
     modulusLength: 2048,
   });
   return {
-    privateKeyPem: privateKey.export({ type: "pkcs8", format: "pem" }) as string,
+    privateKeyPem: privateKey.export({
+      type: "pkcs8",
+      format: "pem",
+    }) as string,
     certificate: selfSignedCertificate(commonName, publicKey, privateKey),
   };
 }
@@ -153,8 +156,10 @@ export function fakeSamlIdp(
     const issuer = escapeXml(parts.issuer ?? entityId);
     const responseId = newId();
     const assertionId = parts.assertionId ?? newId();
-    const destination = parts.destination === undefined ? sp.acsUrl : parts.destination;
-    const recipient = parts.recipient === undefined ? sp.acsUrl : parts.recipient;
+    const destination =
+      parts.destination === undefined ? sp.acsUrl : parts.destination;
+    const recipient =
+      parts.recipient === undefined ? sp.acsUrl : parts.recipient;
     const answers =
       parts.inResponseTo === null
         ? ""

@@ -84,7 +84,9 @@ function fieldsOfOtherProtocol(
     }));
 }
 
-function claimTrustIssue(emailTrust: EmailTrust | undefined): ValidationIssue[] {
+function claimTrustIssue(
+  emailTrust: EmailTrust | undefined,
+): ValidationIssue[] {
   return emailTrust === "claim"
     ? [
         {
@@ -117,9 +119,7 @@ export function registerIdentityProviderRoutes(
     idpMetadata: SamlSettings["idpMetadata"],
   ): Promise<Read<SamlMetadata>> => {
     const read = await readIdpMetadata(idpMetadata, egressAllow);
-    return read.ok
-      ? { ok: true, value: { idpMetadata, ...read.value } }
-      : read;
+    return read.ok ? { ok: true, value: { idpMetadata, ...read.value } } : read;
   };
 
   const samlMetadataFrom = async (

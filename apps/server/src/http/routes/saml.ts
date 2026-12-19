@@ -4,7 +4,6 @@ import {
   ProviderSlug,
   samlAcsRoute,
   samlFlowCookieName,
-  samlMetadataMaxBytes,
   samlMetadataMediaType,
   samlMetadataRoute,
   samlStartRoute,
@@ -31,6 +30,8 @@ import type { AppDependencies } from "../app.ts";
 import type { AppEnv } from "../caller.ts";
 import { problem } from "../problem.ts";
 import { type SsoAttempt, ssoCompletion } from "../sso-completion.ts";
+
+const acsBodyMaxBytes = 256 * 1024;
 
 const SamlFlowCookie = z.object({
   requestId: z.string(),
@@ -130,7 +131,19 @@ export function registerSamlRoutes(
 
   app.use(
     samlAcsRoute.getRoutingPath(),
-    bodyLimit({ maxSize: samlMetadataMaxBytes }),
+    bodyLimit({
+      maxSize: acsBodyMaxBytes,
+      onError: (c) =>
+        problem(c, "validation", {
+          errors: [
+            {
+              in: "body",
+              pointer: "",
+              detail: `The body is larger than ${acsBodyMaxBytes / 1024} KB.`,
+            },
+          ],
+        }),
+    }),
   );
 
   app.openapi(samlAcsRoute, async (c) => {

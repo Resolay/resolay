@@ -140,7 +140,10 @@ export function metadataSourceOf(input: string): Read<SamlMetadataSource> {
       );
 }
 
-function fetchMetadata(url: URL, allow: EgressAllowList): Promise<Read<string>> {
+function fetchMetadata(
+  url: URL,
+  allow: EgressAllowList,
+): Promise<Read<string>> {
   const blocked = refused(
     "The metadata URL is not an allowed destination. An address on a private network needs an entry in RESOLAY_EGRESS_ALLOW.",
   );

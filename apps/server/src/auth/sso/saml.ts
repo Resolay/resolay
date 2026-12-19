@@ -31,7 +31,9 @@ function requestStore(db: Database, providerId: string): CacheProvider {
       gt(samlRequest.expiresAt, sql`now()`),
     );
   const issuedAt = (row: { expiresAt: Date } | undefined) =>
-    row ? new Date(row.expiresAt.getTime() - flowLifetimeMs).toISOString() : null;
+    row
+      ? new Date(row.expiresAt.getTime() - flowLifetimeMs).toISOString()
+      : null;
   return {
     async saveAsync(requestId, value) {
       await db.insert(samlRequest).values({
