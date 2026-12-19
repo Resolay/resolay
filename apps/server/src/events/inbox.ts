@@ -1,7 +1,6 @@
 import { ActorId, CommentId, TaskId } from "@resolay/schema";
 import { asc, gt, inArray, max, sql } from "drizzle-orm";
 import type { Database, Transaction } from "../db/client.ts";
-import { lockNotificationFanOut } from "../db/locks.ts";
 import { archivedNow } from "../db/notifications.ts";
 import { event, notification, notificationFanout } from "../db/schema.ts";
 import { type NewNotification, queuePushDeliveries } from "../push/fan-out.ts";
@@ -37,12 +36,12 @@ export async function fanOutNotifications(db: Database): Promise<number> {
   });
 }
 
-export async function fanOutEveryEventSoFar(
+export async function fanOutEveryEventAfter(
   tx: Transaction,
+  lockedFanoutSeq: number,
   batchSize: number = fanOutBatch,
 ): Promise<void> {
-  let fanoutSeq = await lockNotificationFanOut(tx);
-  if (fanoutSeq === null) return;
+  let fanoutSeq = lockedFanoutSeq;
   const [newest] = await tx.select({ seq: max(event.seq) }).from(event);
   while (fanoutSeq < (newest?.seq ?? 0)) {
     const fannedOut = await fanOutEventsAfter(tx, fanoutSeq, batchSize);

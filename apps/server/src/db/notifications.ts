@@ -12,7 +12,7 @@ import {
   type UpdateNotification,
   type UpdateNotificationSettings,
 } from "@resolay/schema";
-import { and, eq, inArray, isNull, lte, or, type SQL, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, lte, type SQL, sql } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import { z } from "zod";
 import {
@@ -56,27 +56,33 @@ export const neverEmailedNorSkipped = and(
   isNull(notification.emailSkippedAt),
 );
 
-const inADigestNotYetSent = sql`${notification.id} IN (
-  SELECT unnest(${notificationEmail.notificationIds}) FROM ${notificationEmail}
-  WHERE ${notificationEmail.userId} = ${notification.userId}
-    AND ${notificationEmail.state} = 'pending')`;
+const inADigestNotYetSent = inArray(
+  notification.id,
+  sql`(SELECT unnest(${notificationEmail.notificationIds}) FROM ${notificationEmail}
+    WHERE ${notificationEmail.state} = 'pending')`,
+);
 
 export async function skipEmailOfUnread(
   db: Queryable,
   scope?: SQL,
 ): Promise<void> {
-  await db
-    .update(notification)
-    .set({ emailSkippedAt: sql`now()` })
-    .where(
-      and(
-        isNull(notification.readAt),
-        isNull(notification.archivedAt),
-        isNull(notification.emailSkippedAt),
-        or(isNull(notification.emailedAt), inADigestNotYetSent),
-        scope,
-      ),
-    );
+  for (const notYetSent of [
+    isNull(notification.emailedAt),
+    inADigestNotYetSent,
+  ]) {
+    await db
+      .update(notification)
+      .set({ emailSkippedAt: sql`now()` })
+      .where(
+        and(
+          isNull(notification.readAt),
+          isNull(notification.archivedAt),
+          isNull(notification.emailSkippedAt),
+          notYetSent,
+          scope,
+        ),
+      );
+  }
 }
 
 export const archivedNow = { archivedAt: sql`now()`, snoozedUntilAt: null };

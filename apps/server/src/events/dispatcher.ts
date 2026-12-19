@@ -179,6 +179,7 @@ type Queue<Pass extends DispatcherDependencies = DispatcherDependencies> = {
   prunable: SQL;
   retryDelays: readonly number[];
   retryAfterCapSeconds: number;
+  outcomeOnlyWhile?: (delivery: ClaimedDelivery) => SQL | undefined;
   prepare(deps: DispatcherDependencies): Promise<Pass | null>;
   readBatch(pass: Pass, claimed: readonly ClaimedDelivery[]): Promise<SendOne>;
   receiver: Receiver;
@@ -347,6 +348,13 @@ const chatPingQueue: Queue = {
 
 type EmailPass = DispatcherDependencies & { email: EmailDelivery };
 
+function stillClaimedBy(delivery: ClaimedDelivery): SQL | undefined {
+  return and(
+    eq(notificationEmail.state, "pending"),
+    sql`${notificationEmail.nextAttemptAt} = ${delivery.claimed_until}::timestamptz`,
+  );
+}
+
 async function sendClaimedDigest(
   pass: EmailPass,
   delivery: ClaimedDelivery,
@@ -361,8 +369,7 @@ async function sendClaimedDigest(
       .where(
         and(
           eq(notificationEmail.id, Number(delivery.key)),
-          eq(notificationEmail.state, "pending"),
-          sql`${notificationEmail.nextAttemptAt} = ${delivery.claimed_until}::timestamptz`,
+          stillClaimedBy(delivery),
         ),
       )
       .for("update");
@@ -388,6 +395,7 @@ const emailQueue: Queue<EmailPass> = {
   prunable: sql`${notificationEmail.state} <> 'pending'`,
   retryDelays: chatRetryDelaysSeconds,
   retryAfterCapSeconds: Math.max(...chatRetryDelaysSeconds),
+  outcomeOnlyWhile: stillClaimedBy,
   prepare: async (deps) => (deps.email ? { ...deps, email: deps.email } : null),
   readBatch: async (pass, claimed) => {
     const digests = await digestsOf(
@@ -554,6 +562,7 @@ async function setDelivery(
       and(
         eq(queue.ownerIdColumn, delivery.owner_id),
         eq(queue.keyColumn, Number(delivery.key)),
+        queue.outcomeOnlyWhile?.(delivery),
       ),
     );
   return rowCount === 1;
@@ -948,7 +957,7 @@ async function record(
         attempt,
         lastStatus: outcome.status,
         lastError: outcome.error,
-        nextAttemptAt: sql`now() + make_interval(secs => ${wait})`,
+        nextAttemptAt: sql`clock_timestamp() + make_interval(secs => ${wait})`,
       });
       return;
     }

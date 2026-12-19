@@ -26,7 +26,11 @@ import {
 } from "nodemailer";
 import type { EmailConfig } from "../config.ts";
 import type { Database, Queryable } from "../db/client.ts";
-import { holdEmailConfiguration } from "../db/locks.ts";
+import {
+  holdEmailConfiguration,
+  lockEmailConfiguration,
+  lockNotificationFanOut,
+} from "../db/locks.ts";
 import {
   awake,
   neverEmailedNorSkipped,
@@ -45,7 +49,7 @@ import {
 import { visibleTo } from "../db/tasks.ts";
 import { findUser } from "../db/users.ts";
 import type { DispatcherDependencies, Outcome } from "../events/dispatcher.ts";
-import { fanOutEveryEventSoFar } from "../events/inbox.ts";
+import { fanOutEveryEventAfter } from "../events/inbox.ts";
 import { notificationRenderer } from "../events/notification-content.ts";
 import { type DigestGroup, digestMessage } from "./digest-message.ts";
 import { emailUnsubscribeToken } from "./unsubscribe-token.ts";
@@ -79,7 +83,11 @@ export async function prepareEmailAtStart(
   fanOutBatchSize?: number,
 ): Promise<void> {
   await db.transaction(async (tx) => {
-    await fanOutEveryEventSoFar(tx, fanOutBatchSize);
+    const fanoutSeq = await lockNotificationFanOut(tx);
+    await lockEmailConfiguration(tx);
+    if (fanoutSeq !== null) {
+      await fanOutEveryEventAfter(tx, fanoutSeq, fanOutBatchSize);
+    }
     await tx
       .insert(instanceEmail)
       .values({ configured: hasQueuedAnEmailDigest })

@@ -1,13 +1,13 @@
 import { asc, eq, sql } from "drizzle-orm";
 import type { Transaction } from "./client.ts";
-import {
-  actor,
-  instanceEmail,
-  notificationFanout,
-  projectMember,
-} from "./schema.ts";
+import { actor, notificationFanout, projectMember } from "./schema.ts";
 
-const lockSpace = { taskGraph: 1, labelNames: 2, pushEndpoints: 3 } as const;
+const lockSpace = {
+  taskGraph: 1,
+  labelNames: 2,
+  pushEndpoints: 3,
+  emailConfiguration: 4,
+} as const;
 
 export async function lockTaskGraph(tx: Transaction): Promise<void> {
   await tx.execute(
@@ -69,7 +69,15 @@ export async function lockNotificationFanOut(
 }
 
 export async function holdEmailConfiguration(tx: Transaction): Promise<void> {
-  await tx.select({ id: instanceEmail.id }).from(instanceEmail).for("share");
+  await tx.execute(
+    sql`SELECT pg_advisory_xact_lock_shared(${lockSpace.emailConfiguration}::integer, 0)`,
+  );
+}
+
+export async function lockEmailConfiguration(tx: Transaction): Promise<void> {
+  await tx.execute(
+    sql`SELECT pg_advisory_xact_lock(${lockSpace.emailConfiguration}::integer, 0)`,
+  );
 }
 
 export async function lockEmailOfPerson(

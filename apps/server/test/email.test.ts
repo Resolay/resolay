@@ -34,6 +34,7 @@ import {
   pruneExpired,
   sendDue,
 } from "../src/events/dispatcher.ts";
+import { inboxCap } from "../src/events/inbox.ts";
 import { parseSecretKey, type SecretKey } from "../src/secret-box.ts";
 import {
   appFor,
@@ -360,7 +361,7 @@ async function smtpReceiver(): Promise<SmtpReceiver> {
       const arrival = Promise.withResolvers<void>();
       const passage = Promise.withResolvers<void>();
       holds.push({ arrive: arrival.resolve, passed: passage.promise });
-      onTestFinished(() => passage.resolve());
+      raceOfThisTest().barriers.push(passage.resolve);
       return { arrived: arrival.promise, letThrough: passage.resolve };
     },
   };
@@ -1344,6 +1345,47 @@ describe("the instance gains email", () => {
     expect(await inboxOf(workspace, bob.credentials)).toHaveLength(1);
   });
 
+  test("a start that archives past the Inbox cap while a claim for the same person waits finishes, and the claim then finds nothing to email", async () => {
+    const team = await emailTeam();
+    const { workspace, bob, receiver, dispatcher } = team;
+    const db = database(workspace.pool);
+    await prepareEmailAtStart(db, false);
+    await assignToBob(team, "At the cap");
+    await fanOut(db);
+    await workspace.pool.query(
+      `INSERT INTO notification (user_id, event_seq, type, task_id, created_at)
+       SELECT user_id, -filler, type, task_id, created_at - interval '1 day'
+       FROM notification, generate_series(1, $1::int) AS filler`,
+      [inboxCap - 1],
+    );
+    await assignToBob(team, "Past the cap");
+
+    const holder = await heldTransaction(workspace);
+    await holder.query(
+      "SELECT 1 FROM notification WHERE user_id = $1 FOR UPDATE",
+      [bob.id],
+    );
+    const starting = prepareEmailAtStart(db, true);
+    settledBeforeTeardown(starting);
+    await untilWaitingOnALock(workspace, {
+      waiters: [starting],
+      blockedBy: holder.pid,
+    });
+    const deps = dispatcher();
+    const claim = queueEmailDigests(deps.db, emailOf(deps));
+    settledBeforeTeardown(claim);
+    await untilWaitingOnALock(workspace, {
+      waiters: [starting, claim],
+      atLeast: 2,
+    });
+    await holder.end("COMMIT");
+    await starting;
+    expect(await claim).toBe(0);
+
+    await dispatchOnce(deps);
+    expect(receiver.received).toEqual([]);
+  }, 15_000);
+
   test("a restart with email configured both times skips nothing, and a notification past the delay is still emailed", async () => {
     const team = await emailTeam();
     const { workspace, receiver, dispatcher } = team;
@@ -1538,7 +1580,7 @@ async function heldTransaction(workspace: Workspace): Promise<HeldTransaction> {
       client.release(failure);
     }
   };
-  onTestFinished(() => end("ROLLBACK"));
+  raceOfThisTest().barriers.push(() => end("ROLLBACK"));
   try {
     const {
       rows: [backend],
@@ -1557,10 +1599,45 @@ async function heldTransaction(workspace: Workspace): Promise<HeldTransaction> {
   }
 }
 
-function settledBeforeTeardown(work: Promise<unknown>): void {
+type Race = {
+  barriers: (() => void | Promise<void>)[];
+  work: Promise<unknown>[];
+};
+
+let raceInProgress: Race | null = null;
+
+function raceOfThisTest(): Race {
+  if (raceInProgress) return raceInProgress;
+  const race: Race = { barriers: [], work: [] };
+  raceInProgress = race;
   onTestFinished(async () => {
-    await work.catch(() => undefined);
+    raceInProgress = null;
+    try {
+      await Promise.allSettled(race.barriers.map((lift) => lift()));
+    } finally {
+      await Promise.allSettled(race.work);
+    }
   });
+  return race;
+}
+
+function settledBeforeTeardown(work: Promise<unknown>): void {
+  raceOfThisTest().work.push(work);
+}
+
+async function dispatcherWithItsOwnReceiver({ workspace }: EmailTeam): Promise<{
+  deps: DispatcherDependencies;
+  receiver: SmtpReceiver;
+}> {
+  const receiver = await smtpReceiver();
+  return {
+    receiver,
+    deps: dispatcherFor(
+      workspace,
+      loopbackAllowed,
+      emailDelivery({ smtpUrl: receiver.url, from: sender }, 0),
+    ),
+  };
 }
 
 async function untilWaitingOnALock(
@@ -1667,9 +1744,10 @@ describe("two dispatchers claiming for the same person at once", () => {
 });
 
 describe("two dispatchers sending the same digest", () => {
-  test("a dispatcher that lost its claim on a digest while it waited does not send it, and the digest is sent once", async () => {
+  test("a dispatcher that lost its claim on a digest while it waited makes no SMTP attempt, and the new owner sends the digest once", async () => {
     const team = await emailTeam();
     const { workspace, bob, receiver, dispatcher } = team;
+    const newOwner = await dispatcherWithItsOwnReceiver(team);
     await assignToBob(team, "Alpha");
     const deps = dispatcher();
     await fanOut(deps.db);
@@ -1686,7 +1764,7 @@ describe("two dispatchers sending the same digest", () => {
       blockedBy: holder.pid,
     });
     await makeDigestsDue(workspace);
-    const reclaiming = sendDue(dispatcher());
+    const reclaiming = sendDue(newOwner.deps);
     settledBeforeTeardown(reclaiming);
     await untilWaitingOnALock(workspace, {
       waiters: [stalled, reclaiming],
@@ -1695,10 +1773,57 @@ describe("two dispatchers sending the same digest", () => {
     await holder.end("COMMIT");
     await Promise.all([stalled, reclaiming]);
 
-    expect(receiver.dataAttempts()).toBe(1);
-    expect(receiver.received).toHaveLength(1);
+    expect(receiver.dataAttempts()).toBe(0);
+    expect(newOwner.receiver.dataAttempts()).toBe(1);
+    expect(newOwner.receiver.received).toHaveLength(1);
     expect(await digestRows(workspace)).toMatchObject([
       { state: "succeeded", attempt: 1 },
+    ]);
+  });
+
+  test("a dispatcher whose send fails after another dispatcher reclaimed the digest writes no outcome, and the new owner sends the digest once", async () => {
+    const team = await emailTeam();
+    const { workspace, bob, receiver, dispatcher } = team;
+    const newOwner = await dispatcherWithItsOwnReceiver(team);
+    await assignToBob(team, "Alpha");
+    const deps = dispatcher();
+    await fanOut(deps.db);
+    expect(await queueEmailDigests(deps.db, emailOf(deps))).toBe(1);
+
+    const holder = await heldTransaction(workspace);
+    await holder.query("SELECT 1 FROM actor WHERE id = $1 FOR NO KEY UPDATE", [
+      bob.id,
+    ]);
+    const stale = sendDue(deps);
+    settledBeforeTeardown(stale);
+    await untilWaitingOnALock(workspace, {
+      waiters: [stale],
+      blockedBy: holder.pid,
+    });
+    const {
+      rows: [staleBackend],
+    } = await workspace.pool.query<{ pid: number }>(
+      "SELECT pid FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))",
+      [holder.pid],
+    );
+    await makeDigestsDue(workspace);
+    const reclaiming = sendDue(newOwner.deps);
+    settledBeforeTeardown(reclaiming);
+    await untilWaitingOnALock(workspace, {
+      waiters: [stale, reclaiming],
+      atLeast: 2,
+    });
+    await workspace.pool.query("SELECT pg_cancel_backend($1)", [
+      staleBackend?.pid,
+    ]);
+    await stale;
+    await holder.end("COMMIT");
+    await reclaiming;
+
+    expect(receiver.dataAttempts()).toBe(0);
+    expect(newOwner.receiver.received).toHaveLength(1);
+    expect(await digestRows(workspace)).toMatchObject([
+      { state: "succeeded", attempt: 1, lastStatus: 250, lastError: null },
     ]);
   });
 });
@@ -1752,6 +1877,28 @@ describe("SMTP replies", () => {
     expect(receiver.dataAttempts()).toBe(chatMaxAttempts);
     expect(receiver.received).toEqual([]);
   }, 15_000);
+
+  test("the wait before a retry counts from when the 4xx reply was recorded, not from when the send began", async () => {
+    const team = await emailTeam();
+    const { workspace, receiver } = team;
+    const deps = await oneDigest(team);
+    const held = receiver.holdNext();
+    receiver.refuseNext(451, "Try again later");
+    const sending = dispatchOnce(deps);
+    settledBeforeTeardown(sending);
+    await held.arrived;
+    const beforeTheReply = await databaseSeconds(workspace);
+    held.letThrough();
+    await sending;
+
+    const [firstDelay = Number.NaN] = chatRetryDelaysSeconds;
+    const {
+      rows: [retry],
+    } = await workspace.pool.query<{ due: number }>(
+      "SELECT extract(epoch FROM next_attempt_at)::float8 AS due FROM notification_email WHERE state = 'pending'",
+    );
+    expect(retry?.due).toBeGreaterThanOrEqual(beforeTheReply + firstDelay);
+  });
 
   test("a 4xx reply is retried on the schedule, and a later attempt delivers the digest", async () => {
     const team = await emailTeam();
