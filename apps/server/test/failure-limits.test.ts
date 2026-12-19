@@ -535,7 +535,7 @@ describe("failure limits beside the request rate limit", () => {
     `the ${failureLimits["account-ip"] + 1}th failed sign-in for one email from one address answers 429 too-many-attempts, not rate-limited, and is counted as one of the address's 600 requests an hour`,
     slow,
     async () => {
-      const workspace = await setUpWorkspace();
+      const workspace = await workspaceAtOneInstant();
       const peer = visitor(1);
       await failSignIns(
         workspace.app,
@@ -562,7 +562,7 @@ describe("failure limits beside the request rate limit", () => {
     `the ${failureLimits["account-ip"] + 1}th failed client authentication for one client ID from one address answers 429 invalid_client "Too many failed attempts", not "Rate limited", and is counted as one of the address's 600 requests an hour`,
     slow,
     async () => {
-      const workspace = await setUpWorkspace();
+      const workspace = await workspaceAtOneInstant();
       const coder = await addAgent(workspace, "coder");
       const peer = visitor(1);
       await failClientAuths(

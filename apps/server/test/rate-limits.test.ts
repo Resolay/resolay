@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, onTestFinished, test } from "vitest";
 import { database } from "../src/db/client.ts";
-import { pruneExpired } from "../src/events/dispatcher.ts";
+import { pruneIdleRateLimitBuckets } from "../src/events/dispatcher.ts";
 import { parseTrustedProxies } from "../src/http/client-address.ts";
 import {
   addressBucket,
@@ -17,6 +17,7 @@ import {
   type Credentials,
   type Sent,
   send,
+  sendForm,
   type TestApp,
 } from "./client.ts";
 import { createDatabase, type TestDatabase } from "./database.ts";
@@ -24,6 +25,7 @@ import {
   addAgent,
   addUser,
   agentToken,
+  basicAuthorization,
   personalToken,
   requestToken,
   setUpWorkspace,
@@ -430,7 +432,39 @@ describe("request rate limits", () => {
   );
 
   test(
-    "a burst of concurrent requests on one nearly full bucket never lets more through than the limit",
+    '/oauth/revoke counts against the address like /oauth/token, and over the limit answers invalid_request "Rate limited" with 429 and Retry-After',
+    slow,
+    async () => {
+      const workspace = await limitedWorkspace();
+      const address = "203.0.113.41";
+      const bot = await addAgent(workspace, "bot");
+      const revoke = () =>
+        sendForm(
+          workspace.app,
+          "/oauth/revoke",
+          { token: "rso_unknown" },
+          {
+            authorization: basicAuthorization(bot),
+            "x-forwarded-for": address,
+          },
+          proxy,
+        );
+      await spendRequests(workspace, addressBucket(address), 599);
+      const last = await revoke();
+      expect([last.status, requestHeaders(last).remaining]).toEqual([200, "0"]);
+
+      const over = await revoke();
+      expect([over.status, over.body]).toEqual([
+        429,
+        { error: "invalid_request", error_description: "Rate limited" },
+      ]);
+      expect(over.headers.get("retry-after")).toBe("6");
+      refused(await instanceFrom(workspace.app, address), "rate-limited");
+    },
+  );
+
+  test(
+    "a burst of concurrent requests on one nearly full bucket never lets more through than the limit, and every refused one says 0 remaining and at least one second to wait",
     slow,
     async () => {
       const workspace = await limitedWorkspace();
@@ -443,12 +477,76 @@ describe("request rate limits", () => {
         ),
       );
       expect(burst.filter((spend) => spend.allowed)).toHaveLength(10);
+      const refusedOnes = burst.filter((spend) => !spend.allowed);
+      expect(refusedOnes).toHaveLength(30);
+      for (const spend of refusedOnes) {
+        expect(spend).toMatchObject({ remaining: 0, retryAfterSeconds: 2 });
+      }
       expect(await bucketLevels(workspace)).toContainEqual({
         key: bucket.key,
         level: 2500,
       });
     },
   );
+
+  test("a request stamped earlier than the bucket's newest request does not move the bucket's clock back, so the time between them is not refilled twice", async () => {
+    const workspace = await limitedWorkspace();
+    const db = database(workspace.pool);
+    const bucket = actorBucket("00000000-0000-7000-8000-000000000002");
+    const earlier = workspace.now();
+    workspace.advance(10_000);
+    const later = workspace.now();
+    await spendRequests(workspace, bucket, 2499);
+    expect(await spendRequest(db, bucket, earlier)).toMatchObject({
+      allowed: true,
+      remaining: 0,
+    });
+    expect(await spendRequest(db, bucket, later)).toMatchObject({
+      allowed: false,
+      remaining: 0,
+      retryAfterSeconds: 2,
+    });
+    const { rows } = await workspace.pool.query(
+      "SELECT updated_at FROM rate_limit_bucket WHERE key = $1",
+      [bucket.key],
+    );
+    expect(rows).toEqual([{ updated_at: later }]);
+  });
+
+  test("refills of a fraction of a request add up without rounding a request away: after 598 of 600, requests 2 ms, 4 ms and 6,000 ms later all fit, and the next does not", async () => {
+    const workspace = await limitedWorkspace();
+    const db = database(workspace.pool);
+    const bucket = addressBucket("198.51.100.60");
+    await spendRequests(workspace, bucket, 598);
+    const spendAfter = (ms: number) =>
+      spendRequest(db, bucket, new Date(startOfTheHour + ms));
+    expect(await spendAfter(2)).toMatchObject({ allowed: true, remaining: 1 });
+    expect(await spendAfter(4)).toMatchObject({ allowed: true, remaining: 0 });
+    expect(await spendAfter(6000)).toMatchObject({
+      allowed: true,
+      remaining: 0,
+    });
+    expect(await spendAfter(6000)).toMatchObject({
+      allowed: false,
+      remaining: 0,
+      retryAfterSeconds: 6,
+    });
+  });
+
+  test("a client whose address carries an IPv6 zone ID is counted by the address without the zone", async () => {
+    const workspace = await limitedWorkspace();
+    const linkLocal = await send(workspace.app, "GET", "/api/v1/instance", {
+      peer: "fe80::1%eth0",
+    });
+    expect([linkLocal.status, requestHeaders(linkLocal).remaining]).toEqual([
+      200,
+      "599",
+    ]);
+    expect(await bucketLevels(workspace)).toContainEqual({
+      key: "ip:fe80::/64",
+      level: 1,
+    });
+  });
 });
 
 describe("rate limit buckets in the database", () => {
@@ -458,14 +556,31 @@ describe("rate limit buckets in the database", () => {
     return { ...testDatabase, db: database(testDatabase.pool) };
   }
 
+  const minutesAgo = (minutes: number) =>
+    new Date(Date.now() - minutes * 60_000);
+
   test("pruning removes the buckets untouched for an hour and keeps newer ones, before a workspace exists too", async () => {
     const { pool, db } = await migrated();
-    const minutesAgo = (minutes: number) =>
-      new Date(Date.now() - minutes * 60_000);
     await spendRequest(db, actorBucket("idle"), minutesAgo(61));
     await spendRequest(db, addressBucket("198.51.100.7"), minutesAgo(61));
     await spendRequest(db, actorBucket("recent"), minutesAgo(59));
-    await pruneExpired(db);
+    expect(await pruneIdleRateLimitBuckets(db)).toBe(2);
+    expect(await bucketLevels({ pool })).toEqual([
+      { key: "actor:recent", level: 1 },
+    ]);
+  });
+
+  test("one pruning pass deletes at most its batch of idle buckets, and the passes after it delete the rest", async () => {
+    const { pool, db } = await migrated();
+    for (const idle of ["a", "b", "c", "d", "e"]) {
+      await spendRequest(db, actorBucket(idle), minutesAgo(61));
+    }
+    await spendRequest(db, actorBucket("recent"), minutesAgo(1));
+    expect(await pruneIdleRateLimitBuckets(db, 2)).toBe(2);
+    expect(await bucketLevels({ pool })).toHaveLength(4);
+    expect(await pruneIdleRateLimitBuckets(db, 2)).toBe(2);
+    expect(await pruneIdleRateLimitBuckets(db, 2)).toBe(1);
+    expect(await pruneIdleRateLimitBuckets(db, 2)).toBe(0);
     expect(await bucketLevels({ pool })).toEqual([
       { key: "actor:recent", level: 1 },
     ]);

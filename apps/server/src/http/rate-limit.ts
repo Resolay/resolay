@@ -1,6 +1,6 @@
 import { type SQL, sql } from "drizzle-orm";
 import type { Context } from "hono";
-import type { Queryable } from "../db/client.ts";
+import { one, type Queryable } from "../db/client.ts";
 import { failureLimitAddress, rateLimitBucket } from "../db/schema.ts";
 import type { AppEnv, Caller } from "./caller.ts";
 
@@ -15,6 +15,8 @@ export const requestsPerHour = {
 export type Bucket = { key: string | SQL; requestsPerHour: number };
 
 const secondsPerHour = 3600;
+
+const roundingTolerance = 1e-6;
 
 export function addressBucket(ip: string | null): Bucket {
   const address = failureLimitAddress(sql`${ip}::inet`);
@@ -53,37 +55,31 @@ export async function spendRequest(
 ): Promise<Spend> {
   const limit = bucket.requestsPerHour;
   const at = sql`${now.toISOString()}::timestamptz`;
-  const drained = sql`greatest(0, b.level - (greatest(0, extract(epoch FROM ${at} - b.updated_at)) * ${limit}::int / ${secondsPerHour}::int)::double precision)`;
-  const spent = await db.execute<{ level: number }>(sql`
+  const drained = (row: "b" | "old") => {
+    const stored = sql.raw(row);
+    return sql`greatest(0, ${stored}.level - (greatest(0, extract(epoch FROM ${at} - ${stored}.updated_at)) * ${limit}::int / ${secondsPerHour}::int)::double precision)`;
+  };
+  const fits = (row: "b" | "old") =>
+    sql`${drained(row)} + 1 <= ${limit}::int + ${roundingTolerance}::double precision`;
+  const { rows } = await db.execute<{ level: number; allowed: boolean }>(sql`
     INSERT INTO ${rateLimitBucket} AS b (key, level, updated_at)
     VALUES (${bucket.key}, 1, ${at})
     ON CONFLICT (key) DO UPDATE
-      SET level = ${drained} + 1, updated_at = ${at}
-      WHERE ${drained} + 1 <= ${limit}::int
-    RETURNING level`);
-  const allowed = spent.rows[0];
-  const level =
-    allowed?.level ??
-    (
-      await db.execute<{ level: number }>(
-        sql`SELECT ${drained} AS level FROM ${rateLimitBucket} AS b WHERE key = ${bucket.key}`,
-      )
-    ).rows[0]?.level ??
-    limit;
-  const reading = {
-    limit,
-    remaining: Math.max(0, Math.floor(limit - level)),
-    resetAt: now.getTime() + Math.ceil((level * secondsPerHour * 1000) / limit),
-  };
-  return allowed
-    ? { ...reading, allowed: true }
-    : {
-        ...reading,
-        allowed: false,
-        retryAfterSeconds: Math.ceil(
-          ((level + 1 - limit) * secondsPerHour) / limit,
-        ),
-      };
+      SET level = CASE WHEN ${fits("b")} THEN least(${limit}::int, ${drained("b")} + 1) ELSE ${drained("b")} END,
+          updated_at = greatest(b.updated_at, ${at})
+    RETURNING new.level AS level, (old.key IS NULL OR ${fits("old")}) AS allowed`);
+  const { level, allowed } = one(rows);
+  const resetAt =
+    now.getTime() + Math.ceil((level * secondsPerHour * 1000) / limit);
+  if (allowed) {
+    const remaining = Math.floor(limit - level + roundingTolerance);
+    return { limit, remaining, resetAt, allowed };
+  }
+  const retryAfterSeconds = Math.max(
+    1,
+    Math.ceil(((level + 1 - limit) * secondsPerHour) / limit),
+  );
+  return { limit, remaining: 0, resetAt, allowed, retryAfterSeconds };
 }
 
 export async function admitRequest(

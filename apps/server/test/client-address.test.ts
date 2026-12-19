@@ -29,6 +29,36 @@ describe("the client address", () => {
     ).toBe("10.0.0.2");
   });
 
+  test.each(["unknown", "198.51.100.7:54321", "[2001:db8::1]", ""])(
+    "a hop that is not a bare address (%j) stops the walk at the last trusted hop, so entries to its left are never used",
+    (hop) => {
+      expect(
+        clientAddress(proxies, "10.0.0.2", `6.6.6.6, ${hop}, 192.168.1.5`),
+      ).toBe("192.168.1.5");
+      expect(clientAddress(proxies, "10.0.0.2", `6.6.6.6, ${hop}`)).toBe(
+        "10.0.0.2",
+      );
+    },
+  );
+
+  test("when every hop is a trusted proxy, the client is the leftmost of them", () => {
+    expect(clientAddress(proxies, "10.0.0.2", "10.0.0.9, 192.168.1.5")).toBe(
+      "10.0.0.9",
+    );
+  });
+
+  test("an IPv6 zone ID is dropped from the peer and from a forwarded hop", () => {
+    expect(clientAddress(proxies, "fe80::1%eth0", undefined)).toBe("fe80::1");
+    expect(clientAddress(proxies, "10.0.0.2", "fe80::2%eth0")).toBe("fe80::2");
+  });
+
+  test("a trusted proxy entry with an IPv6 zone ID is refused and named", () => {
+    expect(() => parseTrustedProxies("fe80::1%eth0")).toThrow("fe80::1%eth0");
+    expect(() => parseTrustedProxies("fe80::%eth0/64")).toThrow(
+      "fe80::%eth0/64",
+    );
+  });
+
   test("an entry that does not parse is refused and named", () => {
     expect(() => parseTrustedProxies("10.0.0.0/40")).toThrow("10.0.0.0/40");
     expect(() => parseTrustedProxies("proxy.lan")).toThrow("proxy.lan");

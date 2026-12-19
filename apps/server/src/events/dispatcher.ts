@@ -95,6 +95,8 @@ export const deliveryTimeoutMs = 15_000;
 const claimLeaseSeconds = 60;
 export const pollIntervalMs = 5_000;
 const pruneIntervalMs = 60 * 60 * 1000;
+const idleBucketPruneIntervalMs = 60 * 1000;
+const idleBucketBatch = 20_000;
 const fanOutBatch = 500;
 const sendBatch = 100;
 const secretOverlapHours = 24;
@@ -944,12 +946,34 @@ async function disableReceiver(
   return reason === "gone" ? receiver.disable(tx, ownerId, reason) : [];
 }
 
-export async function pruneExpired(db: Database): Promise<void> {
-  await db
+export async function pruneIdleRateLimitBuckets(
+  db: Database,
+  batch: number = idleBucketBatch,
+): Promise<number> {
+  const idle = lte(
+    rateLimitBucket.updatedAt,
+    sql`now() - make_interval(hours => 1)`,
+  );
+  const pruned = await db
     .delete(rateLimitBucket)
     .where(
-      lte(rateLimitBucket.updatedAt, sql`now() - make_interval(hours => 1)`),
-    );
+      and(
+        inArray(
+          rateLimitBucket.key,
+          db
+            .select({ key: rateLimitBucket.key })
+            .from(rateLimitBucket)
+            .where(idle)
+            .limit(batch),
+        ),
+        idle,
+      ),
+    )
+    .returning({ key: rateLimitBucket.key });
+  return pruned.length;
+}
+
+export async function pruneExpired(db: Database): Promise<void> {
   const workspace = await readWorkspace(db);
   if (!workspace) return;
   await db.delete(event).where(
@@ -1018,6 +1042,7 @@ export async function startDispatcher(
   await listen();
   let running = true;
   let lastPrune = 0;
+  let lastBucketPrune = 0;
   const loop = (async () => {
     while (running) {
       notified = false;
@@ -1026,6 +1051,10 @@ export async function startDispatcher(
         if (Date.now() - lastPrune > pruneIntervalMs) {
           await pruneExpired(deps.db);
           lastPrune = Date.now();
+        }
+        if (Date.now() - lastBucketPrune > idleBucketPruneIntervalMs) {
+          const pruned = await pruneIdleRateLimitBuckets(deps.db);
+          if (pruned < idleBucketBatch) lastBucketPrune = Date.now();
         }
         await dispatchOnce(deps);
       } catch (error) {
