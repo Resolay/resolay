@@ -366,6 +366,26 @@ export const userIdentity = pgTable(
   ],
 );
 
+export const samlRequest = pgTable("saml_request", {
+  id: text().primaryKey(),
+  providerId: uuid()
+    .notNull()
+    .references(() => identityProvider.id, { onDelete: "cascade" }),
+  expiresAt: instant().notNull(),
+});
+
+export const samlAssertion = pgTable(
+  "saml_assertion",
+  {
+    providerId: uuid()
+      .notNull()
+      .references(() => identityProvider.id, { onDelete: "cascade" }),
+    assertionId: text().notNull(),
+    expiresAt: instant().notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.providerId, table.assertionId] })],
+);
+
 export const userTotp = pgTable(
   "user_totp",
   {

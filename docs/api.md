@@ -12,7 +12,7 @@ Token scopes are `read`, `tasks:write`, `comments:write`, `webhooks:manage`, and
 
 ## Rate limits
 
-Every request to a path under `/api/v1/` or `/oauth/` counts against an hourly limit. A path that differs only by letter case or repeated slashes, such as `/API/v1/me`, `/api/V1/me`, or `/api//v1/me`, is counted once. If it still begins with lowercase `/api/`, the API answers with its `404` problem. If it does not, the web app serves its page when installed, and the server answers `404` otherwise. A request refused for its `Origin` counts as well.
+Every request to a path under `/api/v1/` or `/oauth/` counts against an hourly limit. A path that differs only by letter case or repeated slashes, such as `/API/v1/me`, `/api/V1/me`, or `/api//v1/me`, is counted once. If it still begins with lowercase `/api/`, the API answers with its `404` problem. If it does not, the web app serves its page for a `GET` or `HEAD` when installed, and the server answers `404` otherwise. A request over the limit gets `429` before any of these. A request refused for its `Origin` counts as well.
 
 | Caller                                                     | Requests per hour | Counted per                                          |
 | ---------------------------------------------------------- | ----------------- | ---------------------------------------------------- |

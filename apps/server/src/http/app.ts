@@ -36,6 +36,7 @@ import { registerNotificationRoutes } from "./routes/notifications.ts";
 import { registerOAuthRoutes } from "./routes/oauth.ts";
 import { registerProjectRoutes } from "./routes/projects.ts";
 import { registerPushSubscriptionRoutes } from "./routes/push-subscriptions.ts";
+import { registerSamlRoutes } from "./routes/saml.ts";
 import { registerSsoRoutes } from "./routes/sso.ts";
 import { registerStatusRoutes } from "./routes/statuses.ts";
 import { registerTaskRoutes } from "./routes/tasks.ts";
@@ -124,6 +125,7 @@ export function createApp(dependencies: AppDependencies) {
   registerPushSubscriptionRoutes(app, dependencies);
   registerViewPreferencesRoutes(app, dependencies);
   registerSsoRoutes(app, dependencies);
+  registerSamlRoutes(app, dependencies);
   registerIdentityProviderRoutes(app, dependencies);
   registerAuditRoutes(app, dependencies);
   app.all("/api/*", (c) => problem(c, "not-found"));

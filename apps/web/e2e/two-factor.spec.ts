@@ -5,7 +5,13 @@ import { admin, serverUrl } from "./instance.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, type Reader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
-import { expect, type Locator, type Page, test } from "./test.ts";
+import {
+  expect,
+  fetchFromItsOwnAddress,
+  type Locator,
+  type Page,
+  test,
+} from "./test.ts";
 import { openWorkspaceMenu } from "./workspace-menu.ts";
 
 test.use({ permissions: ["clipboard-read", "clipboard-write"] });
@@ -251,7 +257,7 @@ test("the turn-on dialog refuses a wrong password, and a setup the server no lon
 
   await page.route("**/api/v1/me/totp", (route) =>
     route.request().method() === "PUT"
-      ? route.continue({
+      ? route.fallback({
           postData: JSON.stringify({
             ...route.request().postDataJSON(),
             enrollmentToken: "expired",
@@ -408,7 +414,7 @@ test("regenerating refuses a wrong code and refocuses the field, survives Escape
   await expect(code).toBeFocused();
   const answerReleased = Promise.withResolvers<void>();
   await page.route("**/api/v1/me/totp/recovery-codes", async (route) => {
-    const response = await route.fetch();
+    const response = await fetchFromItsOwnAddress(route, page.context());
     await answerReleased.promise;
     await route.fulfill({ response });
   });
@@ -632,7 +638,7 @@ test("an admin resets a member's two-factor authentication from Members, the row
   );
   const answerReleased = Promise.withResolvers<void>();
   await page.route("**/api/v1/users/*/totp", async (route) => {
-    const response = await route.fetch();
+    const response = await fetchFromItsOwnAddress(route, page.context());
     await answerReleased.promise;
     await route.fulfill({ response });
   });
@@ -746,7 +752,7 @@ test.describe("sign-in request", () => {
     let routeReached = false;
     await page.route("**/api/v1/auth/login", async (route) => {
       routeReached = true;
-      const response = await route.fetch();
+      const response = await fetchFromItsOwnAddress(route, page.context());
       await answerReleased.promise;
       await route.fulfill({ response });
     });

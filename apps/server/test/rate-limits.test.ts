@@ -809,6 +809,24 @@ describe("request rate limits", () => {
     ).toHaveLength(1);
   });
 
+  test("a POST to a SAML assertion consumer route from another origin passes the Origin check, counts against the address, and gets 429 once the address is over", async () => {
+    const workspace = await limitedWorkspace();
+    const address = "198.51.100.84";
+    const post = () =>
+      send(workspace.app, "POST", "/api/v1/auth/saml/no-such-provider/acs", {
+        ...via(address),
+        origin: "https://idp.example.test",
+      });
+    const first = await post();
+    expect(first.status).not.toBe(403);
+    expect(requestHeaders(first)).toMatchObject({
+      limit: "600",
+      remaining: "599",
+    });
+    await spendRequests(workspace, addressBucket(address), 599);
+    refused(await post(), "rate-limited");
+  });
+
   test("a client whose address carries an IPv6 zone ID is counted by the address without the zone", async () => {
     const workspace = await limitedWorkspace();
     const linkLocal = await send(workspace.app, "GET", "/api/v1/instance", {

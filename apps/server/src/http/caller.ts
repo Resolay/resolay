@@ -3,6 +3,7 @@ import {
   type Actor,
   type OAuthError,
   type Scope,
+  samlAcsRoute,
   scopesHeldBy,
   sessionCookieName,
 } from "@resolay/schema";
@@ -55,9 +56,21 @@ export type AppEnv = {
 
 const unsafeMethods = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
+const samlAcsPath = new RegExp(
+  `^${samlAcsRoute.path.replace("{slug}", "[^/]+")}$`,
+);
+
+function postedByAnIdentityProvider(c: Context<AppEnv>): boolean {
+  return c.req.method === "POST" && samlAcsPath.test(c.req.path);
+}
+
 export function originCheck(publicUrl: URL): MiddlewareHandler<AppEnv> {
   return async (c, next) => {
-    if (!unsafeMethods.has(c.req.method) || c.req.header("authorization")) {
+    if (
+      !unsafeMethods.has(c.req.method) ||
+      c.req.header("authorization") ||
+      postedByAnIdentityProvider(c)
+    ) {
       return next();
     }
     const origin = c.req.header("origin");

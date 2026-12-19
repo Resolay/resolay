@@ -1,5 +1,5 @@
 {
-  "id": "4d20ed05-334f-43a2-94dd-257e61b40bbd",
+  "id": "aae53032-e8b7-46bf-89bd-54055d74e14d",
   "prevId": "fc65b9aa-8ffa-4e0e-981b-5d21b236e611",
   "version": "7",
   "dialect": "postgresql",
@@ -3171,40 +3171,102 @@
       },
       "isRLSEnabled": false
     },
-    "public.rate_limit_bucket": {
-      "name": "rate_limit_bucket",
+    "public.saml_assertion": {
+      "name": "saml_assertion",
       "schema": "",
       "columns": {
-        "key": {
-          "name": "key",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "level": {
-          "name": "level",
-          "type": "double precision",
+        "provider_id": {
+          "name": "provider_id",
+          "type": "uuid",
           "primaryKey": false,
           "notNull": true
         },
-        "updated_at": {
-          "name": "updated_at",
+        "assertion_id": {
+          "name": "assertion_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "expires_at": {
+          "name": "expires_at",
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": true
         }
       },
       "indexes": {},
-      "foreignKeys": {},
+      "foreignKeys": {
+        "saml_assertion_provider_id_identity_provider_id_fk": {
+          "name": "saml_assertion_provider_id_identity_provider_id_fk",
+          "tableFrom": "saml_assertion",
+          "tableTo": "identity_provider",
+          "columnsFrom": [
+            "provider_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "saml_assertion_provider_id_assertion_id_pk": {
+          "name": "saml_assertion_provider_id_assertion_id_pk",
+          "columns": [
+            "provider_id",
+            "assertion_id"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.saml_request": {
+      "name": "saml_request",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "provider_id": {
+          "name": "provider_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "expires_at": {
+          "name": "expires_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "saml_request_provider_id_identity_provider_id_fk": {
+          "name": "saml_request_provider_id_identity_provider_id_fk",
+          "tableFrom": "saml_request",
+          "tableTo": "identity_provider",
+          "columnsFrom": [
+            "provider_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
-      "checkConstraints": {
-        "rate_limit_bucket_level_not_negative": {
-          "name": "rate_limit_bucket_level_not_negative",
-          "value": "\"rate_limit_bucket\".\"level\" >= 0"
-        }
-      },
+      "checkConstraints": {},
       "isRLSEnabled": false
     },
     "public.setup_token": {

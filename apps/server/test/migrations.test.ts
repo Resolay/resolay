@@ -45,7 +45,7 @@ function migrationsUpTo(lastTag: string): string {
 }
 
 const rateLimitBucketTable = readFileSync(
-  join(migrationsFolder, "0025_rate_limit_bucket.sql"),
+  join(migrationsFolder, "0026_rate_limit_bucket.sql"),
   "utf8",
 );
 
