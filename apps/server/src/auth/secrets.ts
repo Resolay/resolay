@@ -18,6 +18,12 @@ export function verifyPassword(
   return verify(passwordHash, password);
 }
 
+let unknownUserHash: Promise<string> | undefined;
+export function passwordHashForUnknownUser(): Promise<string> {
+  unknownUserHash ??= hashPassword("resolay-unknown-user-password");
+  return unknownUserHash;
+}
+
 export function sha256(value: string): Buffer {
   return createHash("sha256").update(value).digest();
 }
