@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
 import {
   ChecklistConfigError,
@@ -225,5 +226,27 @@ test("the secret inputs are the set values of the rows marked secret", () => {
       "new-1-authentik",
       "new-2-authentik",
     ].sort(),
+  );
+});
+
+test("TESTING.md lists every variable with whether it is required and secret", () => {
+  const rows = readFileSync(new URL("../TESTING.md", import.meta.url), "utf8")
+    .split("\n")
+    .filter((line) => line.startsWith(`| \`${envPrefix}`))
+    .map((line) => line.split("|").map((cell) => cell.trim()))
+    .map(([, name, required, secret, meaning]) => ({
+      name,
+      required,
+      secret,
+      meaning,
+    }));
+  const yesOrNo = (flag: boolean) => (flag ? "yes" : "no");
+  expect(rows).toEqual(
+    envSpec.map((row) => ({
+      name: `\`${envPrefix}${row.name}\``,
+      required: yesOrNo(row.required),
+      secret: yesOrNo(row.secret),
+      meaning: row.meaning,
+    })),
   );
 });

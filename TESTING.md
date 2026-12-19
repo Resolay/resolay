@@ -152,39 +152,39 @@ The script adds two identity providers to Resolay, `authentik-checklist` with th
 
 A command variable holds a JSON array of strings, for example `["kubectl","exec","-n","<namespace>","deploy/resolay","--","resolay-server","admin","break-glass"]`. The script runs it without a shell.
 
-| Variable | Required | Secret | Meaning |
-| --- | --- | --- | --- |
-| `AUTHENTIK_CHECKLIST_RESOLAY_URL` | yes | no | Public URL of the Resolay instance. |
-| `AUTHENTIK_CHECKLIST_CF_ACCESS_CLIENT_ID` | no | yes | Client ID of a Cloudflare Access service token in front of Resolay. Set both Access values or neither. |
-| `AUTHENTIK_CHECKLIST_CF_ACCESS_CLIENT_SECRET` | no | yes | Client secret of that service token. |
-| `AUTHENTIK_CHECKLIST_AUTHENTIK_URL` | yes | no | Base URL of Authentik. |
-| `AUTHENTIK_CHECKLIST_APPLICATION_SLUG` | yes | no | Slug of the Authentik application that uses the OAuth2/OpenID provider. |
-| `AUTHENTIK_CHECKLIST_CLIENT_ID` | yes | no | Client ID of the Authentik provider. |
-| `AUTHENTIK_CHECKLIST_CLIENT_SECRET` | yes | yes | Client secret of the Authentik provider. |
-| `AUTHENTIK_CHECKLIST_EMAIL_TRUST` | yes | no | Email trust of both checklist providers: claim or always. |
-| `AUTHENTIK_CHECKLIST_JIT_DOMAIN` | yes | no | The one allowed email domain for just-in-time provisioning on both checklist providers. |
-| `AUTHENTIK_CHECKLIST_BREAK_GLASS_EMAIL` | yes | no | Email of the break-glass admin, in Resolay and in Authentik. |
-| `AUTHENTIK_CHECKLIST_BREAK_GLASS_PASSWORD` | yes | yes | Resolay password of the break-glass admin. |
-| `AUTHENTIK_CHECKLIST_BREAK_GLASS_AUTHENTIK_PASSWORD` | yes | yes | Authentik password of the Authentik user with that email. |
-| `AUTHENTIK_CHECKLIST_BREAK_GLASS_AUTHENTIK_LOGIN` | no | no | Authentik username of that user. Defaults to the email. |
-| `AUTHENTIK_CHECKLIST_SECOND_ADMIN_EMAIL` | yes | no | Email of a second admin, in Resolay and in Authentik. |
-| `AUTHENTIK_CHECKLIST_SECOND_ADMIN_PASSWORD` | yes | yes | Resolay password of a second admin. |
-| `AUTHENTIK_CHECKLIST_SECOND_ADMIN_AUTHENTIK_PASSWORD` | yes | yes | Authentik password of the Authentik user with that email. |
-| `AUTHENTIK_CHECKLIST_SECOND_ADMIN_AUTHENTIK_LOGIN` | no | no | Authentik username of that user. Defaults to the email. |
-| `AUTHENTIK_CHECKLIST_MEMBER_EMAIL` | yes | no | Email of a member, in Resolay and in Authentik. |
-| `AUTHENTIK_CHECKLIST_MEMBER_PASSWORD` | yes | yes | Resolay password of a member. |
-| `AUTHENTIK_CHECKLIST_MEMBER_AUTHENTIK_PASSWORD` | yes | yes | Authentik password of the Authentik user with that email. |
-| `AUTHENTIK_CHECKLIST_MEMBER_AUTHENTIK_LOGIN` | no | no | Authentik username of that user. Defaults to the email. |
-| `AUTHENTIK_CHECKLIST_NEW_PERSON_1_EMAIL` | yes | no | Email of an Authentik user in JIT_DOMAIN with no Resolay account, for step 1. |
-| `AUTHENTIK_CHECKLIST_NEW_PERSON_1_AUTHENTIK_PASSWORD` | yes | yes | Authentik password of that user. |
-| `AUTHENTIK_CHECKLIST_NEW_PERSON_1_AUTHENTIK_LOGIN` | no | no | Authentik username of that user. Defaults to the email. |
-| `AUTHENTIK_CHECKLIST_NEW_PERSON_2_EMAIL` | yes | no | Email of an Authentik user in JIT_DOMAIN with no Resolay account, for step 8. |
-| `AUTHENTIK_CHECKLIST_NEW_PERSON_2_AUTHENTIK_PASSWORD` | yes | yes | Authentik password of that user. |
-| `AUTHENTIK_CHECKLIST_NEW_PERSON_2_AUTHENTIK_LOGIN` | no | no | Authentik username of that user. Defaults to the email. |
-| `AUTHENTIK_CHECKLIST_BREAK_GLASS_COMMAND` | yes | no | JSON array of strings: the command that runs resolay-server admin break-glass in the server. The checklist appends --email and the break-glass email. |
-| `AUTHENTIK_CHECKLIST_VERSION_COMMAND` | no | no | JSON array of strings: a command that prints what resolay-server version prints. |
-| `AUTHENTIK_CHECKLIST_RESTART_COUNT_COMMAND` | no | no | JSON array of strings: a command that prints the restart count of the server pod, or several counts separated by spaces. |
-| `AUTHENTIK_CHECKLIST_OUTPUT_DIR` | no | no | Directory for the report. Defaults to authentik-checklist-report in the current directory. |
+| Variable                                              | Required | Secret | Meaning                                                                                                                                               |
+| ----------------------------------------------------- | -------- | ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `AUTHENTIK_CHECKLIST_RESOLAY_URL`                     | yes      | no     | Public URL of the Resolay instance.                                                                                                                   |
+| `AUTHENTIK_CHECKLIST_CF_ACCESS_CLIENT_ID`             | no       | yes    | Client ID of a Cloudflare Access service token in front of Resolay. Set both Access values or neither.                                                |
+| `AUTHENTIK_CHECKLIST_CF_ACCESS_CLIENT_SECRET`         | no       | yes    | Client secret of that service token.                                                                                                                  |
+| `AUTHENTIK_CHECKLIST_AUTHENTIK_URL`                   | yes      | no     | Base URL of Authentik.                                                                                                                                |
+| `AUTHENTIK_CHECKLIST_APPLICATION_SLUG`                | yes      | no     | Slug of the Authentik application that uses the OAuth2/OpenID provider.                                                                               |
+| `AUTHENTIK_CHECKLIST_CLIENT_ID`                       | yes      | no     | Client ID of the Authentik provider.                                                                                                                  |
+| `AUTHENTIK_CHECKLIST_CLIENT_SECRET`                   | yes      | yes    | Client secret of the Authentik provider.                                                                                                              |
+| `AUTHENTIK_CHECKLIST_EMAIL_TRUST`                     | yes      | no     | Email trust of both checklist providers: claim or always.                                                                                             |
+| `AUTHENTIK_CHECKLIST_JIT_DOMAIN`                      | yes      | no     | The one allowed email domain for just-in-time provisioning on both checklist providers.                                                               |
+| `AUTHENTIK_CHECKLIST_BREAK_GLASS_EMAIL`               | yes      | no     | Email of the break-glass admin, in Resolay and in Authentik.                                                                                          |
+| `AUTHENTIK_CHECKLIST_BREAK_GLASS_PASSWORD`            | yes      | yes    | Resolay password of the break-glass admin.                                                                                                            |
+| `AUTHENTIK_CHECKLIST_BREAK_GLASS_AUTHENTIK_PASSWORD`  | yes      | yes    | Authentik password of the Authentik user with that email.                                                                                             |
+| `AUTHENTIK_CHECKLIST_BREAK_GLASS_AUTHENTIK_LOGIN`     | no       | no     | Authentik username of that user. Defaults to the email.                                                                                               |
+| `AUTHENTIK_CHECKLIST_SECOND_ADMIN_EMAIL`              | yes      | no     | Email of a second admin, in Resolay and in Authentik.                                                                                                 |
+| `AUTHENTIK_CHECKLIST_SECOND_ADMIN_PASSWORD`           | yes      | yes    | Resolay password of a second admin.                                                                                                                   |
+| `AUTHENTIK_CHECKLIST_SECOND_ADMIN_AUTHENTIK_PASSWORD` | yes      | yes    | Authentik password of the Authentik user with that email.                                                                                             |
+| `AUTHENTIK_CHECKLIST_SECOND_ADMIN_AUTHENTIK_LOGIN`    | no       | no     | Authentik username of that user. Defaults to the email.                                                                                               |
+| `AUTHENTIK_CHECKLIST_MEMBER_EMAIL`                    | yes      | no     | Email of a member, in Resolay and in Authentik.                                                                                                       |
+| `AUTHENTIK_CHECKLIST_MEMBER_PASSWORD`                 | yes      | yes    | Resolay password of a member.                                                                                                                         |
+| `AUTHENTIK_CHECKLIST_MEMBER_AUTHENTIK_PASSWORD`       | yes      | yes    | Authentik password of the Authentik user with that email.                                                                                             |
+| `AUTHENTIK_CHECKLIST_MEMBER_AUTHENTIK_LOGIN`          | no       | no     | Authentik username of that user. Defaults to the email.                                                                                               |
+| `AUTHENTIK_CHECKLIST_NEW_PERSON_1_EMAIL`              | yes      | no     | Email of an Authentik user in JIT_DOMAIN with no Resolay account, for step 1.                                                                         |
+| `AUTHENTIK_CHECKLIST_NEW_PERSON_1_AUTHENTIK_PASSWORD` | yes      | yes    | Authentik password of that user.                                                                                                                      |
+| `AUTHENTIK_CHECKLIST_NEW_PERSON_1_AUTHENTIK_LOGIN`    | no       | no     | Authentik username of that user. Defaults to the email.                                                                                               |
+| `AUTHENTIK_CHECKLIST_NEW_PERSON_2_EMAIL`              | yes      | no     | Email of an Authentik user in JIT_DOMAIN with no Resolay account, for step 8.                                                                         |
+| `AUTHENTIK_CHECKLIST_NEW_PERSON_2_AUTHENTIK_PASSWORD` | yes      | yes    | Authentik password of that user.                                                                                                                      |
+| `AUTHENTIK_CHECKLIST_NEW_PERSON_2_AUTHENTIK_LOGIN`    | no       | no     | Authentik username of that user. Defaults to the email.                                                                                               |
+| `AUTHENTIK_CHECKLIST_BREAK_GLASS_COMMAND`             | yes      | no     | JSON array of strings: the command that runs resolay-server admin break-glass in the server. The checklist appends --email and the break-glass email. |
+| `AUTHENTIK_CHECKLIST_VERSION_COMMAND`                 | no       | no     | JSON array of strings: a command that prints what resolay-server version prints.                                                                      |
+| `AUTHENTIK_CHECKLIST_RESTART_COUNT_COMMAND`           | no       | no     | JSON array of strings: a command that prints the restart count of the server pod, or several counts separated by spaces.                              |
+| `AUTHENTIK_CHECKLIST_OUTPUT_DIR`                      | no       | no     | Directory for the report. Defaults to authentik-checklist-report in the current directory.                                                            |
 
 The script sends the two Access values only with requests to `AUTHENTIK_CHECKLIST_RESOLAY_URL`, never to Authentik. Without `AUTHENTIK_CHECKLIST_RESTART_COUNT_COMMAND`, step 7 is reported as `not-run`, because its restart check did not run. Without `AUTHENTIK_CHECKLIST_VERSION_COMMAND`, the report says `not recorded` for the version.
 
