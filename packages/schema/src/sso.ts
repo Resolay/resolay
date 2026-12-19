@@ -14,12 +14,13 @@ import {
   LinkedIdentityId,
   ProviderSlug,
   SsoDenyReason,
+  type SsoProtocol,
+  type SsoProviderSummary,
   UpdateIdentityProvider,
 } from "./identity-providers.ts";
 import { PageQuery, page } from "./pagination.ts";
 import { problemResponse, validationResponse } from "./problem.ts";
 import { adminOnlyResponse } from "./users.ts";
-import { egressBlockedResponse } from "./webhooks.ts";
 
 export const ssoFlowCookieName = "resolay_sso_flow";
 
@@ -165,6 +166,13 @@ export const listIdentityProviderPresetsRoute = createRoute({
   },
 });
 
+const samlMetadataInvalid =
+  "saml-metadata-invalid: the SAML identity provider's metadata could not be fetched or read. `detail` says why.";
+const samlMetadataInvalidResponse = problemResponse(samlMetadataInvalid);
+const providerUrlRefusedResponse = problemResponse(
+  `egress-blocked: the issuer URL is not https, or it resolves to a private address that \`RESOLAY_EGRESS_ALLOW\` does not list. ${samlMetadataInvalid}`,
+);
+
 const identityProviderBody = {
   content: { "application/json": { schema: IdentityProvider } },
 };
@@ -209,7 +217,7 @@ export const createIdentityProviderRoute = createRoute({
     409: problemResponse(
       "slug-taken: another provider has this slug. sign-in-lockout: passwordSignIn is false and no provider would be enabled, this one included.",
     ),
-    422: egressBlockedResponse,
+    422: providerUrlRefusedResponse,
   },
 });
 
@@ -232,9 +240,9 @@ export const updateIdentityProviderRoute = createRoute({
     403: adminOnlyResponse,
     404: problemResponse("No such provider."),
     409: problemResponse(
-      "identity-provider-in-use: identities are linked to the provider, so its issuer cannot change. sign-in-lockout: disabling the only enabled provider while password sign-in is off would leave members no way to sign in.",
+      "identity-provider-in-use: identities are linked to the provider, so its issuer, or for SAML its entity ID, cannot change. sign-in-lockout: disabling the only enabled provider while password sign-in is off would leave members no way to sign in.",
     ),
-    422: egressBlockedResponse,
+    422: providerUrlRefusedResponse,
   },
 });
 
@@ -255,5 +263,128 @@ export const deleteIdentityProviderRoute = createRoute({
     409: problemResponse(
       "sign-in-lockout: the provider is the only enabled one while password sign-in is off, so members would have no way to sign in. identity-provider-in-use: an active person would have no way to sign in without this provider, with no identity at another enabled provider and no password while password sign-in is on.",
     ),
+  },
+});
+
+export const samlFlowCookieName = "resolay_saml_flow";
+
+const formMediaType = "application/x-www-form-urlencoded";
+export const samlMetadataMediaType = "application/samlmetadata+xml";
+
+export const samlStartRoute = createRoute({
+  method: "get",
+  path: "/api/v1/auth/saml/{slug}/start",
+  operationId: "startSamlSignOn",
+  request: { params: providerParams },
+  responses: {
+    302: redirectResponse(
+      `Redirects to the identity provider with an authentication request and ${flowCookieNote}.`,
+    ),
+    400: validationResponse,
+    404: problemResponse("No enabled SAML identity provider has this slug."),
+  },
+});
+
+export const samlAcsRoute = createRoute({
+  method: "post",
+  path: "/api/v1/auth/saml/{slug}/acs",
+  operationId: "finishSamlSignOn",
+  description:
+    "The assertion consumer service accepts a cross-origin browser POST. Resolay checks both signatures, the assertion, issuer, audience, destination, recipient, timing, and replay. Responses to pending requests must match the browser that started them. See the [SAML guide](https://github.com/Resolay/resolay/blob/main/docs/sso/saml.md#what-resolay-checks-on-each-response) for the full list.",
+  request: {
+    params: providerParams,
+    body: {
+      required: true,
+      content: {
+        [formMediaType]: {
+          schema: z.object({
+            SAMLResponse: z.string().min(1).openapi({
+              description: "The base64 SAML response, signed by the provider.",
+            }),
+            RelayState: z.string().optional().openapi({
+              description: "Ignored.",
+            }),
+          }),
+        },
+      },
+    },
+  },
+  responses: {
+    302: redirectResponse(
+      `An accepted sign-in sets the session cookie and redirects to the app. An accepted link response with the starting session intact goes to \`/api/v1/auth/saml/{slug}/link\`. Refusals go to \`/sign-in?denied={reason}\` or, for a link with its starting session intact, to \`${accountSecurityPath}?link={slug}&result={reason}\`.`,
+    ),
+    400: validationResponse,
+  },
+});
+
+export const samlLinkCookieName = "resolay_saml_link";
+
+export const samlLinkRoute = createRoute({
+  method: "get",
+  path: "/api/v1/auth/saml/{slug}/link",
+  operationId: "finishSamlIdentityLink",
+  description:
+    "The assertion consumer service sends the browser here after it accepts a response that answers a link. The identity provider's cross-site post carries no session cookie, and this same-site request does.",
+  request: { params: providerParams },
+  responses: {
+    302: redirectResponse(
+      `Goes to \`${accountSecurityPath}?link={slug}&result={result}\`, where \`result\` is \`linked\` or the reason the link was refused. A request without the session that started the link goes to \`/sign-in?denied=session-changed\`.`,
+    ),
+    400: problemResponse(
+      "sso-flow-missing: no accepted response waits in this browser, or it expired after 60 seconds. validation: the slug is malformed.",
+    ),
+  },
+});
+
+const startRoutePath: Record<SsoProtocol, string> = {
+  oidc: ssoStartRoute.path,
+  saml: samlStartRoute.path,
+};
+
+export function ssoStartPath(provider: SsoProviderSummary): string {
+  return startRoutePath[provider.protocol].replace(
+    "{slug}",
+    encodeURIComponent(provider.slug),
+  );
+}
+
+export const samlMetadataRoute = createRoute({
+  method: "get",
+  path: "/api/v1/auth/saml/{slug}/metadata",
+  operationId: "getSamlServiceProviderMetadata",
+  request: { params: providerParams },
+  responses: {
+    200: {
+      description:
+        "Unsigned service provider metadata with the stored config.spEntityId, the current assertion consumer service with the HTTP-POST binding, and the persistent NameID format.",
+      content: { [samlMetadataMediaType]: { schema: z.string() } },
+    },
+    400: validationResponse,
+    404: problemResponse("No SAML identity provider has this slug."),
+  },
+});
+
+export const refreshIdentityProviderMetadataRoute = createRoute({
+  method: "post",
+  path: "/api/v1/admin/identity-providers/{id}/refresh-metadata",
+  operationId: "refreshIdentityProviderMetadata",
+  security: authenticated,
+  request: { params: z.object({ id: IdentityProviderId }) },
+  responses: {
+    200: {
+      description:
+        "The SAML provider, with the signing certificates and sign-on URL read again from its metadata. A metadata URL is fetched again.",
+      ...identityProviderBody,
+    },
+    400: problemResponse(
+      "The ID is malformed, or the provider is not a SAML provider.",
+    ),
+    401: unauthenticatedResponse,
+    403: adminOnlyResponse,
+    404: problemResponse("No such provider."),
+    409: problemResponse(
+      "identity-provider-in-use: identities are linked to the provider, and the metadata now names another entity ID.",
+    ),
+    422: samlMetadataInvalidResponse,
   },
 });

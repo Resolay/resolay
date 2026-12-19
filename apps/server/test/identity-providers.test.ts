@@ -1,6 +1,6 @@
 import {
-  IdentityProvider,
   IdentityProviderPresetList,
+  OidcIdentityProvider,
   ValidationProblem,
 } from "@resolay/schema";
 import { describe, expect, test } from "vitest";
@@ -76,7 +76,10 @@ test("a stored OIDC config without a token endpoint auth method reads as client_
     emailTrust: "never",
     jit: { enabled: false, allowedDomains: [] },
   });
-  expect(provider.config.tokenEndpointAuthMethod).toBe("client_secret_post");
+  expect(provider).toMatchObject({
+    protocol: "oidc",
+    config: { tokenEndpointAuthMethod: "client_secret_post" },
+  });
 });
 
 describe("identity provider administration", () => {
@@ -102,9 +105,13 @@ describe("identity provider administration", () => {
           .filter((field) => !field.required)
           .map((field) => field.name),
         emailTrust: preset.defaults.emailTrust,
-        tokenEndpointAuthMethod: preset.defaults.tokenEndpointAuthMethod,
-        scopes: preset.defaults.scopes,
-        groups: preset.defaults.claims.groups,
+        ...(preset.protocol === "saml"
+          ? { groups: preset.defaults.attributes.groups }
+          : {
+              tokenEndpointAuthMethod: preset.defaults.tokenEndpointAuthMethod,
+              scopes: preset.defaults.scopes,
+              groups: preset.defaults.claims.groups,
+            }),
       })),
     ).toEqual([
       {
@@ -140,8 +147,20 @@ describe("identity provider administration", () => {
         scopes: ["openid", "email", "profile"],
         groups: null,
       },
+      {
+        id: "generic-saml",
+        label: "SAML",
+        fields: ["metadata"],
+        secrets: [],
+        optional: [],
+        emailTrust: "never",
+        groups: null,
+      },
     ]);
     expect(data[0]?.notes).toMatch(/email_verified/);
+    expect(data[3]?.notes).toMatch(
+      /must sign both the response and the assertion/,
+    );
     expect(data[1]?.notes).toMatch(/OIDC - OpenID Connect/);
     expect(data[1]?.notes).toMatch(/API Access Management/);
     expect(data[1]?.notes).toMatch(/email_verified/);
@@ -168,7 +187,7 @@ describe("identity provider administration", () => {
     const workspace = await setUpWorkspace();
     const created = await createProvider(workspace, authentik);
     expect(created.status).toBe(201);
-    const provider = IdentityProvider.parse(created.body);
+    const provider = OidcIdentityProvider.parse(created.body);
     expect(provider).toMatchObject({
       slug: "authentik",
       preset: "authentik-oidc",
@@ -209,7 +228,7 @@ describe("identity provider administration", () => {
     });
     expect(created.status).toBe(201);
     expect(
-      IdentityProvider.parse(created.body).config.tokenEndpointAuthMethod,
+      OidcIdentityProvider.parse(created.body).config.tokenEndpointAuthMethod,
     ).toBe("client_secret_basic");
   });
 
@@ -245,7 +264,7 @@ describe("identity provider administration", () => {
 
   test("an http issuer outside loopback is refused on update too", async () => {
     const workspace = await setUpWorkspace();
-    const created = IdentityProvider.parse(
+    const created = OidcIdentityProvider.parse(
       (await createProvider(workspace, authentik)).body,
     );
     const sent = await send(
@@ -298,7 +317,7 @@ describe("identity provider administration", () => {
     );
     expect(rows).toEqual([{ providers: 0 }]);
 
-    const created = IdentityProvider.parse(
+    const created = OidcIdentityProvider.parse(
       (await createProvider(workspace, authentik)).body,
     );
     const update = (body: unknown) =>
@@ -311,7 +330,7 @@ describe("identity provider administration", () => {
     );
     const renamed = await update({ displayName: "Renamed" });
     expect(renamed.status).toBe(200);
-    expect(IdentityProvider.parse(renamed.body).config.issuer).toBe(
+    expect(OidcIdentityProvider.parse(renamed.body).config.issuer).toBe(
       created.config.issuer,
     );
   });
@@ -416,7 +435,7 @@ describe("identity provider administration", () => {
 
   test("an update changes settings and re-encrypts a new client secret without returning it", async () => {
     const workspace = await setUpWorkspace();
-    const created = IdentityProvider.parse(
+    const created = OidcIdentityProvider.parse(
       (await createProvider(workspace, authentik)).body,
     );
     const before = await storedConfig(workspace);
@@ -436,7 +455,7 @@ describe("identity provider administration", () => {
       },
     );
     expect(sent.status).toBe(200);
-    expect(IdentityProvider.parse(sent.body)).toMatchObject({
+    expect(OidcIdentityProvider.parse(sent.body)).toMatchObject({
       displayName: "Company login",
       emailTrust: "always",
       jit: { enabled: true, allowedDomains: ["example.com"] },
@@ -453,7 +472,7 @@ describe("identity provider administration", () => {
 
   test("linked identities prevent issuer changes but allow token endpoint auth method changes", async () => {
     const workspace = await setUpWorkspace();
-    const created = IdentityProvider.parse(
+    const created = OidcIdentityProvider.parse(
       (await createProvider(workspace, authentik)).body,
     );
     const mia = await addUser(workspace, "mia");
@@ -491,20 +510,20 @@ describe("identity provider administration", () => {
     });
     expect(kept.status).toBe(200);
     expect(
-      IdentityProvider.parse(kept.body).config.tokenEndpointAuthMethod,
+      OidcIdentityProvider.parse(kept.body).config.tokenEndpointAuthMethod,
     ).toBe("client_secret_basic");
 
     await workspace.pool.query("DELETE FROM user_identity");
     const movedLater = await update({ issuer: otherIssuer });
     expect(movedLater.status).toBe(200);
-    expect(IdentityProvider.parse(movedLater.body).config.issuer).toBe(
+    expect(OidcIdentityProvider.parse(movedLater.body).config.issuer).toBe(
       otherIssuer,
     );
   });
 
   test("deleting a provider removes it and every identity linked to it", async () => {
     const workspace = await setUpWorkspace();
-    const created = IdentityProvider.parse(
+    const created = OidcIdentityProvider.parse(
       (await createProvider(workspace, authentik)).body,
     );
     const mia = await addUser(workspace, "mia");

@@ -2,6 +2,7 @@ import {
   LinkedIdentity,
   SsoProviderSummary,
   ssoDenyDetail,
+  ssoStartPath,
 } from "@resolay/schema";
 import { describe, expect, test } from "vitest";
 import {
@@ -11,10 +12,25 @@ import {
   signInMethodsOf,
 } from "./sign-in-methods.ts";
 
-const corp = SsoProviderSummary.parse({ slug: "corp", displayName: "Corp" });
+const corp = SsoProviderSummary.parse({
+  slug: "corp",
+  displayName: "Corp",
+  protocol: "saml",
+});
 const google = SsoProviderSummary.parse({
   slug: "google",
   displayName: "Google",
+  protocol: "oidc",
+});
+
+describe("the sign-in button of a provider", () => {
+  test("an OpenID Connect provider starts at the single sign-on route", () => {
+    expect(ssoStartPath(google)).toBe("/api/v1/auth/sso/google/start");
+  });
+
+  test("a SAML provider starts at the SAML route", () => {
+    expect(ssoStartPath(corp)).toBe("/api/v1/auth/saml/corp/start");
+  });
 });
 
 function identityAt(provider: SsoProviderSummary, id: string): LinkedIdentity {

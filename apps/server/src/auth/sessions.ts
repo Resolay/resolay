@@ -56,6 +56,30 @@ export async function endAccessOf(
     .where(and(eq(apiToken.actorId, userId), isNull(apiToken.revokedAt)));
 }
 
+export function sessionHashOf(sessionId: string): string {
+  return sha256(sessionId).toString("base64url");
+}
+
+export async function sessionIsHeldBy(
+  db: Queryable,
+  sessionHash: string,
+  userId: string,
+): Promise<boolean> {
+  const [row] = await db
+    .select({ userId: webSession.userId })
+    .from(webSession)
+    .innerJoin(actor, eq(actor.id, webSession.userId))
+    .where(
+      and(
+        eq(webSession.idHash, Buffer.from(sessionHash, "base64url")),
+        eq(webSession.userId, userId),
+        liveSession,
+        isNull(actor.deactivatedAt),
+      ),
+    );
+  return row !== undefined;
+}
+
 export async function userOfSession(
   db: Queryable,
   sessionId: string,
