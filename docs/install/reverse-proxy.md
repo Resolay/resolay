@@ -41,7 +41,9 @@ Use Docker Engine 28.0.0 or later. In earlier releases, hosts on the same networ
 
 `RESOLAY_TRUSTED_PROXIES` is a comma-separated list of IP addresses or CIDR blocks. The server refuses to start when an entry is neither. Without the variable, the server sees every client at the proxy's address. All clients then share one set of sign-in failure limits and one queue of password sign-ins.
 
-The server takes the client address from `X-Forwarded-For` only when the connection comes from a listed address. It reads the header from the right and takes the first address that is not a listed proxy, so a client cannot forge its address by sending the header itself.
+The server takes the client address from `X-Forwarded-For` only when the connection comes from a listed address. It reads the header from the right and takes the first address that is not a listed proxy.
+
+List only the addresses of your proxies. Never list a range that contains clients: the server would then take an address from the header that a client sent itself. For the same reason, the proxy at the edge must replace the `X-Forwarded-For` that a client sends, as both examples in step 5 do.
 
 ## 3. Set the public URL and start the stack
 
@@ -66,7 +68,7 @@ The command prints `127.0.0.1:3000`. If it prints `0.0.0.0:3000`, the override f
 
 The proxy forwards all paths to `127.0.0.1:3000` and sets `X-Forwarded-For`. The server reads no other forwarding header.
 
-With Caddy, which gets a certificate for the host name and sets `X-Forwarded-For` itself:
+With Caddy, which gets a certificate for the host name. By default it ignores the `X-Forwarded-For` of an incoming request and sets the header to the client's address:
 
 ```
 resolay.example.com {
@@ -74,7 +76,7 @@ resolay.example.com {
 }
 ```
 
-With nginx:
+With nginx as the only proxy. `$remote_addr` replaces whatever the client sent. `$proxy_add_x_forwarded_for` would keep it, and is right only behind another proxy of yours:
 
 ```nginx
 server {
@@ -86,7 +88,7 @@ server {
 	location / {
 		proxy_pass http://127.0.0.1:3000;
 		proxy_set_header Host $host;
-		proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+		proxy_set_header X-Forwarded-For $remote_addr;
 	}
 }
 ```

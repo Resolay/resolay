@@ -31,7 +31,7 @@ An error answer carries a problem document with the media type `application/prob
 - `type` is `urn:resolay:problem:` followed by the name of the problem. Branch on `type`, not on `title`.
 - `status` repeats the HTTP status.
 - `detail` is an optional sentence about this occurrence.
-- Some problems add fields. `validation` adds `errors`, a list of objects with `in`, `pointer`, and `detail`. `in` is `body`, `query`, `path`, `header`, or `cookie`, and `pointer` is a JSON Pointer to the refused value. `migrations-pending` adds `pendingMigrations`, `events-pruned` adds `oldestSeq`, `sso-denied` adds `reason`, `scope-exceeds-caller` adds `missing`, `precondition-failed` adds `version`, and `dependency-cycle` adds `cycle`. The OpenAPI document names the fields of each one.
+- Some problems add fields. `validation` adds `errors`, a list of objects with `in`, `pointer`, and `detail`. `in` is `body`, `query`, `path`, `header`, or `cookie`, and `pointer` is a JSON Pointer to the refused value. `migrations-pending` adds `pendingMigrations`, `events-pruned` adds `oldestSeq`, `sso-denied` adds `reason`, `scope-exceeds-caller` adds `missing`, `precondition-failed` adds `version`, and `dependency-cycle` adds `cycle`. The OpenAPI document gives a schema for some of these fields and not for all of them, so read an added field that it does not describe as it comes.
 
 An unknown path under `/api/` answers `404 not-found`. `POST /oauth/token` and `POST /oauth/revoke` answer OAuth 2.0 errors instead, a JSON object with `error`, such as `invalid_client`.
 

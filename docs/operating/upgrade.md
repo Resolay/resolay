@@ -13,12 +13,13 @@ The steps use exact versions of the form `X.Y.Z`, so that the server, the agents
 2. Read the notes of each [release](https://github.com/Resolay/resolay/releases) between your version and the new one. A new minor version can carry a breaking change or a migration. [Stability and deprecation](../api.md#stability-and-deprecation) says what can change in the API.
 3. [Back up](backup-and-restore.md#back-up) the database, and [test the dump](backup-and-restore.md#test-a-dump) with a restore into a scratch database.
 4. Set the new version as the `image` of the `resolay` service in `docker/compose.yaml`, as `ghcr.io/resolay/resolay:X.Y.Z`. [RELEASING.md](https://github.com/Resolay/resolay/blob/main/RELEASING.md#images) lists the tags.
-5. Pull the image and start it, from the `docker` directory. Start it with the same environment as before: `POSTGRES_PASSWORD`, `RESOLAY_SECRET_KEY`, `RESOLAY_PUBLIC_URL`, and every other variable that you set, with the same `compose.override.yaml`. A different `RESOLAY_SECRET_KEY` leaves the server unable to read its encrypted values. Keep the variables in the `.env` file of the `docker` directory, readable only by you, so that no start depends on what a shell has exported:
+5. Pull the image and start it, from the `docker` directory. Start it with the same environment as before: `POSTGRES_PASSWORD`, `RESOLAY_SECRET_KEY`, `RESOLAY_PUBLIC_URL`, and every other variable that you set, with the same `compose.override.yaml`. A different `RESOLAY_SECRET_KEY` leaves the server unable to read its encrypted values. Keep the variables in the `.env` file of the `docker` directory, readable only by you. A variable that is exported in the shell wins over the same variable in `.env`, so `unset` a stale export before you start, or keep the values in `.env` alone:
 
    ```sh
-   docker compose pull resolay
-   docker compose up --detach
+   docker compose pull resolay && docker compose up --detach --no-build
    ```
+
+   The start runs only when the pull succeeded. `--no-build` makes Compose run the pulled image and never build one from the checkout.
 
 6. Check the result. `/readyz` answers `200` when every migration is applied, and `version` prints the new version:
 
@@ -49,7 +50,7 @@ Downgrades are not supported. To go back, restore the backup from step 3. Everyt
    ```
 
 2. Set the `image` of the `resolay` service back to the exact version from step 1. Do this before anything starts the server again. The new version would migrate the restored database at once.
-3. [Restore](backup-and-restore.md#restore) the backup. Every step of the restore works with the server already stopped, and its step that starts the server then starts the earlier version.
+3. [Restore](backup-and-restore.md#restore) the backup. Every step of the restore works with the server already stopped. Before its step that starts the server, pull the earlier image with `docker compose pull resolay`. That step then starts the earlier version, with `--no-build`.
 4. Build the agents' side from the tag of the earlier version.
 
 The restore rewinds more than the data. [What a restore rewinds](backup-and-restore.md#what-a-restore-rewinds) and [After a restore: clients](backup-and-restore.md#after-a-restore-clients) apply to a rollback as well.
