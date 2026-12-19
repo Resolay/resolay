@@ -118,7 +118,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: An agent runs the relay and fan-out examples against the compose stack
         run: bash scripts/agent-e2e.sh
-      - name: Outage smoke run with a one-minute receiver stop, not the one-hour exit criterion
+      - name: Outage smoke run with a one-minute receiver stop
         env:
           AGENT_OUTAGE_SECONDS: "60"
           AGENT_OUTAGE_ACTIVITY_SECONDS: "10"
