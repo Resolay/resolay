@@ -1,3 +1,4 @@
+import { domainToASCII, domainToUnicode } from "node:url";
 import {
   type ClaimMapping,
   ClientSecret,
@@ -13,9 +14,13 @@ const hostnameError =
   "Use a hostname such as sso.example.com, or its https URL, with no path and no port.";
 
 function isUrlHostname(hostname: string): boolean {
+  const unicode = domainToUnicode(hostname);
   return (
     URL.canParse(`https://${hostname}`) &&
-    new URL(`https://${hostname}`).hostname === hostname
+    new URL(`https://${hostname}`).hostname === hostname &&
+    unicode !== "" &&
+    !unicode.split(".").some((label) => label.startsWith("xn--")) &&
+    domainToASCII(unicode) === hostname
   );
 }
 

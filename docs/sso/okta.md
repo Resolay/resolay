@@ -35,7 +35,7 @@ Use the org authorization server unless you already manage scopes, claims, or ac
 
 In Resolay, open **Settings** > **Security**, add an identity provider, and choose **Okta**. Fill in:
 
-- **Okta domain**: the hostname of your Okta org, such as `example.okta.com`, or your custom domain, such as `login.example.com`. Resolay also accepts the `https://` URL of that hostname. It refuses a path, a port, and plain `http`.
+- **Okta domain**: the hostname of your Okta org, such as `example.okta.com`, or your custom domain, such as `login.example.com`. Resolay also accepts the `https://` URL of that hostname. It refuses a path, a port, and plain `http`. For a custom domain, the authorization server must use that domain as its issuer: in Okta, select the custom URL in the authorization server's **Issuer** setting under **Security** > **API**; for the org authorization server, select the custom URL in the app's **Issuer** setting under **Sign On** > **OpenID Connect ID Token**. Resolay checks that the discovered issuer equals `https://<domain>` or `https://<domain>/oauth2/<ID>`, according to the authorization server.
 - **Authorization server ID**: blank for the org authorization server, or the ID of a custom one. IDs are letters and digits and keep their letter case.
 - **Client ID** and **Client secret**: the values from Okta. Resolay stores the secret encrypted and never shows it again.
 
@@ -59,7 +59,7 @@ With `never`:
 
 - A person signs in through an identity that is already linked.
 - JIT creates an account for a new person when the provider has no domain list.
-- Resolay does not link a person to an existing account by email, does not accept a pending invite through Okta, and does not admit anyone through a JIT domain list. An invited person accepts the invite link first, then links Okta from **Settings** > **Security & access**.
+- Resolay does not link a person to an existing account by email, does not accept a pending invite through Okta, and does not admit anyone through a JIT domain list. An invited person can accept the invite link first, then link Okta from **Settings** > **Security & access**, while password sign-in is on. When password sign-in is off, they can join through Okta if `emailTrust` is `always` (which accepts the invite), or if JIT is on with no domain list (which creates a member account without accepting the invite). With `claim`, Okta can also accept the invite if it sends `email_verified` as `true`.
 
 Set `emailTrust` to `always` when Okta is the authority for the email addresses it sends, which is the usual case when your organization manages its people's addresses in Okta. Then invites and JIT domain lists work through Okta, and members are linked to their existing accounts by email. Choose it in the **Email trust** field when you add the provider, or pass `"emailTrust": "always"` in the API request.
 

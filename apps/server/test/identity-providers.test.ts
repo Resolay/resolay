@@ -3,7 +3,7 @@ import {
   IdentityProviderPresetList,
   ValidationProblem,
 } from "@resolay/schema";
-import { describe, expect, test, vi } from "vitest";
+import { describe, expect, test } from "vitest";
 import { send } from "./client.ts";
 import {
   addIdentityProvider,
@@ -244,6 +244,19 @@ describe("identity provider administration", () => {
       "/fields/domain",
     ],
     [
+      "an Okta domain with an invalid encoded label",
+      {
+        preset: "okta-oidc",
+        fields: {
+          domain: "xn--a.com",
+          authorizationServerId: "default",
+          clientId: "resolay-client",
+          clientSecret,
+        },
+      },
+      "/fields/domain",
+    ],
+    [
       "an Okta authorization server ID with a slash",
       {
         preset: "okta-oidc",
@@ -283,36 +296,6 @@ describe("identity provider administration", () => {
       ]);
     },
   );
-
-  test("an Okta domain that has the shape of a hostname but that the URL parser refuses is a validation error at the domain field, not a server error", async () => {
-    const workspace = await setUpWorkspace();
-    const canParse = URL.canParse.bind(URL);
-    const refusing = vi
-      .spyOn(URL, "canParse")
-      .mockImplementation((url, base) =>
-        String(url) === "https://xn--a.com" ? false : canParse(url, base),
-      );
-    try {
-      const sent = await createProvider(workspace, {
-        preset: "okta-oidc",
-        slug: "okta",
-        displayName: "Okta",
-        fields: {
-          domain: "xn--a.com",
-          authorizationServerId: "default",
-          clientId: "resolay-client",
-          clientSecret,
-        },
-      });
-      expect(refusing).toHaveBeenCalledWith("https://xn--a.com");
-      expect(sent.status).toBe(400);
-      expect(ValidationProblem.parse(sent.body).errors).toMatchObject([
-        { pointer: "/fields/domain" },
-      ]);
-    } finally {
-      refusing.mockRestore();
-    }
-  });
 
   test("a second provider with the same slug is refused", async () => {
     const workspace = await setUpWorkspace();
