@@ -101,6 +101,19 @@ test("GET /api/v1/openapi.json serves the contract", async () => {
   );
 });
 
+test("the generated contract accepts an actor summary or null for an audit entry's actor", () => {
+  expect(openApiDocument().components?.schemas?.AuditEntry).toMatchObject({
+    properties: {
+      actor: {
+        anyOf: [
+          { $ref: "#/components/schemas/ActorSummary" },
+          { type: "null" },
+        ],
+      },
+    },
+  });
+});
+
 test("no shared schema component accepts null", () => {
   const components = openApiDocument().components?.schemas ?? {};
   const nullable = Object.entries(components)

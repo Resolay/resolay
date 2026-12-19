@@ -42,7 +42,7 @@ async function storedLinks(workspace: Workspace) {
 
 async function linkAudit(workspace: Workspace) {
   const { rows } = await workspace.pool.query(
-    "SELECT action, outcome, user_id, detail FROM auth_audit WHERE action = 'break-glass' OR (action = 'login' AND detail->>'via' = 'sign-in-link') ORDER BY id",
+    "SELECT action, outcome, user_id, detail FROM auth_audit WHERE action = 'breakGlass' OR (action = 'login' AND detail->>'via' = 'sign-in-link') ORDER BY id",
   );
   return rows;
 }
@@ -82,7 +82,7 @@ describe("a break-glass sign-in link", () => {
 
     expect(await linkAudit(workspace)).toEqual([
       {
-        action: "break-glass",
+        action: "breakGlass",
         outcome: "success",
         user_id: ada.id,
         detail: { via: "shell" },
@@ -227,13 +227,14 @@ describe("a break-glass sign-in link", () => {
     expect(await storedLinks(workspace)).toEqual([]);
   });
 
-  test("an unknown token gets the same answer as a used or expired one, and is audited with no user", async () => {
+  test("previewing an unknown link writes no entry and trying to sign in with it records a failure with no user", async () => {
     const workspace = await setUpWorkspace();
     const previewed = await preview(workspace, "not-a-real-token");
     expect([previewed.status, previewed.body]).toEqual([
       unusable.status,
       unusable.body,
     ]);
+    expect(await linkAudit(workspace)).toEqual([]);
     const used = await use(workspace, "not-a-real-token");
     expect([used.status, used.body]).toEqual([unusable.status, unusable.body]);
     expect(await linkAudit(workspace)).toEqual([
