@@ -1,5 +1,8 @@
 import { readFileSync } from "node:fs";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import {
+  McpServer,
+  type ToolCallback,
+} from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import {
   CreateComment,
@@ -83,12 +86,31 @@ const NewComment = CreateComment.extend({
   taskId: createCommentRoute.request.params.shape.ref,
 });
 
-export function createMcpServer(client: Client): McpServer {
+type ToolDefinition<Input extends z.ZodObject | undefined> = {
+  access: "read" | "write";
+  description: string;
+  inputSchema?: Input;
+};
+
+export function createMcpServer(
+  client: Client,
+  { readOnly = false }: { readOnly?: boolean } = {},
+): McpServer {
   const server = new McpServer({ name: "resolay", version });
 
-  server.registerTool(
+  function register<Input extends z.ZodObject | undefined = undefined>(
+    name: string,
+    { access, ...definition }: ToolDefinition<Input>,
+    callback: ToolCallback<Input>,
+  ): void {
+    if (readOnly && access === "write") return;
+    server.registerTool(name, definition, callback);
+  }
+
+  register(
     "get_task",
     {
+      access: "read",
       description:
         "Get a task by its identifier or ID, with `include` naming any of relay, graph, and comments.",
       inputSchema: z.object({
@@ -105,9 +127,10 @@ export function createMcpServer(client: Client): McpServer {
       ),
   );
 
-  server.registerTool(
+  register(
     "list_tasks",
     {
+      access: "read",
       description: "List tasks that match the filters.",
       inputSchema: listTasksRoute.request.query,
     },
@@ -124,9 +147,10 @@ export function createMcpServer(client: Client): McpServer {
       ),
   );
 
-  server.registerTool(
+  register(
     "save_task",
     {
+      access: "write",
       description: "Create a task, or update the task named by `id`.",
       inputSchema: z
         .strictObject({
@@ -155,9 +179,10 @@ export function createMcpServer(client: Client): McpServer {
     },
   );
 
-  server.registerTool(
+  register(
     "list_comments",
     {
+      access: "read",
       description: "List a task's comments, oldest first.",
       inputSchema: z.object({
         taskId: listCommentsRoute.request.params.shape.ref,
@@ -170,9 +195,10 @@ export function createMcpServer(client: Client): McpServer {
       ),
   );
 
-  server.registerTool(
+  register(
     "save_comment",
     {
+      access: "write",
       description:
         "Post a comment on a task, or edit the comment named by `id`.",
       inputSchema: z
@@ -202,9 +228,10 @@ export function createMcpServer(client: Client): McpServer {
     },
   );
 
-  server.registerTool(
+  register(
     "delete_comment",
     {
+      access: "write",
       description: "Delete a comment you wrote.",
       inputSchema: deleteCommentRoute.request.params,
     },
@@ -212,18 +239,20 @@ export function createMcpServer(client: Client): McpServer {
       answer(() => client.request(deleteCommentRoute, { params: { id } })),
   );
 
-  server.registerTool(
+  register(
     "list_projects",
     {
+      access: "read",
       description: "List the projects you can see.",
       inputSchema: listProjectsRoute.request.query,
     },
     (query) => answer(() => client.request(listProjectsRoute, { query })),
   );
 
-  server.registerTool(
+  register(
     "get_project",
     {
+      access: "read",
       description: "Get a project by its key.",
       inputSchema: z.object({
         query: getProjectRoute.request.params.shape.key,
@@ -233,9 +262,10 @@ export function createMcpServer(client: Client): McpServer {
       answer(() => client.request(getProjectRoute, { params: { key: query } })),
   );
 
-  server.registerTool(
+  register(
     "list_task_statuses",
     {
+      access: "read",
       description: "List a project's task statuses in order.",
       inputSchema: z.object({
         project: listStatusesRoute.request.params.shape.key,
@@ -247,9 +277,10 @@ export function createMcpServer(client: Client): McpServer {
       ),
   );
 
-  server.registerTool(
+  register(
     "get_task_status",
     {
+      access: "read",
       description: "Get a project's task status by its ID or name.",
       inputSchema: z.object({
         project: listStatusesRoute.request.params.shape.key,
@@ -272,9 +303,10 @@ export function createMcpServer(client: Client): McpServer {
     },
   );
 
-  server.registerTool(
+  register(
     "list_task_labels",
     {
+      access: "read",
       description:
         "List workspace-wide labels, and a project's labels when `project` is set.",
       inputSchema: listLabelsRoute.request.query,
@@ -282,9 +314,10 @@ export function createMcpServer(client: Client): McpServer {
     (query) => answer(() => client.request(listLabelsRoute, { query })),
   );
 
-  server.registerTool(
+  register(
     "save_task_label",
     {
+      access: "write",
       description: "Create a label, or update the label named by `id`.",
       inputSchema: z
         .strictObject({
@@ -310,18 +343,20 @@ export function createMcpServer(client: Client): McpServer {
     },
   );
 
-  server.registerTool(
+  register(
     "list_users",
     {
+      access: "read",
       description: "List active people and agents.",
       inputSchema: listActorsRoute.request.query,
     },
     (query) => answer(() => client.request(listActorsRoute, { query })),
   );
 
-  server.registerTool(
+  register(
     "get_user",
     {
+      access: "read",
       description: "Get a person or agent by ID.",
       inputSchema: z.object({ query: getActorRoute.request.params.shape.id }),
     },
@@ -329,21 +364,22 @@ export function createMcpServer(client: Client): McpServer {
       answer(() => client.request(getActorRoute, { params: { id: query } })),
   );
 
-  server.registerTool(
+  register(
     "whoami",
-    { description: "Get the calling person or agent." },
+    { access: "read", description: "Get the calling person or agent." },
     () => answer(() => client.request(meRoute)),
   );
 
-  server.registerTool(
+  register(
     "get_workspace",
-    { description: "Get the workspace." },
+    { access: "read", description: "Get the workspace." },
     () => answer(() => client.request(getWorkspaceRoute)),
   );
 
-  server.registerTool(
+  register(
     "get_notifications",
     {
+      access: "read",
       description:
         "Get a page of your inbox notifications, one per task, newest first. Snoozed and archived notifications are left out.",
       inputSchema: z.object({
@@ -360,9 +396,10 @@ export function createMcpServer(client: Client): McpServer {
       ),
   );
 
-  server.registerTool(
+  register(
     "mark_notification",
     {
+      access: "write",
       description:
         "Mark an inbox notification as read or unread, or snooze or unsnooze it. A `snoozedUntilAt` of null unsnoozes it.",
       inputSchema: z.object({

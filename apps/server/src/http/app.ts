@@ -21,12 +21,14 @@ import type { TrustedProxies } from "./client-address.ts";
 import { problem, validationHook } from "./problem.ts";
 import { requestBodyLimit } from "./request-body-limit.ts";
 import { registerAgentRoutes } from "./routes/agents.ts";
+import { registerAuditRoutes } from "./routes/audit.ts";
 import { registerAuthRoutes } from "./routes/auth.ts";
 import { registerChatIntegrationRoutes } from "./routes/chat-integrations.ts";
 import { registerCommentRoutes } from "./routes/comments.ts";
 import { registerEventRoutes } from "./routes/events.ts";
 import { registerIdentityProviderRoutes } from "./routes/identity-providers.ts";
 import { registerLabelRoutes } from "./routes/labels.ts";
+import { registerMcpRoutes } from "./routes/mcp.ts";
 import { registerNotificationRoutes } from "./routes/notifications.ts";
 import { registerOAuthRoutes } from "./routes/oauth.ts";
 import { registerProjectRoutes } from "./routes/projects.ts";
@@ -91,6 +93,7 @@ export function createApp(dependencies: AppDependencies) {
   app.openapi(openApiDocumentRoute, (c) => c.json(document, 200));
 
   registerOAuthRoutes(app, dependencies);
+  registerMcpRoutes(app, dependencies);
 
   app.use(
     "/api/v1/*",
@@ -116,6 +119,7 @@ export function createApp(dependencies: AppDependencies) {
   registerViewPreferencesRoutes(app, dependencies);
   registerSsoRoutes(app, dependencies);
   registerIdentityProviderRoutes(app, dependencies);
+  registerAuditRoutes(app, dependencies);
   app.all("/api/*", (c) => problem(c, "not-found"));
 
   if (dependencies.webApp) serveWebApp(app, dependencies.webApp);

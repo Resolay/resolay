@@ -18,7 +18,12 @@ function refuseBodiesOver(maxBytes: number): MiddlewareHandler {
 const withinDefaultLimit = refuseBodiesOver(defaultRequestBodyMaxBytes);
 const withinOAuthFormLimit = refuseBodiesOver(oauthFormBodyMaxBytes);
 
-export const requestBodyLimit: MiddlewareHandler = (c, next) =>
-  c.req.path.startsWith("/oauth/")
+const readsItsOwnBoundedBody = (path: string) =>
+  path === "/mcp" || path.startsWith("/mcp/");
+
+export const requestBodyLimit: MiddlewareHandler = (c, next) => {
+  if (readsItsOwnBoundedBody(c.req.path)) return next();
+  return c.req.path.startsWith("/oauth/")
     ? withinOAuthFormLimit(c, next)
     : withinDefaultLimit(c, next);
+};

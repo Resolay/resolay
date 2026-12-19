@@ -15,6 +15,7 @@ import {
   setAgentWebhookRoute,
   updateAgentRoute,
 } from "./agents.ts";
+import { listAuditEntriesRoute, listAuditEntryTypesRoute } from "./audit.ts";
 import {
   createTokenRoute,
   getSignInLinkRoute,
@@ -54,6 +55,7 @@ import {
   updateLabelGroupRoute,
   updateLabelRoute,
 } from "./labels.ts";
+import { mcpReadOnlyRoute, mcpRoute } from "./mcp.ts";
 import { meRoute } from "./me.ts";
 import {
   archiveNotificationRoute,
@@ -280,6 +282,8 @@ export const contractRoutes = [
   createIdentityProviderRoute,
   updateIdentityProviderRoute,
   deleteIdentityProviderRoute,
+  listAuditEntriesRoute,
+  listAuditEntryTypesRoute,
 ] as const;
 
 const componentsSeenNullableFirst = { ActorRef, DueOn, HandoffComment };
@@ -316,6 +320,9 @@ export function openApiDocument(): ReturnType<
           }
         : route,
     );
+  }
+  for (const route of [mcpRoute, mcpReadOnlyRoute]) {
+    registry.registerPath(route);
   }
   return new OpenApiGeneratorV31(registry.definitions).generateDocument(
     openApiDocumentConfig,
