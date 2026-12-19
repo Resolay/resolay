@@ -1,3 +1,4 @@
+import type { SignInPaths } from "@resolay/schema";
 import { and, asc, eq, inArray, ne } from "drizzle-orm";
 import type { Queryable, Transaction } from "../db/client.ts";
 import { appUser, identityProvider, userIdentity } from "../db/schema.ts";
@@ -16,21 +17,7 @@ export function lastProviderDetail(change: "Disabling" | "Deleting"): string {
   return `${change} this provider would leave members no way to sign in, because it is the only enabled identity provider and password sign-in is off.`;
 }
 
-export type LinkedIdentityRef = { id: string; providerId: string };
-
-export type SignInPaths = {
-  hasPassword: boolean;
-  identities: readonly LinkedIdentityRef[];
-};
-
-export function canSignInWithout(
-  paths: SignInPaths,
-  passwordSignIn: boolean,
-  removed: (identity: LinkedIdentityRef) => boolean,
-): boolean {
-  const passwordAccepted = paths.hasPassword && passwordSignIn;
-  return passwordAccepted || paths.identities.some((ref) => !removed(ref));
-}
+type LinkedIdentityRef = { id: string; providerId: string };
 
 export async function passwordSignInOf(
   db: Queryable,
@@ -90,7 +77,7 @@ async function anyProviderEnabled(
 export async function lockSignInPaths(
   tx: Transaction,
   userIds: readonly string[],
-): Promise<Map<string, SignInPaths>> {
+): Promise<Map<string, SignInPaths<LinkedIdentityRef>>> {
   if (userIds.length === 0) return new Map();
   const accounts = await tx
     .select({ id: appUser.actorId, passwordHash: appUser.passwordHash })

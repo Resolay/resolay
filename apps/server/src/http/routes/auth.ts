@@ -222,12 +222,17 @@ export function registerAuthRoutes(
     const auth = authorize(c, "read");
     if ("denied" in auth) return auth.denied;
     const { actor: me, scopes } = auth.caller;
+    const callerFields = {
+      scopes: Scope.options.filter((scope) => scopes.has(scope)),
+      projects: await joinedProjects(db, me.id),
+    };
+    if (me.kind === "agent") return c.json({ ...me, ...callerFields }, 200);
+    const [account] = await db
+      .select({ passwordHash: appUser.passwordHash })
+      .from(appUser)
+      .where(eq(appUser.actorId, me.id));
     return c.json(
-      {
-        ...me,
-        scopes: Scope.options.filter((scope) => scopes.has(scope)),
-        projects: await joinedProjects(db, me.id),
-      },
+      { ...me, ...callerFields, hasPassword: Boolean(account?.passwordHash) },
       200,
     );
   });

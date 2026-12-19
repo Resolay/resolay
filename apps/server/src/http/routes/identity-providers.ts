@@ -1,6 +1,7 @@
 import type { OpenAPIHono } from "@hono/zod-openapi";
 import {
   ClaimMapping,
+  canSignInWithout,
   createIdentityProviderRoute,
   deleteIdentityProviderRoute,
   listIdentityProviderPresetsRoute,
@@ -11,7 +12,6 @@ import { and, asc, eq, gt, isNull } from "drizzle-orm";
 import { audit } from "../../auth/audit.ts";
 import {
   applyPasswordSignIn,
-  canSignInWithout,
   lastProviderDetail,
   lockPasswordSignIn,
   lockSignInPaths,

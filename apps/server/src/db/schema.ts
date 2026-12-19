@@ -340,12 +340,16 @@ export const userIdentity = pgTable(
     emailAtLink: text().$type<Email>(),
     linkedAt: instant().notNull().defaultNow(),
     lastLoginAt: instant(),
+    predatesOnePerProvider: boolean().notNull().default(false),
   },
   (table) => [
     unique(uniqueConstraint.identitySubject).on(
       table.providerId,
       table.subject,
     ),
+    uniqueIndex("user_identity_one_per_provider")
+      .on(table.userId, table.providerId)
+      .where(sql`NOT ${table.predatesOnePerProvider}`),
     check("user_identity_never_break_glass", sql`NOT ${table.breakGlass}`),
     foreignKey({
       name: "user_identity_user_not_break_glass",

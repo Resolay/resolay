@@ -5,6 +5,7 @@ import {
   unauthenticatedResponse,
 } from "./auth.ts";
 import {
+  accountSecurityPath,
   CreateIdentityProvider,
   IdentityProvider,
   IdentityProviderId,
@@ -12,15 +13,11 @@ import {
   LinkedIdentity,
   LinkedIdentityId,
   ProviderSlug,
-  SsoDeniedProblem,
+  SsoDenyReason,
   UpdateIdentityProvider,
 } from "./identity-providers.ts";
 import { PageQuery, page } from "./pagination.ts";
-import {
-  problemMediaType,
-  problemResponse,
-  validationResponse,
-} from "./problem.ts";
+import { problemResponse, validationResponse } from "./problem.ts";
 import { adminOnlyResponse } from "./users.ts";
 
 export const ssoFlowCookieName = "resolay_sso_flow";
@@ -102,19 +99,14 @@ export const ssoCallbackRoute = createRoute({
   },
   responses: {
     302: redirectResponse(
-      "Signed in, or the identity is linked. A sign-in also sets the session cookie.",
+      `A sign-in goes to the app and sets the session cookie, or, when refused, goes to \`/sign-in?denied={reason}\`. A link goes to \`${accountSecurityPath}?link={slug}&result={result}\`, where \`result\` is \`linked\`, \`failed\` when the provider refused or could not be reached, or the reason it was refused. The reasons are ${SsoDenyReason.options.map((reason) => `\`${reason}\``).join(", ")}.`,
     ),
     400: problemResponse(
       "No sign-in is in progress in this browser, or the response belongs to another one.",
     ),
     401: problemResponse(
-      "The identity provider refused, or its tokens failed validation, or a link callback arrived without the session that started it.",
+      "For a sign-in, the identity provider refused or its tokens failed validation. For a link, the callback arrived without the session that started it.",
     ),
-    403: {
-      description:
-        "Account resolution refused the sign-in or link. `reason` says why.",
-      content: { [problemMediaType]: { schema: SsoDeniedProblem } },
-    },
     404: unknownProviderResponse,
     502: providerUnavailableResponse,
   },

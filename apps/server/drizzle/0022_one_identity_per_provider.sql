@@ -1,0 +1,3 @@
+ALTER TABLE "user_identity" ADD COLUMN "predates_one_per_provider" boolean DEFAULT false NOT NULL;--> statement-breakpoint
+UPDATE "user_identity" SET "predates_one_per_provider" = true WHERE EXISTS (SELECT 1 FROM "user_identity" AS "earlier" WHERE "earlier"."user_id" = "user_identity"."user_id" AND "earlier"."provider_id" = "user_identity"."provider_id" AND ("earlier"."linked_at", "earlier"."id") < ("user_identity"."linked_at", "user_identity"."id"));--> statement-breakpoint
+CREATE UNIQUE INDEX "user_identity_one_per_provider" ON "user_identity" USING btree ("user_id","provider_id") WHERE NOT "user_identity"."predates_one_per_provider";
