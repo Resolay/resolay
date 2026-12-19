@@ -121,7 +121,13 @@ export async function moveFocusTo(page: Page, key: FocusKey, target: Locator) {
       stops.length,
       `${key} pressed ${limit} times never reached ${target}; focus went to ${stops.map(({ element }) => element).join(", ")}`,
     ).toBeLessThan(limit);
+    const before = (await page.evaluate(activeFocusStop)).id;
     await page.keyboard.press(key);
+    await expect
+      .poll(async () => (await page.evaluate(activeFocusStop)).id, {
+        message: `${key} moves focus on the way to ${target}`,
+      })
+      .not.toBe(before);
     stops.push(await page.evaluate(activeFocusStop));
   }
   expect(
