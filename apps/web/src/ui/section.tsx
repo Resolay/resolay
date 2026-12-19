@@ -18,5 +18,7 @@ export function Section({
 export const rows =
   "relative overflow-hidden rounded-lg border border-line bg-surface";
 
+export const rowActionsColumn = "sticky right-0 bg-surface";
+
 export const row =
   "flex min-h-11 items-center gap-3 border-line border-b px-3 py-1.5 text-[13px] last:border-b-0";

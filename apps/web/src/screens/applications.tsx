@@ -26,7 +26,7 @@ import { Button } from "../ui/button.tsx";
 import { CopyButton } from "../ui/copy-button.tsx";
 import { Dialog, DialogContent, DialogTrigger } from "../ui/dialog.tsx";
 import { ErrorAlert } from "../ui/form-alert.tsx";
-import { row, rows, Section } from "../ui/section.tsx";
+import { row, rowActionsColumn, rows, Section } from "../ui/section.tsx";
 import { ShownOnce } from "../ui/shown-once.tsx";
 import { TextField } from "../ui/text-field.tsx";
 import { useInvalidatingWrite } from "../ui/use-invalidating-write.ts";
@@ -339,7 +339,7 @@ function Tokens({ agent }: { agent: Agent }) {
                 <th className={cell}>Created</th>
                 <th className={cell}>Expires</th>
                 <th className={cell}>Last used</th>
-                <th className={cell}>
+                <th className={`${cell} ${rowActionsColumn}`}>
                   <span className="sr-only">Actions</span>
                 </th>
               </tr>
@@ -371,7 +371,7 @@ function Tokens({ agent }: { agent: Agent }) {
                       <When at={token.lastUsedAt} />
                     )}
                   </td>
-                  <td className={`${cell} text-right`}>
+                  <td className={`${cell} ${rowActionsColumn} text-right`}>
                     <Button
                       variant="ghost"
                       aria-label={`Revoke ${token.prefix}`}

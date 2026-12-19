@@ -43,7 +43,7 @@ import { CopyButton } from "../ui/copy-button.tsx";
 import { Dialog, DialogContent, DialogTrigger } from "../ui/dialog.tsx";
 import { SelectField } from "../ui/fields.tsx";
 import { ErrorAlert, FormAlert } from "../ui/form-alert.tsx";
-import { row, rows, Section } from "../ui/section.tsx";
+import { row, rowActionsColumn, rows, Section } from "../ui/section.tsx";
 import { TextField } from "../ui/text-field.tsx";
 import { useInvalidatingWrite } from "../ui/use-invalidating-write.ts";
 import { When } from "../ui/when.tsx";
@@ -261,7 +261,7 @@ function Keys() {
             <th className={cell}>Created</th>
             <th className={cell}>Expires</th>
             <th className={cell}>Last used</th>
-            <th className={cell}>
+            <th className={`${cell} ${rowActionsColumn}`}>
               <span className="sr-only">Actions</span>
             </th>
           </tr>
@@ -298,7 +298,7 @@ function Keys() {
                   <When at={apiKey.lastUsedAt} />
                 )}
               </td>
-              <td className={`${cell} text-right`}>
+              <td className={`${cell} ${rowActionsColumn} text-right`}>
                 <RevokeKey apiKey={apiKey} />
               </td>
             </tr>
