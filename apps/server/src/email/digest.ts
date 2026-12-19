@@ -26,6 +26,7 @@ import {
 } from "nodemailer";
 import type { EmailConfig } from "../config.ts";
 import type { Database, Queryable } from "../db/client.ts";
+import { holdEmailConfiguration } from "../db/locks.ts";
 import {
   awake,
   neverEmailedNorSkipped,
@@ -44,7 +45,7 @@ import {
 import { visibleTo } from "../db/tasks.ts";
 import { findUser } from "../db/users.ts";
 import type { DispatcherDependencies, Outcome } from "../events/dispatcher.ts";
-import { fanOutNotifications } from "../events/inbox.ts";
+import { fanOutEveryEventSoFar } from "../events/inbox.ts";
 import { notificationRenderer } from "../events/notification-content.ts";
 import { type DigestGroup, digestMessage } from "./digest-message.ts";
 import { emailUnsubscribeToken } from "./unsubscribe-token.ts";
@@ -75,16 +76,10 @@ const hasQueuedAnEmailDigest = sql<boolean>`(
 export async function prepareEmailAtStart(
   db: Database,
   configured: boolean,
-): Promise<void> {
-  await fanOutNotifications(db);
-  await recordEmailConfigured(db, configured);
-}
-
-export async function recordEmailConfigured(
-  db: Database,
-  configured: boolean,
+  fanOutBatchSize?: number,
 ): Promise<void> {
   await db.transaction(async (tx) => {
+    await fanOutEveryEventSoFar(tx, fanOutBatchSize);
     await tx
       .insert(instanceEmail)
       .values({ configured: hasQueuedAnEmailDigest })
@@ -170,6 +165,7 @@ async function queueDigestOf(
   digestDelaySeconds: number,
 ): Promise<number> {
   return db.transaction(async (tx) => {
+    await holdEmailConfiguration(tx);
     const [activeAndUnclaimedByOthers] = await tx
       .select({ id: actor.id })
       .from(actor)
@@ -196,7 +192,7 @@ async function queueDigestOf(
   });
 }
 
-type Digest = { userId: ActorId; notificationIds: NotificationId[] };
+export type Digest = { userId: ActorId; notificationIds: NotificationId[] };
 
 export async function digestsOf(
   db: Database,
@@ -213,8 +209,13 @@ export async function digestsOf(
   return new Map(rows.map(({ id, ...digest }) => [id, digest]));
 }
 
+export type DigestSend = Pick<
+  DispatcherDependencies,
+  "publicUrl" | "secretKey"
+> & { db: Queryable };
+
 async function unreadGroups(
-  { db, publicUrl }: DispatcherDependencies,
+  { db, publicUrl }: DigestSend,
   user: User,
   notificationIds: readonly NotificationId[],
 ): Promise<DigestGroup[]> {
@@ -275,7 +276,7 @@ function smtpFailureOutcome(error: unknown): Outcome {
 }
 
 export async function sendDigest(
-  deps: DispatcherDependencies,
+  deps: DigestSend,
   email: EmailDelivery,
   digest: Digest,
   timeoutMs: number,

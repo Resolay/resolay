@@ -16,12 +16,14 @@ import { and, eq, inArray, isNull, lte, or, type SQL, sql } from "drizzle-orm";
 import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import { z } from "zod";
 import {
+  asksForEmail,
   categoriesGainingEmail,
   defaultNotificationSettings,
   mergedSettings,
 } from "../domain/notification-settings.ts";
 import type { Database, Queryable } from "./client.ts";
 import { summaries } from "./graph.ts";
+import { lockEmailOfPerson, lockNotificationFanOut } from "./locks.ts";
 import {
   comment,
   notification,
@@ -339,6 +341,10 @@ export async function mergeSettings(
   change: UpdateNotificationSettings,
 ): Promise<NotificationSettings> {
   return db.transaction(async (tx) => {
+    if (asksForEmail(change)) {
+      await lockNotificationFanOut(tx);
+      await lockEmailOfPerson(tx, userId);
+    }
     await tx
       .insert(notificationSettings)
       .values({

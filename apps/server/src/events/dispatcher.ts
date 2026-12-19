@@ -27,6 +27,7 @@ import { type ChatNotice, connectedLine } from "../chat/content.ts";
 import { chatNoticeOf } from "../chat/notice.ts";
 import { type ChatTargetRules, chatTargets } from "../chat/targets.ts";
 import type { Database, Queryable, Transaction } from "../db/client.ts";
+import { holdEmailConfiguration, lockEmailOfPerson } from "../db/locks.ts";
 import {
   actor,
   authAudit,
@@ -46,6 +47,7 @@ import {
 } from "../db/schema.ts";
 import { readWorkspace } from "../db/workspace.ts";
 import {
+  type Digest,
   digestsOf,
   type EmailDelivery,
   queueEmailDigests,
@@ -130,6 +132,7 @@ type ClaimedDelivery = {
   key: string;
   prev_seq: string | null;
   attempt: number;
+  claimed_until: string;
 };
 
 export type Outcome =
@@ -344,6 +347,37 @@ const chatPingQueue: Queue = {
 
 type EmailPass = DispatcherDependencies & { email: EmailDelivery };
 
+async function sendClaimedDigest(
+  pass: EmailPass,
+  delivery: ClaimedDelivery,
+  digest: Digest,
+): Promise<void> {
+  await pass.db.transaction(async (tx) => {
+    await holdEmailConfiguration(tx);
+    await lockEmailOfPerson(tx, digest.userId);
+    const [stillClaimedHere] = await tx
+      .select({ id: notificationEmail.id })
+      .from(notificationEmail)
+      .where(
+        and(
+          eq(notificationEmail.id, Number(delivery.key)),
+          eq(notificationEmail.state, "pending"),
+          sql`${notificationEmail.nextAttemptAt} = ${delivery.claimed_until}::timestamptz`,
+        ),
+      )
+      .for("update");
+    if (!stillClaimedHere) return;
+    const underLock = { ...pass, db: tx };
+    await record(
+      underLock,
+      emailQueue,
+      delivery,
+      delivery.attempt + 1,
+      await sendDigest(underLock, pass.email, digest, deliveryTimeoutMs),
+    );
+  });
+}
+
 const emailQueue: Queue<EmailPass> = {
   deliveries: notificationEmail,
   ownerIdColumn: notificationEmail.userId,
@@ -360,16 +394,15 @@ const emailQueue: Queue<EmailPass> = {
       pass.db,
       claimed.map((delivery) => Number(delivery.key)),
     );
-    return async (delivery) => {
+    let earlierSends: Promise<void> = Promise.resolve();
+    return (delivery) => {
       const digest = digests.get(Number(delivery.key));
-      if (!digest) return;
-      await record(
-        pass,
-        emailQueue,
-        delivery,
-        delivery.attempt + 1,
-        await sendDigest(pass, pass.email, digest, deliveryTimeoutMs),
+      if (!digest) return Promise.resolve();
+      const sent = earlierSends.then(() =>
+        sendClaimedDigest(pass, delivery, digest),
       );
+      earlierSends = sent.catch(() => undefined);
+      return sent;
     };
   },
   receiver: { disabledColumn: "absent", disable: async () => [] },
@@ -705,7 +738,8 @@ async function claimDue(
     WHERE ${owner} = chosen.owner_id AND ${key} = chosen.key
       AND ${state} = 'pending' AND next_attempt_at <= now()
     RETURNING ${owner} AS owner_id, ${key} AS key,
-      ${queue.prevSeqColumn} AS prev_seq, attempt`);
+      ${queue.prevSeqColumn} AS prev_seq, attempt,
+      next_attempt_at::text AS claimed_until`);
   return result.rows;
 }
 
@@ -884,7 +918,7 @@ async function postToChat(
 }
 
 async function record(
-  deps: DispatcherDependencies,
+  deps: { db: Queryable; random: () => number },
   queue: Queue,
   delivery: ClaimedDelivery,
   attempt: number,

@@ -69,6 +69,15 @@ function categoriesWithEmailOn(
   );
 }
 
+export function asksForEmail(change: UpdateNotificationSettings): boolean {
+  return (
+    change.notificationChannelPreferences?.email === true ||
+    Object.values(change.notificationCategoryPreferences ?? {}).some(
+      (category) => category?.email === true,
+    )
+  );
+}
+
 export function categoriesGainingEmail(
   before: NotificationSettings,
   after: NotificationSettings,
