@@ -22,9 +22,11 @@ const blockReason = "too-many-attempts";
 
 export type Attempt =
   | { action: "login"; detail: { email: string } }
-  | { action: "client-auth"; detail: { clientId: string } };
+  | { action: "client-auth"; detail: { clientId: string } }
+  | { action: "setup"; detail: Record<string, never> };
 
-function accountOf(attempt: Attempt): { field: string; value: string } {
+function accountOf(attempt: Attempt): { field: string; value: string } | null {
+  if (attempt.action === "setup") return null;
   return attempt.action === "login"
     ? { field: "email", value: attempt.detail.email }
     : { field: "clientId", value: attempt.detail.clientId };
@@ -72,23 +74,29 @@ export async function enforceFailureLimits(
   attempt: Attempt,
   ip: string | null,
 ): Promise<number | null> {
-  const { field, value } = accountOf(attempt);
-  await lockWindowKey(tx, `${attempt.action}:account:${value}`);
+  const account = accountOf(attempt);
+  if (account) {
+    await lockWindowKey(tx, `${attempt.action}:account:${account.value}`);
+  }
   const clientKey = failureLimitAddress(sql`${ip}::inet`);
   await lockWindowKey(
     tx,
     sql`${`${attempt.action}:ip:`} || coalesce(${clientKey}::text, '')`,
   );
   const sameAction = eq(authAudit.action, attempt.action);
-  const sameAccount = sql`${authAudit.detail} ->> ${sql.raw(`'${field}'`)} = ${value}`;
   const rowKey = failureLimitAddress(authAudit.ip);
   const sameIp =
     ip === null ? sql`${rowKey} IS NULL` : sql`${rowKey} = ${clientKey}`;
-  const keys: [FailureLimit, SQL | undefined][] = [
-    ["account-ip", and(sameAction, sameAccount, sameIp)],
-    ["account", and(sameAction, sameAccount)],
-    ["ip", and(sameAction, sameIp)],
-  ];
+  const keys: [FailureLimit, SQL | undefined][] = [];
+  if (account) {
+    const { field, value } = account;
+    const sameAccount = sql`${authAudit.detail} ->> ${sql.raw(`'${field}'`)} = ${value}`;
+    keys.push(
+      ["account-ip", and(sameAction, sameAccount, sameIp)],
+      ["account", and(sameAction, sameAccount)],
+    );
+  }
+  keys.push(["ip", and(sameAction, sameIp)]);
   let retryAfter: number | null = null;
   for (const [limit, sameKey] of keys) {
     const blockedFor = await windowFullForSeconds(tx, {

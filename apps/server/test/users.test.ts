@@ -6,7 +6,8 @@ import {
   User,
   type WorkspaceRole,
 } from "@resolay/schema";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
+import * as secrets from "../src/auth/secrets.ts";
 import { send } from "./client.ts";
 import {
   addUser,
@@ -49,16 +50,34 @@ describe("invites", () => {
     expect(accepted.sessionId).not.toBeNull();
   });
 
-  test("an invite link works once", async () => {
+  test("an invite acceptance with an unknown token is refused without hashing a password", async () => {
+    const { app } = await setUpWorkspace();
+    using hashPassword = vi.spyOn(secrets, "hashPassword");
+    const sent = await send(
+      app,
+      "POST",
+      "/api/v1/invite-tokens/unknown-token/accept",
+      account("ada"),
+    );
+    expect(sent.status).toBe(404);
+    expect(sent.sessionId).toBeNull();
+    expect(hashPassword).not.toHaveBeenCalled();
+  });
+
+  test("an invite acceptance with a used token is refused without hashing a password", async () => {
     const workspace = await setUpWorkspace();
     const token = await invite(workspace, "ada@example.com");
     const path = `/api/v1/invite-tokens/${token}/accept`;
-    await send(workspace.app, "POST", path, account("ada"));
+    const accepted = await send(workspace.app, "POST", path, account("ada"));
+    expect(accepted.status).toBe(201);
+    using hashPassword = vi.spyOn(secrets, "hashPassword");
     const again = await send(workspace.app, "POST", path, account("ada2"));
     expect(again.status).toBe(404);
+    expect(again.sessionId).toBeNull();
+    expect(hashPassword).not.toHaveBeenCalled();
   });
 
-  test("an invite expires after 7 days", async () => {
+  test("an invite expires after 7 days and is then refused without hashing a password", async () => {
     const workspace = await setUpWorkspace();
     const token = await invite(workspace, "ada@example.com");
     const { rows } = await workspace.pool.query(
@@ -66,6 +85,7 @@ describe("invites", () => {
     );
     expect(rows[0].seven_days).toBe(true);
     await workspace.pool.query("UPDATE invite SET expires_at = now()");
+    using hashPassword = vi.spyOn(secrets, "hashPassword");
     const sent = await send(
       workspace.app,
       "POST",
@@ -73,6 +93,8 @@ describe("invites", () => {
       account("ada"),
     );
     expect(sent.status).toBe(404);
+    expect(sent.sessionId).toBeNull();
+    expect(hashPassword).not.toHaveBeenCalled();
   });
 
   test("a taken handle refuses the acceptance and leaves the invite usable", async () => {

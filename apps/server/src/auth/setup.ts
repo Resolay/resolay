@@ -13,6 +13,7 @@ import { actorCreated } from "../events/actor-events.ts";
 import { type EventActor, transactWithEvents } from "../events/log.ts";
 import { audit } from "./audit.ts";
 import { hashPassword, randomUrlToken, sameHash, sha256 } from "./secrets.ts";
+import { type Attempt, enforceFailureLimits } from "./throttle.ts";
 
 export async function prepareSetup(
   db: Database,
@@ -43,14 +44,16 @@ export type BootstrapRequest = {
 export type BootstrapResult =
   | { outcome: "complete"; user: User }
   | { outcome: "already-complete" }
-  | { outcome: "invalid-token" };
+  | { outcome: "invalid-token" }
+  | { outcome: "blocked"; blockedFor: number };
 
 export async function bootstrapWorkspace(
   db: Database,
   request: BootstrapRequest,
-  proof: { kind: "setup-token"; token: string } | { kind: "shell" },
+  proof:
+    | { kind: "setup-token"; token: string; ip: string | null }
+    | { kind: "shell" },
 ): Promise<BootstrapResult> {
-  const passwordHash = await hashPassword(request.admin.password);
   const { result } = await transactWithEvents<BootstrapResult>(
     db,
     async (tx) => {
@@ -58,12 +61,18 @@ export async function bootstrapWorkspace(
       if (await readWorkspace(tx)) {
         return { result: { outcome: "already-complete" }, events: [] };
       }
-      if (
-        proof.kind === "setup-token" &&
-        !(stored && sameHash(stored.tokenHash, sha256(proof.token)))
-      ) {
-        return { result: { outcome: "invalid-token" }, events: [] };
+      if (proof.kind === "setup-token") {
+        const attempt: Attempt = { action: "setup", detail: {} };
+        const blockedFor = await enforceFailureLimits(tx, attempt, proof.ip);
+        if (blockedFor !== null) {
+          return { result: { outcome: "blocked", blockedFor }, events: [] };
+        }
+        if (!(stored && sameHash(stored.tokenHash, sha256(proof.token)))) {
+          await audit(tx, { ...attempt, outcome: "failure", ip: proof.ip });
+          return { result: { outcome: "invalid-token" }, events: [] };
+        }
       }
+      const passwordHash = await hashPassword(request.admin.password);
       const system = await createWorkspaceRows(tx, request.workspaceName);
       const created = await createUser(tx, {
         email: request.admin.email,

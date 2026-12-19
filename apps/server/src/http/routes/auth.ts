@@ -110,17 +110,22 @@ export function registerAuthRoutes(
 
   app.openapi(setupRoute, async (c) => {
     const { token, ...request } = c.req.valid("json");
+    const client = clientInfo(c);
     const result = await bootstrapWorkspace(db, request, {
       kind: "setup-token",
       token,
+      ip: client.ip,
     });
     switch (result.outcome) {
       case "already-complete":
         return problem(c, "not-found");
       case "invalid-token":
         return problem(c, "invalid-setup-token");
+      case "blocked":
+        c.header("retry-after", String(result.blockedFor));
+        return problem(c, "too-many-attempts");
       case "complete": {
-        const sessionId = await startSession(db, result.user.id, clientInfo(c));
+        const sessionId = await startSession(db, result.user.id, client);
         setSessionCookie(c, sessionId, publicUrl);
         return c.json(result.user, 201);
       }

@@ -149,7 +149,6 @@ export function registerUserRoutes(
   app.openapi(acceptInviteRoute, async (c) => {
     const { token } = c.req.valid("param");
     const account = c.req.valid("json");
-    const passwordHash = await hashPassword(account.password);
     const client = clientInfo(c);
     const { result } = await transactWithEvents<AcceptOutcome>(
       db,
@@ -159,6 +158,7 @@ export function registerUserRoutes(
         if (!(await passwordSignInOf(tx))) {
           return { result: { outcome: "local-login-disabled" }, events: [] };
         }
+        const passwordHash = await hashPassword(account.password);
         const created = await createUser(tx, {
           ...account,
           email: row.email,

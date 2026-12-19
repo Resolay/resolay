@@ -1,6 +1,8 @@
 import { EventsPage, Instance, Project, User } from "@resolay/schema";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
+import * as secrets from "../src/auth/secrets.ts";
 import { prepareSetup } from "../src/auth/setup.ts";
+import { failureLimits, failureWindowMinutes } from "../src/auth/throttle.ts";
 import { database } from "../src/db/client.ts";
 import { defaultProjectKey } from "../src/db/projects.ts";
 import { appFor, send, session } from "./client.ts";
@@ -135,9 +137,10 @@ describe("first-run setup", () => {
     expect(defaultProjectKey(name)).toBe(key);
   });
 
-  test("a wrong setup token is refused and creates nothing", async () => {
+  test("a wrong setup token is refused without hashing a password or creating an actor or session", async () => {
     const { app, db, pool } = await freshInstance();
     await prepareSetup(db, null);
+    using hashPassword = vi.spyOn(secrets, "hashPassword");
     const sent = await send(app, "POST", "/api/v1/setup", {
       body: setupBody("not-the-token"),
     });
@@ -145,19 +148,111 @@ describe("first-run setup", () => {
     expect(sent.body).toMatchObject({
       type: "urn:resolay:problem:invalid-setup-token",
     });
+    expect(sent.sessionId).toBeNull();
+    expect(hashPassword).not.toHaveBeenCalled();
     const { rows } = await pool.query("SELECT count(*)::int AS n FROM actor");
     expect(rows[0].n).toBe(0);
   });
 
-  test("setup answers 404 once it is complete", async () => {
+  test("a wrong setup token is refused with 429 and Retry-After once its IPv6 /64 reaches the failure limit, and the right token from that /64 is refused too until the window passes", async () => {
+    const { app, db, pool } = await freshInstance();
+    const token = (await prepareSetup(db, null)) as string;
+    const wrong = "not-the-token";
+    const setup = (token: string, peer: string) =>
+      send(app, "POST", "/api/v1/setup", { body: setupBody(token), peer });
+
+    for (let attempt = 1; attempt <= failureLimits.ip; attempt++) {
+      const peer = `2001:db8:0:64::${attempt.toString(16)}`;
+      expect((await setup(wrong, peer)).status).toBe(403);
+    }
+
+    const peer = "2001:db8:0:64::ffff";
+    {
+      using sameHash = vi.spyOn(secrets, "sameHash");
+      using hashPassword = vi.spyOn(secrets, "hashPassword");
+      for (const submitted of [wrong, token]) {
+        const blocked = await setup(submitted, peer);
+        expect(blocked.status).toBe(429);
+        expect(blocked.body).toMatchObject({
+          type: "urn:resolay:problem:too-many-attempts",
+        });
+        expect(blocked.sessionId).toBeNull();
+        const retryAfter = Number(blocked.headers.get("retry-after"));
+        expect(retryAfter).toBeGreaterThan((failureWindowMinutes - 1) * 60);
+        expect(retryAfter).toBeLessThanOrEqual(failureWindowMinutes * 60);
+      }
+      expect(sameHash).not.toHaveBeenCalled();
+      expect(hashPassword).not.toHaveBeenCalled();
+    }
+    expect((await setup(wrong, "2001:db8:0:65::1")).status).toBe(403);
+
+    await pool.query(
+      "UPDATE auth_audit SET at = now() - make_interval(mins => $1) WHERE action = 'setup' AND outcome = 'failure'",
+      [failureWindowMinutes + 1],
+    );
+    expect((await setup(token, peer)).status).toBe(201);
+  });
+
+  test("a wrong setup token is recorded in the auth audit without the token", async () => {
+    const { app, db, pool } = await freshInstance();
+    await prepareSetup(db, null);
+    const peer = "198.51.100.7";
+    const sent = await send(app, "POST", "/api/v1/setup", {
+      body: setupBody("wrong-setup-token"),
+      peer,
+    });
+    expect(sent.status).toBe(403);
+    const { rows } = await pool.query(
+      "SELECT action, outcome, host(ip) AS ip, user_id, detail FROM auth_audit",
+    );
+    expect(rows).toEqual([
+      {
+        action: "setup",
+        outcome: "failure",
+        ip: peer,
+        user_id: null,
+        detail: {},
+      },
+    ]);
+  });
+
+  test("a setup request after setup is refused with 404 without hashing a password", async () => {
     const { app, db } = await freshInstance();
     const token = (await prepareSetup(db, null)) as string;
-    await send(app, "POST", "/api/v1/setup", { body: setupBody(token) });
+    expect(
+      (await send(app, "POST", "/api/v1/setup", { body: setupBody(token) }))
+        .status,
+    ).toBe(201);
+    using hashPassword = vi.spyOn(secrets, "hashPassword");
     const again = await send(app, "POST", "/api/v1/setup", {
       body: setupBody(token),
     });
     expect(again.status).toBe(404);
+    expect(again.sessionId).toBeNull();
+    expect(hashPassword).not.toHaveBeenCalled();
     expect(await prepareSetup(db, null)).toBeNull();
+  });
+
+  test("concurrent setup requests with the right token create one workspace and one session", async () => {
+    const { app, db } = await freshInstance();
+    const token = (await prepareSetup(db, null)) as string;
+    using hashPassword = vi.spyOn(secrets, "hashPassword");
+    const results = await Promise.all([
+      send(app, "POST", "/api/v1/setup", {
+        body: setupBody(token),
+        peer: "198.51.100.7",
+      }),
+      send(app, "POST", "/api/v1/setup", {
+        body: setupBody(token),
+        peer: "198.51.100.8",
+      }),
+    ]);
+    expect(results.map(({ status }) => status).sort()).toEqual([201, 404]);
+    expect(results.find(({ status }) => status === 201)?.sessionId).toEqual(
+      expect.any(String),
+    );
+    expect(results.find(({ status }) => status === 404)?.sessionId).toBeNull();
+    expect(hashPassword).toHaveBeenCalledOnce();
   });
 
   test("a restart in setup mode replaces the token, so the old one stops working", async () => {
