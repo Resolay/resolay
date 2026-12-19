@@ -1,4 +1,11 @@
 export const expectedText = {
+  denied: {
+    "link-from-settings":
+      "Sign in another way, then link this provider in Settings → Security & access. With no other way in, ask the server operator for break-glass access.",
+    "password-only": "This account does not sign in through single sign-on.",
+    "invite-required": "Ask an admin for an invite.",
+  },
+  refusedPassword: { status: 401, title: "Invalid email or password" },
   continueWith: (provider: string) => `Continue with ${provider}`,
   goToSecurityAndAccess: "Go to Security & access",
   securityAndAccessHeading: "Security & access",

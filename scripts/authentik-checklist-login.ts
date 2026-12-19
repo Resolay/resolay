@@ -1,6 +1,7 @@
 import { setTimeout as pause } from "node:timers/promises";
 import type { Page } from "@playwright/test";
 import type { AuthentikUser } from "./authentik-checklist-config.ts";
+import { expectedText } from "./authentik-checklist-texts.ts";
 
 type Stage = "identification" | "password" | "consent";
 
@@ -90,6 +91,28 @@ function stuck(
   return new AuthentikLoginError(
     `The browser did not come back from Authentik for ${whose}.`,
   );
+}
+
+export async function signInWithResolayPassword(
+  page: Page,
+  credentials: { email: string; password: string },
+  resolayOrigin: string,
+): Promise<void> {
+  const origin = URL.parse(page.url())?.origin;
+  if (origin !== resolayOrigin) {
+    throw new Error(
+      `The sign-in form is on a page at ${origin ?? "an unknown address"}, and it is not Resolay at ${resolayOrigin}. Nothing was typed there.`,
+    );
+  }
+  await page
+    .getByLabel(expectedText.emailField, { exact: true })
+    .fill(credentials.email);
+  await page
+    .getByLabel(expectedText.passwordField, { exact: true })
+    .fill(credentials.password);
+  await page
+    .getByRole("button", { name: expectedText.signInButton, exact: true })
+    .click();
 }
 
 export async function signInAtAuthentik(

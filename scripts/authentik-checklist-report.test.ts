@@ -68,6 +68,7 @@ describe("renderMarkdown", () => {
     emailTrust: "claim",
     resolayUrl: "https://resolay.example.test",
     preflight: { status: "pass", reason: "" },
+    interruptedBy: null,
     steps: [
       stepResultOf(1, [{ name: "a", status: "pass", detail: "" }], at),
       stepResultOf(
@@ -98,6 +99,16 @@ describe("renderMarkdown", () => {
       "- NOT RESTORED. Password sign-in: not restored: 503",
     );
     expect(passedAndRestored(report)).toBe(false);
+  });
+
+  test("an interrupted run never succeeds, even when every step passed and everything was restored, and the report names the signal", () => {
+    const interrupted: ChecklistReport = {
+      ...report,
+      interruptedBy: "SIGINT",
+      steps: notRunSteps("", at).map((step) => ({ ...step, status: "pass" })),
+    };
+    expect(passedAndRestored(interrupted)).toBe(false);
+    expect(renderMarkdown(interrupted)).toContain("- Interrupted by SIGINT");
   });
 
   test("renders the record table of the design doc and the restore list", () => {
@@ -132,6 +143,18 @@ describe("redactorOf", () => {
       ),
     ).toBe(
       "open https://resolay.example.test/sign-in/link and https://auth.example.test/cb and token=[redacted]",
+    );
+  });
+
+  test("hides a secret learned during the run, bare or in the path of the sign-in link API", () => {
+    const learning = redactorOf([]);
+    learning.alsoHide("one-time-AbC_123");
+    expect(
+      learning(
+        "GET /api/v1/sign-in-links/one-time-AbC_123 failed for one-time-AbC_123, and /api/v1/sign-in-links/another-one too",
+      ),
+    ).toBe(
+      "GET /api/v1/sign-in-links/[redacted] failed for [redacted], and /api/v1/sign-in-links/[redacted] too",
     );
   });
 

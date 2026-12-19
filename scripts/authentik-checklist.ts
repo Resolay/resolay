@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
-import { promisify, stripVTControlCharacters } from "node:util";
+import { stripVTControlCharacters } from "node:util";
 import {
   type Browser,
   chromium,
@@ -10,6 +10,7 @@ import {
   expect as playwrightExpect,
 } from "@playwright/test";
 import {
+  type AuthPolicy,
   accountSecurityPath,
   createIdentityProviderRoute,
   getAuthPolicyRoute,
@@ -21,10 +22,7 @@ import {
   listUsersRoute,
   loginRoute,
   logoutRoute,
-  problemCatalog,
-  type SsoDenyReason,
   sessionCookieName,
-  ssoDenyDetail,
   type User,
   unlinkIdentityRoute,
   updateAuthPolicyRoute,
@@ -47,7 +45,10 @@ import {
   secretInputsOf,
   variable,
 } from "./authentik-checklist-config.ts";
-import { signInAtAuthentik } from "./authentik-checklist-login.ts";
+import {
+  signInAtAuthentik,
+  signInWithResolayPassword,
+} from "./authentik-checklist-login.ts";
 import {
   type Check,
   type ChecklistReport,
@@ -69,9 +70,9 @@ import {
   restartCountOf,
 } from "./authentik-checklist-texts.ts";
 
-const run = promisify(execFile);
-
 const patienceMs = 20_000;
+
+const apiAnswerMs = 30_000;
 
 const expect = playwrightExpect.configure({ timeout: patienceMs });
 
@@ -79,13 +80,17 @@ class CheckFailed extends Error {}
 
 class PreflightFailed extends Error {}
 
-function briefOf(error: unknown): string {
+function messageOf(error: unknown): string {
   const message = error instanceof Error ? error.message : String(error);
   const [beforeCallLog = ""] = stripVTControlCharacters(message).split(
     "Call log:",
     1,
   );
-  return beforeCallLog.replace(/\s+/g, " ").trim().slice(0, 400);
+  return beforeCallLog.replace(/\s+/g, " ").trim();
+}
+
+function briefOf(error: unknown, redact: Redact): string {
+  return redact(messageOf(error)).slice(0, 400);
 }
 
 type Recorder = {
@@ -108,7 +113,7 @@ function recorderOf(redact: Redact, namePrefix = ""): Recorder {
       try {
         record(name, "pass", await verify());
       } catch (error) {
-        record(name, "fail", redact(briefOf(error)));
+        record(name, "fail", briefOf(error, redact));
         throw new CheckFailed();
       }
     },
@@ -181,6 +186,7 @@ function resolayApi(config: ChecklistConfig): Client {
         ...init,
         headers,
         redirect: "error",
+        signal: init?.signal ?? AbortSignal.timeout(apiAnswerMs),
       });
       const issued = response.headers
         .getSetCookie()
@@ -191,23 +197,40 @@ function resolayApi(config: ChecklistConfig): Client {
   });
 }
 
-async function runCommand(
+const commandAnswerMs = 120_000;
+
+const killAfterTermMs = 3_000;
+
+let stopRunningCommand: (() => void) | null = null;
+
+function runCommand(
   name: string,
   command: Command,
   extra: readonly string[] = [],
 ): Promise<string> {
   const [file, ...args] = command;
-  try {
-    const { stdout } = await run(file, [...args, ...extra], {
-      timeout: 120_000,
+  return new Promise((resolve, reject) => {
+    let kill: NodeJS.Timeout | undefined;
+    let stopped = false;
+    const child = execFile(file, [...args, ...extra], (error, stdout) => {
+      clearTimeout(deadline);
+      clearTimeout(kill);
+      stopRunningCommand = null;
+      if (error === null) return resolve(stdout);
+      const how = stopped
+        ? "was stopped"
+        : `failed${typeof error.code === "number" ? ` with exit code ${error.code}` : ""}`;
+      reject(new Error(`The command in ${name} ${how}.`));
     });
-    return stdout;
-  } catch (error) {
-    const code = (error as { code?: unknown }).code;
-    throw new Error(
-      `The command in ${name} failed${typeof code === "number" ? ` with exit code ${code}` : ""}.`,
-    );
-  }
+    const stop = () => {
+      if (stopped) return;
+      stopped = true;
+      child.kill("SIGTERM");
+      kill = setTimeout(() => child.kill("SIGKILL"), killAfterTermMs);
+    };
+    const deadline = setTimeout(stop, commandAnswerMs);
+    stopRunningCommand = stop;
+  });
 }
 
 type SignedIn = { account: Account; api: Client; user: User };
@@ -224,6 +247,7 @@ type Ledger = {
   sessions: SignedIn[];
   providersWritten: string[];
   stepsStarted: boolean;
+  turningPasswordSignInOff: Promise<void> | null;
 };
 
 const checklistSlugs: readonly string[] = Object.values(checklistProviders).map(
@@ -246,7 +270,7 @@ async function signedIn(
     return session;
   } catch (error) {
     throw new PreflightFailed(
-      `${account.email} could not sign in with ${variable(`${prefix}_PASSWORD`)}: ${briefOf(error)}`,
+      `${account.email} could not sign in with ${variable(`${prefix}_PASSWORD`)}: ${messageOf(error)}`,
     );
   }
 }
@@ -341,7 +365,7 @@ async function prepareProviders(
       spec,
     ).catch((error: unknown) => {
       throw new PreflightFailed(
-        `Resolay refused the identity provider ${spec.slug}: ${briefOf(error)}`,
+        `Resolay refused the identity provider ${spec.slug}: ${messageOf(error)}`,
       );
     });
     ledger.providersWritten.push(spec.slug);
@@ -534,7 +558,7 @@ async function expectSignedInAs(page: Page, email: string): Promise<string> {
 
 async function expectDenied(
   page: Page,
-  reason: SsoDenyReason,
+  reason: "link-from-settings" | "password-only",
 ): Promise<string> {
   const arrival = await arrivalOf(page);
   if ("signedInAs" in arrival) {
@@ -548,9 +572,9 @@ async function expectDenied(
     );
   }
   await expect(page.getByRole("alert").first()).toContainText(
-    ssoDenyDetail[reason],
+    expectedText.denied[reason],
   );
-  return `/sign-in?denied=${reason}: ${ssoDenyDetail[reason]}`;
+  return `/sign-in?denied=${reason}: ${expectedText.denied[reason]}`;
 }
 
 async function continueWith(
@@ -573,21 +597,21 @@ async function continueWith(
   });
 }
 
-async function signInWithPassword(page: Page, account: Account): Promise<void> {
-  await page
-    .getByLabel(expectedText.emailField, { exact: true })
-    .fill(account.email);
-  await page
-    .getByLabel(expectedText.passwordField, { exact: true })
-    .fill(account.password);
-  await page
-    .getByRole("button", { name: expectedText.signInButton, exact: true })
-    .click();
+function signInWithPassword(
+  { config }: Checklist,
+  page: Page,
+  account: Account,
+): Promise<void> {
+  return signInWithResolayPassword(page, account, config.resolayUrl.origin);
 }
 
-async function openSignedIn(page: Page, account: Account): Promise<void> {
+async function openSignedIn(
+  checklist: Checklist,
+  page: Page,
+  account: Account,
+): Promise<void> {
   await page.goto("/sign-in");
-  await signInWithPassword(page, account);
+  await signInWithPassword(checklist, page, account);
   await expect(
     page.getByRole("heading", { name: expectedText.homeHeading }),
   ).toBeVisible();
@@ -649,7 +673,7 @@ async function jitSignIn(
   );
   await check("Settings > Members lists the person as a member", () =>
     inWindow(checklist, async (page) => {
-      await openSignedIn(page, breakGlass.account);
+      await openSignedIn(checklist, page, breakGlass.account);
       await page.goto("/settings/members");
       const row = page
         .getByRole("table", { name: expectedText.membersTable })
@@ -721,7 +745,7 @@ async function adminRefusedLinkingByEmail(
         await page
           .getByRole("link", { name: expectedText.goToSecurityAndAccess })
           .click();
-        await signInWithPassword(page, secondAdmin.account);
+        await signInWithPassword(checklist, page, secondAdmin.account);
         await expect(
           page.getByRole("heading", {
             name: expectedText.securityAndAccessHeading,
@@ -763,7 +787,7 @@ async function breakGlassAdminRefused(
     await check(
       "After the password, Sign-in methods lists the password and offers no Link",
       async () => {
-        await signInWithPassword(page, breakGlass.account);
+        await signInWithPassword(checklist, page, breakGlass.account);
         await expect(
           page.getByRole("heading", { name: expectedText.homeHeading }),
         ).toBeVisible();
@@ -851,7 +875,7 @@ async function refusedLogin(
     body: JSON.stringify({ email: account.email, password: account.password }),
     redirect: "error",
   });
-  const { status, title } = problemCatalog["invalid-credentials"];
+  const { status, title } = expectedText.refusedPassword;
   const answered = (await response.json().catch(() => ({}))) as {
     title?: unknown;
   };
@@ -872,10 +896,14 @@ async function passwordSignInOff(
     "An admin turns Password sign-in off under Settings > Security",
     () =>
       inWindow(checklist, async (page) => {
-        await openSignedIn(page, prepared.breakGlass.account);
+        await openSignedIn(checklist, page, prepared.breakGlass.account);
         const passwordSignIn = await passwordSwitchOn(page);
-        await passwordSignIn.uncheck();
-        await passwordSignInIs(checklist, false);
+        const turningOff = (async () => {
+          await passwordSignIn.uncheck();
+          await passwordSignInIs(checklist, false);
+        })();
+        checklist.ledger.turningPasswordSignInOff = turningOff.catch(() => {});
+        await turningOff;
         return "Off";
       }),
   );
@@ -952,6 +980,7 @@ async function breakGlassSignInLink(
     );
     const parsed = breakGlassOutputOf(output, email, config.resolayUrl);
     if (!parsed.ok) throw new Error(parsed.problem);
+    checklist.redact.alsoHide(parsed.token);
     link = parsed.link;
     return expectedText.breakGlassLinkIntro(email);
   });
@@ -1038,24 +1067,50 @@ async function providerChecks(
   return checks;
 }
 
-async function restorePasswordSignIn(ledger: Ledger): Promise<boolean> {
+const settleMs = 10_000;
+
+function settledInTime(pending: Promise<void> | null): Promise<boolean> {
+  if (pending === null) return Promise.resolve(true);
+  return Promise.race([
+    pending.then(() => true),
+    pause(settleMs, false, { ref: false }),
+  ]);
+}
+
+async function restorePasswordSignIn(ledger: Ledger): Promise<string> {
   const wanted = ledger.passwordSignInBefore;
-  if (wanted === null) return false;
+  if (wanted === null) return "not read, so not changed";
+  const onOrOff = wanted ? "on" : "off";
   const admins = ledger.sessions.filter(({ user }) => user.role === "admin");
-  const isRestored = async (api: Client) =>
-    (await api.request(getAuthPolicyRoute)).passwordSignIn === wanted;
-  let wrote = false;
+  const mayBeChanged = ledger.turningPasswordSignInOff !== null;
+  const changeSettled = await settledInTime(ledger.turningPasswordSignInOff);
+  const read = (api: Client) =>
+    api.request(getAuthPolicyRoute).then(
+      (policy) => policy.passwordSignIn,
+      () => null,
+    );
   let lastError: unknown = new Error("No admin session is open.");
   for (const waitMs of [0, 500, 2_000]) {
     await pause(waitMs);
     for (const { api } of admins) {
       try {
-        if (await isRestored(api)) return wrote;
-        await api.request(updateAuthPolicyRoute, {
+        if (!mayBeChanged) {
+          const policy = await api.request(getAuthPolicyRoute);
+          if (policy.passwordSignIn === wanted) {
+            return `already ${onOrOff}, as before the run`;
+          }
+        }
+        const written: AuthPolicy = await api.request(updateAuthPolicyRoute, {
           body: { passwordSignIn: wanted },
         });
-        wrote = true;
-        if (await isRestored(api)) return wrote;
+        if (!changeSettled) await pause(2_000);
+        const now = await read(api);
+        if (written.passwordSignIn === wanted && now === wanted) {
+          return `turned back ${onOrOff}`;
+        }
+        if (written.passwordSignIn === wanted && now === null) {
+          return `turned back ${onOrOff}, by the answer to the write; the read after it failed`;
+        }
         lastError = new Error("The switch did not keep the restored value.");
       } catch (error) {
         lastError = error;
@@ -1211,19 +1266,14 @@ async function restore(
         (outcome) => ({ what, outcome, ok: true }),
         (error: unknown) => ({
           what,
-          outcome: `not restored: ${redact(briefOf(error))}`,
+          outcome: `not restored: ${briefOf(error, redact)}`,
           ok: false,
         }),
       ),
     );
   };
   if (ledger.passwordSignInBefore !== null && ledger.sessions.length > 0) {
-    const wanted = ledger.passwordSignInBefore ? "on" : "off";
-    await attempt("Password sign-in", async () =>
-      (await restorePasswordSignIn(ledger))
-        ? `turned back ${wanted}`
-        : `already ${wanted}, as before the run`,
-    );
+    await attempt("Password sign-in", () => restorePasswordSignIn(ledger));
   }
   if (ledger.stepsStarted) {
     for (const session of ledger.sessions) {
@@ -1279,6 +1329,7 @@ async function checklistReport(
     sessions: [],
     providersWritten: [],
     stepsStarted: false,
+    turningPasswordSignInOff: null,
   };
   let preflightResult: ChecklistReport["preflight"] = {
     status: "pass",
@@ -1292,12 +1343,15 @@ async function checklistReport(
       console.log(`Interrupted by ${signal}. Restoring before the exit.`);
     }
     interruptedBy = signal;
-    void browser?.close().catch(() => {});
+    stopRunningCommand?.();
+    void settledInTime(ledger.turningPasswordSignInOff).then(() =>
+      browser?.close().catch(() => {}),
+    );
   };
   for (const signal of ownedSignals) process.on(signal, interrupt);
   try {
     const prepared = await preflight(config, ledger).catch((error: unknown) => {
-      const reason = `Preflight failed: ${redact(briefOf(error))}`;
+      const reason = `Preflight failed: ${briefOf(error, redact)}`;
       preflightResult = { status: "fail", reason };
       steps = notRunSteps(reason, new Date().toISOString());
       return null;
@@ -1313,7 +1367,7 @@ async function checklistReport(
     }
   } catch (error) {
     steps = notRunSteps(
-      `The run stopped: ${redact(briefOf(error))}`,
+      `The run stopped: ${briefOf(error, redact)}`,
       new Date().toISOString(),
     );
   } finally {
@@ -1325,6 +1379,7 @@ async function checklistReport(
     ...head,
     finishedAt: new Date().toISOString(),
     preflight: preflightResult,
+    interruptedBy,
     steps,
     restored,
   };
@@ -1355,7 +1410,7 @@ async function main(redact: Redact): Promise<number> {
 
 const redactSecrets = redactorOf(secretInputsOf(process.env));
 process.on("unhandledRejection", (reason) => {
-  console.error(redactSecrets(briefOf(reason)));
+  console.error(briefOf(reason, redactSecrets));
 });
 try {
   process.exitCode = await main(redactSecrets);
@@ -1363,7 +1418,7 @@ try {
   const problems =
     error instanceof ChecklistConfigError
       ? error.problems
-      : [redactSecrets(briefOf(error))];
+      : [briefOf(error, redactSecrets)];
   for (const problem of problems) console.error(problem);
   process.exitCode = 2;
 }

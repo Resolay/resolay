@@ -1,11 +1,20 @@
+import { problemCatalog, ssoDenyDetail } from "@resolay/schema";
 import { describe, expect, test } from "vitest";
 import {
   breakGlassOutputOf,
+  expectedText,
   instanceVersionOf,
   restartCountOf,
 } from "./authentik-checklist-texts.ts";
 
 const resolayUrl = new URL("https://resolay.example.test");
+
+test("the product's refusal texts and its answer to a refused password are the ones the checklist expects", () => {
+  expect(ssoDenyDetail).toMatchObject(expectedText.denied);
+  expect(problemCatalog["invalid-credentials"]).toEqual(
+    expectedText.refusedPassword,
+  );
+});
 
 describe("breakGlassOutputOf", () => {
   test("finds the link after the line the server CLI prints", () => {

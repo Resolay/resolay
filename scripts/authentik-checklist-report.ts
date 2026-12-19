@@ -35,6 +35,7 @@ export type ChecklistReport = {
   emailTrust: string;
   resolayUrl: string;
   preflight: { status: "pass" | "fail"; reason: string };
+  interruptedBy: string | null;
   steps: StepResult[];
   restored: RestoreItem[];
 };
@@ -88,6 +89,7 @@ export function notRunSteps(reason: string, at: string): StepResult[] {
 
 export function passedAndRestored(report: ChecklistReport): boolean {
   return (
+    report.interruptedBy === null &&
     report.steps.length === stepNumbers.length &&
     report.steps.every((step) => step.status === "pass") &&
     report.restored.every((item) => item.ok)
@@ -112,6 +114,9 @@ export function renderMarkdown(report: ChecklistReport): string {
     `- Started: ${report.startedAt}`,
     `- Finished: ${report.finishedAt}`,
     `- Preflight: ${report.preflight.status}${report.preflight.reason === "" ? "" : `: ${cell(report.preflight.reason)}`}`,
+    ...(report.interruptedBy === null
+      ? []
+      : [`- Interrupted by ${report.interruptedBy}`]),
     "",
     "| Step | Date | Instance version | Result |",
     "| --- | --- | --- | --- |",
@@ -148,19 +153,26 @@ export function renderMarkdown(report: ChecklistReport): string {
 
 const redacted = "[redacted]";
 
-export type Redact = (text: string) => string;
+export type Redact = ((text: string) => string) & {
+  alsoHide(secret: string): void;
+};
 
 export function redactorOf(secrets: Iterable<string>): Redact {
-  const known = [...new Set(secrets)]
-    .filter((secret) => secret !== "")
-    .sort((a, b) => b.length - a.length);
-  return (text) => {
-    let safe = text
+  const known = new Set<string>();
+  const redact = (text: string) => {
+    let safe = text;
+    const longestFirst = [...known].sort((a, b) => b.length - a.length);
+    for (const secret of longestFirst) safe = safe.split(secret).join(redacted);
+    return safe
       .replace(/token=[^\s"'&#]+/g, `token=${redacted}`)
+      .replace(/(\/sign-in-links\/)[^\s"'/?#]+/g, `$1${redacted}`)
       .replace(/(https?:\/\/[^\s"'?#]+)[?#][^\s"']*/g, "$1");
-    for (const secret of known) safe = safe.split(secret).join(redacted);
-    return safe;
   };
+  const alsoHide = (secret: string) => {
+    if (secret !== "") known.add(secret);
+  };
+  for (const secret of secrets) alsoHide(secret);
+  return Object.assign(redact, { alsoHide });
 }
 
 export function redactDeep<Value>(value: Value, redact: Redact): Value {
