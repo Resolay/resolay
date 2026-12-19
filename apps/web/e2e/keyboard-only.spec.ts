@@ -584,6 +584,86 @@ test("Ctrl+K and Meta+K open the command menu with the search focused, Tab and S
   );
 });
 
+test("a command or New task that opens a page focuses that page's heading, whether it was opened from its shell button, which keeps focus when Escape dismisses it, or by Ctrl+K or C with nothing focused", async ({
+  openByKeyboard,
+}) => {
+  const { project } = await drillProject();
+  const projectPage = `/projects/${project.key}`;
+  const taskPage = new RegExp(`/tasks/${project.key}-\\d+$`);
+  const heading = (keys: KeyboardOnly, name: string) =>
+    keys.screen.getByRole("heading", { level: 1, name, exact: true });
+  const nothingFocused = (keys: KeyboardOnly) =>
+    expect(keys.screen.locator("body")).toBeFocused();
+
+  const fromButtons = await openByKeyboard({ at: "/my-tasks/assigned" });
+  const menuButton = fromButtons.screen.getByRole("button", {
+    name: "Command menu",
+  });
+  const menu = fromButtons.screen.getByRole("dialog", { name: "Command menu" });
+  await fromButtons.tabTo(menuButton);
+  await fromButtons.press("Enter");
+  await fromButtons.expectFocusOn(menu.getByRole("combobox"));
+  await fromButtons.press("Escape");
+  await expect(menu).toHaveCount(0);
+  await fromButtons.expectFocusOn(menuButton);
+  await fromButtons.press("Enter");
+  await fromButtons.type(`go to ${project.name}`);
+  await expect(menu.getByRole("option", { selected: true })).toHaveText(
+    `Go to ${project.name}`,
+  );
+  await fromButtons.press("Enter");
+  await fromButtons.expectOn(projectPage, project.name);
+  await fromButtons.expectFocusOn(heading(fromButtons, project.name));
+
+  const createButton = fromButtons.screen.getByRole("button", {
+    name: "Create new task",
+  });
+  const composer = fromButtons.screen.getByRole("dialog", { name: "New task" });
+  await fromButtons.tabBackTo(createButton);
+  await fromButtons.press("Enter");
+  await fromButtons.expectFocusOn(
+    composer.getByRole("textbox", { name: "Title" }),
+  );
+  await fromButtons.press("Escape");
+  await expect(composer).toHaveCount(0);
+  await fromButtons.expectFocusOn(createButton);
+  await fromButtons.press("Enter");
+  const fromButton = `Rinse the seed trays ${suffix()}`;
+  await fromButtons.type(fromButton);
+  await fromButtons.press("Enter");
+  await fromButtons.expectAt(taskPage);
+  await fromButtons.expectFocusOn(heading(fromButtons, fromButton));
+
+  const fromKeys = await openByKeyboard({ at: projectPage });
+  await expect(heading(fromKeys, project.name)).toBeVisible();
+  await nothingFocused(fromKeys);
+  await fromKeys.press("Control+k");
+  await fromKeys.type("go to inbox");
+  await expect(
+    fromKeys.screen
+      .getByRole("dialog", { name: "Command menu" })
+      .getByRole("option", { selected: true }),
+  ).toHaveText("Go to Inbox");
+  await fromKeys.press("Enter");
+  await fromKeys.expectOn("/inbox", "Inbox");
+  await fromKeys.expectFocusOn(heading(fromKeys, "Inbox"));
+
+  const fromC = await openByKeyboard({ at: projectPage });
+  await expect(heading(fromC, project.name)).toBeVisible();
+  await nothingFocused(fromC);
+  await fromC.press("c");
+  await fromC.expectFocusOn(
+    fromC.screen
+      .getByRole("dialog", { name: "New task" })
+      .getByRole("textbox", { name: "Title" }),
+  );
+  const byShortcut = `Label the seed trays ${suffix()}`;
+  await fromC.type(byShortcut);
+  await fromC.press("Enter");
+  await fromC.expectAt(taskPage);
+  await fromC.expectFocusOn(heading(fromC, byShortcut));
+});
+
 test("in the Inbox J reaches the newest notification, U marks it read and unread, H opens Snooze and Enter on 1 hour snoozes it onto the next one, and Backspace archives a notification and focuses its neighbor", async ({
   openByKeyboard,
 }) => {
