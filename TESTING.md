@@ -186,7 +186,7 @@ A command variable holds a JSON array of strings, for example `["kubectl","exec"
 | `AUTHENTIK_CHECKLIST_RESTART_COUNT_COMMAND`           | no       | no     | JSON array of strings: a command that prints the restart count of the server pod, or several counts separated by spaces.                              |
 | `AUTHENTIK_CHECKLIST_OUTPUT_DIR`                      | no       | no     | Directory for the report. Defaults to authentik-checklist-report in the current directory.                                                            |
 
-The script sends the two Access values only with requests to `AUTHENTIK_CHECKLIST_RESOLAY_URL`, never to Authentik. Without `AUTHENTIK_CHECKLIST_RESTART_COUNT_COMMAND`, step 7 is reported as `not-run`, because its restart check did not run. Without `AUTHENTIK_CHECKLIST_VERSION_COMMAND`, the report says `not recorded` for the version.
+The script sends the two Access values only with requests to `AUTHENTIK_CHECKLIST_RESOLAY_URL`, never to Authentik, and it follows no redirect of an API request. It types an Authentik login only on a page at the origin of `AUTHENTIK_CHECKLIST_AUTHENTIK_URL`. Without `AUTHENTIK_CHECKLIST_RESTART_COUNT_COMMAND`, step 7 is reported as `not-run`, because its restart check did not run. Without `AUTHENTIK_CHECKLIST_VERSION_COMMAND`, the report says `not recorded` for the version.
 
 ### Run
 
@@ -196,11 +196,15 @@ Set the variables, then run the script from the repository root:
 node --conditions=@resolay/source scripts/authentik-checklist.ts
 ```
 
-A missing or malformed variable ends the run before anything starts, with exit code 2 and the names of the variables to fix. Before step 1, the script checks that the instance answers, that password sign-in is on, that the three accounts sign in with their passwords and have the right roles, that the two new people have no account, and that the second admin and the member have no identity at the two checklist providers. When one of these fails, every step is reported as `not-run` with the reason.
+A missing or malformed variable ends the run before anything starts, with exit code 2 and the names of the variables to fix. The five emails must name five different people. The script also refuses to start while `DEBUG`, `PWDEBUG` or `NODE_DEBUG` is set, because their debug output prints passwords and the sign-in link.
+
+Before step 1, the script checks that the instance answers, that password sign-in is on, that the three accounts sign in with their passwords and have the right roles, that the two new people have no account and no pending invite, and that the second admin and the member have no identity at the two checklist providers. When one of these fails, every step is reported as `not-run` with the reason.
+
+Step 6 turns password sign-in off only when step 5 passed, so that an admin is known to sign in through single sign-on. Otherwise steps 6 and 7 are `not-run`.
 
 ### The report
 
-The script writes `authentik-checklist.json` and `authentik-checklist.md` to the output directory, whether the steps pass or fail, and prints one line for each step. Each step is `pass`, `fail` or `not-run`, with the time it ended and, unless it passed, the first check that did not pass. The Markdown file has the table **Step | Date | Instance version | Result**, then every check, then what was restored. The exit code is 0 only when all eight steps pass, and 1 otherwise.
+The script writes `authentik-checklist.json` and `authentik-checklist.md` to the output directory, whether the steps pass or fail, and prints one line for each step. Each step is `pass`, `fail` or `not-run`, with the time it ended and, unless it passed, the first check that did not pass. The Markdown file has the table **Step | Date | Instance version | Result**, then every check, then what was restored. The exit code is 0 only when all eight steps pass and everything was restored, and 1 otherwise. The Markdown file marks what could not be restored with `NOT RESTORED`.
 
 No password, client secret, Access value, sign-in link or command output goes to the report or the terminal.
 
@@ -212,8 +216,10 @@ At the end, also when a step fails, the script:
 - unlinks the identities of the second admin and the member at the two checklist providers;
 - signs out its own API sessions.
 
-It keeps the two identity providers, so their redirect URIs stay valid, and the accounts of the two new people, because no API removes an account. An admin can suspend them under **Settings > Members**. If the script is killed before it restores, sign in with a break-glass sign-in link and turn **Password sign-in** on under **Settings > Security**.
+It keeps the two identity providers, so their redirect URIs stay valid, and the accounts of the two new people, because no API removes an account. An admin can suspend them under **Settings > Members**.
+
+Ctrl+C, `SIGTERM` and `SIGHUP` stop the steps, and the script restores before it exits with code 1. Wait for it. If the process is killed outright, or the report says `NOT RESTORED`, sign in with a break-glass sign-in link and turn **Password sign-in** on under **Settings > Security**.
 
 ### The CI run
 
-`apps/web/e2e/authentik-checklist.spec.ts` runs the script in the `e2e` job against a server it starts, a local identity provider whose login pages have Authentik's stages and field names, and a proxy that admits only requests with the Access values. It checks a run where every step passes, a run where step 2 fails, and a failed preflight.
+`apps/web/e2e/authentik-checklist.spec.ts` runs the script in the `e2e` job against a server it starts, a local identity provider whose login pages have Authentik's stages and field names, and a proxy that admits only requests with the Access values. It checks a run where every step passes, runs where a step fails, an interrupted run, a failed break-glass command, a redirected API request, and failed preflights.

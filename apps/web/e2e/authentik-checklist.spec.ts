@@ -505,13 +505,20 @@ test.describe("the Authentik checklist script", () => {
       run,
       "AUTHENTIK_CHECKLIST_NEW_PERSON_1_EMAIL already has a Resolay account",
     );
-    expect(run.report().restored).toEqual(
-      [world.breakGlass, world.secondAdmin, world.member].map(({ email }) => ({
-        what: `The checklist's API session of ${email}`,
-        outcome: "signed out",
+    expect(run.report().restored).toEqual([
+      {
+        what: "Password sign-in",
+        outcome: "already on, as before the run",
         ok: true,
-      })),
-    );
+      },
+      ...[world.breakGlass, world.secondAdmin, world.member].map(
+        ({ email }) => ({
+          what: `The checklist's API session of ${email}`,
+          outcome: "signed out",
+          ok: true,
+        }),
+      ),
+    ]);
   });
 
   test("a new person with a pending invite fails preflight, because the sign-in would accept the invite and not provision the account", async () => {
@@ -550,7 +557,7 @@ test.describe("the Authentik checklist script", () => {
     expectNoSecretIn(run);
   });
 
-  test("when the second admin cannot sign in through single sign-on, steps 6 and 7 are not run and password sign-in is never turned off", async () => {
+  test("when the second admin cannot sign in through single sign-on, steps 6 and 7 are not run and password sign-in is never turned off, and a run that cannot restore password sign-in says so and exits non-zero", async () => {
     world = await startWorld({
       memberEmailVerified: true,
       secondAdminEmailVerified: false,
@@ -571,6 +578,23 @@ test.describe("the Authentik checklist script", () => {
     });
     expect(run.exitCode).toBe(1);
     await expectRestored(world);
+
+    world.gate.redirects.set(
+      getAuthPolicyRoute.path,
+      `${world.idp.origin}/captured`,
+    );
+    const unrestorable = await runChecklist(world);
+    world.gate.redirects.clear();
+    expect(unrestorable.report().restored).toContainEqual({
+      what: "Password sign-in",
+      outcome: expect.stringContaining("not restored"),
+      ok: false,
+    });
+    expect(unrestorable.markdown()).toContain(
+      "- NOT RESTORED. Password sign-in",
+    );
+    expect(unrestorable.exitCode).toBe(1);
+    expect(world.idp.unknownRequests).toBe(0);
   });
 
   test("a break-glass command that fails after password sign-in went off fails step 7, and password sign-in still comes back on", async () => {
@@ -584,6 +608,7 @@ test.describe("the Authentik checklist script", () => {
           process.execPath,
           "-e",
           "process.exit(3)",
+          "--",
         ]),
       },
     });
