@@ -265,7 +265,11 @@ function variablesOf(world: World, newPersons: [string, string]) {
         "break-glass",
       ]),
       VERSION_COMMAND: JSON.stringify([node, serverEntry, "version"]),
-      RESTART_COUNT_COMMAND: JSON.stringify([node, "-e", "console.log(0)"]),
+      RESTART_COUNT_COMMAND: JSON.stringify([
+        node,
+        "-e",
+        "process.stdout.write('0')",
+      ]),
     },
   };
 }
@@ -283,9 +287,11 @@ function runScript(
     const output = { stdout: "", stderr: "" };
     child.stdout.on("data", (chunk: Buffer) => {
       output.stdout += chunk.toString();
+      process.stderr.write(chunk);
     });
     child.stderr.on("data", (chunk: Buffer) => {
       output.stderr += chunk.toString();
+      process.stderr.write(chunk);
     });
     child.once("error", reject);
     child.once("close", (exitCode) => resolve({ exitCode, ...output }));

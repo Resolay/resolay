@@ -7,8 +7,9 @@ type Stage = "identification" | "password" | "consent";
 type Observed = { at: "resolay" } | { at: "authentik"; stages: Stage[] };
 
 const stageSelector = {
-  identification: 'input[name="uidField"]:visible',
-  password: 'input[name="password"]:visible',
+  identification: 'ak-stage-identification input[name="uidField"]:visible',
+  password:
+    ':is(ak-stage-identification, ak-stage-password) input[name="password"]:visible',
   consent: 'ak-stage-consent button[type="submit"]:visible',
 } as const satisfies Record<Stage, string>;
 

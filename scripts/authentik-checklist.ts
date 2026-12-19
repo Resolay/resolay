@@ -86,23 +86,24 @@ type Recorder = {
 
 function recorderOf(redact: Redact, namePrefix = ""): Recorder {
   const checks: Check[] = [];
+  const record = (name: string, status: Check["status"], detail: string) => {
+    checks.push({ name: namePrefix + name, status, detail });
+    console.log(
+      `  ${status}: ${namePrefix}${name}${status === "pass" ? "" : `. ${detail}`}`,
+    );
+  };
   return {
     checks,
     async check(name, verify) {
       try {
-        const detail = await verify();
-        checks.push({ name: namePrefix + name, status: "pass", detail });
+        record(name, "pass", await verify());
       } catch (error) {
-        checks.push({
-          name: namePrefix + name,
-          status: "fail",
-          detail: redact(briefOf(error)),
-        });
+        record(name, "fail", redact(briefOf(error)));
         throw new CheckFailed();
       }
     },
     notRun(name, detail) {
-      checks.push({ name: namePrefix + name, status: "not-run", detail });
+      record(name, "not-run", detail);
     },
   };
 }
@@ -390,13 +391,14 @@ async function openWindow({ config, browser }: Checklist): Promise<Page> {
   if (config.access !== null) {
     await context.route(
       (url) => url.origin === origin,
-      async (route) => {
-        const response = await route.fetch({
-          headers: { ...route.request().headers(), ...accessHeaders },
-          maxRedirects: 0,
-        });
-        await route.fulfill({ response });
-      },
+      (route) =>
+        route
+          .fetch({
+            headers: { ...route.request().headers(), ...accessHeaders },
+            maxRedirects: 0,
+          })
+          .then((response) => route.fulfill({ response }))
+          .catch(() => route.abort().catch(() => {})),
     );
   }
   return context.newPage();
@@ -523,13 +525,16 @@ function signInMethodsOn(page: Page, provider: ProviderSpec) {
   });
   const button = (name: string) =>
     methods.getByRole("button", { name, exact: true });
-  const unlink = button(expectedText.unlink(provider.displayName));
+  const unlinkName = expectedText.unlink(provider.displayName);
+  const unlink = button(unlinkName);
   return {
     methods,
     password: methods.getByText(expectedText.password, { exact: true }),
     link: button(expectedText.link(provider.displayName)),
     unlink,
-    identity: methods.getByRole("listitem").filter({ has: unlink }),
+    identity: methods.getByRole("listitem").filter({
+      has: page.getByRole("button", { name: unlinkName, exact: true }),
+    }),
   };
 }
 
@@ -576,7 +581,7 @@ async function jitSignIn(
         .getByRole("table", { name: expectedText.membersTable })
         .getByRole("row")
         .filter({ has: page.getByText(newcomer.email, { exact: true }) });
-      await expect(row.getByRole("cell").nth(2)).toHaveText(
+      await expect(row.getByRole("cell").nth(1)).toHaveText(
         expectedText.memberRole,
       );
       return `${newcomer.email}: ${expectedText.memberRole}`;
@@ -1161,6 +1166,9 @@ async function main(redact: Redact): Promise<number> {
 }
 
 const redactSecrets = redactorOf(secretInputsOf(process.env));
+process.on("unhandledRejection", (reason) => {
+  console.error(redactSecrets(briefOf(reason)));
+});
 try {
   process.exitCode = await main(redactSecrets);
 } catch (error) {
