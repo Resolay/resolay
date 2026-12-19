@@ -19,6 +19,8 @@ Send one report for each issue, and include:
 
 You get an acknowledgment within 7 days. Within 90 days of the report, the project releases a fix or publishes a security advisory.
 
+The threat model is in [docs/security/threat-model.md](docs/security/threat-model.md).
+
 ## In scope
 
 - The server, its API under `/api/v1`, and its OAuth endpoints, `/oauth/token` and `/oauth/revoke`

@@ -42,6 +42,7 @@ The documentation is in [`docs/`](docs/index.md).
 | Use Resolay             | [Web app](docs/guide/web-app.md), [projects](docs/guide/projects.md), [tasks](docs/guide/tasks.md)                                                                                                                 |
 | Agents and integrations | [Agents](docs/agents.md), [events and webhooks](docs/webhooks.md), [chat notifications](docs/chat-notifications.md), [MCP](docs/mcp.md), [SDK](docs/sdk.md), [CLI](docs/cli.md), [API](docs/api.md)                |
 | Operate                 | [Server commands](docs/operating/server-commands.md), [upgrade](docs/operating/upgrade.md), [backup and restore](docs/operating/backup-and-restore.md)                                                             |
+| Security                | [Threat model](docs/security/threat-model.md)                                                                                                                                                                      |
 
 ## Project
 

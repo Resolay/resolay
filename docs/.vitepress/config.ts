@@ -50,6 +50,10 @@ const sidebar = [
       { text: "Backup and restore", link: "/operating/backup-and-restore" },
     ],
   },
+  {
+    text: "Security",
+    items: [{ text: "Threat model", link: "/security/threat-model" }],
+  },
 ];
 
 export default defineConfig({
