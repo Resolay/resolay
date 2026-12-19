@@ -26,6 +26,29 @@ function failure(error: unknown): Failure {
 
 type Discovered = { ok: true; configuration: client.Configuration } | Failure;
 
+function clientAuthentication(clientSecret: string): client.ClientAuth {
+  return (server, metadata, body, headers) => {
+    const methods = server.token_endpoint_auth_methods_supported;
+    if (methods === undefined || methods.includes("client_secret_basic")) {
+      return client.ClientSecretBasic(clientSecret)(
+        server,
+        metadata,
+        body,
+        headers,
+      );
+    }
+    if (methods.includes("client_secret_post") || clientSecret.length > 0) {
+      return client.ClientSecretPost(clientSecret)(
+        server,
+        metadata,
+        body,
+        headers,
+      );
+    }
+    return client.None()(server, metadata, body, headers);
+  };
+}
+
 async function discover(
   provider: OidcProvider,
   clientSecret: string,
@@ -36,7 +59,7 @@ async function discover(
       issuer,
       provider.config.clientId,
       clientSecret,
-      undefined,
+      clientAuthentication(clientSecret),
       issuer.protocol === "http:"
         ? { execute: [client.allowInsecureRequests] }
         : {},

@@ -16,7 +16,7 @@ Resolay signs people in through Okta with OpenID Connect. The `okta-oidc` preset
 4. Under **Grant type**, keep **Authorization Code** selected.
 5. Under **Sign-in redirect URIs**, enter the redirect URI from above.
 6. Under **Assignments**, choose who may use the app, then click **Save**.
-7. On the **General** tab, the **Client Credentials** section shows the **Client ID** and the **Client secret**. Keep **Client authentication** set to **Client secret**. Copy both values.
+7. On the **General** tab, the **Client Credentials** section shows the **Client ID** and the **Client secret**. Keep **Client authentication** set to **Client secret**, Okta's default. Resolay sends the secret with HTTP Basic. Copy both values.
 
 Resolay sends a PKCE challenge with every sign-in, so the app works whether or not Okta requires PKCE. It asks for the `openid`, `email`, and `profile` scopes, and reads any claim the ID token leaves out from Okta's userinfo endpoint.
 

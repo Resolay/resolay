@@ -143,6 +143,54 @@ const nora: FakeUser = {
   groups: ["engineering"],
 };
 
+test.each([
+  {
+    name: "OIDC sends the secret in the Authorization header when discovery advertises only client_secret_basic",
+    methods: ["client_secret_basic"],
+  },
+  {
+    name: "OIDC sends the secret in the body when discovery advertises only client_secret_post",
+    methods: ["client_secret_post"],
+  },
+  {
+    name: "OIDC sends the secret in the Authorization header when discovery omits the authentication methods",
+    methods: null,
+  },
+] as const)("$name", async ({ methods }) => {
+  const workspace = await setUpWorkspace();
+  const provider = await startFakeOidcProvider("resolay", {
+    tokenEndpointAuthMethods: methods,
+  });
+  try {
+    const created = await send(
+      workspace.app,
+      "POST",
+      "/api/v1/admin/identity-providers",
+      {
+        as: workspace.admin,
+        body: {
+          preset: "generic-oidc",
+          slug: "corp",
+          displayName: "Corp",
+          fields: {
+            issuer: provider.issuer,
+            clientId: provider.clientId,
+            clientSecret: provider.clientSecret,
+          },
+          ...jitForAll,
+        },
+      },
+    );
+    expect(created.status).toBe(201);
+    provider.signInAs(nora);
+    const attempt = await ssoRoundTrip(workspace.app);
+    const user = await signedInUser(workspace.app, attempt);
+    expect(user.email).toBe(nora.email);
+  } finally {
+    await provider.close();
+  }
+});
+
 describe.each(presetsUnderTest)("single sign-on with $name", (subject) => {
   async function addProvider(
     workspace: Workspace,

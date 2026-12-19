@@ -98,6 +98,14 @@ const clientId = "resolay-client";
 const clientSecret = "fake-client-secret-value";
 const keyId = "fake-key-1";
 
+type ClientAuthenticationMethod = "client_secret_basic" | "client_secret_post";
+
+type FakeOidcProviderOptions = {
+  tokenEndpointAuthMethods?: readonly ClientAuthenticationMethod[] | null;
+};
+
+const basicOnly = ["client_secret_basic"] as const;
+
 function respond(
   response: ServerResponse,
   status: number,
@@ -119,17 +127,26 @@ function s256(verifier: string): string {
 function clientCredentials(
   request: IncomingMessage,
   form: URLSearchParams,
-): { id: string | null; secret: string | null } {
-  const [, basic] =
-    /^Basic (.+)$/.exec(request.headers.authorization ?? "") ?? [];
-  if (basic) {
-    const [id = "", secret = ""] = Buffer.from(basic, "base64")
-      .toString("utf8")
-      .split(":")
-      .map(decodeURIComponent);
-    return { id, secret };
+): {
+  method: ClientAuthenticationMethod;
+  id: string | null;
+  secret: string | null;
+} | null {
+  const authorization = request.headers.authorization;
+  if (authorization === undefined) {
+    return {
+      method: "client_secret_post",
+      id: form.get("client_id"),
+      secret: form.get("client_secret"),
+    };
   }
-  return { id: form.get("client_id"), secret: form.get("client_secret") };
+  const [, basic] = /^Basic (.+)$/i.exec(authorization) ?? [];
+  if (!basic || form.has("client_secret")) return null;
+  const [id = "", secret = ""] = Buffer.from(basic, "base64")
+    .toString("utf8")
+    .split(":")
+    .map(decodeURIComponent);
+  return { method: "client_secret_basic", id, secret };
 }
 
 function profileOf(user: FakeUser): Omit<FakeUser, "sub"> {
@@ -139,20 +156,24 @@ function profileOf(user: FakeUser): Omit<FakeUser, "sub"> {
 
 export function startFakeOidcProvider(
   applicationSlug: string,
+  options?: FakeOidcProviderOptions,
 ): Promise<FakeOidcProvider> {
-  return startFakeProvider(authentikLayout(applicationSlug));
+  return startFakeProvider(authentikLayout(applicationSlug), options);
 }
 
 export function startFakeOktaProvider(
   domain: string,
   authorizationServerId: string | null,
+  options?: FakeOidcProviderOptions,
 ): Promise<FakeOidcProvider> {
-  return startFakeProvider(oktaLayout(domain, authorizationServerId));
+  return startFakeProvider(oktaLayout(domain, authorizationServerId), options);
 }
 
 async function startFakeProvider(
   layout: IssuerLayout,
+  { tokenEndpointAuthMethods = basicOnly }: FakeOidcProviderOptions = {},
 ): Promise<FakeOidcProvider> {
+  const acceptedMethods = tokenEndpointAuthMethods ?? basicOnly;
   const { privateKey, publicKey } = await generateKeyPair("RS256");
   const jwk = {
     ...(await exportJWK(publicKey)),
@@ -203,7 +224,12 @@ async function startFakeProvider(
   async function token(request: IncomingMessage, response: ServerResponse) {
     const form = new URLSearchParams(await text(request));
     const client = clientCredentials(request, form);
-    if (client.id !== clientId || client.secret !== clientSecret) {
+    if (
+      !client ||
+      !acceptedMethods.includes(client.method) ||
+      client.id !== clientId ||
+      client.secret !== clientSecret
+    ) {
       return respond(response, 401, { error: "invalid_client" });
     }
     const pending = codes.get(form.get("code") ?? "");
@@ -296,10 +322,8 @@ async function startFakeProvider(
           subject_types_supported: ["public"],
           id_token_signing_alg_values_supported: ["RS256"],
           code_challenge_methods_supported: ["S256"],
-          token_endpoint_auth_methods_supported: [
-            "client_secret_post",
-            "client_secret_basic",
-          ],
+          token_endpoint_auth_methods_supported:
+            tokenEndpointAuthMethods ?? undefined,
         });
       },
       [`GET ${endpoints.jwks}`]: () => respond(response, 200, { keys: [jwk] }),
