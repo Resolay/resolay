@@ -161,7 +161,7 @@ test("after one online visit, My tasks and the Inbox open offline with their sav
   browserName,
 }) => {
   skipWhereTheWorkerStaysOnline(browserName);
-  const title = `Pack the tent${randomBytes(4).toString("hex")}`;
+  const title = `Pack the tent ${randomBytes(4).toString("hex")}`;
   const reader = await readerHolding(title);
   await signInWithTheWorker(page, reader.credentials);
   await expect(page.getByRole("link", { name: title })).toBeVisible();
@@ -191,7 +191,7 @@ test("offline, My tasks > Assigned opens from its saved list, and the tabs that 
   browserName,
 }) => {
   skipWhereTheWorkerStaysOnline(browserName);
-  const title = `Stake the tomatoes${randomBytes(4).toString("hex")}`;
+  const title = `Stake the tomatoes ${randomBytes(4).toString("hex")}`;
   const reader = await readerHolding(title);
   await signInWithTheWorker(page, reader.credentials);
   await expect(page.getByRole("link", { name: title })).toBeVisible();
@@ -223,7 +223,7 @@ test("a recently opened task page opens offline with its comments", async ({
   browserName,
 }) => {
   skipWhereTheWorkerStaysOnline(browserName);
-  const title = `Fold the map${randomBytes(4).toString("hex")}`;
+  const title = `Fold the map ${randomBytes(4).toString("hex")}`;
   const task = await newTask(title);
   await (await signedInApi(admin)).request(createCommentRoute, {
     params: { ref: task.identifier },
@@ -276,7 +276,7 @@ test("signing out clears the person's saved data, so the next visit offline show
   browserName,
 }) => {
   skipWhereTheWorkerStaysOnline(browserName);
-  const title = `Water the plants${randomBytes(4).toString("hex")}`;
+  const title = `Water the plants ${randomBytes(4).toString("hex")}`;
   const reader = await readerHolding(title);
   await signInWithTheWorker(page, reader.credentials);
   await expect(page.getByRole("link", { name: title })).toBeVisible();
