@@ -63,13 +63,34 @@ async function submit(
     await field("identification").fill(user.login, within);
   }
   if (shown.includes("password")) {
-    await field("password").fill(user.password, within);
+    await secretTyped(
+      () => field("password").fill(user.password, within),
+      `Could not type the Authentik password of ${user.variablePrefix}* into the password field.`,
+    );
     await field("password").press("Enter", within);
   } else if (shown.includes("identification")) {
     await field("identification").press("Enter", within);
   } else {
     await field("consent").click(within);
   }
+}
+
+export class SecretEntryError extends Error {
+  constructor(diagnostic: string) {
+    super(diagnostic);
+    this.name = "SecretEntryError";
+  }
+}
+
+export async function secretTyped(
+  type: () => Promise<unknown>,
+  diagnostic: string,
+): Promise<void> {
+  const failed = await type().then(
+    () => false,
+    () => true,
+  );
+  if (failed) throw new SecretEntryError(diagnostic);
 }
 
 function stuck(
@@ -107,9 +128,13 @@ export async function signInWithResolayPassword(
   await page
     .getByLabel(expectedText.emailField, { exact: true })
     .fill(credentials.email);
-  await page
-    .getByLabel(expectedText.passwordField, { exact: true })
-    .fill(credentials.password);
+  await secretTyped(
+    () =>
+      page
+        .getByLabel(expectedText.passwordField, { exact: true })
+        .fill(credentials.password),
+    `Could not type the Resolay password of ${credentials.email} into the sign-in form.`,
+  );
   await page
     .getByRole("button", { name: expectedText.signInButton, exact: true })
     .click();

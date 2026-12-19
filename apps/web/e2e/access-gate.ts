@@ -13,6 +13,7 @@ export type AccessGate = {
   refusedRequests: number;
   redirects: Map<string, string>;
   unavailable: Set<string>;
+  unavailableWhen: (call: string) => boolean;
   holdNext(call: string): { reached: Promise<void>; release: () => void };
   forwardTo(upstream: URL): void;
   close(): Promise<void>;
@@ -47,7 +48,7 @@ export async function startAccessGate(): Promise<AccessGate> {
       return;
     }
     const call = `${request.method} ${pathname}`;
-    if (gate.unavailable.has(call)) {
+    if (gate.unavailable.has(call) || gate.unavailableWhen(call)) {
       response.writeHead(503).end();
       return;
     }
@@ -108,6 +109,7 @@ export async function startAccessGate(): Promise<AccessGate> {
     refusedRequests: 0,
     redirects: new Map(),
     unavailable: new Set(),
+    unavailableWhen: () => false,
     holdNext(call) {
       const reached = Promise.withResolvers<void>();
       const released = Promise.withResolvers<void>();

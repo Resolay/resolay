@@ -87,13 +87,14 @@ export const envSpec = [
   {
     name: "CF_ACCESS_CLIENT_ID",
     meaning:
-      "Client ID of a Cloudflare Access service token in front of Resolay. Set both Access values or neither.",
+      "Client ID of the service token, when an access proxy that takes a service token is in front of Resolay. It is sent as CF-Access-Client-Id. Set both service token values or neither.",
     secret: true,
     required: false,
   },
   {
     name: "CF_ACCESS_CLIENT_SECRET",
-    meaning: "Client secret of that service token.",
+    meaning:
+      "Client secret of that service token. It is sent as CF-Access-Client-Secret.",
     secret: true,
     required: false,
   },

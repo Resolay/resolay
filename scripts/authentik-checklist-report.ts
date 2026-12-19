@@ -1,3 +1,5 @@
+import { stripVTControlCharacters } from "node:util";
+
 export type CheckStatus = "pass" | "fail" | "not-run";
 
 export type Check = { name: string; status: CheckStatus; detail: string };
@@ -173,6 +175,15 @@ export function redactorOf(secrets: Iterable<string>): Redact {
   };
   for (const secret of secrets) alsoHide(secret);
   return Object.assign(redact, { alsoHide });
+}
+
+export function redactedBrief(error: unknown, redact: Redact): string {
+  const raw = error instanceof Error ? error.message : String(error);
+  const [beforeCallLog = ""] = stripVTControlCharacters(redact(raw)).split(
+    "Call log:",
+    1,
+  );
+  return beforeCallLog.replace(/\s+/g, " ").trim().slice(0, 400);
 }
 
 export function redactDeep<Value>(value: Value, redact: Redact): Value {

@@ -643,7 +643,7 @@ test.describe("the Authentik checklist script", () => {
     expect(world.idp.unknownRequests).toBe(0);
   });
 
-  test("a break-glass command that fails after password sign-in went off fails step 7, and password sign-in still comes back on", async () => {
+  test("a break-glass command that fails after password sign-in went off fails step 7, and password sign-in still comes back on, also when nobody reads the script's output any more", async () => {
     world = await startWorld({
       memberEmailVerified: true,
       passwordOnIdentification: false,
@@ -657,7 +657,13 @@ test.describe("the Authentik checklist script", () => {
           "--",
         ]),
       },
+      whileRunning: (child) => {
+        child.stdout?.destroy();
+        child.stderr?.destroy();
+      },
     });
+
+    expect(run.stdout).toBe("");
 
     expect(stepOf(run, 6).status).toBe("pass");
     expect(stepOf(run, 7)).toMatchObject({
@@ -767,6 +773,49 @@ test.describe("the Authentik checklist script", () => {
       outcome: "turned back on",
       ok: true,
     });
+    await expectRestored(world);
+  });
+
+  test("when the request that turns password sign-in off never gets an answer, the run writes the earlier value, reports the restore as unconfirmed, and exits non-zero", async () => {
+    world = await startWorld({
+      memberEmailVerified: true,
+      passwordOnIdentification: false,
+    });
+    const turningOff = world.gate.holdNext(`PATCH ${getAuthPolicyRoute.path}`);
+    const run = await runChecklist(world).finally(turningOff.release);
+
+    expect(stepOf(run, 6).status).toBe("fail");
+    expect(run.report().restored).toContainEqual({
+      what: "Password sign-in",
+      outcome: expect.stringContaining("unconfirmed"),
+      ok: false,
+    });
+    expect(run.markdown()).toContain("- NOT RESTORED. Password sign-in");
+    expect(run.exitCode).toBe(1);
+  });
+
+  test("when the used link's second opening does not show the refusal, step 7 fails and the admin signed in through the link still turns password sign-in back on", async () => {
+    world = await startWorld({
+      memberEmailVerified: true,
+      passwordOnIdentification: false,
+    });
+    const linkPreview = /^GET \/api\/v1\/sign-in-links\/[^/]+$/;
+    let previews = 0;
+    world.gate.unavailableWhen = (call) => {
+      if (!linkPreview.test(call)) return false;
+      previews += 1;
+      return previews > 1;
+    };
+    const run = await runChecklist(world);
+
+    expect(stepOf(run, 7).status).toBe("fail");
+    expect(stepOf(run, 7).checks).toContainEqual({
+      name: "Signed in through the link, the admin turns Password sign-in back on",
+      status: "pass",
+      detail: "On",
+    });
+    expect(run.exitCode).toBe(1);
+    expectNoSecretIn(run);
     await expectRestored(world);
   });
 

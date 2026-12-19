@@ -149,7 +149,7 @@ describe("parseChecklistConfig", () => {
     expect(config.outputDir).toBe("/work/authentik-checklist-report");
   });
 
-  test("takes both Access values together", () => {
+  test("takes both service token values together", () => {
     const config = parseChecklistConfig(
       envOf({
         ...complete,
@@ -164,7 +164,7 @@ describe("parseChecklistConfig", () => {
     });
   });
 
-  test("refuses one Access value without the other and names the missing one", () => {
+  test("refuses one service token value without the other and names the missing one", () => {
     expect(
       problemsOf({ ...complete, CF_ACCESS_CLIENT_ID: "access-id" }),
     ).toEqual([

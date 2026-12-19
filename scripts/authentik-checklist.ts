@@ -2,7 +2,6 @@ import { execFile } from "node:child_process";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
-import { stripVTControlCharacters } from "node:util";
 import {
   type Browser,
   chromium,
@@ -28,7 +27,7 @@ import {
   updateAuthPolicyRoute,
   updateIdentityProviderRoute,
 } from "@resolay/schema";
-import { type Client, createClient } from "@resolay/sdk";
+import { type Client, createClient, isProblem } from "@resolay/sdk";
 import {
   type Account,
   type AuthentikUser,
@@ -57,6 +56,7 @@ import {
   type Redact,
   type RestoreItem,
   redactDeep,
+  redactedBrief,
   redactorOf,
   renderMarkdown,
   type StepNumber,
@@ -80,17 +80,12 @@ class CheckFailed extends Error {}
 
 class PreflightFailed extends Error {}
 
-function messageOf(error: unknown): string {
-  const message = error instanceof Error ? error.message : String(error);
-  const [beforeCallLog = ""] = stripVTControlCharacters(message).split(
-    "Call log:",
-    1,
-  );
-  return beforeCallLog.replace(/\s+/g, " ").trim();
-}
+class UnconfirmedRestore extends Error {}
 
-function briefOf(error: unknown, redact: Redact): string {
-  return redact(messageOf(error)).slice(0, 400);
+function apiRefusalOf(error: unknown): string {
+  return isProblem(error)
+    ? `${error.status} ${error.problem.title}`
+    : "the request did not complete";
 }
 
 type Recorder = {
@@ -113,7 +108,7 @@ function recorderOf(redact: Redact, namePrefix = ""): Recorder {
       try {
         record(name, "pass", await verify());
       } catch (error) {
-        record(name, "fail", briefOf(error, redact));
+        record(name, "fail", redactedBrief(error, redact));
         throw new CheckFailed();
       }
     },
@@ -156,6 +151,7 @@ async function until<Found>(
 ): Promise<Found> {
   const deadline = Date.now() + timeoutMs;
   for (;;) {
+    interruption.signal.throwIfAborted();
     const found = await probe().catch(() => undefined);
     if (found !== undefined) return found;
     if (Date.now() > deadline)
@@ -249,7 +245,7 @@ type Ledger = {
   sessions: SignedIn[];
   providersWritten: string[];
   stepsStarted: boolean;
-  turningPasswordSignInOff: Promise<void> | null;
+  offRequestAnswered: Promise<boolean> | null;
 };
 
 const checklistSlugs: readonly string[] = Object.values(checklistProviders).map(
@@ -272,7 +268,7 @@ async function signedIn(
     return session;
   } catch (error) {
     throw new PreflightFailed(
-      `${account.email} could not sign in with ${variable(`${prefix}_PASSWORD`)}: ${messageOf(error)}`,
+      `${account.email} could not sign in with ${variable(`${prefix}_PASSWORD`)}: ${apiRefusalOf(error)}`,
     );
   }
 }
@@ -367,7 +363,7 @@ async function prepareProviders(
       spec,
     ).catch((error: unknown) => {
       throw new PreflightFailed(
-        `Resolay refused the identity provider ${spec.slug}: ${messageOf(error)}`,
+        `Resolay refused the identity provider ${spec.slug}: ${apiRefusalOf(error)}`,
       );
     });
     ledger.providersWritten.push(spec.slug);
@@ -391,7 +387,7 @@ async function preflight(
     .request(instanceRoute)
     .catch(() => {
       throw new PreflightFailed(
-        `${config.resolayUrl.origin} did not answer as Resolay does. Check ${variable("RESOLAY_URL")} and the Access values.`,
+        `${config.resolayUrl.origin} did not answer as Resolay does. Check ${variable("RESOLAY_URL")} and the two service token values.`,
       );
     });
   if (!instance.setupComplete || instance.workspaceName === null) {
@@ -531,19 +527,33 @@ async function arrivalOf(page: Page): Promise<Arrival> {
         const text = await page.getByRole("alert").first().textContent();
         return { denied, text: (text ?? "").replace(/\s+/g, " ").trim() };
       }
-      const email = await page.evaluate(async () => {
-        const response = await fetch("/api/v1/me");
-        if (!response.ok) return undefined;
-        return ((await response.json()) as { email: string }).email;
-      });
+      const email = await page.evaluate(async (answerMs) => {
+        const deadline = new AbortController();
+        const timer = setTimeout(() => deadline.abort(), answerMs);
+        try {
+          const response = await fetch("/api/v1/me", {
+            signal: deadline.signal,
+          });
+          if (!response.ok) return undefined;
+          return ((await response.json()) as { email: string }).email;
+        } finally {
+          clearTimeout(timer);
+        }
+      }, meAnswerMs);
       return email === undefined ? undefined : { signedInAs: email };
     },
   );
 }
 
+const meAnswerMs = 5_000;
+
 const emailVerifiedHint = `Authentik sent email_verified: false. Add a scope mapping that sends email_verified: true, or set ${variable("EMAIL_TRUST")} to always.`;
 
-async function expectSignedInAs(page: Page, email: string): Promise<string> {
+async function expectSignedInAs(
+  { prepared }: Checklist,
+  page: Page,
+  email: string,
+): Promise<string> {
   const arrival = await arrivalOf(page);
   if ("denied" in arrival) {
     const hint =
@@ -555,7 +565,10 @@ async function expectSignedInAs(page: Page, email: string): Promise<string> {
   if (arrival.signedInAs.toLowerCase() !== email.toLowerCase()) {
     throw new Error(`Signed in as ${arrival.signedInAs}, not ${email}.`);
   }
-  return `Signed in as ${arrival.signedInAs}`;
+  await expect(
+    page.getByRole("button", { name: prepared.workspaceName, exact: true }),
+  ).toBeVisible();
+  return `Signed in as ${arrival.signedInAs}, with the workspace menu on the page`;
 }
 
 async function expectDenied(
@@ -670,7 +683,7 @@ async function jitSignIn(
   await check(`The new person signs in through ${provider.displayName}`, () =>
     inWindow(checklist, async (page) => {
       await continueWith(checklist, page, provider, newcomer.authentik);
-      return expectSignedInAs(page, newcomer.email);
+      return expectSignedInAs(checklist, page, newcomer.email);
     }),
   );
   await check("Settings > Members lists the person as a member", () =>
@@ -700,7 +713,7 @@ async function memberLinkedByVerifiedEmail(
       `The member signs in through ${provider.displayName}`,
       async () => {
         await continueWith(checklist, page, provider, member.account.authentik);
-        return expectSignedInAs(page, member.account.email);
+        return expectSignedInAs(checklist, page, member.account.email);
       },
     );
     await check(
@@ -859,7 +872,7 @@ async function explicitLinking(
   await check(`The second admin signs in through ${provider.displayName}`, () =>
     inWindow(checklist, async (fresh) => {
       await continueWith(checklist, fresh, provider, account.authentik);
-      return expectSignedInAs(fresh, account.email);
+      return expectSignedInAs(checklist, fresh, account.email);
     }),
   );
 }
@@ -893,6 +906,11 @@ async function refusedLogin(
   return `${account.email}: ${status} ${title}`;
 }
 
+const offRequestAnswerMs = 30_000;
+
+const credentialInputs =
+  'input[type="email"], input[type="password"], input[name="email"], input[name="password"]';
+
 async function passwordSignInOff(
   checklist: Checklist,
   { check }: Recorder,
@@ -904,12 +922,28 @@ async function passwordSignInOff(
       inWindow(checklist, async (page) => {
         await openSignedIn(checklist, page, prepared.breakGlass.account);
         const passwordSignIn = await passwordSwitchOn(page);
-        const turningOff = (async () => {
+        const answered = page
+          .waitForResponse(
+            (response) =>
+              response.request().method() === "PATCH" &&
+              new URL(response.url()).pathname === updateAuthPolicyRoute.path,
+            { timeout: 0 },
+          )
+          .then(
+            () => true,
+            () => false,
+          );
+        const offRequestAnswered = Promise.race([
+          answered,
+          pause(offRequestAnswerMs, false, { ref: false }),
+        ]);
+        checklist.ledger.offRequestAnswered = offRequestAnswered;
+        try {
           await passwordSignIn.uncheck();
           await passwordSignInIs(checklist, false);
-        })();
-        checklist.ledger.turningPasswordSignInOff = turningOff.catch(() => {});
-        await turningOff;
+        } finally {
+          await offRequestAnswered;
+        }
         return "Off";
       }),
   );
@@ -929,6 +963,7 @@ async function passwordSignInOff(
           exact: true,
         }),
       ).toHaveCount(0);
+      await expect(page.locator(credentialInputs)).toHaveCount(0);
       return (await buttons.allInnerTexts()).join(", ");
     }),
   );
@@ -1002,37 +1037,40 @@ async function breakGlassSignInLink(
           exact: true,
         })
         .click();
-      const signedInAs = await expectSignedInAs(page, email);
+      const signedInAs = await expectSignedInAs(checklist, page, email);
       return `${expectedText.signInLinkPreview(email)} ${expectedText.signInAs(email)}. ${signedInAs}`;
     });
-    await check(
-      "The same link does not work again while password sign-in is off",
-      () =>
-        inWindow(checklist, async (again) => {
-          await openSignInLink(again, link);
-          await expect(
-            again.getByRole("heading", {
-              name: expectedText.unusableSignInLink,
-            }),
-          ).toBeVisible();
-          await expect(
-            again.getByText(expectedText.unusableSignInLinkHelp, {
-              exact: true,
-            }),
-          ).toBeVisible();
-          await passwordSignInIs(checklist, false);
-          return `${expectedText.unusableSignInLink}. ${expectedText.unusableSignInLinkHelp}`;
-        }),
-    );
-    await check(
-      "Signed in through the link, the admin turns Password sign-in back on",
-      async () => {
-        const passwordSignIn = await passwordSwitchOn(page);
-        await passwordSignIn.check();
-        await passwordSignInIs(checklist, true);
-        return "On";
-      },
-    );
+    try {
+      await check(
+        "The same link does not work again while password sign-in is off",
+        () =>
+          inWindow(checklist, async (again) => {
+            await openSignInLink(again, link);
+            await expect(
+              again.getByRole("heading", {
+                name: expectedText.unusableSignInLink,
+              }),
+            ).toBeVisible();
+            await expect(
+              again.getByText(expectedText.unusableSignInLinkHelp, {
+                exact: true,
+              }),
+            ).toBeVisible();
+            await passwordSignInIs(checklist, false);
+            return `${expectedText.unusableSignInLink}. ${expectedText.unusableSignInLinkHelp}`;
+          }),
+      );
+    } finally {
+      await check(
+        "Signed in through the link, the admin turns Password sign-in back on",
+        async () => {
+          const passwordSignIn = await passwordSwitchOn(page);
+          await passwordSignIn.check();
+          await passwordSignInIs(checklist, true);
+          return "On";
+        },
+      );
+    }
   });
   const unchanged = "The restart count is the same as before the step";
   if (restartCommand === null) {
@@ -1080,23 +1118,13 @@ async function providerChecks(
   return checks;
 }
 
-const settleMs = 10_000;
-
-function settledInTime(pending: Promise<void> | null): Promise<boolean> {
-  if (pending === null) return Promise.resolve(true);
-  return Promise.race([
-    pending.then(() => true),
-    pause(settleMs, false, { ref: false }),
-  ]);
-}
-
 async function restorePasswordSignIn(ledger: Ledger): Promise<string> {
   const wanted = ledger.passwordSignInBefore;
   if (wanted === null) return "not read, so not changed";
   const onOrOff = wanted ? "on" : "off";
   const admins = ledger.sessions.filter(({ user }) => user.role === "admin");
-  const mayBeChanged = ledger.turningPasswordSignInOff !== null;
-  const changeSettled = await settledInTime(ledger.turningPasswordSignInOff);
+  const mayBeChanged = ledger.offRequestAnswered !== null;
+  const offRequestAnswered = (await ledger.offRequestAnswered) ?? true;
   const read = (api: Client) =>
     api.request(getAuthPolicyRoute).then(
       (policy) => policy.passwordSignIn,
@@ -1116,8 +1144,12 @@ async function restorePasswordSignIn(ledger: Ledger): Promise<string> {
         const written: AuthPolicy = await api.request(updateAuthPolicyRoute, {
           body: { passwordSignIn: wanted },
         });
-        if (!changeSettled) await pause(2_000);
         const now = await read(api);
+        if (written.passwordSignIn === wanted && !offRequestAnswered) {
+          throw new UnconfirmedRestore(
+            `written ${onOrOff} again, but unconfirmed: the request that turns password sign-in off got no answer within ${offRequestAnswerMs / 1000} seconds and may still arrive. Check Settings > Security.`,
+          );
+        }
         if (written.passwordSignIn === wanted && now === wanted) {
           return `turned back ${onOrOff}`;
         }
@@ -1126,6 +1158,7 @@ async function restorePasswordSignIn(ledger: Ledger): Promise<string> {
         }
         lastError = new Error("The switch did not keep the restored value.");
       } catch (error) {
+        if (error instanceof UnconfirmedRestore) throw error;
         lastError = error;
       }
     }
@@ -1279,7 +1312,7 @@ async function restore(
         (outcome) => ({ what, outcome, ok: true }),
         (error: unknown) => ({
           what,
-          outcome: `not restored: ${briefOf(error, redact)}`,
+          outcome: `not restored: ${redactedBrief(error, redact)}`,
           ok: false,
         }),
       ),
@@ -1342,7 +1375,7 @@ async function checklistReport(
     sessions: [],
     providersWritten: [],
     stepsStarted: false,
-    turningPasswordSignInOff: null,
+    offRequestAnswered: null,
   };
   let preflightResult: ChecklistReport["preflight"] = {
     status: "pass",
@@ -1358,14 +1391,14 @@ async function checklistReport(
     interruptedBy = signal;
     interruption.abort();
     stopRunningCommand?.();
-    void settledInTime(ledger.turningPasswordSignInOff).then(() =>
+    void Promise.resolve(ledger.offRequestAnswered).then(() =>
       browser?.close().catch(() => {}),
     );
   };
   for (const signal of ownedSignals) process.on(signal, interrupt);
   try {
     const prepared = await preflight(config, ledger).catch((error: unknown) => {
-      const reason = `Preflight failed: ${briefOf(error, redact)}`;
+      const reason = `Preflight failed: ${redactedBrief(error, redact)}`;
       preflightResult = { status: "fail", reason };
       steps = notRunSteps(reason, new Date().toISOString());
       return null;
@@ -1381,7 +1414,7 @@ async function checklistReport(
     }
   } catch (error) {
     steps = notRunSteps(
-      `The run stopped: ${briefOf(error, redact)}`,
+      `The run stopped: ${redactedBrief(error, redact)}`,
       new Date().toISOString(),
     );
   } finally {
@@ -1423,8 +1456,11 @@ async function main(redact: Redact): Promise<number> {
 }
 
 const redactSecrets = redactorOf(secretInputsOf(process.env));
+for (const stream of [process.stdout, process.stderr]) {
+  stream.on("error", () => {});
+}
 process.on("unhandledRejection", (reason) => {
-  console.error(briefOf(reason, redactSecrets));
+  console.error(redactedBrief(reason, redactSecrets));
 });
 try {
   process.exitCode = await main(redactSecrets);
@@ -1432,7 +1468,7 @@ try {
   const problems =
     error instanceof ChecklistConfigError
       ? error.problems
-      : [briefOf(error, redactSecrets)];
+      : [redactedBrief(error, redactSecrets)];
   for (const problem of problems) console.error(problem);
   process.exitCode = 2;
 }
