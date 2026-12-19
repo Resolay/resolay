@@ -372,6 +372,9 @@ describe.each(authorizationServers)(
           expect(await signedInUser(workspace.app, attempt)).toMatchObject({
             id: mia.id,
           });
+          expect(await identitiesOf(workspace, mia.credentials)).toMatchObject([
+            { subject: "okta-mia", emailAtLink: "mia@example.com" },
+          ]);
         }
       });
 
@@ -386,6 +389,9 @@ describe.each(authorizationServers)(
         expect(
           await signedInUser(workspace.app, await ssoRoundTrip(workspace.app)),
         ).toMatchObject({ id: mia.id, role: "member" });
+        expect(await identitiesOf(workspace, mia.credentials)).toMatchObject([
+          { subject: "okta-mia", emailAtLink: "mia@example.com" },
+        ]);
       });
 
       test("with email trust claim, an existing member is linked by email when email_verified is true and refused when it is false", async () => {
@@ -407,6 +413,9 @@ describe.each(authorizationServers)(
           await ssoRoundTrip(workspace.app),
         );
         expect(user).toMatchObject({ id: mia.id, role: "member" });
+        expect(await identitiesOf(workspace, mia.credentials)).toMatchObject([
+          { subject: "okta-mia", emailAtLink: "mia@example.com" },
+        ]);
         expect(await ssoAudit(workspace)).toEqual([
           {
             action: "sso-login",

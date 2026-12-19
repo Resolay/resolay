@@ -3,7 +3,7 @@ import {
   IdentityProviderPresetList,
   ValidationProblem,
 } from "@resolay/schema";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import { send } from "./client.ts";
 import {
   addIdentityProvider,
@@ -231,11 +231,12 @@ describe("identity provider administration", () => {
 
   test.each([
     [
-      "an Okta domain and authorization server ID",
+      "an Okta domain with a port",
       {
         preset: "okta-oidc",
         fields: {
           domain: "acme.okta.example.test:8443",
+          authorizationServerId: "default",
           clientId: "resolay-client",
           clientSecret,
         },
@@ -243,7 +244,20 @@ describe("identity provider administration", () => {
       "/fields/domain",
     ],
     [
-      "a Generic OIDC issuer",
+      "an Okta authorization server ID with a slash",
+      {
+        preset: "okta-oidc",
+        fields: {
+          domain: "acme.okta.example.test",
+          authorizationServerId: "default/v1",
+          clientId: "resolay-client",
+          clientSecret,
+        },
+      },
+      "/fields/authorizationServerId",
+    ],
+    [
+      "a Generic OIDC issuer that is not a URL",
       {
         preset: "generic-oidc",
         fields: {
@@ -255,7 +269,7 @@ describe("identity provider administration", () => {
       "/fields/issuer",
     ],
   ])(
-    "%s that is not a valid URL host is refused as a validation error at its field, not answered with a server error",
+    "%s is refused as a validation error at its field, not answered with a server error",
     async (_, provider, pointer) => {
       const workspace = await setUpWorkspace();
       const sent = await createProvider(workspace, {
@@ -269,6 +283,36 @@ describe("identity provider administration", () => {
       ]);
     },
   );
+
+  test("an Okta domain that has the shape of a hostname but that the URL parser refuses is a validation error at the domain field, not a server error", async () => {
+    const workspace = await setUpWorkspace();
+    const canParse = URL.canParse.bind(URL);
+    const refusing = vi
+      .spyOn(URL, "canParse")
+      .mockImplementation((url, base) =>
+        String(url) === "https://xn--a.com" ? false : canParse(url, base),
+      );
+    try {
+      const sent = await createProvider(workspace, {
+        preset: "okta-oidc",
+        slug: "okta",
+        displayName: "Okta",
+        fields: {
+          domain: "xn--a.com",
+          authorizationServerId: "default",
+          clientId: "resolay-client",
+          clientSecret,
+        },
+      });
+      expect(refusing).toHaveBeenCalledWith("https://xn--a.com");
+      expect(sent.status).toBe(400);
+      expect(ValidationProblem.parse(sent.body).errors).toMatchObject([
+        { pointer: "/fields/domain" },
+      ]);
+    } finally {
+      refusing.mockRestore();
+    }
+  });
 
   test("a second provider with the same slug is refused", async () => {
     const workspace = await setUpWorkspace();
