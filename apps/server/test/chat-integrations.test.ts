@@ -301,6 +301,22 @@ describe("managing chat integrations", () => {
       }),
       "egress-blocked",
     );
+    for (const url of [
+      "https://0177.0.0.1/hook",
+      "https://2130706433/hook",
+      "https://0x7f000001/hook",
+      "https://127.1/hook",
+      "https://[::7f00:1]/hook",
+      "https://[64:ff9b::7f00:1]/hook",
+    ]) {
+      refused(
+        await send(strict, "POST", "/api/v1/projects/ENG/chat-integrations", {
+          as: workspace.admin,
+          body: { target: "discord", url },
+        }),
+        "egress-blocked",
+      );
+    }
   });
 
   test("a project channel is managed by project admins and workspace admins, and a plain member is refused", async () => {

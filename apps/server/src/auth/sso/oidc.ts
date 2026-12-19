@@ -5,6 +5,11 @@ import {
 } from "@resolay/schema";
 import * as client from "openid-client";
 import { z } from "zod";
+import {
+  checkedFetch,
+  OutboundRequestError,
+} from "../../events/checked-request.ts";
+import type { EgressAllowList } from "../../events/egress.ts";
 import type { OidcProvider } from "./providers.ts";
 import type { SsoClaims } from "./resolve.ts";
 
@@ -18,17 +23,27 @@ export type OidcFlow = z.infer<typeof OidcFlow>;
 export type Failure = { ok: false; error: string };
 
 function failure(error: unknown): Failure {
+  const refused =
+    error instanceof Error && error.cause instanceof OutboundRequestError
+      ? error.cause
+      : error;
   return {
     ok: false,
-    error: error instanceof Error ? error.message : String(error),
+    error: refused instanceof Error ? refused.message : String(refused),
   };
 }
+
+export const providerRequestLimits = {
+  timeoutMs: 10_000,
+  maxResponseBytes: 256 * 1024,
+};
 
 type Discovered = { ok: true; configuration: client.Configuration } | Failure;
 
 async function discover(
   provider: OidcProvider,
   clientSecret: string,
+  egressAllow: EgressAllowList,
 ): Promise<Discovered> {
   const issuer = new URL(provider.config.issuer);
   try {
@@ -36,10 +51,14 @@ async function discover(
       issuer,
       provider.config.clientId,
       clientSecret,
-      undefined,
-      issuer.protocol === "http:"
-        ? { execute: [client.allowInsecureRequests] }
-        : {},
+      provider.config.tokenEndpointAuthMethod === "client_secret_basic"
+        ? client.ClientSecretBasic(clientSecret)
+        : client.ClientSecretPost(clientSecret),
+      {
+        [client.customFetch]: checkedFetch(egressAllow, providerRequestLimits),
+        execute:
+          issuer.protocol === "http:" ? [client.allowInsecureRequests] : [],
+      },
     );
     return { ok: true, configuration };
   } catch (error) {
@@ -49,7 +68,7 @@ async function discover(
 
 const discoveryLifetimeMs = 10 * 60 * 1000;
 
-export function discoveryCache() {
+export function discoveryCache(egressAllow: EgressAllowList) {
   const entries = new Map<
     IdentityProviderId,
     { inputs: string; expiresAt: number; configuration: client.Configuration }
@@ -58,13 +77,23 @@ export function discoveryCache() {
     provider: OidcProvider,
     clientSecret: string,
   ): Promise<Discovered> => {
-    const { issuer, clientId, clientSecret: sealed } = provider.config;
-    const inputs = JSON.stringify([issuer, clientId, sealed]);
+    const {
+      issuer,
+      clientId,
+      clientSecret: sealed,
+      tokenEndpointAuthMethod,
+    } = provider.config;
+    const inputs = JSON.stringify([
+      issuer,
+      clientId,
+      sealed,
+      tokenEndpointAuthMethod,
+    ]);
     const cached = entries.get(provider.id);
     if (cached?.inputs === inputs && cached.expiresAt > Date.now()) {
       return { ok: true, configuration: cached.configuration };
     }
-    const discovered = await discover(provider, clientSecret);
+    const discovered = await discover(provider, clientSecret, egressAllow);
     if (discovered.ok) {
       entries.set(provider.id, {
         inputs,

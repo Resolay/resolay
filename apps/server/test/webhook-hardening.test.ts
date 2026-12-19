@@ -1,7 +1,9 @@
 import { randomBytes, randomUUID } from "node:crypto";
+import { setGlobalProxyFromEnv } from "node:http";
 import { type AddressInfo, createServer, type Socket } from "node:net";
 import { WebhookWithSecret } from "@resolay/schema";
-import { afterAll, describe, expect, test } from "vitest";
+import { Webhook } from "standardwebhooks";
+import { afterAll, describe, expect, onTestFinished, test, vi } from "vitest";
 import { database } from "../src/db/client.ts";
 import {
   dispatchOnce,
@@ -9,15 +11,22 @@ import {
   pruneExpired,
   sendDue,
 } from "../src/events/dispatcher.ts";
-import { httpPost } from "../src/events/http-post.ts";
+import { parseEgressAllow } from "../src/events/egress.ts";
+import { httpPost, readResponseBytes } from "../src/events/http-post.ts";
 import {
   newEvent,
   systemActor,
   transactWithEvents,
 } from "../src/events/log.ts";
-import { open, seal } from "../src/secret-box.ts";
+import {
+  isSecretAuthenticationFailure,
+  open,
+  parseSecretKey,
+  seal,
+} from "../src/secret-box.ts";
 import { dispatcherFor, loopbackAllowed, secretKey, send } from "./client.ts";
 import { addUser, setUpWorkspace, type Workspace } from "./fixtures.ts";
+import { trustLoopbackCertificate } from "./loopback-tls.ts";
 import { startReceiver } from "./receiver.ts";
 
 async function subscribe(
@@ -57,7 +66,91 @@ afterAll(() => {
   for (const socket of sockets) socket.destroy();
 });
 
+async function startEndlessResponder(
+  firstChunk: string,
+  { trickle = true } = {},
+) {
+  let connectionClosed: () => void = () => {};
+  const closed = new Promise<void>((resolve) => {
+    connectionClosed = resolve;
+  });
+  const server = createServer((socket) => {
+    sockets.push(socket);
+    socket.on("error", () => {});
+    socket.resume();
+    socket.write("HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n");
+    if (firstChunk !== "") {
+      socket.write(`${firstChunk.length.toString(16)}\r\n${firstChunk}\r\n`);
+    }
+    const timer = trickle
+      ? setInterval(() => socket.write("1\r\nx\r\n"), 20)
+      : undefined;
+    socket.on("close", () => {
+      clearInterval(timer);
+      connectionClosed();
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  onTestFinished(() => {
+    server.close();
+  });
+  const { port } = server.address() as AddressInfo;
+  return {
+    url: `http://127.0.0.1:${port}/`,
+    connectionClosedWithin: (milliseconds: number) =>
+      Promise.race([
+        closed.then(() => true),
+        new Promise<boolean>((resolve) =>
+          setTimeout(() => resolve(false), milliseconds),
+        ),
+      ]),
+  };
+}
+
 describe("webhook hardening", () => {
+  test("checked HTTP and HTTPS requests ignore environment proxies", async () => {
+    const http = await startReceiver();
+    const https = await startReceiver(trustLoopbackCertificate());
+    let proxyConnections = 0;
+    const proxy = createServer((socket) => {
+      proxyConnections += 1;
+      socket.on("error", () => {});
+      socket.end("HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n");
+    });
+    await new Promise<void>((resolve) => proxy.listen(0, "127.0.0.1", resolve));
+    const { port } = proxy.address() as AddressInfo;
+    const proxyUrl = `http://127.0.0.1:${port}`;
+    vi.stubEnv("HTTP_PROXY", proxyUrl);
+    vi.stubEnv("HTTPS_PROXY", proxyUrl);
+    vi.stubEnv("NO_PROXY", "");
+    vi.stubEnv("http_proxy", undefined);
+    vi.stubEnv("https_proxy", undefined);
+    vi.stubEnv("no_proxy", undefined);
+    const restore = setGlobalProxyFromEnv();
+    onTestFinished(() => {
+      restore();
+      vi.unstubAllEnvs();
+      proxy.close();
+    });
+
+    const blocked = new URL(https.url);
+    blocked.hostname = "localhost";
+    expect(
+      await httpPost(blocked, {}, "{}", parseEgressAllow(undefined), 2000),
+    ).toEqual({ kind: "failed", error: "egress-blocked" });
+    expect(https.received).toHaveLength(0);
+
+    for (const receiver of [http, https]) {
+      const url = new URL(receiver.url);
+      url.hostname = "localhost";
+      expect(
+        await httpPost(url, {}, "{}", parseEgressAllow("localhost"), 2000),
+      ).toMatchObject({ kind: "response", status: 204 });
+      expect(receiver.received).toHaveLength(1);
+    }
+    expect(proxyConnections).toBe(0);
+  });
+
   test("a deactivated owner's subscriptions receive nothing, queued deliveries included", async () => {
     const workspace = await setUpWorkspace();
     const ada = await addUser(workspace, "ada", "admin");
@@ -122,6 +215,80 @@ describe("webhook hardening", () => {
     expect(result.kind).toBe("failed");
   });
 
+  test("an ignored response body is not read past the status line", async () => {
+    const endless = await startEndlessResponder("");
+    const result = await httpPost(
+      new URL(endless.url),
+      {},
+      "{}",
+      loopbackAllowed,
+      30_000,
+    );
+    expect(result).toMatchObject({ kind: "response", status: 200, body: "" });
+    expect(await endless.connectionClosedWithin(2000)).toBe(true);
+  });
+
+  test("a response body is read up to the limit, then the connection is closed", async () => {
+    const endless = await startEndlessResponder(
+      "a".repeat(readResponseBytes + 500),
+    );
+    const result = await httpPost(
+      new URL(endless.url),
+      {},
+      "{}",
+      loopbackAllowed,
+      30_000,
+      { readBody: true },
+    );
+    expect(result).toMatchObject({
+      kind: "response",
+      status: 200,
+      body: "a".repeat(readResponseBytes),
+    });
+    expect(await endless.connectionClosedWithin(2000)).toBe(true);
+  });
+
+  test("a chat response closes when its preview reaches exactly the limit", async () => {
+    const preview = "a".repeat(readResponseBytes);
+    const endless = await startEndlessResponder(preview, { trickle: false });
+    const result = await httpPost(
+      new URL(endless.url),
+      {},
+      "{}",
+      loopbackAllowed,
+      2000,
+      { readBody: true },
+    );
+    expect(result).toMatchObject({
+      kind: "response",
+      status: 200,
+      body: preview,
+    });
+    expect(await endless.connectionClosedWithin(2000)).toBe(true);
+  });
+
+  test.each([
+    "0177.0.0.1",
+    "2130706433",
+    "0x7f000001",
+    "127.1",
+    "[::ffff:7f00:1]",
+    "[::7f00:1]",
+    "[64:ff9b::7f00:1]",
+  ])("a send to %s is refused as a private address", async (host) => {
+    const receiver = await startReceiver();
+    const { port } = new URL(receiver.url);
+    const result = await httpPost(
+      new URL(`https://${host}:${port}/hook`),
+      {},
+      "{}",
+      parseEgressAllow(undefined),
+      2000,
+    );
+    expect(result).toEqual({ kind: "failed", error: "egress-blocked" });
+    expect(receiver.received).toHaveLength(0);
+  });
+
   test("a large backlog on one subscription does not starve another", async () => {
     const workspace = await setUpWorkspace();
     const busy = await startReceiver();
@@ -173,6 +340,92 @@ describe("webhook hardening", () => {
     expect(
       String(delivery?.headers["webhook-signature"]).split(" "),
     ).toHaveLength(1);
+  });
+
+  test("after a rotation, a previous secret sealed under another key is left out: the delivery succeeds with the current secret's signature alone and the stored previous secret stays as it was", async () => {
+    const workspace = await setUpWorkspace();
+    const receiver = await startReceiver();
+    const hook = await subscribe(workspace, receiver.url);
+    const lostKey = parseSecretKey(randomBytes(32).toString("base64"));
+    if (lostKey === null) throw new Error("the lost key did not parse");
+    const sealedUnderLostKey = seal(lostKey, hook.secret);
+    await workspace.pool.query(
+      "UPDATE webhook_subscription SET signing_secret = $1 WHERE id = $2",
+      [sealedUnderLostKey, hook.id],
+    );
+    const rotated = WebhookWithSecret.parse(
+      (
+        await send(
+          workspace.app,
+          "POST",
+          `/api/v1/webhooks/${hook.id}/rotate-secret`,
+          { as: workspace.admin },
+        )
+      ).body,
+    );
+    await addUser(workspace, "mia");
+    await dispatchOnce(dispatcherFor(workspace));
+    const [delivery] = await receiver.waitFor(1);
+    expect(
+      String(delivery?.headers["webhook-signature"]).split(" "),
+    ).toHaveLength(1);
+    const headers = Object.fromEntries(
+      Object.entries(delivery?.headers ?? {}).map(([name, value]) => [
+        name,
+        String(value),
+      ]),
+    );
+    const body = delivery?.body ?? "";
+    expect(() =>
+      new Webhook(rotated.secret).verify(body, headers),
+    ).not.toThrow();
+    expect(() => new Webhook(hook.secret).verify(body, headers)).toThrow();
+    const { rows } = await workspace.pool.query(
+      "SELECT d.state, s.previous_secret FROM webhook_delivery d JOIN webhook_subscription s ON s.id = d.subscription_id WHERE s.id = $1",
+      [hook.id],
+    );
+    expect(rows).toEqual([
+      { state: "succeeded", previous_secret: sealedUnderLostKey },
+    ]);
+  });
+
+  test("an unreadable current secret fails the attempt even when the previous secret is readable", async () => {
+    const workspace = await setUpWorkspace();
+    const receiver = await startReceiver();
+    const hook = await subscribe(workspace, receiver.url);
+    await send(
+      workspace.app,
+      "POST",
+      `/api/v1/webhooks/${hook.id}/rotate-secret`,
+      {
+        as: workspace.admin,
+      },
+    );
+    const lostKey = parseSecretKey(randomBytes(32).toString("base64"));
+    if (lostKey === null) throw new Error("the lost key did not parse");
+    await workspace.pool.query(
+      "UPDATE webhook_subscription SET signing_secret = $1 WHERE id = $2",
+      [seal(lostKey, "whsec_unreadable"), hook.id],
+    );
+    const previous = await workspace.pool.query(
+      "SELECT previous_secret FROM webhook_subscription WHERE id = $1",
+      [hook.id],
+    );
+    expect(open(secretKey, previous.rows[0].previous_secret)).toBe(hook.secret);
+    await addUser(workspace, "mia");
+    await dispatchOnce(dispatcherFor(workspace));
+    expect(receiver.received).toHaveLength(0);
+    const { rows } = await workspace.pool.query(
+      "SELECT state, attempt, last_status, last_error FROM webhook_delivery WHERE subscription_id = $1",
+      [hook.id],
+    );
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      state: "pending",
+      attempt: 1,
+      last_status: null,
+    });
+    expect(rows[0].last_error).toContain("dispatcher:");
   });
 
   test("a huge Retry-After is capped and the attempt still counts", async () => {
@@ -239,6 +492,24 @@ describe("webhook hardening", () => {
 });
 
 describe("the secret box", () => {
+  test("only authentication errors are classified as secret authentication failures", () => {
+    const otherKey = parseSecretKey(randomBytes(32).toString("base64"));
+    if (otherKey === null) throw new Error("the key did not parse");
+    let failure: unknown;
+    try {
+      open(otherKey, seal(secretKey, "secret"));
+    } catch (error) {
+      failure = error;
+    }
+    expect(isSecretAuthenticationFailure(failure)).toBe(true);
+    expect(isSecretAuthenticationFailure(new Error("unrelated"))).toBe(false);
+    expect(
+      isSecretAuthenticationFailure(
+        "Unsupported state or unable to authenticate data",
+      ),
+    ).toBe(false);
+  });
+
   test("a sealed secret opens with its key, and a truncated tag is refused", () => {
     const sealed = seal(secretKey, "whsec_example");
     expect(open(secretKey, sealed)).toBe("whsec_example");

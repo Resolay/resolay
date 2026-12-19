@@ -1,3 +1,4 @@
+import { createHash, randomUUID } from "node:crypto";
 import { cpSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -6,9 +7,17 @@ import { Agent } from "@resolay/schema";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { expect, test } from "vitest";
+import { failureLimits } from "../src/auth/throttle.ts";
 import { send } from "./client.ts";
-import { createDatabase } from "./database.ts";
-import { createProject, setMember, setUpWorkspace } from "./fixtures.ts";
+import { createDatabase, type TestDatabase } from "./database.ts";
+import {
+  adminPassword,
+  createProject,
+  oauthRefused,
+  requestToken,
+  setMember,
+  setUpWorkspace,
+} from "./fixtures.ts";
 import {
   commentOn,
   listTasks,
@@ -33,6 +42,18 @@ function migrationsUpTo(lastTag: string): string {
   journal.entries = journal.entries.slice(0, last + 1);
   writeFileSync(journalPath, JSON.stringify(journal));
   return folder;
+}
+
+async function acceptAuditRowsOfThisRelease({ pool }: TestDatabase) {
+  await pool.query(
+    "ALTER TABLE auth_audit ADD COLUMN actor_id uuid, ADD COLUMN user_agent text",
+  );
+}
+
+async function restorePreviousAuditColumns({ pool }: TestDatabase) {
+  await pool.query(
+    "ALTER TABLE auth_audit DROP COLUMN actor_id, DROP COLUMN user_agent",
+  );
 }
 
 test("the projects migration gives every stored webhook filter an empty projectIds", async () => {
@@ -289,6 +310,7 @@ test("the task list filters migration indexes tasks by creator and assignee, and
   await migrate(drizzle({ client: previous.pool }), {
     migrationsFolder: migrationsUpTo("0015_web_push"),
   });
+  await acceptAuditRowsOfThisRelease(previous);
   const workspace = await setUpWorkspace(previous);
   const ada = await person(workspace, "ada");
   const eng = await createProject(workspace, workspace.admin, "ENG");
@@ -317,6 +339,7 @@ test("the task list filters migration indexes tasks by creator and assignee, and
     commented.identifier,
     "Seen.",
   );
+  await restorePreviousAuditColumns(previous);
 
   await migrate(drizzle({ client: previous.pool }), { migrationsFolder });
 
@@ -366,6 +389,7 @@ test("the view preferences migration adds an empty table to a database written b
   await migrate(drizzle({ client: previous.pool }), {
     migrationsFolder: migrationsUpTo("0016_task_list_filters"),
   });
+  await acceptAuditRowsOfThisRelease(previous);
   const workspace = await setUpWorkspace(previous);
   const ada = await person(workspace, "ada");
   const eng = await createProject(workspace, workspace.admin, "ENG");
@@ -374,6 +398,7 @@ test("the view preferences migration adds an empty table to a database written b
     projectId: eng.id,
     title: "Written by the previous release",
   });
+  await restorePreviousAuditColumns(previous);
 
   await migrate(drizzle({ client: previous.pool }), { migrationsFolder });
 
@@ -523,4 +548,476 @@ test("the one identity per provider migration keeps every existing identity, cou
       [person?.id, provider?.id],
     ),
   ).rejects.toThrow(/user_identity_one_per_provider/);
+});
+
+async function previousAuditDatabase() {
+  const { url, pool } = await createDatabase("empty");
+  const db = drizzle({ client: pool });
+  await migrate(db, {
+    migrationsFolder: migrationsUpTo("0022_one_identity_per_provider"),
+  });
+  const { rows: people } = await pool.query<{ id: string }>(
+    "INSERT INTO actor (kind, handle, display_name) VALUES ('human', 'ada', 'Ada'), ('human', 'mia', 'Mia') RETURNING id",
+  );
+  const [ada = "", mia = ""] = people.map((row) => row.id);
+  await pool.query(
+    "INSERT INTO app_user (actor_id, email, role) VALUES ($1, 'ada@example.test', 'admin'), ($2, 'mia@example.test', 'member')",
+    [ada, mia],
+  );
+  const insertRows = (rows: StoredAuditRow[]) =>
+    pool.query(
+      "INSERT INTO auth_audit (action, outcome, user_id, detail) SELECT action, outcome, user_id, detail FROM jsonb_to_recordset($1) AS row(action text, outcome text, user_id uuid, detail jsonb)",
+      [JSON.stringify(rows)],
+    );
+  const storedRows = async () =>
+    (
+      await pool.query(
+        "SELECT action, outcome, user_id, detail, to_jsonb(auth_audit) ? 'actor_id' AS has_actor_column, to_jsonb(auth_audit) ->> 'actor_id' AS actor_id FROM auth_audit ORDER BY id",
+      )
+    ).rows;
+  return { url, pool, db, ada, mia, insertRows, storedRows };
+}
+
+type StoredAuditRow = {
+  action: string;
+  outcome: string;
+  user_id: string | null;
+  detail: Record<string, unknown>;
+};
+
+test("the audit log migration renames every stored action to its camelCase type, records as the actor of each successful row its by or else its user, never for a shell command, a failure, or a denial, moves by out of the detail, and keeps every row", async () => {
+  const { db, ada, mia, insertRows, storedRows } =
+    await previousAuditDatabase();
+  const shell = { via: "shell" };
+  const cases: [StoredAuditRow, string, string | null, object][] = [
+    [
+      {
+        action: "setup",
+        outcome: "success",
+        user_id: ada,
+        detail: { via: "setup-token" },
+      },
+      "setup",
+      ada,
+      { via: "setup-token" },
+    ],
+    [
+      { action: "setup", outcome: "success", user_id: ada, detail: shell },
+      "setup",
+      null,
+      shell,
+    ],
+    [
+      {
+        action: "login",
+        outcome: "success",
+        user_id: mia,
+        detail: { email: "mia@example.test" },
+      },
+      "login",
+      mia,
+      { email: "mia@example.test" },
+    ],
+    [
+      {
+        action: "login",
+        outcome: "failure",
+        user_id: null,
+        detail: { email: "nobody@example.test" },
+      },
+      "login",
+      null,
+      { email: "nobody@example.test" },
+    ],
+    [
+      {
+        action: "login",
+        outcome: "denied",
+        user_id: mia,
+        detail: { email: "mia@example.test", reason: "deactivated" },
+      },
+      "login",
+      null,
+      { email: "mia@example.test", reason: "deactivated" },
+    ],
+    [
+      {
+        action: "invite-accept",
+        outcome: "success",
+        user_id: mia,
+        detail: { inviteId: ada },
+      },
+      "inviteAccept",
+      mia,
+      { inviteId: ada },
+    ],
+    [
+      {
+        action: "admin-create",
+        outcome: "success",
+        user_id: mia,
+        detail: shell,
+      },
+      "adminCreate",
+      null,
+      shell,
+    ],
+    [
+      {
+        action: "reset-password",
+        outcome: "success",
+        user_id: mia,
+        detail: shell,
+      },
+      "resetPassword",
+      null,
+      shell,
+    ],
+    [
+      {
+        action: "set-policy",
+        outcome: "success",
+        user_id: ada,
+        detail: { passwordSignIn: false },
+      },
+      "setPolicy",
+      ada,
+      { passwordSignIn: false },
+    ],
+    [
+      {
+        action: "transfer-break-glass",
+        outcome: "success",
+        user_id: mia,
+        detail: { from: ada, via: "shell" },
+      },
+      "transferBreakGlass",
+      null,
+      { from: ada, via: "shell" },
+    ],
+    [
+      {
+        action: "break-glass",
+        outcome: "success",
+        user_id: ada,
+        detail: shell,
+      },
+      "breakGlass",
+      null,
+      shell,
+    ],
+    [
+      { action: "deactivate", outcome: "success", user_id: mia, detail: shell },
+      "deactivate",
+      null,
+      shell,
+    ],
+    [
+      {
+        action: "user-update",
+        outcome: "success",
+        user_id: mia,
+        detail: { by: ada, role: "admin" },
+      },
+      "userUpdate",
+      ada,
+      { role: "admin" },
+    ],
+    [
+      {
+        action: "sso-login",
+        outcome: "success",
+        user_id: mia,
+        detail: { subject: "idp-mia", decision: "known-identity" },
+      },
+      "ssoLogin",
+      mia,
+      { subject: "idp-mia", decision: "known-identity" },
+    ],
+    [
+      {
+        action: "sso-link",
+        outcome: "denied",
+        user_id: mia,
+        detail: { reason: "state-mismatch" },
+      },
+      "ssoLink",
+      null,
+      { reason: "state-mismatch" },
+    ],
+    [
+      {
+        action: "sso-link",
+        outcome: "success",
+        user_id: mia,
+        detail: { decision: "link-to-caller" },
+      },
+      "ssoLink",
+      mia,
+      { decision: "link-to-caller" },
+    ],
+    [
+      {
+        action: "sso-unlink",
+        outcome: "success",
+        user_id: mia,
+        detail: { identityId: ada },
+      },
+      "ssoUnlink",
+      mia,
+      { identityId: ada },
+    ],
+    [
+      {
+        action: "identity-provider-change",
+        outcome: "success",
+        user_id: ada,
+        detail: { change: "create", slug: "corp" },
+      },
+      "identityProviderChange",
+      ada,
+      { change: "create", slug: "corp" },
+    ],
+    [
+      {
+        action: "client-auth",
+        outcome: "failure",
+        user_id: null,
+        detail: { clientId: "f".repeat(32) },
+      },
+      "clientAuth",
+      null,
+      { clientId: "f".repeat(32) },
+    ],
+  ];
+  await insertRows(cases.map(([stored]) => stored));
+
+  await migrate(db, { migrationsFolder });
+
+  expect(await storedRows()).toEqual(
+    cases.map(([stored, action, actorId, detail]) => ({
+      action,
+      outcome: stored.outcome,
+      user_id: stored.user_id,
+      detail,
+      has_actor_column: true,
+      actor_id: actorId,
+    })),
+  );
+});
+
+test("the audit log migration fails on a stored action it does not know, and leaves every row as it was", async () => {
+  const { db, ada, mia, insertRows, storedRows } =
+    await previousAuditDatabase();
+  await insertRows([
+    {
+      action: "user-update",
+      outcome: "success",
+      user_id: mia,
+      detail: { by: ada, role: "admin" },
+    },
+    {
+      action: "token-create",
+      outcome: "success",
+      user_id: ada,
+      detail: {},
+    },
+  ]);
+  const before = await storedRows();
+
+  const failure = await migrate(db, { migrationsFolder }).then(
+    () => null,
+    (error: unknown) => error,
+  );
+
+  expect(failure).toMatchObject({
+    cause: { code: "23514", constraint: "auth_audit_known_action" },
+  });
+  expect(await storedRows()).toEqual(before);
+  expect(before).toEqual([
+    {
+      action: "user-update",
+      outcome: "success",
+      user_id: mia,
+      detail: { by: ada, role: "admin" },
+      has_actor_column: false,
+      actor_id: null,
+    },
+    {
+      action: "token-create",
+      outcome: "success",
+      user_id: ada,
+      detail: {},
+      has_actor_column: false,
+      actor_id: null,
+    },
+  ]);
+});
+
+const tokenGrant = { grant_type: "client_credentials", scope: "read" };
+
+test("the audit log migration replaces a stored client ID that is not shaped like one with the digest the writer stores for it, keeps a well-formed client ID, and the audit log never answers the stored plaintext", async () => {
+  const previous = await previousAuditDatabase();
+  const pasted = "rss_pasted-client-secret";
+  const accented = "rss_sécret-秘密";
+  const wellFormed = "f".repeat(32);
+  await previous.insertRows([
+    {
+      action: "client-auth",
+      outcome: "failure",
+      user_id: null,
+      detail: { clientId: pasted },
+    },
+    {
+      action: "client-auth",
+      outcome: "denied",
+      user_id: null,
+      detail: { clientId: pasted, reason: "too-many-attempts", limit: "ip" },
+    },
+    {
+      action: "client-auth",
+      outcome: "failure",
+      user_id: null,
+      detail: { clientId: accented },
+    },
+    {
+      action: "client-auth",
+      outcome: "failure",
+      user_id: null,
+      detail: { clientId: wellFormed },
+    },
+  ]);
+
+  await migrate(previous.db, { migrationsFolder });
+
+  const workspace = await setUpWorkspace(previous);
+  const clientAuthEntries = async () => {
+    const sent = await send(
+      workspace.app,
+      "GET",
+      "/api/v1/audit-entries?type=clientAuth",
+      { as: workspace.admin },
+    );
+    expect(sent.status).toBe(200);
+    expect(JSON.stringify(sent.body)).not.toContain(pasted);
+    expect(JSON.stringify(sent.body)).not.toContain(accented);
+    const { data } = sent.body as {
+      data: { metadata: Record<string, unknown> }[];
+    };
+    return data.map((entry) => entry.metadata).reverse();
+  };
+  const digestOf = (value: string) =>
+    `sha256:${createHash("sha256").update(value).digest("hex")}`;
+  const migrated = await clientAuthEntries();
+  expect(migrated).toEqual([
+    { clientId: digestOf(pasted), outcome: "failure" },
+    {
+      clientId: digestOf(pasted),
+      reason: "too-many-attempts",
+      limit: "ip",
+      outcome: "denied",
+    },
+    { clientId: digestOf(accented), outcome: "failure" },
+    { clientId: wellFormed, outcome: "failure" },
+  ]);
+
+  oauthRefused(
+    await requestToken(
+      workspace,
+      { clientId: pasted, clientSecret: "rss_wrong" },
+      tokenGrant,
+    ),
+    401,
+    "invalid_client",
+  );
+  const written = (await clientAuthEntries()).at(-1);
+  expect(written).toEqual(migrated[0]);
+});
+
+test(`after the audit log migration, ${failureLimits["account-ip"]} recent failures stored for a client ID that is not shaped like one still block the next attempt with it`, async () => {
+  const previous = await previousAuditDatabase();
+  const pasted = "rss_pasted-client-secret";
+  await previous.insertRows(
+    Array.from({ length: failureLimits["account-ip"] }, () => ({
+      action: "client-auth",
+      outcome: "failure",
+      user_id: null,
+      detail: { clientId: pasted },
+    })),
+  );
+
+  await migrate(previous.db, { migrationsFolder });
+
+  const workspace = await setUpWorkspace(previous);
+  oauthRefused(
+    await requestToken(
+      workspace,
+      { clientId: pasted, clientSecret: "rss_wrong" },
+      tokenGrant,
+    ),
+    429,
+    "invalid_client",
+  );
+});
+
+test("the audit log migration succeeds on a by that is not a UUID, a by that names no actor, and a user that has no actor, records no actor for those rows, and keeps their detail", async () => {
+  const { db, mia, insertRows, storedRows } = await previousAuditDatabase();
+  const nobody = randomUUID();
+  const unreadable: StoredAuditRow[] = [
+    {
+      action: "user-update",
+      outcome: "success",
+      user_id: mia,
+      detail: { by: "not-a-uuid", role: "admin" },
+    },
+    {
+      action: "user-update",
+      outcome: "success",
+      user_id: mia,
+      detail: { by: nobody, role: "member" },
+    },
+    {
+      action: "login",
+      outcome: "success",
+      user_id: nobody,
+      detail: { email: "gone@example.test" },
+    },
+  ];
+  await insertRows(unreadable);
+
+  await migrate(db, { migrationsFolder });
+
+  expect(await storedRows()).toEqual([
+    {
+      ...unreadable[0],
+      action: "userUpdate",
+      has_actor_column: true,
+      actor_id: null,
+    },
+    {
+      ...unreadable[1],
+      action: "userUpdate",
+      has_actor_column: true,
+      actor_id: null,
+    },
+    { ...unreadable[2], has_actor_column: true, actor_id: null },
+  ]);
+});
+
+test("the two-factor authentication migration adds empty tables, and a preexisting account still signs in with its password alone", async () => {
+  const previous = await createDatabase("empty");
+  const db = drizzle({ client: previous.pool });
+  await migrate(db, { migrationsFolder: migrationsUpTo("0023_audit_log") });
+  const workspace = await setUpWorkspace(previous);
+
+  await migrate(db, { migrationsFolder });
+
+  const { rows } = await previous.pool.query(
+    "SELECT (SELECT count(*)::int FROM user_totp) AS totp, (SELECT count(*)::int FROM user_totp_enrollment) AS enrollments, (SELECT count(*)::int FROM user_recovery_code) AS recovery_codes",
+  );
+  expect(rows).toEqual([{ totp: 0, enrollments: 0, recovery_codes: 0 }]);
+  const signedIn = await send(workspace.app, "POST", "/api/v1/auth/login", {
+    body: { email: "root@example.com", password: adminPassword },
+  });
+  expect(signedIn.status, JSON.stringify(signedIn.body)).toBe(200);
 });

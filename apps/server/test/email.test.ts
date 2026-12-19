@@ -6,6 +6,8 @@ import {
   type Notification,
   type NotificationCategory,
   NotificationSettings,
+  openApiDocument,
+  problemMediaType,
   type UpdateNotificationSettings,
 } from "@resolay/schema";
 import { SMTPServer } from "smtp-server";
@@ -40,6 +42,7 @@ import {
   sendForm,
   type TestApp,
 } from "./client.ts";
+import { closePool } from "./database.ts";
 import {
   createProject,
   setMember,
@@ -156,7 +159,7 @@ function unsubscribePath(token: string): string {
 
 async function workspaceForThisTest(): Promise<Workspace> {
   const workspace = await setUpWorkspace();
-  onTestFinished(() => workspace.pool.end());
+  onTestFinished(() => closePool(workspace.pool));
   return workspace;
 }
 
@@ -179,6 +182,18 @@ const otherSecretKey = parseSecretKey(
 ) as SecretKey;
 
 describe("one-click unsubscribe", () => {
+  test("OpenAPI lists the 413 problem response for one-click email unsubscribe", () => {
+    const operation =
+      openApiDocument().paths?.["/api/v1/email-unsubscribe"]?.post;
+    expect(operation?.responses?.["413"]).toMatchObject({
+      content: {
+        [problemMediaType]: {
+          schema: { $ref: "#/components/schemas/BodyTooLargeProblem" },
+        },
+      },
+    });
+  });
+
   test("a mail client's one-click POST, with no Origin and no cookie, turns the email channel off and nothing else", async () => {
     const { app, ada } = await unsubscribeTeam();
     const earlier: UpdateNotificationSettings = {
@@ -466,7 +481,7 @@ function onlyMail(receiver: SmtpReceiver): ParsedMail {
   return parseMail(mail?.raw ?? "");
 }
 
-describe("exit criterion 5: email digests", () => {
+describe("email digests", () => {
   test("an unread notification sends one digest after the delay, grouped by task with task links, Settings and unsubscribe links, both parts, and both List-Unsubscribe headers, and nothing before the delay", async () => {
     const { workspace, project, ada, bob, receiver, dispatcher } =
       await emailTeam();
@@ -657,7 +672,7 @@ const lineOfCategory: Record<NotificationCategory, string> = {
   assignments: "ada assigned ENG-1 Alpha to you",
 };
 
-describe("exit criterion 3: the email column of the preference grid", () => {
+describe("the email column of the preference grid decides email delivery", () => {
   test.each(Object.keys(lineOfCategory) as NotificationCategory[])(
     "turning off email for %s alone stops exactly that category's email, and the Inbox still gets it",
     async (category) => {

@@ -1,4 +1,8 @@
-import { logoutRoute, type Project } from "@resolay/schema";
+import {
+  accountSecurityPath,
+  logoutRoute,
+  type Project,
+} from "@resolay/schema";
 import {
   useMutation,
   useQuery,
@@ -29,10 +33,13 @@ import {
   managesProject,
   meQuery,
   projectsQuery,
-  unreadInboxCountQuery,
+  totpQuery,
+  unreadInboxBadgeQuery,
 } from "../api.ts";
 import { renewPushAtStart } from "../browser-push.ts";
 import { forgetComposeDraft } from "../compose-draft.ts";
+import { showsTwoFactorBanner } from "../two-factor.ts";
+import { Chevron } from "../ui/chevron.tsx";
 import { Dialog, DialogTrigger, DrawerContent } from "../ui/dialog.tsx";
 import { KeystoneMark } from "../ui/keystone-mark.tsx";
 import {
@@ -43,6 +50,7 @@ import {
   MenuSeparator,
   MenuTrigger,
 } from "../ui/menu.tsx";
+import { Banner } from "../ui/offline-banner.tsx";
 import { CommandHost, useCommandHost } from "./command-host.tsx";
 
 export function AppShell() {
@@ -59,10 +67,11 @@ export function AppShell() {
       select: () => true,
     }) ?? false;
   const backToApp = useLastPageOutsideSettings();
+  const wide = useWideEnoughForTheSidebar();
   return (
     <CommandHost>
-      {useWideEnoughForTheSidebar() ? (
-        <div className="flex">
+      <div className={wide ? "flex" : undefined}>
+        {wide ? (
           <aside className="sticky top-0 flex h-dvh w-rail shrink-0 flex-col border-line border-r">
             {inSettings ? (
               <SettingsNav backToApp={backToApp} />
@@ -73,12 +82,7 @@ export function AppShell() {
               />
             )}
           </aside>
-          <main className="min-w-0 flex-1">
-            <Outlet />
-          </main>
-        </div>
-      ) : (
-        <>
+        ) : (
           <header className="sticky top-0 z-30 flex h-12 items-center gap-1 border-line border-b bg-surface px-2">
             {inSettings ? (
               <NavigationDrawer
@@ -118,12 +122,29 @@ export function AppShell() {
               </>
             )}
           </header>
+        )}
+        <div className={wide ? "min-w-0 flex-1" : undefined}>
+          <TwoFactorBanner />
           <main>
             <Outlet />
           </main>
-        </>
-      )}
+        </div>
+      </div>
     </CommandHost>
+  );
+}
+
+function TwoFactorBanner() {
+  const { data: me } = useSuspenseQuery(meQuery);
+  const { data: totp } = useQuery({ ...totpQuery, enabled: me.breakGlass });
+  if (!showsTwoFactorBanner(me, totp)) return null;
+  return (
+    <Banner>
+      Turn on two-factor authentication for this account.{" "}
+      <Link to={accountSecurityPath} className="font-medium text-ink underline">
+        Go to Security &amp; access
+      </Link>
+    </Banner>
   );
 }
 
@@ -294,13 +315,13 @@ const sidebarItem =
   "relative flex h-8 shrink-0 items-center gap-2 rounded-md px-2 text-[13px] font-medium text-ink-muted hover:bg-hover hover:text-ink aria-[current=page]:bg-tint aria-[current=page]:text-ink aria-[current=page]:before:absolute aria-[current=page]:before:inset-y-1.5 aria-[current=page]:before:left-0 aria-[current=page]:before:w-0.5 aria-[current=page]:before:rounded-full aria-[current=page]:before:bg-primary";
 
 function InboxLink() {
-  const { data: unread = 0 } = useQuery(unreadInboxCountQuery);
+  const { data: badge = null } = useQuery(unreadInboxBadgeQuery);
   return (
     <Link to="/inbox" className={sidebarItem}>
       Inbox{" "}
-      {unread === 0 ? null : (
+      {badge === null ? null : (
         <span className="ml-auto min-w-5 rounded-full bg-focus px-1.5 text-center text-[11px] font-semibold text-primary-ink tabular-nums">
-          {unread}
+          {badge}
           <span className="sr-only"> unread</span>
         </span>
       )}
@@ -419,6 +440,11 @@ function SettingsNav({ backToApp }: { backToApp: AppPage }) {
               Applications
             </Link>
           </li>
+          <li>
+            <Link to="/settings/audit-log" className={sidebarItem}>
+              Audit log
+            </Link>
+          </li>
         </SettingsSection>
       ) : null}
       {managed.length === 0 ? null : (
@@ -494,25 +520,6 @@ function WorkspaceMenu({ workspaceName }: { workspaceName: string }) {
         <MenuItem onSelect={() => signOut.mutate()}>Sign out</MenuItem>
       </MenuContent>
     </Menu>
-  );
-}
-
-function Chevron({ className = "" }: { className?: string }) {
-  return (
-    <svg
-      viewBox="0 0 16 16"
-      aria-hidden
-      className={`size-3.5 shrink-0 ${className}`}
-    >
-      <path
-        d="m4 6 4 4 4-4"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.5"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </svg>
   );
 }
 

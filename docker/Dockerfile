@@ -1,4 +1,11 @@
-FROM node:26-slim AS build
+FROM node:26-slim AS target-base
+
+FROM --platform=$BUILDPLATFORM node:26-slim AS accounts
+COPY --from=target-base /etc/passwd /etc/group /etc/shadow /etc/gshadow /etc/sub[ug]id /target/etc/
+RUN useradd --prefix /target --uid 10001 --user-group --no-create-home --no-log-init \
+  --shell /usr/sbin/nologin resolay
+
+FROM --platform=$BUILDPLATFORM node:26-slim AS build
 RUN npm install --global pnpm@12.26.0
 WORKDIR /src
 COPY pnpm-lock.yaml pnpm-workspace.yaml ./
@@ -6,13 +13,20 @@ RUN pnpm fetch
 COPY . .
 RUN pnpm install --offline --frozen-lockfile
 RUN pnpm build
-RUN pnpm deploy --prod --filter @resolay/server /out
+RUN mkdir --parents /rootfs/usr/local/bin \
+  && ln --symbolic /app/dist/cli/main.js /rootfs/usr/local/bin/resolay-server
+ARG TARGETARCH
+RUN case "$TARGETARCH" in \
+    amd64) cpu=x64 ;; \
+    arm64) cpu=arm64 ;; \
+    *) echo "TARGETARCH is '$TARGETARCH'. This image builds for linux/amd64 and linux/arm64 with BuildKit." >&2; exit 1 ;; \
+  esac \
+  && pnpm deploy --prod --filter @resolay/server --os=linux --libc=glibc --cpu="$cpu" /rootfs/app \
+  && chmod +x /rootfs/app/dist/cli/main.js
 
-FROM node:26-slim
-RUN useradd --uid 10001 --user-group --no-create-home --shell /usr/sbin/nologin resolay
-COPY --from=build /out /app
-RUN chmod +x /app/dist/cli/main.js \
-  && ln -s /app/dist/cli/main.js /usr/local/bin/resolay-server
+FROM target-base
+COPY --from=build /rootfs/ /
+COPY --from=accounts /target/etc/passwd /target/etc/group /target/etc/shadow /target/etc/gshadow /target/etc/sub[ug]id /etc/
 USER 10001
 WORKDIR /app
 ENV NODE_ENV=production

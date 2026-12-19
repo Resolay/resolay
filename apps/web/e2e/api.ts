@@ -18,6 +18,7 @@ export function answered(page: Page, method: string, path: RegExp) {
 export async function signedInApi(credentials: {
   email: string;
   password: string;
+  code?: string;
 }): Promise<Client> {
   let session: string | null = null;
   const fetchAsBrowser: typeof fetch = async (input, init) => {

@@ -40,12 +40,13 @@ import type { AppDependencies } from "../app.ts";
 import { type AppEnv, authorizeHuman, clientInfo } from "../caller.ts";
 import { decodeCursor, pageOf } from "../pagination.ts";
 import { problem, validationProblem } from "../problem.ts";
+import { urlAllowed } from "./webhooks.ts";
 
 class SignInLockout extends Error {}
 
 export function registerIdentityProviderRoutes(
   app: OpenAPIHono<AppEnv>,
-  { db, publicUrl, secretKey }: AppDependencies,
+  { db, publicUrl, secretKey, egressAllow }: AppDependencies,
 ): void {
   app.openapi(listIdentityProviderPresetsRoute, (c) => {
     const auth = authorizeHuman(c, "admin");
@@ -87,6 +88,9 @@ export function registerIdentityProviderRoutes(
       return problem(c, "validation", { errors });
     }
     const { endpoint } = derived;
+    if (!(await urlAllowed(egressAllow, endpoint.issuer))) {
+      return problem(c, "egress-blocked");
+    }
     const config: StoredOidcConfig = {
       issuer: endpoint.issuer,
       clientId: endpoint.clientId,
@@ -96,6 +100,9 @@ export function registerIdentityProviderRoutes(
         ...preset.defaults.claims,
         ...request.claims,
       }),
+      tokenEndpointAuthMethod:
+        request.tokenEndpointAuthMethod ??
+        preset.defaults.tokenEndpointAuthMethod,
     };
     const { passwordSignIn } = request;
     try {
@@ -116,17 +123,18 @@ export function registerIdentityProviderRoutes(
             .returning(),
         );
         await audit(tx, {
-          action: "identity-provider-change",
+          action: "identityProviderChange",
           outcome: "success",
+          actorId: auth.user.id,
           userId: auth.user.id,
           providerId: row.id,
-          ip: clientInfo(c).ip,
+          client: clientInfo(c),
           detail: { change: "create", slug: row.slug },
         });
         if (passwordSignIn !== undefined) {
           const applied = await applyPasswordSignIn(tx, passwordSignIn, {
             userId: auth.user.id,
-            ip: clientInfo(c).ip,
+            client: clientInfo(c),
           });
           if (applied === "sign-in-lockout") throw new SignInLockout();
         }
@@ -149,6 +157,13 @@ export function registerIdentityProviderRoutes(
     if ("denied" in auth) return auth.denied;
     const { id } = c.req.valid("param");
     const change = c.req.valid("json");
+    const newIssuer = change.config?.issuer;
+    if (
+      newIssuer !== undefined &&
+      !(await urlAllowed(egressAllow, newIssuer))
+    ) {
+      return problem(c, "egress-blocked");
+    }
     const updated = await db.transaction(async (tx) => {
       const passwordSignIn = await lockPasswordSignIn(tx);
       const [row] = await tx
@@ -162,8 +177,14 @@ export function registerIdentityProviderRoutes(
       if (disables && !(await membersCanSignIn(tx, passwordSignIn, id))) {
         return "sign-in-lockout" as const;
       }
-      const { issuer, clientId, clientSecret, scopes, claims } =
-        change.config ?? {};
+      const {
+        issuer,
+        clientId,
+        clientSecret,
+        scopes,
+        claims,
+        tokenEndpointAuthMethod,
+      } = change.config ?? {};
       if (issuer !== undefined && issuer !== current.config.issuer) {
         const [linked] = await tx
           .select({ id: userIdentity.id })
@@ -181,6 +202,8 @@ export function registerIdentityProviderRoutes(
             ? current.config.clientSecret
             : sealClientSecret(secretKey, clientSecret),
         claims: ClaimMapping.parse({ ...current.config.claims, ...claims }),
+        tokenEndpointAuthMethod:
+          tokenEndpointAuthMethod ?? current.config.tokenEndpointAuthMethod,
       };
       const saved = one(
         await tx
@@ -196,11 +219,12 @@ export function registerIdentityProviderRoutes(
           .returning(),
       );
       await audit(tx, {
-        action: "identity-provider-change",
+        action: "identityProviderChange",
         outcome: "success",
+        actorId: auth.user.id,
         userId: auth.user.id,
         providerId: id,
-        ip: clientInfo(c).ip,
+        client: clientInfo(c),
         detail: {
           change: "update",
           slug: current.slug,
@@ -265,11 +289,12 @@ export function registerIdentityProviderRoutes(
       if (stranded > 0) return { kind: "stranding", stranded } as const;
       await tx.delete(identityProvider).where(eq(identityProvider.id, id));
       await audit(tx, {
-        action: "identity-provider-change",
+        action: "identityProviderChange",
         outcome: "success",
+        actorId: auth.user.id,
         userId: auth.user.id,
         providerId: id,
-        ip: clientInfo(c).ip,
+        client: clientInfo(c),
         detail: { change: "delete", slug: row.slug },
       });
       return { kind: "deleted" } as const;

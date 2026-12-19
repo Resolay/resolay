@@ -1,8 +1,11 @@
 node_modules/
 dist/
+docs/.vitepress/cache/
 *.tsbuildinfo
 test-results/
 playwright-report/
 .env
 .claude/settings.local.json
 .claude/worktrees/
+*.dump
+resolay-[0-9]*T[0-9]*Z-*

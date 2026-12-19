@@ -1,0 +1,31 @@
+# Events and webhooks
+
+Every change appends events to one ordered log. Each event has a `seq` that is gapless and becomes visible in commit order, so "the last `seq` I processed" is a safe cursor.
+
+- **Visibility.** A person or an agent reads events about themselves and events of the projects they belong to. A member removed from a project also reads the `project.member_removed` event about their own removal, and nothing of the project after it. Workspace admins read every event. A webhook checks this when it queues a delivery, not again when it sends. A delivery that is already queued, or a retry of one, is still sent after its owner left the project. At that time only the other tasks that the event names, such as blockers, are shown as hidden when the owner cannot read them. To stop the deliveries, pause or delete the webhook.
+- **Pull.** `GET /api/v1/events?after=<seq>&types=actor.*&limit=100` returns `{ data, lastSeq }`, filtered to what the caller may read. Pass `lastSeq` as the next `after`. Events are kept for 90 days by default. A workspace admin sets from 1 to 3650 days in **Event retention** under **Administration > Workspace**, or with `eventRetentionDays` in `PATCH /api/v1/workspace`. Asking for a pruned range answers `410` with `oldestSeq`.
+- **Push.** Admins create subscriptions with `POST /api/v1/webhooks`. A subscription receives events appended after its creation. Deliveries follow [Standard Webhooks](https://github.com/standard-webhooks/standard-webhooks), so any Standard Webhooks library verifies them with the `whsec_…` secret returned once at creation. Extra headers are `resolay-event-type`, `resolay-event-seq`, `resolay-delivery-attempt`, and `resolay-prev-seq`, the `seq` of the previous event sent to this subscription (`0` for none). The header is absent when the server cannot vouch for it, for replayed events that were never queued before, and after retention pruned events the subscription had not read yet; resynchronize from `GET /api/v1/events` then. A gap in that chain means a missed event, which `GET /api/v1/events` or `POST /api/v1/webhooks/{id}/replay` fills.
+- **Filters.** `filter.types` takes event types or globs, such as `status.*`. `filter.projectIds` limits a subscription to those projects and drops events outside projects. Both are empty by default, which sends every event the owner may read.
+- **Retries.** A `2xx` within 15 seconds counts as delivered. Other answers retry after 5 s, 5 min, 30 min, 2 h, 5 h, 10 h, 14 h, 20 h, and 24 h, ±20%, honoring `Retry-After` on `429`, `502`, and `504`. After the tenth failure the subscription is disabled as `failing`. A `410` disables it as `gone`. Both append a `webhook.disabled` event. `PATCH` with `disabledReason: null` resumes from where it stopped.
+- **Receivers** should verify the signature on the raw body, reject timestamps more than 5 minutes off, dedupe on `webhook-id`, and answer `2xx` before processing.
+
+## Outbound address rule
+
+Webhook, chat integration, and push subscription URLs and identity provider issuers follow this rule. They must use `https`, subject to the exceptions below. The server refuses to connect to loopback, private, link-local, shared, reserved, and multicast addresses:
+
+- IPv4: `0.0.0.0/8`, `10.0.0.0/8`, `100.64.0.0/10`, `127.0.0.0/8`, `169.254.0.0/16`, `172.16.0.0/12`, `192.0.0.0/24`, `192.168.0.0/16`, `198.18.0.0/15`, `224.0.0.0/4`, and `240.0.0.0/4`, also in their IPv4-mapped IPv6 forms.
+- IPv6: `::/96`, which includes `::`, `::1`, and IPv4-compatible addresses; `64:ff9b::/96` and `64:ff9b:1::/48` (NAT64); `::ffff:0:0:0/96` (IPv4-translated); `2001::/23` (protocol assignments, including Teredo); `2002::/16` (6to4); `fc00::/7`, `fe80::/10`, `fec0::/10`, and `ff00::/8`.
+
+The server checks the address it connects to on every request and when a URL or issuer is saved. Webhook, chat, and Web Push deliveries have a 15-second deadline. Chat reads up to 4 KiB of the response body. Webhook and Web Push deliveries close the response after the headers. Identity provider requests have a 10-second deadline, reject responses larger than 256 KiB, and do not follow redirects.
+
+An identity provider's issuer and the endpoints Resolay contacts directly need allow-list entries if they resolve to a private or loopback address. This covers discovery, token, userinfo when needed, and any key-set request. The authorization endpoint is a browser destination and is outside this requirement.
+
+To allow a destination on your network, list it in `RESOLAY_EGRESS_ALLOW`, comma-separated.
+
+```sh
+RESOLAY_EGRESS_ALLOW=agents.lan,*.internal,10.0.5.0/24,fd00:1::/64
+```
+
+Entries are IP addresses, CIDR blocks, exact hostnames, or `*.suffix` names. A listed delivery destination may use plain `http`. An identity provider issuer may use plain `http` only on a listed loopback host. The server refuses to start when an entry does not parse, and names it. Saving a URL or issuer the rule blocks answers `422 egress-blocked`. A blocked webhook send is recorded as a failed attempt whose `lastError` in `GET /api/v1/webhooks/{id}/deliveries` is `egress-blocked`. A stored plain `http` URL stops receiving sends when its host leaves the list.
+
+When Resolay's outbound address rule blocks an identity provider request, sign-in fails and the `ssoLogin` entry from `GET /api/v1/audit-entries` reports `egress-blocked` in `metadata.error`. For an `https` issuer, the OIDC library requires HTTPS for server requests before the outbound address check runs. If such an issuer advertises an `http` endpoint and sign-in requires a request to it, sign-in fails and `metadata.error` reports `only requests to HTTPS are allowed`.

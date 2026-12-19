@@ -12,6 +12,12 @@ import {
   setUpWorkspace,
 } from "./fixtures.ts";
 import { newTask, person, readTask } from "./task-fixtures.ts";
+import {
+  auditRows,
+  clockedWorkspace,
+  enroll,
+  signIn,
+} from "./totp-fixtures.ts";
 
 function printedPassword(output: string): string {
   return /Password: (\S+)/.exec(output)?.[1] ?? "";
@@ -91,6 +97,53 @@ describe("resolay-server admin", () => {
     await run(workspace.url, ["reset-password", "--email", "root@example.com"]);
     const me = await send(workspace.app, "GET", "/api/v1/me", { as: token });
     expect(me.status).toBe(401);
+  });
+
+  test("reset-totp turns off the break-glass admin's two-factor authentication and deletes the recovery codes, so the password alone signs in, and audits it as a shell reset", async () => {
+    const workspace = await clockedWorkspace();
+    await enroll(workspace, workspace.admin, adminPassword);
+    const root = { email: "root@example.com", password: adminPassword };
+    expect((await signIn(workspace.app, root)).status).toBe(401);
+
+    const output = await run(workspace.url, [
+      "reset-totp",
+      "--email",
+      "root@example.com",
+    ]);
+
+    expect(output).toBe(
+      "Turned off two-factor authentication for root@example.com and deleted their recovery codes.\n",
+    );
+    const { rows } = await workspace.pool.query(
+      "SELECT (SELECT count(*)::int FROM user_totp) AS totp, (SELECT count(*)::int FROM user_recovery_code) AS recovery_codes",
+    );
+    expect(rows).toEqual([{ totp: 0, recovery_codes: 0 }]);
+    const signedIn = await signIn(workspace.app, root);
+    expect(signedIn.status, JSON.stringify(signedIn.body)).toBe(200);
+    expect(await auditRows(workspace, "totpReset")).toEqual([
+      {
+        outcome: "success",
+        user_id: (signedIn.body as { id: string }).id,
+        detail: { via: "shell" },
+      },
+    ]);
+  });
+
+  test("reset-totp refuses an unknown email and a user whose two-factor authentication is off, and writes no audit row", async () => {
+    const workspace = await setUpWorkspace();
+    await expect(
+      run(workspace.url, ["reset-totp", "--email", "nobody@example.com"]),
+    ).rejects.toThrow(
+      new UsageError("No user has the email nobody@example.com."),
+    );
+    await expect(
+      run(workspace.url, ["reset-totp", "--email", "root@example.com"]),
+    ).rejects.toThrow(
+      new UsageError(
+        "root@example.com does not have two-factor authentication on.",
+      ),
+    );
+    expect(await auditRows(workspace, "totpReset")).toEqual([]);
   });
 
   test("transfer-break-glass refuses a user with a linked SSO identity and changes nothing", async () => {

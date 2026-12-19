@@ -1,6 +1,6 @@
 {
   "name": "@resolay/server",
-  "version": "0.2.0",
+  "version": "0.4.0",
   "private": true,
   "license": "Apache-2.0",
   "type": "module",
@@ -17,8 +17,11 @@
   "dependencies": {
     "@hono/node-server": "2.1.11",
     "@hono/zod-openapi": "1.6.4",
+    "@modelcontextprotocol/sdk": "1.32.2",
     "@node-rs/argon2": "2.2.2",
+    "@resolay/mcp": "workspace:*",
     "@resolay/schema": "workspace:*",
+    "@resolay/sdk": "workspace:*",
     "@resolay/web": "workspace:*",
     "drizzle-orm": "0.45.4",
     "hono": "4.13.23",
@@ -29,9 +32,6 @@
     "zod": "4.6.7"
   },
   "devDependencies": {
-    "@modelcontextprotocol/sdk": "1.32.2",
-    "@resolay/mcp": "workspace:*",
-    "@resolay/sdk": "workspace:*",
     "@types/pg": "8.23.1",
     "drizzle-kit": "0.31.11",
     "embedded-postgres": "18.7.0-beta.19",

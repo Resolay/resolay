@@ -144,7 +144,7 @@ test("an admin creates a webhook to a local receiver and sees its signing secret
       .click();
     const rotate = page.getByRole("dialog", { name: "Rotate signing secret" });
     await expect(rotate).toContainText(
-      "For 24 hours every delivery is signed with both the new and the old secret",
+      "For 24 hours the old secret also signs deliveries when the server can open it.",
     );
     await rotate.getByRole("button", { name: "Rotate secret" }).click();
     await expect(rotate).toHaveCount(0);
@@ -153,7 +153,7 @@ test("an admin creates a webhook to a local receiver and sees its signing secret
     await expect(
       page.getByRole("status", { name: "Signing secret" }),
     ).toContainText(
-      "For the next 24 hours deliveries are signed with both the new and the old secret.",
+      "For the next 24 hours the old secret also signs deliveries when the server can open it.",
     );
 
     await deliveries.getByRole("button", { name: "Replay…" }).click();
