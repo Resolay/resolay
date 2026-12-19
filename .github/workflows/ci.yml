@@ -97,6 +97,17 @@ jobs:
           push: false
           cache-from: type=gha
           cache-to: type=gha,mode=max
+      - name: Build the linux/arm64 image without emulation
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: docker/Dockerfile
+          platforms: linux/arm64
+          tags: resolay:linux-arm64
+          load: true
+          push: false
+      - name: Both images carry the resolay user, the entrypoint and their own platform's native modules
+        run: scripts/image-layout.sh ghcr.io/resolay/resolay:latest resolay:linux-arm64
       - name: docker compose up reaches readiness
         run: scripts/compose-smoke.sh
       - uses: actions/setup-node@v7
@@ -140,7 +151,7 @@ jobs:
         with:
           context: .
           file: docker/Dockerfile
-          platforms: linux/amd64
+          platforms: linux/amd64,linux/arm64
           tags: ${{ steps.metadata.outputs.tags }}
           labels: ${{ steps.metadata.outputs.labels }}
           push: true
