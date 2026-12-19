@@ -231,7 +231,7 @@ export const validationResponse = {
 };
 
 export const BodyTooLargeProblem = problemFields("body-too-large")
-  .extend({ maxBytes: z.number().int() })
+  .extend({ maxBytes: z.number().int().positive() })
   .openapi("BodyTooLargeProblem");
 export type BodyTooLargeProblem = z.infer<typeof BodyTooLargeProblem>;
 
