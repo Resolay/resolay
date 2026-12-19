@@ -1,12 +1,25 @@
-import type { AuditEntry, AuditEntryType } from "@resolay/schema";
+import {
+  type AuditEntry,
+  type AuditEntryType,
+  ValidationProblem,
+} from "@resolay/schema";
+import { isProblem } from "@resolay/sdk";
 import {
   type QueryClient,
-  useSuspenseInfiniteQuery,
+  useInfiniteQuery,
+  useQueryClient,
   useSuspenseQuery,
 } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { DropdownMenu } from "radix-ui";
-import { Fragment, useId } from "react";
+import {
+  Fragment,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import {
   actorsQuery,
   auditEntriesQuery,
@@ -51,8 +64,14 @@ export async function loadAuditLog(
 ): Promise<void> {
   const me = await queryClient.ensureQueryData(meQuery);
   if (me.role !== "admin") return;
+  try {
+    await queryClient.ensureInfiniteQueryData(auditEntriesQuery(query));
+  } catch (error) {
+    if (!isProblem(error) || error.status !== 403) throw error;
+    void queryClient.invalidateQueries({ queryKey: meQuery.queryKey });
+    return;
+  }
   await Promise.all([
-    queryClient.ensureInfiniteQueryData(auditEntriesQuery(query)),
     queryClient.ensureQueryData(auditEntryTypesQuery),
     queryClient.ensureQueryData(usersQuery),
     queryClient.ensureQueryData(actorsQuery),
@@ -60,9 +79,32 @@ export async function loadAuditLog(
   ]);
 }
 
+function useAuditEntries(search: AuditLogSearch) {
+  return useInfiniteQuery({
+    ...auditEntriesQuery(auditEntriesQueryOf(search)),
+    retryOnMount: false,
+  });
+}
+
 export function AuditLogScreen({ search }: { search: AuditLogSearch }) {
   const { data: me } = useSuspenseQuery(meQuery);
-  return me.role === "admin" ? <AuditLog search={search} /> : <NotFound />;
+  return me.role === "admin" ? (
+    <AuthorizedAuditLog search={search} />
+  ) : (
+    <NotFound />
+  );
+}
+
+function AuthorizedAuditLog({ search }: { search: AuditLogSearch }) {
+  const queryClient = useQueryClient();
+  const entries = useAuditEntries(search);
+  const forbidden = isProblem(entries.error) && entries.error.status === 403;
+  useEffect(() => {
+    if (forbidden)
+      void queryClient.invalidateQueries({ queryKey: meQuery.queryKey });
+  }, [forbidden, queryClient]);
+  if (forbidden) return <NotFound />;
+  return <AuditLog search={search} entries={entries} />;
 }
 
 type FilterChange = { [Filter in keyof AuditLogSearch]?: unknown };
@@ -73,7 +115,13 @@ type ChangeFilter = (
 
 const lastCalendarDay = "9999-12-31";
 
-function AuditLog({ search }: { search: AuditLogSearch }) {
+function AuditLog({
+  search,
+  entries,
+}: {
+  search: AuditLogSearch;
+  entries: ReturnType<typeof useAuditEntries>;
+}) {
   const navigate = useNavigate({ from: "/settings/audit-log" });
   const change: ChangeFilter = (changeOf) => {
     void navigate({
@@ -126,7 +174,7 @@ function AuditLog({ search }: { search: AuditLogSearch }) {
           <SwitchTrack on={search.hideSignIns === true} />
         </button>
       </fieldset>
-      <Entries search={search} />
+      <Entries search={search} entries={entries} />
     </div>
   );
 }
@@ -142,10 +190,15 @@ function TypeFilter({
   const chosen = auditTypesOf(search.type);
   const id = useId();
 
-  function choose(type: AuditEntryType, checked: boolean) {
+  function choose(type: AuditEntryType) {
     change((latest) => {
-      const others = auditTypesOf(latest.type).filter((each) => each !== type);
-      return { type: (checked ? [...others, type] : others).join(",") };
+      const selected = auditTypesOf(latest.type);
+      return {
+        type: (selected.includes(type)
+          ? selected.filter((each) => each !== type)
+          : [...selected, type]
+        ).join(","),
+      };
     });
   }
 
@@ -174,7 +227,7 @@ function TypeFilter({
             <DropdownMenu.CheckboxItem
               key={type}
               checked={chosen.includes(type)}
-              onCheckedChange={(checked) => choose(type, checked)}
+              onCheckedChange={() => choose(type)}
               onSelect={keepMenuOpen}
               aria-labelledby={`${id}-${type}`}
               aria-describedby={`${id}-${type}-description`}
@@ -240,27 +293,77 @@ function useNames(): ReadonlyMap<string, string> {
   const { data: users } = useSuspenseQuery(usersQuery);
   const { data: actors } = useSuspenseQuery(actorsQuery);
   const { data: providers } = useSuspenseQuery(identityProvidersQuery);
-  return new Map(
-    [...users, ...actors, ...providers].map(({ id, displayName }) => [
-      id,
-      displayName,
-    ]),
-  );
+  return new Map<string, string>([
+    ...[...users, ...actors].map(
+      ({ id, displayName, handle }) =>
+        [id, `${displayName} (@${handle})`] as const,
+    ),
+    ...providers.map(
+      ({ id, displayName, slug }) => [id, `${displayName} (${slug})`] as const,
+    ),
+  ]);
 }
 
 const cell = "px-2 py-2 align-top font-normal @xl:px-3";
 const wideOnly = "hidden @xl:table-cell";
 
-function Entries({ search }: { search: AuditLogSearch }) {
-  const entries = useSuspenseInfiniteQuery(
-    auditEntriesQuery(auditEntriesQueryOf(search)),
-  );
+function Entries({
+  search,
+  entries,
+}: {
+  search: AuditLogSearch;
+  entries: ReturnType<typeof useAuditEntries>;
+}) {
+  const queryClient = useQueryClient();
+  const options = auditEntriesQuery(auditEntriesQueryOf(search));
+  const validation = isProblem(entries.error, "validation")
+    ? ValidationProblem.safeParse(entries.error.problem)
+    : null;
+  const expired =
+    validation?.success === true &&
+    validation.data.errors.some(
+      (issue) => issue.in === "query" && issue.pointer === "/cursor",
+    );
+  const [added, setAdded] = useState<{
+    count: number;
+    first: string | undefined;
+    focus: boolean;
+  } | null>(null);
+  const tableRef = useRef<HTMLTableElement>(null);
+  useLayoutEffect(() => {
+    if (added?.focus && added.first) {
+      tableRef.current
+        ?.querySelector<HTMLElement>(`[data-entry-id="${added.first}"]`)
+        ?.focus();
+    }
+  }, [added]);
   const { data: types } = useSuspenseQuery(auditEntryTypesQuery);
   const descriptions = new Map(
     types.map(({ type, description }) => [type, description]),
   );
   const names = useNames();
-  const shown = entries.data.pages.flatMap((page) => page.data);
+  const shown = entries.data?.pages.flatMap((page) => page.data) ?? [];
+  async function loadMore(button: HTMLButtonElement) {
+    const hadFocus = document.activeElement === button;
+    setAdded(null);
+    const result = await entries.fetchNextPage({ cancelRefetch: false });
+    if (result.isFetchNextPageError) return;
+    const newRows =
+      result.data?.pages.flatMap((page) => page.data).slice(shown.length) ?? [];
+    setAdded({
+      count: newRows.length,
+      first: newRows[0]?.id,
+      focus:
+        !result.hasNextPage &&
+        hadFocus &&
+        (document.activeElement === button ||
+          document.activeElement === document.body),
+    });
+  }
+
+  if (entries.isPending) return null;
+  if (entries.isError && entries.data === undefined)
+    return <FormAlert>{entries.error.message}</FormAlert>;
   if (shown.length === 0) {
     return !hasAuditLogFilter(search) ? (
       <EmptyState title="No audit entries">
@@ -275,7 +378,11 @@ function Entries({ search }: { search: AuditLogSearch }) {
   return (
     <div className="@container grid gap-3">
       <div className={`${rows} overflow-x-auto`}>
-        <table aria-label="Audit log" className="w-full text-left text-[13px]">
+        <table
+          ref={tableRef}
+          aria-label="Audit log"
+          className="w-full text-left text-[13px]"
+        >
           <thead className="text-xs text-ink-muted">
             <tr className="border-line border-b">
               <th className={cell}>Time</th>
@@ -297,18 +404,43 @@ function Entries({ search }: { search: AuditLogSearch }) {
           </tbody>
         </table>
       </div>
+      <div className="sr-only" aria-live="polite">
+        {added === null
+          ? ""
+          : `${added.count} ${added.count === 1 ? "entry" : "entries"} added.`}
+      </div>
       {entries.isFetchNextPageError ? (
         <FormAlert>
           <span className="flex flex-wrap items-center gap-x-3 gap-y-2">
-            {entries.error?.message}
-            <Button onClick={() => entries.fetchNextPage()}>Try again</Button>
+            {expired
+              ? "The list changed. Reload from the first page to see the current entries."
+              : entries.error?.message}
+            {expired ? (
+              <Button
+                onClick={() =>
+                  void queryClient.resetQueries({
+                    queryKey: options.queryKey,
+                    exact: true,
+                  })
+                }
+              >
+                Reload from first page
+              </Button>
+            ) : (
+              <Button
+                disabled={entries.isFetching}
+                onClick={(event) => void loadMore(event.currentTarget)}
+              >
+                Try again
+              </Button>
+            )}
           </span>
         </FormAlert>
       ) : entries.hasNextPage ? (
         <div>
           <Button
-            disabled={entries.isFetchingNextPage}
-            onClick={() => entries.fetchNextPage()}
+            disabled={entries.isFetching}
+            onClick={(event) => void loadMore(event.currentTarget)}
           >
             Load more
           </Button>
@@ -344,9 +476,13 @@ function EntryRow({
 }) {
   const outcome = outcomeOf(entry.metadata);
   return (
-    <tr className="border-line border-b last:border-b-0">
+    <tr
+      data-entry-id={entry.id}
+      tabIndex={-1}
+      className="border-line border-b last:border-b-0"
+    >
       <td className={`${cell} @xl:whitespace-nowrap`}>
-        <When at={entry.createdAt} />
+        <When at={entry.createdAt} className="text-ink-muted" />
       </td>
       <td className={`${cell} font-mono text-xs @xl:[&_wbr]:hidden`}>
         <span title={description}>

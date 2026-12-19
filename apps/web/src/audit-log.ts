@@ -60,7 +60,11 @@ export function auditLogSearchOf(
   const types = auditTypesOf(search.type);
   return {
     type: types.length > 0 ? types.join(",") : undefined,
-    actor: ActorId.safeParse(search.actor).data,
+    actor: ActorId.safeParse(
+      typeof search.actor === "string"
+        ? search.actor.toLowerCase()
+        : search.actor,
+    ).data,
     from: isCalendarDay(search.from) ? search.from : undefined,
     to: isCalendarDay(search.to) ? search.to : undefined,
     hideSignIns:

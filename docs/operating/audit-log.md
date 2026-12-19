@@ -4,7 +4,7 @@ Resolay records sign-ins, sign-outs, account and sign-in setting changes, and th
 
 ## Web app
 
-Workspace admins can read the same entries in the web app under **Settings > Audit log**. See [Web app](../guide/web-app.md) for the page's columns and filters.
+Workspace admins can read the same entries in the web app under **Settings > Administration > Audit log**. See [Web app](../guide/web-app.md) for the page's columns and filters.
 
 ## Who can read it
 

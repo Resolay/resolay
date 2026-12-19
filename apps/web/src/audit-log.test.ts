@@ -26,6 +26,10 @@ describe("the audit log search in the URL", () => {
     ).toEqual({ actor: adaId, from: "2026-12-01", to: "2026-12-19" });
   });
 
+  test("lowercases a valid uppercase actor UUID", () => {
+    expect(auditLogSearchOf({ actor: adaId.toUpperCase() }).actor).toBe(adaId);
+  });
+
   test("drops a type list with no known type, an actor that is not a UUID, and dates that are not real YYYY-MM-DD days", () => {
     expect(
       auditLogSearchOf({
@@ -238,8 +242,8 @@ describe("the audit entries query of a search", () => {
 
 describe("the metadata of an entry", () => {
   const names = new Map([
-    [adaId, "Ada Admin"],
-    [providerId, "Okta"],
+    [adaId, "Ada Admin (@ada)"],
+    [providerId, "Example IdP (example-idp)"],
   ]);
 
   test("lists every key but the outcome in the API's order, with the API's key names", () => {
@@ -258,11 +262,11 @@ describe("the metadata of an entry", () => {
     ]);
   });
 
-  test("shows the name of the person in userId and of the provider in providerId when the workspace knows them, and the ID otherwise", () => {
+  test("shows the name and handle or slug for known people and providers, and the raw ID otherwise", () => {
     expect(
       metadataFieldsOf(
         {
-          subject: "ada-at-okta",
+          subject: "ada-at-example-idp",
           outcome: "success",
           userId: adaId,
           providerId,
@@ -270,9 +274,9 @@ describe("the metadata of an entry", () => {
         names,
       ),
     ).toEqual([
-      { key: "subject", value: "ada-at-okta" },
-      { key: "userId", value: "Ada Admin" },
-      { key: "providerId", value: "Okta" },
+      { key: "subject", value: "ada-at-example-idp" },
+      { key: "userId", value: "Ada Admin (@ada)" },
+      { key: "providerId", value: "Example IdP (example-idp)" },
     ]);
     expect(
       metadataFieldsOf(
@@ -283,6 +287,9 @@ describe("the metadata of an entry", () => {
       { key: "role", value: "admin" },
       { key: "userId", value: graceId },
     ]);
+    expect(metadataFieldsOf({ providerId: graceId }, names)).toEqual([
+      { key: "providerId", value: graceId },
+    ]);
   });
 
   test("shows a list as its items joined by commas, an object as compact JSON, and numbers, booleans, and null as written", () => {
@@ -291,7 +298,7 @@ describe("the metadata of an entry", () => {
         {
           fields: ["displayName", "issuer"],
           configFields: [],
-          detail: { change: "update", slug: "okta" },
+          detail: { change: "update", slug: "example-idp" },
           limit: 10,
           deactivated: false,
           error: null,
@@ -301,7 +308,7 @@ describe("the metadata of an entry", () => {
     ).toEqual([
       { key: "fields", value: "displayName, issuer" },
       { key: "configFields", value: "" },
-      { key: "detail", value: '{"change":"update","slug":"okta"}' },
+      { key: "detail", value: '{"change":"update","slug":"example-idp"}' },
       { key: "limit", value: "10" },
       { key: "deactivated", value: "false" },
       { key: "error", value: "null" },
