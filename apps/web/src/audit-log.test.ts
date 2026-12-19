@@ -3,6 +3,7 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import {
   auditEntriesQueryOf,
   auditLogSearchOf,
+  hasAuditLogFilter,
   metadataFieldsOf,
   outcomeLabels,
   outcomeOf,
@@ -62,6 +63,60 @@ describe("the audit log search in the URL", () => {
     ).toEqual({});
   });
 
+  test("names every filter, undefined when dropped, so no raw URL value survives beside the validated search", () => {
+    expect(
+      auditLogSearchOf({
+        type: "bogus",
+        actor: "bad",
+        from: "soon",
+        to: "2026-13-01",
+        hideSignIns: "no",
+      }),
+    ).toStrictEqual({
+      type: undefined,
+      actor: undefined,
+      from: undefined,
+      to: undefined,
+      hideSignIns: undefined,
+    });
+  });
+
+  test("ignores a parameter given more than once", () => {
+    expect(
+      auditLogSearchOf({
+        type: ["login", "logout"],
+        actor: [adaId, graceId],
+        from: ["2026-12-01", "2026-12-02"],
+        to: ["2026-12-01", "2026-12-02"],
+        hideSignIns: [true, true],
+      }),
+    ).toEqual({});
+  });
+
+  test("leaves Hide sign-ins off for no, 0, and false, and the API query then asks for sign-ins too", () => {
+    for (const off of ["no", "0", 0, "false", false]) {
+      const search = auditLogSearchOf({ hideSignIns: off });
+      expect(search.hideSignIns).toBeUndefined();
+      expect(auditEntriesQueryOf(search)).toEqual({});
+    }
+  });
+
+  test("drops year 0000, which no calendar has, and keeps years 0001 and 9999", () => {
+    expect(auditLogSearchOf({ from: "0000-06-01", to: "0000-12-31" })).toEqual(
+      {},
+    );
+    expect(auditLogSearchOf({ from: "0001-01-01", to: "9999-12-31" })).toEqual({
+      from: "0001-01-01",
+      to: "9999-12-31",
+    });
+  });
+
+  test("has a filter only when one is set", () => {
+    expect(hasAuditLogFilter(auditLogSearchOf({ actor: "bad" }))).toBe(false);
+    expect(hasAuditLogFilter({})).toBe(false);
+    expect(hasAuditLogFilter(auditLogSearchOf({ type: "login" }))).toBe(true);
+  });
+
   test("drops parameters the page has no control for", () => {
     expect(
       auditLogSearchOf({ limit: 200, cursor: adaId, ip: "127.0.0.1" }),
@@ -96,12 +151,12 @@ describe("the audit entries query of a search", () => {
     });
   });
 
-  test("From starts at local midnight of its day and To ends at local midnight after its day, so both days are included", () => {
+  test("From starts one microsecond before local midnight of its day and To ends at local midnight after its day, so both days are included", () => {
     inTimeZone("Asia/Tokyo");
     expect(
       auditEntriesQueryOf({ from: "2026-12-01", to: "2026-12-19" }),
     ).toEqual({
-      createdAfter: "2026-11-30T15:00:00.000Z",
+      createdAfter: "2026-11-30T14:59:59.999999Z",
       createdBefore: "2026-12-19T15:00:00.000Z",
     });
     expect(auditEntriesQueryOf({ to: "2026-12-31" })).toEqual({
@@ -114,15 +169,51 @@ describe("the audit entries query of a search", () => {
     expect(
       auditEntriesQueryOf({ from: "2026-03-08", to: "2026-03-08" }),
     ).toEqual({
-      createdAfter: "2026-03-08T05:00:00.000Z",
+      createdAfter: "2026-03-08T04:59:59.999999Z",
       createdBefore: "2026-03-09T04:00:00.000Z",
     });
     expect(
       auditEntriesQueryOf({ from: "2026-11-01", to: "2026-11-01" }),
     ).toEqual({
-      createdAfter: "2026-11-01T04:00:00.000Z",
+      createdAfter: "2026-11-01T03:59:59.999999Z",
       createdBefore: "2026-11-02T05:00:00.000Z",
     });
+  });
+
+  test("an entry stamped at exactly local midnight of From is after the bound the API compares with, so it is included", () => {
+    inTimeZone("Asia/Tokyo");
+    const { createdAfter } = auditEntriesQueryOf({ from: "2026-12-01" });
+    const localMidnightOfFrom = "2026-11-30T15:00:00.000000Z";
+    expect(createdAfter).toBe("2026-11-30T14:59:59.999999Z");
+    expect(String(createdAfter) < localMidnightOfFrom).toBe(true);
+  });
+
+  test("where clocks move forward at midnight, the day starts at its first instant and To ends at the next day's midnight, not an hour into it", () => {
+    inTimeZone("America/Santiago");
+    expect(
+      auditEntriesQueryOf({ from: "2026-09-06", to: "2026-09-06" }),
+    ).toEqual({
+      createdAfter: "2026-09-06T03:59:59.999999Z",
+      createdBefore: "2026-09-07T03:00:00.000Z",
+    });
+    expect(auditEntriesQueryOf({ to: "2026-09-05" })).toEqual({
+      createdBefore: "2026-09-06T04:00:00.000Z",
+    });
+  });
+
+  test("leaves out a bound that falls outside the years 0001 to 9999, which no entry lies beyond", () => {
+    inTimeZone("UTC");
+    expect(
+      auditEntriesQueryOf({ from: "0001-01-01", to: "9999-12-31" }),
+    ).toEqual({});
+    expect(
+      auditEntriesQueryOf({ from: "0001-01-02", to: "9999-12-30" }),
+    ).toEqual({
+      createdAfter: "0001-01-01T23:59:59.999999Z",
+      createdBefore: "9999-12-31T00:00:00.000Z",
+    });
+    inTimeZone("Asia/Tokyo");
+    expect(auditEntriesQueryOf({ from: "0001-01-01" })).toEqual({});
   });
 
   test("a year before 100, as a date field gives it while a year is typed, stays that year", () => {
@@ -133,7 +224,7 @@ describe("the audit entries query of a search", () => {
     expect(
       auditEntriesQueryOf({ from: "0099-12-31", to: "0099-12-31" }),
     ).toEqual({
-      createdAfter: "0099-12-31T00:00:00.000Z",
+      createdAfter: "0099-12-30T23:59:59.999999Z",
       createdBefore: "0100-01-01T00:00:00.000Z",
     });
   });

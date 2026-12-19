@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { type Project, updateUserRoute } from "@resolay/schema";
 import type { Client } from "@resolay/sdk";
@@ -237,25 +238,106 @@ test("Hide sign-ins leaves out a person's successful sign-in and keeps their fai
   await expect(theirs).toHaveCount(2);
 });
 
-test("Load more shows the entries past the first 50 until none are left, and a page that fails to load shows an error with Try again", async ({
+test("a URL with a malformed actor, type, or date, a repeated parameter, or a hideSignIns that is not true opens the page with that filter ignored, the switch off, and no such filter sent to the API", async ({
+  page,
+}) => {
+  const { changer } = await aRoleChange();
+  const sent: { filters: string[]; status: number }[] = [];
+  page.on("response", (response) => {
+    const url = new URL(response.url());
+    if (url.pathname !== "/api/v1/audit-entries") return;
+    sent.push({
+      filters: [...url.searchParams.keys()],
+      status: response.status(),
+    });
+  });
+  await signIn(page, admin);
+  for (const search of [
+    "?actor=bad&type=bogus&from=soon&to=2026-13-01&hideSignIns=no",
+    "?hideSignIns=0",
+    "?hideSignIns=false",
+    `?actor=${changer.user.id}&actor=${changer.user.id}&from=2026-12-01&from=2026-12-02`,
+  ]) {
+    sent.length = 0;
+    const table = await openAuditLog(page, search);
+    await expect(entriesIn(table).first()).toBeVisible();
+    await expect(
+      page.getByRole("switch", { name: "Hide sign-ins" }),
+    ).not.toBeChecked();
+    await expect(page.getByLabel("Person", { exact: true })).toHaveValue("");
+    await expect(page.getByRole("button", { name: /^Type / })).toHaveText(
+      "All types",
+    );
+    await expect(page.getByLabel("From", { exact: true })).toHaveValue("");
+    expect(sent).toEqual([{ filters: [], status: 200 }]);
+  }
+});
+
+test("an actor in the URL who is not a person of the workspace shows as Unknown person in the Person filter, and All people removes the filter", async ({
+  page,
+}) => {
+  await aRoleChange();
+  const stranger = randomUUID();
+  await signIn(page, admin);
+  await page.goto(`/settings/audit-log?actor=${stranger}`);
+  const person = page.getByLabel("Person", { exact: true });
+  await expect(person).toHaveValue(stranger);
+  await expect(person.locator("option:checked")).toHaveText("Unknown person");
+  await expect(
+    page.getByText("No audit entries match the filters"),
+  ).toBeVisible();
+
+  await person.selectOption({ label: "All people" });
+  await expect(page).toHaveURL("/settings/audit-log");
+  await expect(
+    person.getByRole("option", { name: "Unknown person" }),
+  ).toHaveCount(0);
+  await expect(
+    entriesIn(page.getByRole("table", { name: "Audit log" })).first(),
+  ).toBeVisible();
+});
+
+function escaped(text: string) {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+test("Load more adds the entries past the first 50 so that every entry shows once, newest first, across the page boundary, and a page that fails to load shows an error with Try again", async ({
   page,
 }) => {
   const { api, project } = await workspace();
   const changer = await newAdmin(api, project);
-  const changed = await newReader(api, project);
-  for (let change = 0; change <= 50; change++) {
-    await changer.api.request(updateUserRoute, {
-      params: { id: changed.user.id },
-      body: { role: change % 2 === 0 ? "admin" : "member" },
-    });
+  const changesPerPerson = [
+    { body: { role: "admin" }, shown: "role: admin" },
+    { body: { deactivated: true }, shown: "deactivated: true" },
+    { body: { deactivated: false }, shown: "deactivated: false" },
+    { body: { role: "member" }, shown: "role: member" },
+  ] as const;
+  const oldestFirst: RegExp[] = [];
+  for (let person = 0; person < 13; person++) {
+    const changed = await newReader(api, project);
+    for (const { body, shown } of changesPerPerson) {
+      await changer.api.request(updateUserRoute, {
+        params: { id: changed.user.id },
+        body,
+      });
+      oldestFirst.push(
+        new RegExp(
+          `${shown}userId: ${escaped(changed.user.displayName)}(IP:|$)`,
+        ),
+      );
+    }
   }
+  const newestFirst = oldestFirst.toReversed();
+  expect(newestFirst).toHaveLength(52);
   await signIn(page, admin);
   const table = await openAuditLog(
     page,
     `?type=userUpdate&actor=${changer.user.id}`,
   );
   const entries = entriesIn(table);
-  await expect(entries).toHaveCount(50);
+  await expect(cellOf(entries, "Metadata")).toHaveText(
+    newestFirst.slice(0, 50),
+  );
   const loadMore = page.getByRole("button", { name: "Load more" });
 
   const laterPage = /\/api\/v1\/audit-entries\?.*cursor=/;
@@ -268,10 +350,9 @@ test("Load more shows the entries past the first 50 until none are left, and a p
 
   await page.unroute(laterPage);
   await tryAgain.click();
-  await expect(entries).toHaveCount(51);
+  await expect(cellOf(entries, "Metadata")).toHaveText(newestFirst);
   await expect(failed).toHaveCount(0);
   await expect(loadMore).toHaveCount(0);
-  await expect(cellOf(entries, "Metadata").last()).toContainText("role: admin");
 });
 
 test("a member's settings have no Audit log item, and the Audit log URL shows Not found inside the settings without asking for audit entries", async ({

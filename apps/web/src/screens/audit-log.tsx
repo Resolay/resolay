@@ -22,6 +22,7 @@ import {
   auditEntriesQueryOf,
   auditLogSearchOf,
   auditTypesOf,
+  hasAuditLogFilter,
   metadataFieldsOf,
   outcomeLabels,
   outcomeOf,
@@ -220,6 +221,10 @@ function PersonFilter({
         }}
       >
         <option value="">All people</option>
+        {search.actor === undefined ||
+        people.some((person) => person.id === search.actor) ? null : (
+          <option value={search.actor}>Unknown person</option>
+        )}
         {people.map((person) => (
           <option key={person.id} value={person.id}>
             {person.displayName} (@{person.handle})
@@ -256,7 +261,7 @@ function Entries({ search }: { search: AuditLogSearch }) {
   const names = useNames();
   const shown = entries.data.pages.flatMap((page) => page.data);
   if (shown.length === 0) {
-    return Object.keys(search).length === 0 ? (
+    return !hasAuditLogFilter(search) ? (
       <EmptyState title="No audit entries">
         Sign-ins and changes by admins appear here.
       </EmptyState>
