@@ -208,11 +208,6 @@ export function registerTotpRoutes(
       return problem(c, "validation", { errors: unusableEnrollmentToken });
     }
     const outcome = await db.transaction(async (tx) => {
-      const [enabled] = await tx
-        .select({ userId: userTotp.userId })
-        .from(userTotp)
-        .where(eq(userTotp.userId, userId));
-      if (enabled) return { outcome: "totp-enabled" } as const;
       const step = confirmedStep(secret, code, at);
       if (step === null) return { outcome: "invalid" } as const;
       const recoveryCodes = await enableTotp(

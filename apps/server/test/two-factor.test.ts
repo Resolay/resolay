@@ -360,18 +360,20 @@ describe("signing in with two-factor authentication", () => {
     expect(both.map((sent) => sent.status).sort()).toEqual([200, 401]);
   });
 
-  test("a code from two steps back is refused, and a code from the step before is accepted", async () => {
+  test("a code from two steps back or from the next step is refused, and a code from the step before is accepted", async () => {
     const workspace = await clockedWorkspace();
     const { secret } = await enroll(workspace, workspace.admin, adminPassword);
     passSteps(workspace.clock, 3);
-    refusedWith(
-      await signIn(workspace.app, {
-        ...root,
-        code: codeAt(secret, workspace.clock.now, -2),
-      }),
-      401,
-      "invalid-credentials",
-    );
+    for (const stepsLater of [-2, 1]) {
+      refusedWith(
+        await signIn(workspace.app, {
+          ...root,
+          code: codeAt(secret, workspace.clock.now, stepsLater),
+        }),
+        401,
+        "invalid-credentials",
+      );
+    }
     const previous = await signIn(workspace.app, {
       ...root,
       code: codeAt(secret, workspace.clock.now, -1),

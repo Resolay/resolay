@@ -9,10 +9,10 @@ import { sha256 } from "./secrets.ts";
 export const totpDigits = 6;
 export const totpStepSeconds = 30;
 export const totpSecretBytes = 20;
-export const totpAcceptedPreviousSteps = 1;
+const totpAcceptedPreviousSteps = 1;
 export const enrollmentLifetimeMinutes = 10;
 export const recoveryCodeCount = 10;
-export const recoveryCodeLength = 10;
+const recoveryCodeLength = 10;
 const issuer = "Resolay";
 const enrollmentPurpose = "totp-enrollment";
 

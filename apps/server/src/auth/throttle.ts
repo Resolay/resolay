@@ -22,7 +22,7 @@ type FailureLimit = keyof typeof failureLimits;
 
 export const accountFailureLimit = 10;
 
-export type AccountFailureReason = "totp" | "password";
+type AccountFailureReason = "totp" | "password";
 
 export const failureWindowMinutes = 15;
 
