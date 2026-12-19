@@ -30,6 +30,8 @@ type Overlay =
 
 type PageCommands = { group: string; commands: () => Command[] };
 
+type AfterClose = () => void | Promise<void>;
+
 type Host = {
   canCreate: boolean;
   openCommandMenu: () => void;
@@ -81,7 +83,7 @@ export function CommandHost({ children }: { children: ReactNode }) {
   const [overlay, setOverlay] = useState<Overlay>({ kind: "closed" });
   const current = useRef(overlay);
   const invoker = useRef<HTMLElement | null>(null);
-  const afterClose = useRef<(() => void) | null>(null);
+  const afterClose = useRef<AfterClose | null>(null);
   const pageCommands = useRef(new Set<PageCommands>());
   const composeProjects = useRef<ProjectId[]>([]);
   const canCreate = projects.length > 0;
@@ -98,13 +100,13 @@ export function CommandHost({ children }: { children: ReactNode }) {
     setOverlay(next);
   }
 
-  function close(then: (() => void) | null = null) {
+  function close(then: AfterClose | null = null) {
     afterClose.current = then;
     current.current = { kind: "closed" };
     setOverlay(current.current);
   }
 
-  function settleFocus(event: Event) {
+  async function settleFocus(event: Event) {
     event.preventDefault();
     if (current.current.kind !== "closed") return;
     const then = afterClose.current;
@@ -113,7 +115,7 @@ export function CommandHost({ children }: { children: ReactNode }) {
       focusAfterDismissal(invoker.current);
       return;
     }
-    then();
+    await then();
     requestAnimationFrame(() => {
       if (document.activeElement === document.body) {
         focusAfterDismissal(invoker.current);
@@ -161,8 +163,7 @@ export function CommandHost({ children }: { children: ReactNode }) {
 
   const value = useMemo(() => ({ ...host, canCreate }), [host, canCreate]);
 
-  const afterClosing = (go: () => Promise<void>) => () =>
-    close(() => void go());
+  const afterClosing = (go: () => Promise<void>) => () => close(go);
 
   function commandGroups(): CommandGroup[] {
     const go = (to: string) => afterClosing(() => navigate({ to }));
@@ -258,13 +259,11 @@ export function CommandHost({ children }: { children: ReactNode }) {
         ) : overlay.kind === "composer" ? (
           <TaskComposeDialog
             context={overlay.context}
-            onCreated={(identifier) => {
-              close(() => {});
-              void navigate({
-                to: "/tasks/$identifier",
-                params: { identifier },
-              });
-            }}
+            onCreated={(identifier) =>
+              close(() =>
+                navigate({ to: "/tasks/$identifier", params: { identifier } }),
+              )
+            }
             onDiscard={() => close()}
             onCloseAutoFocus={settleFocus}
           />
