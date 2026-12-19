@@ -1,0 +1,49 @@
+# SDK
+
+`@resolay/sdk` is a typed client for the REST API. `createClient` takes the server's URL and either a person's personal access `token` or an agent's `clientId` and `clientSecret`. `request` takes a route from `@resolay/schema` with its `params`, `query`, and `body`, and returns the parsed response.
+
+```ts
+import { getTaskRoute, updateTaskRoute } from "@resolay/schema";
+import { clientOptionsFromEnv, createClient, isProblem } from "@resolay/sdk";
+
+const resolay = createClient(clientOptionsFromEnv(process.env));
+const task = await resolay.request(getTaskRoute, {
+  params: { ref: "ENG-42" },
+  query: { include: "relay,comments" },
+});
+try {
+  await resolay.request(updateTaskRoute, {
+    params: { ref: "ENG-42" },
+    body: { delegateId: null, handoffNote: "Done. PR #7 is ready for review." },
+  });
+} catch (error) {
+  if (!isProblem(error, "handoff-without-change")) throw error;
+}
+```
+
+- **Client credentials.** With a client ID and secret, the client gets an `rso_…` token from `POST /oauth/token` on the first request and reuses it. It gets a new one when fewer than 60 seconds of `expires_in` remain, and once when the API answers `401`, then sends the request again once. It asks for `read`, `tasks:write`, and `comments:write` unless `scopes` names others. A refused token request throws an `OAuthTokenError` with the OAuth `error`.
+- **Extra headers.** `headers` adds headers to every request the client sends, `POST /oauth/token` included, for a server behind an access proxy. The client's own `authorization`, `content-type`, and `idempotency-key` replace an extra header of the same name, and so do a call's `headers`.
+- **Environment.** `clientOptionsFromEnv(process.env)` reads `RESOLAY_URL` with `RESOLAY_TOKEN`, or with `RESOLAY_CLIENT_ID` and `RESOLAY_CLIENT_SECRET`, and throws an `EnvironmentError` when one is missing or both kinds are set. It reads `RESOLAY_HEADERS` into `headers`, in the format of OpenTelemetry's `OTEL_EXPORTER_OTLP_HEADERS`: `name=value` pairs separated by commas, with percent-encoded values decoded. A malformed entry throws an `EnvironmentError` that names the entry and never shows a value.
+- **Errors.** An answer outside `2xx` throws a `ProblemError` that carries the problem document. `isProblem(error, slug)` tests for one problem type.
+- **Pages.** `requestAll` follows `nextCursor` and returns the items of every page.
+- **Idempotency-Key.** Every `POST`, and every write whose route takes an `Idempotency-Key` header, sends a new random key. To retry with the same key, pass it in `headers: { "idempotency-key": key }`.
+- **Webhooks.** `verifyWebhook(rawBody, headers, secret)` checks the Standard Webhooks signature and timestamp of a delivery and returns the `Event`. TypeScript narrows `event.data` by `event.type`. It throws when the signature does not match, the timestamp is more than 5 minutes off, or the body is not an event.
+
+```ts
+import { verifyWebhook } from "@resolay/sdk";
+
+const event = verifyWebhook(
+  rawBody,
+  request.headers,
+  process.env.RESOLAY_WEBHOOK_SECRET,
+);
+if (
+  event.type === "task.delegated" &&
+  event.data.delegate.current?.id === agentId
+) {
+  await resolay.request(createCommentRoute, {
+    params: { ref: event.data.object.identifier },
+    body: { type: "agent_progress", body: "On it." },
+  });
+}
+```
