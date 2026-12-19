@@ -1,3 +1,6 @@
+FROM --platform=$BUILDPLATFORM node:26-slim AS accounts
+RUN useradd --uid 10001 --user-group --no-create-home --shell /usr/sbin/nologin resolay
+
 FROM --platform=$BUILDPLATFORM node:26-slim AS build
 RUN npm install --global pnpm@12.26.0
 WORKDIR /src
@@ -6,9 +9,7 @@ RUN pnpm fetch
 COPY . .
 RUN pnpm install --offline --frozen-lockfile
 RUN pnpm build
-RUN useradd --uid 10001 --user-group --no-create-home --shell /usr/sbin/nologin resolay \
-  && mkdir --parents /rootfs/etc /rootfs/usr/local/bin \
-  && cp --archive /etc/passwd /etc/group /etc/shadow /etc/gshadow /rootfs/etc/ \
+RUN mkdir --parents /rootfs/usr/local/bin \
   && ln --symbolic /app/dist/cli/main.js /rootfs/usr/local/bin/resolay-server
 ARG TARGETARCH
 RUN case "$TARGETARCH" in \
@@ -21,6 +22,7 @@ RUN case "$TARGETARCH" in \
 
 FROM node:26-slim
 COPY --from=build /rootfs/ /
+COPY --from=accounts /etc/passwd /etc/group /etc/shadow /etc/gshadow /etc/
 USER 10001
 WORKDIR /app
 ENV NODE_ENV=production

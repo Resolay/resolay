@@ -96,7 +96,7 @@ jobs:
       - name: Buildx reads a tag's digest and the release reads a missing tag as not published
         run: |
           [[ $(docker buildx imagetools inspect node:26-slim --format '{{ .Manifest.Digest }}') =~ ^sha256:[0-9a-f]{64}$ ]]
-          unpublished=$(scripts/published-release-digest.sh node:no-such-tag-for-resolay-ci no-identity)
+          unpublished=$(scripts/published-release-digest.sh docker.io/library/node:no-such-tag-for-resolay-ci no-identity)
           [ -z "$unpublished" ]
       - uses: docker/build-push-action@v7
         with:

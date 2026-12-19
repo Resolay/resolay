@@ -8,6 +8,7 @@ fi
 
 work=$(mktemp -d)
 containers=()
+account_files=(etc/passwd etc/group etc/shadow etc/gshadow)
 cleanup() {
   if [ ${#containers[@]} -gt 0 ]; then docker rm "${containers[@]}" >/dev/null || true; fi
   rm -rf "$work"
@@ -18,6 +19,11 @@ fail() {
   echo "::error::$*" >&2
   exit 1
 }
+
+base=$(docker create --pull=always --platform linux/amd64 node:26-slim)
+containers+=("$base")
+mkdir "$work/base"
+docker export "$base" | tar --extract --directory "$work/base" "${account_files[@]}"
 
 check_image() {
   local image=$1 arch=$2 native_target=$3
@@ -32,9 +38,16 @@ check_image() {
   container=$(docker create --platform "linux/$arch" "$image")
   containers+=("$container")
   mkdir "$root"
-  docker export "$container" | tar --extract --directory "$root" etc/passwd usr/local/bin/resolay-server app
+  docker export "$container" | tar --extract --directory "$root" "${account_files[@]}" usr/local/bin/resolay-server app
+
+  local file
+  for file in "${account_files[@]}"; do
+    [ "$(grep --count '^resolay:' "$root/$file")" = 1 ] || fail "$image must have one resolay entry in /$file"
+    diff "$work/base/$file" <(sed '/^resolay:/d' "$root/$file") || fail "$image changed base accounts in /$file"
+  done
 
   grep --quiet '^resolay:x:10001:10001:' "$root/etc/passwd" || fail "$image has no resolay user with uid 10001 in /etc/passwd"
+  grep --quiet '^resolay:x:10001:' "$root/etc/group" || fail "$image has no resolay group with gid 10001 in /etc/group"
   [ "$(readlink "$root/usr/local/bin/resolay-server")" = /app/dist/cli/main.js ] || fail "$image does not link resolay-server to /app/dist/cli/main.js"
   [ -x "$root/app/dist/cli/main.js" ] || fail "$image has no executable /app/dist/cli/main.js"
 

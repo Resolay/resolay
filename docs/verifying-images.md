@@ -16,7 +16,7 @@ The command exits with status 0 and prints the signed digest when the image was 
 
 The signature is keyless. No key is stored anywhere. The certificate names the workflow and the tag, and the signature is recorded in the public Rekor transparency log. The identity is case-sensitive, so write `Resolay/resolay` as shown.
 
-Use cosign 3 or later. The release workflow signs and verifies with cosign 3.1.5.
+These commands require cosign v3 or later for the release signature format. The release workflow signs and verifies with cosign 3.1.5.
 
 The tags `X.Y` and `latest` move with each release. To verify one of them, pass the identity of the release it points to, or verify by digest:
 
@@ -31,6 +31,8 @@ Each GitHub release lists its image digest under **Image**.
 ## Read the SBOM and the provenance
 
 Each platform has its own SBOM, an SPDX document that lists the packages in the image, and its own SLSA provenance, which records how the image was built. They are attached to the image and are not signed separately, so read them from the digest whose signature you checked, not from the tag. Read the digest the tag names, verify that digest, and then read from it with Docker Buildx:
+
+The digest lookup below requires Docker Buildx v0.33.0 or later. With an older Buildx, read the top-level `Digest:` from `docker buildx imagetools inspect ghcr.io/resolay/resolay:X.Y.Z` and set `digest` to that value before running the verification and attestation commands.
 
 ```sh
 digest=$(docker buildx imagetools inspect ghcr.io/resolay/resolay:X.Y.Z \
