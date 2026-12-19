@@ -81,6 +81,12 @@ async function failClientAuths(
   }
 }
 
+async function workspaceAtOneInstant(): Promise<Workspace> {
+  const workspace = await setUpWorkspace();
+  const instant = new Date();
+  return { ...workspace, app: appFor(workspace, { now: () => instant }) };
+}
+
 function answer(sent: Sent) {
   return { status: sent.status, headers: [...sent.headers], body: sent.body };
 }
@@ -108,7 +114,7 @@ describe("password sign-in failure limits", () => {
     `after ${failureLimits.account} failures for one email from any mix of addresses, the next attempt is refused with the same 429 whether or not the account exists, and the right password is not checked`,
     slow,
     async () => {
-      const workspace = await setUpWorkspace();
+      const workspace = await workspaceAtOneInstant();
       for (const [email, offset] of [
         [rootEmail, 0],
         [unknownEmail, 1000],
@@ -224,7 +230,7 @@ describe("token endpoint failure limits", () => {
     `after ${failureLimits.account} failures for one client ID from any mix of addresses, the next attempt is refused with the same 429 whether or not the client exists, and the right secret is not checked`,
     slow,
     async () => {
-      const workspace = await setUpWorkspace();
+      const workspace = await workspaceAtOneInstant();
       const coder = await addAgent(workspace, "coder");
       for (const [clientId, offset] of [
         [coder.clientId, 0],
