@@ -74,7 +74,16 @@ async function showIn(page: Page, look: Look) {
       ),
   );
   await page.evaluate(() =>
-    Promise.all(document.getAnimations().map(({ finished }) => finished)),
+    Promise.all(
+      document
+        .getAnimations()
+        .filter(
+          (animation) =>
+            animation.effect?.getComputedTiming().iterations !==
+            Number.POSITIVE_INFINITY,
+        )
+        .map(({ finished }) => finished),
+    ),
   );
 }
 
@@ -142,7 +151,7 @@ const zoomLooks: [NamedLook, NamedLook] = [
   },
 ];
 
-test("at 200% zoom of a 1440x900 and a 1280x800 window every acceptance screen keeps sideways scrolling inside on-screen regions, every action label and line of text whole, and every target at least 24 px", async ({
+test("at 200% zoom of a 1440x900 and a 1280x800 window every acceptance screen keeps sideways scrolling inside on-screen regions, every action label and line of text whole, each table row's actions in view, and every target to the WCAG 2.2 target size", async ({
   browser,
 }) => {
   await eachScreen(browser, zoomLooks, async (page, screen, look) => {
