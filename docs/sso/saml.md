@@ -140,7 +140,7 @@ Resolay fetches a metadata URL when you save the provider. To fetch it again aft
 - The URL must use `https`. Plain `http` works only for `localhost` and `127.0.0.1`.
 - Resolay does not follow redirects.
 - The response can be at most 256 KB, and it must arrive within 5 seconds.
-- Resolay refuses private addresses unless `RESOLAY_EGRESS_ALLOW` names them. See [Outbound address rule](../../README.md#outbound-address-rule).
+- Resolay refuses private addresses unless `RESOLAY_EGRESS_ALLOW` names them. See [Outbound address rule](../webhooks.md#outbound-address-rule).
 
 Pasted XML does not change until you paste new XML.
 
@@ -150,7 +150,7 @@ Pasted XML does not change until you paste new XML.
 - The email comes from the attribute that `attributes.email` names, `email` by default. Without that attribute, a NameID in the `emailAddress` format is the email.
 - The display name comes from the attribute that `attributes.name` names, `name` by default.
 
-Resolay then finds the account as described in [How a sign-in finds its account](../../README.md#how-a-sign-in-finds-its-account).
+Resolay then finds the account as described in [How a sign-in finds its account](index.md#how-a-sign-in-finds-its-account).
 
 ## Email trust
 
