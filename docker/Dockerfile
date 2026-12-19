@@ -1,4 +1,4 @@
-FROM node:26-slim AS build
+FROM --platform=$BUILDPLATFORM node:26-slim AS build
 RUN npm install --global pnpm@12.26.0
 WORKDIR /src
 COPY pnpm-lock.yaml pnpm-workspace.yaml ./
@@ -6,13 +6,17 @@ RUN pnpm fetch
 COPY . .
 RUN pnpm install --offline --frozen-lockfile
 RUN pnpm build
-RUN pnpm deploy --prod --filter @resolay/server /out
+RUN useradd --uid 10001 --user-group --no-create-home --shell /usr/sbin/nologin resolay \
+  && mkdir --parents /rootfs/etc /rootfs/usr/local/bin \
+  && cp --archive /etc/passwd /etc/group /etc/shadow /etc/gshadow /rootfs/etc/ \
+  && ln --symbolic /app/dist/cli/main.js /rootfs/usr/local/bin/resolay-server
+ARG TARGETARCH
+RUN case "$TARGETARCH" in amd64) cpu=x64 ;; *) cpu=$TARGETARCH ;; esac \
+  && pnpm deploy --prod --filter @resolay/server --os=linux --libc=glibc --cpu="$cpu" /rootfs/app \
+  && chmod +x /rootfs/app/dist/cli/main.js
 
 FROM node:26-slim
-RUN useradd --uid 10001 --user-group --no-create-home --shell /usr/sbin/nologin resolay
-COPY --from=build /out /app
-RUN chmod +x /app/dist/cli/main.js \
-  && ln -s /app/dist/cli/main.js /usr/local/bin/resolay-server
+COPY --from=build /rootfs/ /
 USER 10001
 WORKDIR /app
 ENV NODE_ENV=production
