@@ -29,9 +29,12 @@ export function parseTrustedProxies(value: string | undefined): TrustedProxies {
   return proxies;
 }
 
-function withoutZone(address: string): string | null {
-  const [bare = ""] = address.split("%");
-  return isIP(bare) === 0 ? null : bare;
+function withoutZone(text: string): string | null {
+  const [address = "", ...zones] = text.split("%");
+  if (zones.length === 0) return isIP(address) === 0 ? null : address;
+  const scopedIPv6 =
+    zones.length === 1 && zones[0] !== "" && isIP(address) === 6;
+  return scopedIPv6 ? address : null;
 }
 
 function isTrusted(proxies: TrustedProxies, address: string): boolean {

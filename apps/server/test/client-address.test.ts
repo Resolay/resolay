@@ -52,6 +52,43 @@ describe("the client address", () => {
     expect(clientAddress(proxies, "10.0.0.2", "fe80::2%eth0")).toBe("fe80::2");
   });
 
+  test.each([
+    "192.168.1.5%x",
+    "198.51.100.7%eth0",
+    "fe80::1%",
+    "fe80::1%eth0%eth1",
+    "%eth0",
+  ])(
+    "a hop with a %% that is not one IPv6 address and one zone (%j) is not an address: it is never taken for a trusted proxy or a client, and the walk stops there",
+    (hop) => {
+      expect(clientAddress(proxies, "10.0.0.2", `6.6.6.6, ${hop}`)).toBe(
+        "10.0.0.2",
+      );
+      expect(
+        clientAddress(proxies, "10.0.0.2", `6.6.6.6, ${hop}, 192.168.1.5`),
+      ).toBe("192.168.1.5");
+    },
+  );
+
+  test.each([
+    "10.0.0.2%x",
+    "203.0.113.9%eth0",
+    "fe80::1%",
+    "fe80::1%eth0%eth1",
+  ])(
+    "a peer with a %% that is not one IPv6 address and one zone (%j) has no address and is never a trusted proxy",
+    (peer) => {
+      expect(clientAddress(proxies, peer, "1.2.3.4")).toBeNull();
+    },
+  );
+
+  test.each(["10.0.0.2%x", "fe80::1%", "fe80::1%eth0%eth1"])(
+    "a trusted proxy entry with a %% (%j) is refused and named",
+    (entry) => {
+      expect(() => parseTrustedProxies(entry)).toThrow(entry);
+    },
+  );
+
   test("a trusted proxy entry with an IPv6 zone ID is refused and named", () => {
     expect(() => parseTrustedProxies("fe80::1%eth0")).toThrow("fe80::1%eth0");
     expect(() => parseTrustedProxies("fe80::%eth0/64")).toThrow(

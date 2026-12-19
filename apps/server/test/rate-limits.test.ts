@@ -577,6 +577,88 @@ describe("request rate limits", () => {
     });
   });
 
+  test("a revoked token and an expired token get 401 and count against the address, not against the person", async () => {
+    const workspace = await limitedWorkspace();
+    const address = "198.51.100.70";
+    const ada = await personWithTwoTokens(workspace, "ada");
+    const bob = await personWithTwoTokens(workspace, "bob");
+    await workspace.pool.query(
+      "UPDATE api_token SET revoked_at = now() WHERE actor_id = $1",
+      [ada.id],
+    );
+    await workspace.pool.query(
+      "UPDATE api_token SET expires_at = now() - interval '1 minute' WHERE actor_id = $1",
+      [bob.id],
+    );
+    const answers = [];
+    for (const as of [ada.first, bob.first]) {
+      const sent = await send(workspace.app, "GET", "/api/v1/me", {
+        as,
+        ...via(address),
+      });
+      refused(sent, "unauthenticated");
+      answers.push(requestHeaders(sent));
+    }
+    expect(answers).toMatchObject([
+      { limit: "600", remaining: "599" },
+      { limit: "600", remaining: "598" },
+    ]);
+    expect(await bucketLevels(workspace)).toContainEqual({
+      key: `ip:${address}/32`,
+      level: 2,
+    });
+  });
+
+  test("a request with a malformed Authorization header and a valid session cookie gets 401 and counts against the address, not exempt as a session", async () => {
+    const workspace = await limitedWorkspace();
+    const ada = await personWithTwoTokens(workspace, "ada");
+    const sent = await send(workspace.app, "GET", "/api/v1/me", {
+      as: ada.session,
+      ...via("198.51.100.71"),
+      headers: {
+        ...via("198.51.100.71").headers,
+        authorization: "Bearer",
+      },
+    });
+    refused(sent, "unauthenticated");
+    expect(requestHeaders(sent)).toMatchObject({
+      limit: "600",
+      remaining: "599",
+    });
+  });
+
+  test("an IPv4 address and its IPv4-mapped IPv6 form share one bucket", async () => {
+    const workspace = await limitedWorkspace();
+    const from = (peer: string) =>
+      send(workspace.app, "GET", "/api/v1/instance", { peer });
+    expect(requestHeaders(await from("198.51.100.72")).remaining).toBe("599");
+    expect(requestHeaders(await from("::ffff:198.51.100.72")).remaining).toBe(
+      "598",
+    );
+    expect(requestHeaders(await from("::ffff:198.51.100.73")).remaining).toBe(
+      "599",
+    );
+  });
+
+  test("concurrent first requests for a bucket that does not exist yet all count", async () => {
+    const workspace = await limitedWorkspace();
+    const db = database(workspace.pool);
+    const bucket = actorBucket("00000000-0000-7000-8000-000000000003");
+    const burst = await Promise.all(
+      Array.from({ length: 20 }, () =>
+        spendRequest(db, bucket, workspace.now()),
+      ),
+    );
+    expect(burst.every((spend) => spend.allowed)).toBe(true);
+    expect(burst.map((spend) => spend.remaining).sort()).toEqual(
+      Array.from({ length: 20 }, (_, n) => 2480 + n).sort(),
+    );
+    expect(await bucketLevels(workspace)).toContainEqual({
+      key: bucket.key,
+      level: 20,
+    });
+  });
+
   test("a client whose address carries an IPv6 zone ID is counted by the address without the zone", async () => {
     const workspace = await limitedWorkspace();
     const linkLocal = await send(workspace.app, "GET", "/api/v1/instance", {
