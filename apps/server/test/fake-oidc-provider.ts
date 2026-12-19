@@ -6,6 +6,7 @@ import {
 } from "node:http";
 import type { AddressInfo } from "node:net";
 import { text } from "node:stream/consumers";
+import type { TokenEndpointAuthMethod } from "@resolay/schema";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
 
 export type FakeUser = {
@@ -98,13 +99,15 @@ const clientId = "resolay-client";
 const clientSecret = "fake-client-secret-value";
 const keyId = "fake-key-1";
 
-type ClientAuthenticationMethod = "client_secret_basic" | "client_secret_post";
-
 type FakeOidcProviderOptions = {
-  tokenEndpointAuthMethods?: readonly ClientAuthenticationMethod[] | null;
+  tokenEndpointAuthMethods?: readonly TokenEndpointAuthMethod[];
+  registeredTokenEndpointAuthMethod?: TokenEndpointAuthMethod;
 };
 
-const basicOnly = ["client_secret_basic"] as const;
+const clientSecretAuthMethods = [
+  "client_secret_basic",
+  "client_secret_post",
+] as const;
 
 function respond(
   response: ServerResponse,
@@ -128,7 +131,7 @@ function clientCredentials(
   request: IncomingMessage,
   form: URLSearchParams,
 ): {
-  method: ClientAuthenticationMethod;
+  method: TokenEndpointAuthMethod;
   id: string | null;
   secret: string | null;
 } | null {
@@ -171,9 +174,11 @@ export function startFakeOktaProvider(
 
 async function startFakeProvider(
   layout: IssuerLayout,
-  { tokenEndpointAuthMethods = basicOnly }: FakeOidcProviderOptions = {},
+  {
+    tokenEndpointAuthMethods = clientSecretAuthMethods,
+    registeredTokenEndpointAuthMethod,
+  }: FakeOidcProviderOptions = {},
 ): Promise<FakeOidcProvider> {
-  const acceptedMethods = tokenEndpointAuthMethods ?? basicOnly;
   const { privateKey, publicKey } = await generateKeyPair("RS256");
   const jwk = {
     ...(await exportJWK(publicKey)),
@@ -226,7 +231,9 @@ async function startFakeProvider(
     const client = clientCredentials(request, form);
     if (
       !client ||
-      !acceptedMethods.includes(client.method) ||
+      !tokenEndpointAuthMethods.includes(client.method) ||
+      (registeredTokenEndpointAuthMethod !== undefined &&
+        client.method !== registeredTokenEndpointAuthMethod) ||
       client.id !== clientId ||
       client.secret !== clientSecret
     ) {
@@ -322,8 +329,7 @@ async function startFakeProvider(
           subject_types_supported: ["public"],
           id_token_signing_alg_values_supported: ["RS256"],
           code_challenge_methods_supported: ["S256"],
-          token_endpoint_auth_methods_supported:
-            tokenEndpointAuthMethods ?? undefined,
+          token_endpoint_auth_methods_supported: tokenEndpointAuthMethods,
         });
       },
       [`GET ${endpoints.jwks}`]: () => respond(response, 200, { keys: [jwk] }),

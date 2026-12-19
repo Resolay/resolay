@@ -60,6 +60,14 @@ export const EmailTrust = z
   });
 export type EmailTrust = z.infer<typeof EmailTrust>;
 
+export const TokenEndpointAuthMethod = z
+  .enum(["client_secret_basic", "client_secret_post"])
+  .openapi("TokenEndpointAuthMethod", {
+    description:
+      "How Resolay sends the client secret to the token endpoint. `client_secret_basic` uses HTTP Basic and `client_secret_post` sends it in the request body.",
+  });
+export type TokenEndpointAuthMethod = z.infer<typeof TokenEndpointAuthMethod>;
+
 const ClaimName = z.string().trim().min(1).max(100);
 
 export const ClaimMapping = z
@@ -111,6 +119,7 @@ export const OidcSettings = z
     clientId: z.string().trim().min(1).max(500),
     scopes: OidcScopes,
     claims: ClaimMapping,
+    tokenEndpointAuthMethod: TokenEndpointAuthMethod,
   })
   .openapi("OidcSettings");
 export type OidcSettings = z.infer<typeof OidcSettings>;
@@ -148,6 +157,9 @@ export const CreateIdentityProvider = z
     emailTrust: EmailTrust.optional().openapi({
       description: "Defaults to the preset's choice.",
     }),
+    tokenEndpointAuthMethod: TokenEndpointAuthMethod.optional().openapi({
+      description: "Defaults to the preset's choice.",
+    }),
     jit: JitProvisioning.default({ enabled: false, allowedDomains: [] }),
     scopes: OidcScopes.optional(),
     claims: ClaimMapping.partial().optional(),
@@ -172,6 +184,7 @@ export const UpdateIdentityProvider = z
         clientSecret: ClientSecret,
         scopes: OidcScopes,
         claims: ClaimMapping.partial(),
+        tokenEndpointAuthMethod: TokenEndpointAuthMethod,
       })
       .partial(),
   })
@@ -200,6 +213,7 @@ export const IdentityProviderPreset = z
     fields: z.array(PresetField),
     defaults: z.object({
       emailTrust: EmailTrust,
+      tokenEndpointAuthMethod: TokenEndpointAuthMethod,
       scopes: OidcScopes,
       claims: ClaimMapping,
     }),

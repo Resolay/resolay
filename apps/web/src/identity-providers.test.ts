@@ -44,6 +44,7 @@ const authentik: IdentityProviderPreset = {
   ],
   defaults: {
     emailTrust: "claim",
+    tokenEndpointAuthMethod: "client_secret_post",
     scopes: ["openid", "email", "profile"],
     claims: {
       email: "email",
@@ -227,6 +228,7 @@ describe("updateBodyOf", () => {
     config: {
       issuer: "https://idp.example.test/application/o/resolay/",
       clientId: "client-1",
+      tokenEndpointAuthMethod: "client_secret_basic",
       scopes: ["openid", "email", "profile"],
       claims: {
         email: "email",

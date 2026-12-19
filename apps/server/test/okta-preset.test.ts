@@ -170,6 +170,45 @@ const nora: FakeUser = {
 
 const trustingTheClaim = { emailTrust: "claim" };
 
+test("the Okta preset sends the secret with HTTP Basic to a provider that only accepts Basic", async () => {
+  const workspace = await setUpWorkspace();
+  const okta = await startFakeOktaProvider(domain, null, {
+    tokenEndpointAuthMethods: ["client_secret_basic"],
+  });
+  vi.stubGlobal("fetch", okta.fetch);
+  try {
+    const created = await send(
+      workspace.app,
+      "POST",
+      "/api/v1/admin/identity-providers",
+      {
+        as: workspace.admin,
+        body: {
+          preset: "okta-oidc",
+          slug: "corp",
+          displayName: "Corp",
+          fields: {
+            domain,
+            clientId: okta.clientId,
+            clientSecret: okta.clientSecret,
+          },
+          jit: { enabled: true, allowedDomains: [] },
+        },
+      },
+    );
+    expect(created.status).toBe(201);
+    expect(
+      IdentityProvider.parse(created.body).config.tokenEndpointAuthMethod,
+    ).toBe("client_secret_basic");
+    okta.signInAs(nora);
+    const attempt = await ssoRoundTrip(workspace.app);
+    expect((await signedInUser(workspace.app, attempt)).email).toBe(nora.email);
+  } finally {
+    vi.unstubAllGlobals();
+    await okta.close();
+  }
+});
+
 async function ssoAudit(workspace: Workspace) {
   const { rows } = await workspace.pool.query(
     "SELECT action, outcome, detail->>'reason' AS reason, detail->>'decision' AS decision FROM auth_audit WHERE action IN ('sso-login', 'sso-link') ORDER BY at, id",

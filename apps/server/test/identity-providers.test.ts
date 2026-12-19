@@ -4,6 +4,7 @@ import {
   ValidationProblem,
 } from "@resolay/schema";
 import { describe, expect, test } from "vitest";
+import { parseProviderRow } from "../src/auth/sso/providers.ts";
 import { send } from "./client.ts";
 import {
   addIdentityProvider,
@@ -50,6 +51,33 @@ async function storedConfig(workspace: Workspace): Promise<string> {
   return rows[0].config;
 }
 
+test("a stored OIDC config without a token endpoint auth method reads as client_secret_post", () => {
+  const provider = parseProviderRow({
+    id: "0e8f2b4c-6f8a-4d7e-9a51-3c2d1b0a9f8e",
+    slug: "okta",
+    displayName: "Okta",
+    enabled: true,
+    preset: "okta-oidc",
+    protocol: "oidc",
+    config: {
+      issuer: "https://acme.okta.example.test",
+      clientId: "resolay-client",
+      clientSecret: "c2VhbGVk",
+      scopes: ["openid", "email", "profile"],
+      claims: {
+        email: "email",
+        emailVerified: "email_verified",
+        name: "name",
+        username: "preferred_username",
+        groups: null,
+      },
+    },
+    emailTrust: "never",
+    jit: { enabled: false, allowedDomains: [] },
+  });
+  expect(provider.config.tokenEndpointAuthMethod).toBe("client_secret_post");
+});
+
 describe("identity provider administration", () => {
   test("admins read the Authentik, Okta and Generic OIDC presets as data, each with its fields, optional fields and defaults; members cannot", async () => {
     const workspace = await setUpWorkspace();
@@ -73,6 +101,7 @@ describe("identity provider administration", () => {
           .filter((field) => !field.required)
           .map((field) => field.name),
         emailTrust: preset.defaults.emailTrust,
+        tokenEndpointAuthMethod: preset.defaults.tokenEndpointAuthMethod,
         scopes: preset.defaults.scopes,
         groups: preset.defaults.claims.groups,
       })),
@@ -84,6 +113,7 @@ describe("identity provider administration", () => {
         secrets: ["clientSecret"],
         optional: [],
         emailTrust: "claim",
+        tokenEndpointAuthMethod: "client_secret_post",
         scopes: ["openid", "email", "profile"],
         groups: null,
       },
@@ -94,6 +124,7 @@ describe("identity provider administration", () => {
         secrets: ["clientSecret"],
         optional: ["authorizationServerId"],
         emailTrust: "never",
+        tokenEndpointAuthMethod: "client_secret_basic",
         scopes: ["openid", "email", "profile"],
         groups: null,
       },
@@ -104,6 +135,7 @@ describe("identity provider administration", () => {
         secrets: ["clientSecret"],
         optional: [],
         emailTrust: "claim",
+        tokenEndpointAuthMethod: "client_secret_post",
         scopes: ["openid", "email", "profile"],
         groups: null,
       },
@@ -147,6 +179,7 @@ describe("identity provider administration", () => {
       config: {
         issuer: "https://auth.example.com/application/o/resolay/",
         clientId: "resolay-client",
+        tokenEndpointAuthMethod: "client_secret_post",
         scopes: ["openid", "email", "profile"],
         claims: {
           email: "email",
@@ -165,6 +198,18 @@ describe("identity provider administration", () => {
     );
     expect(JSON.stringify(listed.body)).not.toContain(clientSecret);
     expect(await storedConfig(workspace)).not.toContain(clientSecret);
+  });
+
+  test("creating a provider can override the preset's token endpoint auth method", async () => {
+    const workspace = await setUpWorkspace();
+    const created = await createProvider(workspace, {
+      ...authentik,
+      tokenEndpointAuthMethod: "client_secret_basic",
+    });
+    expect(created.status).toBe(201);
+    expect(
+      IdentityProvider.parse(created.body).config.tokenEndpointAuthMethod,
+    ).toBe("client_secret_basic");
   });
 
   test.each([
@@ -344,7 +389,7 @@ describe("identity provider administration", () => {
     expect(after).not.toContain(rotated);
   });
 
-  test("the issuer cannot change while identities are linked to the provider", async () => {
+  test("linked identities prevent issuer changes but allow token endpoint auth method changes", async () => {
     const workspace = await setUpWorkspace();
     const created = IdentityProvider.parse(
       (await createProvider(workspace, authentik)).body,
@@ -380,8 +425,12 @@ describe("identity provider administration", () => {
     const kept = await update({
       issuer: created.config.issuer,
       clientId: "rotated-client",
+      tokenEndpointAuthMethod: "client_secret_basic",
     });
     expect(kept.status).toBe(200);
+    expect(
+      IdentityProvider.parse(kept.body).config.tokenEndpointAuthMethod,
+    ).toBe("client_secret_basic");
 
     await workspace.pool.query("DELETE FROM user_identity");
     const movedLater = await update({ issuer: otherIssuer });

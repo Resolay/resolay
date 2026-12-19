@@ -16,7 +16,7 @@ Resolay signs people in through Okta with OpenID Connect. The `okta-oidc` preset
 4. Under **Grant type**, keep **Authorization Code** selected.
 5. Under **Sign-in redirect URIs**, enter the redirect URI from above.
 6. Under **Assignments**, choose who may use the app, then click **Save**.
-7. On the **General** tab, the **Client Credentials** section shows the **Client ID** and the **Client secret**. Keep **Client authentication** set to **Client secret**, Okta's default. Resolay sends the secret with HTTP Basic. Copy both values.
+7. On the **General** tab, the **Client Credentials** section shows the **Client ID** and the **Client secret**. Keep **Client authentication** set to **Client secret**. The Okta preset uses HTTP Basic, which matches Okta's default **Client secret** authentication. Copy both values.
 
 Resolay sends a PKCE challenge with every sign-in, so the app works whether or not Okta requires PKCE. It asks for the `openid`, `email`, and `profile` scopes, and reads any claim the ID token leaves out from Okta's userinfo endpoint.
 
@@ -79,4 +79,4 @@ The tile then sends the browser to Resolay, which starts an ordinary sign-in wit
 
 ## Generic OIDC with Okta
 
-The `generic-oidc` preset pointed at the same issuer signs people in the same way as the Okta preset. Its `emailTrust` starts at `claim`, so set it to `never` or `always` as described above. Use it when you want to type the issuer yourself.
+Use the `generic-oidc` preset when you want to type the issuer yourself. For an Okta app registered for HTTP Basic, pass `"tokenEndpointAuthMethod": "client_secret_basic"` when creating the provider. The generic preset starts with `emailTrust` set to `claim`, which you can change to `never` or `always` as described above.

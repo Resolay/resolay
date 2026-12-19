@@ -1,4 +1,8 @@
-import { EventsPage, ssoFlowCookieName } from "@resolay/schema";
+import {
+  EventsPage,
+  IdentityProvider,
+  ssoFlowCookieName,
+} from "@resolay/schema";
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import { type Credentials, publicUrl, send } from "./client.ts";
 import {
@@ -143,49 +147,74 @@ const nora: FakeUser = {
   groups: ["engineering"],
 };
 
-test.each([
-  {
-    name: "OIDC sends the secret in the Authorization header when discovery advertises only client_secret_basic",
-    methods: ["client_secret_basic"],
-  },
-  {
-    name: "OIDC sends the secret in the body when discovery advertises only client_secret_post",
-    methods: ["client_secret_post"],
-  },
-  {
-    name: "OIDC sends the secret in the Authorization header when discovery omits the authentication methods",
-    methods: null,
-  },
-] as const)("$name", async ({ methods }) => {
+async function workspaceWithGenericProvider(idp: FakeOidcProvider) {
   const workspace = await setUpWorkspace();
+  const created = await send(
+    workspace.app,
+    "POST",
+    "/api/v1/admin/identity-providers",
+    {
+      as: workspace.admin,
+      body: {
+        preset: "generic-oidc",
+        slug: "corp",
+        displayName: "Corp",
+        fields: {
+          issuer: idp.issuer,
+          clientId: idp.clientId,
+          clientSecret: idp.clientSecret,
+        },
+        ...jitForAll,
+      },
+    },
+  );
+  expect(created.status).toBe(201);
+  return { ...workspace, provider: IdentityProvider.parse(created.body) };
+}
+
+test("a generic provider defaults to the body method when discovery advertises both methods and the token endpoint only accepts the body method", async () => {
   const provider = await startFakeOidcProvider("resolay", {
-    tokenEndpointAuthMethods: methods,
+    tokenEndpointAuthMethods: ["client_secret_basic", "client_secret_post"],
+    registeredTokenEndpointAuthMethod: "client_secret_post",
   });
   try {
-    const created = await send(
-      workspace.app,
-      "POST",
-      "/api/v1/admin/identity-providers",
-      {
-        as: workspace.admin,
-        body: {
-          preset: "generic-oidc",
-          slug: "corp",
-          displayName: "Corp",
-          fields: {
-            issuer: provider.issuer,
-            clientId: provider.clientId,
-            clientSecret: provider.clientSecret,
-          },
-          ...jitForAll,
-        },
-      },
+    const workspace = await workspaceWithGenericProvider(provider);
+    expect(workspace.provider.config.tokenEndpointAuthMethod).toBe(
+      "client_secret_post",
     );
-    expect(created.status).toBe(201);
     provider.signInAs(nora);
     const attempt = await ssoRoundTrip(workspace.app);
-    const user = await signedInUser(workspace.app, attempt);
-    expect(user.email).toBe(nora.email);
+    expect((await signedInUser(workspace.app, attempt)).email).toBe(nora.email);
+  } finally {
+    await provider.close();
+  }
+});
+
+test("a generic provider patched to client_secret_basic sends the secret with HTTP Basic after discovery is cached", async () => {
+  const provider = await startFakeOidcProvider("resolay", {
+    tokenEndpointAuthMethods: ["client_secret_basic"],
+  });
+  try {
+    const workspace = await workspaceWithGenericProvider(provider);
+    provider.signInAs(nora);
+    const finish = await authorizedAtProvider(workspace.app);
+    const updated = await send(
+      workspace.app,
+      "PATCH",
+      `/api/v1/admin/identity-providers/${workspace.provider.id}`,
+      {
+        as: workspace.admin,
+        body: { config: { tokenEndpointAuthMethod: "client_secret_basic" } },
+      },
+    );
+    expect(updated.status).toBe(200);
+    expect(
+      IdentityProvider.parse(updated.body).config.tokenEndpointAuthMethod,
+    ).toBe("client_secret_basic");
+    expect((await signedInUser(workspace.app, await finish())).email).toBe(
+      nora.email,
+    );
+    expect(provider.discoveryRequests).toBe(2);
   } finally {
     await provider.close();
   }

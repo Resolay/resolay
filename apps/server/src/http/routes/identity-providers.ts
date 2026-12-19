@@ -96,6 +96,9 @@ export function registerIdentityProviderRoutes(
         ...preset.defaults.claims,
         ...request.claims,
       }),
+      tokenEndpointAuthMethod:
+        request.tokenEndpointAuthMethod ??
+        preset.defaults.tokenEndpointAuthMethod,
     };
     const { passwordSignIn } = request;
     try {
@@ -162,8 +165,14 @@ export function registerIdentityProviderRoutes(
       if (disables && !(await membersCanSignIn(tx, passwordSignIn, id))) {
         return "sign-in-lockout" as const;
       }
-      const { issuer, clientId, clientSecret, scopes, claims } =
-        change.config ?? {};
+      const {
+        issuer,
+        clientId,
+        clientSecret,
+        scopes,
+        claims,
+        tokenEndpointAuthMethod,
+      } = change.config ?? {};
       if (issuer !== undefined && issuer !== current.config.issuer) {
         const [linked] = await tx
           .select({ id: userIdentity.id })
@@ -181,6 +190,8 @@ export function registerIdentityProviderRoutes(
             ? current.config.clientSecret
             : sealClientSecret(secretKey, clientSecret),
         claims: ClaimMapping.parse({ ...current.config.claims, ...claims }),
+        tokenEndpointAuthMethod:
+          tokenEndpointAuthMethod ?? current.config.tokenEndpointAuthMethod,
       };
       const saved = one(
         await tx

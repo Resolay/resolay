@@ -7,6 +7,7 @@ import {
   IssuerUrl,
   type OidcScopes,
   type PresetId,
+  type TokenEndpointAuthMethod,
 } from "@resolay/schema";
 import { z } from "zod";
 
@@ -81,6 +82,7 @@ export type Preset<Name extends string = string> = {
   toConfig(fields: Record<Name, string>): OidcEndpoint;
   defaults: {
     emailTrust: EmailTrust;
+    tokenEndpointAuthMethod: TokenEndpointAuthMethod;
     scopes: OidcScopes;
     claims: ClaimMapping;
   };
@@ -145,6 +147,7 @@ export const presets: Record<PresetId, Preset> = {
     }),
     defaults: {
       emailTrust: "claim",
+      tokenEndpointAuthMethod: "client_secret_post",
       scopes: standardScopes,
       claims: standardClaims,
     },
@@ -181,6 +184,7 @@ export const presets: Record<PresetId, Preset> = {
     }),
     defaults: {
       emailTrust: "never",
+      tokenEndpointAuthMethod: "client_secret_basic",
       scopes: standardScopes,
       claims: standardClaims,
     },
@@ -206,6 +210,7 @@ export const presets: Record<PresetId, Preset> = {
     }),
     defaults: {
       emailTrust: "claim",
+      tokenEndpointAuthMethod: "client_secret_post",
       scopes: standardScopes,
       claims: standardClaims,
     },
