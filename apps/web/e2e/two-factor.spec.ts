@@ -126,7 +126,7 @@ test("submitting and cancelling in the same task keeps recovery codes visible", 
   );
   const authenticator = authenticatorFor(await shownSetupKey(dialog));
   await dialog.getByLabel("6-digit code").fill(await authenticator.nextCode());
-  await dialog.locator("form").evaluate((form) => {
+  await dialog.locator("form").evaluate((form: HTMLFormElement) => {
     const cancel = form.querySelector('button[type="button"]') as {
       click: () => void;
     } | null;
