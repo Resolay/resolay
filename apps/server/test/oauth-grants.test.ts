@@ -1,0 +1,201 @@
+import { OAuthGrant } from "@resolay/schema";
+import { describe, expect, test } from "vitest";
+import {
+  appFor,
+  type Credentials,
+  publicUrl,
+  send,
+  type TestApp,
+} from "./client.ts";
+import {
+  addAgentCreatedBy,
+  agentToken,
+  oauthRefused,
+  personalToken,
+  setUpWorkspace,
+  type Workspace,
+} from "./fixtures.ts";
+import { trustLoopbackCertificate } from "./loopback-tls.ts";
+import { whoamiOver } from "./mcp-client.ts";
+import { redirectUri, refresh, registered, signedIn } from "./oauth-flow.ts";
+import { startReceiver } from "./receiver.ts";
+import { person, refused } from "./task-fixtures.ts";
+
+const grantsPath = "/api/v1/me/oauth-grants";
+
+async function team() {
+  const workspace = await setUpWorkspace();
+  const mia = await person(workspace, "mia");
+  const coder = await addAgentCreatedBy(workspace, mia, "coder");
+  const app = appFor(workspace, { oauthClientRegistration: true });
+  return { workspace, app, mia, coder };
+}
+
+async function grantsOf(app: TestApp, as: Credentials): Promise<OAuthGrant[]> {
+  const sent = await send(app, "GET", grantsPath, { as });
+  expect(sent.status, JSON.stringify(sent.body)).toBe(200);
+  return OAuthGrant.array().parse((sent.body as { data: unknown }).data);
+}
+
+function bearerOf({ access_token }: { access_token: string }): Credentials {
+  return { kind: "token", secret: access_token };
+}
+
+function revoke(app: TestApp, as: Credentials, id: string) {
+  return send(app, "DELETE", `${grantsPath}/${id}`, { as });
+}
+
+async function oauthRevokes(workspace: Pick<Workspace, "pool">) {
+  const { rows } = await workspace.pool.query(
+    "SELECT actor_id, user_id, detail FROM auth_audit WHERE action = 'oauthRevoke'",
+  );
+  return rows;
+}
+
+describe("a person's authorized applications", () => {
+  test("Revoke access ends the grant: its access and refresh tokens stop working, it leaves the list, and oauthRevoke records the client ID and the scopes", async () => {
+    const { workspace, app, mia } = await team();
+    const client = await registered(app);
+    const tokens = await signedIn(app, mia.credentials, client.client_id);
+    const [grant] = await grantsOf(app, mia.credentials);
+    if (grant === undefined) throw new Error("The approval is listed");
+
+    expect((await revoke(app, mia.credentials, grant.id)).status).toBe(204);
+
+    expect((await whoamiOver(app, "/mcp", bearerOf(tokens))).status).toBe(401);
+    oauthRefused(
+      await refresh(app, client.client_id, tokens.refresh_token),
+      400,
+      "invalid_grant",
+    );
+    expect(await grantsOf(app, mia.credentials)).toEqual([]);
+    expect(await oauthRevokes(workspace)).toEqual([
+      {
+        actor_id: mia.id,
+        user_id: mia.id,
+        detail: { clientId: client.client_id, scopes: ["read", "write"] },
+      },
+    ]);
+    refused(await revoke(app, mia.credentials, grant.id), "not-found");
+  });
+
+  test("lists each grant newest first with its client, endpoint, and scopes: a metadata document client by its host, a registered client with host null, and lastUsedAt once a token was used", async () => {
+    const { app, mia } = await team();
+    const client = await registered(app);
+    const registeredTokens = await signedIn(
+      app,
+      mia.credentials,
+      client.client_id,
+    );
+    const document = await startReceiver(trustLoopbackCertificate());
+    document.respondWith([
+      {
+        status: 200,
+        headers: {
+          "content-type": "application/json",
+          "cache-control": "max-age=3600",
+        },
+        body: JSON.stringify({
+          client_id: document.url,
+          client_name: "Test client",
+          redirect_uris: [redirectUri],
+        }),
+      },
+    ]);
+    await signedIn(
+      app,
+      mia.credentials,
+      document.url,
+      { resource: `${publicUrl.origin}/mcp/readonly` },
+      "read",
+    );
+
+    const listed = await grantsOf(app, mia.credentials);
+    expect(listed).toEqual([
+      {
+        id: expect.any(String),
+        client: {
+          id: document.url,
+          name: "Test client",
+          host: new URL(document.url).host,
+        },
+        resource: "/mcp/readonly",
+        scopes: ["read"],
+        createdAt: expect.any(String),
+        lastUsedAt: null,
+      },
+      {
+        id: expect.any(String),
+        client: { id: client.client_id, name: "Test client", host: null },
+        resource: "/mcp",
+        scopes: ["read", "write"],
+        createdAt: expect.any(String),
+        lastUsedAt: null,
+      },
+    ]);
+
+    const before = Date.now() - 60_000;
+    expect(
+      (await whoamiOver(app, "/mcp", bearerOf(registeredTokens))).status,
+    ).toBe(200);
+    const [documentGrant, registeredGrant] = await grantsOf(
+      app,
+      mia.credentials,
+    );
+    expect(documentGrant?.lastUsedAt).toBeNull();
+    expect(
+      Date.parse(registeredGrant?.lastUsedAt ?? ""),
+    ).toBeGreaterThanOrEqual(before);
+  });
+
+  test("a grant with no unexpired code or refresh token, which pruning deletes, is not listed, and DELETE answers 404 for it", async () => {
+    const { workspace, app, mia } = await team();
+    const client = await registered(app);
+    await signedIn(app, mia.credentials, client.client_id);
+    const [grant] = await grantsOf(app, mia.credentials);
+    if (grant === undefined) throw new Error("The approval is listed");
+    await workspace.pool.query(
+      "UPDATE oauth_refresh_token SET expires_at = now() - interval '1 second'",
+    );
+    expect(await grantsOf(app, mia.credentials)).toEqual([]);
+    refused(await revoke(app, mia.credentials, grant.id), "not-found");
+  });
+
+  test("an admin cannot see or revoke another person's grants: the admin's list holds only the admin's own, and DELETE answers 404 and leaves the grant working", async () => {
+    const { workspace, app, mia } = await team();
+    const client = await registered(app);
+    const tokens = await signedIn(app, mia.credentials, client.client_id);
+    await signedIn(app, workspace.admin, client.client_id);
+    const [miasGrant] = await grantsOf(app, mia.credentials);
+    const adminsGrants = await grantsOf(app, workspace.admin);
+    if (miasGrant === undefined) throw new Error("The approval is listed");
+
+    expect(adminsGrants).toHaveLength(1);
+    expect(adminsGrants.map((grant) => grant.id)).not.toContain(miasGrant.id);
+    refused(await revoke(app, workspace.admin, miasGrant.id), "not-found");
+    expect(await grantsOf(app, mia.credentials)).toEqual([miasGrant]);
+    expect((await whoamiOver(app, "/mcp", bearerOf(tokens))).status).toBe(200);
+    expect(await oauthRevokes(workspace)).toEqual([]);
+  });
+
+  test("an agent gets 403 humans-only and a personal access token 403 session-required from listing and revoking, and an OAuth token gets 401", async () => {
+    const { workspace, app, mia, coder } = await team();
+    const client = await registered(app);
+    const tokens = await signedIn(app, mia.credentials, client.client_id);
+    const [grant] = await grantsOf(app, mia.credentials);
+    if (grant === undefined) throw new Error("The approval is listed");
+    const callers = [
+      [await agentToken(workspace, coder), "humans-only"],
+      [
+        await personalToken(workspace, mia.credentials, ["read"]),
+        "session-required",
+      ],
+      [bearerOf(tokens), "unauthenticated"],
+    ] as const;
+    for (const [as, problem] of callers) {
+      refused(await send(app, "GET", grantsPath, { as }), problem);
+      refused(await revoke(app, as, grant.id), problem);
+    }
+    expect(await grantsOf(app, mia.credentials)).toEqual([grant]);
+  });
+});

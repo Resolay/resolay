@@ -1,5 +1,5 @@
-import type { McpEndpoint } from "@resolay/schema";
-import { and, eq, isNull, lt, lte, not, or, sql } from "drizzle-orm";
+import { type McpEndpoint, OAuthGrant } from "@resolay/schema";
+import { and, desc, eq, isNull, lt, lte, max, not, or, sql } from "drizzle-orm";
 import { one, type Queryable, type Transaction } from "../../db/client.ts";
 import {
   actor,
@@ -28,6 +28,7 @@ import {
   consentLifetimeMinutes,
   type PendingAuthorization,
 } from "./authorization.ts";
+import { clientSummaryOf } from "./clients.ts";
 import {
   type PresentedRefresh,
   type RefreshTransition,
@@ -285,6 +286,49 @@ export async function applyRefresh(
     })
     .where(eq(oauthRefreshToken.hash, locked.hash));
   return pair;
+}
+
+export async function grantsOfPerson(
+  db: Queryable,
+  userId: string,
+): Promise<OAuthGrant[]> {
+  const rows = await db
+    .select({
+      id: oauthGrant.id,
+      client: { id: oauthClient.id, name: oauthClient.name },
+      resource: oauthGrant.resource,
+      scopes: oauthGrant.scopes,
+      createdAt: oauthGrant.createdAt,
+      lastUsedAt: max(apiToken.lastUsedAt),
+    })
+    .from(oauthGrant)
+    .innerJoin(oauthClient, eq(oauthClient.id, oauthGrant.clientId))
+    .leftJoin(apiToken, eq(apiToken.grantId, oauthGrant.id))
+    .where(and(eq(oauthGrant.userId, userId), liveGrant))
+    .groupBy(oauthGrant.id, oauthClient.id)
+    .orderBy(desc(oauthGrant.createdAt), desc(oauthGrant.id));
+  return rows.map((row) =>
+    OAuthGrant.parse({
+      ...row,
+      client: clientSummaryOf(row.client),
+      createdAt: row.createdAt.toISOString(),
+      lastUsedAt: row.lastUsedAt?.toISOString() ?? null,
+    }),
+  );
+}
+
+export async function grantOfPerson(
+  db: Queryable,
+  userId: string,
+  id: string,
+): Promise<Grant | null> {
+  const [row] = await db
+    .select(grantFields)
+    .from(oauthGrant)
+    .where(
+      and(eq(oauthGrant.id, id), eq(oauthGrant.userId, userId), liveGrant),
+    );
+  return row ? grantOf(row) : null;
 }
 
 export async function grantOfToken(

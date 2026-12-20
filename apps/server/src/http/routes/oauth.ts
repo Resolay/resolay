@@ -4,6 +4,7 @@ import {
   authorizationServerMetadataRoute,
   clientIdPattern,
   getOAuthConsentRoute,
+  listOAuthGrantsRoute,
   mcpReadOnlyResourceMetadataRoute,
   mcpReadOnlyRoute,
   mcpResourceMetadataRoute,
@@ -25,6 +26,7 @@ import {
   oauthScopeMaxItems,
   oauthScopeMaxLength,
   oauthTokenRoute,
+  revokeOAuthGrantRoute,
   Scope,
   scopesHeldBy,
   signInReturnParameter,
@@ -51,6 +53,7 @@ import {
   authenticates,
   type ClientPresentation,
   type ClientRef,
+  clientSummaryOf,
   fetchClientDocument,
   findClient,
   type OAuthClient,
@@ -61,7 +64,9 @@ import {
   applyRefresh,
   endGrant,
   type Grant,
+  grantOfPerson,
   grantOfToken,
+  grantsOfPerson,
   grantWithCode,
   heldAccess,
   type IssuedPair,
@@ -774,11 +779,7 @@ export function registerOAuthConsentRoute(
     }
     return c.json(
       {
-        client: {
-          id: client.id,
-          name: client.name,
-          host: client.kind === "document" ? new URL(client.id).host : null,
-        },
+        client: clientSummaryOf(client),
         redirectHost: target.host,
         loopbackRedirect: target.kind === "loopback",
         account: { name: auth.user.displayName, email: auth.user.email },
@@ -787,5 +788,28 @@ export function registerOAuthConsentRoute(
       } satisfies OAuthConsent,
       200,
     );
+  });
+}
+
+export function registerOAuthGrantRoutes(
+  app: OpenAPIHono<AppEnv>,
+  { db }: AppDependencies,
+): void {
+  app.openapi(listOAuthGrantsRoute, async (c) => {
+    const auth = authorizeSession(c, "read");
+    if ("denied" in auth) return auth.denied;
+    return c.json({ data: await grantsOfPerson(db, auth.user.id) }, 200);
+  });
+
+  app.openapi(revokeOAuthGrantRoute, async (c) => {
+    const auth = authorizeSession(c, "read");
+    if ("denied" in auth) return auth.denied;
+    const { id } = c.req.valid("param");
+    const revoked = await db.transaction(async (tx) => {
+      const grant = await grantOfPerson(tx, auth.user.id, id);
+      if (grant) await endGrant(tx, grant, clientInfo(c));
+      return grant !== null;
+    });
+    return revoked ? c.body(null, 204) : problem(c, "not-found");
   });
 }

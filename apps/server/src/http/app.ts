@@ -35,6 +35,7 @@ import { registerMcpRoutes } from "./routes/mcp.ts";
 import { registerNotificationRoutes } from "./routes/notifications.ts";
 import {
   registerOAuthConsentRoute,
+  registerOAuthGrantRoutes,
   registerOAuthRoutes,
 } from "./routes/oauth.ts";
 import { registerProjectRoutes } from "./routes/projects.ts";
@@ -116,6 +117,7 @@ export function createApp(dependencies: AppDependencies) {
   registerTokenRoutes(app, dependencies);
   registerTotpRoutes(app, dependencies);
   registerOAuthConsentRoute(app, dependencies);
+  registerOAuthGrantRoutes(app, dependencies);
   registerUserRoutes(app, dependencies);
   registerWorkspaceRoutes(app, dependencies);
   registerAgentRoutes(app, dependencies);
