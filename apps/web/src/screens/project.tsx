@@ -184,7 +184,10 @@ function ProjectTaskResults({
   const { openComposer } = useCommandHost();
   if (tasks.length === 0 && display.layout === "list") {
     return (
-      <EmptyState title="No tasks yet">
+      <EmptyState
+        title="No tasks yet"
+        action={<NewTask project={project} label="Create task" />}
+      >
         Create the first task of {project.name}.
       </EmptyState>
     );
@@ -220,14 +223,20 @@ function ProjectTaskResults({
   );
 }
 
-function NewTask({ project }: { project: Project }) {
+function NewTask({
+  project,
+  label = "New task",
+}: {
+  project: Project;
+  label?: string;
+}) {
   const { openComposer } = useCommandHost();
   return (
     <Button
       variant="primary"
       onClick={() => openComposer({ projectId: project.id })}
     >
-      New task
+      {label}
     </Button>
   );
 }

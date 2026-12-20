@@ -188,7 +188,7 @@ test("Subscribed lists an open task once the person subscribes on its page, grou
     .getByRole("link", { name: "My tasks" })
     .click();
   await tabs(page).getByRole("link", { name: "Subscribed" }).click();
-  const group = page.getByRole("region", { name: "In progress" });
+  const group = page.getByRole("region", { name: "In Progress", exact: true });
   await expect(
     group.getByRole("link", { name: task.identifier }),
   ).toContainText(title);
