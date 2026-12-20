@@ -199,7 +199,22 @@ test("C and Ctrl+K are left to fields, editors, input methods, key repeats and o
   await expect(dialog).toHaveCount(0);
 });
 
-test("the composer description placeholder is visible before validation", async ({
+function drawnText(root: Element): string[] {
+  return [root, ...root.querySelectorAll("*")].flatMap((element) =>
+    ["::before", "::after"].flatMap((pseudo) => {
+      const style = getComputedStyle(element, pseudo);
+      const text = /^"(.+)"$/.exec(style.content)?.[1];
+      return text !== undefined &&
+        style.display !== "none" &&
+        style.visibility === "visible" &&
+        element.checkVisibility({ opacityProperty: true })
+        ? [text]
+        : [];
+    }),
+  );
+}
+
+test("while its editor loads, New task's Description shows the placeholder, and the loaded editor draws the same placeholder", async ({
   page,
 }) => {
   const { api } = await workspace();
@@ -207,7 +222,30 @@ test("the composer description placeholder is visible before validation", async 
   const reader = await newReader(api, project);
   await signIn(page, reader.credentials);
   await visit(page, `/projects/${project.key}`);
+  const editorRequested = Promise.withResolvers<void>();
+  const editorReleased = Promise.withResolvers<void>();
+  await page.route(/\/assets\/markdown-editor-[^/]+\.js$/, async (route) => {
+    editorRequested.resolve();
+    await editorReleased.promise;
+    await route.fallback();
+  });
   await page.getByRole("button", { name: "New task", exact: true }).click();
+  await editorRequested.promise;
+  const field = composer(page).locator('[data-field="description"]');
+  const editor = field.getByRole("textbox", { name: "Description" });
+  await expect(
+    field.getByText("Add description…", { exact: true }),
+  ).toBeVisible();
+  await expect(editor).toHaveCount(0);
+
+  editorReleased.resolve();
+  await expect(editor).toBeEditable();
+  await expect(
+    field.getByText("Add description…", { exact: true }),
+  ).toHaveCount(0);
+  await expect
+    .poll(() => editor.evaluate(drawnText))
+    .toEqual(["Add description…"]);
   const placeholder = composer(page).locator(".md-placeholder");
   await expect(placeholder).toBeVisible();
   await expect(placeholder).toHaveAttribute(
