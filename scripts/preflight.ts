@@ -15,6 +15,7 @@ import { tmpdir } from "node:os";
 import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { parse } from "yaml";
 import { previousReleaseTag } from "./api-check.ts";
 import {
   type Change,
@@ -23,6 +24,7 @@ import {
   type Cost,
   checkOrder,
   checks,
+  globPattern,
   isCrossCutting,
   type Plan,
   plan,
@@ -370,7 +372,7 @@ function reasonNotToRun(
   if (needed?.status !== "passed") {
     return {
       status: "not run: unavailable",
-      reason: `needs ${needs.check} to pass first, because ${needs.because}, and ${needs.check} ${needed?.status === "failed" ? "failed" : "did not run"}`,
+      reason: `needs ${needs.check} to pass first, because ${needs.because}, and ${needs.check} ${needed?.status === "failed" ? "failed" : `did not run${needed?.reason === undefined ? "" : ` (${needed.reason})`}`}`,
     };
   }
   return undefined;
@@ -651,7 +653,7 @@ function runCommand(
       `$ ${commandLine(argv)}${place === "" ? "" : `  (in ${place})`}\n`,
     );
   }
-  return new Promise((done) => {
+  return new Promise<Exit>((done) => {
     const child = spawn(command, args, {
       cwd,
       env,
@@ -676,10 +678,15 @@ function runCommand(
       done({ code: null, signal: null, output, startError });
     });
     child.on("close", (code, signal) => {
-      context.children.delete(child);
+      if (!context.stopping) context.children.delete(child);
       done({ code, signal, output });
     });
-  });
+  }).catch((startError: NodeJS.ErrnoException) => ({
+    code: null,
+    signal: null,
+    output: "",
+    startError,
+  }));
 }
 
 function runOf(argv: readonly string[], exit: Exit): CheckRun {
@@ -805,25 +812,43 @@ const noSchemaChange = "No schema changes, nothing to migrate";
 
 function migrationConfigSource(
   serverConfig: string,
-  server: string,
+  schema: readonly string[],
   out: string,
 ): string {
   return [
-    `import { resolve } from "node:path";`,
     `import config from ${JSON.stringify(pathToFileURL(serverConfig).href)};`,
-    `const schema = [config.schema].flat().map((path) => resolve(${JSON.stringify(server)}, path));`,
-    `export default { ...config, out: ${JSON.stringify(out)}, schema };`,
+    `export default { ...config, out: ${JSON.stringify(out)}, schema: ${JSON.stringify(schema)} };`,
     "",
   ].join("\n");
 }
 
-async function configuredHistory(
+const serverConfigReader = [
+  `import { resolve } from "node:path";`,
+  "const { default: config } = await import(process.argv[1]);",
+  `const out = resolve(typeof config?.out === "string" ? config.out : "drizzle");`,
+  "const schema = [config?.schema].flat().map((path) => resolve(path));",
+  `process.stdout.write("\\n" + JSON.stringify({ out, schema }));`,
+].join("\n");
+
+function serverConfigPaths(
   server: string,
   serverConfig: string,
-): Promise<string> {
-  const { default: config } = await import(pathToFileURL(serverConfig).href);
-  const out: unknown = config?.out;
-  return resolve(server, typeof out === "string" ? out : "drizzle");
+  env: NodeJS.ProcessEnv,
+): { out: string; schema: string[] } {
+  const { status, stdout, stderr } = spawnSync(
+    process.execPath,
+    [
+      "--input-type=module",
+      "--eval",
+      serverConfigReader,
+      pathToFileURL(serverConfig).href,
+    ],
+    { cwd: server, env, encoding: "utf8" },
+  );
+  if (status !== 0) {
+    throw new Error(`${serverConfig} could not be read: ${stderr.trim()}`);
+  }
+  return JSON.parse(stdout.slice(stdout.lastIndexOf("\n") + 1));
 }
 
 function isInside(parent: string, path: string): boolean {
@@ -847,10 +872,31 @@ export async function checkMigrations(
   server = join(context.root, "apps/server"),
   serverConfig = join(server, "drizzle.config.ts"),
 ): Promise<CheckRun> {
-  const history = await configuredHistory(server, serverConfig);
-  const shown = isInside(context.root, history)
-    ? relative(context.root, history)
+  const { out: history, schema } = serverConfigPaths(
+    server,
+    serverConfig,
+    context.env,
+  );
+  const repository = realpathSync(context.root);
+  const shown = isInside(repository, history)
+    ? relative(repository, history)
     : history;
+  if (
+    !(isInside(repository, history) || isInside(realpathSync(server), history))
+  ) {
+    return {
+      outcome: "unavailable",
+      output: "",
+      reason: `the drizzle config's out folder ${shown} is outside the repository, so CI does not check it`,
+    };
+  }
+  if (!existsSync(history) || !statSync(history).isDirectory()) {
+    return {
+      outcome: "unavailable",
+      output: "",
+      reason: `the drizzle config's out folder ${shown} is not a directory`,
+    };
+  }
   const drizzleKitHome = realpathSync(join(context.root, "apps/server"));
   const scratch = realpathSync(context.scratch);
   const generated = join(scratch, "drizzle");
@@ -870,7 +916,7 @@ export async function checkMigrations(
     config,
     migrationConfigSource(
       serverConfig,
-      server,
+      schema,
       relative(drizzleKitHome, generated),
     ),
   );
@@ -949,12 +995,122 @@ export async function checkCaptures(
   };
 }
 
+function subdirectories(directory: string): string[] {
+  return readdirSync(directory, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory() && entry.name !== "node_modules")
+    .map((entry) => join(directory, entry.name));
+}
+
+function descendants(directory: string): string[] {
+  return [directory, ...subdirectories(directory).flatMap(descendants)];
+}
+
+function directoriesMatching(root: string, glob: string): string[] {
+  let found = [root];
+  for (const segment of glob.split("/")) {
+    if (segment === "" || segment === ".") continue;
+    found = found.flatMap((directory) =>
+      segment === "**"
+        ? descendants(directory)
+        : subdirectories(directory).filter((path) =>
+            globPattern(segment).test(basename(path)),
+          ),
+    );
+  }
+  return found;
+}
+
+function workspacePackageNames(root: string): Set<unknown> {
+  const workspace = parse(
+    readFileSync(join(root, "pnpm-workspace.yaml"), "utf8"),
+  );
+  const globs: string[] = workspace?.packages ?? [];
+  const matching = (excluded: boolean) =>
+    globs
+      .filter((glob) => glob.startsWith("!") === excluded)
+      .flatMap((glob) => directoriesMatching(root, glob.replace(/^!/, "")));
+  const excluded = new Set(matching(true));
+  return new Set(
+    [root, ...matching(false)]
+      .filter(
+        (directory) =>
+          !excluded.has(directory) &&
+          existsSync(join(directory, "package.json")),
+      )
+      .map(
+        (directory) =>
+          JSON.parse(readFileSync(join(directory, "package.json"), "utf8"))
+            .name,
+      ),
+  );
+}
+
+function filtersIn(
+  argv: readonly string[],
+  scripts: Readonly<Record<string, string>>,
+  followed: Set<string>,
+): string[] {
+  if (argv[0] !== "pnpm") return [];
+  const filters = argv.flatMap((word, index) =>
+    word === "--filter" || word === "-F"
+      ? [argv[index + 1] ?? ""]
+      : word.startsWith("--filter=")
+        ? [word.slice("--filter=".length)]
+        : [],
+  );
+  const words = argv.slice(1).filter((word) => !word.startsWith("-"));
+  const script = words[0] === "run" ? words[1] : words[0];
+  if (
+    filters.length > 0 ||
+    script === undefined ||
+    !Object.hasOwn(scripts, script) ||
+    followed.has(script)
+  ) {
+    return filters;
+  }
+  followed.add(script);
+  return (scripts[script] ?? "").split(/&&|\|\||[;|&]/).flatMap((command) =>
+    filtersIn(
+      command.split(/\s+/).filter((word) => word !== ""),
+      scripts,
+      followed,
+    ),
+  );
+}
+
+export function missingFilterPackages(
+  root: string,
+  commands: readonly (readonly string[])[],
+): string[] {
+  const { scripts = {} } = JSON.parse(
+    readFileSync(join(root, "package.json"), "utf8"),
+  );
+  const followed = new Set<string>();
+  const filters = commands.flatMap((argv) =>
+    filtersIn(argv, scripts, followed),
+  );
+  if (filters.length === 0) return [];
+  const names = workspacePackageNames(root);
+  return [...new Set(filters)].filter((name) => !names.has(name));
+}
+
 export function checkRunner(
   selection: Plan,
   context: Context,
   exists: (path: string) => boolean,
 ): RunCheck {
   return async (id) => {
+    const missing = missingFilterPackages(
+      context.root,
+      commandsFor(id, selection, exists),
+    );
+    if (missing.length > 0) {
+      return {
+        outcome: "unavailable",
+        output: "",
+        reason: `no package in pnpm-workspace.yaml is named ${missing.join(", ")}, so pnpm --filter ${missing[0]} would run nothing`,
+      };
+    }
     if (id === "openapi" || id === "mcp-tools") {
       return checkGeneratedFile(id, context);
     }

@@ -63,6 +63,7 @@ const browserSetup = "scripts/install-browsers-without-root.sh";
 const failureArtifacts = "apps/web/scripts/failure-artifacts.ts";
 const agentRuns = [
   ...productSources,
+  migrationFiles,
   "scripts/agent-*.ts",
   "scripts/agent-*.sh",
   "docker/compose.yaml",
@@ -220,6 +221,7 @@ export const checks: Record<CheckId, Check> = {
     local: [],
     inputs: [
       ...productSources,
+      migrationFiles,
       "scripts/compose-smoke.sh",
       "docker/**",
       ".dockerignore",

@@ -18,7 +18,7 @@ import {
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { afterAll, expect, onTestFinished, test } from "vitest";
+import { afterAll, expect, onTestFinished, test, vi } from "vitest";
 import { parse } from "yaml";
 import {
   behindNotice,
@@ -35,6 +35,7 @@ import {
   exitCodeOf,
   jsonReport,
   mergeChanges,
+  missingFilterPackages,
   type Options,
   parseArguments,
   parseNameStatus,
@@ -61,6 +62,8 @@ import {
   plan,
   readFormalPaths,
 } from "./preflight-rules.ts";
+
+vi.setConfig({ testTimeout: 30_000 });
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const script = fileURLToPath(new URL("preflight.ts", import.meta.url));
@@ -300,6 +303,14 @@ test("a file that a check runs or reads selects that check", () => {
   expect(selectedBy("scripts/compose-smoke.sh")).toContain("compose-smoke");
   expect(selectedBy("scripts/upgrade-seed.ts")).toContain("image");
   expect(selectedBy("docker/Dockerfile")).toContain("image");
+});
+
+test("a migration selects the CI-only compose smoke and agent checks, because they start the built product, which migrates its database", () => {
+  expect(
+    selectedIn(modified("apps/server/drizzle/0001_local_auth.sql")),
+  ).toEqual(
+    expect.arrayContaining(["compose-smoke", "agent-e2e", "agent-outage"]),
+  );
 });
 
 test("a path with a newline in its name still matches the globs of its folder", () => {
@@ -1097,6 +1108,93 @@ test("every pnpm --filter command that preflight runs fails when the filter matc
   ).toEqual([]);
 });
 
+function workspaceFixture(packages: Record<string, string>): string {
+  const directory = temporaryDirectory("resolay-preflight-workspace-");
+  const { scripts } = JSON.parse(
+    readFileSync(join(root, "package.json"), "utf8"),
+  );
+  writeFileSync(
+    join(directory, "package.json"),
+    JSON.stringify({ name: "resolay", private: true, scripts }),
+  );
+  copyFileSync(
+    join(root, "pnpm-workspace.yaml"),
+    join(directory, "pnpm-workspace.yaml"),
+  );
+  for (const [folder, name] of Object.entries(packages)) {
+    mkdirSync(join(directory, folder), { recursive: true });
+    writeFileSync(
+      join(directory, folder, "package.json"),
+      `{"name":"${name}"}`,
+    );
+  }
+  return directory;
+}
+
+test("a check whose pnpm --filter names no workspace package, also inside a root script it runs, is not run and names the package, never passed", {
+  timeout: 60_000,
+}, async () => {
+  const renamedWeb = workspaceFixture({
+    "apps/server": "@resolay/server",
+    "apps/web": "@resolay/web-app",
+    "packages/schema": "@resolay/schema",
+    "packages/sdk": "@resolay/sdk",
+    "packages/mcp": "@resolay/mcp",
+    "packages/cli": "@resolay/cli",
+  });
+  const browserChecks: CheckId[] = ["build", "e2e", "captures", "e2e-browsers"];
+  const selection = plan(modified("apps/web/src/main.tsx"), formalPaths);
+  const runner = checkRunner(
+    selection,
+    { ...checkContext(), root: renamedWeb },
+    () => true,
+  );
+  expect(await runner("e2e")).toMatchObject({ outcome: "unavailable" });
+  const results = await runChecks(
+    selection,
+    options("--only", browserChecks.join(",")),
+    runner,
+    () => {},
+  );
+  expect(results.filter(({ id }) => browserChecks.includes(id))).toEqual(
+    browserChecks.map((id) =>
+      expect.objectContaining({
+        id,
+        status: "not run: unavailable",
+        reason: expect.stringContaining(
+          "no package in pnpm-workspace.yaml is named @resolay/web,",
+        ),
+      }),
+    ),
+  );
+  expect(missingFilterPackages(renamedWeb, [["pnpm", "build"]])).toEqual([
+    "@resolay/web",
+  ]);
+  expect(missingFilterPackages(renamedWeb, [["pnpm", "e2e"]])).toEqual([
+    "@resolay/web",
+  ]);
+  expect(missingFilterPackages(renamedWeb, checks.lint.local)).toEqual([]);
+  expect(
+    missingFilterPackages(
+      root,
+      checkOrder.flatMap((id) => commandsFor(id, selection, () => true)),
+    ),
+  ).toEqual([]);
+
+  const nested = workspaceFixture({
+    "apps/web": "@resolay/web",
+    "packages/nested/schema": "@resolay/schema",
+  });
+  writeFileSync(
+    join(nested, "pnpm-workspace.yaml"),
+    "packages:\n  - apps/*\n  - packages/**\n  - '!apps/web'\n",
+  );
+  expect(missingFilterPackages(nested, [["pnpm", "e2e"]])).toEqual([
+    "@resolay/web",
+  ]);
+  expect(missingFilterPackages(nested, checks.openapi.local)).toEqual([]);
+});
+
 function repositoryFingerprint(): Map<string, string> {
   const listing = execFileSync(
     "git",
@@ -1285,6 +1383,43 @@ test.skipIf(!builtSchema)(
   },
 );
 
+test.skipIf(!builtSchema)(
+  "the migrations check reads the drizzle config with the server folder as the working directory, as db:generate does, so paths resolved against it are the server's",
+  { timeout: 60_000 },
+  async () => {
+    const fixture = temporaryDirectory("resolay-preflight-server-");
+    const schema = relative(fixture, join(server, "src/db/schema.ts"));
+    writeFileSync(
+      join(fixture, "drizzle.config.ts"),
+      `import { resolve } from "node:path";
+export default { dialect: "postgresql", schema: resolve(${JSON.stringify(schema)}), casing: "snake_case", out: resolve("drizzle") };
+`,
+    );
+    withRepositoryHistory(fixture, "drizzle");
+    expect(await checkMigrations(checkContext(), fixture)).toMatchObject({
+      outcome: "passed",
+    });
+  },
+);
+
+test("the migrations check is not run when the drizzle config's out folder does not exist or is outside the repository, and names the folder", {
+  timeout: 30_000,
+}, async () => {
+  const missing = serverFixture({ out: "./missing" });
+  const outside = temporaryDirectory("resolay-preflight-outside-");
+  const elsewhere = serverFixture({ out: outside });
+  expect(await checkMigrations(checkContext(), missing)).toEqual({
+    outcome: "unavailable",
+    output: "",
+    reason: `the drizzle config's out folder ${join(realpathSync(missing), "missing")} is not a directory`,
+  });
+  expect(await checkMigrations(checkContext(), elsewhere)).toEqual({
+    outcome: "unavailable",
+    output: "",
+    reason: `the drizzle config's out folder ${realpathSync(outside)} is outside the repository, so CI does not check it`,
+  });
+});
+
 test("the API check is unavailable and says to fetch the tags when the clone has no release tag before HEAD", async () => {
   const directory = repositoryOn("main");
   const context = { ...checkContext(), root: directory, env: isolatedGit };
@@ -1374,6 +1509,30 @@ test("a check whose command cannot start, because it is missing or not executabl
   ).toMatchObject({ outcome: "failed" });
 });
 
+test("a check whose command spawn refuses at once, as when PATH names a file, is reported as not run and unavailable, not as failed", {
+  timeout: 30_000,
+}, async () => {
+  const context = checkContext();
+  const file = join(context.scratch, "not-a-folder");
+  writeFileSync(file, "");
+  const results = await runChecks(
+    plan(modified("README.md"), formalPaths),
+    options("--only", "lint"),
+    () =>
+      runCommands([["resolay-no-such-command"]], context, {
+        ...process.env,
+        PATH: file,
+      }),
+    () => {},
+  );
+  expect(results.filter(({ id }) => id === "lint")).toEqual([
+    expect.objectContaining({
+      status: "not run: unavailable",
+      reason: "resolay-no-such-command could not start: spawn ENOTDIR",
+    }),
+  ]);
+});
+
 test("stopping a check sends it the signal and kills its process group only when it outlasts the grace period", {
   timeout: 30_000,
 }, async () => {
@@ -1416,6 +1575,34 @@ function probe(pid: number): string {
   }
 }
 
+function isZombie(stat: string): boolean {
+  return (
+    stat
+      .slice(stat.lastIndexOf(")") + 1)
+      .trim()
+      .split(" ")[0] === "Z"
+  );
+}
+
+function gone(pid: number): boolean {
+  try {
+    return isZombie(readFileSync(`/proc/${pid}/stat`, "utf8"));
+  } catch {
+    return probe(pid) === "ESRCH";
+  }
+}
+
+test("a process counts as gone once it has exited, also as a zombie that no parent reaps, read from the state after the last parenthesis of /proc/<pid>/stat", {
+  timeout: 30_000,
+}, () => {
+  expect(isZombie("4242 (node) Z 1 4242 4242 0 -1 4194828")).toBe(true);
+  expect(isZombie("4242 (node) S 1 4242 4242 0 -1 4194828")).toBe(false);
+  expect(isZombie("4242 (a) Z (b) S 1 4242 4242 0 -1")).toBe(false);
+  expect(isZombie("4242 (a) S (b) Z 1 4242 4242 0 -1")).toBe(true);
+  expect(gone(process.pid)).toBe(false);
+  expect(gone(spawnSync(process.execPath, ["--eval", ""]).pid)).toBe(true);
+});
+
 test("stopping a check kills the processes it started too, even when the check itself exits on the signal and they ignore it", {
   timeout: 30_000,
 }, async () => {
@@ -1441,7 +1628,49 @@ setInterval(() => {}, 1000);`,
   await stopChildren(new Set([check]), "SIGINT", 300);
   const [, signal] = await closed;
   expect(signal).toBe("SIGINT");
-  expect(probe(grandchild)).toBe("ESRCH");
+  expect(gone(grandchild)).toBe(true);
+});
+
+test("a second interrupt kills the process group that the first is still waiting on, and the stop ends only once the group is gone", {
+  timeout: 60_000,
+}, async () => {
+  let reported = (_pid: number) => {};
+  const grandchildReported = new Promise<number>((done) => {
+    reported = done;
+  });
+  const context: Context = {
+    ...checkContext(),
+    verbose: true,
+    echo: (text) => {
+      const [pid] = text.match(/^\d+$/m) ?? [];
+      if (pid !== undefined) reported(Number(pid));
+    },
+  };
+  const grandchildCode = `process.on("SIGINT", () => {}); console.log("ready"); setInterval(() => {}, 1000);`;
+  const check = runCommands(
+    [
+      [
+        process.execPath,
+        "--eval",
+        `const { spawn } = process.getBuiltinModule("node:child_process");
+const grandchild = spawn(process.execPath, ["--eval", ${JSON.stringify(grandchildCode)}], { stdio: ["ignore", "pipe", "ignore"] });
+grandchild.stdout.once("data", () => console.log(grandchild.pid));
+setInterval(() => {}, 1000);`,
+      ],
+    ],
+    context,
+  );
+  const grandchild = await grandchildReported;
+  onTestFinished(() => {
+    if (!gone(grandchild)) process.kill(grandchild, "SIGKILL");
+  });
+  const first = stopRun(context, "SIGINT", 10_000);
+  await check;
+  expect(gone(grandchild)).toBe(false);
+  await stopRun(context, "SIGINT", 2_000);
+  expect(gone(grandchild)).toBe(true);
+  expect(existsSync(context.scratch)).toBe(false);
+  await first;
 });
 
 test("the captures check gives the screenshots a new folder outside the repository, names it in its result, and keeps it", async () => {
