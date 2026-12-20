@@ -157,7 +157,7 @@ describe("database constraints", () => {
     const { rows } = await pool.query("SELECT actor_id FROM app_user");
     const person = rows[0].actor_id;
     await pool.query(
-      "INSERT INTO oauth_client (id, name, redirect_uris, auth_method) VALUES ('https://client.example.test/metadata.json', 'Test client', '{http://127.0.0.1/callback}', 'none')",
+      "INSERT INTO oauth_client (id, name, redirect_uris, auth_method, registration, metadata_expires_at) VALUES ('https://client.example.test/metadata.json', 'Test client', '{http://127.0.0.1/callback}', 'none', 'document', now())",
     );
     const {
       rows: [grant],
@@ -198,7 +198,7 @@ describe("database constraints", () => {
     );
     const admin = rows[0].actor_id;
     await pool.query(
-      "INSERT INTO oauth_client (id, name, redirect_uris, auth_method) VALUES ('https://client.example.test/metadata.json', 'Test client', '{http://127.0.0.1/callback}', 'none')",
+      "INSERT INTO oauth_client (id, name, redirect_uris, auth_method, registration, metadata_expires_at) VALUES ('https://client.example.test/metadata.json', 'Test client', '{http://127.0.0.1/callback}', 'none', 'document', now())",
     );
     const {
       rows: [grant],
@@ -234,8 +234,8 @@ describe("database constraints", () => {
       metadataExpires: boolean,
     ) =>
       pool.query(
-        `INSERT INTO oauth_client (id, name, redirect_uris, auth_method, secret_hash, metadata_expires_at)
-         VALUES ($1, 'Test client', '{https://client.example.test/callback}', $2, CASE WHEN $3 THEN '\\x01'::bytea END, CASE WHEN $4 THEN now() END)`,
+        `INSERT INTO oauth_client (id, name, redirect_uris, auth_method, secret_hash, registration, metadata_expires_at)
+         VALUES ($1, 'Test client', '{https://client.example.test/callback}', $2, CASE WHEN $3 THEN '\\x01'::bytea END, CASE WHEN $4 THEN 'document' ELSE 'dynamic' END, CASE WHEN $4 THEN now() END)`,
         [id, authMethod, secret, metadataExpires],
       );
     await expect(client("a".repeat(32), "none", true, false)).rejects.toThrow(

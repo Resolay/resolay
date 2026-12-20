@@ -1,5 +1,7 @@
 import { createRoute, z } from "@hono/zod-openapi";
+import { ActorSummary, clientIdPattern } from "./actors.ts";
 import {
+  authenticated,
   sessionOnly,
   sessionOnlyResponse,
   unauthenticatedResponse,
@@ -10,11 +12,13 @@ import {
   mcpReadOnlyRoute,
   mcpRoute,
 } from "./mcp.ts";
+import { PageQuery, page } from "./pagination.ts";
 import {
   problemResponse,
   retryAfterHeader,
   validationResponse,
 } from "./problem.ts";
+import { adminOnlyResponse } from "./users.ts";
 
 export const oauthFormMaxFields = 32;
 export const oauthFormFieldNameMaxLength = 128;
@@ -226,7 +230,7 @@ export const AuthorizationServerMetadata = z
     revocation_endpoint: z.url(),
     registration_endpoint: z.url().optional().openapi({
       description:
-        "Present only when `RESOLAY_OAUTH_CLIENT_REGISTRATION` is `on`.",
+        "Present only while the server sets RESOLAY_OAUTH_CLIENT_REGISTRATION=on and OAuth sign-in is available at the public URL over HTTPS or HTTP on a loopback host.",
     }),
     scopes_supported: z.array(OAuthScopeName),
     response_types_supported: z.array(z.literal("code")),
@@ -378,7 +382,7 @@ export const oauthRegisterRoute = createRoute({
   method: "post",
   path: "/oauth/register",
   description:
-    "Dynamic client registration (RFC 7591) for MCP clients, served only while `RESOLAY_OAUTH_CLIENT_REGISTRATION` is `on`. It takes no credential. Other client metadata is ignored, and a client that needs other settings registers again. A registered client with no grant is deleted 30 days after it registered or was last granted.",
+    "Dynamic client registration (RFC 7591) for MCP clients, deprecated in the MCP authorization specification revision 2026-07-28. Served only while the server sets RESOLAY_OAUTH_CLIENT_REGISTRATION=on and OAuth sign-in is available at the public URL over HTTPS or HTTP on a loopback host, and otherwise answers 404. It takes no credential. Other client metadata is ignored, and a client that needs other settings registers again. A registered client with no grant is deleted 30 days after it registered or was last granted.",
   request: {
     body: {
       required: true,
@@ -422,7 +426,7 @@ export const oauthAuthorizeRoute = createRoute({
       }),
       redirect_uri: z.string().openapi({
         description:
-          "One of the client's redirect URIs, compared exactly, except that the port of an `http` redirect URI on `127.0.0.1`, `[::1]`, or `localhost` may differ from the registered one (RFC 8252).",
+          "One of the client's redirect URIs, compared exactly, except that for self-registered clients and metadata document clients the port of an `http` redirect URI on `127.0.0.1`, `[::1]`, or `localhost` may differ from the registered one (RFC 8252).",
       }),
       code_challenge: z.string().openapi({
         description: "The S256 PKCE challenge, 43 base64url characters.",
@@ -447,6 +451,7 @@ export const oauthAuthorizeRoute = createRoute({
     302: redirectToClient(
       "Without a session, to `/sign-in?redirect=` and back here. With one, to the consent page `/oauth/consent?request=…`, or, when the person already holds a grant of this client on this resource with the same or wider scopes and `prompt` is not `consent`, straight to `redirect_uri` with `code`, `state`, and `iss`. Once the client and `redirect_uri` check out, an error redirects to `redirect_uri` with `error` (`invalid_target` for another `resource`, `invalid_scope` for another scope), `state`, and `iss`.",
     ),
+    403: htmlPage("A page with a fixed explanation: the client is disabled."),
     400: htmlPage(
       "A page with a fixed explanation, never a redirect: the request is malformed or too long, the client is unknown or its metadata document could not be read, or `redirect_uri` is not one of the client's.",
     ),
@@ -487,7 +492,7 @@ export const oauthDecisionRoute = createRoute({
     ),
     401: htmlPage("A page with a fixed explanation: no session."),
     403: htmlPage(
-      "A page with a fixed explanation: the `Origin` header is missing or not the public URL's.",
+      "A page with a fixed explanation: the `Origin` header is missing or not the public URL's, or the client is disabled.",
     ),
   },
 });
@@ -498,6 +503,7 @@ export const OAuthClientSummary = z
   .object({
     id: z.string(),
     name: z.string(),
+    registeredByAdmin: z.boolean(),
     host: z.string().nullable().openapi({
       description:
         "The host of the client's metadata document, or `null` for a registered client.",
@@ -553,7 +559,9 @@ export const getOAuthConsentRoute = createRoute({
     },
     400: validationResponse,
     401: unauthenticatedResponse,
-    403: sessionOnlyResponse,
+    403: problemResponse(
+      "The caller has no session or the client is disabled.",
+    ),
     404: problemResponse(
       "The sealed request is malformed, expired, made in another sign-in or for another person, or its client is gone.",
     ),
@@ -627,5 +635,185 @@ export const revokeOAuthGrantRoute = createRoute({
     401: unauthenticatedResponse,
     403: sessionOnlyResponse,
     404: problemResponse("No such grant belongs to the caller."),
+  },
+});
+
+export const OAuthClientPolicy = z
+  .object({
+    dynamicRegistration: z.object({
+      configured: z.boolean(),
+      accepting: z.boolean(),
+    }),
+  })
+  .openapi("OAuthClientPolicy", {
+    description:
+      "Whether RESOLAY_OAUTH_CLIENT_REGISTRATION turns on dynamic client registration, and whether POST /oauth/register accepts now. No route changes it.",
+  });
+export type OAuthClientPolicy = z.infer<typeof OAuthClientPolicy>;
+
+const OAuthClientId = z.string().regex(clientIdPattern);
+
+export const RegisterAdminOAuthClient = z
+  .object({
+    name: OAuthClientRegistration.shape.client_name,
+    redirectUris: z.array(z.string()).min(1).max(20).openapi({
+      description:
+        "Exact redirect URIs: HTTPS, HTTP on a loopback host, or a private-use scheme.",
+    }),
+    tokenEndpointAuthMethod:
+      OAuthRegisteredClient.shape.token_endpoint_auth_method,
+  })
+  .openapi("RegisterAdminOAuthClient");
+export type RegisterAdminOAuthClient = z.infer<typeof RegisterAdminOAuthClient>;
+
+export const AdminOAuthClient = RegisterAdminOAuthClient.extend({
+  id: OAuthClientId,
+  disabled: z.boolean(),
+  createdAt: z.iso.datetime(),
+  createdBy: ActorSummary,
+  connections: z.object({
+    grants: z.number().int().nonnegative(),
+    people: z.number().int().nonnegative(),
+  }),
+  lastUsedAt: z.iso.datetime().nullable(),
+}).openapi("AdminOAuthClient");
+export type AdminOAuthClient = z.infer<typeof AdminOAuthClient>;
+
+export const CreatedAdminOAuthClient = AdminOAuthClient.extend({
+  clientSecret: z.string().nullable().openapi({
+    description:
+      "The confidential client's secret, shown once. A public client has no secret.",
+  }),
+}).openapi("CreatedAdminOAuthClient");
+export type CreatedAdminOAuthClient = z.infer<typeof CreatedAdminOAuthClient>;
+
+export const RotatedOAuthClientSecret = z
+  .object({
+    clientId: OAuthClientId,
+    clientSecret: z.string(),
+  })
+  .openapi("RotatedOAuthClientSecret");
+export type RotatedOAuthClientSecret = z.infer<typeof RotatedOAuthClientSecret>;
+
+const oauthClientPolicyPath = "/api/v1/admin/oauth-client-policy";
+const adminOAuthClientsPath = "/api/v1/admin/oauth-clients";
+const adminOAuthClientPath = "/api/v1/admin/oauth-clients/{id}";
+const adminOAuthClientParams = z.object({ id: z.string() });
+
+const oauthAdminResponses = {
+  401: unauthenticatedResponse,
+  403: adminOnlyResponse,
+};
+
+const policyResponse = {
+  description: "The workspace's OAuth client policy.",
+  content: { "application/json": { schema: OAuthClientPolicy } },
+};
+
+const adminOAuthClientResponse = {
+  description: "The OAuth client registered by an admin.",
+  content: { "application/json": { schema: AdminOAuthClient } },
+};
+
+const unknownAdminOAuthClient = problemResponse(
+  "No such OAuth client registered by an admin.",
+);
+
+export const getOAuthClientPolicyRoute = createRoute({
+  method: "get",
+  path: oauthClientPolicyPath,
+  operationId: "getOAuthClientPolicy",
+  security: authenticated,
+  responses: { 200: policyResponse, ...oauthAdminResponses },
+});
+
+export const listAdminOAuthClientsRoute = createRoute({
+  method: "get",
+  path: adminOAuthClientsPath,
+  operationId: "listAdminOAuthClients",
+  security: authenticated,
+  request: { query: PageQuery },
+  responses: {
+    200: {
+      description: "OAuth clients registered by an admin, newest first.",
+      content: { "application/json": { schema: page(AdminOAuthClient) } },
+    },
+    400: validationResponse,
+    ...oauthAdminResponses,
+  },
+});
+
+export const registerAdminOAuthClientRoute = createRoute({
+  method: "post",
+  path: adminOAuthClientsPath,
+  operationId: "registerAdminOAuthClient",
+  security: authenticated,
+  request: {
+    body: {
+      required: true,
+      content: { "application/json": { schema: RegisterAdminOAuthClient } },
+    },
+  },
+  responses: {
+    201: {
+      description:
+        "The registered OAuth client with its one-time secret for a confidential client.",
+      content: { "application/json": { schema: CreatedAdminOAuthClient } },
+    },
+    400: validationResponse,
+    ...oauthAdminResponses,
+  },
+});
+
+export const getAdminOAuthClientRoute = createRoute({
+  method: "get",
+  path: adminOAuthClientPath,
+  operationId: "getAdminOAuthClient",
+  security: authenticated,
+  request: { params: adminOAuthClientParams },
+  responses: {
+    200: adminOAuthClientResponse,
+    ...oauthAdminResponses,
+    404: unknownAdminOAuthClient,
+  },
+});
+
+export const updateAdminOAuthClientRoute = createRoute({
+  method: "patch",
+  path: adminOAuthClientPath,
+  operationId: "updateAdminOAuthClient",
+  security: authenticated,
+  request: {
+    params: adminOAuthClientParams,
+    body: {
+      required: true,
+      content: {
+        "application/json": { schema: z.object({ disabled: z.boolean() }) },
+      },
+    },
+  },
+  responses: {
+    200: adminOAuthClientResponse,
+    400: validationResponse,
+    ...oauthAdminResponses,
+    404: unknownAdminOAuthClient,
+  },
+});
+
+export const rotateAdminOAuthClientSecretRoute = createRoute({
+  method: "post",
+  path: "/api/v1/admin/oauth-clients/{id}/rotate-secret",
+  operationId: "rotateAdminOAuthClientSecret",
+  security: authenticated,
+  request: { params: adminOAuthClientParams },
+  responses: {
+    200: {
+      description:
+        "The new secret, shown once. The old secret stops working at once and grants stay.",
+      content: { "application/json": { schema: RotatedOAuthClientSecret } },
+    },
+    ...oauthAdminResponses,
+    404: unknownAdminOAuthClient,
+    409: problemResponse("A public client has no secret."),
   },
 });

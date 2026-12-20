@@ -1,11 +1,13 @@
 import {
   type ActorId,
   type EventSeq,
+  getAdminOAuthClientRoute,
   getAgentRoute,
   getAgentWebhookRoute,
   getAuthPolicyRoute,
   getInviteRoute,
   getNotificationSettingsRoute,
+  getOAuthClientPolicyRoute,
   getOAuthConsentRoute,
   getProjectRoute,
   getSignInLinkRoute,
@@ -16,6 +18,7 @@ import {
   getWorkspaceRoute,
   instanceRoute,
   listActorsRoute,
+  listAdminOAuthClientsRoute,
   listAgentsRoute,
   listAgentTokensRoute,
   listAuditEntriesRoute,
@@ -433,6 +436,37 @@ export const invitesQuery = queryOptions({
   queryFn: ({ signal }) =>
     api.requestAll(listInvitesRoute, { query: { limit: 200 }, signal }),
 });
+
+export const oauthClientPolicyQuery = queryOptions({
+  queryKey: ["admin", "oauth-client-policy"],
+  queryFn: ({ signal }) => api.request(getOAuthClientPolicyRoute, { signal }),
+});
+
+export const adminOAuthClientsQuery = queryOptions({
+  queryKey: ["admin", "oauth-clients"],
+  queryFn: ({ signal }) =>
+    api.requestAll(listAdminOAuthClientsRoute, {
+      query: { limit: 200 },
+      signal,
+    }),
+});
+
+export function adminOAuthClientQuery(id: string) {
+  return queryOptions({
+    queryKey: ["admin", "oauth-clients", id],
+    queryFn: async ({ signal }) => {
+      try {
+        return await api.request(getAdminOAuthClientRoute, {
+          params: { id },
+          signal,
+        });
+      } catch (error) {
+        if (isProblem(error, "not-found")) return null;
+        throw error;
+      }
+    },
+  });
+}
 
 export function webhookQuery(id: WebhookId) {
   return queryOptions({

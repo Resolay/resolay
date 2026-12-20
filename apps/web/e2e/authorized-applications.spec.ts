@@ -10,8 +10,9 @@ import { callMcp, refreshWith, testClient } from "./mcp-client.ts";
 import { newReader, type Reader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, type Locator, type Page, test } from "./test.ts";
+import { unrecorded } from "./unrecorded.ts";
 
-test.use({ locale: "en-US", timezoneId: "UTC" });
+test.use({ ...unrecorded, locale: "en-US", timezoneId: "UTC" });
 
 const time = new Intl.DateTimeFormat("en-US", {
   dateStyle: "medium",

@@ -19,6 +19,7 @@ import {
 } from "../auth/sessions.ts";
 import {
   bearerOfToken,
+  markBearerUsed,
   parseTokenSecret,
   type TokenBearer,
 } from "../auth/tokens.ts";
@@ -179,18 +180,24 @@ export async function callerOfBearer(
 ): Promise<Caller | null> {
   const [, credential = ""] = /^Bearer +(\S+)$/i.exec(authorization) ?? [];
   const presented = parseTokenSecret(credential);
-  const bearer = presented ? await bearerOfToken(db, presented, via) : null;
-  const actor = bearer
-    ? await findActorOf[bearer.kind](db, bearer.actorId)
-    : null;
-  if (!bearer || !actor) return null;
-  const held = scopesHeldBy(holderOf(actor));
-  const scopes = bearer.scopes.filter((scope) => held.has(scope));
-  return {
-    actor,
-    scopes: new Set(scopes),
-    credential: credentialOf(bearer),
+  if (!presented) return null;
+  const useBearer = async (connection: Queryable): Promise<Caller | null> => {
+    const bearer = await bearerOfToken(connection, presented, via);
+    if (!bearer) return null;
+    await markBearerUsed(connection, bearer);
+    const actor = await findActorOf[bearer.kind](connection, bearer.actorId);
+    if (!actor) return null;
+    const held = scopesHeldBy(holderOf(actor));
+    const scopes = bearer.scopes.filter((scope) => held.has(scope));
+    return {
+      actor,
+      scopes: new Set(scopes),
+      credential: credentialOf(bearer),
+    };
   };
+  return presented.family === "access" && via !== null
+    ? db.transaction(useBearer)
+    : useBearer(db);
 }
 
 async function callerOfSession(

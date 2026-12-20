@@ -44,6 +44,14 @@ export const problemCatalog = {
   },
   "humans-only": { status: 403, title: "Only a person can do this" },
   "sso-denied": { status: 403, title: "Single sign-on refused" },
+  "oauth-client-public": {
+    status: 409,
+    title: "A public client has no secret",
+  },
+  "client-not-allowed": {
+    status: 403,
+    title: "An admin has not allowed this OAuth client",
+  },
   "not-found": { status: 404, title: "Not found" },
   "handle-taken": { status: 409, title: "Handle already in use" },
   "email-taken": { status: 409, title: "Email already in use" },
