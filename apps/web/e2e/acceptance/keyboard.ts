@@ -118,6 +118,7 @@ export function activeFocusStop(): FocusStop {
 
   const whenFocused = indicators(focused);
   const unfocused = focused.cloneNode(false) as Element;
+  unfocused.removeAttribute("name");
   focused.after(unfocused);
   let withoutFocus: string[];
   try {

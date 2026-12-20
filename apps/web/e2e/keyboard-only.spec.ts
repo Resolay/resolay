@@ -803,7 +803,7 @@ test("the page Tab walk passes a page that Tab and Shift+Tab move out of, and fa
   );
 });
 
-test("the focus check accepts a focus ring on a control or on its drawn ::after, and names a control whose only shadow shows without focus too, whose focus shadow is transparent, whose focus ring is on a ::before that is not drawn, or that lies outside the viewport", async ({
+test("the focus check accepts a focus ring on a control or on its drawn ::after, names a control whose only shadow shows without focus too, whose focus shadow is transparent, whose focus ring is on a ::before that is not drawn, or that lies outside the viewport, and leaves a focused radio checked", async ({
   page,
 }) => {
   await page.setContent(`
@@ -823,9 +823,13 @@ test("the focus check accepts a focus ring on a control or on its drawn ::after,
     <button class="clear">Clear shadow</button>
     <button class="undrawn">Ring on nothing</button>
     <button class="away">Off screen</button>
+    <form>
+      <input type="radio" name="choice" aria-label="Other choice">
+      <input type="radio" name="choice" aria-label="Chosen" class="ring" checked>
+    </form>
   `);
   const missing: (string | null)[] = [];
-  for (let press = 0; press < 6; press++) {
+  for (let press = 0; press < 7; press++) {
     await page.keyboard.press("Tab");
     missing.push((await page.evaluate(activeFocusStop)).missingIndicator);
   }
@@ -836,5 +840,8 @@ test("the focus check accepts a focus ring on a control or on its drawn ::after,
     expect.stringContaining('"Clear shadow" shows no visible outline'),
     expect.stringContaining('"Ring on nothing" shows no visible outline'),
     expect.stringContaining('"Off screen" is not visible in the viewport'),
+    null,
   ]);
+  await expect(page.getByRole("radio", { name: "Chosen" })).toBeFocused();
+  await expect(page.getByRole("radio", { name: "Chosen" })).toBeChecked();
 });
