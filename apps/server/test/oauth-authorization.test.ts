@@ -1107,6 +1107,109 @@ describe("an authorization end to end", () => {
       expect(document.received).toHaveLength(egress === "" ? 0 : 1);
     },
   );
+
+  test("Approve and Cancel fetch a metadata document again once it expired, and when its new version drops the redirect URI both show the error page, never redirect, and grant nothing", async () => {
+    const { workspace, app, mia } = await team();
+    const document = await startReceiver(trustLoopbackCertificate());
+    const version = (redirectUris: string[]) => ({
+      status: 200,
+      headers: {
+        "content-type": "application/json",
+        "cache-control": "max-age=3600",
+      },
+      body: JSON.stringify({
+        client_id: document.url,
+        client_name: "Test client",
+        redirect_uris: redirectUris,
+      }),
+    });
+    const elsewhere = "http://127.0.0.1:33418/elsewhere";
+    document.respondWith([
+      version([redirectUri]),
+      version([elsewhere]),
+      version([elsewhere]),
+    ]);
+    const { request } = await consentRequest(
+      app,
+      mia.credentials,
+      document.url,
+    );
+    for (const decision of ["cancel", "approve"]) {
+      await workspace.pool.query(
+        "UPDATE oauth_client SET metadata_expires_at = now() - interval '1 second'",
+      );
+      refusalPage(
+        await decide(app, mia.credentials, {
+          request,
+          decision,
+          access: "full",
+        }),
+      );
+    }
+    expect(document.received).toHaveLength(3);
+    expect(await count(workspace, "oauth_grant")).toBe(0);
+    expect(await count(workspace, "oauth_code")).toBe(0);
+  });
+
+  test("Approve and Cancel show the error page and never redirect once the registered client is gone", async () => {
+    const { workspace, app, mia } = await team();
+    const client = await registered(app);
+    const { request } = await consentRequest(
+      app,
+      mia.credentials,
+      client.client_id,
+    );
+    await workspace.pool.query("DELETE FROM oauth_client WHERE id = $1", [
+      client.client_id,
+    ]);
+    for (const decision of ["approve", "cancel"]) {
+      refusalPage(
+        await decide(app, mia.credentials, {
+          request,
+          decision,
+          access: "full",
+        }),
+      );
+    }
+    expect(await count(workspace, "oauth_grant")).toBe(0);
+  });
+
+  test.each([
+    { cacheControl: "max-age=3600", age: "3500", seconds: 100 },
+    { cacheControl: "max-age=3600", age: "3600", seconds: 0 },
+    { cacheControl: "max-age=3600", age: "4000", seconds: 0 },
+    { cacheControl: "max-age=3600", age: null, seconds: 3600 },
+    { cacheControl: "max-age=3600", age: "soon", seconds: 0 },
+    { cacheControl: "max-age=172800", age: "100", seconds: 86400 },
+  ])(
+    "a metadata document answered with Cache-Control $cacheControl and Age $age is kept for $seconds seconds: its max-age less its Age, at most 24 hours",
+    async ({ cacheControl, age, seconds }) => {
+      const { workspace, app, mia } = await team();
+      const document = await startReceiver(trustLoopbackCertificate());
+      document.respondWith([
+        {
+          status: 200,
+          headers: {
+            "content-type": "application/json",
+            "cache-control": cacheControl,
+            ...(age === null ? {} : { age }),
+          },
+          body: JSON.stringify({
+            client_id: document.url,
+            client_name: "Test client",
+            redirect_uris: [redirectUri],
+          }),
+        },
+      ]);
+      await consentRequest(app, mia.credentials, document.url);
+      expect(
+        await rows(
+          workspace,
+          "SELECT extract(epoch FROM metadata_expires_at - created_at)::int AS seconds FROM oauth_client",
+        ),
+      ).toEqual([{ seconds }]);
+    },
+  );
 });
 
 describe("the code grant", () => {

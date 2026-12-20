@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import type { IncomingHttpHeaders } from "node:http";
 import {
   clientIdPattern,
   mcpClientGrantTypes,
@@ -142,7 +143,10 @@ export async function registerClient(
   };
 }
 
-function cacheLifetimeSeconds(cacheControl: string | undefined): number {
+function cacheLifetimeSeconds({
+  "cache-control": cacheControl,
+  age,
+}: IncomingHttpHeaders): number {
   const directives = (cacheControl ?? "")
     .toLowerCase()
     .split(",")
@@ -151,7 +155,12 @@ function cacheLifetimeSeconds(cacheControl: string | undefined): number {
   const maxAge = directives
     .map((directive) => /^max-age=(\d+)$/.exec(directive)?.[1])
     .find((value) => value !== undefined);
-  return Math.min(Number(maxAge ?? 0), documentLifetimeAtMostSeconds);
+  const agedFor = (age ?? "0").trim();
+  if (!/^\d+$/.test(agedFor)) return 0;
+  return Math.min(
+    Math.max(0, Number(maxAge ?? 0) - Number(agedFor)),
+    documentLifetimeAtMostSeconds,
+  );
 }
 
 export async function fetchClientDocument(
@@ -182,7 +191,7 @@ export async function fetchClientDocument(
   ) {
     return null;
   }
-  const lifetime = cacheLifetimeSeconds(answer.headers["cache-control"]);
+  const lifetime = cacheLifetimeSeconds(answer.headers);
   const values = {
     name: document.data.client_name,
     redirectUris: document.data.redirect_uris,

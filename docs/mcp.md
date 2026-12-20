@@ -78,7 +78,7 @@ The person chooses the access:
 
 The client asks with `scope`: `read`, or `read write`, the default. When it asks for `read write` on `/mcp`, the page offers both choices with **Full access** selected. When it asks only for `read`, or connects to `/mcp/readonly`, the page offers **Read only** alone. An OAuth token never holds `webhooks:manage` or `admin`.
 
-**Approve** sends the browser to the client with a code. **Cancel** sends it with `error=access_denied`. The request on the page lasts 10 minutes and works only for the person it was made for.
+**Approve** sends the browser to the client with a code. **Cancel** sends it with `error=access_denied`. Both first check the redirect URI against the client's redirect URIs again, and show an error page instead when the client is gone or no longer has it. The request on the page lasts 10 minutes and works only for the person it was made for.
 
 The page is skipped when the person already holds a grant of the same client on the same endpoint with as much access, unless the request carries `prompt=consent`. Every answer under `/oauth/`, the consent page included, carries `Content-Security-Policy: frame-ancestors 'none'`, so another site cannot show the page in a frame.
 
@@ -107,7 +107,7 @@ The client revokes a grant at `POST /oauth/revoke` with either of its tokens, al
 
 A client can name itself with the `https` URL of a JSON document instead of registering. The URL is the client ID and has a path. Resolay fetches the document only after the person signs in. The fetch follows the [outbound address rule](webhooks.md#outbound-address-rule), so a document on a private or loopback address needs an entry in `RESOLAY_EGRESS_ALLOW`. The fetch times out after 5 seconds, reads at most 64 KB, and follows no redirect.
 
-The document's `client_id` must equal its URL, its `redirect_uris` must contain the request's `redirect_uri`, compared as for [redirect URIs](#redirect-uris), and it must have a `client_name`. Resolay keeps the document for its `Cache-Control` max-age, at most 24 hours. The consent page shows the document's host.
+The document's `client_id` must equal its URL, its `redirect_uris` must contain the request's `redirect_uri`, compared as for [redirect URIs](#redirect-uris), and it must have a `client_name`. Resolay keeps the document for its `Cache-Control` max-age less its `Age`, at most 24 hours, and fetches it again on the next authorization request, **Approve**, or **Cancel** after that. The consent page shows the document's host.
 
 #### Registration
 

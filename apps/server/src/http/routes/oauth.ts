@@ -51,6 +51,7 @@ import {
   authenticates,
   type ClientPresentation,
   type ClientRef,
+  clientRefOf,
   fetchClientDocument,
   findClient,
   type OAuthClient,
@@ -522,6 +523,18 @@ export function registerOAuthRoutes(
     return fetchClientDocument(db, ref.url, egressAllow);
   };
 
+  const clientSendingTo = async (
+    ref: ClientRef | null,
+    redirectUri: string,
+  ): Promise<OAuthClient | "unknown-client" | "redirect-uri"> => {
+    const client = ref && (await resolveClient(ref));
+    if (!client) return "unknown-client";
+    return isRegisteredRedirectUri(client.redirectUris, redirectUri) &&
+      redirectTargetOf(redirectUri) !== null
+      ? client
+      : "redirect-uri";
+  };
+
   const backToClient = (
     c: Context<AppEnv>,
     pending: Pick<PendingAuthorization, "redirectUri" | "state">,
@@ -609,14 +622,8 @@ export function registerOAuthRoutes(
       );
       return c.redirect(signIn.href, 302);
     }
-    const client = await resolveClient(request.client);
-    if (!client) return refusalPage(c, "unknown-client");
-    if (
-      !isRegisteredRedirectUri(client.redirectUris, request.redirectUri) ||
-      redirectTargetOf(request.redirectUri) === null
-    ) {
-      return refusalPage(c, "redirect-uri");
-    }
+    const client = await clientSendingTo(request.client, request.redirectUri);
+    if (typeof client === "string") return refusalPage(c, client);
     const asked = grantRequestOf(publicUrl, request);
     if (typeof asked === "string") {
       return backToClient(c, request, { error: asked });
@@ -667,14 +674,16 @@ export function registerOAuthRoutes(
     if (!pending || pending.userId !== userId) {
       return refusalPage(c, "expired");
     }
+    const client = await clientSendingTo(
+      clientRefOf(pending.clientId),
+      pending.redirectUri,
+    );
+    if (typeof client === "string") return refusalPage(c, client);
     if (decision === "cancel") {
       return backToClient(c, pending, { error: "access_denied" });
     }
     if (!within(access.data, pending.access)) {
       return refusalPage(c, "access-exceeded");
-    }
-    if (!(await findClient(db, pending.clientId))) {
-      return refusalPage(c, "unknown-client");
     }
     const code = await db.transaction((tx) =>
       grantWithCode(tx, pending, access.data, clientInfo(c)),
