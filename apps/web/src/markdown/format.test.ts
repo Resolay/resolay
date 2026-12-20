@@ -98,6 +98,14 @@ const serverMentionPattern = /(?<![\w@.-])@([a-z0-9][a-z0-9_-]{0,38})/gi;
 const linkedLabel = (text: string) =>
   schema.text(text, [marks.link.create({ href: "/x" })]);
 
+const linkedImage = nodes.image.create({ src: "/photo", alt: "person" }, null, [
+  marks.link.create({ href: "/x" }),
+]);
+
+const linkedMention = nodes.mention.create({ handle: "bob" }, null, [
+  marks.link.create({ href: "/x" }),
+]);
+
 const expectedAfterLink = (
   label: string,
   following: Node,
@@ -144,4 +152,31 @@ test.each([
   expect(
     [...saved.matchAll(serverMentionPattern)].map(([, handle]) => handle),
   ).toEqual(serverMentions);
+});
+
+test.each([
+  {
+    name: "a linked image keeps an email-shaped suffix plain",
+    source: paragraph(linkedImage, schema.text("@ada.example")),
+    saved: "[![person](/photo)](/x)&#64;ada.example",
+    expected: paragraph(linkedImage, schema.text("@ada.example")),
+  },
+  {
+    name: "a linked mention keeps a following mention plain",
+    source: paragraph(linkedMention, schema.text("@ada")),
+    saved: "[@bob](/x)&#64;ada",
+    expected: paragraph(linkedLabel("@bob"), schema.text("@ada")),
+  },
+])("$name", ({ source, saved, expected }) => {
+  expect(serializeMarkdown(source)).toBe(saved);
+  const loaded = parseMarkdown(saved);
+  expect(loaded.toJSON()).toEqual(expected.toJSON());
+  const reloadedMentions: string[] = [];
+  loaded.descendants((node) => {
+    if (node.type === nodes.mention) reloadedMentions.push(node.attrs.handle);
+  });
+  expect(reloadedMentions).toEqual([]);
+  expect(
+    [...saved.matchAll(serverMentionPattern)].map(([, handle]) => handle),
+  ).not.toContain("ada");
 });

@@ -201,7 +201,7 @@ const serializer: MarkdownSerializer = new MarkdownSerializer(
         text.startsWith("@") &&
         previous?.isInline === true &&
         previous.marks.some((mark) => mark.type.name === "link") &&
-        /[\w@.-]$/.test(previousText);
+        (!previous.isText || /[\w@.-]$/.test(previousText));
       let start = 0;
       if (escapeLeadingAt) {
         const leadingAtCount = /^@+/.exec(text)?.[0].length ?? 0;
