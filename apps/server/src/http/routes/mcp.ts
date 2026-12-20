@@ -24,8 +24,26 @@ import type { AppDependencies } from "../app.ts";
 import { type AppEnv, callerOfBearer } from "../caller.ts";
 import { problem } from "../problem.ts";
 
-function challengeOf(publicUrl: URL, endpoint: McpEndpoint): string {
-  return `Bearer realm="resolay", resource_metadata="${resourceMetadataUrl(publicUrl, endpoint)}", scope="${scopeChallengeOf(endpoint)}"`;
+const realmChallenge = 'Bearer realm="resolay"';
+
+function challengeOf(
+  publicUrl: URL,
+  endpoint: McpEndpoint,
+  oauthSignIn: boolean,
+): string {
+  return oauthSignIn
+    ? `${realmChallenge}, resource_metadata="${resourceMetadataUrl(publicUrl, endpoint)}", scope="${scopeChallengeOf(endpoint)}"`
+    : realmChallenge;
+}
+
+function insufficientScopeChallengeOf(
+  publicUrl: URL,
+  oauthSignIn: boolean,
+): string {
+  const challenge = 'Bearer error="insufficient_scope"';
+  return oauthSignIn
+    ? `${challenge}, scope="${scopeChallengeOf(mcpRoute.path)}", resource_metadata="${resourceMetadataUrl(publicUrl, mcpRoute.path)}"`
+    : challenge;
 }
 
 const ToolCall = z.object({
@@ -320,12 +338,15 @@ function forwarded(c: Context<AppEnv>): Record<string, string> {
 
 export function registerMcpRoutes(
   app: OpenAPIHono<AppEnv>,
-  { db, publicUrl }: AppDependencies,
+  { db, publicUrl, oauthSignIn }: AppDependencies,
 ): void {
-  const insufficientScopeChallenge = `Bearer error="insufficient_scope", scope="${scopeChallengeOf(mcpRoute.path)}", resource_metadata="${resourceMetadataUrl(publicUrl, mcpRoute.path)}"`;
+  const insufficientScopeChallenge = insufficientScopeChallengeOf(
+    publicUrl,
+    oauthSignIn,
+  );
   for (const endpoint of mcpEndpoints) {
     const readOnly = endpoint === mcpReadOnlyRoute.path;
-    const challenge = challengeOf(publicUrl, endpoint);
+    const challenge = challengeOf(publicUrl, endpoint, oauthSignIn);
     app.all(endpoint, async (c) => {
       const origin = c.req.header("origin");
       if (origin !== undefined && origin !== publicUrl.origin) {

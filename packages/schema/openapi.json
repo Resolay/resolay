@@ -22558,7 +22558,7 @@
             }
           },
           "400": {
-            "description": "`invalid_request` for a body that is not a form, a form that exceeds its parameter count, name, or value limits, a repeated parameter, both ways of client authentication, or a missing parameter. `unsupported_grant_type` for a grant the client does not have: an agent has `client_credentials`, a person's MCP client `authorization_code` and `refresh_token`. `invalid_scope` for a scope list that exceeds its entry count or length limits, an unknown scope, one that agents never hold, or one wider than the grant. `invalid_grant` for a code that is spent, expired, or issued to another client or redirect URI, a verifier that does not match the challenge, a refresh token that is unknown, another client's, older than 25 days, or already used (which ends the grant when its own client presents it outside the repeat), or a person who was deactivated. `invalid_target` for a `resource` that is not the grant's.",
+            "description": "`invalid_request` for a body that is not a form, a form that exceeds its parameter count, name, or value limits, a repeated parameter, both ways of client authentication, or a missing parameter. `unsupported_grant_type` for a grant the client does not have: an agent has `client_credentials`, a person's MCP client `authorization_code` and `refresh_token`, which every client is refused while the public URL is `http` on a host other than `127.0.0.1`, `[::1]`, or `localhost`. `invalid_scope` for a scope list that exceeds its entry count or length limits, an unknown scope, one that agents never hold, or one wider than the grant. `invalid_grant` for a code that is spent, expired, or issued to another client or redirect URI, a verifier that does not match the challenge, a refresh token that is unknown, another client's, older than 25 days, or already used (which ends the grant when its own client presents it outside the repeat), or a person who was deactivated. `invalid_target` for a `resource` that is not the grant's.",
             "content": {
               "application/json": {
                 "schema": {
@@ -22738,7 +22738,7 @@
             }
           },
           "404": {
-            "description": "Client registration is off.",
+            "description": "Client registration is off, or the server offers no OAuth sign-in because its public URL is `http` on a host other than `127.0.0.1`, `[::1]`, or `localhost`.",
             "content": {
               "application/problem+json": {
                 "schema": {

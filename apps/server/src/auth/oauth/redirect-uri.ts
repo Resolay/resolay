@@ -17,7 +17,7 @@ const responseParameters = new Set([
   "error_uri",
 ]);
 
-function isLoopback(url: URL): boolean {
+export function isLoopback(url: URL): boolean {
   return loopbackHosts.has(url.hostname.toLowerCase());
 }
 

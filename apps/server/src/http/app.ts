@@ -60,6 +60,7 @@ export type AppDependencies = {
   egressAllow: EgressAllowList;
   webApp: WebApp | null;
   emailConfigured: boolean;
+  oauthSignIn: boolean;
   oauthClientRegistration: boolean;
   now: Clock;
 };
@@ -115,7 +116,7 @@ export function createApp(dependencies: AppDependencies) {
   registerAuthRoutes(app, dependencies);
   registerTokenRoutes(app, dependencies);
   registerTotpRoutes(app, dependencies);
-  registerOAuthConsentRoute(app, dependencies);
+  if (dependencies.oauthSignIn) registerOAuthConsentRoute(app, dependencies);
   registerUserRoutes(app, dependencies);
   registerWorkspaceRoutes(app, dependencies);
   registerAgentRoutes(app, dependencies);

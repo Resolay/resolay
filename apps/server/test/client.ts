@@ -4,6 +4,7 @@ import { serve } from "@hono/node-server";
 import { type McpEndpoint, sessionCookieName } from "@resolay/schema";
 import type pg from "pg";
 import { onTestFinished } from "vitest";
+import { offersOAuthSignIn } from "../src/config.ts";
 import { database } from "../src/db/client.ts";
 import type { EmailDelivery } from "../src/email/digest.ts";
 import type { DispatcherDependencies } from "../src/events/dispatcher.ts";
@@ -47,6 +48,7 @@ export function appFor(
     egressAllow: loopbackAllowed,
     webApp: null,
     emailConfigured: false,
+    oauthSignIn: offersOAuthSignIn(overrides.publicUrl ?? publicUrl),
     oauthClientRegistration: false,
     now: () => new Date(),
     ...overrides,

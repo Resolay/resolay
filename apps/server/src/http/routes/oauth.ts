@@ -4,6 +4,7 @@ import {
   authorizationServerMetadataRoute,
   clientIdPattern,
   getOAuthConsentRoute,
+  mcpClientGrantTypes,
   mcpReadOnlyResourceMetadataRoute,
   mcpReadOnlyRoute,
   mcpResourceMetadataRoute,
@@ -321,17 +322,17 @@ async function asClient(
   });
 }
 
+const onlyClientCredentials: Refusal = {
+  error: "unsupported_grant_type",
+  description: "The only grant is client_credentials.",
+};
+
 function requestedScopes(form: Form, entries: string[]): Scope[] | Refusal {
   const grantType = form.get("grant_type");
   if (grantType === undefined) {
     return { error: "invalid_request", description: "grant_type is missing." };
   }
-  if (grantType !== "client_credentials") {
-    return {
-      error: "unsupported_grant_type",
-      description: "The only grant is client_credentials.",
-    };
-  }
+  if (grantType !== "client_credentials") return onlyClientCredentials;
   const names = new Set(entries);
   if (names.size === 0) {
     return { error: "invalid_request", description: "scope is missing." };
@@ -418,19 +419,10 @@ function refusalPage(
   );
 }
 
-export function registerOAuthRoutes(
+function registerTokenAndRevokeRoutes(
   app: OpenAPIHono<AppEnv>,
-  {
-    db,
-    publicUrl,
-    secretKey,
-    egressAllow,
-    oauthClientRegistration,
-    now,
-  }: AppDependencies,
+  { db, publicUrl, oauthSignIn }: AppDependencies,
 ): void {
-  const issuer = issuerOf(publicUrl);
-
   const isGrantResource = (form: Form, grant: Grant) => {
     const resource = form.get("resource");
     return (
@@ -510,6 +502,107 @@ export function registerOAuthRoutes(
     const pair = await applyRefresh(tx, locked, transition, asked);
     return tokenAnswer(c, pair, asked);
   };
+
+  app.post(oauthTokenRoute.path, async (c) => {
+    const form = await formOf(c);
+    if ("error" in form) return refuse(c, form);
+    const grantType = form.get("grant_type");
+    if (
+      !oauthSignIn &&
+      mcpClientGrantTypes.some((type) => type === grantType)
+    ) {
+      return refuse(c, onlyClientCredentials);
+    }
+    const entries = scopeEntries(form);
+    if (!Array.isArray(entries)) return refuse(c, entries);
+    const presented = presentationOf(c.req.header("authorization"), form);
+    if ("error" in presented) return refuse(c, presented);
+    const client = await findClient(db, presented.clientId);
+    if (client) {
+      return asMcpClient(c, db, client, presented, async (tx) => {
+        switch (grantType) {
+          case undefined:
+            return refuse(c, {
+              error: "invalid_request",
+              description: "grant_type is missing.",
+            });
+          case "authorization_code":
+            return exchangeCode(c, tx, client, form);
+          case "refresh_token":
+            return refreshPair(c, tx, client, form);
+          default:
+            return refuse(c, {
+              error: "unsupported_grant_type",
+              description:
+                "An MCP client's grants are authorization_code and refresh_token.",
+            });
+        }
+      });
+    }
+    return asClient(c, db, presented, async (tx, agentId) => {
+      const scopes = requestedScopes(form, entries);
+      if (!Array.isArray(scopes)) return refuse(c, scopes);
+      const { secret, expiresIn } = await issueAccessToken(tx, agentId, scopes);
+      return c.json(
+        {
+          access_token: secret,
+          token_type: "Bearer",
+          expires_in: expiresIn,
+          scope: scopes.join(" "),
+        } satisfies OAuthTokenResponse,
+        200,
+      );
+    });
+  });
+
+  app.post(oauthRevokeRoute.path, async (c) => {
+    const form = await formOf(c);
+    if ("error" in form) return refuse(c, form);
+    const presented = presentationOf(c.req.header("authorization"), form);
+    if ("error" in presented) return refuse(c, presented);
+    const client = await findClient(db, presented.clientId);
+    if (client) {
+      return asMcpClient(c, db, client, presented, async (tx) => {
+        const token = form.get("token");
+        if (token === undefined) {
+          return refuse(c, {
+            error: "invalid_request",
+            description: "token is missing.",
+          });
+        }
+        const grant = await lockGrantOfToken(tx, token);
+        if (grant?.clientId === client.id) {
+          await endGrant(tx, grant, clientInfo(c));
+        }
+        return c.body(null, 200);
+      });
+    }
+    return asClient(c, db, presented, async (tx, agentId) => {
+      const token = form.get("token");
+      if (token === undefined) {
+        return refuse(c, {
+          error: "invalid_request",
+          description: "token is missing.",
+        });
+      }
+      await revokeAccessToken(tx, agentId, token);
+      return c.body(null, 200);
+    });
+  });
+}
+
+function registerSignInRoutes(
+  app: OpenAPIHono<AppEnv>,
+  {
+    db,
+    publicUrl,
+    secretKey,
+    egressAllow,
+    oauthClientRegistration,
+    now,
+  }: AppDependencies,
+): void {
+  const issuer = issuerOf(publicUrl);
 
   const resolveClient = async (ref: ClientRef): Promise<OAuthClient | null> => {
     const known = await findClient(
@@ -708,86 +801,15 @@ export function registerOAuthRoutes(
     }
     return issue(c, pending, access.data, "approved");
   });
+}
 
-  app.post(oauthTokenRoute.path, async (c) => {
-    const form = await formOf(c);
-    if ("error" in form) return refuse(c, form);
-    const entries = scopeEntries(form);
-    if (!Array.isArray(entries)) return refuse(c, entries);
-    const presented = presentationOf(c.req.header("authorization"), form);
-    if ("error" in presented) return refuse(c, presented);
-    const client = await findClient(db, presented.clientId);
-    if (client) {
-      return asMcpClient(c, db, client, presented, async (tx) => {
-        switch (form.get("grant_type")) {
-          case undefined:
-            return refuse(c, {
-              error: "invalid_request",
-              description: "grant_type is missing.",
-            });
-          case "authorization_code":
-            return exchangeCode(c, tx, client, form);
-          case "refresh_token":
-            return refreshPair(c, tx, client, form);
-          default:
-            return refuse(c, {
-              error: "unsupported_grant_type",
-              description:
-                "An MCP client's grants are authorization_code and refresh_token.",
-            });
-        }
-      });
-    }
-    return asClient(c, db, presented, async (tx, agentId) => {
-      const scopes = requestedScopes(form, entries);
-      if (!Array.isArray(scopes)) return refuse(c, scopes);
-      const { secret, expiresIn } = await issueAccessToken(tx, agentId, scopes);
-      return c.json(
-        {
-          access_token: secret,
-          token_type: "Bearer",
-          expires_in: expiresIn,
-          scope: scopes.join(" "),
-        } satisfies OAuthTokenResponse,
-        200,
-      );
-    });
-  });
-
-  app.post(oauthRevokeRoute.path, async (c) => {
-    const form = await formOf(c);
-    if ("error" in form) return refuse(c, form);
-    const presented = presentationOf(c.req.header("authorization"), form);
-    if ("error" in presented) return refuse(c, presented);
-    const client = await findClient(db, presented.clientId);
-    if (client) {
-      return asMcpClient(c, db, client, presented, async (tx) => {
-        const token = form.get("token");
-        if (token === undefined) {
-          return refuse(c, {
-            error: "invalid_request",
-            description: "token is missing.",
-          });
-        }
-        const grant = await lockGrantOfToken(tx, token);
-        if (grant?.clientId === client.id) {
-          await endGrant(tx, grant, clientInfo(c));
-        }
-        return c.body(null, 200);
-      });
-    }
-    return asClient(c, db, presented, async (tx, agentId) => {
-      const token = form.get("token");
-      if (token === undefined) {
-        return refuse(c, {
-          error: "invalid_request",
-          description: "token is missing.",
-        });
-      }
-      await revokeAccessToken(tx, agentId, token);
-      return c.body(null, 200);
-    });
-  });
+export function registerOAuthRoutes(
+  app: OpenAPIHono<AppEnv>,
+  dependencies: AppDependencies,
+): void {
+  registerTokenAndRevokeRoutes(app, dependencies);
+  if (dependencies.oauthSignIn) registerSignInRoutes(app, dependencies);
+  else app.all("/oauth/*", (c) => problem(c, "not-found"));
 }
 
 export function registerOAuthConsentRoute(

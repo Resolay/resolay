@@ -78,6 +78,7 @@ export async function serve(config: Config): Promise<void> {
             egressAllow,
             webApp,
             emailConfigured: config.email !== null,
+            oauthSignIn: config.oauthSignIn,
             oauthClientRegistration: config.oauthClientRegistration,
             now,
           }).fetch,

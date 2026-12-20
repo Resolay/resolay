@@ -16,6 +16,7 @@ function configFor(url: string): Config {
     migrateOnStart: false,
     databaseConnectRetry: { attempts: 1, waitSeconds: 0 },
     email: null,
+    oauthSignIn: true,
     oauthClientRegistration: false,
     port: 0,
   };
