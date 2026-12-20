@@ -135,6 +135,7 @@ test("an admin copies a new client secret once, sees its connection, and disable
     const row = page.getByRole("row").filter({ hasText: name });
     await expect(row).toContainText("1 grants, 1 people");
     await row.getByRole("link", { name }).click();
+    await expect(page.getByRole("heading", { name })).toBeVisible();
     const counts = answered(page, "GET", clientEndpoint);
     await page.getByRole("button", { name: "Disable client" }).click();
     expect((await counts).status()).toBe(200);

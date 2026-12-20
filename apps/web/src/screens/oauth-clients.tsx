@@ -545,8 +545,12 @@ function ClientStatus({ client }: { client: AdminOAuthClient }) {
   const queryClient = useQueryClient();
   const counts = useMutation({
     mutationFn: async () =>
-      (await queryClient.fetchQuery(adminOAuthClientQuery(id)))?.connections ??
-      null,
+      (
+        await queryClient.fetchQuery({
+          ...adminOAuthClientQuery(id),
+          staleTime: 0,
+        })
+      )?.connections ?? null,
   });
   const update = useInvalidatingWrite(
     [adminOAuthClientQuery(id).queryKey, adminOAuthClientsQuery.queryKey],
