@@ -191,7 +191,6 @@ test("a person turns on two-factor authentication with a code from the shown set
   ).toHaveText([
     "Sign-in methods",
     "Two-factor authentication",
-    "Personal API keys",
     "Authorized applications",
   ]);
   await expect(section).toContainText(
@@ -440,7 +439,7 @@ test("regenerating refuses a wrong code and refocuses the field, survives Escape
   const section = await openTwoFactor(page);
   await expect(section).toContainText("9 recovery codes left");
   await page.getByRole("link", { name: "Notifications" }).click();
-  await expect(page).toHaveURL("/settings/notifications");
+  await expect(page).toHaveURL("/settings/account/notifications");
   await page.getByRole("link", { name: "Security & access" }).click();
   await expect(section).toContainText("9 recovery codes left");
 
@@ -666,7 +665,7 @@ test("an admin resets a member's two-factor authentication from Members, the row
   await turnOnTwoFactor(reader);
   const name = reader.user.displayName;
   await signIn(page, admin);
-  await page.goto("/settings/members");
+  await page.goto("/settings/admin/members");
   const table = page.getByRole("table", { name: "Members" });
   const row = table.getByRole("row").filter({
     has: page.getByText(reader.user.email, { exact: true }),
@@ -732,7 +731,7 @@ test("the break-glass admin without two-factor authentication sees a banner on e
   for (const path of [
     "/inbox",
     `/projects/${project.key}`,
-    "/settings/members",
+    "/settings/admin/members",
   ]) {
     await page.goto(path);
     await expect(banner).toBeVisible();

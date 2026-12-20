@@ -826,7 +826,7 @@ test("Tab and the workspace menu reach Settings, Tab moves through the settings 
     keys.screen.getByRole("menuitem", { name: "Settings" }),
   );
   await keys.press("Enter");
-  await keys.expectAt("/settings/notifications");
+  await keys.expectAt("/settings/account/notifications");
   const nav = keys.screen.getByRole("navigation", { name: "Settings" });
   for (const { name, url, heading } of [
     {

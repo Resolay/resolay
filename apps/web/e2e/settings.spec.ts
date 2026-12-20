@@ -1,5 +1,9 @@
 import { randomBytes, randomUUID } from "node:crypto";
-import { createProjectRoute, setProjectMemberRoute } from "@resolay/schema";
+import {
+  createProjectRoute,
+  createWebhookRoute,
+  setProjectMemberRoute,
+} from "@resolay/schema";
 import { admin } from "./instance.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
@@ -11,16 +15,31 @@ function suffix() {
   return randomBytes(3).toString("hex").toUpperCase();
 }
 
-const administrationRoutes = [
-  "/settings/workspace",
-  "/settings/members",
-  "/settings/security",
-  "/settings/api",
-  `/settings/api/webhooks/${randomUUID()}`,
-  "/settings/applications",
-  `/settings/applications/${randomUUID()}`,
-  "/settings/audit-log",
+const accountPages = [
+  ["Notifications", "/settings/account/notifications"],
+  ["Security & access", "/settings/account/security"],
+  ["API keys", "/settings/account/api-keys"],
+] as const;
+
+const administrationPages = [
+  ["Workspace", "/settings/admin/workspace"],
+  ["Members", "/settings/admin/members"],
+  ["Security", "/settings/admin/security"],
+  ["Agents", "/settings/admin/agents"],
+  ["Webhooks", "/settings/admin/webhooks"],
+  ["OAuth clients", "/settings/admin/oauth-clients"],
+  ["Audit log", "/settings/admin/audit-log"],
+] as const;
+
+const administrationDetails = [
+  `/settings/admin/agents/${randomUUID()}`,
+  `/settings/admin/webhooks/${randomUUID()}`,
+  `/settings/admin/oauth-clients/${randomUUID()}`,
+  `/settings/admin/oauth-clients/approvals/${randomUUID()}`,
 ];
+
+const accountLabels = accountPages.map(([label]) => label);
+const administrationLabels = administrationPages.map(([label]) => label);
 
 test("a member's settings list their account pages and only the projects they administer, with no Administration in the settings, the workspace menu or the command menu, no command menu or create buttons while Ctrl+K and C still open them, and the pages they may not manage or that do not exist are refused inside the settings", async ({
   page,
@@ -43,7 +62,7 @@ test("a member's settings list their account pages and only the projects they ad
   const menu = await openWorkspaceMenu(page);
   await expect(menu.getByRole("menuitem")).toHaveText(["Settings", "Sign out"]);
   await menu.getByRole("menuitem", { name: "Settings" }).click();
-  await expect(page).toHaveURL("/settings/notifications");
+  await expect(page).toHaveURL("/settings/account/notifications");
 
   const nav = page.getByRole("navigation", { name: "Settings" });
   await expect(nav).toMatchAriaSnapshot(`
@@ -55,6 +74,8 @@ test("a member's settings list their account pages and only the projects they ad
           - link "Notifications"
         - listitem:
           - link "Security & access"
+        - listitem:
+          - link "API keys"
       - heading "Your projects"
       - list:
         - listitem:
@@ -63,18 +84,10 @@ test("a member's settings list their account pages and only the projects they ad
   await expect(
     nav.getByRole("heading", { name: "Administration" }),
   ).toHaveCount(0);
-  await expect(nav.getByRole("list").first().getByRole("link")).toHaveText([
-    "Notifications",
-    "Security & access",
-  ]);
-  for (const adminOnly of [
-    "Workspace",
-    "Members",
-    "Security",
-    "API",
-    "Applications",
-    "Audit log",
-  ]) {
+  await expect(nav.getByRole("list").first().getByRole("link")).toHaveText(
+    accountLabels,
+  );
+  for (const adminOnly of administrationLabels) {
     await expect(
       nav.getByRole("link", { name: adminOnly, exact: true }),
     ).toHaveCount(0);
@@ -111,7 +124,7 @@ test("a member's settings list their account pages and only the projects they ad
     commands.filter({ hasText: /Security|Administration/ }),
   ).toHaveCount(0);
   await commands.filter({ hasText: "Go to Settings" }).click();
-  await expect(page).toHaveURL("/settings/notifications");
+  await expect(page).toHaveURL("/settings/account/notifications");
   await expect(palette).toHaveCount(0);
 
   await page.keyboard.press("c");
@@ -119,7 +132,11 @@ test("a member's settings list their account pages and only the projects they ad
   await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog")).toHaveCount(0);
 
-  for (const refused of [...administrationRoutes, "/settings/nowhere"]) {
+  for (const refused of [
+    ...administrationPages.map(([, path]) => path),
+    ...administrationDetails,
+    "/settings/nowhere",
+  ]) {
     await page.goto(refused);
     await expect(
       page.getByRole("heading", { name: "Not found" }),
@@ -136,7 +153,7 @@ test("a member's settings list their account pages and only the projects they ad
   );
 });
 
-test("a workspace admin's settings add Administration > Workspace, Members, Security, API, Applications and Audit log in that order and every project, each opens at its own URL, and Back to app returns to the page Settings was opened from", async ({
+test("a workspace admin sees Account, Administration and Your projects in order, each page opens at its own URL, and Back to app returns to the page Settings was opened from", async ({
   page,
 }) => {
   const { project } = await workspace();
@@ -155,26 +172,18 @@ test("a workspace admin's settings add Administration > Workspace, Members, Secu
     "Administration",
     "Your projects",
   ]);
-  await expect(nav.getByRole("list").nth(1).getByRole("link")).toHaveText([
-    "Workspace",
-    "Members",
-    "Security",
-    "API",
-    "Applications",
-    "Audit log",
-  ]);
+  await expect(nav.getByRole("list").first().getByRole("link")).toHaveText(
+    accountLabels,
+  );
+  await expect(nav.getByRole("list").nth(1).getByRole("link")).toHaveText(
+    administrationLabels,
+  );
   await expect(nav.getByRole("link", { name: project.name })).toBeVisible();
 
-  for (const [name, url, heading] of [
-    ["Security & access", "/settings/account/security", "Security & access"],
-    ["Workspace", "/settings/workspace", "Workspace"],
-    ["Members", "/settings/members", "Members"],
-    ["Security", "/settings/security", "Security"],
-    ["API", "/settings/api", "API"],
-    ["Applications", "/settings/applications", "Applications"],
-    ["Audit log", "/settings/audit-log", "Audit log"],
+  for (const [name, url, heading = name] of [
+    ...accountPages,
+    ...administrationPages,
     [project.name, `/projects/${project.key}/settings`, "Settings"],
-    ["Notifications", "/settings/notifications", "Notifications"],
   ] as const) {
     const link = nav.getByRole("link", { name, exact: true });
     await link.click();
@@ -206,10 +215,10 @@ test("below 768 pixels a deep settings URL opens as it is, a Settings control sh
   await newReader(api, elsewhere);
   await page.setViewportSize({ width: 390, height: 844 });
   await signIn(page, admin);
-  await page.goto("/settings/account/security");
-  await expect(page).toHaveURL("/settings/account/security");
+  await page.goto("/settings/admin/webhooks");
+  await expect(page).toHaveURL("/settings/admin/webhooks");
   await expect(
-    page.getByRole("heading", { name: "Security & access", level: 1 }),
+    page.getByRole("heading", { name: "Webhooks", level: 1 }),
   ).toBeVisible();
   await expect(page.getByRole("navigation", { name: "Settings" })).toBeHidden();
   await expect(page.getByRole("button", { name: "Command menu" })).toHaveCount(
@@ -225,10 +234,17 @@ test("below 768 pixels a deep settings URL opens as it is, a Settings control sh
   const drawer = page.getByRole("dialog", { name: "Settings" });
   const nav = drawer.getByRole("navigation", { name: "Settings" });
   await expect(nav).toBeVisible();
-  await expect(page).toHaveURL("/settings/account/security");
-  await expect(
-    nav.getByRole("link", { name: "Security & access" }),
-  ).toHaveAttribute("aria-current", "page");
+  await expect(nav.getByRole("list").first().getByRole("link")).toHaveText(
+    accountLabels,
+  );
+  await expect(nav.getByRole("list").nth(1).getByRole("link")).toHaveText(
+    administrationLabels,
+  );
+  await expect(page).toHaveURL("/settings/admin/webhooks");
+  await expect(nav.getByRole("link", { name: "Webhooks" })).toHaveAttribute(
+    "aria-current",
+    "page",
+  );
   await expect(
     nav.getByRole("link", { name: "Back to app" }),
   ).not.toHaveAttribute("aria-current");
@@ -239,7 +255,7 @@ test("below 768 pixels a deep settings URL opens as it is, a Settings control sh
   await control.click();
   await nav.getByRole("link", { name: "Security", exact: true }).click();
   await expect(drawer).toBeHidden();
-  await expect(page).toHaveURL("/settings/security");
+  await expect(page).toHaveURL("/settings/admin/security");
   await expect(
     page.getByRole("heading", { name: "Security", exact: true, level: 1 }),
   ).toBeVisible();
@@ -266,3 +282,46 @@ test("below 768 pixels a deep settings URL opens as it is, a Settings control sh
     page.getByRole("button", { name: "Open navigation" }),
   ).toBeVisible();
 });
+
+for (const destination of ["webhook", "filtered audit log"] as const) {
+  test(`a signed-out direct link to a ${destination} returns there after sign-in and survives reload`, async ({
+    page,
+  }) => {
+    let url = "/settings/admin/audit-log?type=userUpdate";
+    let heading = "Audit log";
+    if (destination === "webhook") {
+      const { api } = await workspace();
+      heading = `Deploys ${suffix()}`;
+      const webhook = await api.request(createWebhookRoute, {
+        body: { url: "http://127.0.0.1:9/hooks", description: heading },
+      });
+      url = `/settings/admin/webhooks/${webhook.id}`;
+    }
+
+    await page.goto(url);
+    await expect(page).toHaveURL(
+      (current) =>
+        current.pathname === "/sign-in" &&
+        current.searchParams.get("redirect") === url,
+    );
+    await page.getByLabel("Email").fill(admin.email);
+    await page.getByLabel("Password").fill(admin.password);
+    await page.getByRole("button", { name: "Sign in" }).click();
+    await expect(page).toHaveURL(url);
+    const title = page.getByRole("heading", {
+      name: heading,
+      exact: true,
+      level: 1,
+    });
+    await expect(title).toBeVisible();
+
+    await page.reload();
+    await expect(page).toHaveURL(url);
+    await expect(title).toBeVisible();
+    if (destination === "filtered audit log") {
+      await expect(
+        page.getByRole("button", { name: "Type userUpdate" }),
+      ).toBeVisible();
+    }
+  });
+}

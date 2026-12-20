@@ -58,7 +58,7 @@ export function testPushPayload(publicUrl: URL): PushPayload {
     notificationId: null,
     title: "Resolay",
     body: "Push notifications are on for this device.",
-    url: new URL("/settings/notifications", publicUrl).href,
+    url: new URL("/settings/account/notifications", publicUrl).href,
     tag: "push-test",
   };
 }

@@ -723,7 +723,7 @@ describe("the test push", () => {
       notificationId: null,
       title: "Resolay",
       body: "Push notifications are on for this device.",
-      url: "https://resolay.test/settings/notifications",
+      url: "https://resolay.test/settings/account/notifications",
       tag: "push-test",
     };
     expect(payloadsTo(workspace, laptop)).toEqual([fixed]);
