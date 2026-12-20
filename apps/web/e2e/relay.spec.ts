@@ -90,19 +90,49 @@ test("an admin sets up a project, delegates a task with a note, and closes it af
   );
 
   await ada.getByRole("button", { name: "Delegate to…" }).click();
+  await ada.setViewportSize({ width: 390, height: 844 });
   const delegate = ada.getByRole("dialog");
   await delegate.getByLabel("Delegate").selectOption({ label: "Bob Builder" });
   await delegate.getByLabel("Hand-off note").fill("Please check the copy.");
   const note = delegate.getByLabel("Hand-off note");
   await note.press("ControlOrMeta+A");
+  await note.press("Alt+F10");
+  await expect(delegate.getByRole("button", { name: "Bold" })).toBeFocused();
+  await ada.keyboard.press("Escape");
+  await expect(delegate).toBeVisible();
+  await expect(note).toBeFocused();
   await note.press("ControlOrMeta+K");
-  await expect(delegate.getByLabel("Link", { exact: true })).toBeVisible();
+  const linkInput = delegate.getByLabel("Link", { exact: true });
+  await linkInput.fill("https://example.test");
+  await linkInput.press("Enter");
+  await note.press("ControlOrMeta+K");
+  const dialogBox = await delegate.boundingBox();
+  if (!dialogBox) throw new Error("Dialog has no bounds");
+  for (const element of [
+    linkInput,
+    delegate.getByRole("button", { name: "Apply" }),
+    delegate.getByRole("button", { name: "Remove link" }),
+  ]) {
+    const box = await element.boundingBox();
+    if (!box) throw new Error("Control has no bounds");
+    expect(box.x).toBeGreaterThanOrEqual(dialogBox.x);
+    expect(box.y).toBeGreaterThanOrEqual(dialogBox.y);
+    expect(box.x + box.width).toBeLessThanOrEqual(
+      dialogBox.x + dialogBox.width,
+    );
+    expect(box.y + box.height).toBeLessThanOrEqual(
+      dialogBox.y + dialogBox.height,
+    );
+  }
   await ada.keyboard.press("Escape");
   await expect(delegate).toBeVisible();
   await expect(note).toBeFocused();
   await expect(note).toContainText("Please check the copy.");
+  await note.press("ControlOrMeta+K");
+  await delegate.getByRole("button", { name: "Remove link" }).click();
   await note.press("ControlOrMeta+Enter");
   await expect(delegate).toBeHidden();
+  await ada.setViewportSize({ width: 1280, height: 720 });
   const adaRelay = ada.getByRole("region", { name: "Relay trail" });
   await expect(adaRelay).toContainText(
     "Ada Admin delegated the task to Bob Builder",

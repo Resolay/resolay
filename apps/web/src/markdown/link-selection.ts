@@ -1,10 +1,17 @@
 import type { Mark, Node } from "prosemirror-model";
 import {
+  AllSelection,
   type EditorState,
+  type Selection,
   TextSelection,
   type Transaction,
 } from "prosemirror-state";
+import { CellSelection } from "prosemirror-tables";
 import { marks } from "./schema.ts";
+
+export function supportsLinkSelection(selection: Selection): boolean {
+  return !selection.empty && !(selection instanceof CellSelection);
+}
 
 export function linkSelection(
   doc: Node,
@@ -58,8 +65,23 @@ export function linkTransaction(
   title: string | null,
 ): Transaction | null {
   if (state.doc !== range.doc) return null;
-  let tr = state.tr.removeMark(range.from, range.to, marks.link);
-  if (href !== "")
-    tr = tr.addMark(range.from, range.to, marks.link.create({ href, title }));
-  return tr.setSelection(TextSelection.create(tr.doc, range.from, range.to));
+  const tr = state.tr.removeMark(range.from, range.to, marks.link);
+  if (href !== "") {
+    state.doc.nodesBetween(range.from, range.to, (node, pos) => {
+      if (node.isText)
+        tr.addMark(
+          Math.max(pos, range.from),
+          Math.min(pos + node.nodeSize, range.to),
+          marks.link.create({ href, title }),
+        );
+    });
+  }
+  return tr.setSelection(
+    state.selection instanceof AllSelection
+      ? new AllSelection(tr.doc)
+      : TextSelection.between(
+          tr.doc.resolve(range.from),
+          tr.doc.resolve(range.to),
+        ),
+  );
 }

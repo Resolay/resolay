@@ -17,8 +17,16 @@ import {
   useState,
 } from "react";
 import { editingPlugins } from "../markdown/editing.ts";
-import { parseMarkdown, serializeMarkdown } from "../markdown/format.ts";
-import { linkSelection, linkTransaction } from "../markdown/link-selection.ts";
+import {
+  parseMarkdown,
+  serializeMarkdown,
+  textLinksAgain,
+} from "../markdown/format.ts";
+import {
+  linkSelection,
+  linkTransaction,
+  supportsLinkSelection,
+} from "../markdown/link-selection.ts";
 import { linkDestination, safeHref } from "../markdown/links.ts";
 import { pasteText } from "../markdown/paste.ts";
 import { marks, nodes } from "../markdown/schema.ts";
@@ -43,6 +51,7 @@ type LinkEditor = {
   title: string | null;
   doc: Node;
   error: string;
+  locked: boolean;
   top: number;
   left: number;
 };
@@ -152,6 +161,7 @@ export function MarkdownEditor({
   onChange,
   onBlur,
   onSubmit,
+  taskEnter = false,
   ref,
 }: MarkdownEditorProps) {
   const frame = useRef<HTMLDivElement>(null);
@@ -169,6 +179,7 @@ export function MarkdownEditor({
     defaultValue,
     label,
     submits: onSubmit !== undefined,
+    taskEnter,
   });
 
   const linkOpen = link !== null;
@@ -200,8 +211,10 @@ export function MarkdownEditor({
     const positioned = frame.current;
     if (element === null || positioned === null) return;
     const hideBarOnFocusOut = (event: FocusEvent) => {
-      if (!positioned.contains(event.relatedTarget as globalThis.Node | null))
+      if (!positioned.contains(event.relatedTarget as globalThis.Node | null)) {
         setBar(null);
+        setLink(null);
+      }
     };
     positioned.addEventListener("focusout", hideBarOnFocusOut);
     const setMenu = (next: Menu | null) => {
@@ -273,7 +286,7 @@ export function MarkdownEditor({
       const { selection, doc } = editor.state;
       if (
         !editor.hasFocus() ||
-        selection.empty ||
+        !supportsLinkSelection(selection) ||
         menuRef.current !== null ||
         selection.$from.parent.type === nodes.codeBlock ||
         selection.$to.parent.type === nodes.codeBlock ||
@@ -323,7 +336,7 @@ export function MarkdownEditor({
     const openLink = (editor: EditorView) => {
       const { selection, doc } = editor.state;
       if (
-        selection.empty ||
+        !supportsLinkSelection(selection) ||
         selection.$from.parent.type === nodes.codeBlock ||
         containsCodeBlock(editor.state) ||
         doc.rangeHasMark(selection.from, selection.to, marks.code)
@@ -343,6 +356,7 @@ export function MarkdownEditor({
         title: existing?.attrs.title ?? null,
         doc,
         error: "",
+        locked: textLinksAgain(doc.textBetween(from, to, " ")),
         top:
           Math.max(
             4,
@@ -370,6 +384,7 @@ export function MarkdownEditor({
                     return true;
                   }
                 : null,
+              initial.current.taskEnter,
             ),
             dismissedTriggers,
             placeholderPlugin(() => latest.current.placeholder),
@@ -483,7 +498,11 @@ export function MarkdownEditor({
   useEffect(() => {
     if (!linkOpen) return;
     const dismissLink = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
+      if (
+        event.key !== "Escape" ||
+        !frame.current?.contains(document.activeElement)
+      )
+        return;
       event.preventDefault();
       event.stopImmediatePropagation();
       setLink(null);
@@ -492,6 +511,58 @@ export function MarkdownEditor({
     window.addEventListener("keydown", dismissLink, true);
     return () => window.removeEventListener("keydown", dismissLink, true);
   }, [linkOpen]);
+
+  useEffect(() => {
+    const dismissToolbar = (event: KeyboardEvent) => {
+      if (
+        event.key !== "Escape" ||
+        !frame.current
+          ?.querySelector('[role="toolbar"]')
+          ?.contains(document.activeElement)
+      )
+        return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      view.current?.focus();
+    };
+    window.addEventListener("keydown", dismissToolbar, true);
+    return () => window.removeEventListener("keydown", dismissToolbar, true);
+  }, []);
+
+  useLayoutEffect(() => {
+    const root = frame.current;
+    const popup = root?.querySelector<HTMLElement>(
+      link ? "fieldset" : bar ? '[role="toolbar"]' : "[data-no-popup]",
+    );
+    if (!root || !popup) return;
+    let left = 0,
+      top = 0,
+      right = window.innerWidth,
+      bottom = window.innerHeight;
+    for (
+      let parent = root.parentElement;
+      parent;
+      parent = parent.parentElement
+    ) {
+      const style = getComputedStyle(parent);
+      if (
+        /(auto|scroll|hidden|clip)/.test(
+          `${style.overflow} ${style.overflowX} ${style.overflowY}`,
+        )
+      ) {
+        const rect = parent.getBoundingClientRect();
+        left = Math.max(left, rect.left);
+        top = Math.max(top, rect.top);
+        right = Math.min(right, rect.right);
+        bottom = Math.min(bottom, rect.bottom);
+      }
+    }
+    const rect = popup.getBoundingClientRect();
+    const x = Math.max(left + 4, Math.min(rect.left, right - rect.width - 4));
+    const y = Math.max(top + 4, Math.min(rect.top, bottom - rect.height - 4));
+    popup.style.left = `${popup.offsetLeft + x - rect.left}px`;
+    popup.style.top = `${popup.offsetTop + y - rect.top}px`;
+  }, [bar, link]);
 
   const suggesting = menu !== null;
   useEffect(() => {
@@ -536,14 +607,21 @@ export function MarkdownEditor({
             /^[/#?]/.test(input)
           ? input
           : `https://${input}`;
-    if (url !== "" && safeHref(url) === null) {
+    if (url === "" && link.locked) {
+      setLink({
+        ...link,
+        error: "Text that is a web address always stays a link.",
+      });
+      return;
+    }
+    const href = linkDestination(url, link.original);
+    if (href !== "" && safeHref(href) === null) {
       setLink({
         ...link,
         error: "Enter a valid link using http, https, or mailto.",
       });
       return;
     }
-    const href = linkDestination(url, link.original);
     const tr = linkTransaction(editor.state, link, href, link.title);
     if (tr) editor.dispatch(tr);
     setLink(null);
@@ -654,7 +732,8 @@ export function MarkdownEditor({
             }
           }}
           onKeyDownCapture={(event) => {
-            if (event.key !== "Enter") return;
+            if (event.key !== "Enter" || event.target !== linkInput.current)
+              return;
             event.preventDefault();
             event.stopPropagation();
             applyLink();
@@ -686,23 +765,25 @@ export function MarkdownEditor({
             >
               Apply
             </button>
-            <button
-              type="button"
-              className="rounded px-2 py-1 hover:bg-hover"
-              onClick={() => {
-                const editor = view.current;
-                if (!editor || editor.state.doc !== link.doc) {
+            {!link.locked && (
+              <button
+                type="button"
+                className="rounded px-2 py-1 hover:bg-hover"
+                onClick={() => {
+                  const editor = view.current;
+                  if (!editor || editor.state.doc !== link.doc) {
+                    setLink(null);
+                    return;
+                  }
+                  const tr = linkTransaction(editor.state, link, "", null);
+                  if (tr) editor.dispatch(tr);
                   setLink(null);
-                  return;
-                }
-                const tr = linkTransaction(editor.state, link, "", null);
-                if (tr) editor.dispatch(tr);
-                setLink(null);
-                editor.focus();
-              }}
-            >
-              Remove link
-            </button>
+                  editor.focus();
+                }}
+              >
+                Remove link
+              </button>
+            )}
           </div>
         </fieldset>
       )}

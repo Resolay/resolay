@@ -305,17 +305,25 @@ const leaveCodeBlock: Command = (state, dispatch) => {
   return true;
 };
 
-export function editingPlugins(onSubmit: Command | null): Plugin[] {
+export function editingPlugins(
+  onSubmit: Command | null,
+  taskEnter = false,
+): Plugin[] {
   return [
     markdownShortcuts,
     history(),
     keymap({
-      ...(onSubmit === null
-        ? {
-            "Mod-Enter": chainCommands(leaveCodeBlock, toggleChecklist(false)),
-            "Mod-Shift-Enter": toggleChecklist(true),
-          }
-        : { "Mod-Enter": onSubmit }),
+      ...(onSubmit !== null
+        ? { "Mod-Enter": onSubmit }
+        : taskEnter
+          ? {
+              "Mod-Enter": chainCommands(
+                leaveCodeBlock,
+                toggleChecklist(false),
+              ),
+              "Mod-Shift-Enter": toggleChecklist(true),
+            }
+          : { "Mod-Enter": () => true }),
       "Mod-z": undo,
       "Shift-Mod-z": redo,
       "Mod-y": redo,

@@ -2,7 +2,7 @@ import type { Node } from "prosemirror-model";
 import { describe, expect, test } from "vitest";
 import { corpus } from "./corpus/index.ts";
 import { parseMarkdown, serializeMarkdown } from "./format.ts";
-import { nodes, schema } from "./schema.ts";
+import { marks, nodes, schema } from "./schema.ts";
 
 const paragraph = (...content: Node[]) =>
   nodes.doc.create(null, nodes.paragraph.create(null, content));
@@ -70,4 +70,25 @@ describe("every corpus file", () => {
       );
     },
   );
+});
+
+test.each([
+  ["https://example.test/?a=1&copy;=2", "end\\"],
+  ["/a(b)?q=one&foo;", 'a "quote" and \\ slash'],
+  ["https://example.test/path%20with%20spaces", "parentheses (and) spaces"],
+])("link destination %s and title %s round-trip", (href, title) => {
+  const doc = paragraph(
+    schema.text("label", [marks.link.create({ href, title })]),
+  );
+  const loaded = parseMarkdown(serializeMarkdown(doc));
+  expect(loaded.firstChild?.firstChild?.marks[0]?.attrs).toEqual({
+    href,
+    title,
+  });
+});
+
+test("an autolink with an entity-shaped query round-trips", () => {
+  const href = "https://example.test/?a=1&copy;=2";
+  const doc = paragraph(schema.text(href, [marks.link.create({ href })]));
+  expect(parseMarkdown(serializeMarkdown(doc)).toJSON()).toEqual(doc.toJSON());
 });

@@ -170,6 +170,7 @@ test("C and Ctrl+K are left to fields, editors, input methods, key repeats and o
   `);
   await expect(page.getByRole("dialog")).toHaveCount(0);
 
+  await page.setViewportSize({ width: 390, height: 844 });
   await page.keyboard.press("c");
   const dialog = composer(page);
   const title = dialog.getByRole("textbox", { name: "Title" });
@@ -219,6 +220,31 @@ test("C opens New task in the project the page shows with the title focused, a b
   await page.keyboard.type("Water the ferns");
   const description = dialog.getByRole("textbox", { name: "Description" });
   await description.fill("Water slowly.");
+  await description.press("ControlOrMeta+A");
+  await description.press("ControlOrMeta+K");
+  const link = dialog.getByLabel("Link", { exact: true });
+  await link.fill("https://example.test");
+  await link.press("Enter");
+  await description.press("ControlOrMeta+K");
+  const dialogBox = await dialog.boundingBox();
+  if (!dialogBox) throw new Error("Dialog has no bounds");
+  for (const element of [
+    link,
+    dialog.getByRole("button", { name: "Apply" }),
+    dialog.getByRole("button", { name: "Remove link" }),
+  ]) {
+    const box = await element.boundingBox();
+    if (!box) throw new Error("Control has no bounds");
+    expect(box.x).toBeGreaterThanOrEqual(dialogBox.x);
+    expect(box.y).toBeGreaterThanOrEqual(dialogBox.y);
+    expect(box.x + box.width).toBeLessThanOrEqual(
+      dialogBox.x + dialogBox.width,
+    );
+    expect(box.y + box.height).toBeLessThanOrEqual(
+      dialogBox.y + dialogBox.height,
+    );
+  }
+  await dialog.getByRole("button", { name: "Remove link" }).click();
   await description.press("ControlOrMeta+Enter");
   await expect(page).toHaveURL(new RegExp(`/tasks/${garden.key}-\\d+$`));
   await expect(

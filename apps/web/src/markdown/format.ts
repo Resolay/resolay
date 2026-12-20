@@ -135,6 +135,15 @@ const parser = new MarkdownParser(schema, tokenizer, {
   },
 });
 
+export function textLinksAgain(text: string): boolean {
+  let linked = false;
+  parseMarkdown(text).descendants((node) => {
+    if (node.isText && node.marks.some((mark) => mark.type.name === "link"))
+      linked = true;
+  });
+  return linked;
+}
+
 export function parseMarkdown(markdown: string): Node {
   return parser.parse(markdown);
 }
@@ -172,11 +181,11 @@ const serializer: MarkdownSerializer = new MarkdownSerializer(
         return;
       }
       let start = 0;
-      for (const match of text.matchAll(/https?:\/\//gi)) {
-        const colon = match.index + match[0].indexOf(":");
-        state.text(text.slice(start, colon));
-        state.text("&#58;", false);
-        start = colon + 1;
+      for (const match of tokenizer.linkify.match(text) ?? []) {
+        if (safeHref(match.url) === null) continue;
+        state.text(text.slice(start, match.index));
+        state.text(`<${match.raw}>`, false);
+        start = match.lastIndex;
       }
       state.text(text.slice(start));
     },
@@ -244,12 +253,19 @@ const serializer: MarkdownSerializer = new MarkdownSerializer(
             ? close(state, mark, parent, index)
             : close;
         if (defaultClosing === ">") return defaultClosing;
-        const href = String(mark.attrs.href).replace(/[ ()<>\\]/g, (char) =>
-          char === "(" || char === ")" ? `\\${char}` : encodeURIComponent(char),
+        const href = String(mark.attrs.href).replace(
+          /&(?=#?[0-9A-Za-z]+;)|[ ()<>\\]/g,
+          (char) =>
+            char === "(" || char === ")"
+              ? `\\${char}`
+              : char === "&"
+                ? "&amp;"
+                : encodeURIComponent(char),
         );
-        const title = mark.attrs.title
-          ? ` "${String(mark.attrs.title).replace(/"/g, '\\"')}"`
-          : "";
+        const title =
+          mark.attrs.title != null
+            ? ` "${String(mark.attrs.title).replace(/[\\"]/g, "\\$&")}"`
+            : "";
         return `](${href}${title})`;
       },
       mixable: true,

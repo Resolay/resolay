@@ -308,17 +308,18 @@ test("keyboard shortcuts in a comment save their documented Markdown", async ({
   }
   await field.click();
   await page.keyboard.type("text");
-  await page.keyboard.press("ArrowLeft");
-  await page.keyboard.press("Shift+Enter");
+  await page.keyboard.press("ControlOrMeta+A");
+  await page.keyboard.press("ControlOrMeta+B");
+  await expect(field.locator("strong")).toHaveText("text");
   await page.keyboard.press("ControlOrMeta+Z");
-  await expect(field).toHaveText("");
-  await page.keyboard.press("ControlOrMeta+Shift+Z");
+  await expect(field.locator("strong")).toHaveCount(0);
   await expect(field).toHaveText("text");
-  await expect(field.locator("br")).toHaveCount(1);
+  await page.keyboard.press("ControlOrMeta+Shift+Z");
+  await expect(field.locator("strong")).toHaveText("text");
   await page.keyboard.press("ControlOrMeta+Enter");
   await expect
     .poll(() => commentBodies(api, task.identifier))
-    .toContain("tex\\\nt");
+    .toContain("**text**");
 });
 
 test("the selection toolbar applies marks and the link editor validates and edits links", async ({
@@ -583,9 +584,15 @@ test("editing a relative link keeps its destination and title", async ({
   const input = page.getByLabel("Link", { exact: true });
   await expect(input).toHaveValue("/tasks/ENG-12");
   await input.press("Enter");
+  await expect(input).toBeHidden();
+  await expect(field).toBeFocused();
+  await field.press("End");
+  await page.keyboard.type("!");
   await expect
     .poll(() => descriptionOf(api, task.identifier))
-    .toBe('[task](/tasks/ENG-12 "Title")');
+    .toBe('[task](/tasks/ENG-12 "Title")!');
+  await field.press("Backspace");
+  await field.press("ControlOrMeta+A");
   await field.press("ControlOrMeta+K");
   await input.fill("/tasks/ENG-13");
   await input.press("Enter");
@@ -629,7 +636,18 @@ test("a mixed link selection starts a new link without expanding beyond it", asy
   await page.goto(`/tasks/${task.identifier}`);
   const field = page.getByRole("textbox", { name: "Description" });
   await field.click();
-  await field.press("ControlOrMeta+A");
+  await field.click();
+  await field.evaluate((element) => {
+    const linked = element.querySelector("a")?.firstChild;
+    const plain = element.querySelector("a")?.nextSibling;
+    if (!linked || !plain) throw new Error("Missing text");
+    const range = element.ownerDocument.createRange();
+    range.setStart(linked, 1);
+    range.setEnd(plain, plain.textContent?.length ?? 0);
+    const selection = element.ownerDocument.getSelection();
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+  });
   await field.press("ControlOrMeta+K");
   const input = page.getByLabel("Link", { exact: true });
   await expect(input).toHaveValue("");
@@ -637,7 +655,7 @@ test("a mixed link selection starts a new link without expanding beyond it", asy
   await input.press("Enter");
   await expect
     .poll(() => descriptionOf(api, task.identifier))
-    .toBe("[linked plain](https://other.test)");
+    .toBe("[l](https://example.test)[inked plain](https://other.test)");
 });
 
 test("a document transaction closes an open link editor before it can apply", async ({
@@ -662,4 +680,86 @@ test("a document transaction closes an open link editor before it can apply", as
   await expect(field).toHaveText("replacement");
   await expect(field.locator("a")).toHaveCount(0);
   expect(errors).toEqual([]);
+});
+
+test("URL text remains linked and another editor owns Escape", async ({
+  page,
+}) => {
+  const api = await signedInApi(admin);
+  const task = await newTask(api, "Link focus", "<https://example.test>");
+  await signIn(page, admin);
+  await page.goto(`/tasks/${task.identifier}`);
+  const description = page.getByRole("textbox", { name: "Description" });
+  const comment = page.getByRole("textbox", { name: "Comment" });
+  const input = page.getByLabel("Link", { exact: true });
+  await description.click();
+  await description.press("ControlOrMeta+A");
+  await description.press("ControlOrMeta+K");
+  await expect(page.getByRole("button", { name: "Remove link" })).toHaveCount(
+    0,
+  );
+  await input.fill("");
+  await input.press("Enter");
+  await expect(page.getByRole("alert")).toContainText(
+    "Text that is a web address always stays a link.",
+  );
+  await input.fill("https://other.test");
+  await input.press("Enter");
+  await expect(description.locator("a")).toHaveAttribute(
+    "href",
+    "https://other.test",
+  );
+  await description.press("ControlOrMeta+K");
+  await expect(input).toBeVisible();
+  await comment.fill("comment text");
+  await comment.press("ControlOrMeta+A");
+  await comment.press("ControlOrMeta+K");
+  await expect(input).toHaveCount(1);
+  await input.press("Escape");
+  await expect(input).toBeHidden();
+  await expect(comment).toBeFocused();
+});
+
+test("Enter on Remove link removes the selected link", async ({ page }) => {
+  const api = await signedInApi(admin);
+  const task = await newTask(
+    api,
+    "Remove link keyboard",
+    "[label](https://example.test)",
+  );
+  await signIn(page, admin);
+  await page.goto(`/tasks/${task.identifier}`);
+  const field = page.getByRole("textbox", { name: "Description" });
+  await field.click();
+  await field.press("ControlOrMeta+A");
+  await field.press("ControlOrMeta+K");
+  await page.getByLabel("Link", { exact: true }).press("Tab");
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("button", { name: "Remove link" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect.poll(() => descriptionOf(api, task.identifier)).toBe("label");
+});
+
+test("a destination refused after encoding leaves the link editor open", async ({
+  page,
+}) => {
+  const api = await signedInApi(admin);
+  const task = await newTask(api, "Refused destination", "label");
+  await signIn(page, admin);
+  await page.goto(`/tasks/${task.identifier}`);
+  const field = page.getByRole("textbox", { name: "Description" });
+  await field.click();
+  await field.press("ControlOrMeta+A");
+  await field.press("ControlOrMeta+K");
+  const input = page.getByLabel("Link", { exact: true });
+  for (const destination of [
+    "https://example.test\\folder",
+    "https://example.test\\other",
+  ]) {
+    await input.fill(destination);
+    await input.press("Enter");
+    await expect(page.getByRole("alert")).toContainText("Enter a valid link");
+    await expect(input).toBeVisible();
+    await expect(field.locator("a")).toHaveCount(0);
+  }
 });

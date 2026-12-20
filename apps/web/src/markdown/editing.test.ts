@@ -4,11 +4,16 @@ import {
   TextSelection,
   type Transaction,
 } from "prosemirror-state";
+import { CellSelection } from "prosemirror-tables";
 import type { EditorView } from "prosemirror-view";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import { editingPlugins, markdownShortcuts } from "./editing.ts";
-import { parseMarkdown, serializeMarkdown } from "./format.ts";
-import { linkSelection, linkTransaction } from "./link-selection.ts";
+import { parseMarkdown, serializeMarkdown, textLinksAgain } from "./format.ts";
+import {
+  linkSelection,
+  linkTransaction,
+  supportsLinkSelection,
+} from "./link-selection.ts";
 import { linkDestination } from "./links.ts";
 import { marks, nodes, schema } from "./schema.ts";
 
@@ -69,10 +74,10 @@ describe("typing a Markdown shortcut", () => {
   });
 });
 
-function editor(markdown: string, from: number, to = from) {
+function editor(markdown: string, from: number, to = from, taskEnter = true) {
   let state = EditorState.create({
     doc: parseMarkdown(markdown),
-    plugins: editingPlugins(null),
+    plugins: editingPlugins(null, taskEnter),
   });
   state = state.apply(
     state.tr.setSelection(TextSelection.create(state.doc, from, to)),
@@ -102,6 +107,9 @@ function editor(markdown: string, from: number, to = from) {
   };
   return {
     press,
+    dispatch(tr: Transaction) {
+      state = state.apply(tr);
+    },
     type(text: string) {
       state = state.apply(state.tr.insertText(text));
     },
@@ -189,7 +197,7 @@ test("pressing Ctrl+Enter in a code block adds a paragraph after it", () => {
 test("pressing Ctrl+Shift+7 on a whole-document selection saves a checklist", () => {
   let state = EditorState.create({
     doc: parseMarkdown("text"),
-    plugins: editingPlugins(null),
+    plugins: editingPlugins(null, true),
   });
   state = state.apply(state.tr.setSelection(new AllSelection(state.doc)));
   const view = {
@@ -294,14 +302,9 @@ test.each([
 test.each([
   "<https://example.test>",
   "[https://example.test](https://other.test)",
-])("removed link %s remains plain text after reload", (markdown) => {
+])("URL text in %s links again", (markdown) => {
   const doc = parseMarkdown(markdown);
-  const state = EditorState.create({ doc });
-  const plain = state.apply(
-    state.tr.removeMark(1, doc.content.size - 1, schema.marks.link),
-  );
-  const loaded = parseMarkdown(serializeMarkdown(plain.doc));
-  expect(loaded.eq(plain.doc)).toBe(true);
+  expect(textLinksAgain(doc.textContent)).toBe(true);
 });
 
 test.each([
@@ -373,4 +376,92 @@ test("applying a link range from a replaced document changes nothing", () => {
     linkTransaction(state, range, "https://example.test", null),
   ).toBeNull();
   expect(serializeMarkdown(state.doc)).toBe("replacement");
+});
+
+test("a typed bare URL saves as an autolink", () => {
+  expect(type("see https://example.test/path")).toBe(
+    "see <https://example.test/path>",
+  );
+});
+
+test("linking all text keeps a selection for bold and italic shortcuts", () => {
+  const warning = vi.spyOn(console, "warn");
+  const instance = editor("text", 1, 5);
+  instance.dispatch(
+    instance.state.tr.setSelection(new AllSelection(instance.state.doc)),
+  );
+  const state = instance.state;
+  const tr = linkTransaction(
+    state,
+    { doc: state.doc, from: 0, to: state.doc.content.size },
+    "https://example.test",
+    null,
+  );
+  if (!tr) throw new Error("Missing transaction");
+  instance.dispatch(tr);
+  expect(instance.state.selection).toBeInstanceOf(AllSelection);
+  expect(warning).not.toHaveBeenCalled();
+  warning.mockRestore();
+  instance.press("b", mod);
+  instance.press("i", mod);
+  expect(
+    instance.state.doc.firstChild?.firstChild?.marks.map(
+      (mark) => mark.type.name,
+    ),
+  ).toEqual(expect.arrayContaining(["link", "strong", "em"]));
+});
+
+test("linking text across a mention keeps the mention after reload", () => {
+  const doc = parseMarkdown("Please ask @ada.");
+  const state = EditorState.create({ doc });
+  const tr = linkTransaction(
+    state,
+    { doc, from: 1, to: doc.content.size - 1 },
+    "https://example.test",
+    null,
+  );
+  if (!tr) throw new Error("Missing transaction");
+  const loaded = parseMarkdown(serializeMarkdown(state.apply(tr).doc));
+  const children = loaded.firstChild;
+  expect(children?.child(1).type).toBe(nodes.mention);
+  expect(
+    children?.child(0).marks.some((mark) => mark.type === marks.link),
+  ).toBe(true);
+  expect(
+    children?.child(2).marks.some((mark) => mark.type === marks.link),
+  ).toBe(true);
+});
+
+test("checklist and code block Enter shortcuts require explicit opt-in", () => {
+  const checklist = editor("- [ ] item", 4, 4, false);
+  checklist.press("Enter", mod);
+  expect(checklist.markdown).toBe("- [ ] item");
+  const code = editor("```\ncode\n```", 2, 2, false);
+  code.press("Enter", mod);
+  expect(code.markdown).toBe("```\ncode\n```");
+});
+
+test("table cell selections cannot open formatting or link controls", () => {
+  const doc = parseMarkdown("| one | two |\n| --- | --- |\n| a | b |");
+  const cells: number[] = [];
+  doc.descendants((node, pos) => {
+    if (node.type === nodes.tableCell || node.type === nodes.tableHeader)
+      cells.push(pos);
+  });
+  const [first, second] = cells;
+  if (first === undefined || second === undefined)
+    throw new Error("Missing cells");
+  const selection = CellSelection.create(doc, first, second);
+  expect(supportsLinkSelection(selection)).toBe(false);
+});
+
+test("a typed URL with an entity-shaped query keeps the query", () => {
+  const href = "https://example.test/?a=1&copy;=2";
+  const loaded = parseMarkdown(type(href));
+  expect(loaded.firstChild?.firstChild?.marks[0]?.attrs.href).toBe(href);
+});
+
+test("a typed unsupported URL remains text", () => {
+  const text = "ftp://example.test/path";
+  expect(parseMarkdown(type(text)).textContent).toBe(text);
 });
