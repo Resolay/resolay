@@ -1,0 +1,620 @@
+import {
+  type AdminOAuthClient,
+  type RegisterAdminOAuthClient,
+  registerAdminOAuthClientRoute,
+  rotateAdminOAuthClientSecretRoute,
+  updateAdminOAuthClientRoute,
+  updateOAuthClientPolicyRoute,
+} from "@resolay/schema";
+import {
+  type QueryClient,
+  useMutation,
+  useQueryClient,
+  useSuspenseQuery,
+} from "@tanstack/react-query";
+import { Link, Outlet, useNavigate } from "@tanstack/react-router";
+import {
+  createContext,
+  type RefObject,
+  useContext,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from "react";
+import {
+  adminOAuthClientQuery,
+  adminOAuthClientsQuery,
+  api,
+  meQuery,
+  oauthClientPolicyQuery,
+} from "../api.ts";
+import { errorAt, fieldErrors, textOf } from "../forms.ts";
+import { Button } from "../ui/button.tsx";
+import { CopyButton } from "../ui/copy-button.tsx";
+import {
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogTrigger,
+} from "../ui/dialog.tsx";
+import { SelectField } from "../ui/fields.tsx";
+import { ErrorAlert } from "../ui/form-alert.tsx";
+import { KeyCell, KeyRow, KeyTable } from "../ui/key-table.tsx";
+import { Section } from "../ui/section.tsx";
+import { ShownOnce } from "../ui/shown-once.tsx";
+import { TextField } from "../ui/text-field.tsx";
+import { useInvalidatingWrite } from "../ui/use-invalidating-write.ts";
+import { When } from "../ui/when.tsx";
+import { NotFound } from "./not-found.tsx";
+
+type PendingSecret = { id: string; secret: string };
+const NewClientSecret = createContext<RefObject<PendingSecret | null> | null>(
+  null,
+);
+
+const registrationHint =
+  "MCP clients may register themselves at /oauth/register without signing in. Turning it off stops new registrations; clients that already registered keep working.";
+const redirectHint =
+  "Exact URIs. Each is https, http on 127.0.0.1, [::1] or localhost, or an app scheme such as com.example.app:/callback.";
+const localRedirectWarning =
+  "This redirect URI reaches any app on the person's device. Approve connections only from apps you trust.";
+const secretMethodLabels = {
+  client_secret_basic: "Authorization header",
+  client_secret_post: "Request body",
+} as const;
+
+function localRedirect(uri: string): boolean {
+  if (!URL.canParse(uri)) return false;
+  const { protocol, hostname } = new URL(uri);
+  return (
+    protocol.slice(0, -1).includes(".") ||
+    (protocol === "http:" &&
+      ["127.0.0.1", "[::1]", "localhost"].includes(hostname))
+  );
+}
+
+function connectionCount({ grants, people }: AdminOAuthClient["connections"]) {
+  return `${grants} grants, ${people} people`;
+}
+
+function typeOf(client: AdminOAuthClient) {
+  return client.tokenEndpointAuthMethod === "none" ? "Public" : "Confidential";
+}
+
+export function OAuthClientSettings() {
+  const secret = useRef<PendingSecret | null>(null);
+  return (
+    <NewClientSecret value={secret}>
+      <Outlet />
+    </NewClientSecret>
+  );
+}
+
+export function OAuthClientsSection() {
+  const { data: clients } = useSuspenseQuery(adminOAuthClientsQuery);
+  return (
+    <Section title="OAuth clients">
+      <p className="text-[13px] text-ink-muted">
+        MCP clients that people connect to Resolay with OAuth sign-in. Agents
+        are under Applications, and personal API keys under each person's
+        Security &amp; access.
+      </p>
+      <DynamicRegistration />
+      {clients.length === 0 ? (
+        <p className="text-[13px] text-ink-muted">
+          No OAuth clients registered.
+        </p>
+      ) : (
+        <KeyTable
+          actions={false}
+          columns={[
+            "Name",
+            "Client ID",
+            "Type",
+            "Status",
+            "Connections",
+            "Added by",
+            "Added",
+          ]}
+        >
+          {clients.map((client) => (
+            <KeyRow key={client.id}>
+              <KeyCell column="Name" wrap="anywhere">
+                <Link
+                  to="/settings/api/oauth-clients/$id"
+                  params={{ id: client.id }}
+                  className="font-medium hover:underline"
+                >
+                  {client.name}
+                </Link>
+              </KeyCell>
+              <KeyCell column="Client ID" wrap="anywhere">
+                <ClientId id={client.id} />
+              </KeyCell>
+              <KeyCell column="Type">{typeOf(client)}</KeyCell>
+              <KeyCell column="Status">
+                {client.disabled ? "Disabled" : "Enabled"}
+              </KeyCell>
+              <KeyCell column="Connections">
+                {connectionCount(client.connections)}
+              </KeyCell>
+              <KeyCell column="Added by" wrap="anywhere">
+                {client.createdBy.displayName}
+              </KeyCell>
+              <KeyCell column="Added">
+                <When at={client.createdAt} />
+              </KeyCell>
+            </KeyRow>
+          ))}
+        </KeyTable>
+      )}
+      <NewOAuthClient />
+    </Section>
+  );
+}
+
+function DynamicRegistration() {
+  const { data: policy } = useSuspenseQuery(oauthClientPolicyQuery);
+  const update = useInvalidatingWrite(
+    [oauthClientPolicyQuery.queryKey],
+    (dynamicRegistration: boolean) =>
+      api.request(updateOAuthClientPolicyRoute, {
+        body: { dynamicRegistration },
+      }),
+  );
+  const hintId = useId();
+  const [chosen, choose] = useState<boolean | null>(null);
+  const checked = chosen ?? policy.dynamicRegistration;
+  return (
+    <div className="grid gap-1">
+      <label className="flex items-center gap-2 text-[13px] font-medium">
+        <input
+          type="checkbox"
+          role="switch"
+          checked={checked}
+          aria-checked={checked}
+          aria-describedby={hintId}
+          disabled={chosen !== null}
+          onChange={(event) => {
+            const on = event.currentTarget.checked;
+            choose(on);
+            update.mutate(on, { onSettled: () => choose(null) });
+          }}
+        />
+        Dynamic client registration
+      </label>
+      <p id={hintId} className="text-xs text-ink-muted">
+        {registrationHint}
+      </p>
+      <ErrorAlert error={update.error} />
+    </div>
+  );
+}
+
+function NewOAuthClient() {
+  const [open, setOpen] = useState(false);
+  return (
+    <Dialog open={open} onOpenChange={setOpen}>
+      <div>
+        <DialogTrigger asChild>
+          <Button variant="primary">New OAuth client</Button>
+        </DialogTrigger>
+      </div>
+      <DialogContent title="New OAuth client">
+        <RegistrationForm onRegistered={() => setOpen(false)} />
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function RegistrationForm({ onRegistered }: { onRegistered: () => void }) {
+  const [confidential, setConfidential] = useState(false);
+  const [redirects, setRedirects] = useState("");
+  const redirectId = useId();
+  const navigate = useNavigate();
+  const pendingSecret = useContext(NewClientSecret);
+  const queryClient = useQueryClient();
+  const redirectUris = redirects
+    .split(/\r?\n/)
+    .map((uri) => uri.trim())
+    .filter(Boolean);
+  const register = useMutation({
+    gcTime: 0,
+    mutationFn: async (body: RegisterAdminOAuthClient) => {
+      const { clientSecret, ...client } = await api.request(
+        registerAdminOAuthClientRoute,
+        { body },
+      );
+      if (pendingSecret && clientSecret !== null)
+        pendingSecret.current = { id: client.id, secret: clientSecret };
+      queryClient.setQueryData(
+        adminOAuthClientQuery(client.id).queryKey,
+        client,
+      );
+      void queryClient.invalidateQueries({
+        queryKey: adminOAuthClientsQuery.queryKey,
+        exact: true,
+      });
+      onRegistered();
+      await navigate({
+        to: "/settings/api/oauth-clients/$id",
+        params: { id: client.id },
+      });
+    },
+  });
+  const errors = fieldErrors(register.error);
+  const redirectError = errorAt(errors, "/redirectUris");
+  return (
+    <form
+      className="grid gap-4"
+      onSubmit={(event) => {
+        event.preventDefault();
+        const form = new FormData(event.currentTarget);
+        register.mutate({
+          name: textOf(form, "name"),
+          redirectUris,
+          tokenEndpointAuthMethod: confidential
+            ? textOf(form, "tokenEndpointAuthMethod") === "client_secret_post"
+              ? "client_secret_post"
+              : "client_secret_basic"
+            : "none",
+        });
+      }}
+    >
+      <ErrorAlert error={errors.size === 0 ? register.error : null} />
+      <TextField
+        label="Name"
+        name="name"
+        required
+        maxLength={200}
+        error={errors.get("/name")}
+      />
+      <div className="grid gap-1.5">
+        <label htmlFor={redirectId} className="text-[13px] font-medium">
+          Redirect URIs
+        </label>
+        <textarea
+          id={redirectId}
+          rows={3}
+          required
+          value={redirects}
+          aria-invalid={redirectError !== undefined}
+          aria-describedby={`${redirectId}-hint${redirectError ? ` ${redirectId}-error` : ""}`}
+          onChange={(event) => setRedirects(event.currentTarget.value)}
+          className="min-w-0 rounded-md border border-field-boundary bg-surface p-2.5 text-sm"
+        />
+        <p id={`${redirectId}-hint`} className="text-xs text-ink-muted">
+          {redirectHint}
+        </p>
+        {redirectError && (
+          <p id={`${redirectId}-error`} className="text-xs text-danger">
+            {redirectError}
+          </p>
+        )}
+        {!confidential && (
+          <Redirects uris={redirectUris.filter(localRedirect)} publicClient />
+        )}
+      </div>
+      <fieldset className="grid gap-2">
+        <legend className="mb-1 text-[13px] font-medium">Client type</legend>
+        <ClientType
+          label="Public"
+          checked={!confidential}
+          onChange={() => setConfidential(false)}
+          hint="Runs on a person's device or in a browser, and keeps no secret."
+        />
+        <ClientType
+          label="Confidential"
+          checked={confidential}
+          onChange={() => setConfidential(true)}
+          hint="Runs on a server, and signs in with a secret."
+        />
+      </fieldset>
+      {confidential && (
+        <SelectField
+          label="Sends its secret in"
+          name="tokenEndpointAuthMethod"
+          error={errors.get("/tokenEndpointAuthMethod")}
+        >
+          <option value="client_secret_basic">Authorization header</option>
+          <option value="client_secret_post">Request body</option>
+        </SelectField>
+      )}
+      <div className="flex justify-end gap-2">
+        <DialogClose asChild>
+          <Button disabled={register.isPending}>Cancel</Button>
+        </DialogClose>
+        <Button type="submit" variant="primary" disabled={register.isPending}>
+          Register
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+function ClientType({
+  label,
+  checked,
+  hint,
+  onChange,
+}: {
+  label: string;
+  checked: boolean;
+  hint: string;
+  onChange: () => void;
+}) {
+  const id = useId();
+  return (
+    <div>
+      <label className="flex items-center gap-2 text-[13px]">
+        <input
+          type="radio"
+          name="client-type"
+          checked={checked}
+          onChange={onChange}
+          aria-describedby={id}
+        />
+        {label}
+      </label>
+      <p id={id} className="pl-5 text-xs text-ink-muted">
+        {hint}
+      </p>
+    </div>
+  );
+}
+
+function Redirects({
+  uris,
+  publicClient,
+}: {
+  uris: string[];
+  publicClient: boolean;
+}) {
+  if (uris.length === 0) return null;
+  return (
+    <ul className="grid gap-1">
+      {[...new Set(uris)].map((uri) => (
+        <li key={uri} className="min-w-0">
+          <code className="break-all text-xs">{uri}</code>
+          {publicClient && localRedirect(uri) && (
+            <p className="text-xs text-ink-muted">{localRedirectWarning}</p>
+          )}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function ClientId({ id }: { id: string }) {
+  return (
+    <div className="flex flex-wrap items-center gap-1">
+      <code className="break-all text-xs">{id}</code>
+      <CopyButton label="Copy client ID" value={id} />
+    </div>
+  );
+}
+
+export async function loadOAuthClient(queryClient: QueryClient, id: string) {
+  const me = await queryClient.ensureQueryData(meQuery);
+  if (me.role === "admin")
+    await queryClient.ensureQueryData(adminOAuthClientQuery(id));
+}
+
+export function OAuthClientScreen({ id }: { id: string }) {
+  const { data: me } = useSuspenseQuery(meQuery);
+  return me.role === "admin" ? (
+    <OAuthClientOrNotFound key={id} id={id} />
+  ) : (
+    <NotFound />
+  );
+}
+
+function OAuthClientOrNotFound({ id }: { id: string }) {
+  const { data: client } = useSuspenseQuery(adminOAuthClientQuery(id));
+  return client ? <OAuthClientDetail client={client} /> : <NotFound />;
+}
+
+function OAuthClientDetail({ client }: { client: AdminOAuthClient }) {
+  const { id, name, tokenEndpointAuthMethod: method } = client;
+  const pendingSecret = useContext(NewClientSecret);
+  const [secret, setSecret] = useState<string | null>(null);
+  useEffect(() => {
+    if (pendingSecret?.current?.id === id) {
+      setSecret(pendingSecret.current.secret);
+      pendingSecret.current = null;
+    }
+  }, [id, pendingSecret]);
+
+  return (
+    <div className="mx-auto grid max-w-3xl grid-cols-1 gap-8 px-6 py-8">
+      <header className="grid gap-3">
+        <nav aria-label="Breadcrumb">
+          <Link
+            to="/settings/api"
+            className="text-[13px] text-ink-muted hover:underline"
+          >
+            API
+          </Link>
+        </nav>
+        <h1 className="break-words text-xl font-semibold tracking-tight">
+          {name}
+        </h1>
+      </header>
+      {secret !== null && (
+        <ShownOnce key={secret} label="Client secret" value={secret} />
+      )}
+      <dl className="grid grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-4 gap-y-2 text-[13px] [&>dt]:text-ink-muted">
+        <dt>Client ID</dt>
+        <dd>
+          <ClientId id={id} />
+        </dd>
+        <dt>Type</dt>
+        <dd>{typeOf(client)}</dd>
+        {method !== "none" && (
+          <>
+            <dt>Sends its secret in</dt>
+            <dd>{secretMethodLabels[method]}</dd>
+          </>
+        )}
+        <dt>Redirect URIs</dt>
+        <dd>
+          <Redirects
+            uris={client.redirectUris}
+            publicClient={method === "none"}
+          />
+        </dd>
+        <dt>Status</dt>
+        <dd>{client.disabled ? "Disabled" : "Enabled"}</dd>
+        <dt>Added by</dt>
+        <dd>{client.createdBy.displayName}</dd>
+        <dt>Added</dt>
+        <dd>
+          <When at={client.createdAt} />
+        </dd>
+        <dt>Connections</dt>
+        <dd>{connectionCount(client.connections)}</dd>
+        <dt>Last used</dt>
+        <dd>{client.lastUsedAt ? <When at={client.lastUsedAt} /> : "Never"}</dd>
+      </dl>
+      {method === "none" && (
+        <p className="text-[13px] text-ink-muted">
+          A public client's ID is not a secret. Anyone can send it, so it does
+          not prove which app is calling. The redirect URIs decide where an
+          approval goes.
+        </p>
+      )}
+      <div className="flex flex-wrap gap-2">
+        {method !== "none" && <RotateSecret id={id} onRotated={setSecret} />}
+        <ClientStatus client={client} />
+      </div>
+    </div>
+  );
+}
+
+function RotateSecret({
+  id,
+  onRotated,
+}: {
+  id: string;
+  onRotated: (secret: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const rotate = useMutation({
+    gcTime: 0,
+    mutationFn: async () => {
+      const { clientSecret } = await api.request(
+        rotateAdminOAuthClientSecretRoute,
+        { params: { id } },
+      );
+      onRotated(clientSecret);
+      setOpen(false);
+    },
+  });
+  return (
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogTrigger asChild>
+        <Button>Rotate secret</Button>
+      </DialogTrigger>
+      <DialogContent
+        title="Rotate secret"
+        description="The current secret stops working at once. People stay connected, and the client needs the new secret for its next refresh."
+      >
+        <ErrorAlert error={rotate.error} />
+        <div className="flex justify-end gap-2">
+          <DialogClose asChild>
+            <Button disabled={rotate.isPending}>Cancel</Button>
+          </DialogClose>
+          <Button
+            variant="primary"
+            disabled={rotate.isPending}
+            onClick={() => rotate.mutate()}
+          >
+            Rotate secret
+          </Button>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function ClientStatus({ client }: { client: AdminOAuthClient }) {
+  const { id, name, disabled } = client;
+  const [open, setOpen] = useState(false);
+  const cancel = useRef<HTMLButtonElement>(null);
+  const queryClient = useQueryClient();
+  const counts = useMutation({
+    mutationFn: async () =>
+      (await queryClient.fetchQuery(adminOAuthClientQuery(id)))?.connections ??
+      null,
+  });
+  const update = useInvalidatingWrite(
+    [adminOAuthClientQuery(id).queryKey, adminOAuthClientsQuery.queryKey],
+    (disabled: boolean) =>
+      api.request(updateAdminOAuthClientRoute, {
+        params: { id },
+        body: { disabled },
+      }),
+  );
+  if (disabled)
+    return (
+      <div className="grid gap-2">
+        <Button
+          disabled={update.isPending}
+          onClick={() => update.mutate(false)}
+        >
+          Enable client
+        </Button>
+        <ErrorAlert error={update.error} />
+      </div>
+    );
+  const current = counts.data;
+  const description =
+    current == null
+      ? undefined
+      : current.grants === 0
+        ? "Nobody is connected with this client. Nobody can connect with it while it is disabled."
+        : `${current.grants} grants of ${current.people} people end at once, and their tokens stop working. Nobody can connect with this client while it is disabled. Enabling it again does not bring the connections back.`;
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        setOpen(next);
+        if (next) counts.mutate();
+      }}
+    >
+      <DialogTrigger asChild>
+        <Button>Disable client</Button>
+      </DialogTrigger>
+      <DialogContent
+        title={`Disable ${name}?`}
+        {...(description === undefined ? {} : { description })}
+        onOpenAutoFocus={(event) => {
+          event.preventDefault();
+          cancel.current?.focus();
+        }}
+      >
+        {counts.isPending && (
+          <p className="text-[13px] text-ink-muted">Checking connections…</p>
+        )}
+        <ErrorAlert error={counts.error ?? update.error} />
+        <div className="flex justify-end gap-2">
+          <DialogClose asChild>
+            <Button ref={cancel} disabled={update.isPending}>
+              Cancel
+            </Button>
+          </DialogClose>
+          <Button
+            variant="primary"
+            disabled={counts.isPending || current == null || update.isPending}
+            onClick={() =>
+              update.mutate(true, { onSuccess: () => setOpen(false) })
+            }
+          >
+            Disable client
+          </Button>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
