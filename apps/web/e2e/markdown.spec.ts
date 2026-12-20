@@ -228,3 +228,213 @@ test("a description edit typed just before leaving the task is saved", async ({
     )
     .toBe("Start. Then leave.");
 });
+
+const keyboardShortcuts: [string, string][] = [
+  ["ControlOrMeta+B", "**text**"],
+  ["ControlOrMeta+I", "*text*"],
+  ["ControlOrMeta+Shift+X", "~~text~~"],
+  ["ControlOrMeta+E", "`text`"],
+  ["ControlOrMeta+Shift+8", "- text"],
+  ["ControlOrMeta+Shift+9", "1. text"],
+  ["ControlOrMeta+Shift+7", "- [ ] text"],
+  ["ControlOrMeta+Shift+Backslash", "```\ntext\n```"],
+];
+
+async function descriptionOf(api: Client, identifier: string) {
+  return (await api.request(getTaskRoute, { params: { ref: identifier } }))
+    .description;
+}
+
+test("each typed and keyboard shortcut in the description saves its documented Markdown", async ({
+  page,
+}) => {
+  test.setTimeout(180_000);
+  const api = await signedInApi(admin);
+  const task = await newTask(api, "Description shortcuts");
+  await signIn(page, admin);
+  await page.goto(`/tasks/${task.identifier}`);
+  const field = page.getByRole("textbox", { name: "Description" });
+  await field.click();
+  await page.keyboard.press("ControlOrMeta+A");
+  await page.keyboard.type("text");
+  await expect.poll(() => descriptionOf(api, task.identifier)).toBe("text");
+  await page.keyboard.press("ArrowLeft");
+  await page.keyboard.press("Shift+Enter");
+  await expect.poll(() => descriptionOf(api, task.identifier)).toBe("tex\\\nt");
+  await page.keyboard.press("ControlOrMeta+Z");
+  await expect.poll(() => descriptionOf(api, task.identifier)).toBe("text");
+  await page.keyboard.press("ControlOrMeta+Shift+Z");
+  await expect.poll(() => descriptionOf(api, task.identifier)).toBe("tex\\\nt");
+  for (const [typed, expected] of shortcuts) {
+    await field.click();
+    await page.keyboard.press("ControlOrMeta+A");
+    await page.keyboard.type(typed);
+    await expect.poll(() => descriptionOf(api, task.identifier)).toBe(expected);
+  }
+  for (const [key, expected] of keyboardShortcuts) {
+    await field.click();
+    await page.keyboard.press("ControlOrMeta+A");
+    await page.keyboard.type("text");
+    await page.keyboard.press("ControlOrMeta+A");
+    await page.keyboard.press(key);
+    await expect.poll(() => descriptionOf(api, task.identifier)).toBe(expected);
+  }
+});
+
+test("keyboard shortcuts in a comment save their documented Markdown", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  const api = await signedInApi(admin);
+  const task = await newTask(api, "Comment shortcuts");
+  await signIn(page, admin);
+  await page.goto(`/tasks/${task.identifier}`);
+  const field = page.getByRole("textbox", { name: "Comment" });
+  for (const [key, expected] of keyboardShortcuts) {
+    await field.click();
+    await page.keyboard.type("text");
+    await page.keyboard.press("ControlOrMeta+A");
+    await page.keyboard.press(key);
+    await page.keyboard.press("ControlOrMeta+Enter");
+    await expect
+      .poll(() => commentBodies(api, task.identifier))
+      .toContain(expected);
+    await expect(field).toHaveText("");
+  }
+  await field.click();
+  await page.keyboard.type("text");
+  await page.keyboard.press("ArrowLeft");
+  await page.keyboard.press("Shift+Enter");
+  await page.keyboard.press("ControlOrMeta+Z");
+  await page.keyboard.press("ControlOrMeta+Shift+Z");
+  await page.keyboard.press("ControlOrMeta+Enter");
+  await expect
+    .poll(() => commentBodies(api, task.identifier))
+    .toContain("tex\\\nt");
+});
+
+test("the selection toolbar applies marks and the link editor validates and edits links", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  page.setDefaultTimeout(10_000);
+  await page.setViewportSize({ width: 390, height: 844 });
+  const api = await signedInApi(admin);
+  const task = await newTask(api, "Selection toolbar");
+  await signIn(page, admin);
+  await page.goto(`/tasks/${task.identifier}`);
+  const field = page.getByRole("textbox", { name: "Description" });
+  const toolbar = page.getByRole("toolbar", { name: "Formatting" });
+  for (const [button, expected] of [
+    ["Bold", "**text**"],
+    ["Italic", "*text*"],
+    ["Strikethrough", "~~text~~"],
+    ["Code", "`text`"],
+  ] as const) {
+    await field.click();
+    await page.keyboard.press("ControlOrMeta+A");
+    await page.keyboard.type("text");
+    await page.keyboard.press("ControlOrMeta+A");
+    await expect(toolbar).toBeVisible();
+    if (button === "Bold") {
+      await page.keyboard.press("Tab");
+      await expect(toolbar.getByRole("button", { name: "Bold" })).toBeFocused();
+      await page.keyboard.press("ArrowRight");
+      await expect(
+        toolbar.getByRole("button", { name: "Italic" }),
+      ).toBeFocused();
+      await page.keyboard.press("ArrowLeft");
+      await page.keyboard.press("Enter");
+    } else {
+      await toolbar.getByRole("button", { name: button }).click();
+    }
+    await expect.poll(() => descriptionOf(api, task.identifier)).toBe(expected);
+  }
+  await field.click();
+  await page.keyboard.press("ControlOrMeta+A");
+  await page.keyboard.type("text");
+  await page.keyboard.press("ControlOrMeta+A");
+  await page.keyboard.press("ControlOrMeta+K");
+  const link = page.getByLabel("Link", { exact: true });
+  await link.fill("javascript:alert(1)");
+  await link.press("Enter");
+  await expect(page.getByRole("alert")).toContainText("Enter a valid link");
+  await link.fill("example.test");
+  await link.press("Enter");
+  await expect
+    .poll(() => descriptionOf(api, task.identifier))
+    .toBe("[text](https://example.test)");
+  await page.keyboard.press("ControlOrMeta+K");
+  await expect(link).toHaveValue("https://example.test");
+  await link.fill("https://example.test/changed");
+  await link.press("Enter");
+  await expect
+    .poll(() => descriptionOf(api, task.identifier))
+    .toBe("[text](https://example.test/changed)");
+  await page.keyboard.press("ControlOrMeta+K");
+  await link.press("Escape");
+  await expect(field).toBeFocused();
+  await page.keyboard.press("ControlOrMeta+K");
+  await page.getByRole("button", { name: "Remove link" }).click();
+  await expect.poll(() => descriptionOf(api, task.identifier)).toBe("text");
+  await toolbar.getByRole("button", { name: "Link" }).click();
+  await link.fill("https://example.test");
+  await link.press("Enter");
+  await expect
+    .poll(() => descriptionOf(api, task.identifier))
+    .toBe("[text](https://example.test)");
+  await page.keyboard.press("ControlOrMeta+K");
+  await link.fill("");
+  await link.press("Enter");
+  await expect.poll(() => descriptionOf(api, task.identifier)).toBe("text");
+});
+
+test("description checklist, code block, and quote respond to Enter shortcuts while a comment sends", async ({
+  page,
+}) => {
+  const api = await signedInApi(admin);
+  const task = await newTask(
+    api,
+    "Enter shortcuts",
+    "- [ ] parent\n  - [ ] child",
+  );
+  await signIn(page, admin);
+  await page.goto(`/tasks/${task.identifier}`);
+  const field = page.getByRole("textbox", { name: "Description" });
+  await field.getByText("parent").click();
+  await page.keyboard.press("ControlOrMeta+Shift+Enter");
+  await expect
+    .poll(() => descriptionOf(api, task.identifier))
+    .toBe("- [x] parent\n  - [x] child");
+  await page.keyboard.press("ControlOrMeta+Enter");
+  await expect
+    .poll(() => descriptionOf(api, task.identifier))
+    .toBe("- [ ] parent\n  - [x] child");
+  await field.click();
+  await page.keyboard.press("ControlOrMeta+A");
+  await page.keyboard.type("code");
+  await page.keyboard.press("ControlOrMeta+Shift+Backslash");
+  await page.keyboard.press("ControlOrMeta+A");
+  await expect(page.getByRole("toolbar", { name: "Formatting" })).toBeHidden();
+  await page.keyboard.press("ControlOrMeta+K");
+  await expect(page.getByLabel("Link", { exact: true })).toBeHidden();
+  await page.keyboard.press("ControlOrMeta+End");
+  await page.keyboard.press("ControlOrMeta+Enter");
+  await page.keyboard.type("after");
+  await expect
+    .poll(() => descriptionOf(api, task.identifier))
+    .toBe("```\ncode\n```\n\nafter");
+  await field.click();
+  await page.keyboard.press("ControlOrMeta+A");
+  await page.keyboard.type("> quote");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("after");
+  await expect
+    .poll(() => descriptionOf(api, task.identifier))
+    .toBe("> quote\n\nafter");
+  await sendComment(page, api, task.identifier, "[] item");
+  await expect
+    .poll(() => commentBodies(api, task.identifier))
+    .toEqual(["- [ ] item"]);
+});

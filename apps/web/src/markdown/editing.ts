@@ -52,16 +52,27 @@ function enclosingListItem(
 }
 
 function markListAsChecklist(tr: Transaction): Transaction {
-  const { $from } = tr.selection;
-  for (let depth = $from.depth; depth > 0; depth--) {
-    if ($from.node(depth).type !== nodes.bulletList) continue;
-    const listPos = $from.before(depth);
-    $from.node(depth).forEach((item, offset) => {
-      if (item.attrs.checked === null) {
-        tr.setNodeMarkup(listPos + 1 + offset, undefined, { checked: false });
-      }
+  let found = false;
+  tr.doc.nodesBetween(tr.selection.from, tr.selection.to, (node, pos) => {
+    if (found || node.type !== nodes.bulletList) return !found;
+    found = true;
+    node.forEach((item, offset) => {
+      if (item.attrs.checked === null)
+        tr.setNodeMarkup(pos + 1 + offset, undefined, { checked: false });
     });
-    break;
+    return false;
+  });
+  if (!found) {
+    const { $from } = tr.selection;
+    for (let depth = $from.depth; depth > 0; depth--) {
+      if ($from.node(depth).type !== nodes.bulletList) continue;
+      const pos = $from.before(depth);
+      $from.node(depth).forEach((item, offset) => {
+        if (item.attrs.checked === null)
+          tr.setNodeMarkup(pos + 1 + offset, undefined, { checked: false });
+      });
+      break;
+    }
   }
   return tr;
 }
@@ -230,12 +241,64 @@ const addRowFromLastCell: Command = (state, dispatch, view) => {
   return true;
 };
 
+const toggleChecklist =
+  (nested: boolean): Command =>
+  (state, dispatch) => {
+    const { $from } = state.selection;
+    for (let depth = $from.depth; depth > 0; depth--) {
+      const item = $from.node(depth);
+      if (item.type !== nodes.listItem || item.attrs.checked === null) continue;
+      const pos = $from.before(depth);
+      const checked = !item.attrs.checked;
+      if (dispatch) {
+        const tr = state.tr.setNodeMarkup(pos, undefined, { checked });
+        if (nested)
+          item.descendants((node, offset) => {
+            if (node.type === nodes.listItem && node.attrs.checked !== null)
+              tr.setNodeMarkup(pos + 1 + offset, undefined, { checked });
+          });
+        dispatch(tr);
+      }
+      return true;
+    }
+    return false;
+  };
+
+const leaveCodeBlock: Command = (state, dispatch) => {
+  const { $from } = state.selection;
+  if ($from.parent.type !== nodes.codeBlock) return false;
+  const pos = $from.after();
+  const paragraph = nodes.paragraph.create();
+  if (
+    !$from
+      .node(-1)
+      .canReplaceWith(
+        $from.indexAfter(-1),
+        $from.indexAfter(-1),
+        nodes.paragraph,
+      )
+  )
+    return false;
+  if (dispatch) {
+    const tr = state.tr.insert(pos, paragraph);
+    dispatch(
+      tr.setSelection(Selection.near(tr.doc.resolve(pos + 1))).scrollIntoView(),
+    );
+  }
+  return true;
+};
+
 export function editingPlugins(onSubmit: Command | null): Plugin[] {
   return [
     markdownShortcuts,
     history(),
     keymap({
-      ...(onSubmit === null ? {} : { "Mod-Enter": onSubmit }),
+      ...(onSubmit === null
+        ? {
+            "Mod-Enter": chainCommands(toggleChecklist(false), leaveCodeBlock),
+            "Mod-Shift-Enter": toggleChecklist(true),
+          }
+        : { "Mod-Enter": onSubmit }),
       "Mod-z": undo,
       "Shift-Mod-z": redo,
       "Mod-y": redo,

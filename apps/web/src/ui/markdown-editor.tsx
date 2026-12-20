@@ -1,6 +1,12 @@
 import "prosemirror-view/style/prosemirror.css";
-import type { Node } from "prosemirror-model";
-import { EditorState, Plugin, type Transaction } from "prosemirror-state";
+import { toggleMark } from "prosemirror-commands";
+import type { MarkType, Node } from "prosemirror-model";
+import {
+  EditorState,
+  Plugin,
+  TextSelection,
+  type Transaction,
+} from "prosemirror-state";
 import {
   Decoration,
   DecorationSet,
@@ -17,7 +23,9 @@ import {
 } from "react";
 import { editingPlugins } from "../markdown/editing.ts";
 import { parseMarkdown, serializeMarkdown } from "../markdown/format.ts";
+import { safeHref } from "../markdown/links.ts";
 import { pasteText } from "../markdown/paste.ts";
+import { marks, nodes } from "../markdown/schema.ts";
 import {
   applyMention,
   applySlash,
@@ -29,6 +37,16 @@ import {
   triggerAt,
 } from "../markdown/suggest.ts";
 import type { MarkdownEditorProps } from "./markdown.tsx";
+
+type SelectionBar = { top: number; left: number; active: string[] };
+type LinkEditor = {
+  from: number;
+  to: number;
+  value: string;
+  error: string;
+  top: number;
+  left: number;
+};
 
 type MenuItem = {
   key: string;
@@ -142,12 +160,21 @@ export function MarkdownEditor({
   const view = useRef<EditorView | null>(null);
   const latest = useRef({ mentions, placeholder, onChange, onBlur, onSubmit });
   const menuRef = useRef<Menu | null>(null);
+  const [bar, setBar] = useState<SelectionBar | null>(null);
+  const [link, setLink] = useState<LinkEditor | null>(null);
+  const openLinkRef = useRef<(editor: EditorView) => boolean>(() => false);
+  const linkInput = useRef<HTMLInputElement>(null);
   const [menu, setMenuState] = useState<Menu | null>(null);
   const initial = useRef({
     defaultValue,
     label,
     submits: onSubmit !== undefined,
   });
+
+  const linkOpen = link !== null;
+  useEffect(() => {
+    if (linkOpen) linkInput.current?.focus();
+  }, [linkOpen]);
 
   useLayoutEffect(() => {
     latest.current = { mentions, placeholder, onChange, onBlur, onSubmit };
@@ -170,6 +197,11 @@ export function MarkdownEditor({
     const element = mount.current;
     const positioned = frame.current;
     if (element === null || positioned === null) return;
+    const hideBarOnFocusOut = (event: FocusEvent) => {
+      if (!positioned.contains(event.relatedTarget as globalThis.Node | null))
+        setBar(null);
+    };
+    positioned.addEventListener("focusout", hideBarOnFocusOut);
     const setMenu = (next: Menu | null) => {
       menuRef.current = next;
       setMenuState(next);
@@ -224,6 +256,116 @@ export function MarkdownEditor({
         left: caret.left - box.left,
       });
     };
+    const containsCodeBlock = (state: EditorState) => {
+      let found = false;
+      state.doc.nodesBetween(
+        state.selection.from,
+        state.selection.to,
+        (node) => {
+          if (node.type === nodes.codeBlock) found = true;
+        },
+      );
+      return found;
+    };
+    const refreshBar = (editor: EditorView) => {
+      const { selection, doc } = editor.state;
+      if (
+        !editor.hasFocus() ||
+        selection.empty ||
+        menuRef.current !== null ||
+        selection.$from.parent.type === nodes.codeBlock ||
+        selection.$to.parent.type === nodes.codeBlock ||
+        containsCodeBlock(editor.state)
+      ) {
+        setBar(null);
+        return;
+      }
+      const start = editor.coordsAtPos(selection.from);
+      const end = editor.coordsAtPos(selection.to);
+      const box = positioned.getBoundingClientRect();
+      const active = Object.entries({
+        Bold: marks.strong,
+        Italic: marks.em,
+        Strikethrough: marks.strike,
+        Code: marks.code,
+      })
+        .filter(([, mark]) => {
+          let all = true;
+          doc.nodesBetween(selection.from, selection.to, (node) => {
+            if (node.isText && !mark.isInSet(node.marks)) all = false;
+          });
+          return all;
+        })
+        .map(([name]) => name);
+      setBar({
+        top: start.top >= 44 ? start.top - box.top - 40 : box.height + 4,
+        left: Math.max(
+          0,
+          Math.min(
+            (start.left + end.left) / 2 - box.left - 120,
+            box.width - 320,
+          ),
+        ),
+        active,
+      });
+    };
+    const openLink = (editor: EditorView) => {
+      const { selection, doc } = editor.state;
+      if (
+        selection.empty ||
+        selection.$from.parent.type === nodes.codeBlock ||
+        containsCodeBlock(editor.state) ||
+        doc.rangeHasMark(selection.from, selection.to, marks.code)
+      )
+        return false;
+      let from = selection.to;
+      let to = selection.from;
+      doc.nodesBetween(selection.from, selection.to, (node, pos) => {
+        if (!node.isText) return;
+        from = Math.min(from, Math.max(pos, selection.from));
+        to = Math.max(to, Math.min(pos + node.nodeSize, selection.to));
+      });
+      if (from >= to) return false;
+      const $start = doc.resolve(from);
+      const existing =
+        marks.link.isInSet($start.marks()) ??
+        marks.link.isInSet($start.nodeAfter?.marks ?? []);
+      if (existing) {
+        const $from = $start;
+        let index = $from.index();
+        let start = $from.pos - $from.textOffset;
+        while (
+          index > 0 &&
+          existing.isInSet($from.parent.child(index - 1).marks)
+        ) {
+          index--;
+          start -= $from.parent.child(index).nodeSize;
+        }
+        let end = start;
+        while (
+          index < $from.parent.childCount &&
+          existing.isInSet($from.parent.child(index).marks)
+        ) {
+          end += $from.parent.child(index).nodeSize;
+          index++;
+        }
+        from = Math.min(from, start);
+        to = Math.max(to, end);
+      }
+      const rect = editor.coordsAtPos(selection.from);
+      const box = positioned.getBoundingClientRect();
+      setBar(null);
+      setLink({
+        from,
+        to,
+        value: existing?.attrs.href ?? "",
+        error: "",
+        top: rect.bottom - box.top + 4,
+        left: Math.max(0, Math.min(rect.left - box.left, box.width - 280)),
+      });
+      return true;
+    };
+    openLinkRef.current = openLink;
     const editor: EditorView = new EditorView(
       { mount: element },
       {
@@ -273,6 +415,13 @@ export function MarkdownEditor({
           return true;
         },
         handleKeyDown: (target, event) => {
+          if (
+            (event.metaKey || event.ctrlKey) &&
+            !event.altKey &&
+            !event.shiftKey &&
+            event.key.toLowerCase() === "k"
+          )
+            return openLink(target);
           const open = menuRef.current;
           const modified =
             event.ctrlKey || event.metaKey || event.altKey || event.shiftKey;
@@ -292,7 +441,17 @@ export function MarkdownEditor({
           return false;
         },
         handleDOMEvents: {
-          blur: () => {
+          focus: (target) => {
+            refreshBar(target);
+            return false;
+          },
+          blur: (_view, event) => {
+            if (
+              !positioned.contains(
+                event.relatedTarget as globalThis.Node | null,
+              )
+            )
+              setBar(null);
             setMenu(null);
             latest.current.onBlur?.();
             return false;
@@ -304,12 +463,14 @@ export function MarkdownEditor({
           if (tr.docChanged)
             latest.current.onChange?.(serializeMarkdown(state.doc));
           refreshMenu(editor);
+          refreshBar(editor);
         },
       },
     );
     view.current = editor;
     return () => {
       view.current = null;
+      positioned.removeEventListener("focusout", hideBarOnFocusOut);
       editor.destroy();
     };
   }, []);
@@ -352,6 +513,154 @@ export function MarkdownEditor({
       }
     >
       <div ref={mount} />
+      {bar !== null && link === null && menu === null ? (
+        <div
+          role="toolbar"
+          aria-label="Formatting"
+          className="absolute z-40 flex max-w-full rounded-md border border-line bg-surface p-1 text-sm shadow-lg"
+          style={{ top: bar.top, left: bar.left }}
+          onKeyDown={(event) => {
+            if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
+            const buttons = Array.from(
+              event.currentTarget.querySelectorAll("button"),
+            );
+            const index = buttons.indexOf(
+              document.activeElement as HTMLButtonElement,
+            );
+            buttons[
+              (index + (event.key === "ArrowRight" ? 1 : -1) + buttons.length) %
+                buttons.length
+            ]?.focus();
+            event.preventDefault();
+          }}
+        >
+          {(
+            [
+              ["Bold", marks.strong],
+              ["Italic", marks.em],
+              ["Strikethrough", marks.strike],
+              ["Code", marks.code],
+            ] as [string, MarkType][]
+          ).map(([name, mark]) => (
+            <button
+              key={name}
+              type="button"
+              aria-pressed={bar.active.includes(name)}
+              className="rounded px-2 py-1 hover:bg-hover aria-pressed:bg-hover"
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => {
+                const editor = view.current;
+                if (editor) {
+                  toggleMark(mark)(editor.state, editor.dispatch);
+                  editor.focus();
+                }
+              }}
+            >
+              {name}
+            </button>
+          ))}
+          <button
+            type="button"
+            className="rounded px-2 py-1 hover:bg-hover"
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => {
+              if (view.current) openLinkRef.current(view.current);
+            }}
+          >
+            Link
+          </button>
+        </div>
+      ) : null}
+      {link === null ? null : (
+        <form
+          className="absolute z-50 w-72 max-w-full rounded-md border border-line bg-surface p-2 text-sm shadow-lg"
+          style={{ top: link.top, left: link.left }}
+          onKeyDown={(event) => {
+            if (event.key === "Escape") {
+              event.preventDefault();
+              event.stopPropagation();
+              setLink(null);
+              view.current?.focus();
+            }
+          }}
+          onSubmit={(event) => {
+            event.preventDefault();
+            const editor = view.current;
+            if (!editor) return;
+            const input = link.value.trim();
+            const url =
+              input === ""
+                ? ""
+                : /^[a-z][a-z0-9+.-]*:/i.test(input)
+                  ? input
+                  : `https://${input}`;
+            if (url !== "" && safeHref(url) === null) {
+              setLink({
+                ...link,
+                error: "Enter a valid link using http, https, or mailto.",
+              });
+              return;
+            }
+            let tr = editor.state.tr.removeMark(link.from, link.to, marks.link);
+            if (url !== "")
+              tr = tr.addMark(
+                link.from,
+                link.to,
+                marks.link.create({ href: url }),
+              );
+            tr = tr.setSelection(
+              TextSelection.create(tr.doc, link.from, link.to),
+            );
+            editor.dispatch(tr);
+            setLink(null);
+            editor.focus();
+          }}
+        >
+          <label className="grid gap-1">
+            Link
+            <input
+              ref={linkInput}
+              value={link.value}
+              onChange={(event) =>
+                setLink({ ...link, value: event.target.value, error: "" })
+              }
+              className="rounded border border-line bg-surface px-2 py-1"
+            />
+          </label>
+          {link.error ? (
+            <p role="alert" className="text-danger">
+              {link.error}
+            </p>
+          ) : null}
+          <div className="mt-2 flex gap-2">
+            <button type="submit" className="rounded px-2 py-1 hover:bg-hover">
+              Apply
+            </button>
+            <button
+              type="button"
+              className="rounded px-2 py-1 hover:bg-hover"
+              onClick={() => {
+                const editor = view.current;
+                if (!editor) return;
+                const tr = editor.state.tr.removeMark(
+                  link.from,
+                  link.to,
+                  marks.link,
+                );
+                editor.dispatch(
+                  tr.setSelection(
+                    TextSelection.create(tr.doc, link.from, link.to),
+                  ),
+                );
+                setLink(null);
+                editor.focus();
+              }}
+            >
+              Remove link
+            </button>
+          </div>
+        </form>
+      )}
       {menu === null ? null : (
         <div
           role="listbox"
