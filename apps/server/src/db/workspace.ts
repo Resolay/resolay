@@ -17,9 +17,11 @@ export type WorkspaceRow = {
   settings: WorkspaceSettings;
 };
 
+export type WorkspaceLock = { lock?: "update" | "share" };
+
 export async function readWorkspace(
   db: Queryable,
-  { forUpdate = false } = {},
+  { lock }: WorkspaceLock = {},
 ): Promise<WorkspaceRow | null> {
   const query = db
     .select({
@@ -28,7 +30,7 @@ export async function readWorkspace(
       settings: workspace.settings,
     })
     .from(workspace);
-  const [row] = forUpdate ? await query.for("update") : await query;
+  const [row] = lock ? await query.for(lock) : await query;
   return row
     ? { ...row, settings: WorkspaceSettings.parse(row.settings) }
     : null;
@@ -38,7 +40,7 @@ export async function updateWorkspaceSettings(
   db: Queryable,
   change: Partial<WorkspaceSettings>,
 ): Promise<WorkspaceSettings> {
-  const current = await readWorkspace(db, { forUpdate: true });
+  const current = await readWorkspace(db, { lock: "update" });
   const settings = WorkspaceSettings.parse({ ...current?.settings, ...change });
   await db.update(workspace).set({ settings });
   return settings;

@@ -18,6 +18,7 @@ import { hashPassword, randomUrlToken, sha256 } from "../../auth/secrets.ts";
 import { startSession } from "../../auth/sessions.ts";
 import {
   applyPasswordSignIn,
+  holdPasswordSignIn,
   noProviderEnabled,
   passwordSignInOf,
 } from "../../auth/sign-in-paths.ts";
@@ -156,12 +157,13 @@ export function registerUserRoutes(
     const { result } = await transactWithEvents<AcceptOutcome>(
       db,
       async (tx) => {
+        const passwordSignIn = await holdPasswordSignIn(tx);
         const [row] = await pendingInviteByToken(tx, token).for("update");
         if (!row) return { result: { outcome: "not-found" }, events: [] };
         if (!(await inviteUnexpiredNow(tx, row.id))) {
           return { result: { outcome: "not-found" }, events: [] };
         }
-        if (!(await passwordSignInOf(tx))) {
+        if (!passwordSignIn) {
           return { result: { outcome: "local-login-disabled" }, events: [] };
         }
         const [handleTaken] = await tx
