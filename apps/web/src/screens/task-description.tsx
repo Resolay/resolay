@@ -5,6 +5,7 @@ import { type RefObject, useEffect, useRef, useState } from "react";
 import { api, showSavedTask, taskQuery } from "../api.ts";
 import {
   type DescriptionDraft,
+  isNewerThanTheRefusedSave,
   pendingSave,
   preconditionFailed,
   receiveSnapshot,
@@ -111,7 +112,9 @@ function descriptionSync({
         ...taskQuery(identifier),
         staleTime: 0,
       });
-      return preconditionFailed(draft, snapshotOf(fresh), text, normalize);
+      const latest = snapshotOf(fresh);
+      if (!isNewerThanTheRefusedSave(draft, latest)) throw caught;
+      return preconditionFailed(draft, latest, text, normalize);
     }
   };
   const flush = async (): Promise<void> => {
