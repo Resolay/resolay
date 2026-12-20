@@ -54,6 +54,8 @@ type Search =
   | "later-replay";
 const search = "all" as Search;
 const allowPauseBeyondMargin = false;
+type RecordingPath = "all" | "http" | "post-connect";
+const firstRecordingPath = "all" as RecordingPath;
 const mutation = {};
 const eventLogOptions = {
   deliveryOnly: false,
@@ -110,6 +112,7 @@ let liveOwner: Writer | null = null;
 const expired = [false, false];
 const renewed = [false, false];
 let approvedWithoutLeaseReserve = false;
+let firstBudgetRefusedAfterExpiry = false;
 let staleRecord: {
   worker: Writer;
   owner: Writer | null;
@@ -373,16 +376,29 @@ export const renewDelivery = (worker: Writer, slowReply: boolean) => {
 export const checkBeforeSetup = (worker: Writer) => {
   const claim = claims[worker];
   if (claim?.phase !== "renewed") return;
-  claim.setupStarted = now < claim.sendDeadline;
+  const canStartSetup = now < claim.sendDeadline;
+  if (worker === 0 && firstRecordingPath !== "all" && !canStartSetup) return;
+  claim.setupStarted = canStartSetup;
   claim.phase = claim.setupStarted ? "setting-up" : "setup-refused";
 };
 
-export const checkSendBudget = (worker: Writer) => {
+export const checkSendBudget = (worker: Writer, slowSetup: boolean) => {
   const claim = claims[worker];
   if (claim?.phase !== "setting-up" || eventLogOptions.skipSendBudgetCheck)
     return;
-  if (now >= claim.sendDeadline) {
+  if (slowSetup && liveOwner !== worker) return;
+  const checkedAt = slowSetup ? claim.token - sendBudgetReserve + 1 : now;
+  const refused = checkedAt >= claim.sendDeadline;
+  if (
+    worker === 0 &&
+    firstRecordingPath !== "all" &&
+    (firstRecordingPath === "http" ? refused : !slowSetup || !refused)
+  )
+    return;
+  now = checkedAt;
+  if (refused) {
     claim.phase = "budget-refused";
+    if (worker === 0) firstBudgetRefusedAfterExpiry = expired[worker];
   } else {
     claim.phase = "budget-approved";
     approvedWithoutLeaseReserve ||= claim.token - now < sendBudgetReserve;
@@ -408,9 +424,7 @@ export const sendDelivery = (worker: Writer) => {
     return;
   claim.phase = "sent";
   const wrongEvent =
-    eventLogOptions.changeRetryIdentity &&
-    claim.attempt > 1 &&
-    claims[0]?.setupStarted
+    eventLogOptions.changeRetryIdentity && claim.attempt > 1
       ? eventRows.find((row) => row.seq !== claim.seq)
       : undefined;
   const event = wrongEvent ?? eventRows.find((row) => row.seq === claim.seq);
@@ -443,13 +457,6 @@ export const receiveResponse = (worker: Writer, outcome: Outcome) => {
   }
   if (!eventLogOptions.dropObservation && message && outcome !== "failed") {
     received[worker] = observedRequest(message);
-  }
-};
-
-export const spendSendBudget = (worker: Writer) => {
-  const claim = claims[worker];
-  if (claim?.phase === "setting-up" && liveOwner === worker) {
-    now = claim.token - sendBudgetReserve + 1;
   }
 };
 
@@ -486,6 +493,7 @@ export const pauseBeyondMargin = (worker: Writer) => {
 export const makeRetryDue = () => {
   const row = trackedDelivery();
   if (
+    !claims[1] &&
     row?.state === "pending" &&
     liveOwner === null &&
     row.nextAttemptAt > now
@@ -501,13 +509,11 @@ export const recordDelivery = (worker: Writer) => {
   const before = { ...row };
   const owner = liveOwner;
   const expectedOwner = owner === worker;
-  const { setupStarted } = claim;
   claim.phase = "recorded";
   if (
     (matchesPendingToken(row, claim) &&
-      (claim.token > now || (setupStarted && eventLogOptions.recordExpired))) ||
-    (setupStarted &&
-      eventLogOptions.overwriteStale &&
+      (claim.token > now || eventLogOptions.recordExpired)) ||
+    (eventLogOptions.overwriteStale &&
       worker === 0 &&
       claims[1]?.phase === "sent")
   ) {
@@ -516,12 +522,9 @@ export const recordDelivery = (worker: Writer) => {
         row.attempt = claim.attempt;
         row.state = "succeeded";
       }
-    } else if (
-      !setupStarted ||
-      eventLogOptions.ignoreFailure !== claim.outcome
-    ) {
+    } else if (eventLogOptions.ignoreFailure !== claim.outcome) {
       row.attempt = claim.attempt;
-      if (!setupStarted || !eventLogOptions.leaveFailedClaimed) {
+      if (!eventLogOptions.leaveFailedClaimed) {
         row.nextAttemptAt = now + leaseDuration + 1;
       }
     }
@@ -701,7 +704,10 @@ export const eventLogCoverage = {
   },
   get refusedRenewal() {
     return (
-      claims[0]?.phase === "renewal-refused" && expired[0] && sent.length === 0
+      claims[0]?.phase === "renewal-refused" &&
+      claims[0].sendDeadline - sendBudgetDuration < claims[0].token &&
+      expired[0] &&
+      sent.length === 0
     );
   },
   get sendAfterRenewalExpiry() {
@@ -714,7 +720,7 @@ export const eventLogCoverage = {
   },
   get expiredBudgetRefused() {
     return (
-      expired[0] &&
+      firstBudgetRefusedAfterExpiry &&
       renewed[0] &&
       claims[0]?.phase === "recorded" &&
       claims[0].outcome === "failed" &&

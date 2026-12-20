@@ -53,7 +53,6 @@ export const inventory = {
       "checkSendBudget",
       "sendDelivery",
       "receiveResponse",
-      "spendSendBudget",
       "destroyUnwrittenRequest",
       "handleSendRefusal",
       "expireClaim",
@@ -135,6 +134,7 @@ export type Expected = {
       minimumStates: number;
       search?: Search;
       singleWorker?: true;
+      isolated?: true;
     }
   | {
       kind: Kind;
@@ -144,8 +144,15 @@ export type Expected = {
       trace: readonly string[];
       evidence: readonly Evidence[];
       search?: Search;
+      recordingWitnesses?: Record<RecordingPath, WitnessTrace>;
     }
 );
+
+export type RecordingPath = "http" | "post-connect";
+type WitnessTrace = Pick<
+  Extract<Expected, { kind: Kind }>,
+  "trace" | "evidence"
+>;
 
 const eventLogWitnessSearch: Record<
   string,
@@ -174,7 +181,7 @@ function witness(
   invariant: string,
   calls: string,
   ...evidence: Evidence[]
-): Expected {
+): Extract<Expected, { kind: Kind }> {
   const base = inventory[model];
   const branch =
     kind !== "mutant" && model === "event-log"
@@ -202,6 +209,47 @@ function mutant(
   ...evidence: Evidence[]
 ) {
   return witness("mutant", model, invariant, calls, ...evidence);
+}
+
+function recordingMutant(
+  invariant: string,
+  preSetup: string,
+  http: string,
+  postConnect: string,
+  evidence: readonly Evidence[],
+  ...httpEvidence: Evidence[]
+) {
+  const refusal = [
+    valueIs("claims", "recorded", 0, "phase"),
+    valueIs("claims", "failed", 0, "outcome"),
+    describes("the refusal wrote no request", (last) =>
+      tuple(field(last, "sent")).every((wire) => at(wire, "worker") === 1),
+    ),
+  ];
+  return {
+    ...mutant(
+      "event-log",
+      invariant,
+      preSetup,
+      ...evidence,
+      ...refusal,
+      valueIs("claims", false, 0, "setupStarted"),
+    ),
+    recordingWitnesses: {
+      http: {
+        trace: http.split(" "),
+        evidence: [...evidence, ...httpEvidence],
+      },
+      "post-connect": {
+        trace: postConnect.split(" "),
+        evidence: [
+          ...evidence,
+          ...refusal,
+          valueIs("claims", true, 0, "setupStarted"),
+        ],
+      },
+    },
+  };
 }
 
 function cover(
@@ -297,14 +345,16 @@ function arrivalRows(before: Step, last: Step) {
 
 const firstClaim = "startDeliverySearch(*) claimDelivery(0) beginRenewal(0)";
 const initialSetup = `${firstClaim} renewDelivery(0,false) checkBeforeSetup(0)`;
-const firstWrite = "checkSendBudget(0) sendDelivery(0)";
+const firstWrite = "checkSendBudget(0,false) sendDelivery(0)";
 const initialSend = `${initialSetup} ${firstWrite}`;
 const nextSetup =
   "claimDelivery(1) beginRenewal(1) renewDelivery(1,false) checkBeforeSetup(1)";
-const nextSend = `${nextSetup} checkSendBudget(1) sendDelivery(1)`;
+const nextSend = `${nextSetup} checkSendBudget(1,false) sendDelivery(1)`;
 const staleInterleaving = `${initialSend} expireClaim(0) ${nextSend} recordDelivery(0)`;
-const expiredBeforeRenewal =
-  "startDeliverySearch(*) claimDelivery(0) expireClaim(0) renewDelivery(0,false)";
+const expiryDuringRenewal = `${firstClaim} expireClaim(0) renewDelivery(0,false)`;
+const preSetupRefusal = `${firstClaim} renewDelivery(0,true) checkBeforeSetup(0) handleSendRefusal(0)`;
+const expiredBeforeSetupCheck = `${firstClaim} renewDelivery(0,false) expireClaim(0) checkBeforeSetup(0) handleSendRefusal(0)`;
+const postConnectRefusal = `${initialSetup} checkSendBudget(0,true) destroyUnwrittenRequest(0) handleSendRefusal(0)`;
 const retry = `${initialSend} receiveResponse(0,"failed") recordDelivery(0) makeRetryDue ${nextSend}`;
 const expiredWorkerSendsSecond = [
   valueIs("sent", 1, 0, "worker"),
@@ -359,12 +409,14 @@ export const checks = {
     minimumStates: 1000,
     search: { model: "event-log", branch: "first-replay" },
     singleWorker: true,
+    isolated: true,
   },
   "formal/searches/event-log-later-replay.tla.ts": {
     inventory: inventory["event-log"],
     minimumStates: 1000,
     search: { model: "event-log", branch: "later-replay" },
     singleWorker: true,
+    isolated: true,
   },
   "formal/graph.tla.ts": {
     inventory: inventory.graph,
@@ -507,25 +559,34 @@ export const checks = {
     valueIs("deliveries", 3, -1, "seq"),
     valueIs("deliveries", "2", -1, "prevSeq"),
   ),
-  "formal/mutants/event-log-stale-record.tla.ts": mutant(
-    "event-log",
+  "formal/mutants/event-log-stale-record.tla.ts": recordingMutant(
     "staleOutcomePreservesCurrentClaim",
+    `${firstClaim} renewDelivery(0,false) expireClaim(0) claimDelivery(1) beginRenewal(1) renewDelivery(1,false) checkBeforeSetup(0) checkBeforeSetup(1) checkSendBudget(1,false) sendDelivery(1) handleSendRefusal(0) recordDelivery(0)`,
     staleInterleaving,
-    valueIs("staleRecord", 1, "owner"),
-    changedClaim,
+    `${postConnectRefusal} ${nextSend} recordDelivery(0)`,
+    [
+      valueIs("staleRecord", 0, "worker"),
+      valueIs("staleRecord", 1, "owner"),
+      changedClaim,
+    ],
   ),
-  "formal/mutants/event-log-record-expired.tla.ts": mutant(
-    "event-log",
+  "formal/mutants/event-log-record-expired.tla.ts": recordingMutant(
     "staleOutcomePreservesCurrentClaim",
+    `${expiredBeforeSetupCheck} recordDelivery(0)`,
     `${initialSend} receiveResponse(0,"accepted") expireClaim(0) recordDelivery(0)`,
-    valueIs("staleRecord", null, "owner"),
-    valueIs("claims", null, 1),
-    changedClaim,
+    `${postConnectRefusal} recordDelivery(0)`,
+    [
+      valueIs("staleRecord", 0, "worker"),
+      valueIs("staleRecord", null, "owner"),
+      valueIs("claims", null, 1),
+      valueIs("expired", true, 0),
+      changedClaim,
+    ],
   ),
   "formal/mutants/event-log-send-after-claim-loss.tla.ts": mutant(
     "event-log",
     "failedRenewalPreventsSend",
-    `${expiredBeforeRenewal} sendDelivery(0)`,
+    `${expiryDuringRenewal} sendDelivery(0)`,
     valueIs("renewed", false, 0),
     lastWire("worker", 0),
     lastWire("expiredAtSend", true),
@@ -569,31 +630,57 @@ export const checks = {
     valueIs("claims", null, 0, "prevSeq"),
     lastWire("prevSeq", "0"),
   ),
-  "formal/mutants/event-log-failed-stays-claimed.tla.ts": mutant(
-    "event-log",
+  "formal/mutants/event-log-failed-stays-claimed.tla.ts": recordingMutant(
     "failedDeliveryReturnsToRetry",
+    `${preSetupRefusal} recordDelivery(0)`,
     `${initialSend} receiveResponse(0,"failed") recordDelivery(0)`,
-    missingRetry,
-    describes(
-      "the durable attempt was incremented",
-      (last) => at(rowOf(last), "attempt") === 1,
-    ),
+    `${postConnectRefusal} recordDelivery(0)`,
+    [
+      missingRetry,
+      describes(
+        "the durable attempt was incremented",
+        (last) => at(rowOf(last), "attempt") === 1,
+      ),
+    ],
   ),
-  "formal/mutants/event-log-ignore-failure.tla.ts": mutant(
-    "event-log",
+  "formal/mutants/event-log-ignore-failure.tla.ts": recordingMutant(
     "failedDeliveryReturnsToRetry",
+    `${preSetupRefusal} recordDelivery(0)`,
     `${initialSend} receiveResponse(0,"failed") recordDelivery(0)`,
-    missingRetry,
-    describes(
-      "the durable attempt stayed at zero",
-      (last) => at(rowOf(last), "attempt") === 0,
-    ),
+    `${postConnectRefusal} recordDelivery(0)`,
+    [
+      missingRetry,
+      describes(
+        "the durable attempt stayed at zero",
+        (last) => at(rowOf(last), "attempt") === 0,
+      ),
+    ],
   ),
-  "formal/mutants/event-log-retry-changes-id.tla.ts": mutant(
-    "event-log",
+  "formal/mutants/event-log-retry-changes-id.tla.ts": recordingMutant(
     "retryKeepsEventIdentity",
+    `${preSetupRefusal} recordDelivery(0) makeRetryDue ${nextSend}`,
     `${initialSend} receiveResponse(0,*) recordDelivery(0) makeRetryDue ${nextSend}`,
-    lastWire("attempt", 2),
+    `${postConnectRefusal} recordDelivery(0) makeRetryDue ${nextSend}`,
+    [
+      lastWire("attempt", 2),
+      describes("worker 1 retries a different committed event", (last) => {
+        const wire = at(field(last, "sent"), -1);
+        const seq = field(last, "deliverySearch");
+        const rows = tuple(field(last, "eventRows"));
+        return (
+          at(wire, "worker") === 1 &&
+          at(wire, "seq") !== seq &&
+          rows.some(
+            (row) =>
+              at(row, "seq") === at(wire, "seq") &&
+              at(row, "id") === at(wire, "id"),
+          ) &&
+          rows.some(
+            (row) => at(row, "seq") === seq && at(row, "id") !== at(wire, "id"),
+          )
+        );
+      }),
+    ],
     describes(
       "the retry uses a different committed row's sequence and identity",
       (last) => {
@@ -628,7 +715,7 @@ export const checks = {
   "formal/mutants/event-log-start-budget-after-renewal.tla.ts": mutant(
     "event-log",
     "sendApprovalPreservesLeaseReserve",
-    `${firstClaim} renewDelivery(0,true) checkBeforeSetup(0) spendSendBudget(0) checkSendBudget(0)`,
+    `${firstClaim} renewDelivery(0,true) checkBeforeSetup(0) checkSendBudget(0,true)`,
     valueIs("claims", "budget-approved", 0, "phase"),
     valueIs("liveOwner", 0),
     valueIs("sent", []),
@@ -854,7 +941,7 @@ export const checks = {
   "formal/coverage/event-log-renewal-refused.tla.ts": cover(
     "event-log",
     "RefusedRenewal",
-    expiredBeforeRenewal,
+    expiryDuringRenewal,
     valueIs("claims", "renewal-refused", 0, "phase"),
     valueIs("sent", []),
     claimed,
@@ -863,7 +950,7 @@ export const checks = {
     ...cover(
       "event-log",
       "SendAfterRenewalExpiry",
-      `${initialSetup} checkSendBudget(0) pauseBeyondMargin(0) sendDelivery(0)`,
+      `${initialSetup} checkSendBudget(0,false) pauseBeyondMargin(0) sendDelivery(0)`,
       lastWire("expiredAtSend", true),
       valueIs("renewed", true, 0),
       valueIs("liveOwner", null),
@@ -873,10 +960,11 @@ export const checks = {
   "formal/coverage/event-log-expired-budget-refused.tla.ts": cover(
     "event-log",
     "ExpiredBudgetRefused",
-    `${initialSetup} expireClaim(0) checkSendBudget(0) destroyUnwrittenRequest(0) handleSendRefusal(0) recordDelivery(0)`,
+    `${initialSetup} expireClaim(0) checkSendBudget(0,false) destroyUnwrittenRequest(0) handleSendRefusal(0) recordDelivery(0)`,
     valueIs("claims", "recorded", 0, "phase"),
     valueIs("claims", "failed", 0, "outcome"),
     valueIs("expired", true, 0),
+    valueIs("firstBudgetRefusedAfterExpiry", true),
     valueIs("renewed", true, 0),
     valueIs("claims", true, 0, "setupStarted"),
     valueIs("sent", []),
@@ -1103,7 +1191,7 @@ export const checks = {
       "counterexample",
       "event-log",
       "deliveredOnlyWithRetry",
-      `${initialSetup} checkSendBudget(0) pauseBeyondMargin(0) ${nextSend} sendDelivery(0)`,
+      `${initialSetup} checkSendBudget(0,false) pauseBeyondMargin(0) ${nextSend} sendDelivery(0)`,
       ...expiredWorkerSendsSecond,
     ),
     allowPauseBeyondMargin: true,

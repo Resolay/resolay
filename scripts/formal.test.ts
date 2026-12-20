@@ -315,7 +315,8 @@ describe("formal witness arguments and state", () => {
   });
 
   test("rejects ignore-failure retargeted to an unacknowledged response", () => {
-    const expected = checks["formal/mutants/event-log-ignore-failure.tla.ts"];
+    const mutant = checks["formal/mutants/event-log-ignore-failure.tla.ts"];
+    const expected = { ...mutant, ...mutant.recordingWitnesses.http };
     const output = fixture(
       expected,
       [
@@ -324,7 +325,7 @@ describe("formal witness arguments and state", () => {
         "beginRenewal(0)",
         "renewDelivery(0,false)",
         "checkBeforeSetup(0)",
-        "checkSendBudget(0)",
+        "checkSendBudget(0,false)",
         "sendDelivery(0)",
         'receiveResponse(0,"failed")',
         "recordDelivery(0)",
@@ -351,5 +352,38 @@ describe("formal witness arguments and state", () => {
         output: output.replace("attempt |-> 0", "attempt |-> 1"),
       }).failure,
     ).toContain("witness did not show");
+  });
+
+  test("requires expiry after renewal begins in the refused-renewal witness", () => {
+    const expected = checks["formal/coverage/event-log-renewal-refused.tla.ts"];
+    const witness = (renewal: string[]) =>
+      fixture(
+        expected,
+        [
+          "startDeliverySearch(1)",
+          "claimDelivery(0)",
+          ...renewal,
+          "renewDelivery(0,false)",
+        ],
+        [],
+        [
+          '/\\ claims = <<[phase |-> "renewal-refused", token |-> 4], Null>>',
+          "/\\ deliveries = <<[seq |-> 1, nextAttemptAt |-> 4]>>",
+          "/\\ deliverySearch = 1",
+          "/\\ sent = <<>>",
+        ],
+      );
+    expect(
+      classifyCheck(expected, {
+        status: 12,
+        output: witness(["beginRenewal(0)", "expireClaim(0)"]),
+      }).failure,
+    ).toBeUndefined();
+    expect(
+      classifyCheck(expected, {
+        status: 12,
+        output: witness(["expireClaim(0)", "beginRenewal(0)"]),
+      }).failure,
+    ).toContain("trace");
   });
 });
