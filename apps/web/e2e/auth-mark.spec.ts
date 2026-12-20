@@ -1,5 +1,5 @@
-import { test } from "@playwright/test";
 import { authMarkThemes, expectAuthMark, lookOf } from "./auth-mark.ts";
+import { test } from "./test.ts";
 
 for (const theme of authMarkThemes) {
   test(`the sign-in page shows the favicon's Keystone mark ${lookOf(theme)} in the ${theme.colorScheme} theme, named Resolay for assistive technology`, async ({

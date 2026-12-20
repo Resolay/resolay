@@ -24,7 +24,7 @@ docker network inspect docker_default
 
 ## 2. Write the override file
 
-The compose file publishes port 3000 on every interface of the host, and it does not pass `RESOLAY_TRUSTED_PROXIES`. Create `docker/compose.override.yaml` beside `compose.yaml`, with the gateway address from step 1 in place of `172.18.0.1`:
+The compose file publishes port 3000 on every interface of the host, and it leaves `RESOLAY_TRUSTED_PROXIES` empty unless your shell or `.env` file sets it. Create `docker/compose.override.yaml` beside `compose.yaml`, with the gateway address from step 1 in place of `172.18.0.1`:
 
 ```yaml
 services:
@@ -39,9 +39,9 @@ The `!override` tag replaces the port list, where a plain `ports` entry adds to 
 
 Use Docker Engine 28.0.0 or later. In earlier releases, hosts on the same network segment as the Docker host can reach a port that is published to `127.0.0.1`, as Docker's [port publishing](https://docs.docker.com/engine/network/port-publishing/) page warns. On an earlier release, also block port 3000 for other hosts with the firewall of the Docker host.
 
-`RESOLAY_TRUSTED_PROXIES` is a comma-separated list of IP addresses or CIDR blocks. The server refuses to start when an entry is neither. Without the variable, the server sees every client at the proxy's address. All clients then share one set of sign-in failure limits and one queue of password sign-ins.
+`RESOLAY_TRUSTED_PROXIES` is a comma-separated list of IP addresses or CIDR blocks. The server refuses to start when an entry is neither. Without the variable, the server sees every client at the proxy's address. All clients then share one set of sign-in failure limits, one [allowance](../api.md#rate-limits) of 600 requests an hour without credentials, and one queue of password sign-ins. Once the 600 are spent, sign-in stops for everyone.
 
-The server takes the client address from `X-Forwarded-For` only when the connection comes from a listed address. It reads the header from the right and takes the first address that is not a listed proxy.
+The server takes the client address from `X-Forwarded-For` only when the connection comes from a listed address. It reads the header from the right and takes the first entry that is not a listed proxy. When that entry is not a bare IP address, such as `unknown` or an address with a port, it takes the last listed proxy instead and reads no further left, so configure the proxy to write bare addresses.
 
 List only the addresses of your proxies. Never list a range that contains clients: the server would then take an address from the header that a client sent itself. For the same reason, the proxy at the edge must replace the `X-Forwarded-For` that a client sends, as both examples in step 5 do.
 

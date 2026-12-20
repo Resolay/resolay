@@ -24,7 +24,7 @@ The server reads its configuration from environment variables when it starts. It
 
 ## Trusted proxies
 
-From the peers in `RESOLAY_TRUSTED_PROXIES` only, the server takes the client address from `X-Forwarded-For`, which every failure limit and the audit log use. The failure limits count an IPv6 client by its /64 and an IPv4 client by its address. Behind a tunnel or reverse proxy, list the address the proxy connects from. Without it, every client behind the proxy shares the proxy's address, its failure limits, and one queue of password sign-ins, which run one at a time per address. [Put a reverse proxy with TLS in front](reverse-proxy.md) has an example.
+From the peers in `RESOLAY_TRUSTED_PROXIES` only, the server takes the client address from `X-Forwarded-For`, which every failure limit, the [rate limit](../api.md#rate-limits) for requests without credentials, and the audit log use. These limits count an IPv6 client by its /64 and an IPv4 client by its address. Behind a tunnel or reverse proxy, list the address the proxy connects from. Without it, every client behind the proxy shares the proxy's address, its failure limits, its 600 requests an hour without credentials, and one queue of password sign-ins, which run one at a time per address. [Put a reverse proxy with TLS in front](reverse-proxy.md) has an example.
 
 The [threat model](../security/threat-model.md) lists the trust boundaries these settings configure, what each one stops, and the risks left to your network and reverse proxy.
 

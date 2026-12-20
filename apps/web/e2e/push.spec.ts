@@ -2,18 +2,19 @@ import { createECDH, randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import type { Page } from "@playwright/test";
 import { instanceRoute, listPushSubscriptionsRoute } from "@resolay/schema";
 import { createClient } from "@resolay/sdk";
 import { answered } from "./api.ts";
-import {
-  expect,
-  test,
-  webkitPushManagerNeverAnswers,
-} from "./every-browser.ts";
-import { serverUrl } from "./instance.ts";
+import { forwardedFor, ownAddress, serverUrl } from "./instance.ts";
 import { newReader, type Reader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
+import {
+  expect,
+  fetchFromItsOwnAddress,
+  type Page,
+  test,
+  webkitPushManagerNeverAnswers,
+} from "./test.ts";
 
 test.use({
   channel: [
@@ -99,10 +100,13 @@ function browserSubscriptionKey(page: Page): Promise<string | null> {
   })()`);
 }
 
+const signedOut = createClient({
+  baseUrl: serverUrl.origin,
+  headers: { [forwardedFor]: ownAddress() },
+});
+
 async function instanceKey(): Promise<string | null> {
-  return (
-    await createClient({ baseUrl: serverUrl.origin }).request(instanceRoute)
-  ).vapidPublicKey;
+  return (await signedOut.request(instanceRoute)).vapidPublicKey;
 }
 
 async function openPushSettings(page: Page): Promise<Reader> {
@@ -352,7 +356,7 @@ test.describe("while the server has push off", () => {
     page,
   }) => {
     await page.route("**/api/v1/instance", async (route) => {
-      const response = await route.fetch();
+      const response = await fetchFromItsOwnAddress(route, page.context());
       await route.fulfill({
         response,
         json: { ...(await response.json()), vapidPublicKey: null },
