@@ -105,7 +105,8 @@ async function heldAccess(
         eq(oauthGrant.resource, endpoint),
         liveGrant,
       ),
-    );
+    )
+    .for("share", { of: oauthGrant });
   if (held.length === 0) return null;
   return held.some(({ scopes }) => accessOf(scopes) === "full")
     ? "full"
