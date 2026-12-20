@@ -8,14 +8,28 @@ import {
   loginRoute,
   updateTaskRoute,
 } from "@resolay/schema";
+import { offlineRuleFor } from "../src/offline.ts";
 import { signedInApi } from "./api.ts";
 import { admin, serverUrl } from "./instance.ts";
 import { newReader, type Reader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
-import { expect, type Page, test } from "./test.ts";
+import {
+  type BrowserContext,
+  expect,
+  type Page,
+  type Route,
+  test,
+} from "./test.ts";
 import { openWorkspaceMenu } from "./workspace-menu.ts";
 
 const offlineMessage = "You're offline. Showing saved data.";
+
+function skipWhereOfflineBypassesTheWorker(browserName: string) {
+  test.skip(
+    browserName === "firefox",
+    "Under context.setOffline(true), Playwright's Firefox fails the page's requests itself, with NetworkError or NS_ERROR_OFFLINE, even when the service worker holds a saved answer for them, so the worker never gets to answer",
+  );
+}
 
 function untilControlled(page: Page) {
   return page.waitForFunction("navigator.serviceWorker.controller !== null");
@@ -32,6 +46,149 @@ async function signInWithTheWorker(
 
 function offlineBanner(page: Page) {
   return page.getByRole("status").filter({ hasText: offlineMessage });
+}
+
+function notRespondingBanner(page: Page) {
+  return page
+    .getByRole("status")
+    .filter({ hasText: "Resolay isn't responding. Showing saved data." });
+}
+
+const everyApiRequest = "**/api/**";
+const serviceUnavailable = { title: "Service unavailable", status: 503 };
+
+async function answerServiceUnavailable(route: Route) {
+  await route.fulfill({
+    status: 503,
+    headers: { "resolay-saved-answer": "network" },
+    json: serviceUnavailable,
+  });
+}
+
+function answerTo(
+  page: Page,
+  path: string,
+): Promise<{ status: number; savedAnswer: string | null; body: unknown }> {
+  return page.evaluate(`(async () => {
+    const response = await fetch(${JSON.stringify(path)});
+    return {
+      status: response.status,
+      savedAnswer: response.headers.get("resolay-saved-answer"),
+      body: await response.json(),
+    };
+  })()`);
+}
+
+function pathAndQuery(url: string): string {
+  const { pathname, search } = new URL(url);
+  return `${pathname}${search}`;
+}
+
+function savedApiAnswers(page: Page): Promise<string[]> {
+  return page.evaluate<string[]>(`(async () => {
+    const saved = await (await caches.open("resolay-api")).keys();
+    return saved
+      .map(({ url }) => new URL(url))
+      .map(({ pathname, search }) => pathname + search)
+      .sort();
+  })()`);
+}
+
+type SavedAnswer = { key: string; status: number; body: string };
+
+function savedApiAnswersInFull(page: Page): Promise<SavedAnswer[]> {
+  return page.evaluate<SavedAnswer[]>(`(async () => {
+    const cache = await caches.open("resolay-api");
+    const saved = await Promise.all(
+      (await cache.keys()).map(async (request) => {
+        const { pathname, search } = new URL(request.url);
+        const answer = await cache.match(request);
+        return {
+          key: pathname + search,
+          status: answer.status,
+          body: await answer.text(),
+        };
+      }),
+    );
+    return saved.sort((one, other) => one.key.localeCompare(other.key));
+  })()`);
+}
+
+const unreadBadgeAnswer = "/api/v1/notifications?unreadOnly=true&limit=100";
+const everythingSaved = { answeredButNotSaved: [], neverSaved: [] };
+
+async function untilTheWorkerHasSaved(
+  page: Page,
+  unsaved: ReturnType<typeof savingOf>,
+  answersTheTestReliesOn: string[],
+) {
+  await expect
+    .poll(() => unsaved(answersTheTestReliesOn))
+    .toEqual(everythingSaved);
+  const lastInTheWriteQueue = "/api/v1/projects?limit=1";
+  await page.evaluate(`fetch(${JSON.stringify(lastInTheWriteQueue)})`);
+  await expect.poll(() => savedApiAnswers(page)).toContain(lastInTheWriteQueue);
+  await expect
+    .poll(() => unsaved(answersTheTestReliesOn))
+    .toEqual(everythingSaved);
+}
+
+function savingOf(page: Page) {
+  const answered = new Set<string>();
+  page.on("response", (response) => {
+    const request = response.request();
+    const savable = offlineRuleFor({
+      method: request.method(),
+      url: response.url(),
+      headers: new Headers(request.headers()),
+    });
+    if (response.ok() && savable !== null) {
+      answered.add(pathAndQuery(response.url()));
+    }
+  });
+  return async (answersTheTestReliesOn: string[]) => {
+    const saved = await savedApiAnswers(page);
+    const savedPaths = new Set(saved.map((key) => key.split("?")[0]));
+    return {
+      answeredButNotSaved: [...answered].filter((key) => !saved.includes(key)),
+      neverSaved: answersTheTestReliesOn.filter((pathOrKey) =>
+        pathOrKey.includes("?")
+          ? !saved.includes(pathOrKey)
+          : !savedPaths.has(pathOrKey),
+      ),
+    };
+  };
+}
+
+type HeldAnswer =
+  | "failed"
+  | { status: number; savedAnswer: string | null; body: unknown };
+
+const heldRequestHeader = "x-held-by-the-test";
+
+async function holdTheMarkedRequest(
+  context: BrowserContext,
+  path: string,
+  finish: (route: Route) => Promise<void>,
+) {
+  let reachedTheNetwork = false;
+  let release = () => {};
+  const released = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await context.route(
+    (url) => url.pathname === path,
+    async (route) => {
+      if (route.request().headers()[heldRequestHeader] === undefined) {
+        await route.fallback();
+        return;
+      }
+      reachedTheNetwork = true;
+      await released;
+      await finish(route);
+    },
+  );
+  return { reachedTheNetwork: () => reachedTheNetwork, release };
 }
 
 function savedOutsideTheAppShell(page: Page): Promise<string[]> {
@@ -123,11 +280,10 @@ test("the production build serves an installable app: a manifest with its icons,
   expect(await worker.text()).toContain(entry);
 
   await page.goto("/sign-in");
-  const chromium = await page.context().newCDPSession(page);
-  expect(await chromium.send("Page.getAppManifest", {})).toMatchObject({
-    url: new URL("/manifest.webmanifest", serverUrl).href,
-    errors: [],
-  });
+  await expect(page.locator('link[rel="manifest"]')).toHaveAttribute(
+    "href",
+    "/manifest.webmanifest",
+  );
   await untilControlled(page);
   expect(
     await page.evaluate<boolean>(
@@ -136,10 +292,28 @@ test("the production build serves an installable app: a manifest with its icons,
   ).toBe(true);
 });
 
+test("the browser parses the manifest the sign-in page links to without errors", async ({
+  page,
+  browserName,
+}) => {
+  test.skip(
+    browserName !== "chromium",
+    "The browser's own manifest parse diagnostics are read through Page.getAppManifest, and Playwright opens Chrome DevTools Protocol sessions only on Chromium",
+  );
+  await page.goto("/sign-in");
+  const chromium = await page.context().newCDPSession(page);
+  expect(await chromium.send("Page.getAppManifest", {})).toMatchObject({
+    url: new URL("/manifest.webmanifest", serverUrl).href,
+    errors: [],
+  });
+});
+
 test("after one online visit, My tasks and the Inbox open offline with their saved lists under the offline banner, which goes away back online", async ({
   page,
   context,
+  browserName,
 }) => {
+  skipWhereOfflineBypassesTheWorker(browserName);
   const title = `Pack the tent ${randomBytes(4).toString("hex")}`;
   const reader = await readerHolding(title);
   await signInWithTheWorker(page, reader.credentials);
@@ -167,7 +341,9 @@ test("after one online visit, My tasks and the Inbox open offline with their sav
 test("offline, My tasks > Assigned opens from its saved list, and the tabs that are not saved say so instead of showing an empty list", async ({
   page,
   context,
+  browserName,
 }) => {
+  skipWhereOfflineBypassesTheWorker(browserName);
   const title = `Stake the tomatoes ${randomBytes(4).toString("hex")}`;
   const reader = await readerHolding(title);
   await signInWithTheWorker(page, reader.credentials);
@@ -197,7 +373,9 @@ test("offline, My tasks > Assigned opens from its saved list, and the tabs that 
 test("a recently opened task page opens offline with its comments", async ({
   page,
   context,
+  browserName,
 }) => {
+  skipWhereOfflineBypassesTheWorker(browserName);
   const title = `Fold the map ${randomBytes(4).toString("hex")}`;
   const task = await newTask(title);
   await (await signedInApi(admin)).request(createCommentRoute, {
@@ -245,10 +423,7 @@ test("a comment written offline fails with the offline message, and nothing is s
   expect(timeline.filter((item) => item.kind === "comment")).toEqual([]);
 });
 
-test("signing out clears the person's saved data, so the next visit offline shows none of their tasks", async ({
-  page,
-  context,
-}) => {
+async function signOutLeavingNothingOfThePersonSaved(page: Page) {
   const title = `Water the plants ${randomBytes(4).toString("hex")}`;
   const reader = await readerHolding(title);
   await signInWithTheWorker(page, reader.credentials);
@@ -263,6 +438,20 @@ test("signing out clears the person's saved data, so the next visit offline show
   await expect
     .poll(() => savedOutsideTheAppShell(page))
     .toEqual(["/api/v1/instance"]);
+  return title;
+}
+
+test("signing out clears the person's saved data", async ({ page }) => {
+  await signOutLeavingNothingOfThePersonSaved(page);
+});
+
+test("after signing out, the next visit offline shows none of the person's tasks", async ({
+  page,
+  context,
+  browserName,
+}) => {
+  skipWhereOfflineBypassesTheWorker(browserName);
+  const title = await signOutLeavingNothingOfThePersonSaved(page);
 
   await context.setOffline(true);
   await page.goto("/");
@@ -273,18 +462,15 @@ test("signing out clears the person's saved data, so the next visit offline show
   await expect(page.getByText(title)).toHaveCount(0);
 });
 
-test("when a second person's session replaces the first person's, the first person's saved data is cleared before the second person's is saved", async ({
-  page,
-  context,
-}) => {
+async function replaceTheFirstPersonsSession(page: Page) {
   const suffix = randomBytes(4).toString("hex");
-  const first = await readerHolding(`Book the ferry ${suffix}`);
-  const second = await readerHolding(`Rent the bikes ${suffix}`);
+  const firstTitle = `Book the ferry ${suffix}`;
+  const secondTitle = `Rent the bikes ${suffix}`;
+  const first = await readerHolding(firstTitle);
+  const second = await readerHolding(secondTitle);
   await signInWithTheWorker(page, first.credentials);
-  await page.getByRole("link", { name: `Book the ferry ${suffix}` }).click();
-  await expect(
-    page.getByRole("heading", { name: `Book the ferry ${suffix}` }),
-  ).toBeVisible();
+  await page.getByRole("link", { name: firstTitle }).click();
+  await expect(page.getByRole("heading", { name: firstTitle })).toBeVisible();
   const firstTaskPath = new URL(page.url()).pathname;
   await expect
     .poll(() => savedOutsideTheAppShell(page))
@@ -301,23 +487,63 @@ test("when a second person's session replaces the first person's, the first pers
     .poll(() => savedOutsideTheAppShell(page))
     .not.toContain(`/api/v1${firstTaskPath}`);
   await page.goto("/");
-  await expect(
-    page.getByRole("link", { name: `Rent the bikes ${suffix}` }),
-  ).toBeVisible();
+  await expect(page.getByRole("link", { name: secondTitle })).toBeVisible();
   await expect
     .poll(() => savedOutsideTheAppShell(page))
     .toEqual(expect.arrayContaining(["/api/v1/me", "/api/v1/tasks"]));
+  return { firstTitle, firstTaskPath, secondTitle };
+}
+
+test("when a second person's session replaces the first person's, the first person's saved data is cleared before the second person's is saved", async ({
+  page,
+}) => {
+  await replaceTheFirstPersonsSession(page);
+});
+
+test("after a second person's session replaced the first person's, the first person's task does not open offline", async ({
+  page,
+  context,
+  browserName,
+}) => {
+  skipWhereOfflineBypassesTheWorker(browserName);
+  const { firstTitle, firstTaskPath, secondTitle } =
+    await replaceTheFirstPersonsSession(page);
 
   await context.setOffline(true);
   await page.reload();
-  await expect(
-    page.getByRole("link", { name: `Rent the bikes ${suffix}` }),
-  ).toBeVisible();
+  await expect(page.getByRole("link", { name: secondTitle })).toBeVisible();
   await page.goto(firstTaskPath);
   await expect(
     page.getByRole("heading", { name: "Something went wrong" }),
   ).toBeVisible();
-  await expect(page.getByText(`Book the ferry ${suffix}`)).toHaveCount(0);
+  await expect(page.getByText(firstTitle)).toHaveCount(0);
+});
+
+test("the worker keeps saving after a sign-in while the browser's push subscription lookup never answers", async ({
+  page,
+  context,
+  browserName,
+}) => {
+  test.skip(
+    browserName !== "chromium",
+    "Making the worker's own push subscription lookup hang needs worker.evaluate, and Playwright exposes service workers only on Chromium",
+  );
+  const title = `Oil the chain ${randomBytes(4).toString("hex")}`;
+  const reader = await readerHolding(title);
+  await page.goto("/sign-in");
+  await untilControlled(page);
+  const worker =
+    context.serviceWorkers()[0] ??
+    (await context.waitForEvent("serviceworker"));
+  await worker.evaluate(
+    "PushManager.prototype.getSubscription = () => new Promise(() => {})",
+  );
+
+  await signIn(page, reader.credentials);
+  await expect(page.getByRole("link", { name: title })).toBeVisible();
+  await expect
+    .poll(() => savedOutsideTheAppShell(page))
+    .toEqual(expect.arrayContaining(["/api/v1/me", "/api/v1/tasks"]));
 });
 
 test("the worker keeps the 50 most recently opened tasks, so reopening the first task keeps it and the 51st drops every saved answer of the task opened longest ago", async ({
@@ -325,7 +551,10 @@ test("the worker keeps the 50 most recently opened tasks, so reopening the first
 }) => {
   const api = await signedInApi(admin);
   const project = await api.request(createProjectRoute, {
-    body: { key: "TRIP", name: "Road trip" },
+    body: {
+      key: `TRIP${randomBytes(3).toString("hex").toUpperCase()}`,
+      name: "Road trip",
+    },
   });
   const refs: string[] = [];
   for (let stop = 1; stop <= 51; stop++) {
@@ -367,4 +596,343 @@ test("the worker keeps the 50 most recently opened tasks, so reopening the first
         ...[...middle, last].map((ref) => `/api/v1/tasks/${ref}`),
       ].sort(),
     );
+});
+
+test("the worker removes the saved answer header from a precached answer", async ({
+  page,
+}) => {
+  await page.goto("/sign-in");
+  await untilControlled(page);
+  expect(
+    await page.evaluate(`(async () => {
+      const [name] = (await caches.keys()).filter((name) => name !== "resolay-api");
+      const precache = await caches.open(name);
+      const storedOnlyInThePrecache = "<!-- stored by the test -->";
+      const shell =
+        (await (await precache.match("/index.html")).text()) +
+        storedOnlyInThePrecache;
+      await precache.put(
+        "/index.html",
+        new Response(shell, {
+          headers: {
+            "content-type": "text/html",
+            "resolay-saved-answer": "network",
+          },
+        }),
+      );
+      const precached = await precache.match("/index.html");
+      const returned = await fetch("/index.html");
+      return {
+        precachedHeader: precached.headers.get("resolay-saved-answer"),
+        returnedHeader: returned.headers.get("resolay-saved-answer"),
+        returnedFromThePrecache: (await returned.text()).endsWith(
+          storedOnlyInThePrecache,
+        ),
+      };
+    })()`),
+  ).toEqual({
+    precachedHeader: "network",
+    returnedHeader: null,
+    returnedFromThePrecache: true,
+  });
+});
+
+test.describe("when the worker's own requests fail", () => {
+  test.skip(
+    ({ browserName }) => browserName !== "chromium",
+    "This browser cannot route service worker requests.",
+  );
+
+  test("when the server answers 5xx after one online visit, My tasks and the Inbox show their saved lists under the not-responding banner, which goes away when the server answers again", async ({
+    page,
+    context,
+  }) => {
+    const title = `Pitch the tent ${randomBytes(4).toString("hex")}`;
+    const reader = await readerHolding(title);
+    const unsaved = savingOf(page);
+    await signInWithTheWorker(page, reader.credentials);
+    await expect(page.getByRole("link", { name: title })).toBeVisible();
+    await page
+      .getByRole("navigation", { name: "Main" })
+      .getByRole("link", { name: /^Inbox/ })
+      .click();
+    const notifications = page.getByRole("list", { name: "Notifications" });
+    await expect(
+      notifications.getByRole("link", { name: title }),
+    ).toBeVisible();
+    await untilTheWorkerHasSaved(page, unsaved, [
+      "/api/v1/instance",
+      "/api/v1/me",
+      "/api/v1/tasks",
+      "/api/v1/notifications",
+      unreadBadgeAnswer,
+    ]);
+
+    await context.route(everyApiRequest, answerServiceUnavailable);
+    await page.reload();
+    await expect(notRespondingBanner(page)).toBeVisible();
+    await expect(
+      notifications.getByRole("link", { name: title }),
+    ).toBeVisible();
+    await page.goto("/");
+    await expect(page.getByRole("heading", { name: "My tasks" })).toBeVisible();
+    await expect(page.getByRole("link", { name: title })).toBeVisible();
+    await expect(notRespondingBanner(page)).toBeVisible();
+    await expect(offlineBanner(page)).toBeHidden();
+
+    await context.unroute(everyApiRequest, answerServiceUnavailable);
+    await page.getByRole("link", { name: title }).click();
+    await expect(page.getByRole("heading", { name: title })).toBeVisible();
+    await expect(notRespondingBanner(page)).toBeHidden();
+  });
+
+  test("when the network drops while navigator.onLine stays true, the offline banner shows and a comment fails with the offline message and is not sent", async ({
+    page,
+    context,
+  }) => {
+    const title = `Charge the lantern ${randomBytes(4).toString("hex")}`;
+    const reader = await readerHolding(title);
+    const unsaved = savingOf(page);
+    await signInWithTheWorker(page, reader.credentials);
+    await page.getByRole("link", { name: title }).click();
+    await expect(page.getByRole("heading", { name: title })).toBeVisible();
+    const taskAnswer = `/api/v1${new URL(page.url()).pathname}`;
+    const mainNavigation = page.getByRole("navigation", { name: "Main" });
+    await mainNavigation.getByRole("link", { name: "My tasks" }).click();
+    await expect(page.getByRole("heading", { name: "My tasks" })).toBeVisible();
+    await page.reload();
+    await expect(page.getByRole("link", { name: title })).toBeVisible();
+    await untilTheWorkerHasSaved(page, unsaved, [
+      "/api/v1/instance",
+      "/api/v1/me",
+      "/api/v1/tasks",
+      taskAnswer,
+      `${taskAnswer}/timeline`,
+      unreadBadgeAnswer,
+    ]);
+
+    const writesThatLeftThePage: string[] = [];
+    let networkIsDown = true;
+    let theNetworkIsBack = () => {};
+    const untilTheNetworkIsBack = new Promise<void>((resolve) => {
+      theNetworkIsBack = () => {
+        networkIsDown = false;
+        resolve();
+      };
+    });
+    const dropTheNetwork = async (route: Route) => {
+      if (!networkIsDown) {
+        await route.fallback();
+        return;
+      }
+      const request = route.request();
+      const savedByTheWorker =
+        offlineRuleFor({
+          method: request.method(),
+          url: request.url(),
+          headers: new Headers(request.headers()),
+        }) !== null;
+      if (request.method() !== "GET") {
+        writesThatLeftThePage.push(request.url());
+      } else if (!savedByTheWorker) {
+        await untilTheNetworkIsBack;
+        await route.fallback();
+        return;
+      }
+      await route.abort("internetdisconnected");
+    };
+    await context.route(everyApiRequest, dropTheNetwork);
+    await page.getByRole("link", { name: title }).click();
+    await expect(page.getByRole("heading", { name: title })).toBeVisible();
+    await expect(offlineBanner(page)).toBeVisible();
+    expect(await answerTo(page, "/api/v1/me")).toMatchObject({
+      status: 200,
+      savedAnswer: "network",
+      body: { id: reader.user.id },
+    });
+    expect(await page.evaluate<boolean>("navigator.onLine")).toBe(true);
+    await page.getByLabel("Comment", { exact: true }).click();
+    await page.keyboard.type("Written through a dead network");
+    await page.keyboard.press("ControlOrMeta+Enter");
+    await expect(page.getByRole("alert")).toHaveText(offlineMessage);
+    expect(writesThatLeftThePage).toEqual([]);
+    await page.evaluate(
+      `fetch(${JSON.stringify(createTaskRoute.path)}, { method: "POST" }).catch(() => {})`,
+    );
+    expect(writesThatLeftThePage).toEqual([
+      new URL(createTaskRoute.path, serverUrl).href,
+    ]);
+
+    theNetworkIsBack();
+    await mainNavigation.getByRole("link", { name: /^Inbox/ }).click();
+    await expect(
+      page
+        .getByRole("list", { name: "Notifications" })
+        .getByRole("link", { name: title }),
+    ).toBeVisible();
+    await expect(offlineBanner(page)).toBeHidden();
+    const { data: timeline } = await reader.api.request(getTaskTimelineRoute, {
+      params: { ref: taskAnswer.replace("/api/v1/tasks/", "") },
+    });
+    expect(timeline.filter((item) => item.kind === "comment")).toEqual([]);
+  });
+
+  test("a 5xx without a saved answer passes through without the saved answer header, and a 5xx on /me answers the saved person and keeps what is saved", async ({
+    page,
+    context,
+  }) => {
+    const title = `Refill the stove ${randomBytes(4).toString("hex")}`;
+    const reader = await readerHolding(title);
+    const unsaved = savingOf(page);
+    await signInWithTheWorker(page, reader.credentials);
+    await expect(page.getByRole("link", { name: title })).toBeVisible();
+    await untilTheWorkerHasSaved(page, unsaved, [
+      "/api/v1/instance",
+      "/api/v1/me",
+      "/api/v1/tasks",
+      unreadBadgeAnswer,
+    ]);
+    const savedBefore = await savedApiAnswersInFull(page);
+
+    await context.route(everyApiRequest, answerServiceUnavailable);
+    expect(await answerTo(page, "/api/v1/tasks/NEVER-1")).toEqual({
+      status: 503,
+      savedAnswer: null,
+      body: serviceUnavailable,
+    });
+    expect(await answerTo(page, "/api/v1/me")).toMatchObject({
+      status: 200,
+      savedAnswer: "server",
+      body: { id: reader.user.id },
+    });
+    expect(await savedApiAnswersInFull(page)).toEqual(savedBefore);
+    await page.reload();
+    await expect(notRespondingBanner(page)).toBeVisible();
+    await expect(page.getByRole("link", { name: title })).toBeVisible();
+    expect(await answerTo(page, "/api/v1/me")).toMatchObject({
+      savedAnswer: "server",
+    });
+    expect(await savedApiAnswersInFull(page)).toEqual(savedBefore);
+
+    await context.unroute(everyApiRequest, answerServiceUnavailable);
+    expect(await answerTo(page, "/api/v1/me")).toMatchObject({
+      status: 200,
+      savedAnswer: null,
+      body: { id: reader.user.id },
+    });
+  });
+
+  test("a request that answers 5xx, or fails, after another person signed in passes its own outcome through instead of that person's saved answer", async ({
+    page,
+    context,
+  }) => {
+    const suffix = randomBytes(4).toString("hex");
+    const first = await readerHolding(`Wax the skis ${suffix}`);
+    const second = await readerHolding(`Tune the radio ${suffix}`);
+    const mePath = "/api/v1/me";
+    const projectsPath = "/api/v1/projects";
+    const answerOf = (path: string, headers: Record<string, string>) =>
+      `fetch(${JSON.stringify(path)}, { headers: ${JSON.stringify(headers)} }).then(
+        async (response) => ({
+          status: response.status,
+          savedAnswer: response.headers.get("resolay-saved-answer"),
+          body: await response.json(),
+        }),
+        () => "failed",
+      )`;
+    await signInWithTheWorker(page, first.credentials);
+    await expect(
+      page.getByRole("link", { name: `Wax the skis ${suffix}` }),
+    ).toBeVisible();
+
+    const me = await holdTheMarkedRequest(
+      context,
+      mePath,
+      answerServiceUnavailable,
+    );
+    const projects = await holdTheMarkedRequest(
+      context,
+      projectsPath,
+      (route) => route.abort("internetdisconnected"),
+    );
+    const held = { [heldRequestHeader]: "1" };
+    await page.evaluate(`(() => {
+      window.heldAnswers = Promise.all([
+        ${answerOf(mePath, held)},
+        ${answerOf(projectsPath, held)},
+      ]);
+    })()`);
+    await expect
+      .poll(() => [me.reachedTheNetwork(), projects.reachedTheNetwork()])
+      .toEqual([true, true]);
+
+    await page.evaluate(
+      `fetch(${JSON.stringify(loginRoute.path)}, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: ${JSON.stringify(JSON.stringify(second.credentials))},
+      })`,
+    );
+    expect(
+      await page.evaluate<HeldAnswer[]>(`Promise.all([
+        ${answerOf(mePath, {})},
+        ${answerOf(projectsPath, {})},
+      ])`),
+    ).toMatchObject([
+      { status: 200, savedAnswer: null, body: { id: second.user.id } },
+      { status: 200, savedAnswer: null },
+    ]);
+    await expect
+      .poll(() => savedApiAnswers(page))
+      .toEqual(expect.arrayContaining([mePath, projectsPath]));
+
+    me.release();
+    projects.release();
+    expect(await page.evaluate<HeldAnswer[]>("window.heldAnswers")).toEqual([
+      { status: 503, savedAnswer: null, body: serviceUnavailable },
+      "failed",
+    ]);
+  });
+
+  test("the worker removes the saved answer header from a session route's answer", async ({
+    page,
+    context,
+  }) => {
+    await page.goto("/sign-in");
+    await untilControlled(page);
+    const sessionRoute = "/api/v1/auth/answered-by-the-test";
+    await context.route(`**${sessionRoute}`, (route) =>
+      route.fulfill({
+        status: 200,
+        headers: { "resolay-saved-answer": "network" },
+        json: {},
+      }),
+    );
+    expect(await answerTo(page, sessionRoute)).toEqual({
+      status: 200,
+      savedAnswer: null,
+      body: {},
+    });
+  });
+
+  test("a navigation that answers 5xx opens the app shell", async ({
+    page,
+    context,
+  }) => {
+    const title = `Dry the boots ${randomBytes(4).toString("hex")}`;
+    const reader = await readerHolding(title);
+    await signInWithTheWorker(page, reader.credentials);
+    await expect(page.getByRole("link", { name: title })).toBeVisible();
+
+    let navigationsAnswered = 0;
+    await context.route("**/my-tasks/assigned", async (route) => {
+      navigationsAnswered += 1;
+      await route.fulfill({ status: 502, body: "Bad gateway" });
+    });
+    await page.goto("/my-tasks/assigned");
+    await expect(page.getByRole("heading", { name: "My tasks" })).toBeVisible();
+    await expect(page.getByRole("link", { name: title })).toBeVisible();
+    await expect(page.getByText("Bad gateway")).toHaveCount(0);
+    expect(navigationsAnswered).toBe(1);
+  });
 });

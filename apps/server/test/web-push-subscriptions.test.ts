@@ -1,10 +1,12 @@
 import { randomBytes } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
-import { describe, expect, test } from "vitest";
+import { sql } from "drizzle-orm";
+import { describe, expect, test, vi } from "vitest";
 import { sha256 } from "../src/auth/secrets.ts";
-import { database } from "../src/db/client.ts";
+import { database, one } from "../src/db/client.ts";
 import { registerPushSubscription } from "../src/push/subscriptions.ts";
 import { rotateVapidKeys } from "../src/push/vapid.ts";
+import { runAdminCommand } from "./admin-run.ts";
 import { type Credentials, secretKey, send } from "./client.ts";
 import { addAgent, agentToken, personalToken } from "./fixtures.ts";
 import {
@@ -508,6 +510,59 @@ describe("PushSubscription.tla: no subscription outlives its session", () => {
       body: { deactivated: true },
     });
     expect(sent.status).toBe(200);
+    expect(await rowCount(workspace, "push_subscription")).toBe(0);
+  });
+
+  test("push registration completes while shell deactivation waits for its session, then deactivation removes the subscription", async () => {
+    const workspace = await pushWorkspace();
+    const ada = await pushPerson(workspace, "ada");
+    const sessionIdHash = sessionIdHashOf(ada.credentials);
+    const request = registration(
+      deviceOf(workspace.pushService, "laptop"),
+      await instanceKey(workspace),
+    );
+    let deactivation: Promise<PromiseSettledResult<string>[]> | undefined;
+    const registered = await database(workspace.pool)
+      .transaction(async (tx) => {
+        const { rows } = await tx.execute<{ pid: number }>(sql`
+          SELECT pg_backend_pid() AS pid FROM web_session
+          WHERE id_hash = ${sessionIdHash} FOR NO KEY UPDATE
+        `);
+        const { pid } = one(rows);
+        deactivation = Promise.allSettled([
+          runAdminCommand(workspace.url, [
+            "deactivate",
+            "--email",
+            "ada@example.test",
+          ]),
+        ]);
+        await vi.waitFor(
+          async () => {
+            const waiting = await workspace.pool.query(
+              "SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND $1 = ANY(pg_blocking_pids(pid))",
+              [pid],
+            );
+            expect(waiting.rowCount).toBe(1);
+          },
+          { timeout: 3000 },
+        );
+        return registerPushSubscription(
+          tx,
+          secretKey,
+          { userId: ada.id, sessionIdHash },
+          request,
+        );
+      })
+      .finally(async () => {
+        await deactivation;
+      });
+    expect(registered.kind).toBe("registered");
+    expect(await deactivation).toEqual([
+      {
+        status: "fulfilled",
+        value: expect.stringContaining("Deactivated ada@example.test"),
+      },
+    ]);
     expect(await rowCount(workspace, "push_subscription")).toBe(0);
   });
 });

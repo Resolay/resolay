@@ -1,5 +1,5 @@
 import type { AuditEntryType } from "@resolay/schema";
-import { sql } from "drizzle-orm";
+import { type SQL, sql } from "drizzle-orm";
 import type { Queryable } from "../db/client.ts";
 import { authAudit } from "../db/schema.ts";
 import type { ClientInfo } from "./sessions.ts";
@@ -9,6 +9,7 @@ export const auditCutoff = sql`now() - make_interval(hours => ${auditRetentionHo
 
 export type AuditRecord = {
   action: AuditEntryType;
+  at?: SQL | undefined;
   userId?: string | null;
   providerId?: string | null;
   client?: ClientInfo;
@@ -22,6 +23,7 @@ export async function audit(db: Queryable, entry: AuditRecord): Promise<void> {
   await db.insert(authAudit).values({
     at: entry.action === "setup" ? sql`statement_timestamp()` : undefined,
     action: entry.action,
+    at: entry.at,
     outcome: entry.outcome,
     actorId: entry.actorId ?? null,
     userId: entry.userId ?? null,

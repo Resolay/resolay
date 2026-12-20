@@ -460,6 +460,8 @@ test("the command menu finds tasks by title and by current or earlier identifier
   await expect(menu.getByText(/Couldn't search tasks/)).toBeVisible();
   await expect(found).toHaveCount(0);
   await page.unrouteAll({ behavior: "ignoreErrors" });
+  await menu.getByRole("combobox").fill(`${word} 1`);
+  await expect(found).not.toHaveCount(0);
   await page.keyboard.press("Escape");
 
   const outsider = await newReader(api, hidden);

@@ -24,6 +24,8 @@ type AccountFailureReason = "totp" | "password";
 
 export const failureWindowMinutes = 15;
 
+export const accountFailureTime = sql`statement_timestamp()`;
+
 const blockReason = "too-many-attempts";
 
 export type Attempt =
@@ -37,17 +39,28 @@ export type AccountAttempt = {
   detail: Record<string, unknown>;
 };
 
+export type TwoFactorAttempt = AccountAttempt & {
+  action: "totpEnable" | "totpDisable" | "recoveryCodesRegenerate";
+};
+
+type AddressLimitedAttempt = Attempt | TwoFactorAttempt;
+
 type BlockedAttempt = {
   action: AuditEntryType;
   userId?: string;
   detail: Record<string, unknown>;
 };
 
-function accountOf(attempt: Attempt): { field: string; value: string } | null {
-  if (attempt.action === "setup") return null;
-  return attempt.action === "login"
-    ? { field: "email", value: attempt.detail.email }
-    : { field: "clientId", value: attempt.detail.clientId };
+function accountOf(
+  attempt: AddressLimitedAttempt,
+): { field: string; value: string } | null {
+  if (attempt.action === "login") {
+    return { field: "email", value: attempt.detail.email };
+  }
+  if (attempt.action === "clientAuth") {
+    return { field: "clientId", value: attempt.detail.clientId };
+  }
+  return null;
 }
 
 const refusedAttempt = and(
@@ -62,6 +75,7 @@ async function recordBlock(
   limit: FailureLimit | `account-${AccountFailureReason}`,
   sameKey: SQL | undefined,
   counted: SQL | undefined,
+  asOf?: SQL,
 ): Promise<void> {
   const block = { reason: blockReason, limit };
   const [latest] = await tx
@@ -74,7 +88,7 @@ async function recordBlock(
           counted,
           sql`${authAudit.detail} @> ${JSON.stringify(block)}::jsonb`,
         ),
-        withinWindow(authAudit.at, failureWindowMinutes),
+        withinWindow(authAudit.at, failureWindowMinutes, asOf),
       ),
     )
     .orderBy(desc(authAudit.at), desc(authAudit.id))
@@ -82,6 +96,7 @@ async function recordBlock(
   if (latest?.reason === blockReason) return;
   await audit(tx, {
     action: attempt.action,
+    at: asOf,
     outcome: "denied",
     userId: attempt.userId ?? null,
     client,
@@ -91,7 +106,7 @@ async function recordBlock(
 
 export async function enforceFailureLimits(
   tx: Transaction,
-  attempt: Attempt,
+  attempt: AddressLimitedAttempt,
   client: ClientInfo,
 ): Promise<number | null> {
   const { ip } = client;
@@ -163,6 +178,7 @@ export async function enforceAccountFailureLimit(
     counted: and(sameAccount, failedForReason),
     limit: accountFailureLimit,
     minutes: failureWindowMinutes,
+    asOf: accountFailureTime,
   });
   if (blockedFor === null) return null;
   await recordBlock(
@@ -172,6 +188,7 @@ export async function enforceAccountFailureLimit(
     `account-${reason}`,
     sameAccount,
     failedForReason,
+    accountFailureTime,
   );
   return blockedFor;
 }
