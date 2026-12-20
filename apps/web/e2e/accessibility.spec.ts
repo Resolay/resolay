@@ -149,14 +149,17 @@ test("at 200% zoom of a 1440x900 and a 1280x800 window every acceptance screen k
   });
 });
 
-test("the 200% zoom checks name the one offender of each kind on a page built with one of each", async ({
+test("the 200% zoom checks name the one offender of each kind on a page built with one of each, among them text cut by an ancestor, by its own box and from below, and pass a task title that ends in an ellipsis", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 400, height: 600 });
   await page.setContent(`
     <body style="margin: 0; font: 14px sans-serif">
       <button style="width: 40px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis">Revoke access</button>
+      <a href="https://example.test/tasks/WEB-1" style="display: block; width: 80px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis">Move the image pipeline to the new CDN</a>
       <div style="width: 100px; overflow: hidden"><p style="width: 300px">A sentence far wider than its frame</p></div>
+      <p style="width: 100px; overflow: hidden; white-space: nowrap">A line that its own box clips</p>
+      <div style="height: 8px; overflow: hidden"><p style="margin: 0">A line cropped from below</p></div>
       <div style="width: 100px"><span style="display: inline-block; width: 200px">Spills</span></div>
       <div style="position: relative; left: 300px; width: 200px; overflow-x: auto"><div style="width: 400px">Off screen</div></div>
       <div style="width: 200px; overflow-x: auto">
@@ -177,8 +180,10 @@ test("the 200% zoom checks name the one offender of each kind on a page built wi
     "a table row's actions are in view without scrolling the table": [
       expect.stringContaining('"Revoke"'),
     ],
-    "no text is cut off by the viewport or a clipping ancestor": [
+    "no text is cut off by its own box, a clipping ancestor or the viewport": [
       expect.stringContaining('"A sentence far wider than its frame"'),
+      expect.stringContaining('"A line that its own box clips"'),
+      expect.stringContaining('"A line cropped from below"'),
     ],
   });
 });

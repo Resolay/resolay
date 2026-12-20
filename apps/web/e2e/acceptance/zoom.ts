@@ -3,10 +3,12 @@ type ReflowRule =
   | "sideways overflow stays inside a region that scrolls"
   | "no action label is truncated"
   | "a table row's actions are in view without scrolling the table"
-  | "no text is cut off by the viewport or a clipping ancestor";
+  | "no text is cut off by its own box, a clipping ancestor or the viewport";
 
 export function reflowFaults(): Record<ReflowRule, string[]> {
-  type Span = { left: number; right: number };
+  type Box = { left: number; right: number; top: number; bottom: number };
+  type Axis = "x" | "y";
+  const sides = { x: ["left", "right"], y: ["top", "bottom"] } as const;
   const rounding = 1;
   const viewportWidth = document.documentElement.clientWidth;
   const styles = new Map<Element, CSSStyleDeclaration>();
@@ -41,27 +43,41 @@ export function reflowFaults(): Record<ReflowRule, string[]> {
     return `<${element.tagName.toLowerCase()}> "${label}" at x ${Math.round(box.left)} to ${Math.round(box.right)}, y ${Math.round(box.top)}, ${Math.round(box.width)}x${Math.round(box.height)}: ${problem}`;
   }
 
-  function clips(element: Element): boolean {
-    return styleOf(element).overflowX !== "visible";
+  function clipsOn(element: Element, axis: Axis): boolean {
+    const style = styleOf(element);
+    return (axis === "x" ? style.overflowX : style.overflowY) !== "visible";
   }
 
-  function scrollsSideways(element: Element): boolean {
-    const { overflowX } = styleOf(element);
+  function clips(element: Element): boolean {
+    return clipsOn(element, "x");
+  }
+
+  function scrollsOn(element: Element, axis: Axis): boolean {
+    const style = styleOf(element);
+    const overflow = axis === "x" ? style.overflowX : style.overflowY;
+    const [content, shown] =
+      axis === "x"
+        ? [element.scrollWidth, element.clientWidth]
+        : [element.scrollHeight, element.clientHeight];
     return (
-      (overflowX === "auto" || overflowX === "scroll") &&
-      element.scrollWidth > element.clientWidth + rounding
+      (overflow === "auto" || overflow === "scroll") &&
+      content > shown + rounding
     );
   }
 
-  function paddingBox(element: Element): Span {
-    const left = element.getBoundingClientRect().left + element.clientLeft;
-    return { left, right: left + element.clientWidth };
+  function scrollsSideways(element: Element): boolean {
+    return scrollsOn(element, "x");
   }
 
-  function within(span: Span, box: Span): Span {
+  function paddingBox(element: Element): Box {
+    const box = element.getBoundingClientRect();
+    const left = box.left + element.clientLeft;
+    const top = box.top + element.clientTop;
     return {
-      left: Math.max(span.left, box.left),
-      right: Math.min(span.right, box.right),
+      left,
+      right: left + element.clientWidth,
+      top,
+      bottom: top + element.clientHeight,
     };
   }
 
@@ -99,21 +115,33 @@ export function reflowFaults(): Record<ReflowRule, string[]> {
     return chain;
   }
 
-  function ownTextExtent(element: Element): Span | null {
-    let left = Number.POSITIVE_INFINITY;
-    let right = Number.NEGATIVE_INFINITY;
-    for (const node of element.childNodes) {
-      if (node.nodeType !== Node.TEXT_NODE) continue;
-      if ((node.textContent ?? "").trim() === "") continue;
-      const range = document.createRange();
-      range.selectNodeContents(node);
-      for (const line of range.getClientRects()) {
-        if (line.width <= 0 || line.height <= 0) continue;
-        left = Math.min(left, line.left);
-        right = Math.max(right, line.right);
-      }
+  function ownTextLines(element: Element): DOMRect[] {
+    return [...element.childNodes]
+      .filter(
+        (node) =>
+          node.nodeType === Node.TEXT_NODE &&
+          (node.textContent ?? "").trim() !== "",
+      )
+      .flatMap((node) => {
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        return [...range.getClientRects()];
+      })
+      .filter((line) => line.width > 0 && line.height > 0);
+  }
+
+  function marksItsCut(clipper: Element, element: Element, axis: Axis) {
+    const style = styleOf(clipper);
+    const marked =
+      axis === "x"
+        ? style.textOverflow === "ellipsis"
+        : style.getPropertyValue("-webkit-line-clamp") !== "none";
+    let inner: Element | null = element;
+    while (marked && inner !== null && inner !== clipper) {
+      if (styleOf(inner).display !== "inline") return false;
+      inner = inner.parentElement;
     }
-    return left > right ? null : { left, right };
+    return marked && inner === clipper;
   }
 
   const elements = [...document.body.querySelectorAll("*")].filter(shown);
@@ -237,39 +265,62 @@ export function reflowFaults(): Record<ReflowRule, string[]> {
     });
 
   const cutText = elements.flatMap((element) => {
-    const text = ownTextExtent(element);
-    if (text === null) return [];
-    if (clips(element) && scrollsSideways(element)) return [];
-    let shownText = clips(element) ? within(text, paddingBox(element)) : text;
-    let clip: Span = {
+    const lines = ownTextLines(element);
+    if (lines.length === 0) return [];
+    const everywhere: Box = {
       left: Number.NEGATIVE_INFINITY,
       right: Number.POSITIVE_INFINITY,
+      top: Number.NEGATIVE_INFINITY,
+      bottom: Number.POSITIVE_INFINITY,
     };
-    let insideScrollRegion = false;
-    for (const ancestor of clippingAncestors(element)) {
-      if (!clips(ancestor)) continue;
-      if (scrollsSideways(ancestor)) {
-        insideScrollRegion = true;
-        break;
-      }
-      const box = paddingBox(ancestor);
-      if (box.right - box.left <= rounding) return [];
-      if (styleOf(ancestor).textOverflow === "ellipsis") {
-        shownText = within(shownText, box);
-      } else {
-        clip = within(clip, box);
+    const clip = { ...everywhere };
+    const ellipsized = { ...everywhere };
+    const reachable = { x: true, y: true };
+    for (const clipper of [element, ...clippingAncestors(element)]) {
+      for (const axis of ["x", "y"] as const) {
+        if (!reachable[axis] || !clipsOn(clipper, axis)) continue;
+        if (scrollsOn(clipper, axis)) {
+          reachable[axis] = false;
+          continue;
+        }
+        const box = paddingBox(clipper);
+        const [start, end] = sides[axis];
+        if (box[end] - box[start] <= rounding) return [];
+        const bound = marksItsCut(clipper, element, axis) ? ellipsized : clip;
+        bound[start] = Math.max(bound[start], box[start]);
+        bound[end] = Math.min(bound[end], box[end]);
       }
     }
-    if (!insideScrollRegion) {
-      clip = within(clip, { left: 0, right: viewportWidth });
+    if (reachable.x) {
+      clip.left = Math.max(clip.left, 0);
+      clip.right = Math.min(clip.right, viewportWidth);
     }
-    const cutLeft = shownText.left < clip.left - rounding;
-    const cutRight = shownText.right > clip.right + rounding;
-    if (!cutLeft && !cutRight) return [];
+    const emSize = Number.parseFloat(styleOf(element).fontSize);
+    const cut = lines.find((line) => {
+      const middle = (line.top + line.bottom) / 2;
+      const half = Math.min(emSize, line.height) / 2;
+      const shown = {
+        left: Math.max(line.left, ellipsized.left),
+        right: Math.min(line.right, ellipsized.right),
+        top: Math.max(middle - half, ellipsized.top),
+        bottom: Math.min(middle + half, ellipsized.bottom),
+      };
+      return (
+        shown.left < shown.right &&
+        shown.top < shown.bottom &&
+        (shown.left < clip.left - rounding ||
+          shown.right > clip.right + rounding ||
+          shown.top < clip.top - rounding ||
+          shown.bottom > clip.bottom + rounding)
+      );
+    });
+    if (cut === undefined) return [];
+    const at = (from: number, to: number) =>
+      `${Math.round(from)} to ${Math.round(to)}`;
     return [
       described(
         element,
-        `text runs from ${Math.round(shownText.left)} to ${Math.round(shownText.right)} but shows only from ${Math.round(clip.left)} to ${Math.round(clip.right)}`,
+        `a line spans x ${at(cut.left, cut.right)}, y ${at(cut.top, cut.bottom)} but only x ${at(clip.left, clip.right)}, y ${at(clip.top, clip.bottom)} shows`,
       ),
     ];
   });
@@ -282,6 +333,7 @@ export function reflowFaults(): Record<ReflowRule, string[]> {
     "no action label is truncated": truncatedActionLabels,
     "a table row's actions are in view without scrolling the table":
       rowActionsOutOfView,
-    "no text is cut off by the viewport or a clipping ancestor": cutText,
+    "no text is cut off by its own box, a clipping ancestor or the viewport":
+      cutText,
   };
 }
