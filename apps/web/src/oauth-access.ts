@@ -6,7 +6,7 @@ export const accessChoices: Record<
 > = {
   full: {
     label: "Full access",
-    hint: "Read what your account can see, create and update tasks, and create comments.",
+    hint: "Read what your account can see; create and update tasks and task labels; create, edit, and delete comments; and mark notifications.",
   },
   read: {
     label: "Read only",

@@ -61,6 +61,16 @@ A person connects an MCP client that supports OAuth with the URL alone: `<public
 
 Each approval creates a grant: one client, one endpoint, and the access the person chose. Two devices that connect the same client hold two grants.
 
+#### Public URL
+
+Resolay offers OAuth sign-in when `RESOLAY_PUBLIC_URL` is `https`, or `http` on `127.0.0.1`, `[::1]`, or `localhost`. With `http` on any other host, tokens and approvals would cross the network in the clear, so it does not:
+
+- The three metadata documents under `/.well-known/`, `GET /api/v1/oauth/consent`, and every path under `/oauth/` except `/oauth/token` and `/oauth/revoke` answer `404`. That includes `/oauth/authorize`, `/oauth/register`, and the consent page.
+- `POST /oauth/token` answers `authorization_code` and `refresh_token` with `400 unsupported_grant_type`.
+- The challenges of `/mcp` and `/mcp/readonly` name no protected resource metadata and no scope: `401` carries `WWW-Authenticate: Bearer realm="resolay"`, with `error="invalid_token"` added when the request sent a credential, and the `403` of a tool that writes carries `Bearer error="insufficient_scope"`.
+
+An agent's client credentials, the revocation of its tokens, and bearer tokens on `/mcp` and `/mcp/readonly` work the same either way.
+
 #### The consent page
 
 The page at `/oauth/consent` is titled `Connect <client name> to Resolay`. The name is the client's own claim. Below it, the page shows what Resolay checked:
@@ -71,10 +81,10 @@ The page at `/oauth/consent` is titled `Connect <client name> to Resolay`. The n
 
 The person chooses the access:
 
-| Choice          | Scopes                                  | The client can                                                                                              |
-| --------------- | --------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| **Full access** | `read`, `tasks:write`, `comments:write` | Read what the person can see, create and update tasks, and create comments.                                 |
-| **Read only**   | `read`                                  | Read what the person can see. A tool that writes answers `403 insufficient_scope`. See [Answers](#answers). |
+| Choice          | Scopes                                  | The client can                                                                                                                    |
+| --------------- | --------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| **Full access** | `read`, `tasks:write`, `comments:write` | Read what the person can see; create and update tasks and task labels; create, edit, and delete comments; and mark notifications. |
+| **Read only**   | `read`                                  | Read what the person can see. A tool that writes answers `403 insufficient_scope`. See [Answers](#answers).                       |
 
 The client asks with `scope`: `read`, or `read write`, the default. When it asks for `read write` on `/mcp`, the page offers both choices with **Full access** selected. When it asks only for `read`, or connects to `/mcp/readonly`, the page offers **Read only** alone. An OAuth token never holds `webhooks:manage` or `admin`.
 
@@ -84,7 +94,7 @@ The page is skipped when the person already holds a grant of the same client on 
 
 #### Redirect URIs
 
-A client's redirect URI is `https`, `http` on `127.0.0.1`, `[::1]`, or `localhost` with any port, or a private-use scheme with a dot, such as `com.example.app:/callback`. It never has a fragment. The authorization request must name one of the client's redirect URIs exactly, except that the port of an `http` redirect URI on `127.0.0.1`, `[::1]`, or `localhost` is not compared, as RFC 8252 asks for loopback redirects: a client registered with `http://127.0.0.1/callback` can ask for `http://127.0.0.1:53111/callback`. The token request must then name the redirect URI the authorization request named, port included. Until the client and the redirect URI check out, an error shows a page in the browser and never redirects.
+A client's redirect URI is `https`, `http` on `127.0.0.1`, `[::1]`, or `localhost` with any port, or a private-use scheme with a dot, such as `com.example.app:/callback`. It never has a fragment, and its query never names `code`, `state`, `iss`, `error`, `error_description`, or `error_uri`: Resolay adds those to the redirect URI's own query, which it keeps as the client encoded it. Registration refuses such a redirect URI with `400 invalid_redirect_uri`, and a metadata document that lists one shows an error page. The authorization request must name one of the client's redirect URIs exactly, except that the port of an `http` redirect URI on `127.0.0.1`, `[::1]`, or `localhost` is not compared, as RFC 8252 asks for loopback redirects: a client registered with `http://127.0.0.1/callback` or `http://127.0.0.1:80/callback` can ask for `http://127.0.0.1:53111/callback`. The rest is compared as written, so `http://localhost:53111/callback` does not match either. The token request must then name the redirect URI the authorization request named, port included. Until the client and the redirect URI check out, an error shows a page in the browser and never redirects.
 
 #### Tokens of a grant
 
@@ -105,7 +115,7 @@ The person revokes a grant on **Settings > Security & access**. **Authorized app
 
 From a signed-in browser session, `GET /api/v1/me/oauth-grants` lists the same grants, and `DELETE /api/v1/me/oauth-grants/{id}` revokes one. A token cannot call either route.
 
-The client revokes a grant at `POST /oauth/revoke` with either of its tokens, also one that has expired or been used. An unknown token, or another client's, gets the same answer and changes nothing.
+The client revokes a grant at `POST /oauth/revoke` with either of its tokens that Resolay still stores, also one that has expired or been used. Resolay stores an access token as long as its grant lasts, and a refresh token until the hourly pruning after its 25 days, on a server with the `all` or `worker` role. A pair that a [repeated refresh](#tokens-of-a-grant) replaced is deleted at once. A token no longer stored, an unknown token, or another client's gets the same answer and changes nothing.
 
 Either way, every token of the grant stops working at once, and the [audit log](operating/audit-log.md#oauth-sign-in-for-mcp-clients) records `oauthRevoke`. Revoking one grant leaves the person's other grants working, those of the same client on another device included. Deactivating the person ends all of the person's grants.
 
@@ -165,7 +175,7 @@ A `401` carries a `WWW-Authenticate` header that names the endpoint's protected 
 WWW-Authenticate: Bearer realm="resolay", resource_metadata="<public url>/.well-known/oauth-protected-resource/mcp", scope="read write"
 ```
 
-On `/mcp/readonly` it names `<public url>/.well-known/oauth-protected-resource/mcp/readonly` and `scope="read"`. When the request sent a credential, the header adds `error="invalid_token"`.
+On `/mcp/readonly` it names `<public url>/.well-known/oauth-protected-resource/mcp/readonly` and `scope="read"`. When the request sent a credential, the header adds `error="invalid_token"`. With a [public URL](#public-url) that does not offer OAuth sign-in, the header is `Bearer realm="resolay"`, with the same `error`.
 
 The tools that write are `save_task`, `save_task_label`, and `mark_notification`, which need `tasks:write`, and `save_comment` and `delete_comment`, which need `comments:write`: the scope that each tool's API call checks. On `/mcp`, a `tools/call` of one of them by a token without the scope it needs gets `403` before the tool runs, with this header:
 
@@ -173,7 +183,7 @@ The tools that write are `save_task`, `save_task_label`, and `mark_notification`
 WWW-Authenticate: Bearer error="insufficient_scope", scope="read write", resource_metadata="<public url>/.well-known/oauth-protected-resource/mcp"
 ```
 
-An OAuth client can then ask the person again for **Full access**.
+An OAuth client can then ask the person again for **Full access**. With a [public URL](#public-url) that does not offer OAuth sign-in, the header is `Bearer error="insufficient_scope"`.
 
 No answer carries a CORS header, so a web page on another site cannot call `/mcp`.
 

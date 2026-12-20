@@ -150,7 +150,7 @@ export const oauthTokenRoute = createRoute({
       content: { "application/json": { schema: OAuthTokenResponse } },
     },
     400: oauthErrorResponse(
-      "`invalid_request` for a body that is not a form, a form that exceeds its parameter count, name, or value limits, a repeated parameter, both ways of client authentication, or a missing parameter. `unsupported_grant_type` for a grant the client does not have: an agent has `client_credentials`, a person's MCP client `authorization_code` and `refresh_token`. `invalid_scope` for a scope list that exceeds its entry count or length limits, an unknown scope, one that agents never hold, or one wider than the grant. `invalid_grant` for a code that is spent, expired, or issued to another client or redirect URI, a verifier that does not match the challenge, a refresh token that is unknown, another client's, older than 25 days, or already used (which ends the grant when its own client presents it outside the repeat), or a person who was deactivated. `invalid_target` for a `resource` that is not the grant's.",
+      "`invalid_request` for a body that is not a form, a form that exceeds its parameter count, name, or value limits, a repeated parameter, both ways of client authentication, or a missing parameter. `unsupported_grant_type` for a grant the client does not have: an agent has `client_credentials`, a person's MCP client `authorization_code` and `refresh_token`, which every client is refused while the public URL is `http` on a host other than `127.0.0.1`, `[::1]`, or `localhost`. `invalid_scope` for a scope list that exceeds its entry count or length limits, an unknown scope, one that agents never hold, or one wider than the grant. `invalid_grant` for a code that is spent, expired, or issued to another client or redirect URI, a verifier that does not match the challenge, a refresh token that is unknown, another client's, older than 25 days, or already used (which ends the grant when its own client presents it outside the repeat), or a person who was deactivated. `invalid_target` for a `resource` that is not the grant's.",
     ),
     401: unauthenticatedClientResponse,
     429: throttledClientResponse,
@@ -183,7 +183,7 @@ export const oauthRevokeRoute = createRoute({
   responses: {
     200: {
       description:
-        "For an agent, the token is revoked when it is a live access token of the authenticated agent; any other token, revoked, expired, unknown, or another agent's, changes nothing. For an MCP client, an access or refresh token of one of its grants ends the whole grant, with every code and token of it, also when that token itself has expired or been used; an unknown token, or another client's, changes nothing. Every case gets the same answer.",
+        "For an agent, the token is revoked when it is a live access token of the authenticated agent; any other token, revoked, expired, unknown, or another agent's, changes nothing. For an MCP client, an access or refresh token of one of its grants that Resolay still stores ends the whole grant, with every code and token of it, also when that token itself has expired or been used. Resolay stores an access token as long as its grant lasts, and a refresh token until the hourly pruning after its 25 days, on a server with the `all` or `worker` role; a pair that a repeated refresh replaced is deleted at once. A token no longer stored, an unknown token, or another client's changes nothing. Every case gets the same answer.",
     },
     400: oauthErrorResponse(
       "`invalid_request` for a body that is not a form, a form that exceeds its parameter count, name, or value limits, a repeated parameter, both ways of client authentication, or a missing `token`.",
@@ -302,7 +302,7 @@ export const OAuthClientRegistration = z
       .max(20)
       .openapi({
         description:
-          "Each is `https`, `http` on `127.0.0.1`, `[::1]`, or `localhost` with any port, or a private-use scheme with a dot such as `com.example.app:/callback`, never with a fragment. The authorization request must name one of them exactly, except for the port of an `http` URI on a loopback host, which may differ.",
+          "Each is `https`, `http` on `127.0.0.1`, `[::1]`, or `localhost` with any port, or a private-use scheme with a dot such as `com.example.app:/callback`, never with a fragment or with `code`, `state`, `iss`, `error`, `error_description`, or `error_uri` in its query, since Resolay adds those when it sends the browser back. The authorization request must name one of them exactly, except for the port of an `http` URI on a loopback host, which may differ.",
         example: ["http://127.0.0.1:33418/callback"],
       }),
     grant_types: z
@@ -395,7 +395,9 @@ export const oauthRegisterRoute = createRoute({
         "`invalid_redirect_uri` for a missing or refused redirect URI, `invalid_client_metadata` for a body that is not JSON, `grant_types` other than `authorization_code` with `refresh_token`, `response_types` other than `code`, or any other field out of range.",
       content: { "application/json": { schema: OAuthRegistrationError } },
     },
-    404: problemResponse("Client registration is off."),
+    404: problemResponse(
+      "Client registration is off, or the server offers no OAuth sign-in because its public URL is `http` on a host other than `127.0.0.1`, `[::1]`, or `localhost`.",
+    ),
   },
 });
 

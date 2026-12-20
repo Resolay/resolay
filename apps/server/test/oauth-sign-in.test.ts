@@ -1,11 +1,17 @@
-import { type McpEndpoint, PersonalAccessToken, page } from "@resolay/schema";
+import {
+  type McpEndpoint,
+  PersonalAccessToken,
+  page,
+  sessionCookieName,
+} from "@resolay/schema";
 import { describe, expect, test } from "vitest";
 import { sha256 } from "../src/auth/secrets.ts";
-import { appFor, send } from "./client.ts";
+import { appFor, publicUrl, send, sendForm, type TestApp } from "./client.ts";
 import { createDatabase } from "./database.ts";
 import {
   addAgentCreatedBy,
   agentToken,
+  basicAuthorization,
   createProject,
   oauthToken,
   personalToken,
@@ -244,6 +250,192 @@ describe("the OAuth metadata documents", () => {
         authorization_response_iss_parameter_supported: true,
         client_id_metadata_document_supported: true,
       });
+    },
+  );
+});
+
+describe("a public URL that is http", () => {
+  const plainHttp = new URL("http://resolay.example.test");
+  const authorizationQuery = (clientId: string) =>
+    new URLSearchParams({
+      response_type: "code",
+      client_id: clientId,
+      redirect_uri: "http://127.0.0.1/callback",
+      code_challenge: "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
+      code_challenge_method: "S256",
+      prompt: "consent",
+    });
+
+  test("on a host other than 127.0.0.1, [::1], or localhost, offers no OAuth sign-in for people: where an https public URL serves them, the three metadata documents, the authorization request and decision, the consent API, and registration answer 404, and the token endpoint refuses authorization_code and refresh_token with unsupported_grant_type", async () => {
+    const { workspace, mia } = await team();
+    const { clientId } = await oauthToken(workspace, mia.id);
+    const offered = appFor(workspace, { oauthClientRegistration: true });
+    const plain = appFor(workspace, {
+      publicUrl: plainHttp,
+      oauthClientRegistration: true,
+    });
+    const cookie =
+      mia.credentials.kind === "session"
+        ? `${sessionCookieName}=${mia.credentials.sessionId}`
+        : "";
+    const authorizePath = `/oauth/authorize?${authorizationQuery(clientId)}`;
+    const consent = await offered.request(authorizePath, {
+      headers: { cookie },
+    });
+    const sealed =
+      new URL(consent.headers.get("location") ?? "").searchParams.get(
+        "request",
+      ) ?? "";
+    const answers = async (app: TestApp, origin: string) => {
+      const get = (path: string) =>
+        app.request(path, { headers: { cookie, origin } });
+      const post = (path: string, type: string, body: string) =>
+        app.request(path, {
+          method: "POST",
+          headers: { cookie, origin, "content-type": type },
+          body,
+        });
+      const pages = [
+        await get("/.well-known/oauth-protected-resource/mcp"),
+        await get("/.well-known/oauth-protected-resource/mcp/readonly"),
+        await get("/.well-known/oauth-authorization-server"),
+        await get(authorizePath),
+        await post(
+          "/oauth/authorize",
+          "application/x-www-form-urlencoded",
+          `${new URLSearchParams({ request: sealed, decision: "cancel" })}`,
+        ),
+        await get(
+          `/api/v1/oauth/consent?request=${encodeURIComponent(sealed)}`,
+        ),
+        await post(
+          "/oauth/register",
+          "application/json",
+          JSON.stringify({
+            client_name: "Test client",
+            redirect_uris: ["http://127.0.0.1/callback"],
+          }),
+        ),
+      ];
+      const tokens = [
+        await sendForm(app, "/oauth/token", {
+          grant_type: "authorization_code",
+          code: "code",
+          redirect_uri: "http://127.0.0.1/callback",
+          code_verifier: "v".repeat(43),
+          client_id: clientId,
+        }),
+        await sendForm(app, "/oauth/token", {
+          grant_type: "refresh_token",
+          refresh_token: "rsr_refresh",
+          client_id: clientId,
+        }),
+      ];
+      return {
+        pages: pages.map((page) => page.status),
+        tokens: tokens.map((sent) => [
+          sent.status,
+          (sent.body as { error: string }).error,
+        ]),
+      };
+    };
+    expect(await answers(plain, plainHttp.origin)).toEqual({
+      pages: [404, 404, 404, 404, 404, 404, 404],
+      tokens: [
+        [400, "unsupported_grant_type"],
+        [400, "unsupported_grant_type"],
+      ],
+    });
+    expect(await answers(offered, publicUrl.origin)).toEqual({
+      pages: [200, 200, 200, 302, 302, 200, 201],
+      tokens: [
+        [400, "invalid_grant"],
+        [400, "invalid_grant"],
+      ],
+    });
+  });
+
+  test('on a host other than 127.0.0.1, [::1], or localhost, keeps agents working, and the MCP challenges name no resource metadata or scope: 401 is Bearer realm="resolay", with error="invalid_token" for a refused token, and 403 names insufficient_scope alone', async () => {
+    const { workspace, coder, project } = await team();
+    const app = appFor(workspace, { publicUrl: plainHttp });
+    const token = await agentToken({ app }, coder);
+    for (const endpoint of ["/mcp", "/mcp/readonly"] as const) {
+      expect(await whoamiOver(app, endpoint, token)).toMatchObject({
+        status: 200,
+        id: coder.id,
+      });
+      const anonymous = await whoamiOver(app, endpoint, { kind: "anonymous" });
+      expect([anonymous.status, anonymous.challenge]).toEqual([
+        401,
+        'Bearer realm="resolay"',
+      ]);
+      const unknown = await whoamiOver(app, endpoint, {
+        kind: "token",
+        secret: "rso_unknown",
+      });
+      expect([unknown.status, unknown.challenge]).toEqual([
+        401,
+        'Bearer realm="resolay", error="invalid_token"',
+      ]);
+    }
+    const reader = await agentToken({ app }, coder, ["read"]);
+    const write = await postMcp(
+      app,
+      "/mcp",
+      reader,
+      toolCall("save_task", { projectId: project.id, title: "Parse" }),
+    );
+    expect([write.status, write.headers.get("www-authenticate")]).toEqual([
+      403,
+      'Bearer error="insufficient_scope"',
+    ]);
+    const revoked = await sendForm(
+      app,
+      "/oauth/revoke",
+      { token: token.secret },
+      { authorization: basicAuthorization(coder) },
+    );
+    expect(revoked.status).toBe(200);
+    expect((await whoamiOver(app, "/mcp", token)).status).toBe(401);
+  });
+
+  test.each([
+    "http://127.0.0.1:53111",
+    "http://[::1]:53111",
+    "http://localhost:53111",
+  ])(
+    "on the loopback host of %s offers OAuth sign-in: the metadata documents name it, /mcp's challenge names its resource metadata, and the authorization request sends a signed-out browser to sign-in",
+    async (origin) => {
+      const workspace = await setUpWorkspace();
+      const app = appFor(workspace, { publicUrl: new URL(origin) });
+      const metadata = await send(
+        app,
+        "GET",
+        "/.well-known/oauth-authorization-server",
+        { origin },
+      );
+      expect([
+        metadata.status,
+        (metadata.body as { issuer: string }).issuer,
+      ]).toEqual([200, origin]);
+      const resource = await send(
+        app,
+        "GET",
+        "/.well-known/oauth-protected-resource/mcp",
+        { origin },
+      );
+      expect(resource.status).toBe(200);
+      const anonymous = await whoamiOver(app, "/mcp", { kind: "anonymous" });
+      expect(anonymous.challenge).toBe(
+        `Bearer realm="resolay", resource_metadata="${origin}/.well-known/oauth-protected-resource/mcp", scope="read write"`,
+      );
+      const authorize = await app.request(
+        `/oauth/authorize?${authorizationQuery("a".repeat(32))}`,
+      );
+      expect([
+        authorize.status,
+        new URL(authorize.headers.get("location") ?? "", origin).pathname,
+      ]).toEqual([302, "/sign-in"]);
     },
   );
 });

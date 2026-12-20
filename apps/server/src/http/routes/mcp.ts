@@ -6,13 +6,7 @@ import {
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { isJsonContentType } from "@modelcontextprotocol/sdk/shared/mediaType.js";
 import { createMcpServer, writeToolScopes } from "@resolay/mcp";
-import {
-  type McpEndpoint,
-  mcpEndpoints,
-  mcpReadOnlyRoute,
-  mcpRoute,
-  type Scope,
-} from "@resolay/schema";
+import { mcpEndpoints, mcpReadOnlyRoute, type Scope } from "@resolay/schema";
 import { createClient } from "@resolay/sdk";
 import type { Context } from "hono";
 import { z } from "zod";
@@ -23,10 +17,6 @@ import {
 import type { AppDependencies } from "../app.ts";
 import { type AppEnv, callerOfBearer } from "../caller.ts";
 import { problem } from "../problem.ts";
-
-function challengeOf(publicUrl: URL, endpoint: McpEndpoint): string {
-  return `Bearer realm="resolay", resource_metadata="${resourceMetadataUrl(publicUrl, endpoint)}", scope="${scopeChallengeOf(endpoint)}"`;
-}
 
 const ToolCall = z.object({
   method: z.literal("tools/call"),
@@ -320,12 +310,16 @@ function forwarded(c: Context<AppEnv>): Record<string, string> {
 
 export function registerMcpRoutes(
   app: OpenAPIHono<AppEnv>,
-  { db, publicUrl }: AppDependencies,
+  { db, publicUrl, oauthSignIn }: AppDependencies,
 ): void {
-  const insufficientScopeChallenge = `Bearer error="insufficient_scope", scope="${scopeChallengeOf(mcpRoute.path)}", resource_metadata="${resourceMetadataUrl(publicUrl, mcpRoute.path)}"`;
   for (const endpoint of mcpEndpoints) {
     const readOnly = endpoint === mcpReadOnlyRoute.path;
-    const challenge = challengeOf(publicUrl, endpoint);
+    const metadata = oauthSignIn
+      ? `, resource_metadata="${resourceMetadataUrl(publicUrl, endpoint)}"`
+      : "";
+    const scope = oauthSignIn ? `, scope="${scopeChallengeOf(endpoint)}"` : "";
+    const challenge = `Bearer realm="resolay"${metadata}${scope}`;
+    const insufficientScopeChallenge = `Bearer error="insufficient_scope"${scope}${metadata}`;
     app.all(endpoint, async (c) => {
       const origin = c.req.header("origin");
       if (origin !== undefined && origin !== publicUrl.origin) {

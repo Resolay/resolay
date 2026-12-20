@@ -1,6 +1,10 @@
 import { and, eq, gt, isNull, lt, sql } from "drizzle-orm";
 import type { Queryable, Transaction } from "../db/client.ts";
-import { type AccountLock, lockUserAccount } from "../db/locks.ts";
+import {
+  type AccountLock,
+  lockOAuthGrantsOf,
+  lockUserAccount,
+} from "../db/locks.ts";
 import {
   actor,
   apiToken,
@@ -59,12 +63,13 @@ export async function endSessionsOf(
 }
 
 export async function endAccessOf(
-  db: Queryable,
+  tx: Transaction,
   userId: string,
 ): Promise<void> {
-  await endSessionsOf(db, userId);
-  await db.delete(oauthGrant).where(eq(oauthGrant.userId, userId));
-  await db
+  await endSessionsOf(tx, userId);
+  await lockOAuthGrantsOf(tx, userId);
+  await tx.delete(oauthGrant).where(eq(oauthGrant.userId, userId));
+  await tx
     .update(apiToken)
     .set({ revokedAt: sql`now()` })
     .where(and(eq(apiToken.actorId, userId), isNull(apiToken.revokedAt)));
