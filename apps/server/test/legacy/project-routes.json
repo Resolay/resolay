@@ -1,0 +1,385 @@
+{
+  "member": {
+    "GET /api/v1/projects": {
+      "data": [
+        {
+          "id": "string",
+          "key": "string",
+          "name": "string",
+          "agentGuidance": null,
+          "createdAt": "string",
+          "myRole": "string"
+        }
+      ],
+      "nextCursor": null
+    },
+    "GET /api/v1/projects/{key}": {
+      "id": "string",
+      "key": "string",
+      "name": "string",
+      "agentGuidance": null,
+      "createdAt": "string",
+      "myRole": "string"
+    },
+    "GET /api/v1/projects/{key}/members": {
+      "data": [
+        {
+          "actor": {
+            "id": "string",
+            "kind": "string",
+            "handle": "string",
+            "displayName": "string",
+            "ownerId": null,
+            "deactivatedAt": null
+          },
+          "role": "string"
+        },
+        {
+          "actor": {
+            "id": "string",
+            "kind": "string",
+            "handle": "string",
+            "displayName": "string",
+            "ownerId": "string",
+            "deactivatedAt": null
+          },
+          "role": "string"
+        }
+      ],
+      "nextCursor": null
+    },
+    "GET /api/v1/projects/{key}/statuses": {
+      "data": [
+        {
+          "id": "string",
+          "projectId": "string",
+          "name": "string",
+          "type": "string",
+          "color": "string",
+          "position": "number"
+        }
+      ]
+    },
+    "GET /api/v1/projects/{key}/chat-integrations": {
+      "type": "string",
+      "title": "string",
+      "status": "number"
+    },
+    "POST /api/v1/projects": {
+      "id": "string",
+      "key": "string",
+      "name": "string",
+      "agentGuidance": null,
+      "createdAt": "string",
+      "myRole": "string"
+    },
+    "PATCH /api/v1/projects/{key}": {
+      "type": "string",
+      "title": "string",
+      "status": "number"
+    },
+    "PUT /api/v1/projects/{key}/members/{actorId}": {
+      "type": "string",
+      "title": "string",
+      "status": "number"
+    },
+    "DELETE /api/v1/projects/{key}/members/{actorId}": {
+      "type": "string",
+      "title": "string",
+      "status": "number"
+    },
+    "POST /api/v1/projects/{key}/statuses": {
+      "type": "string",
+      "title": "string",
+      "status": "number"
+    },
+    "POST /api/v1/projects/{key}/chat-integrations": {
+      "type": "string",
+      "title": "string",
+      "status": "number"
+    }
+  },
+  "outsider": {
+    "GET /api/v1/projects": {
+      "data": [],
+      "nextCursor": null
+    },
+    "GET /api/v1/projects/{key}": {
+      "type": "string",
+      "title": "string",
+      "status": "number"
+    },
+    "GET /api/v1/projects/{key}/members": {
+      "type": "string",
+      "title": "string",
+      "status": "number"
+    },
+    "GET /api/v1/projects/{key}/statuses": {
+      "type": "string",
+      "title": "string",
+      "status": "number"
+    },
+    "GET /api/v1/projects/{key}/chat-integrations": {
+      "type": "string",
+      "title": "string",
+      "status": "number"
+    },
+    "POST /api/v1/projects": {
+      "id": "string",
+      "key": "string",
+      "name": "string",
+      "agentGuidance": null,
+      "createdAt": "string",
+      "myRole": "string"
+    },
+    "PATCH /api/v1/projects/{key}": {
+      "type": "string",
+      "title": "string",
+      "status": "number"
+    },
+    "PUT /api/v1/projects/{key}/members/{actorId}": {
+      "type": "string",
+      "title": "string",
+      "status": "number"
+    },
+    "DELETE /api/v1/projects/{key}/members/{actorId}": {
+      "type": "string",
+      "title": "string",
+      "status": "number"
+    },
+    "POST /api/v1/projects/{key}/statuses": {
+      "type": "string",
+      "title": "string",
+      "status": "number"
+    },
+    "POST /api/v1/projects/{key}/chat-integrations": {
+      "type": "string",
+      "title": "string",
+      "status": "number"
+    }
+  },
+  "agent": {
+    "GET /api/v1/projects": {
+      "data": [
+        {
+          "id": "string",
+          "key": "string",
+          "name": "string",
+          "agentGuidance": null,
+          "createdAt": "string",
+          "myRole": "string"
+        }
+      ],
+      "nextCursor": null
+    },
+    "GET /api/v1/projects/{key}": {
+      "id": "string",
+      "key": "string",
+      "name": "string",
+      "agentGuidance": null,
+      "createdAt": "string",
+      "myRole": "string"
+    },
+    "GET /api/v1/projects/{key}/members": {
+      "data": [
+        {
+          "actor": {
+            "id": "string",
+            "kind": "string",
+            "handle": "string",
+            "displayName": "string",
+            "ownerId": null,
+            "deactivatedAt": null
+          },
+          "role": "string"
+        },
+        {
+          "actor": {
+            "id": "string",
+            "kind": "string",
+            "handle": "string",
+            "displayName": "string",
+            "ownerId": "string",
+            "deactivatedAt": null
+          },
+          "role": "string"
+        }
+      ],
+      "nextCursor": null
+    },
+    "GET /api/v1/projects/{key}/statuses": {
+      "data": [
+        {
+          "id": "string",
+          "projectId": "string",
+          "name": "string",
+          "type": "string",
+          "color": "string",
+          "position": "number"
+        }
+      ]
+    },
+    "GET /api/v1/projects/{key}/chat-integrations": {
+      "type": "string",
+      "title": "string",
+      "status": "number"
+    },
+    "POST /api/v1/projects": {
+      "type": "string",
+      "title": "string",
+      "status": "number"
+    },
+    "PATCH /api/v1/projects/{key}": {
+      "type": "string",
+      "title": "string",
+      "status": "number"
+    },
+    "PUT /api/v1/projects/{key}/members/{actorId}": {
+      "type": "string",
+      "title": "string",
+      "status": "number"
+    },
+    "DELETE /api/v1/projects/{key}/members/{actorId}": {
+      "type": "string",
+      "title": "string",
+      "status": "number"
+    },
+    "POST /api/v1/projects/{key}/statuses": {
+      "type": "string",
+      "title": "string",
+      "status": "number"
+    },
+    "POST /api/v1/projects/{key}/chat-integrations": {
+      "type": "string",
+      "title": "string",
+      "status": "number"
+    }
+  },
+  "admin": {
+    "GET /api/v1/projects": {
+      "data": [
+        {
+          "id": "string",
+          "key": "string",
+          "name": "string",
+          "agentGuidance": null,
+          "createdAt": "string",
+          "myRole": "string"
+        }
+      ],
+      "nextCursor": null
+    },
+    "GET /api/v1/projects/{key}": {
+      "id": "string",
+      "key": "string",
+      "name": "string",
+      "agentGuidance": null,
+      "createdAt": "string",
+      "myRole": "string"
+    },
+    "GET /api/v1/projects/{key}/members": {
+      "data": [
+        {
+          "actor": {
+            "id": "string",
+            "kind": "string",
+            "handle": "string",
+            "displayName": "string",
+            "ownerId": null,
+            "deactivatedAt": null
+          },
+          "role": "string"
+        },
+        {
+          "actor": {
+            "id": "string",
+            "kind": "string",
+            "handle": "string",
+            "displayName": "string",
+            "ownerId": "string",
+            "deactivatedAt": null
+          },
+          "role": "string"
+        }
+      ],
+      "nextCursor": null
+    },
+    "GET /api/v1/projects/{key}/statuses": {
+      "data": [
+        {
+          "id": "string",
+          "projectId": "string",
+          "name": "string",
+          "type": "string",
+          "color": "string",
+          "position": "number"
+        }
+      ]
+    },
+    "GET /api/v1/projects/{key}/chat-integrations": {
+      "data": [
+        {
+          "id": "string",
+          "target": "string",
+          "url": "string",
+          "scope": {
+            "kind": "string",
+            "projectId": "string",
+            "types": []
+          },
+          "createdById": "string",
+          "disabledReason": null
+        }
+      ],
+      "nextCursor": null
+    },
+    "POST /api/v1/projects": {
+      "id": "string",
+      "key": "string",
+      "name": "string",
+      "agentGuidance": null,
+      "createdAt": "string",
+      "myRole": "string"
+    },
+    "PATCH /api/v1/projects/{key}": {
+      "id": "string",
+      "key": "string",
+      "name": "string",
+      "agentGuidance": null,
+      "createdAt": "string",
+      "myRole": "string"
+    },
+    "PUT /api/v1/projects/{key}/members/{actorId}": {
+      "actor": {
+        "id": "string",
+        "kind": "string",
+        "handle": "string",
+        "displayName": "string",
+        "ownerId": null,
+        "deactivatedAt": null
+      },
+      "role": "string"
+    },
+    "DELETE /api/v1/projects/{key}/members/{actorId}": null,
+    "POST /api/v1/projects/{key}/statuses": {
+      "id": "string",
+      "projectId": "string",
+      "name": "string",
+      "type": "string",
+      "color": "string",
+      "position": "number"
+    },
+    "POST /api/v1/projects/{key}/chat-integrations": {
+      "id": "string",
+      "target": "string",
+      "url": "string",
+      "scope": {
+        "kind": "string",
+        "projectId": "string",
+        "types": []
+      },
+      "createdById": "string",
+      "disabledReason": null
+    }
+  }
+}
