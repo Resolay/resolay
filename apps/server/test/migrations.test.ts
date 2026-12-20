@@ -568,6 +568,29 @@ test("the one identity per provider migration keeps every existing identity, cou
   ).rejects.toThrow(/user_identity_one_per_provider/);
 });
 
+test("the SAML metadata revision migration keeps existing providers and their configuration", async () => {
+  const { pool } = await createDatabase("empty");
+  const db = drizzle({ client: pool });
+  await migrate(db, {
+    migrationsFolder: migrationsUpTo("0027_email_skipped_notifications"),
+  });
+  const config = { idpEntityId: "https://idp.example.test/saml" };
+  const {
+    rows: [provider],
+  } = await pool.query<{ id: string }>(
+    `INSERT INTO identity_provider (slug, display_name, preset, protocol, config, email_trust, jit)
+     VALUES ('corp', 'Corp', 'generic-saml', 'saml', $1, 'never', '{}') RETURNING id`,
+    [config],
+  );
+
+  await migrate(db, { migrationsFolder });
+
+  const { rows } = await pool.query(
+    "SELECT id, config, metadata_revision FROM identity_provider",
+  );
+  expect(rows).toEqual([{ id: provider?.id, config, metadata_revision: "0" }]);
+});
+
 async function previousAuditDatabase() {
   const { url, pool } = await createDatabase("empty");
   const db = drizzle({ client: pool });

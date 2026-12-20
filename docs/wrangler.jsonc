@@ -1,0 +1,11 @@
+{
+  "name": "resolay-docs",
+  "compatibility_date": "2026-12-16",
+  "assets": {
+    "directory": "./.vitepress/dist",
+    "not_found_handling": "404-page"
+  },
+  "routes": [{ "pattern": "docs.resolay.com", "custom_domain": true }],
+  "workers_dev": false,
+  "preview_urls": false
+}

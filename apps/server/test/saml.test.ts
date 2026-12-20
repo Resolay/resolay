@@ -3,11 +3,13 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { inflateRawSync } from "node:zlib";
 import {
+  BodyTooLargeProblem,
   Instance,
   LinkedIdentity,
   Problem,
   page,
   SamlIdentityProvider,
+  SamlSigningCertificate,
   samlFlowCookieName,
   samlLinkCookieName,
   sessionCookieName,
@@ -580,6 +582,28 @@ describe("sign-in started at the identity provider", () => {
 });
 
 describe("every check on a SAML response refuses before account resolution", () => {
+  test("a SAML Destination mismatch audits only the received URL's origin and path", async () => {
+    const workspace = await workspaceWithSaml();
+    const destination = "https://idp.example.test/other/acs";
+    const posted = await postResponse(
+      workspace.app,
+      workspace.idp.response({
+        ...nora,
+        inResponseTo: null,
+        destination: `${destination}?state=example#return`,
+      }),
+    );
+    expectDenied(posted, "response-refused");
+    expect(await lastAttempt(workspace)).toMatchObject({
+      action: "ssoLogin",
+      provider_id: workspace.providerId,
+      detail: {
+        reason: "response-refused",
+        error: `The response's Destination is ${destination}, not ${acsUrl}.`,
+      },
+    });
+  });
+
   const minutes = (count: number) => new Date(Date.now() + count * 60_000);
   const noTimelyConfirmation =
     /^No valid subject confirmation found among those available in the SAML assertion$/;
@@ -1176,7 +1200,7 @@ describe("the Origin check and the ACS", () => {
     expect(linkStart.status).toBe(403);
   });
 
-  test("a post without a SAMLResponse, or with a body over 256 KB, is a validation problem", async () => {
+  test("the ACS returns a validation problem for a missing SAMLResponse and a 413 problem for a body over 256 KiB", async () => {
     const workspace = await workspaceWithSaml();
     const empty = await workspace.app.request(acsPath, {
       method: "POST",
@@ -1184,15 +1208,52 @@ describe("the Origin check and the ACS", () => {
       body: "",
     });
     expect(empty.status).toBe(400);
+    expect(ValidationProblem.parse(await empty.json()).errors).toEqual([
+      expect.objectContaining({ in: "body", pointer: "/SAMLResponse" }),
+    ]);
     const huge = await workspace.app.request(acsPath, {
       method: "POST",
       headers: { "content-type": "application/x-www-form-urlencoded" },
       body: `SAMLResponse=${"A".repeat(300 * 1024)}`,
     });
-    expect(huge.status).toBe(400);
-    expect(ValidationProblem.parse(await huge.json()).errors).toEqual([
-      { in: "body", pointer: "", detail: "The body is larger than 256 KB." },
-    ]);
+    expect(huge.status).toBe(413);
+    expect(BodyTooLargeProblem.parse(await huge.json()).maxBytes).toBe(
+      256 * 1024,
+    );
+  });
+
+  test("a valid streamed SAML form just below 256 KiB still signs in", async () => {
+    const workspace = await workspaceWithSaml();
+    const samlResponse = workspace.idp.response({
+      ...nora,
+      inResponseTo: null,
+    });
+    const form = new URLSearchParams({
+      SAMLResponse: samlResponse,
+      RelayState: "",
+    });
+    form.set("RelayState", "a".repeat(256 * 1024 - 1 - form.toString().length));
+    const bytes = new TextEncoder().encode(form.toString());
+    const response = await workspace.app.request(acsPath, {
+      method: "POST",
+      headers: {
+        "content-type": "application/x-www-form-urlencoded",
+        origin: idpOrigin,
+      },
+      body: new ReadableStream({
+        start(controller) {
+          controller.enqueue(bytes.subarray(0, 64 * 1024));
+          controller.enqueue(bytes.subarray(64 * 1024));
+          controller.close();
+        },
+      }),
+      duplex: "half",
+    } as RequestInit);
+    expect(response.status).toBe(302);
+    expect(response.headers.get("location")).toBe(`${publicUrl.origin}/`);
+    expect(response.headers.get("set-cookie")).toContain(
+      `${sessionCookieName}=`,
+    );
   });
 });
 
@@ -1422,10 +1483,13 @@ describe("linking a SAML identity from Security & access", () => {
 });
 
 describe("a SAML provider's configuration", () => {
-  async function serveMetadata(body: () => string, status = 200) {
-    const server = createServer((_request, response) => {
+  async function serveMetadata(
+    body: () => string | Promise<string>,
+    status = 200,
+  ) {
+    const server = createServer(async (_request, response) => {
       response.writeHead(status, { "content-type": "application/xml" });
-      response.end(body());
+      response.end(await body());
     });
     server.listen(0, "127.0.0.1");
     await once(server, "listening");
@@ -1450,6 +1514,135 @@ describe("a SAML provider's configuration", () => {
       },
     });
   }
+
+  test("SAML metadata accepts a 2048-character source URL, entity ID and sign-on URL, and 100-character attribute names, and refuses the next character with 400", async () => {
+    const workspace = await setUpWorkspace();
+    const idp = fakeSamlIdp({ acsUrl, entityId: spEntityId });
+    const entityId = "urn:example:".padEnd(2048, "e");
+    const ssoUrl = idp.ssoUrl.padEnd(2048, "s");
+    const metadata = idp
+      .metadata()
+      .replace(idp.entityId, entityId)
+      .replace(`Location="${idp.ssoUrl}"`, `Location="${ssoUrl}"`);
+    const port = await serveMetadata(() => metadata);
+    const metadataUrl = `http://127.0.0.1:${port}/`.padEnd(2048, "m");
+    const attributes = {
+      email: "a".repeat(100),
+      name: "b".repeat(100),
+      groups: "c".repeat(100),
+    };
+    const accepted = await create(workspace, {
+      fields: { metadata: metadataUrl },
+      attributes,
+    });
+    expect(accepted.status, JSON.stringify(accepted.body)).toBe(201);
+    expect(SamlIdentityProvider.parse(accepted.body).config).toMatchObject({
+      idpEntityId: entityId,
+      idpSsoUrl: ssoUrl,
+      attributes,
+    });
+
+    const cases = [
+      { fields: { metadata: `${metadataUrl}m` } },
+      { fields: { metadata: metadata.replace(entityId, `${entityId}e`) } },
+      { fields: { metadata: metadata.replace(ssoUrl, `${ssoUrl}s`) } },
+      {
+        fields: { metadata },
+        attributes: { ...attributes, email: `${attributes.email}a` },
+      },
+    ];
+    for (const [index, body] of cases.entries()) {
+      const refused = await create(workspace, {
+        ...body,
+        slug: `invalid-${index}`,
+      });
+      expect(refused.status, JSON.stringify(refused.body)).toBe(400);
+      expect(refused.body).toMatchObject({
+        type: "urn:resolay:problem:validation",
+        errors: [
+          {
+            pointer:
+              "attributes" in body ? "/attributes/email" : "/fields/metadata",
+          },
+        ],
+      });
+    }
+  });
+
+  test("SAML metadata accepts eight signing certificates and a 16 KiB certificate and refuses excess with 400", async () => {
+    const workspace = await setUpWorkspace();
+    const idp = fakeSamlIdp({ acsUrl, entityId: spEntityId });
+    const normalCertBytes = Buffer.from(idp.key.certificate, "base64").length;
+    const longCommonNameLength =
+      Math.floor((12288 - normalCertBytes - 16) / 2) +
+      "idp.example.test".length;
+    const largest = signingKey("a".repeat(longCommonNameLength));
+    const oversized = signingKey("a".repeat(longCommonNameLength + 1));
+    expect(largest.certificate).toHaveLength(16 * 1024);
+    expect(oversized.certificate.length).toBeGreaterThan(16 * 1024);
+    expect(
+      SamlSigningCertificate.safeParse("a".repeat(16 * 1024 + 1)).success,
+    ).toBe(false);
+
+    const certificates = [
+      largest.certificate,
+      ...Array<string>(7).fill(idp.key.certificate),
+    ];
+    const keyDescriptor = (certificate: string) =>
+      `<md:KeyDescriptor use="signing"><ds:KeyInfo><ds:X509Data><ds:X509Certificate>${certificate}</ds:X509Certificate></ds:X509Data></ds:KeyInfo></md:KeyDescriptor>`;
+    const metadata = idp
+      .metadata()
+      .replace(
+        keyDescriptor(idp.key.certificate),
+        certificates.map(keyDescriptor).join(""),
+      );
+    const accepted = await create(workspace, { fields: { metadata } });
+    expect(accepted.status, JSON.stringify(accepted.body)).toBe(201);
+    expect(SamlIdentityProvider.parse(accepted.body).config.idpCerts).toEqual([
+      largest.certificate,
+      idp.key.certificate,
+    ]);
+    for (const [index, xml] of [
+      metadata.replace(largest.certificate, oversized.certificate),
+      metadata.replace(
+        "</md:IDPSSODescriptor>",
+        `${keyDescriptor(idp.key.certificate)}</md:IDPSSODescriptor>`,
+      ),
+    ].entries()) {
+      const refused = await create(workspace, {
+        slug: `invalid-${index}`,
+        fields: { metadata: xml },
+      });
+      expect(refused.status, JSON.stringify(refused.body)).toBe(400);
+      expect(refused.body).toMatchObject({
+        type: "urn:resolay:problem:validation",
+        errors: [{ pointer: "/fields/metadata" }],
+      });
+    }
+  });
+
+  test("SAML provider creation accepts 256 KiB of inline metadata and refuses one more character with 400", async () => {
+    const workspace = await setUpWorkspace();
+    const idp = fakeSamlIdp({ acsUrl, entityId: spEntityId });
+    const xml = idp.metadata();
+    const padding = "x".repeat(256 * 1024 - xml.length - "<!---->".length);
+    expect(
+      (
+        await create(workspace, {
+          fields: { metadata: `${xml}<!--${padding}-->` },
+        })
+      ).status,
+    ).toBe(201);
+    const refused = await create(workspace, {
+      slug: "over-limit",
+      fields: { metadata: `${xml}<!--${padding}x-->` },
+    });
+    expect(refused.status).toBe(400);
+    expect(refused.body).toMatchObject({
+      type: "urn:resolay:problem:validation",
+      errors: [{ pointer: "/fields/metadata" }],
+    });
+  });
 
   test("pasted metadata XML is parsed into the entity ID, certificates, and redirect sign-on URL, with the SP values to register", async () => {
     const workspace = await setUpWorkspace();
@@ -1728,6 +1921,128 @@ describe("a SAML provider's configuration", () => {
     expectSignedIn(later.posted);
     const old = await signInThroughStart(saml, { signedWith: idp.key });
     expectDenied(old.posted, "response-refused");
+  });
+
+  test.each([
+    {
+      name: "a stale SAML metadata refresh cannot replace the certificates committed by a concurrent refresh",
+      staleWrite: "refresh",
+      newerWrite: "refresh",
+    },
+    {
+      name: "a stale SAML metadata settings save cannot replace the certificates committed by a concurrent refresh",
+      staleWrite: "save",
+      newerWrite: "refresh",
+    },
+    {
+      name: "a stale SAML settings save that disables the last provider reports saml-metadata-changed before sign-in-lockout",
+      staleWrite: "disable",
+      newerWrite: "refresh",
+    },
+    {
+      name: "a stale SAML metadata refresh is refused without writes or a success audit entry after a settings save",
+      staleWrite: "refresh",
+      newerWrite: "save",
+    },
+  ])("$name", async ({ staleWrite, newerWrite }) => {
+    const workspace = await setUpWorkspace();
+    const idp = fakeSamlIdp({ acsUrl, entityId: spEntityId });
+    const rotated = signingKey();
+    const staleFetchStarted = Promise.withResolvers<void>();
+    const releaseStaleFetch = Promise.withResolvers<void>();
+    let holdNextFetch = false;
+    let current = idp.key;
+    const port = await serveMetadata(async () => {
+      const snapshot = idp.metadata(current);
+      if (holdNextFetch) {
+        holdNextFetch = false;
+        staleFetchStarted.resolve();
+        await releaseStaleFetch.promise;
+      }
+      return snapshot;
+    });
+    const metadata = `http://127.0.0.1:${port}/metadata`;
+    const created = await create(workspace, {
+      fields: { metadata },
+      ...(staleWrite === "disable" && {
+        enabled: true,
+        passwordSignIn: false,
+      }),
+    });
+    const { id } = SamlIdentityProvider.parse(created.body);
+    const providerPath = `/api/v1/admin/identity-providers/${id}`;
+    const as = workspace.admin;
+    const refresh = () =>
+      send(workspace.app, "POST", `${providerPath}/refresh-metadata`, { as });
+    const save = (change: Record<string, unknown> = {}) =>
+      send(workspace.app, "PATCH", providerPath, {
+        as,
+        body: { config: { metadata }, ...change },
+      });
+    const storedProvider = async () =>
+      (
+        await workspace.pool.query(
+          "SELECT * FROM identity_provider WHERE id = $1",
+          [id],
+        )
+      ).rows;
+    const auditEntries = async () =>
+      (
+        await workspace.pool.query(
+          "SELECT * FROM auth_audit WHERE provider_id = $1 ORDER BY id",
+          [id],
+        )
+      ).rows;
+
+    holdNextFetch = true;
+    const stale =
+      staleWrite === "refresh"
+        ? refresh()
+        : save(staleWrite === "disable" ? { enabled: false } : {});
+    let committedProvider: Awaited<ReturnType<typeof storedProvider>>;
+    let committedAudit: Awaited<ReturnType<typeof auditEntries>>;
+    try {
+      await Promise.race([
+        staleFetchStarted.promise,
+        stale.then(({ status }) => {
+          throw new Error(
+            `Metadata request ended before the fetch with ${status}`,
+          );
+        }),
+      ]);
+      current = rotated;
+      const newer = newerWrite === "refresh" ? await refresh() : await save();
+      expect(newer.status).toBe(200);
+      expect(SamlIdentityProvider.parse(newer.body).config.idpCerts).toEqual([
+        rotated.certificate,
+      ]);
+      committedProvider = await storedProvider();
+      committedAudit = await auditEntries();
+    } finally {
+      releaseStaleFetch.resolve();
+      await stale;
+    }
+
+    const refused = await stale;
+    expect(refused.status).toBe(409);
+    expect(Problem.parse(refused.body)).toMatchObject({
+      type: "urn:resolay:problem:saml-metadata-changed",
+      detail: expect.stringMatching(/try again/i),
+    });
+    const afterRefusal = await storedProvider();
+    expect(afterRefusal).toMatchObject([
+      { config: { idpCerts: [rotated.certificate] } },
+    ]);
+    expect(afterRefusal).toEqual(committedProvider);
+    expect(await auditEntries()).toEqual(committedAudit);
+    if (staleWrite === "disable") {
+      const lockout = await save({ enabled: false });
+      expect(lockout.status).toBe(409);
+      expect(Problem.parse(lockout.body).type).toBe(
+        "urn:resolay:problem:sign-in-lockout",
+      );
+    }
+    expect((await refresh()).status).toBe(200);
   });
 
   test("a metadata refresh that now names another IdP entity ID is refused while identities are linked, and keeps the stored certificates", async () => {

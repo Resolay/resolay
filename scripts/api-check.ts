@@ -1833,7 +1833,7 @@ function main(): void {
 
   if (failures.length > 0) {
     process.stderr.write(
-      `Breaking API changes since ${baseTag}. Only an item that ${baseTag} marks deprecated may be removed. See docs/api-stability.md.\n${failures.map((failure) => `  ${onOneLine(failure)}\n`).join("")}`,
+      `Breaking API changes since ${baseTag}. Only an item that ${baseTag} marks deprecated may be removed. See https://docs.resolay.com/api-stability.\n${failures.map((failure) => `  ${onOneLine(failure)}\n`).join("")}`,
     );
     process.exitCode = 1;
     return;

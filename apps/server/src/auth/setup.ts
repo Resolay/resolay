@@ -4,6 +4,7 @@ import {
   systemHandle,
   type User,
 } from "@resolay/schema";
+import { sql } from "drizzle-orm";
 import { type Database, one, type Transaction } from "../db/client.ts";
 import { createProject, defaultProjectKey } from "../db/projects.ts";
 import { actor, setupToken, workspace } from "../db/schema.ts";
@@ -13,7 +14,7 @@ import { actorCreated } from "../events/actor-events.ts";
 import { type EventActor, transactWithEvents } from "../events/log.ts";
 import { audit } from "./audit.ts";
 import { hashPassword, randomUrlToken, sameHash, sha256 } from "./secrets.ts";
-import type { ClientInfo } from "./sessions.ts";
+import { type ClientInfo, startSession } from "./sessions.ts";
 import { type Attempt, enforceFailureLimits } from "./throttle.ts";
 
 export async function prepareSetup(
@@ -43,7 +44,7 @@ export type BootstrapRequest = {
 };
 
 export type BootstrapResult =
-  | { outcome: "complete"; user: User }
+  | { outcome: "complete"; user: User; sessionId: string | null }
   | { outcome: "already-complete" }
   | { outcome: "invalid-token" }
   | { outcome: "blocked"; blockedFor: number };
@@ -62,12 +63,17 @@ export async function bootstrapWorkspace(
       if (await readWorkspace(tx)) {
         return { result: { outcome: "already-complete" }, events: [] };
       }
+      const { rows } = await tx.execute<{ at: string }>(
+        sql`SELECT statement_timestamp()::text AS at`,
+      );
+      const asOf = sql`${one(rows).at}::timestamptz`;
       if (proof.kind === "setup-token") {
         const attempt: Attempt = { action: "setup", detail: {} };
         const blockedFor = await enforceFailureLimits(
           tx,
           attempt,
           proof.client,
+          asOf,
         );
         if (blockedFor !== null) {
           return { result: { outcome: "blocked", blockedFor }, events: [] };
@@ -75,6 +81,7 @@ export async function bootstrapWorkspace(
         if (!(stored && sameHash(stored.tokenHash, sha256(proof.token)))) {
           await audit(tx, {
             ...attempt,
+            at: asOf,
             outcome: "failure",
             client: proof.client,
           });
@@ -112,6 +119,7 @@ export async function bootstrapWorkspace(
       await tx.delete(setupToken);
       await audit(tx, {
         action: "setup",
+        at: asOf,
         outcome: "success",
         ...(proof.kind === "shell"
           ? { actorId: null }
@@ -119,8 +127,12 @@ export async function bootstrapWorkspace(
         userId: created.user.id,
         detail: { via: proof.kind },
       });
+      const sessionId =
+        proof.kind === "setup-token"
+          ? await startSession(tx, created.user.id, proof.client)
+          : null;
       return {
-        result: { outcome: "complete", user: created.user },
+        result: { outcome: "complete", user: created.user, sessionId },
         events: [actorCreated(system, created.user), ...project.events],
       };
     },

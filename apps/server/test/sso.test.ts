@@ -637,7 +637,7 @@ describe.each(presetsUnderTest)("single sign-on with $name", (subject) => {
     expect(await identitiesOf(workspace, ada.credentials)).toEqual([]);
   });
 
-  test("a link callback without the session that started it goes to sign-in with session-changed, is audited, and links nothing", async () => {
+  test("an OIDC link callback from an anonymous caller or a different account is denied with session-changed, is audited, and links nothing", async () => {
     const workspace = await workspaceWithSso();
     const ada = await addUser(workspace, "ada", "admin");
     const mia = await addUser(workspace, "mia");
@@ -667,6 +667,24 @@ describe.each(presetsUnderTest)("single sign-on with $name", (subject) => {
       detail: { reason: "session-changed" },
     };
     expect(await ssoAttempts(workspace)).toEqual([refusal, refusal]);
+  });
+
+  test("an OIDC link started in a browser session can finish with a personal access token of that account", async () => {
+    const workspace = await workspaceWithSso();
+    const ada = await addUser(workspace, "ada", "admin");
+    const token = await personalToken(workspace, ada.credentials, ["read"]);
+    idp.signInAs({ sub: "idp-ada", email: "ada@example.com" });
+    expectLinkResult(
+      await ssoRoundTrip(workspace.app, {
+        as: ada.credentials,
+        link: true,
+        callbackAs: token,
+      }),
+      "linked",
+    );
+    expect(await identitiesOf(workspace, ada.credentials)).toMatchObject([
+      { subject: "idp-ada" },
+    ]);
   });
 
   test("a sign-in whose provider is disabled before the callback is refused with provider-disabled, audited, and creates nothing", async () => {
@@ -792,6 +810,12 @@ describe.each(presetsUnderTest)("single sign-on with $name", (subject) => {
          ($1, $2, 'idp-ada-kept', true)`,
       [ada.id, await providerIdOf(workspace, "corp")],
     );
+    idp.signInAs({ sub: "idp-ada-kept", email: "ada@example.com" });
+    const signedIn = await signedInUser(
+      workspace.app,
+      await ssoRoundTrip(workspace.app),
+    );
+    expect(signedIn.id).toBe(ada.id);
     const counted = (await identitiesOf(workspace, adaSession)).find(
       (identity) => identity.subject === "idp-ada",
     );

@@ -9,10 +9,11 @@ import {
   User,
 } from "@resolay/schema";
 import type pg from "pg";
-import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import { failureLimits } from "../src/auth/throttle.ts";
 import { database } from "../src/db/client.ts";
 import { pruneExpired } from "../src/events/dispatcher.ts";
+import { actorsOf } from "../src/http/routes/audit.ts";
 import { runAdminCommand as run } from "./admin-run.ts";
 import {
   appFor,
@@ -51,6 +52,19 @@ import {
 
 const slow = { timeout: 120_000 };
 const AuditPage = page(AuditEntry);
+
+test("actor lookup uses distinct page actor IDs and skips the look-ahead row and empty lists", async () => {
+  const lookup = vi.fn(async (_ids: string[]) => []);
+  await actorsOf(
+    [{ actorId: "a" }, { actorId: "a" }, { actorId: null }, { actorId: "b" }],
+    3,
+    lookup,
+  );
+  expect(lookup).toHaveBeenCalledExactlyOnceWith(["a"]);
+  lookup.mockClear();
+  await actorsOf([{ actorId: null }, { actorId: "b" }], 1, lookup);
+  expect(lookup).not.toHaveBeenCalled();
+});
 
 let idp: FakeOidcProvider;
 beforeAll(async () => {
@@ -1196,6 +1210,16 @@ describe("GET /audit-entries pages", () => {
     expect(new Set(ids)).toEqual(new Set([setup, ...seeded]));
     const times = walked.map((entry) => entry.createdAt);
     expect(times).toEqual(times.toSorted().reverse());
+    const tied = walked.filter((entry) =>
+      entry.createdAt.startsWith(yesterdayAt(30).slice(0, 19)),
+    );
+    expect(tied).toHaveLength(60);
+    expect(tied.map((entry) => entry.id)).toEqual(
+      tied
+        .map((entry) => entry.id)
+        .toSorted()
+        .reverse(),
+    );
 
     refusedAsInvalid(
       await send(

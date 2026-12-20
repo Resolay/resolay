@@ -37,6 +37,7 @@ import {
   secretKey,
   send,
 } from "./client.ts";
+import { closePool } from "./database.ts";
 import {
   type FakeOidcProvider,
   startFakeOidcProvider,
@@ -44,6 +45,7 @@ import {
 import { setUpWorkspace, type Workspace } from "./fixtures.ts";
 import { trustLoopbackCertificate } from "./loopback-tls.ts";
 import { startReceiver } from "./receiver.ts";
+import { ssoRoundTrip } from "./sso-round-trip.ts";
 
 const nothingAllowed = parseEgressAllow(undefined);
 const corp = ProviderSlug.parse("corp");
@@ -226,7 +228,6 @@ describe("identity provider requests follow the outbound address rule", () => {
 
   const endpointsNamedByDiscovery = [
     { field: "token_endpoint", path: "/application/o/token/" },
-    { field: "jwks_uri", path: "/application/o/resolay/jwks/" },
     { field: "userinfo_endpoint", path: "/application/o/userinfo/" },
   ];
   const refusedOrigins = [
@@ -244,10 +245,8 @@ describe("identity provider requests follow the outbound address rule", () => {
       "a discovery document cannot send the $field request there",
       async ({ field, path }) => {
         const workspace = await setUpWorkspace();
-        const { provider, clientSecret } = await providerAt(
-          workspace,
-          idp.issuer,
-        );
+        onTestFinished(() => closePool(workspace.pool));
+        const { provider } = await providerAt(workspace, idp.issuer);
         idp.discoveryOverrides = {
           [field]: `${origin(new URL(idp.origin).port)}${path}`,
         };
@@ -255,33 +254,79 @@ describe("identity provider requests follow the outbound address rule", () => {
         idp.signInAs({ sub: "idp-nora", email: "nora@example.test" });
         const userinfoBefore = idp.userinfoRequests;
 
-        const discovered = await discoveryCache(loopbackAllowed)(
-          provider,
-          clientSecret,
-        );
-        if (!discovered.ok) throw new Error(discovered.error);
-        if (field === "jwks_uri") {
-          enableNonRepudiationChecks(discovered.configuration);
-        }
-        const redirectUri = callbackUrl(publicUrl, corp);
-        const { url, flow } = await authorizationRequest(
-          discovered.configuration,
-          provider,
-          redirectUri,
-        );
-        const authorized = await fetch(url, { redirect: "manual" });
-        const answer = await claimsOfCallback(
-          discovered.configuration,
-          provider,
-          new URL(authorized.headers.get("location") ?? ""),
-          flow,
-        );
+        const answer = await ssoRoundTrip(workspace.app);
 
-        expect(answer).toEqual({ ok: false, error: "egress-blocked" });
+        expect(answer.body).toMatchObject({
+          type: "urn:resolay:problem:sso-failed",
+        });
+        expect(answer.credentials).toBeNull();
+        expect(await ssoLoginEntries(workspace)).toMatchObject([
+          {
+            metadata: {
+              outcome: "failure",
+              providerId: provider.id,
+              error: "egress-blocked",
+            },
+          },
+        ]);
         expect(idp.userinfoRequests).toBe(userinfoBefore);
       },
     );
   });
+
+  test.each([
+    { host: "127.0.0.2", allow: "127.0.0.1/32", allowed: false },
+    { host: "localhost", allow: "127.0.0.1", allowed: false },
+    { host: "localhost", allow: "127.0.0.1,localhost", allowed: true },
+  ])(
+    "the key set fetch of the server's OIDC client configuration obeys RESOLAY_EGRESS_ALLOW='$allow'",
+    async ({ host, allow, allowed }) => {
+      const workspace = await setUpWorkspace();
+      onTestFinished(() => closePool(workspace.pool));
+      const { provider, clientSecret } = await providerAt(
+        workspace,
+        idp.issuer,
+      );
+      idp.signInAs({
+        sub: "idp-nora",
+        email: "nora@example.com",
+        email_verified: true,
+        name: "Nora",
+        preferred_username: "nora",
+      });
+      const jwksUrl = new URL("jwks/", idp.issuer);
+      jwksUrl.hostname = host;
+      idp.discoveryOverrides = { jwks_uri: jwksUrl.href };
+      const discovered = await discoveryCache(parseEgressAllow(allow))(
+        provider,
+        clientSecret,
+      );
+      if (!discovered.ok) throw new Error(discovered.error);
+      const { configuration } = discovered;
+      enableNonRepudiationChecks(configuration);
+      const { url, flow } = await authorizationRequest(
+        configuration,
+        provider,
+        callbackUrl(publicUrl, corp),
+      );
+      const authorized = await fetch(url, { redirect: "manual" });
+      expect(authorized.status).toBe(302);
+      const callback = new URL(authorized.headers.get("location") ?? "");
+      const before = idp.jwksRequests;
+      const result = await claimsOfCallback(
+        configuration,
+        provider,
+        callback,
+        flow,
+      );
+      expect(result).toMatchObject(
+        allowed
+          ? { ok: true, claims: { subject: "idp-nora" } }
+          : { ok: false, error: "egress-blocked" },
+      );
+      expect(idp.jwksRequests - before).toBe(allowed ? 1 : 0);
+    },
+  );
 
   test("an identity provider's redirect is not followed", async () => {
     const workspace = await setUpWorkspace();

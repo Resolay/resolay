@@ -392,10 +392,10 @@ async function graphContext(
   };
 }
 
-async function lockTaskRows(
+export async function lockTaskRows(
   tx: Queryable,
   ids: readonly TaskId[],
-  strength: "update" | "share",
+  strength: "update" | "share" | "key share",
 ): Promise<void> {
   await tx
     .select({ id: task.id })

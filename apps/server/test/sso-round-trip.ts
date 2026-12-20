@@ -108,7 +108,19 @@ export async function authorizedAtProvider(
   options.alterCallback?.(callbackUrl);
   if (options.dropFlowCookie) cookies.delete(ssoFlowCookieName);
   if ("callbackAs" in options) sessionCookie(cookies, options.callbackAs);
-  return () => finishAtCallback(app, cookies, start, authorizeUrl, callbackUrl);
+  const callbackToken =
+    options.callbackAs?.kind === "token"
+      ? options.callbackAs.secret
+      : undefined;
+  return () =>
+    finishAtCallback(
+      app,
+      cookies,
+      start,
+      authorizeUrl,
+      callbackUrl,
+      callbackToken,
+    );
 }
 
 async function finishAtCallback(
@@ -117,10 +129,16 @@ async function finishAtCallback(
   start: Response,
   authorizeUrl: URL,
   callbackUrl: URL,
+  callbackToken: string | undefined,
 ): Promise<RoundTrip> {
   const callback = await app.request(
     `${callbackUrl.pathname}${callbackUrl.search}`,
-    { headers: { cookie: cookieHeader(cookies) } },
+    {
+      headers: {
+        cookie: cookieHeader(cookies),
+        ...(callbackToken ? { authorization: `Bearer ${callbackToken}` } : {}),
+      },
+    },
   );
   const sessionId = callback.headers
     .getSetCookie()

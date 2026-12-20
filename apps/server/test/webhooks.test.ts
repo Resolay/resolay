@@ -6,13 +6,15 @@ import {
   WebhookWithSecret,
 } from "@resolay/schema";
 import { Webhook } from "standardwebhooks";
-import { describe, expect, test } from "vitest";
+import { describe, expect, onTestFinished, test } from "vitest";
 import { database } from "../src/db/client.ts";
 import {
   dispatchOnce,
+  fanOut,
   maxAttempts,
   pollIntervalMs,
   retryDelaysSeconds,
+  sendDue,
   startDispatcher,
 } from "../src/events/dispatcher.ts";
 import { parseEgressAllow } from "../src/events/egress.ts";
@@ -22,7 +24,20 @@ import {
   transactWithEvents,
 } from "../src/events/log.ts";
 import { appFor, dispatcherFor, send } from "./client.ts";
+import { closePool } from "./database.ts";
+import {
+  expectExpiredClaimIgnored,
+  expectLeaseExpiresWhileBlocked,
+  expectLostClaimBeforeSend,
+  expectLostClaimDuringSend,
+  expectReceiverLockedFirst,
+} from "./delivery-claims.ts";
 import { addUser, setUpWorkspace, type Workspace } from "./fixtures.ts";
+import {
+  heldTransaction,
+  settledBeforeTeardown,
+  untilWaitingOnALock,
+} from "./held-locks.ts";
 import { type Received, startReceiver } from "./receiver.ts";
 
 async function subscribe(
@@ -93,6 +108,126 @@ async function subscription(workspace: Workspace, id: string) {
 }
 
 describe("webhook delivery", () => {
+  test("webhook filters accept 100 event patterns and project IDs and refuse 101 or a pattern over 128 characters with 400", async () => {
+    const workspace = await setUpWorkspace();
+    onTestFinished(() => closePool(workspace.pool));
+    const url = "http://127.0.0.1/hook";
+    const pattern = "actor.".padEnd(128, "x");
+    const types = Array<string>(100).fill(pattern);
+    const projectIds = Array.from({ length: 100 }, () => randomUUID());
+    const submit = (method: string, path: string, filter: unknown) =>
+      send(workspace.app, method, path, {
+        as: workspace.admin,
+        body: { url, filter },
+      });
+    const path = "/api/v1/webhooks";
+    const accepted = await submit("POST", path, { types, projectIds });
+    expect(accepted.status).toBe(201);
+    const hookPath = `${path}/${WebhookWithSecret.parse(accepted.body).id}`;
+    expect(
+      (await submit("PATCH", hookPath, { types, projectIds })).status,
+    ).toBe(200);
+    const cases = [
+      {
+        filter: {
+          types: [...types, "actor.*"],
+          projectIds: [...projectIds, randomUUID()],
+        },
+        pointers: ["/filter/types", "/filter/projectIds"],
+      },
+      { filter: { types: [`${pattern}x`] }, pointers: ["/filter/types/0"] },
+    ];
+    await Promise.all(
+      cases.flatMap(({ filter, pointers }) =>
+        [submit("POST", path, filter), submit("PATCH", hookPath, filter)].map(
+          async (sent) => {
+            const refused = await sent;
+            expect(refused.status, JSON.stringify(refused.body)).toBe(400);
+            expect(refused.body).toMatchObject({
+              type: "urn:resolay:problem:validation",
+              errors: expect.arrayContaining(
+                pointers.map((pointer) => expect.objectContaining({ pointer })),
+              ),
+            });
+          },
+        ),
+      ),
+    );
+  });
+
+  test("a 410 locks the webhook receiver before the delivery so deletion can cascade", async () => {
+    const workspace = await setUpWorkspace();
+    const receiver = await startReceiver();
+    await subscribe(workspace, receiver.url);
+    await addUser(workspace, "mia");
+    await expectReceiverLockedFirst(workspace, "webhook_delivery", receiver);
+  });
+
+  test.each(["renewal", 204, 500, 410] as const)(
+    "webhook %s checks expiry after locking the delivery even when the blocker rolls back",
+    async (operation) => {
+      const workspace = await setUpWorkspace();
+      const receiver = await startReceiver();
+      const hook = await subscribe(workspace, receiver.url);
+      await addUser(workspace, "mia");
+      await expectLeaseExpiresWhileBlocked(
+        workspace,
+        "webhook_delivery",
+        receiver,
+        operation,
+      );
+      expect(
+        (await subscription(workspace, hook.id)).disabledReason,
+      ).toBeNull();
+    },
+  );
+
+  test.each([204, 500, 410, "exception"] as const)(
+    "an expired matching webhook lease cannot record %s or disable the receiver",
+    async (outcome) => {
+      const workspace = await setUpWorkspace();
+      const receiver = await startReceiver();
+      const hook = await subscribe(workspace, receiver.url);
+      await addUser(workspace, "mia");
+      await expectExpiredClaimIgnored(
+        workspace,
+        "webhook_delivery",
+        receiver,
+        outcome,
+      );
+      expect(
+        (await subscription(workspace, hook.id)).disabledReason,
+      ).toBeNull();
+    },
+  );
+
+  test("a webhook claim lost before sending makes no request", async () => {
+    const workspace = await setUpWorkspace();
+    const receiver = await startReceiver();
+    await subscribe(workspace, receiver.url);
+    await addUser(workspace, "mia");
+    await expectLostClaimBeforeSend(workspace, "webhook_delivery", receiver);
+  });
+
+  test.each([200, 500, 410])(
+    "a stale webhook reply of %i cannot change the new claim or disable its receiver",
+    async (status) => {
+      const workspace = await setUpWorkspace();
+      const receiver = await startReceiver();
+      const hook = await subscribe(workspace, receiver.url);
+      await addUser(workspace, "mia");
+      await expectLostClaimDuringSend(
+        workspace,
+        "webhook_delivery",
+        receiver,
+        status,
+      );
+      expect(
+        (await subscription(workspace, hook.id)).disabledReason,
+      ).toBeNull();
+    },
+  );
+
   test("deliveries verify with the standardwebhooks package and carry the Resolay headers", async () => {
     const workspace = await setUpWorkspace();
     const receiver = await startReceiver();
@@ -301,6 +436,87 @@ describe("webhook delivery", () => {
       "webhook.ping",
     );
     expect(other.received).toHaveLength(0);
+  });
+
+  test("mixed replay waits for a 410 on the receiver, then locks deliveries in ascending ID order", async () => {
+    const workspace = await setUpWorkspace();
+    const deps = dispatcherFor(workspace);
+    const receiver = await startReceiver();
+    const hook = await subscribe(workspace, receiver.url);
+    const ping = async () => {
+      const sent = await send(
+        workspace.app,
+        "POST",
+        `/api/v1/webhooks/${hook.id}/ping`,
+        {
+          as: workspace.admin,
+        },
+      );
+      expect(sent.status).toBe(202);
+      return (sent.body as { seq: number }).seq;
+    };
+    const first = await ping();
+    await dispatchOnce(deps);
+    const second = await ping();
+    await fanOut(deps.db);
+    const missing = await ping();
+
+    const later = await heldTransaction(workspace);
+    const lockDelivery =
+      "SELECT event_seq FROM webhook_delivery WHERE event_seq = $1 FOR UPDATE";
+    receiver.respondWith([
+      {
+        status: 410,
+        beforeReplying: async () => {
+          await later.query(lockDelivery, [second]);
+        },
+      },
+    ]);
+    const recording = sendDue(deps);
+    settledBeforeTeardown(recording);
+    await untilWaitingOnALock(workspace, {
+      waiters: [recording],
+      blockedBy: later.pid,
+    });
+
+    const replay = send(
+      workspace.app,
+      "POST",
+      `/api/v1/webhooks/${hook.id}/replay`,
+      {
+        as: workspace.admin,
+        body: { fromSeq: first, toSeq: missing },
+      },
+    );
+    settledBeforeTeardown(replay);
+    await untilWaitingOnALock(workspace, {
+      waiters: [recording, replay],
+      atLeast: 2,
+    });
+    const earlier = await heldTransaction(workspace);
+    await earlier.query(`${lockDelivery} NOWAIT`, [first]);
+    await later.end("ROLLBACK");
+    expect(await recording).toBe(1);
+    await untilWaitingOnALock(workspace, {
+      waiters: [replay],
+      blockedBy: earlier.pid,
+    });
+    expect(
+      (await workspace.pool.query(`${lockDelivery} NOWAIT`, [second])).rowCount,
+    ).toBe(1);
+    await earlier.end("ROLLBACK");
+    expect(await replay).toMatchObject({ status: 202, body: { queued: 3 } });
+    expect((await subscription(workspace, hook.id)).disabledReason).toBe(
+      "gone",
+    );
+    expect(await deliveries(workspace, hook.id)).toMatchObject(
+      [missing, second, first].map((eventSeq) => ({
+        eventSeq,
+        state: "pending",
+        attempt: 0,
+        lastStatus: null,
+      })),
+    );
   });
 
   test("replay sends delivered events again with their original webhook-id", async () => {

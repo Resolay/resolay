@@ -2,7 +2,11 @@ import { createRoute, z } from "@hono/zod-openapi";
 import { DisplayName, Email, Handle, Password, User } from "./actors.ts";
 import { SsoProviderSummary } from "./identity-providers.ts";
 import { PageQuery, page } from "./pagination.ts";
-import { problemResponse, validationResponse } from "./problem.ts";
+import {
+  problemResponse,
+  retryAfterProblemResponse,
+  validationResponse,
+} from "./problem.ts";
 import {
   CreatedPersonalAccessToken,
   CreatePersonalAccessToken,
@@ -118,7 +122,7 @@ export const setupRoute = createRoute({
     400: validationResponse,
     403: problemResponse("The setup token is wrong."),
     404: problemResponse("Setup is already complete."),
-    429: problemResponse(
+    429: retryAfterProblemResponse(
       "Too many wrong setup tokens from this address. The `Retry-After` header gives the number of seconds to wait.",
     ),
   },
@@ -144,7 +148,7 @@ export const loginRoute = createRoute({
       "invalid-credentials: the email, password, or code is wrong, or the account may not sign in with a password. totp-required: the account has two-factor authentication on, so send the request again with `code`.",
     ),
     403: problemResponse("The origin does not match."),
-    429: problemResponse(
+    429: retryAfterProblemResponse(
       "Too many failed sign-ins from this address or for this email, or too many wrong codes for this account. Retry after the `Retry-After` header.",
     ),
   },

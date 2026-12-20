@@ -3,13 +3,29 @@ import {
   base32Decode,
   base32Encode,
   confirmedStep,
+  newRecoveryCodes,
   otpauthUri,
+  recoveryCodeCount,
   type TotpSecret,
   totpCode,
   totpStepAt,
 } from "../src/auth/totp.ts";
 
 const rfc6238Secret = Buffer.from("12345678901234567890") as TotpSecret;
+
+test("a repeated recovery code is drawn again until the batch contains ten distinct codes", () => {
+  const distinct = Array.from(
+    { length: recoveryCodeCount },
+    (_, index) => `aaaaaaaaa${String.fromCharCode(97 + index)}`,
+  );
+  const draws = distinct.flatMap((code) => [code, code]).values();
+  const codes = newRecoveryCodes(() => {
+    const draw = draws.next();
+    if (draw.done) throw new Error("Expected one draw per candidate");
+    return draw.value;
+  });
+  expect(codes).toEqual(distinct);
+});
 
 test.each([
   [59, "287082"],
