@@ -463,16 +463,21 @@ export const oauthDecisionRoute = createRoute({
 
 export const oauthConsentPagePath = "/oauth/consent";
 
+export const OAuthClientSummary = z
+  .object({
+    id: z.string(),
+    name: z.string(),
+    host: z.string().nullable().openapi({
+      description:
+        "The host of the client's metadata document, or `null` for a registered client.",
+    }),
+  })
+  .openapi("OAuthClientSummary");
+export type OAuthClientSummary = z.infer<typeof OAuthClientSummary>;
+
 export const OAuthConsent = z
   .object({
-    client: z.object({
-      id: z.string(),
-      name: z.string(),
-      host: z.string().nullable().openapi({
-        description:
-          "The host of the client's metadata document, or `null` for a registered client.",
-      }),
-    }),
+    client: OAuthClientSummary,
     redirectHost: z.string().openapi({
       description:
         "The host the approval is sent to, or the scheme of a private-use redirect URI.",
@@ -517,5 +522,75 @@ export const getOAuthConsentRoute = createRoute({
     404: problemResponse(
       "The sealed request is malformed, expired, made for another person, or its client is gone.",
     ),
+  },
+});
+
+export const OAuthGrantId = z
+  .uuid()
+  .brand<"OAuthGrantId">()
+  .openapi("OAuthGrantId");
+export type OAuthGrantId = z.infer<typeof OAuthGrantId>;
+
+export const OAuthGrant = z
+  .object({
+    id: OAuthGrantId,
+    client: OAuthClientSummary,
+    resource: z.enum(mcpEndpoints).openapi({
+      description: "The MCP endpoint the grant's tokens work on.",
+    }),
+    scopes: z.array(OAuthScopeName).openapi({
+      description:
+        "`read` for **Read only**, `read` and `write` for **Full access**.",
+      example: ["read", "write"],
+    }),
+    createdAt: z.iso.datetime().openapi({
+      description: "When the person approved the client.",
+    }),
+    lastUsedAt: z.iso.datetime().nullable().openapi({
+      description:
+        "When an access token of the grant was last used, or `null` before the first use.",
+    }),
+  })
+  .openapi("OAuthGrant", {
+    description:
+      "An MCP client's access to the person's account, from one approval of OAuth sign-in.",
+  });
+export type OAuthGrant = z.infer<typeof OAuthGrant>;
+
+export const listOAuthGrantsRoute = createRoute({
+  method: "get",
+  path: "/api/v1/me/oauth-grants",
+  operationId: "listOAuthGrants",
+  security: sessionOnly,
+  responses: {
+    200: {
+      description:
+        "The caller's grants, newest first. A grant is listed while it holds an unexpired code or refresh token, so up to 25 days after its newest refresh token was issued.",
+      content: {
+        "application/json": {
+          schema: z.object({ data: z.array(OAuthGrant) }),
+        },
+      },
+    },
+    401: unauthenticatedResponse,
+    403: sessionOnlyResponse,
+  },
+});
+
+export const revokeOAuthGrantRoute = createRoute({
+  method: "delete",
+  path: "/api/v1/me/oauth-grants/{id}",
+  operationId: "revokeOAuthGrant",
+  security: sessionOnly,
+  request: { params: z.object({ id: OAuthGrantId }) },
+  responses: {
+    204: {
+      description:
+        "The grant is ended with every code and token of it, as when the client revokes one of its tokens, and `oauthRevoke` is recorded.",
+    },
+    400: validationResponse,
+    401: unauthenticatedResponse,
+    403: sessionOnlyResponse,
+    404: problemResponse("No such grant belongs to the caller."),
   },
 });

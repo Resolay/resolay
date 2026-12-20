@@ -1077,27 +1077,7 @@
         "type": "object",
         "properties": {
           "client": {
-            "type": "object",
-            "properties": {
-              "id": {
-                "type": "string"
-              },
-              "name": {
-                "type": "string"
-              },
-              "host": {
-                "type": [
-                  "string",
-                  "null"
-                ],
-                "description": "The host of the client's metadata document, or `null` for a registered client."
-              }
-            },
-            "required": [
-              "id",
-              "name",
-              "host"
-            ]
+            "$ref": "#/components/schemas/OAuthClientSummary"
           },
           "redirectHost": {
             "type": "string",
@@ -1147,6 +1127,89 @@
           "resource",
           "access"
         ]
+      },
+      "OAuthClientSummary": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "host": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The host of the client's metadata document, or `null` for a registered client."
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "host"
+        ]
+      },
+      "OAuthGrant": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/OAuthGrantId"
+          },
+          "client": {
+            "$ref": "#/components/schemas/OAuthClientSummary"
+          },
+          "resource": {
+            "type": "string",
+            "enum": [
+              "/mcp",
+              "/mcp/readonly"
+            ],
+            "description": "The MCP endpoint the grant's tokens work on."
+          },
+          "scopes": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "read",
+                "write"
+              ]
+            },
+            "description": "`read` for **Read only**, `read` and `write` for **Full access**.",
+            "example": [
+              "read",
+              "write"
+            ]
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the person approved the client."
+          },
+          "lastUsedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When an access token of the grant was last used, or `null` before the first use."
+          }
+        },
+        "required": [
+          "id",
+          "client",
+          "resource",
+          "scopes",
+          "createdAt",
+          "lastUsedAt"
+        ],
+        "description": "An MCP client's access to the person's account, from one approval of OAuth sign-in."
+      },
+      "OAuthGrantId": {
+        "type": "string",
+        "format": "uuid"
       },
       "TotpStatus": {
         "type": "object",
@@ -12142,6 +12205,130 @@
           },
           "404": {
             "description": "The sealed request is malformed, expired, made for another person, or its client is gone.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/api/v1/me/oauth-grants": {
+      "get": {
+        "operationId": "listOAuthGrants",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The caller's grants, newest first. A grant is listed while it holds an unexpired code or refresh token, so up to 25 days after its newest refresh token was issued.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/OAuthGrant"
+                      }
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is an agent or used a token instead of a session, or the origin does not match.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/api/v1/me/oauth-grants/{id}": {
+      "delete": {
+        "operationId": "revokeOAuthGrant",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "$ref": "#/components/schemas/OAuthGrantId"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The grant is ended with every code and token of it, as when the client revokes one of its tokens, and `oauthRevoke` is recorded."
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is an agent or used a token instead of a session, or the origin does not match.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such grant belongs to the caller.",
             "content": {
               "application/problem+json": {
                 "schema": {

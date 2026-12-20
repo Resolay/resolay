@@ -74,6 +74,7 @@ import {
 import {
   authorizationServerMetadataRoute,
   getOAuthConsentRoute,
+  listOAuthGrantsRoute,
   mcpReadOnlyResourceMetadataRoute,
   mcpResourceMetadataRoute,
   oauthAuthorizeRoute,
@@ -81,6 +82,7 @@ import {
   oauthRegisterRoute,
   oauthRevokeRoute,
   oauthTokenRoute,
+  revokeOAuthGrantRoute,
 } from "./oauth.ts";
 import {
   bodyTooLargeResponse,
@@ -220,6 +222,8 @@ export const contractRoutes = [
   linkIdentityRoute,
   unlinkIdentityRoute,
   getOAuthConsentRoute,
+  listOAuthGrantsRoute,
+  revokeOAuthGrantRoute,
   getTotpRoute,
   startTotpEnrollmentRoute,
   enableTotpRoute,
