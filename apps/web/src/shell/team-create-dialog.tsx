@@ -7,12 +7,13 @@ import {
 import { isProblem } from "@resolay/sdk";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useRef, useState } from "react";
-import { api, projectsQuery } from "../api.ts";
+import { api } from "../api.ts";
 import { errorAt, fieldErrors } from "../forms.ts";
 import { Button } from "../ui/button.tsx";
 import { DialogContent } from "../ui/dialog.tsx";
 import { ErrorAlert } from "../ui/form-alert.tsx";
 import { TextField } from "../ui/text-field.tsx";
+import { showCreatedTeam, teamCreateSession } from "./team-create-cache.ts";
 
 const keyRule = ProjectKey.safeParse("").error?.issues[0]?.message ?? "";
 
@@ -34,15 +35,16 @@ export function TeamCreateDialog({
   const keyRef = useRef<HTMLInputElement>(null);
   const submitting = useRef(false);
   const create = useMutation({
-    mutationFn: (body: { name: string; key: ProjectKey }) =>
-      api.request(createProjectRoute, { body }),
-    onSuccess: async (team) => {
-      await queryClient.invalidateQueries({ queryKey: projectsQuery.queryKey });
-      queryClient.setQueryData(projectsQuery.queryKey, (teams) => [
-        ...(teams ?? []).filter((existing) => existing.id !== team.id),
-        team,
-      ]);
-      onCreated(team.key);
+    mutationFn: ({
+      body,
+    }: {
+      body: { name: string; key: ProjectKey };
+      sessionIsCurrent: () => boolean;
+    }) => api.request(createProjectRoute, { body }),
+    onSuccess: (team, { sessionIsCurrent }) => {
+      showCreatedTeam(queryClient, team, sessionIsCurrent, () =>
+        onCreated(team.key),
+      );
     },
     onError: (error) => {
       const errors = fieldErrors(error);
@@ -82,7 +84,10 @@ export function TeamCreateDialog({
       return;
     }
     submitting.current = true;
-    create.mutate({ name: parsedName.data, key: parsedKey.data });
+    create.mutate({
+      body: { name: parsedName.data, key: parsedKey.data },
+      sessionIsCurrent: teamCreateSession(queryClient),
+    });
   }
   return (
     <DialogContent

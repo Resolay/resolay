@@ -233,7 +233,26 @@ test("a member without teams can create the first team and then create tasks", a
     page.getByRole("button", { name: "Create new task" }),
   ).toBeEnabled();
   await page.getByRole("button", { name: "Create new task" }).click();
-  await expect(page.getByRole("dialog", { name: "New task" })).toBeVisible();
+  const task = page.getByRole("dialog", { name: "New task" });
+  await expect(task).toBeVisible();
+  await task
+    .getByRole("combobox", { name: "Team" })
+    .selectOption({ label: "First team" });
+  await expect(task.getByRole("combobox", { name: "Team" })).not.toHaveValue(
+    "",
+  );
+  await task.getByRole("textbox", { name: "Title" }).fill("First task");
+  const taskResponse = page.waitForResponse(
+    (result) =>
+      result.request().method() === "POST" &&
+      new URL(result.url()).pathname === "/api/v1/tasks",
+  );
+  await task.getByRole("button", { name: "Create task" }).click();
+  const createdTask = await taskResponse;
+  expect(createdTask.status()).toBe(201);
+  expect((await createdTask.json()).task.identifier).toMatch(
+    new RegExp(`^${fresh}-[0-9]+$`),
+  );
 });
 
 test("creates a team using the keyboard from the command menu", async ({

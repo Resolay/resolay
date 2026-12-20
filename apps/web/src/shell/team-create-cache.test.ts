@@ -1,0 +1,117 @@
+import type { Project } from "@resolay/schema";
+import { QueryClient, QueryObserver } from "@tanstack/react-query";
+import { afterEach, expect, test, vi } from "vitest";
+import { meQuery, projectsQuery } from "../api.ts";
+import {
+  loadCurrentTeams,
+  showCreatedTeam,
+  teamCreateSession,
+} from "./team-create-cache.ts";
+
+const team = { id: "team", key: "TEAM", name: "Team" } as Project;
+
+afterEach(() => vi.unstubAllGlobals());
+
+test("a saved team list is not accepted as a current server list", async () => {
+  vi.stubGlobal("location", {
+    href: "https://resolay.example.test/",
+    origin: "https://resolay.example.test",
+  });
+  vi.stubGlobal("navigator", {
+    onLine: true,
+    serviceWorker: { controller: {} },
+  });
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(
+      async () =>
+        new Response(JSON.stringify({ data: [], nextCursor: null }), {
+          status: 200,
+          headers: {
+            "content-type": "application/json",
+            "resolay-saved-answer": "server",
+          },
+        }),
+    ),
+  );
+  await expect(loadCurrentTeams()).rejects.toThrow("Saved team list");
+});
+
+test("a stalled team members request does not delay navigation or trigger another request", async () => {
+  const client = new QueryClient();
+  client.setQueryData(meQuery.queryKey, { id: "first" } as never);
+  const request = vi.fn(() => new Promise<never>(() => {}));
+  const observer = new QueryObserver(client, {
+    queryKey: ["projects", "OLD", "members"],
+    queryFn: request,
+  });
+  const unsubscribe = observer.subscribe(() => {});
+  const navigate = vi.fn();
+  showCreatedTeam(client, team, teamCreateSession(client), navigate, () =>
+    Promise.reject(new Error("Unavailable")),
+  );
+  expect(navigate).toHaveBeenCalledOnce();
+  expect(request).toHaveBeenCalledOnce();
+  expect(client.getQueryData(projectsQuery.queryKey)).toEqual([team]);
+  unsubscribe();
+});
+
+test("a creation response after the session changes leaves the new session untouched", () => {
+  const client = new QueryClient();
+  client.setQueryData(meQuery.queryKey, { id: "first" } as never);
+  const session = teamCreateSession(client);
+  client.clear();
+  client.setQueryData(meQuery.queryKey, { id: "second" } as never);
+  const navigate = vi.fn();
+  const refresh = vi.fn();
+  showCreatedTeam(client, team, session, navigate, refresh);
+  expect(client.getQueryData(projectsQuery.queryKey)).toBeUndefined();
+  expect(navigate).not.toHaveBeenCalled();
+  expect(refresh).not.toHaveBeenCalled();
+});
+
+test("a current list replaces the seed and an existing entry is never overwritten", async () => {
+  const client = new QueryClient();
+  client.setQueryData(meQuery.queryKey, { id: "first" } as never);
+  const existing = { ...team, name: "Existing" };
+  client.setQueryData(projectsQuery.queryKey, [existing]);
+  let resolve!: (teams: Project[]) => void;
+  const refresh = new Promise<Project[]>((done) => {
+    resolve = done;
+  });
+  const navigate = vi.fn();
+  showCreatedTeam(
+    client,
+    team,
+    teamCreateSession(client),
+    navigate,
+    () => refresh,
+  );
+  expect(navigate).toHaveBeenCalledOnce();
+  expect(client.getQueryData(projectsQuery.queryKey)).toEqual([existing]);
+  resolve([]);
+  await refresh;
+  expect(client.getQueryData(projectsQuery.queryKey)).toEqual([]);
+});
+
+test("a refresh that arrives after a session change cannot replace the new list", async () => {
+  const client = new QueryClient();
+  client.setQueryData(meQuery.queryKey, { id: "first" } as never);
+  let resolve!: (teams: Project[]) => void;
+  const refresh = new Promise<Project[]>((done) => {
+    resolve = done;
+  });
+  showCreatedTeam(
+    client,
+    team,
+    teamCreateSession(client),
+    () => {},
+    () => refresh,
+  );
+  client.clear();
+  client.setQueryData(meQuery.queryKey, { id: "first" } as never);
+  client.setQueryData(projectsQuery.queryKey, []);
+  resolve([team]);
+  await refresh;
+  expect(client.getQueryData(projectsQuery.queryKey)).toEqual([]);
+});
