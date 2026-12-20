@@ -12,7 +12,7 @@ export function MenuContent({
     <DropdownMenu.Portal>
       <DropdownMenu.Content
         sideOffset={4}
-        className={`z-50 min-w-48 rounded-lg border border-line bg-surface p-1 text-[13px] shadow-lg ${className}`}
+        className={`z-50 max-h-(--radix-dropdown-menu-content-available-height) min-w-48 overflow-y-auto rounded-lg border border-line bg-surface p-1 text-[13px] shadow-lg ${className}`}
         {...props}
       />
     </DropdownMenu.Portal>
@@ -20,7 +20,7 @@ export function MenuContent({
 }
 
 export const menuItem =
-  "flex h-8 cursor-default select-none items-center gap-2 rounded-md px-2 text-ink outline-none data-highlighted:bg-hover";
+  "flex h-8 cursor-default select-none items-center gap-2 rounded-md px-2 text-ink focus-visible:-outline-offset-2 data-highlighted:bg-hover";
 
 export function MenuItem({
   className = "",

@@ -13,7 +13,10 @@ import { admin } from "./instance.ts";
 import { signIn } from "./sign-in.ts";
 import { holdingSignInPolicy } from "./sign-in-policy-lock.ts";
 import { expect, fromItsOwnAddress, type Page, test } from "./test.ts";
+import { unrecorded } from "./unrecorded.ts";
 import { openSettings } from "./workspace-menu.ts";
+
+test.use(unrecorded);
 
 async function openSecurity(page: Page) {
   await signIn(page, admin);

@@ -5,7 +5,7 @@ const timeFormat = new Intl.DateTimeFormat(undefined, {
 
 export function When({
   at,
-  className = "text-ink-faint",
+  className = "text-ink-muted",
 }: {
   at: string;
   className?: string;

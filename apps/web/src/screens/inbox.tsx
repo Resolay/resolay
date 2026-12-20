@@ -171,7 +171,7 @@ export function InboxScreen() {
       <div className="flex items-baseline gap-2 px-2">
         <h1 className="text-base font-semibold">Inbox</h1>
         <span className="text-ink-muted">{items.length}</span>
-        <label className="ml-auto flex items-center gap-2 text-[13px] text-ink-muted">
+        <label className="ml-auto flex min-h-6 items-center gap-2 text-[13px] text-ink-muted">
           <input
             type="checkbox"
             checked={showSnoozed}
@@ -250,28 +250,28 @@ function InboxRow({
             </>
           ) : null}
         </span>
-        <span className="grid min-w-0 flex-1 grid-cols-1 gap-0.5">
-          <span className="flex items-baseline gap-3">
-            <span className="w-20 shrink-0 font-mono text-xs text-ink-muted">
-              {item.task.identifier}
-            </span>
-            <span
-              className={`min-w-0 flex-1 truncate ${unread ? "font-medium" : ""}`}
-            >
-              {item.task.title}
-            </span>
-            <When at={item.createdAt} />
+        <span className="flex min-w-0 flex-1 flex-col gap-0.5 md:grid md:grid-cols-[minmax(0,1fr)_auto] md:items-baseline md:gap-x-3">
+          <span className={`min-w-0 truncate ${unread ? "font-medium" : ""}`}>
+            {item.task.title}
           </span>
-          <span className="flex items-baseline gap-2 text-ink-muted">
-            <span className="shrink-0">{inboxSentence(item)}</span>
-            <span className="min-w-0 flex-1 truncate text-ink-faint">
-              {item.comment?.excerpt}
-            </span>
+          <span className="flex min-w-0 flex-wrap items-baseline gap-x-2 text-ink-muted [overflow-wrap:anywhere] md:col-span-2 md:row-start-2">
+            <span>{inboxSentence(item)}</span>
+            {item.comment?.excerpt ? (
+              <span className="min-w-0 grow basis-32 truncate">
+                {item.comment.excerpt}
+              </span>
+            ) : null}
             {item.snoozedUntilAt === null ? null : (
-              <span className="shrink-0 text-xs">
+              <span className="text-xs">
                 Snoozed until <When at={item.snoozedUntilAt} />
               </span>
             )}
+          </span>
+          <span className="flex shrink-0 items-baseline gap-3 md:col-start-2 md:row-start-1">
+            <span className="font-mono text-xs text-ink-muted">
+              {item.task.identifier}
+            </span>
+            <When at={item.createdAt} />
           </span>
         </span>
       </Link>

@@ -1,5 +1,6 @@
 import { randomInt } from "node:crypto";
 import { fileURLToPath } from "node:url";
+import { passphrases } from "./passphrases.ts";
 
 export const serverEntry = fileURLToPath(
   new URL("../../server/dist/cli/main.js", import.meta.url),
@@ -26,11 +27,15 @@ export const secretKeyVariable = "RESOLAY_E2E_SECRET_KEY";
 
 export const databaseUrlVariable = "RESOLAY_E2E_DATABASE_URL";
 
+export const runVariable = "RESOLAY_E2E_RUN";
+
 export const workspaceName = "Acme";
+
+export const workspaceSetupLock = "the workspace setup";
 
 export const admin = {
   displayName: "Ada Admin",
   handle: "ada",
   email: "ada@example.test",
-  password: "correct horse battery staple",
+  password: passphrases.admin,
 };

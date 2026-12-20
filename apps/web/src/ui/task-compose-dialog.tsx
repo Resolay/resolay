@@ -239,7 +239,7 @@ export function TaskComposeDialog({
                   : (event.target.value as ProjectId),
               )
             }
-            className="h-7 max-w-56 truncate rounded-md border border-line bg-surface px-2 text-[13px] font-medium text-ink aria-invalid:border-danger"
+            className="h-7 max-w-56 truncate rounded-md border border-field-boundary bg-surface px-2 text-[13px] font-medium text-ink aria-invalid:border-danger"
           >
             <option value="">Choose a project</option>
             {projects.map((each) => (
@@ -262,53 +262,62 @@ export function TaskComposeDialog({
           {problems.projectId}
         </p>
       )}
-      <form ref={formRef} noValidate onSubmit={submit} className="grid gap-3">
-        <div data-field="title">
-          <TextField
-            label="Title"
-            value={draft.title}
-            onChange={(event) => edit({ title: event.target.value })}
-            maxLength={500}
-            autoComplete="off"
-            error={problems.title}
-          />
-        </div>
-        <div data-field="description">
-          <Suspense fallback={<div className="min-h-24" />}>
-            {project === null ? (
-              <DescriptionEditor
-                mentions={noMentions}
-                draft={draft}
-                error={problems.description}
-                edit={edit}
-                onSubmit={() => formRef.current?.requestSubmit()}
-              />
-            ) : (
-              <ProjectDescription
-                key={project.id}
+      <form
+        ref={formRef}
+        noValidate
+        onSubmit={submit}
+        className="-mx-4 flex min-h-0 flex-col gap-2"
+      >
+        <div className="grid min-h-0 scroll-py-2 gap-3 overflow-y-auto px-4 pb-1 [scrollbar-gutter:stable]">
+          <div data-field="title">
+            <TextField
+              label="Title"
+              value={draft.title}
+              onChange={(event) => edit({ title: event.target.value })}
+              maxLength={500}
+              autoComplete="off"
+              error={problems.title}
+            />
+          </div>
+          <div data-field="description">
+            <Suspense fallback={<div className="min-h-24" />}>
+              {project === null ? (
+                <DescriptionEditor
+                  mentions={noMentions}
+                  draft={draft}
+                  error={problems.description}
+                  edit={edit}
+                  onSubmit={() => formRef.current?.requestSubmit()}
+                />
+              ) : (
+                <ProjectDescription
+                  key={project.id}
+                  project={project}
+                  draft={draft}
+                  error={problems.description}
+                  edit={edit}
+                  onSubmit={() => formRef.current?.requestSubmit()}
+                />
+              )}
+            </Suspense>
+          </div>
+          {project === null ? (
+            noPropertiesYet
+          ) : (
+            <Suspense fallback={noPropertiesYet}>
+              <ProjectProperties
                 project={project}
                 draft={draft}
-                error={problems.description}
+                problems={problems}
                 edit={edit}
-                onSubmit={() => formRef.current?.requestSubmit()}
               />
-            )}
-          </Suspense>
+            </Suspense>
+          )}
         </div>
-        {project === null ? (
-          noPropertiesYet
-        ) : (
-          <Suspense fallback={noPropertiesYet}>
-            <ProjectProperties
-              project={project}
-              draft={draft}
-              problems={problems}
-              edit={edit}
-            />
-          </Suspense>
-        )}
-        <ErrorAlert error={unplacedError} />
-        <div className="flex flex-wrap items-center gap-2 pt-1">
+        <div className="px-4 empty:hidden">
+          <ErrorAlert error={unplacedError} />
+        </div>
+        <div className="flex flex-wrap items-center gap-2 px-4">
           {hasContent(draft) ? (
             <Button
               variant="ghost"

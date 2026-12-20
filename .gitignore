@@ -4,6 +4,7 @@ docs/.vitepress/cache/
 *.tsbuildinfo
 test-results/
 playwright-report/
+apps/web/captures/
 .env
 .claude/settings.local.json
 .claude/worktrees/
