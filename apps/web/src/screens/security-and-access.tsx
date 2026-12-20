@@ -41,6 +41,7 @@ import {
   totpQuery,
 } from "../api.ts";
 import { fieldErrors, textOf } from "../forms.ts";
+import { accessChoices } from "../oauth-access.ts";
 import {
   type Access,
   createKeyBody,
@@ -78,7 +79,6 @@ import {
 } from "../ui/two-factor.tsx";
 import { useInvalidatingWrite } from "../ui/use-invalidating-write.ts";
 import { When } from "../ui/when.tsx";
-import { accessChoices } from "./oauth-consent.tsx";
 
 export type LinkResultSearch = { link?: string; result?: IdentityLinkResult };
 
