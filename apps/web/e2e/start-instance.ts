@@ -48,12 +48,18 @@ type InstanceOptions = {
   port: number | "any";
   publicUrl: URL;
   setupToken: string;
+  extraCaCerts?: string;
 };
 
 function startServer(
   databaseUrl: string,
   secretKey: string,
-  { port, publicUrl, setupToken }: InstanceOptions & { port: number },
+  {
+    port,
+    publicUrl,
+    setupToken,
+    extraCaCerts,
+  }: InstanceOptions & { port: number },
 ): {
   process: ChildProcess;
   output: () => string;
@@ -62,6 +68,9 @@ function startServer(
   const server = spawn(process.execPath, [serverEntry, "serve"], {
     env: {
       ...process.env,
+      ...(extraCaCerts === undefined
+        ? {}
+        : { NODE_EXTRA_CA_CERTS: extraCaCerts }),
       DATABASE_URL: databaseUrl,
       RESOLAY_PUBLIC_URL: publicUrl.origin,
       RESOLAY_SETUP_TOKEN: setupToken,

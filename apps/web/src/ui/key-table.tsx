@@ -10,9 +10,11 @@ const wraps = {
 
 export function KeyTable({
   columns,
+  actions = true,
   children,
 }: {
   columns: readonly string[];
+  actions?: boolean;
   children: ReactNode;
 }) {
   return (
@@ -25,9 +27,11 @@ export function KeyTable({
                 {column}
               </th>
             ))}
-            <th role="columnheader" scope="col" className={cell}>
-              <span className="sr-only">Actions</span>
-            </th>
+            {actions && (
+              <th role="columnheader" scope="col" className={cell}>
+                <span className="sr-only">Actions</span>
+              </th>
+            )}
           </tr>
         </thead>
         <tbody role="rowgroup">{children}</tbody>

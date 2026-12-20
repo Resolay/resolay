@@ -332,7 +332,7 @@ export function registerMcpRoutes(
       if (authorization === undefined) {
         return unauthenticated(c, challenge);
       }
-      const caller = await callerOfBearer(db, authorization, endpoint);
+      const caller = await callerOfBearer(db, authorization, endpoint, "mcp");
       if (!caller) {
         return unauthenticated(c, `${challenge}, error="invalid_token"`);
       }

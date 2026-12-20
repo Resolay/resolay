@@ -11,16 +11,20 @@ import {
 } from "@modelcontextprotocol/sdk/types.js";
 import { createMcpServer } from "@resolay/mcp";
 import {
+  Label,
   ListedTask,
   type McpEndpoint,
+  Me,
   page,
   problemType,
+  scopesHeldBy,
   sessionCookieName,
   TaskWriteResult,
   Timeline,
 } from "@resolay/schema";
 import { createClient } from "@resolay/sdk";
 import { describe, expect, onTestFinished, test, vi } from "vitest";
+import { mcpClientOptionsFromEnv } from "../../../packages/cli/src/mcp-client.ts";
 import { base62Length, sha256 } from "../src/auth/secrets.ts";
 import { listen, publicUrl, send, sendForm, type TestApp } from "./client.ts";
 import {
@@ -200,11 +204,36 @@ async function mcpRequestFixture() {
 
 const personScopes = ["read", "tasks:write", "comments:write"];
 
+test.each([
+  { RESOLAY_TOKEN: "fixture-token" },
+  {
+    RESOLAY_CLIENT_ID: "fixture-agent",
+    RESOLAY_CLIENT_SECRET: "fixture-secret",
+  },
+])(
+  "the stdio client options set the MCP header with credentials %j",
+  (credentials) => {
+    const options = mcpClientOptionsFromEnv({
+      ...credentials,
+      RESOLAY_URL: "https://resolay.example.test",
+      RESOLAY_HEADERS: "ReSoLaY-ClIeNt=other,X-Fixture=value",
+    });
+    expect(options.headers).toEqual({
+      "resolay-client": "mcp",
+      "x-fixture": "value",
+    });
+  },
+);
+
 const missingId = "00000000-0000-7000-8000-000000000000";
 
 type WriteTarget = { projectId: string; taskId: string };
 
-async function taskOf({ workspace, mia, project }: Team): Promise<string> {
+async function taskOf({
+  workspace,
+  mia,
+  project,
+}: Pick<Team, "workspace" | "mia" | "project">): Promise<string> {
   const created = await send(workspace.app, "POST", "/api/v1/tasks", {
     as: mia.credentials,
     body: { projectId: project.id, title: "Parse the fixtures" },
@@ -221,6 +250,191 @@ async function tasksOf({ workspace }: Team): Promise<ListedTask[]> {
 }
 
 describe("the MCP tools over Streamable HTTP", { timeout: 20_000 }, () => {
+  test("stdio sends the MCP header and an admin key loses the admin and webhook scopes", async () => {
+    const workspace = await setUpWorkspace();
+    const { app, admin } = workspace;
+    const key = await personalToken(workspace, admin, [
+      ...scopesHeldBy("admin"),
+    ]);
+    const stdio = await connected(
+      new StdioClientTransport({
+        command: process.execPath,
+        args: ["--conditions=@resolay/source", cliMain, "mcp"],
+        env: { RESOLAY_URL: await listen(app), RESOLAY_TOKEN: key.secret },
+        stderr: "pipe",
+      }),
+    );
+    const me = await send(app, "GET", "/api/v1/me", { as: key });
+    expect(me.body).toMatchObject({
+      role: "admin",
+      scopes: [...scopesHeldBy("admin")],
+    });
+    expect(await call(stdio, "whoami")).toMatchObject({
+      structuredContent: { role: "admin", scopes: personScopes },
+    });
+  });
+
+  test("save_task_label denies the workspace-admin override and allows a project admin", async () => {
+    const { workspace, mia } = await team();
+    const { app, admin } = workspace;
+    const project = await createProject(workspace, mia.credentials, "OPS");
+    const key = await personalToken(workspace, admin, [
+      ...scopesHeldBy("admin"),
+    ]);
+    const fields = { name: "Review", color: "#82868e" };
+    const created = await send(app, "POST", "/api/v1/labels", {
+      as: mia.credentials,
+      body: { ...fields, projectId: project.id },
+    });
+    expect(created.status).toBe(201);
+    const { id } = Label.parse(created.body);
+    const workspaceLabel = { ...fields, name: "Workspace review" };
+    const edit = { name: "Reviewed" };
+
+    for (const args of [workspaceLabel, { id, ...edit }]) {
+      const response = await post(
+        app,
+        "/mcp",
+        bearer(key.secret),
+        toolCall("save_task_label", args),
+      );
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({
+        result: {
+          isError: true,
+          structuredContent: { status: 403, type: problemType("forbidden") },
+        },
+      });
+    }
+    expect(
+      (
+        await send(app, "POST", "/api/v1/labels", {
+          as: key,
+          body: workspaceLabel,
+        })
+      ).status,
+    ).toBe(201);
+    expect(
+      (
+        await send(app, "PATCH", `/api/v1/labels/${id}`, {
+          as: key,
+          body: edit,
+        })
+      ).status,
+    ).toBe(200);
+
+    const me = await send(app, "GET", "/api/v1/me", { as: key });
+    const actorId = Me.parse(me.body).id;
+    await setMember(workspace, project.key, actorId, "admin", mia.credentials);
+    const allowed = await post(
+      app,
+      "/mcp",
+      bearer(key.secret),
+      toolCall("save_task_label", { id, name: "Accepted" }),
+    );
+    expect(allowed.status).toBe(200);
+    expect(await allowed.json()).toMatchObject({
+      result: { structuredContent: { id, name: "Accepted" } },
+    });
+  });
+
+  test.each(mcpEndpoints)(
+    "%s keeps the admin's real identity and project and task reads",
+    async (endpoint) => {
+      const { workspace, mia } = await team();
+      const { app, admin } = workspace;
+      const project = await createProject(workspace, mia.credentials, "OPS");
+      const taskId = await taskOf({ workspace, mia, project });
+      const key = await personalToken(workspace, admin, [
+        ...scopesHeldBy("admin"),
+      ]);
+      const whoami = await post(app, endpoint, bearer(key.secret), callWhoami);
+      expect(whoami.status).toBe(200);
+      const { result } = (await whoami.json()) as { result: CallToolResult };
+      const identity = Me.parse(result.structuredContent);
+      expect(identity).toMatchObject({ role: "admin", scopes: personScopes });
+      expect(identity.projects).not.toContainEqual(
+        expect.objectContaining({ id: project.id }),
+      );
+
+      const comparisons = [
+        [
+          "list_projects",
+          {},
+          "/api/v1/projects",
+          { id: project.id, myRole: null },
+        ],
+        ["list_tasks", {}, "/api/v1/tasks", { identifier: taskId }],
+        [
+          "get_user",
+          { query: identity.id },
+          `/api/v1/actors/${identity.id}`,
+          null,
+        ],
+      ] as const;
+      for (const [tool, args, path, expectedRow] of comparisons) {
+        const rest = await send(app, "GET", path, { as: key });
+        expect(rest.status).toBe(200);
+        if (expectedRow) {
+          expect(rest.body).toMatchObject({
+            data: expect.arrayContaining([
+              expect.objectContaining(expectedRow),
+            ]),
+          });
+        }
+        const mcp = await post(
+          app,
+          endpoint,
+          bearer(key.secret),
+          toolCall(tool, args),
+        );
+        expect(mcp.status).toBe(200);
+        expect(await mcp.json()).toMatchObject({
+          result: { structuredContent: rest.body },
+        });
+      }
+    },
+  );
+
+  test("an admin's MCP client can still save tasks and comments in a project they have not joined", async () => {
+    const { workspace, mia } = await team();
+    const { app, admin } = workspace;
+    const project = await createProject(workspace, mia.credentials, "OPS");
+    const key = await personalToken(workspace, admin, [
+      ...scopesHeldBy("admin"),
+    ]);
+    const saved = await post(
+      app,
+      "/mcp",
+      bearer(key.secret),
+      toolCall("save_task", {
+        projectId: project.id,
+        title: "Review the plan",
+      }),
+    );
+    expect(saved.status).toBe(200);
+    const { result } = (await saved.json()) as { result: CallToolResult };
+    const { task } = TaskWriteResult.parse(result.structuredContent);
+    expect(task).toMatchObject({
+      projectId: project.id,
+      title: "Review the plan",
+    });
+
+    const comment = await post(
+      app,
+      "/mcp",
+      bearer(key.secret),
+      toolCall("save_comment", {
+        taskId: task.identifier,
+        body: "Reviewed",
+      }),
+    );
+    expect(comment.status).toBe(200);
+    expect(await comment.json()).toMatchObject({
+      result: { structuredContent: { body: "Reviewed" } },
+    });
+  });
+
   test("/mcp lists the same tools with the same input schemas as resolay mcp over stdio", async () => {
     const { workspace, asMia } = await team();
     const url = await listen(workspace.app);

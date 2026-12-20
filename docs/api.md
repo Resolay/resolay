@@ -10,6 +10,18 @@
 
 Token scopes are `read`, `tasks:write`, `comments:write`, `webhooks:manage`, and `admin`. A token never holds a scope its user lacks. `GET /api/v1/me` answers the caller, a person or an agent, with the `scopes` of the credentials it sent and the `projects` it has joined. Failed sign-ins are limited within any 15 minutes: 10 for one email from one address, 30 for one email from any address, and 100 from one address across all emails. For these limits, an IPv6 address stands for its whole /64. Client authentications at `/oauth/token` have the same three limits for a client ID, counted apart from sign-ins. Past a limit the server answers `429` with `Retry-After` until the oldest counted failure is 15 minutes old, without checking the password or secret.
 
+### Administrative automation
+
+Use the REST API with a human workspace admin's personal API key. A key must name at least one scope. Include `admin` for routes that require it and `webhooks:manage` for webhook subscriptions under `/api/v1/webhooks`. Only workspace admins can create personal keys with those scopes. Demotion removes `admin` and `webhooks:manage` from the key's effective scopes on the next request. Revocation or account deactivation makes the key answer `401 unauthenticated` on the next request.
+
+These administrative actions require a signed-in browser session and answer `403 session-required` to a personal key holding `admin`:
+
+- Reset a person's two-factor authentication with `DELETE /api/v1/users/{id}/totp`.
+- Rotate an agent's client secret with `POST /api/v1/agents/{id}/rotate-secret`.
+- Revoke an agent's access token with `DELETE /api/v1/agents/{id}/tokens/{tokenId}`.
+
+The same session requirement applies to creating or revoking a personal key, opening OAuth consent or listing or revoking authorized applications, starting an identity link or unlinking an identity, changing your own two-factor authentication or regenerating recovery codes, and creating or testing a push subscription. Every key gets `403 session-required`.
+
 ## Rate limits
 
 Every request to a path under `/api/v1/` or `/oauth/` counts against an hourly limit. A path that differs only by letter case or repeated slashes, such as `/API/v1/me`, `/api/V1/me`, or `/api//v1/me`, is counted once. If it still begins with lowercase `/api/`, the API answers with its `404` problem. If it does not, the web app serves its page for a `GET` or `HEAD` when installed, and the server answers `404` otherwise. A request over the limit gets `429` before any of these. A request refused for its `Origin` counts as well.

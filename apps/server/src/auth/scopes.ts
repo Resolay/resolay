@@ -8,6 +8,18 @@ export function isWorkspaceAdmin(actor: Actor): boolean {
   return holderOf(actor) === "admin";
 }
 
+export type WorkspaceAuthority = "full" | "mcp";
+
+export function canManageWorkspace({
+  actor,
+  authority,
+}: {
+  actor: Actor;
+  authority: WorkspaceAuthority;
+}): boolean {
+  return authority === "full" && isWorkspaceAdmin(actor);
+}
+
 export type ScopeGrant =
   | { granted: true; scopes: Scope[] }
   | { granted: false; missing: Scope[] };

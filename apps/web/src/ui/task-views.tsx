@@ -7,7 +7,7 @@ import {
 import { isProblem } from "@resolay/sdk";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { type RefObject, useId, useRef, useState } from "react";
+import { type RefObject, useEffect, useId, useRef, useState } from "react";
 import { api } from "../api.ts";
 import type { Display } from "../display-options.ts";
 import { useActorNames } from "../names.ts";
@@ -251,10 +251,12 @@ function Holder({
   id,
   row: { task, role },
   presentation: { fields, holder },
+  inRow = false,
 }: {
   id: string;
   row: TaskRowData;
   presentation: TaskPresentation;
+  inRow?: boolean;
 }) {
   const actorName = useActorNames();
   if (!fields.fieldAssignee) return null;
@@ -262,7 +264,7 @@ function Holder({
     return (
       <span
         id={id}
-        className="w-20 shrink-0 truncate text-right text-xs text-ink-muted sm:w-32"
+        className={`shrink-0 truncate text-right text-xs text-ink-muted ${inRow ? "max-w-full max-md:text-left md:order-1 md:w-32" : "w-20 sm:w-32"}`}
       >
         {task.holderId === null ? "Unassigned" : actorName(task.holderId)}
       </span>
@@ -271,7 +273,7 @@ function Holder({
   return role === null ? null : (
     <span
       id={id}
-      className="w-18 shrink-0 rounded-full border border-line px-2 py-0.5 text-center text-xs text-ink-muted"
+      className={`w-18 shrink-0 rounded-full border border-line px-2 py-0.5 text-center text-xs text-ink-muted ${inRow ? "max-md:ml-[calc(-0.5rem-1px)] max-md:w-auto md:order-1" : ""}`}
     >
       {roleLabels[role]}
     </span>
@@ -319,12 +321,12 @@ function TaskRow({ row, presentation, write, onOpen }: ItemProps) {
           {task.title}
         </span>
       </Link>
+      <Holder id={ids.holder} row={row} presentation={presentation} inRow />
       <TaskPropertySummary
         id={ids.summary}
         row={row}
         presentation={presentation}
       />
-      <Holder id={ids.holder} row={row} presentation={presentation} />
     </li>
   );
 }
@@ -333,7 +335,7 @@ function TaskCard({ row, presentation, write, onOpen }: ItemProps) {
   const { task } = row;
   const ids = useRowIds();
   return (
-    <li className="relative grid gap-1.5 rounded-md border border-line bg-surface p-2.5 text-[13px] shadow-xs hover:border-ink-faint">
+    <li className="relative grid gap-1.5 rounded-md border border-field-boundary bg-surface p-2.5 text-[13px] shadow-xs hover:border-ink-muted">
       <div className="flex items-center gap-2">
         <span
           id={ids.identifier}
@@ -471,56 +473,106 @@ export function TaskBoard({
   onNewTaskIn,
 }: ViewProps & { onNewTaskIn: (status: Status) => void }) {
   const boardRef = useRowNavigation<HTMLElement>("column");
+  const lanesRef = useRef<HTMLDivElement>(null);
   const onOpen = useReturnFocus(boardRef);
   const write = useTaskWrite(boardRef);
+  const [overflow, setOverflow] = useState({ start: false, end: false });
+  useEffect(() => {
+    const board = boardRef.current;
+    const lanes = lanesRef.current;
+    if (board === null || lanes === null) return;
+
+    const updateOverflow = () => {
+      const { scrollLeft, scrollWidth, clientWidth } = board;
+      const start = scrollLeft > 0.5;
+      const end = scrollWidth - clientWidth - scrollLeft > 0.5;
+      setOverflow((current) =>
+        current.start === start && current.end === end
+          ? current
+          : { start, end },
+      );
+    };
+
+    updateOverflow();
+    const resize = new ResizeObserver(updateOverflow);
+    resize.observe(board);
+    resize.observe(lanes);
+    board.addEventListener("scroll", updateOverflow, { passive: true });
+    return () => {
+      resize.disconnect();
+      board.removeEventListener("scroll", updateOverflow);
+    };
+  }, [boardRef]);
   return (
     <div className="mt-4 grid grid-cols-1 gap-3">
       <WriteProblem write={write} />
-      <section
-        ref={boardRef}
-        aria-label="Board"
-        data-scroll-restoration-id="task-board"
-        className="flex items-start gap-3 overflow-x-auto pb-4"
-      >
-        {groups.map((group) => {
-          const label =
-            group.heading === null ? "" : headingLabel(group.heading);
-          return (
-            <section
-              key={group.key}
-              aria-label={label}
-              data-row-column
-              className="flex w-72 shrink-0 flex-col gap-2 rounded-lg bg-hover/60 p-2"
-            >
-              {group.heading === null ? null : (
-                <div className="flex items-center justify-between gap-2">
-                  <GroupTitle
-                    heading={group.heading}
-                    count={group.rows.length}
-                  />
-                  {group.heading.kind === "status" ? (
-                    <NewTaskIn
-                      status={group.heading.status}
-                      onNewTaskIn={onNewTaskIn}
-                    />
-                  ) : null}
-                </div>
-              )}
-              <ul className="grid gap-2">
-                {group.rows.map((row) => (
-                  <TaskCard
-                    key={row.task.id}
-                    row={row}
-                    presentation={presentation}
-                    write={write}
-                    onOpen={onOpen}
-                  />
-                ))}
-              </ul>
-            </section>
-          );
-        })}
-      </section>
+      <div className="relative min-w-0 px-2">
+        <section
+          ref={boardRef}
+          aria-label="Board"
+          data-scroll-restoration-id="task-board"
+          data-overflow={`${overflow.start ? "start" : ""} ${overflow.end ? "end" : ""}`.trim()}
+          className="overflow-x-auto pb-4"
+        >
+          <div ref={lanesRef} className="flex w-max items-start gap-3">
+            {groups.map((group) => {
+              const label =
+                group.heading === null ? "" : headingLabel(group.heading);
+              return (
+                <section
+                  key={group.key}
+                  aria-label={label}
+                  data-row-column
+                  className="flex w-72 shrink-0 flex-col gap-2 rounded-lg bg-hover/60 p-2"
+                >
+                  {group.heading === null ? null : (
+                    <div className="flex items-center justify-between gap-2">
+                      <GroupTitle
+                        heading={group.heading}
+                        count={group.rows.length}
+                      />
+                      {group.heading.kind === "status" ? (
+                        <NewTaskIn
+                          status={group.heading.status}
+                          onNewTaskIn={onNewTaskIn}
+                        />
+                      ) : null}
+                    </div>
+                  )}
+                  <ul className="grid gap-2">
+                    {group.rows.map((row) => (
+                      <TaskCard
+                        key={row.task.id}
+                        row={row}
+                        presentation={presentation}
+                        write={write}
+                        onOpen={onOpen}
+                      />
+                    ))}
+                  </ul>
+                </section>
+              );
+            })}
+          </div>
+        </section>
+        <div
+          aria-hidden
+          className="pointer-events-none absolute inset-x-0 top-0 bottom-4 flex items-start"
+        >
+          {overflow.start ? (
+            <div
+              data-board-cue="start"
+              className="sticky top-0 h-dvh max-h-full w-2 shadow-[inset_8px_0_8px_-8px_var(--color-ink-faint)]"
+            />
+          ) : null}
+          {overflow.end ? (
+            <div
+              data-board-cue="end"
+              className="sticky top-0 ml-auto h-dvh max-h-full w-2 shadow-[inset_-8px_0_8px_-8px_var(--color-ink-faint)]"
+            />
+          ) : null}
+        </div>
+      </div>
     </div>
   );
 }

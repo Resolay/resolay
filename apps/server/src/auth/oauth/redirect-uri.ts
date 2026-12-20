@@ -40,6 +40,11 @@ export function redirectTargetOf(value: string): RedirectTarget | null {
   return accepted ? { host: url.host || null, appScheme, loopback } : null;
 }
 
+export function redirectUriHasCredentials(value: string): boolean {
+  const url = URL.parse(value);
+  return Boolean(url?.username || url?.password);
+}
+
 const httpHostPortRest = /^http:\/\/(\[[^\]]*\]|[^/?:]*)(?::\d+)?([/?].*)?$/;
 
 function loopbackHttpWithoutPort(value: string): string | null {

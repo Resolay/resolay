@@ -82,7 +82,10 @@ test("a task moved to another project takes that project's next number, and its 
 
   await signIn(page, admin);
   await page.goto("/tasks/FROM-1");
-  await page.getByRole("button", { name: "Move to project…" }).click();
+  await page.getByRole("button", { name: "Task actions" }).click();
+  const actions = page.getByRole("menu", { name: "Task actions" });
+  await expect(actions.getByRole("menuitem")).toHaveText(["Move to project…"]);
+  await actions.getByRole("menuitem", { name: "Move to project…" }).click();
   const move = page.getByRole("dialog");
   await expect(move).toContainText("FROM-1 keeps opening it");
   await expect(move.getByLabel("Project")).not.toContainText("Support (FROM)");

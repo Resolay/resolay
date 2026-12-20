@@ -25,9 +25,12 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 import {
   actorsQuery,
+  adminOAuthClientsQuery,
   agentWebhookQuery,
   api,
   meQuery,
+  oauthClientApprovalsQuery,
+  oauthClientPolicyQuery,
   projectsQuery,
   webhookDeliveriesQuery,
   webhookQuery,
@@ -60,12 +63,16 @@ import {
   webhookStatusOf,
 } from "../webhooks.ts";
 import { NotFound } from "./not-found.tsx";
+import { OAuthClientsSection } from "./oauth-clients.tsx";
 
 export async function loadApiSettings(queryClient: QueryClient): Promise<void> {
   const me = await queryClient.ensureQueryData(meQuery);
   if (me.role !== "admin") return;
   await Promise.all([
     queryClient.ensureQueryData(webhooksQuery),
+    queryClient.ensureQueryData(adminOAuthClientsQuery),
+    queryClient.ensureQueryData(oauthClientPolicyQuery),
+    queryClient.ensureQueryData(oauthClientApprovalsQuery),
     queryClient.ensureQueryData(actorsQuery),
   ]);
 }
@@ -129,6 +136,7 @@ function Webhooks() {
       <header>
         <h1 className="text-xl font-semibold tracking-tight">API</h1>
       </header>
+      <OAuthClientsSection />
       <Section title="Webhooks">
         <p className="-mt-1 text-[13px] text-ink-muted">
           Webhooks send this workspace's events to a URL as they happen, each

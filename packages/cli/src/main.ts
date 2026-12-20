@@ -2,11 +2,8 @@
 import { readFileSync } from "node:fs";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { createMcpServer } from "@resolay/mcp";
-import {
-  clientOptionsFromEnv,
-  createClient,
-  EnvironmentError,
-} from "@resolay/sdk";
+import { createClient, EnvironmentError } from "@resolay/sdk";
+import { mcpClientOptionsFromEnv } from "./mcp-client.ts";
 
 const usage = `Usage:
   resolay mcp        Serve the Resolay MCP tools over stdio.
@@ -32,7 +29,7 @@ function version(): string {
 }
 
 async function serveMcp(env: NodeJS.ProcessEnv): Promise<void> {
-  const client = createClient(clientOptionsFromEnv(env));
+  const client = createClient(mcpClientOptionsFromEnv(env));
   await createMcpServer(client).connect(new StdioServerTransport());
 }
 

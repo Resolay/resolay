@@ -230,6 +230,9 @@ export const oauthClientAuthMethods = [
 
 export type OAuthClientAuthMethod = (typeof oauthClientAuthMethods)[number];
 
+const oauthClientRegistrations = ["document", "dynamic", "admin"] as const;
+export type OAuthClientSource = (typeof oauthClientRegistrations)[number];
+
 export const oauthClient = pgTable(
   "oauth_client",
   {
@@ -239,6 +242,10 @@ export const oauthClient = pgTable(
     authMethod: text().notNull().$type<OAuthClientAuthMethod>(),
     secretHash: bytea().unique("oauth_client_secret_hash_unique"),
     metadataExpiresAt: instant(),
+    fetchedAt: instant(),
+    registration: text().notNull().$type<OAuthClientSource>(),
+    createdBy: uuid().references(() => actor.id),
+    disabledAt: instant(),
     createdAt: instant().notNull().defaultNow(),
     lastGrantedAt: instant(),
   },
@@ -252,8 +259,46 @@ export const oauthClient = pgTable(
       sql`(${table.authMethod} = 'none') = (${table.secretHash} IS NULL)`,
     ),
     check(
+      "oauth_client_registration",
+      sql`${table.registration} IN (${literalList(oauthClientRegistrations)})`,
+    ),
+    check(
+      "oauth_client_document_expires",
+      sql`(${table.registration} = 'document') = (${table.metadataExpiresAt} IS NOT NULL)`,
+    ),
+    check(
+      "oauth_client_admin_creator",
+      sql`(${table.registration} = 'admin') = (${table.createdBy} IS NOT NULL)`,
+    ),
+    check(
+      "oauth_client_only_admin_disabled",
+      sql`${table.disabledAt} IS NULL OR ${table.registration} = 'admin'`,
+    ),
+    check(
       "oauth_client_metadata_document_is_public",
       sql`${table.metadataExpiresAt} IS NULL OR ${table.authMethod} = 'none'`,
+    ),
+  ],
+);
+
+export const oauthClientApproval = pgTable(
+  "oauth_client_approval",
+  {
+    id: uuidv7().primaryKey(),
+    clientId: text().notNull().unique(),
+    name: text().notNull(),
+    redirectUris: text().array().notNull(),
+    approvedBy: uuid()
+      .notNull()
+      .references(() => actor.id),
+    approvedAt: instant().notNull(),
+    disabledAt: instant(),
+    createdAt: instant().notNull().defaultNow(),
+  },
+  (table) => [
+    check(
+      "oauth_client_approval_redirect_uris",
+      sql`cardinality(${table.redirectUris}) BETWEEN 1 AND 20`,
     ),
   ],
 );
@@ -270,6 +315,7 @@ export const oauthGrant = pgTable(
     clientId: text()
       .notNull()
       .references(() => oauthClient.id, { onDelete: "cascade" }),
+    redirectUri: text(),
     resource: text().notNull().$type<McpEndpoint>(),
     scopes: text().array().notNull().$type<OAuthGrantScopes>(),
     createdAt: instant().notNull().defaultNow(),

@@ -4,6 +4,7 @@ import type { Queryable } from "./client.ts";
 import { workspace } from "./schema.ts";
 
 export const WorkspaceSettings = z.object({
+  oauthClientPolicy: z.enum(["any", "registeredOnly"]).catch("any"),
   passwordSignIn: PasswordSignIn.default(true),
   eventRetentionDays: EventRetentionDays.default(90),
 });
