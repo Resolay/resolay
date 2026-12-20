@@ -151,9 +151,13 @@ export function registerProjectRoutes(
     const { result } = await transactWithEvents<
       ProjectRefusal | { problem: "project-key-taken" } | Project
     >(db, async (tx) => {
-      const lookup = await projectFor(tx, me, projectKeyIs(key), "manage", {
-        lock: true,
-      });
+      const lookup = await projectFor(
+        tx,
+        me,
+        projectKeyIs(key),
+        { manage: auth.caller.authority },
+        { lock: true },
+      );
       if ("problem" in lookup) return { result: lookup, events: [] };
       const { row: before, myRole } = lookup.found;
       if (
@@ -231,7 +235,9 @@ export function registerProjectRoutes(
       | { problem: "actor-not-eligible" }
       | { member: ProjectMember; added: boolean }
     >(db, async (tx) => {
-      const lookup = await projectFor(tx, me, projectKeyIs(key), "manage");
+      const lookup = await projectFor(tx, me, projectKeyIs(key), {
+        manage: auth.caller.authority,
+      });
       if ("problem" in lookup) return { result: lookup, events: [] };
       const projectId = lookup.found.row.id;
       const [target] = await actorSummaries(tx).where(eq(actor.id, actorId));
@@ -306,7 +312,7 @@ export function registerProjectRoutes(
           tx,
           me,
           projectKeyIs(key),
-          actorId === me.id ? "read" : "manage",
+          actorId === me.id ? "read" : { manage: auth.caller.authority },
         );
         if ("problem" in lookup) return { result: lookup, events: [] };
         const projectId = lookup.found.row.id;

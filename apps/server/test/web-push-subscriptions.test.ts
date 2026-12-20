@@ -40,7 +40,7 @@ function sessionIdHashOf(credentials: Credentials): Buffer {
 }
 
 describe("who may use the push subscription routes", () => {
-  test("an agent gets humans-only from every push subscription route", async () => {
+  test("push subscription changes require a session, and the other routes require a human", async () => {
     const workspace = await pushWorkspace();
     const agent = await agentToken(
       workspace,
@@ -56,7 +56,11 @@ describe("who may use the push subscription routes", () => {
           as: agent,
           ...(method === "POST" && { body }),
         }),
-        "humans-only",
+        method === "POST" &&
+          (path === "/api/v1/me/push-subscriptions" ||
+            path === "/api/v1/me/push-subscriptions/test")
+          ? "session-required"
+          : "humans-only",
       );
     }
   });
