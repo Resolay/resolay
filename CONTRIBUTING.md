@@ -20,6 +20,8 @@ pnpm docs:build   # build the documentation site from docs/
 
 `pnpm e2e` starts an embedded Postgres and the built server on port 4319. Set `RESOLAY_E2E_PORT` to use another port. Install the browser once with `pnpm --filter @resolay/web exec playwright install chromium`. To run one file, name it, as in `pnpm e2e first-run`.
 
+`pnpm e2e` runs on Chromium. CI also runs the Inbox, push, and offline tests on Firefox and WebKit. To run them yourself, install the browsers with `pnpm --filter @resolay/web exec playwright install --with-deps chromium firefox` and run `pnpm --filter @resolay/web exec playwright test --project=firefox`, or the same with `webkit`. Chromium is needed too, because the setup tests always run on it.
+
 To work on the web app with hot reload, start the server on port 3000 with `RESOLAY_PUBLIC_URL=http://localhost:5173`, then run `pnpm --filter @resolay/web dev`. Vite serves the app on port 5173 and forwards `/api` to the server.
 
 [TESTING.md](TESTING.md) describes the agent end-to-end test across two hosts and the agent outage test. [RELEASING.md](RELEASING.md) describes versions, image tags, and how a release is cut.
@@ -40,6 +42,7 @@ To work on the web app with hot reload, start the server on port 3000 with `RESO
 | Migration drift       | `pnpm --filter @resolay/server db:generate`                                       | The command writes a new migration into `apps/server/drizzle`. Commit the generated migration.              |
 | Documentation         | `pnpm docs:build`                                                                 | VitePress cannot build `docs/`, or a page links to a page that does not exist.                              |
 | End-to-end            | `pnpm build`, then `pnpm e2e`                                                     | A Playwright test fails.                                                                                    |
+| Firefox and WebKit    | `playwright test --project=firefox` and `--project=webkit`, as described above    | An Inbox, push, or offline test fails on that browser.                                                      |
 | Image and agent tests | `scripts/compose-smoke.sh`, `scripts/agent-e2e.sh`, and `scripts/agent-outage.sh` | The image does not build, the compose stack does not become ready, or an agent run against the stack fails. |
 
 The comment lint allows two directives: `@ts-expect-error` with a reason, and `biome-ignore`.
