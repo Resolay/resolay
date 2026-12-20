@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import {
   clientIdPattern,
+  mcpClientGrantTypes,
   type OAuthClientRegistration,
   type OAuthRegisteredClient,
 } from "@resolay/schema";
@@ -135,10 +136,7 @@ export async function registerClient(
       : {}),
     client_name: registration.client_name,
     redirect_uris: registration.redirect_uris,
-    grant_types: registration.grant_types ?? [
-      "authorization_code",
-      "refresh_token",
-    ],
+    grant_types: [...mcpClientGrantTypes],
     response_types: ["code"],
     token_endpoint_auth_method: method,
   };

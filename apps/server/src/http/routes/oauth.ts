@@ -579,7 +579,7 @@ export function registerOAuthRoutes(
         ? refused("invalid_redirect_uri", "Name 1 to 20 redirect URIs.")
         : refused(
             "invalid_client_metadata",
-            "Send a JSON object with client_name, redirect_uris, and only the grant types, response types, and authentication methods Resolay supports.",
+            "Send a JSON object with client_name and redirect_uris. grant_types, when sent, is authorization_code and refresh_token; response_types is code; token_endpoint_auth_method is none, client_secret_basic, or client_secret_post.",
           );
     }
     if (

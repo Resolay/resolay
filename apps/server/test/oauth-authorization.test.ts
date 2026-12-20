@@ -307,7 +307,6 @@ describe("client registration", () => {
     for (const method of ["client_secret_basic", "client_secret_post"]) {
       const secret = await register(app, {
         token_endpoint_auth_method: method,
-        grant_types: ["authorization_code"],
         logo_uri: "https://client.example.test/logo.png",
       });
       expect(secret.status).toBe(201);
@@ -317,7 +316,7 @@ describe("client registration", () => {
         client_secret_expires_at: 0,
         client_name: "Test client",
         redirect_uris: [redirectUri],
-        grant_types: ["authorization_code"],
+        grant_types: ["authorization_code", "refresh_token"],
         response_types: ["code"],
         token_endpoint_auth_method: method,
       });
@@ -386,6 +385,53 @@ describe("client registration", () => {
       [400, "invalid_client_metadata"],
     ]);
   });
+
+  test("grant_types authorization_code with refresh_token in either order, or absent, and response_types code, or absent, register a client whose answer names both grants and code", async () => {
+    const { app } = await team();
+    for (const fields of [
+      {},
+      { grant_types: ["authorization_code", "refresh_token"] },
+      {
+        grant_types: ["refresh_token", "authorization_code"],
+        response_types: ["code"],
+      },
+    ]) {
+      const sent = await register(app, fields);
+      expect(sent.status, JSON.stringify(fields)).toBe(201);
+      expect(sent.body).toMatchObject({
+        grant_types: ["authorization_code", "refresh_token"],
+        response_types: ["code"],
+      });
+    }
+  });
+
+  test.each([
+    { grant_types: ["authorization_code"] },
+    { grant_types: ["refresh_token"] },
+    { grant_types: ["authorization_code", "authorization_code"] },
+    {
+      grant_types: [
+        "authorization_code",
+        "refresh_token",
+        "client_credentials",
+      ],
+    },
+    { grant_types: [] },
+    { response_types: ["token"] },
+    { response_types: ["code", "code"] },
+    { response_types: [] },
+  ])(
+    "a registration with %o is refused with invalid_client_metadata and stores no client",
+    async (fields) => {
+      const { workspace, app } = await team();
+      const sent = await register(app, fields);
+      expect([sent.status, (sent.body as OAuthError).error]).toEqual([
+        400,
+        "invalid_client_metadata",
+      ]);
+      expect(await count(workspace, "oauth_client")).toBe(0);
+    },
+  );
 
   test("with registration off, POST /oauth/register answers 404 and stores no client", async () => {
     const { workspace } = await team();

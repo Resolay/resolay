@@ -115,7 +115,7 @@ With `RESOLAY_OAUTH_CLIENT_REGISTRATION=on`, the server serves dynamic client re
 
 Registration takes no credential. Turning it on lets anyone who reaches the server register a client. A registered client still needs a person to sign in and approve it, and the consent page shows `registered` for it. A registered client with no grant is deleted 30 days after it registered or was last granted.
 
-A client registers without a secret, as a public client, or with `client_secret_basic` or `client_secret_post` and gets an `rss_…` secret once.
+A client registers without a secret, as a public client, or with `client_secret_basic` or `client_secret_post` and gets an `rss_…` secret once. Every registered client has the `authorization_code` and `refresh_token` grants and the `code` response type. A registration that sends `grant_types` or `response_types` must name exactly those, in any order, or it gets `400 invalid_client_metadata`. The answer names both grants and `code`.
 
 ### Tokens
 

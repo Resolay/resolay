@@ -10480,7 +10480,8 @@
                 "authorization_code",
                 "refresh_token"
               ]
-            }
+            },
+            "description": "Always `authorization_code` and `refresh_token`."
           },
           "response_types": {
             "type": "array",
@@ -10489,7 +10490,8 @@
               "enum": [
                 "code"
               ]
-            }
+            },
+            "description": "Always `code`."
           },
           "token_endpoint_auth_method": {
             "type": "string",
@@ -10558,7 +10560,10 @@
                 "refresh_token"
               ]
             },
-            "minItems": 1
+            "minItems": 2,
+            "maxItems": 2,
+            "description": "`authorization_code` and `refresh_token`, in any order, the grants every MCP client gets; absent means both. Any other list is `invalid_client_metadata`.",
+            "uniqueItems": true
           },
           "response_types": {
             "type": "array",
@@ -10568,7 +10573,9 @@
                 "code"
               ]
             },
-            "minItems": 1
+            "minItems": 1,
+            "maxItems": 1,
+            "description": "`code`; absent means `code`. Any other list is `invalid_client_metadata`."
           },
           "token_endpoint_auth_method": {
             "type": "string",
@@ -22710,7 +22717,7 @@
             }
           },
           "400": {
-            "description": "`invalid_redirect_uri` for a missing or refused redirect URI, `invalid_client_metadata` for a body that is not JSON or any other field out of range.",
+            "description": "`invalid_redirect_uri` for a missing or refused redirect URI, `invalid_client_metadata` for a body that is not JSON, `grant_types` other than `authorization_code` with `refresh_token`, `response_types` other than `code`, or any other field out of range.",
             "content": {
               "application/json": {
                 "schema": {

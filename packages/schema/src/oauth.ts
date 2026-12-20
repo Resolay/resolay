@@ -280,6 +280,11 @@ export const authorizationServerMetadataRoute = createRoute({
   },
 });
 
+export const mcpClientGrantTypes = [
+  "authorization_code",
+  "refresh_token",
+] as const;
+
 export const OAuthClientRegistration = z
   .object({
     client_name: z.string().trim().min(1).max(200).openapi({
@@ -296,10 +301,25 @@ export const OAuthClientRegistration = z
         example: ["http://127.0.0.1:33418/callback"],
       }),
     grant_types: z
-      .array(z.enum(["authorization_code", "refresh_token"]))
+      .array(z.enum(mcpClientGrantTypes))
+      .min(mcpClientGrantTypes.length)
+      .max(mcpClientGrantTypes.length)
+      .refine((types) => new Set(types).size === types.length)
+      .optional()
+      .openapi({
+        description:
+          "`authorization_code` and `refresh_token`, in any order, the grants every MCP client gets; absent means both. Any other list is `invalid_client_metadata`.",
+        uniqueItems: true,
+      }),
+    response_types: z
+      .array(z.literal("code"))
       .min(1)
-      .optional(),
-    response_types: z.array(z.literal("code")).min(1).optional(),
+      .max(1)
+      .optional()
+      .openapi({
+        description:
+          "`code`; absent means `code`. Any other list is `invalid_client_metadata`.",
+      }),
     token_endpoint_auth_method: z
       .enum(["none", "client_secret_basic", "client_secret_post"])
       .optional()
@@ -326,8 +346,12 @@ export const OAuthRegisteredClient = z
     }),
     client_name: z.string(),
     redirect_uris: z.array(z.string()),
-    grant_types: z.array(z.enum(["authorization_code", "refresh_token"])),
-    response_types: z.array(z.literal("code")),
+    grant_types: z.array(z.enum(mcpClientGrantTypes)).openapi({
+      description: "Always `authorization_code` and `refresh_token`.",
+    }),
+    response_types: z.array(z.literal("code")).openapi({
+      description: "Always `code`.",
+    }),
     token_endpoint_auth_method: z.enum([
       "none",
       "client_secret_basic",
@@ -363,7 +387,7 @@ export const oauthRegisterRoute = createRoute({
     },
     400: {
       description:
-        "`invalid_redirect_uri` for a missing or refused redirect URI, `invalid_client_metadata` for a body that is not JSON or any other field out of range.",
+        "`invalid_redirect_uri` for a missing or refused redirect URI, `invalid_client_metadata` for a body that is not JSON, `grant_types` other than `authorization_code` with `refresh_token`, `response_types` other than `code`, or any other field out of range.",
       content: { "application/json": { schema: OAuthRegistrationError } },
     },
     404: problemResponse("Client registration is off."),
