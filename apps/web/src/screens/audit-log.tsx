@@ -327,7 +327,7 @@ function TypeFilter({
         <MenuContent
           align="start"
           aria-labelledby={`${id}-label`}
-          className="max-h-(--radix-dropdown-menu-content-available-height) w-80 max-w-[calc(100vw-1rem)] overflow-y-auto"
+          className="w-80 max-w-[calc(100vw-1rem)]"
         >
           {types.map(({ type, description }) => (
             <DropdownMenu.CheckboxItem

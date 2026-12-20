@@ -1,16 +1,23 @@
 import { defineConfig, devices } from "@playwright/test";
 import { serverUrl } from "./e2e/instance.ts";
+import { unrecorded } from "./e2e/unrecorded.ts";
 
 const firstRun = /first-run\.spec\.ts$/;
 const onEveryBrowser = /\/(inbox|push|offline)\.spec\.ts$/;
 const notificationsDenied = 2;
+
+const acceptance = /(accessibility|acceptance-layout|keyboard-only)\.spec\.ts$/;
+
+const captures = /captures\.spec\.ts$/;
+
+const workspaceSetup = /workspace\.setup\.ts$/;
 
 export default defineConfig({
   testDir: "e2e",
   globalSetup: "./e2e/global-setup.ts",
   workers: 1,
   forbidOnly: Boolean(process.env.CI),
-  reporter: process.env.CI ? [["list"], ["html", { open: "never" }]] : "list",
+  reporter: "list",
   use: {
     ...devices["Desktop Chrome"],
     baseURL: serverUrl.origin,
@@ -18,7 +25,29 @@ export default defineConfig({
   },
   projects: [
     { name: "first run", testMatch: firstRun },
-    { name: "workspace", testIgnore: firstRun, dependencies: ["first run"] },
+    {
+      name: "workspace setup",
+      testMatch: workspaceSetup,
+      default: false,
+    },
+    {
+      name: "workspace",
+      testIgnore: [firstRun, acceptance, captures],
+      dependencies: ["workspace setup"],
+    },
+    {
+      name: "acceptance",
+      testMatch: acceptance,
+      dependencies: ["workspace setup"],
+      use: unrecorded,
+    },
+    {
+      name: "captures",
+      testMatch: captures,
+      dependencies: ["workspace setup"],
+      default: false,
+      use: { channel: "chromium", ...unrecorded },
+    },
     {
       name: "firefox",
       use: {
@@ -30,13 +59,13 @@ export default defineConfig({
         },
       },
       testMatch: onEveryBrowser,
-      dependencies: ["first run"],
+      dependencies: ["workspace setup"],
     },
     {
       name: "webkit",
       use: devices["Desktop Safari"],
       testMatch: onEveryBrowser,
-      dependencies: ["first run"],
+      dependencies: ["workspace setup"],
     },
   ],
 });

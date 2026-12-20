@@ -30,6 +30,13 @@ type Overlay =
 
 type PageCommands = { group: string; commands: () => Command[] };
 
+type Closing =
+  | { kind: "dismissed" }
+  | { kind: "ranPageCommand"; run: () => void | Promise<void> }
+  | { kind: "navigated"; navigate: () => Promise<void> };
+
+const dismissed: Closing = { kind: "dismissed" };
+
 type Host = {
   canCreate: boolean;
   openCommandMenu: () => void;
@@ -63,16 +70,23 @@ export function useComposeProject(projectId: ProjectId) {
   useEffect(() => addComposeProject(projectId), [addComposeProject, projectId]);
 }
 
-function focusAfterDismissal(invoker: HTMLElement | null) {
-  if (invoker === null) return;
-  if (invoker.isConnected) {
-    invoker.focus();
-    return;
-  }
+function focusPageHeading() {
   const heading = document.querySelector<HTMLElement>("main h1");
   if (heading === null) return;
   heading.tabIndex = -1;
   heading.focus();
+}
+
+function focusAfterDismissal(invoker: HTMLElement | null) {
+  if (invoker === null) return;
+  if (invoker.isConnected) invoker.focus();
+  else focusPageHeading();
+}
+
+function whenNothingHasFocus(focus: () => void) {
+  requestAnimationFrame(() => {
+    if (document.activeElement === document.body) focus();
+  });
 }
 
 export function CommandHost({ children }: { children: ReactNode }) {
@@ -81,7 +95,7 @@ export function CommandHost({ children }: { children: ReactNode }) {
   const [overlay, setOverlay] = useState<Overlay>({ kind: "closed" });
   const current = useRef(overlay);
   const invoker = useRef<HTMLElement | null>(null);
-  const afterClose = useRef<(() => void) | null>(null);
+  const closing = useRef<Closing>(dismissed);
   const pageCommands = useRef(new Set<PageCommands>());
   const composeProjects = useRef<ProjectId[]>([]);
   const canCreate = projects.length > 0;
@@ -98,27 +112,31 @@ export function CommandHost({ children }: { children: ReactNode }) {
     setOverlay(next);
   }
 
-  function close(then: (() => void) | null = null) {
-    afterClose.current = then;
+  function close(how: Closing = dismissed) {
+    closing.current = how;
     current.current = { kind: "closed" };
     setOverlay(current.current);
   }
 
-  function settleFocus(event: Event) {
+  async function settleFocus(event: Event) {
     event.preventDefault();
     if (current.current.kind !== "closed") return;
-    const then = afterClose.current;
-    afterClose.current = null;
-    if (then === null) {
-      focusAfterDismissal(invoker.current);
-      return;
+    const how = closing.current;
+    closing.current = dismissed;
+    const opener = invoker.current;
+    switch (how.kind) {
+      case "dismissed":
+        focusAfterDismissal(opener);
+        return;
+      case "ranPageCommand":
+        await how.run();
+        whenNothingHasFocus(() => focusAfterDismissal(opener));
+        return;
+      case "navigated":
+        await how.navigate();
+        whenNothingHasFocus(focusPageHeading);
+        return;
     }
-    then();
-    requestAnimationFrame(() => {
-      if (document.activeElement === document.body) {
-        focusAfterDismissal(invoker.current);
-      }
-    });
   }
 
   function pageContext(): ComposeContext | null {
@@ -161,17 +179,17 @@ export function CommandHost({ children }: { children: ReactNode }) {
 
   const value = useMemo(() => ({ ...host, canCreate }), [host, canCreate]);
 
-  const afterClosing = (go: () => Promise<void>) => () =>
-    close(() => void go());
+  const closeAndNavigate = (go: () => Promise<void>) =>
+    close({ kind: "navigated", navigate: go });
 
   function commandGroups(): CommandGroup[] {
-    const go = (to: string) => afterClosing(() => navigate({ to }));
+    const go = (to: string) => () => closeAndNavigate(() => navigate({ to }));
     const fromPage = mergedByLabel(
       [...pageCommands.current].map(({ group, commands }) => ({
         label: group,
         commands: commands().map((command) => ({
           ...command,
-          run: () => close(command.run),
+          run: () => close({ kind: "ranPageCommand", run: command.run }),
         })),
       })),
     );
@@ -204,12 +222,13 @@ export function CommandHost({ children }: { children: ReactNode }) {
           ...projects.map((project) => ({
             id: `project-${project.id}`,
             label: `Go to ${project.name}`,
-            run: afterClosing(() =>
-              navigate({
-                to: "/projects/$key",
-                params: { key: project.key },
-              }),
-            ),
+            run: () =>
+              closeAndNavigate(() =>
+                navigate({
+                  to: "/projects/$key",
+                  params: { key: project.key },
+                }),
+              ),
           })),
           {
             id: "settings",
@@ -249,22 +268,20 @@ export function CommandHost({ children }: { children: ReactNode }) {
           <CommandPalette
             groups={commandGroups}
             onOpenTask={(identifier) =>
-              afterClosing(() =>
+              closeAndNavigate(() =>
                 navigate({ to: "/tasks/$identifier", params: { identifier } }),
-              )()
+              )
             }
             onCloseAutoFocus={settleFocus}
           />
         ) : overlay.kind === "composer" ? (
           <TaskComposeDialog
             context={overlay.context}
-            onCreated={(identifier) => {
-              close(() => {});
-              void navigate({
-                to: "/tasks/$identifier",
-                params: { identifier },
-              });
-            }}
+            onCreated={(identifier) =>
+              closeAndNavigate(() =>
+                navigate({ to: "/tasks/$identifier", params: { identifier } }),
+              )
+            }
             onDiscard={() => close()}
             onCloseAutoFocus={settleFocus}
           />

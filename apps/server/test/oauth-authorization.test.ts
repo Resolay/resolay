@@ -896,7 +896,7 @@ describe("the consent page and the decision", () => {
       const client = await registered(app);
       const request = await prepare(app, mia.credentials, client.client_id);
       const response = await requestDuringChange(workspace, {
-        lock: (tx) => lockUserAccount(tx, mia.id),
+        lock: (tx) => lockUserAccount(tx, mia.id, "change"),
         request,
         beforeCommit: (tx) => apply(tx, mia.id),
       });
@@ -912,7 +912,7 @@ describe("the consent page and the decision", () => {
     const tokens = await signedIn(app, mia.credentials, client.client_id);
     const { challenge } = pkce();
     const response = await requestDuringChange(workspace, {
-      lock: (tx) => lockUserAccount(tx, mia.id),
+      lock: (tx) => lockUserAccount(tx, mia.id, "change"),
       request: async () =>
         authorize(
           app,

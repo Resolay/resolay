@@ -491,6 +491,14 @@ export const userIdentity = pgTable(
   ],
 );
 
+export const ssoFlow = pgTable("sso_flow", {
+  id: uuid().primaryKey().defaultRandom(),
+  providerId: uuid()
+    .notNull()
+    .references(() => identityProvider.id, { onDelete: "cascade" }),
+  expiresAt: instant().notNull(),
+});
+
 export const samlRequest = pgTable("saml_request", {
   id: text().primaryKey(),
   providerId: uuid()

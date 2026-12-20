@@ -1,0 +1,650 @@
+import {
+  type Browser,
+  type BrowserContext,
+  expect,
+  type Locator,
+  type Page,
+} from "@playwright/test";
+import { serverUrl } from "../instance.ts";
+import { signIn } from "../sign-in.ts";
+import { fromItsOwnAddress } from "../test.ts";
+import { frozenNow, type PersonaId, personas, type World } from "./world.ts";
+
+export type AreaId =
+  | "shell"
+  | "myTasks"
+  | "listAndBoard"
+  | "taskDetail"
+  | "composeAndCommands"
+  | "settings"
+  | "signIn";
+
+export type Area = { name: string; visualCheck: string };
+
+export const acceptanceAreas: Record<AreaId, Area> = {
+  shell: {
+    name: "Shell",
+    visualCheck: "No horizontal scroll at 390px",
+  },
+  myTasks: {
+    name: "My tasks",
+    visualCheck:
+      "The tab row, breadcrumb and grouping read clearly, empty and populated",
+  },
+  listAndBoard: {
+    name: "List and board",
+    visualCheck: "Board overflow stays inside its region",
+  },
+  taskDetail: {
+    name: "Task detail",
+    visualCheck: "No truncated action labels at 200% zoom",
+  },
+  composeAndCommands: {
+    name: "Compose and commands",
+    visualCheck: "Focus ring and errors must be apparent without color alone",
+  },
+  settings: {
+    name: "Settings",
+    visualCheck:
+      "No key material in artifacts; member view has no admin destinations",
+  },
+  signIn: {
+    name: "Sign-in",
+    visualCheck: "The mark and the form stay legible in both themes",
+  },
+};
+
+type ColorScheme = "light" | "dark";
+
+export type Look = {
+  viewport: { width: number; height: number };
+  deviceScaleFactor: number;
+  colorScheme: ColorScheme;
+};
+
+export type Variant = Look & { id: string; label: string };
+
+export const zoomedWindows = {
+  "1440x900": { viewport: { width: 720, height: 450 }, deviceScaleFactor: 2 },
+  "1280x800": { viewport: { width: 640, height: 400 }, deviceScaleFactor: 2 },
+} as const;
+
+export const sizes = [
+  {
+    id: "desktop",
+    label: "Desktop 1440×900",
+    viewport: { width: 1440, height: 900 },
+    deviceScaleFactor: 1,
+  },
+  {
+    id: "narrow",
+    label: "Narrow 390×844",
+    viewport: { width: 390, height: 844 },
+    deviceScaleFactor: 1,
+  },
+  {
+    id: "zoom-200",
+    label: "200% zoom of 1440×900",
+    ...zoomedWindows["1440x900"],
+  },
+];
+
+export const variants: readonly Variant[] = sizes.flatMap((size) =>
+  (["light", "dark"] as const).map((colorScheme) => ({
+    id: `${size.id}-${colorScheme}`,
+    label: `${size.label}, ${colorScheme}`,
+    viewport: size.viewport,
+    deviceScaleFactor: size.deviceScaleFactor,
+    colorScheme,
+  })),
+);
+
+type Viewer = PersonaId | "signedOut";
+
+export type Screen = {
+  id: string;
+  title: string;
+  areas: readonly [AreaId, ...AreaId[]];
+  viewer: Viewer;
+  onlyBelowWidth?: number;
+  open(page: Page, world: World): Promise<void>;
+  masked?: { count: number; locate(page: Page): Locator };
+};
+
+export function appliesTo(
+  screen: Screen,
+  look: Pick<Look, "viewport">,
+): boolean {
+  return (
+    screen.onlyBelowWidth === undefined ||
+    look.viewport.width < screen.onlyBelowWidth
+  );
+}
+
+type SignedInState = Awaited<ReturnType<BrowserContext["storageState"]>>;
+
+type Credentials = { email: string; password: string };
+
+export type Visitor = Viewer | Credentials;
+
+const signedInStates = new Map<string, Promise<SignedInState>>();
+
+function signedInState(
+  browser: Browser,
+  credentials: Credentials,
+): Promise<SignedInState> {
+  const known = signedInStates.get(credentials.email);
+  if (known !== undefined) return known;
+  const state = (async () => {
+    const context = await browser.newContext({ baseURL: serverUrl.origin });
+    try {
+      await signIn(await context.newPage(), credentials);
+      return await context.storageState();
+    } finally {
+      await context.close();
+    }
+  })();
+  signedInStates.set(credentials.email, state);
+  return state;
+}
+
+export async function showScreen(
+  browser: Browser,
+  look: Look,
+  screen: Screen,
+  world: World,
+  use: (page: Page) => Promise<void>,
+) {
+  const { context, page } = await openPageAs(browser, look, screen.viewer);
+  try {
+    await page.clock.setFixedTime(frozenNow);
+    await screen.open(page, world);
+    await settle(page, world, screen.viewer);
+    await use(page);
+  } finally {
+    await context.close();
+  }
+}
+
+export async function openPageAs(
+  browser: Browser,
+  look: Look,
+  viewer: Visitor,
+): Promise<{ context: BrowserContext; page: Page }> {
+  const context = await browser.newContext({
+    baseURL: serverUrl.origin,
+    viewport: look.viewport,
+    deviceScaleFactor: look.deviceScaleFactor,
+    colorScheme: look.colorScheme,
+    reducedMotion: "reduce",
+    locale: "en-US",
+    timezoneId: "UTC",
+    permissions: ["notifications"],
+    ...(viewer === "signedOut"
+      ? {}
+      : {
+          storageState: await signedInState(
+            browser,
+            typeof viewer === "string" ? personas[viewer] : viewer,
+          ),
+        }),
+  });
+  await fromItsOwnAddress(context);
+  return { context, page: await context.newPage() };
+}
+
+async function settle(page: Page, world: World, viewer: Viewer) {
+  await expect(page.getByText("Loading…")).toHaveCount(0);
+  const sidebar = page.getByRole("navigation", { name: "Main" });
+  if (viewer !== "signedOut" && (await sidebar.isVisible())) {
+    const unread = world.unreadInbox[viewer];
+    await expect(
+      sidebar.getByRole("link", {
+        name: unread === 0 ? "Inbox" : `Inbox ${unread} unread`,
+        exact: true,
+      }),
+    ).toBeVisible();
+  }
+  await page.evaluate("document.fonts.ready.then(() => true)");
+}
+
+async function visit(page: Page, path: string, heading: string) {
+  await page.goto(path);
+  await expect(
+    page.getByRole("heading", { name: heading, level: 1, exact: true }),
+  ).toBeVisible();
+}
+
+function rows(page: Page): Locator {
+  return page.getByRole("main").locator("[data-row]");
+}
+
+async function scrollToTop(target: Locator) {
+  await target.evaluate((element) => {
+    element.style.scrollMarginTop = "4rem";
+    element.scrollIntoView({ block: "start" });
+  });
+}
+
+const myTasksTabs = [
+  { path: "assigned", label: "Assigned", empty: "No open tasks you hold" },
+  { path: "created", label: "Created", empty: "No tasks you created" },
+  {
+    path: "subscribed",
+    label: "Subscribed",
+    empty: "No open tasks you're subscribed to",
+  },
+  { path: "activity", label: "Activity", empty: "No activity of yours yet" },
+] as const;
+
+async function openMyTasksTab(
+  page: Page,
+  tab: (typeof myTasksTabs)[number],
+  path?: string,
+) {
+  await visit(page, path ?? `/my-tasks/${tab.path}`, "My tasks");
+  await expect(
+    page
+      .getByRole("navigation", { name: "My tasks" })
+      .getByRole("link", { name: tab.label }),
+  ).toHaveAttribute("aria-current", "page");
+}
+
+async function openPopulatedTab(
+  page: Page,
+  tab: (typeof myTasksTabs)[number],
+  path?: string,
+) {
+  await openMyTasksTab(page, tab, path);
+  await expect(rows(page).first()).toBeVisible();
+}
+
+const [assignedTab, ...otherTabs] = myTasksTabs;
+
+const home: Screen = {
+  id: "my-tasks-assigned",
+  title: "My tasks > Assigned, the home page",
+  areas: ["shell", "myTasks"],
+  viewer: "viewer",
+  open: (page) => openPopulatedTab(page, assignedTab, "/"),
+};
+
+const populatedMyTasks: Screen[] = otherTabs.map((tab) => ({
+  id: `my-tasks-${tab.path}`,
+  title: `My tasks > ${tab.label}`,
+  areas: ["myTasks"],
+  viewer: "viewer",
+  open: (page) => openPopulatedTab(page, tab),
+}));
+
+const emptyMyTasks: Screen[] = myTasksTabs.map((tab) => ({
+  id: `my-tasks-${tab.path}-empty`,
+  title: `My tasks > ${tab.label}, empty`,
+  areas: ["myTasks"],
+  viewer: "newcomer",
+  async open(page) {
+    await openMyTasksTab(page, tab);
+    await expect(page.getByText(tab.empty, { exact: true })).toBeVisible();
+  },
+}));
+
+async function openProjectList(page: Page, world: World) {
+  await visit(page, `/projects/${world.project.key}`, world.project.name);
+  await expect(rows(page).first()).toBeVisible();
+}
+
+async function openTask(page: Page, world: World) {
+  await page.goto(`/tasks/${world.tasks.imagePipeline}`);
+  const activity = page.getByRole("region", { name: "Activity" });
+  await expect(activity.locator(":scope > ol > li").first()).toBeVisible();
+  await expect(
+    activity.getByText(world.taskText.reply, { exact: true }),
+  ).toBeVisible();
+  await expect(
+    page
+      .getByRole("region", { name: "Relay trail" })
+      .getByRole("listitem")
+      .first(),
+  ).toBeVisible();
+  const description = page
+    .getByRole("region", { name: "Description" })
+    .getByRole("textbox", { name: "Description" });
+  await expect(description).toBeEditable();
+  await expect(description).toContainText(world.taskText.description);
+  await expect(
+    page.getByRole("textbox", { name: "Comment", exact: true }),
+  ).toBeEditable();
+  return {
+    activity,
+    properties: page.getByRole("button", { name: "Properties" }),
+  };
+}
+
+async function openCommandMenu(page: Page, world: World) {
+  await openTask(page, world);
+  await page.keyboard.press("Control+k");
+  const menu = page.getByRole("dialog", { name: "Command menu" });
+  await expect(menu.getByRole("combobox")).toBeFocused();
+  return menu;
+}
+
+async function openComposer(page: Page, world: World) {
+  await openProjectList(page, world);
+  await page.getByRole("button", { name: "New task", exact: true }).click();
+  const composer = page.getByRole("dialog", { name: "New task" });
+  await expect(composer.getByRole("textbox", { name: "Title" })).toBeFocused();
+  await expect(
+    composer.getByRole("textbox", { name: "Description" }),
+  ).toBeEditable();
+  for (const field of ["Status", "Priority", "Assignee"]) {
+    await expect(composer.getByLabel(field, { exact: true })).toBeEnabled();
+  }
+  return composer;
+}
+
+async function openSecurityAndAccess(page: Page): Promise<Locator> {
+  await visit(page, "/settings/account/security", "Security & access");
+  await expect(
+    page
+      .getByRole("list", { name: "Sign-in methods" })
+      .getByRole("listitem")
+      .first(),
+  ).toBeVisible();
+  const keys = page.getByRole("region", { name: "Personal API keys" });
+  await expect(keys.getByRole("row").nth(1)).toBeVisible();
+  return keys;
+}
+
+const keyPrefixes = {
+  count: 1,
+  locate: (page: Page) =>
+    page.getByRole("region", { name: "Personal API keys" }).locator("code"),
+};
+
+async function openSettingsDrawer(page: Page) {
+  await visit(page, "/settings/notifications", "Notifications");
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await expect(
+    page
+      .getByRole("dialog", { name: "Settings" })
+      .getByRole("navigation", { name: "Settings" }),
+  ).toBeVisible();
+}
+
+export const screens: readonly Screen[] = [
+  home,
+  {
+    id: "inbox",
+    title: "Inbox with read and unread notifications",
+    areas: ["shell"],
+    viewer: "viewer",
+    async open(page) {
+      await visit(page, "/inbox", "Inbox");
+      await expect(
+        page
+          .getByRole("list", { name: "Notifications" })
+          .getByRole("link")
+          .first(),
+      ).toBeVisible();
+    },
+  },
+  {
+    id: "navigation-drawer",
+    title: "Navigation drawer open",
+    areas: ["shell"],
+    viewer: "viewer",
+    onlyBelowWidth: 768,
+    async open(page) {
+      await visit(page, "/my-tasks/assigned", "My tasks");
+      await page.getByRole("button", { name: "Open navigation" }).click();
+      await expect(
+        page.getByRole("dialog").getByRole("navigation", { name: "Main" }),
+      ).toBeVisible();
+    },
+  },
+  ...populatedMyTasks,
+  ...emptyMyTasks,
+  {
+    id: "project-list",
+    title: "Project list grouped by status",
+    areas: ["listAndBoard"],
+    viewer: "viewer",
+    open: openProjectList,
+  },
+  {
+    id: "project-board",
+    title: "Project board",
+    areas: ["listAndBoard"],
+    viewer: "viewer",
+    async open(page, world) {
+      await visit(
+        page,
+        `/projects/${world.project.key}?view=board`,
+        world.project.name,
+      );
+      await expect(
+        page.getByRole("region", { name: "Board" }).getByRole("link").first(),
+      ).toBeVisible();
+    },
+  },
+  {
+    id: "project-empty",
+    title: "Empty project",
+    areas: ["listAndBoard"],
+    viewer: "viewer",
+    async open(page, world) {
+      await visit(
+        page,
+        `/projects/${world.emptyProject.key}`,
+        world.emptyProject.name,
+      );
+      await expect(page.getByText("No tasks yet")).toBeVisible();
+    },
+  },
+  {
+    id: "project-display-menu",
+    title: "Project list with the Display menu open",
+    areas: ["listAndBoard"],
+    viewer: "viewer",
+    async open(page, world) {
+      await openProjectList(page, world);
+      await page.getByRole("button", { name: "Display options" }).click();
+      await expect(
+        page.getByRole("menu", { name: "Display options" }),
+      ).toBeVisible();
+    },
+  },
+  {
+    id: "task-detail",
+    title: "Task detail with Properties and Relay trail",
+    areas: ["taskDetail"],
+    viewer: "viewer",
+    async open(page, world) {
+      await openTask(page, world);
+    },
+  },
+  {
+    id: "task-detail-activity",
+    title: "Task detail scrolled to its mixed Activity",
+    areas: ["taskDetail"],
+    viewer: "viewer",
+    async open(page, world) {
+      const { activity } = await openTask(page, world);
+      await scrollToTop(activity);
+    },
+  },
+  {
+    id: "task-detail-properties-collapsed",
+    title: "Task detail with the Properties section collapsed",
+    areas: ["taskDetail"],
+    viewer: "viewer",
+    onlyBelowWidth: 1024,
+    async open(page, world) {
+      const { properties } = await openTask(page, world);
+      await expect(properties).toHaveAttribute("aria-expanded", "false");
+      await scrollToTop(properties);
+    },
+  },
+  {
+    id: "task-detail-properties-expanded",
+    title: "Task detail with the Properties section expanded",
+    areas: ["taskDetail"],
+    viewer: "viewer",
+    onlyBelowWidth: 1024,
+    async open(page, world) {
+      const { properties } = await openTask(page, world);
+      await properties.click();
+      await expect(properties).toHaveAttribute("aria-expanded", "true");
+      await scrollToTop(properties);
+    },
+  },
+  {
+    id: "composer",
+    title: "New task composer open",
+    areas: ["composeAndCommands"],
+    viewer: "viewer",
+    async open(page, world) {
+      await openComposer(page, world);
+    },
+  },
+  {
+    id: "composer-validation",
+    title: "New task composer showing a validation error",
+    areas: ["composeAndCommands"],
+    viewer: "viewer",
+    async open(page, world) {
+      const composer = await openComposer(page, world);
+      await composer.getByRole("button", { name: "Create task" }).click();
+      await expect(composer.getByText("Enter a title.")).toBeVisible();
+      await expect(
+        composer.getByRole("textbox", { name: "Title" }),
+      ).toBeFocused();
+    },
+  },
+  {
+    id: "command-menu",
+    title: "Command menu open on a task",
+    areas: ["composeAndCommands"],
+    viewer: "viewer",
+    async open(page, world) {
+      const menu = await openCommandMenu(page, world);
+      await expect(
+        menu
+          .getByRole("group", { name: "Navigate" })
+          .getByRole("option")
+          .first(),
+      ).toBeVisible();
+    },
+  },
+  {
+    id: "command-menu-tasks",
+    title: "Command menu listing tasks that match a search",
+    areas: ["composeAndCommands"],
+    viewer: "viewer",
+    async open(page, world) {
+      const menu = await openCommandMenu(page, world);
+      await menu.getByRole("combobox").fill("images");
+      await expect(
+        menu.getByRole("group", { name: "Tasks" }).getByRole("option").first(),
+      ).toBeVisible();
+      await expect(menu.getByText("Searching tasks…")).toHaveCount(0);
+    },
+  },
+  {
+    id: "command-menu-no-results",
+    title: "Command menu with a search that matches nothing",
+    areas: ["composeAndCommands"],
+    viewer: "viewer",
+    async open(page, world) {
+      const menu = await openCommandMenu(page, world);
+      await menu.getByRole("combobox").fill("zebra crossing");
+      await expect(menu.getByText("No results")).toBeVisible();
+    },
+  },
+  {
+    id: "settings-notifications",
+    title: "Settings > Notifications",
+    areas: ["settings"],
+    viewer: "viewer",
+    async open(page) {
+      await visit(page, "/settings/notifications", "Notifications");
+    },
+  },
+  {
+    id: "settings-security-and-access",
+    title: "Settings > Security & access with its sign-in methods",
+    areas: ["settings"],
+    viewer: "viewer",
+    async open(page) {
+      await openSecurityAndAccess(page);
+    },
+    masked: keyPrefixes,
+  },
+  {
+    id: "settings-api-keys",
+    title: "Settings > Security & access scrolled to a personal API key",
+    areas: ["settings"],
+    viewer: "viewer",
+    async open(page) {
+      const keys = await openSecurityAndAccess(page);
+      await scrollToTop(keys.getByRole("table"));
+    },
+    masked: keyPrefixes,
+  },
+  {
+    id: "settings-workspace",
+    title: "Administration > Workspace as a workspace admin",
+    areas: ["settings"],
+    viewer: "viewer",
+    async open(page) {
+      await visit(page, "/settings/workspace", "Workspace");
+    },
+  },
+  {
+    id: "settings-project",
+    title: "Project settings",
+    areas: ["settings"],
+    viewer: "viewer",
+    async open(page, world) {
+      await visit(page, `/projects/${world.project.key}/settings`, "Settings");
+      await expect(
+        page.getByRole("region", { name: "Name and key" }),
+      ).toBeVisible();
+    },
+  },
+  {
+    id: "settings-member",
+    title: "Settings > Notifications as a member, without Administration",
+    areas: ["settings"],
+    viewer: "member",
+    async open(page) {
+      await visit(page, "/settings/notifications", "Notifications");
+    },
+  },
+  {
+    id: "settings-drawer-admin",
+    title: "Settings navigation drawer as a workspace admin",
+    areas: ["settings"],
+    viewer: "viewer",
+    onlyBelowWidth: 768,
+    open: openSettingsDrawer,
+  },
+  {
+    id: "settings-drawer-member",
+    title: "Settings navigation drawer as a member",
+    areas: ["settings"],
+    viewer: "member",
+    onlyBelowWidth: 768,
+    open: openSettingsDrawer,
+  },
+  {
+    id: "sign-in",
+    title: "Sign-in page",
+    areas: ["signIn"],
+    viewer: "signedOut",
+    async open(page) {
+      await page.goto("/sign-in");
+      await expect(page.getByRole("button", { name: "Sign in" })).toBeVisible();
+    },
+  },
+];

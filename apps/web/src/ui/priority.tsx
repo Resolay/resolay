@@ -33,6 +33,13 @@ export function PriorityIcon({
           strokeLinecap="round"
         />
       </>
+    ) : value === 0 ? (
+      <path
+        d="M2 8h2.5M6.75 8h2.5M11.5 8h2.5"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+      />
     ) : (
       [0, 1, 2].map((bar) => (
         <rect

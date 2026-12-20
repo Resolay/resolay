@@ -1068,7 +1068,7 @@ test("the OAuth sign-in migration keeps every personal token and agent access to
   const { pool } = previous;
   const db = drizzle({ client: pool });
   await migrate(db, {
-    migrationsFolder: migrationsUpTo("0028_saml_metadata_revision"),
+    migrationsFolder: migrationsUpTo("0029_sso_flow"),
   });
   const {
     rows: [ada],

@@ -123,7 +123,7 @@ export async function issueCode(
   consent: "approved" | "held",
   from: ClientInfo,
 ): Promise<Issuance> {
-  await lockUserAccount(tx, pending.userId);
+  await lockUserAccount(tx, pending.userId, "share");
   if (!(await sessionIsHeldBy(tx, pending.sessionHash, pending.userId))) {
     return { outcome: "signed-out" };
   }

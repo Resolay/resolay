@@ -141,6 +141,7 @@ function ChannelPreferences() {
               {shown.map((channel) => (
                 <td key={channel.key} className="px-3 py-2.5 text-center">
                   <input
+                    className="size-6"
                     type="checkbox"
                     aria-label={`${category.label} on ${channel.label}`}
                     checked={
@@ -228,7 +229,7 @@ function PushNotifications() {
           ) : null}
           <ErrorAlert error={turnOn.error} />
           {subscriptions.length === 0 ? (
-            <p className="text-[13px] text-ink-faint">No devices.</p>
+            <p className="text-[13px] text-ink-muted">No devices.</p>
           ) : (
             <ul aria-label="Devices" className={rows}>
               {subscriptions.map((subscription) => {

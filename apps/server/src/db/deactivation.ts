@@ -11,7 +11,7 @@ export async function deactivateActor(
   tx: Transaction,
   target: Pick<Actor, "id" | "kind" | "handle">,
 ): Promise<NewEvent[]> {
-  if (target.kind === "human") await lockUserAccount(tx, target.id);
+  if (target.kind === "human") await lockUserAccount(tx, target.id, "change");
   await lockMembershipsOf(tx, target.id);
   await tx
     .update(actor)

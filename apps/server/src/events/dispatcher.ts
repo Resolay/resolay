@@ -53,6 +53,7 @@ import {
   pushTestRequest,
   samlAssertion,
   samlRequest,
+  ssoFlow,
   webhookDelivery,
   webhookSubscription,
   webSession,
@@ -1163,6 +1164,7 @@ export async function pruneExpired(db: Database): Promise<void> {
     );
   await db.delete(webSession).where(not(liveSession));
   await db.delete(samlRequest).where(lte(samlRequest.expiresAt, sql`now()`));
+  await db.delete(ssoFlow).where(lte(ssoFlow.expiresAt, sql`now()`));
   await db
     .delete(samlAssertion)
     .where(lte(samlAssertion.expiresAt, sql`now()`));

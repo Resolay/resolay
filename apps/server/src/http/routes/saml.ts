@@ -15,9 +15,12 @@ import type { Context } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { z } from "zod";
 import { sessionHashOf, sessionIsHeldBy } from "../../auth/sessions.ts";
+import { recordFlow, SsoFlowId } from "../../auth/sso/flows.ts";
 import {
+  bindingOf,
   enabledWith,
   findProvider,
+  ProviderBinding,
   type SamlProvider,
   samlAcsUrl,
 } from "../../auth/sso/providers.ts";
@@ -39,7 +42,10 @@ import {
   ssoCompletion,
 } from "../sso-completion.ts";
 
-const SessionLink = z.object({ userId: ActorId, sessionHash: z.string() });
+export const SessionLink = z.object({
+  userId: ActorId,
+  sessionHash: z.string(),
+});
 
 const SamlFlowCookie = z.object({
   requestId: z.string(),
@@ -50,7 +56,7 @@ const SamlFlowCookie = z.object({
 });
 type SamlFlowCookie = z.infer<typeof SamlFlowCookie>;
 
-export type SamlFlowStart =
+export type FlowStart =
   | SignInIntent
   | { kind: "link"; userId: ActorId; sessionId: string };
 
@@ -58,6 +64,8 @@ const linkHandoffSeconds = 60;
 
 const SamlLinkHandoff = z.object({
   slug: ProviderSlug,
+  flowId: SsoFlowId,
+  provider: ProviderBinding,
   link: SessionLink,
   claims: z.object({
     subject: z.string(),
@@ -102,7 +110,7 @@ export function samlFlow({
   const start = async (
     c: Context<AppEnv>,
     provider: SamlProvider,
-    intent: SamlFlowStart,
+    intent: FlowStart,
   ): Promise<URL> => {
     const { url, requestId } = await authnRequest(db, provider, publicUrl);
     const cookie: SamlFlowCookie = {
@@ -184,6 +192,7 @@ export function registerSamlRoutes(
           kind: "link",
           slug,
           userId: flow.link.userId,
+          sessionHash: flow.link.sessionHash,
           session: (await sessionIsHeldBy(
             db,
             flow.link.sessionHash,
@@ -210,7 +219,7 @@ export function registerSamlRoutes(
       });
     }
     if (answer.inResponseTo === null) {
-      return complete(c, signIn, provider, answer.claims);
+      return complete(c, signIn, bindingOf(provider), null, answer.claims);
     }
     if (flow?.requestId !== answer.inResponseTo) {
       return refuse(c, started, provider.id, "state-mismatch");
@@ -219,15 +228,20 @@ export function registerSamlRoutes(
       return complete(
         c,
         { ...signIn, returnTo: flow.returnTo },
-        provider,
+        bindingOf(provider),
+        null,
         answer.claims,
       );
     }
     if (started.session === "changed") {
       return refuse(c, started, provider.id, "session-changed");
     }
+    const flowId = await recordFlow(db, provider.id, linkHandoffSeconds);
+    if (!flowId) return refuse(c, started, null, "provider-disabled");
     const handoff: SamlLinkHandoff = {
       slug,
+      flowId,
+      provider: bindingOf(provider),
       link: flow.link,
       claims: answer.claims,
       expiresAt: Date.now() + linkHandoffSeconds * 1000,
@@ -262,16 +276,18 @@ export function registerSamlRoutes(
       slug,
       userId: handoff.link.userId,
       session: sameSession ? "held" : "changed",
+      sessionHash: handoff.link.sessionHash,
     };
-    const found = await findProvider(db, slug);
-    const provider = enabledWith(found, "saml");
     if (!sameSession) {
-      return refuse(c, attempt, found?.id ?? null, "session-changed");
+      return refuse(c, attempt, handoff.provider.id, "session-changed");
     }
-    if (!provider) {
-      return refuse(c, attempt, found?.id ?? null, "provider-disabled");
-    }
-    return complete(c, attempt, provider, handoff.claims);
+    return complete(
+      c,
+      attempt,
+      handoff.provider,
+      handoff.flowId,
+      handoff.claims,
+    );
   });
 
   app.openapi(samlMetadataRoute, async (c) => {

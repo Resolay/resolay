@@ -18,11 +18,13 @@ import { hashPassword, randomUrlToken, sha256 } from "../../auth/secrets.ts";
 import { startSession } from "../../auth/sessions.ts";
 import {
   applyPasswordSignIn,
+  holdPasswordSignIn,
   noProviderEnabled,
   passwordSignInOf,
 } from "../../auth/sign-in-paths.ts";
 import { one, type Queryable } from "../../db/client.ts";
 import { deactivateActor } from "../../db/deactivation.ts";
+import { inviteUnexpiredNow } from "../../db/invites.ts";
 import { lockNotificationFanOut, lockUserAccount } from "../../db/locks.ts";
 import { skipEmailNotYetSent } from "../../db/notifications.ts";
 import { actor, appUser, invite, userTotp } from "../../db/schema.ts";
@@ -156,21 +158,15 @@ export function registerUserRoutes(
     const { result } = await transactWithEvents<AcceptOutcome>(
       db,
       async (tx) => {
+        const passwordSignIn = await holdPasswordSignIn(tx);
         const [row] = await pendingInviteByToken(tx, token).for("update");
         if (!row) return { result: { outcome: "not-found" }, events: [] };
         await lockWindowKey(tx, `invite-accept:handle:${account.handle}`);
         await lockWindowKey(tx, `invite-accept:email:${row.email}`);
-        const [unexpired] = await tx
-          .select({ id: invite.id })
-          .from(invite)
-          .where(
-            and(
-              eq(invite.id, row.id),
-              gt(invite.expiresAt, sql`clock_timestamp()`),
-            ),
-          );
-        if (!unexpired) return { result: { outcome: "not-found" }, events: [] };
-        if (!(await passwordSignInOf(tx))) {
+        if (!(await inviteUnexpiredNow(tx, row.id))) {
+          return { result: { outcome: "not-found" }, events: [] };
+        }
+        if (!passwordSignIn) {
           return { result: { outcome: "local-login-disabled" }, events: [] };
         }
         const [handleTaken] = await tx
@@ -260,7 +256,7 @@ export function registerUserRoutes(
       | { outcome: "updated"; user: User }
     >(db, async (tx) => {
       if (change.deactivated === false) await lockNotificationFanOut(tx);
-      await lockUserAccount(tx, id);
+      await lockUserAccount(tx, id, "change");
       const [row] = await usersQuery(tx)
         .where(eq(actor.id, id))
         .for("no key update", { of: actor });

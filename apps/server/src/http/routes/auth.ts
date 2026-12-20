@@ -28,7 +28,10 @@ import {
   signInLinkAudit,
   useSignInLink,
 } from "../../auth/sign-in-link.ts";
-import { passwordSignInOf } from "../../auth/sign-in-paths.ts";
+import {
+  holdPasswordSignIn,
+  passwordSignInOf,
+} from "../../auth/sign-in-paths.ts";
 import {
   type Attempt,
   accountFailureTime,
@@ -118,15 +121,13 @@ async function withSecondFactor(
 ): Promise<LoginVerdict> {
   if (initialVerdict.outcome !== "success") return initialVerdict;
   const userId = initialVerdict.account.id;
-  await lockUserAccount(tx, userId);
+  await lockUserAccount(tx, userId, "share");
   const enrolled = await lockEnrolledTotp(tx, userId);
   if (enrolled && code !== undefined) {
     await lockAccountFailureLimit(tx, userId);
   }
-  const [[account], passwordSignIn] = await Promise.all([
-    loginAccounts(tx).where(eq(appUser.actorId, userId)),
-    passwordSignInOf(tx),
-  ]);
+  const passwordSignIn = await holdPasswordSignIn(tx);
+  const [account] = await loginAccounts(tx).where(eq(appUser.actorId, userId));
   const verdict = loginVerdict(
     account,
     account?.passwordHash === initialVerdict.account.passwordHash,
@@ -335,6 +336,7 @@ export function registerAuthRoutes(
     if (caller?.credential.kind === "session") {
       const { sessionId } = caller.credential;
       await db.transaction(async (tx) => {
+        await lockUserAccount(tx, caller.actor.id, "change");
         if (!(await endSession(tx, sessionId))) return;
         await audit(tx, {
           action: "logout",

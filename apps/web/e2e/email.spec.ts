@@ -4,8 +4,9 @@ import { signedInApi } from "./api.ts";
 import { admin, secretKeyVariable } from "./instance.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, fetchFromItsOwnAddress, type Page, test } from "./test.ts";
+import { unrecorded } from "./unrecorded.ts";
 
-test.use({ serviceWorkers: "block" });
+test.use({ ...unrecorded, serviceWorkers: "block" });
 
 const categories = [
   "Assignments",

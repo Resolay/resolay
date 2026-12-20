@@ -104,7 +104,7 @@ export async function useSignInLink(
     .from(signInLink)
     .where(matchingToken);
   if (!owner) return { outcome: "unknown" };
-  await lockUserAccount(tx, owner.userId);
+  await lockUserAccount(tx, owner.userId, "share");
   const [link] = await tx
     .delete(signInLink)
     .where(and(matchingToken, eq(signInLink.userId, owner.userId)))

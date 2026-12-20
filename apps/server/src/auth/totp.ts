@@ -272,7 +272,7 @@ export async function lockEnrollmentState(
   tx: Transaction,
   userId: string,
 ): Promise<{ person: EnrollingPerson; enabled: boolean }> {
-  await lockUserAccount(tx, userId);
+  await lockUserAccount(tx, userId, "change");
   const { enrollmentCount, enabled } = one(
     await tx
       .select({
@@ -297,7 +297,7 @@ export async function turnOffTotp(
   tx: Transaction,
   userId: string,
 ): Promise<boolean> {
-  await lockUserAccount(tx, userId);
+  await lockUserAccount(tx, userId, "change");
   const deleted = await tx
     .delete(userTotp)
     .where(eq(userTotp.userId, userId))

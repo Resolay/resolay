@@ -726,22 +726,20 @@ describe.each(presetsUnderTest)("single sign-on with $name", (subject) => {
     expect(await ssoAttempts(workspace)).toEqual([refusal, refusal]);
   });
 
-  test("an OIDC link started in a browser session can finish with a personal access token of that account", async () => {
+  test("an OIDC link started in a browser session cannot finish with a personal access token of that account, and links nothing", async () => {
     const workspace = await workspaceWithSso();
     const ada = await addUser(workspace, "ada", "admin");
     const token = await personalToken(workspace, ada.credentials, ["read"]);
     idp.signInAs({ sub: "idp-ada", email: "ada@example.com" });
-    expectLinkResult(
+    expectDenied(
       await ssoRoundTrip(workspace.app, {
         as: ada.credentials,
         link: true,
         callbackAs: token,
       }),
-      "linked",
+      "session-changed",
     );
-    expect(await identitiesOf(workspace, ada.credentials)).toMatchObject([
-      { subject: "idp-ada" },
-    ]);
+    expect(await identitiesOf(workspace, ada.credentials)).toEqual([]);
   });
 
   test("a sign-in whose provider is disabled before the callback is refused with provider-disabled, audited, and creates nothing", async () => {

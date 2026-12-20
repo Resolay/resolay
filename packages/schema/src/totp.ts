@@ -171,7 +171,7 @@ export const enableTotpRoute = createRoute({
         "The request failed validation, or the enrollment token is expired, damaged, or another person's, with the pointer `/enrollmentToken`.",
     },
     401: problemResponse(
-      "unauthenticated: no session. invalid-credentials: the code does not match the enrollment's secret.",
+      "unauthenticated: no session, or the session ended before the change was saved. invalid-credentials: the code does not match the enrollment's secret.",
     ),
     403: sessionOnlyResponse,
     409: totpEnabledResponse,
@@ -196,7 +196,7 @@ export const disableTotpRoute = createRoute({
     },
     400: validationResponse,
     401: problemResponse(
-      "unauthenticated: no session. invalid-credentials: the code is wrong or already used.",
+      "unauthenticated: no session, or the session ended before the change was saved. invalid-credentials: the code is wrong or already used.",
     ),
     403: problemResponse(
       "The caller is an agent or used a token instead of a session, the origin does not match, or the caller is the break-glass admin, who keeps two-factor authentication on (`break-glass-protected`).",
@@ -224,7 +224,7 @@ export const regenerateRecoveryCodesRoute = createRoute({
     },
     400: validationResponse,
     401: problemResponse(
-      "unauthenticated: no session. invalid-credentials: the code is wrong, already used, or a recovery code, or two-factor authentication is off.",
+      "unauthenticated: no session, or the session ended before the change was saved. invalid-credentials: the code is wrong, already used, or a recovery code, or two-factor authentication is off.",
     ),
     403: sessionOnlyResponse,
     429: wrongCodeLimitResponse,

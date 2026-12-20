@@ -13,9 +13,13 @@ import {
   type Page,
   test,
 } from "./test.ts";
+import { unrecorded } from "./unrecorded.ts";
 import { openWorkspaceMenu } from "./workspace-menu.ts";
 
-test.use({ permissions: ["clipboard-read", "clipboard-write"] });
+test.use({
+  ...unrecorded,
+  permissions: ["clipboard-read", "clipboard-write"],
+});
 
 const wrongCredentials = "Invalid email or password";
 const wrongTotpCode =
@@ -165,7 +169,7 @@ test("submitting and cancelling in the same task keeps recovery codes visible", 
   );
   const authenticator = authenticatorFor(await shownSetupKey(dialog));
   await dialog.getByLabel("6-digit code").fill(await authenticator.nextCode());
-  await dialog.locator("form").evaluate((form) => {
+  await dialog.locator("form").evaluate((form: HTMLFormElement) => {
     const cancel = form.querySelector('button[type="button"]') as {
       click: () => void;
     } | null;
@@ -216,13 +220,18 @@ test("a person turns on two-factor authentication with a code from the shown set
     dialog.getByRole("img", { name: "QR code for your authenticator app" }),
   ).toBeVisible();
   const setupKey = await shownSetupKey(dialog);
-  expect(setupKey).toMatch(/^[A-Z2-7]{4}( [A-Z2-7]{4}){7}$/);
+  expect(
+    /^[A-Z2-7]{4}( [A-Z2-7]{4}){7}$/.test(setupKey),
+    "the setup key shows in eight groups of four base32 characters",
+  ).toBe(true);
   const copySetupKey = dialog.getByRole("button", { name: "Copy setup key" });
   await copySetupKey.click();
   await expect(copySetupKey).toHaveText("Copied");
-  expect(await page.evaluate<string>("navigator.clipboard.readText()")).toBe(
-    setupKey.replaceAll(" ", ""),
-  );
+  expect(
+    (await page.evaluate<string>("navigator.clipboard.readText()")) ===
+      setupKey.replaceAll(" ", ""),
+    "the copied setup key is the shown one without spaces",
+  ).toBe(true);
   const authenticator = authenticatorFor(setupKey);
   await code.fill(await authenticator.nextCode());
   await dialog.getByRole("button", { name: "Turn on" }).click();
@@ -242,16 +251,20 @@ test("a person turns on two-factor authentication with a code from the shown set
   });
   await copyRecoveryCodes.click();
   await expect(copyRecoveryCodes).toHaveText("Copied");
-  expect(await page.evaluate<string>("navigator.clipboard.readText()")).toBe(
-    codes.join("\n"),
-  );
+  expect(
+    (await page.evaluate<string>("navigator.clipboard.readText()")) ===
+      codes.join("\n"),
+    "the copied text is the shown codes, one per line",
+  ).toBe(true);
   const downloading = page.waitForEvent("download");
   await saved.dialog.getByRole("button", { name: "Download" }).click();
   const download = await downloading;
   expect(download.suggestedFilename()).toBe("resolay-recovery-codes.txt");
-  expect(await readFile(await download.path(), "utf8")).toBe(
-    `Resolay recovery codes\n\n${codes.join("\n")}\n`,
-  );
+  expect(
+    (await readFile(await download.path(), "utf8")) ===
+      `Resolay recovery codes\n\n${codes.join("\n")}\n`,
+    "the downloaded file holds a heading and the shown codes, one per line",
+  ).toBe(true);
   await page.keyboard.press("Escape");
   await page.mouse.click(5, 5);
   await expect(saved.dialog).toBeVisible();
@@ -306,7 +319,11 @@ test("the turn-on dialog refuses a wrong password, and a setup the server no lon
   );
   await page.unrouteAll();
   await expect(dialog.getByRole("img")).toHaveCount(0);
-  await expect(dialog.getByText(firstKey)).toHaveCount(0);
+  await expect
+    .poll(async () => ((await dialog.textContent()) ?? "").includes(firstKey), {
+      message: "the expired setup key is gone",
+    })
+    .toBe(false);
   await expect(dialog.getByRole("button")).toHaveText(["Start again"]);
   await expect(
     dialog.getByRole("button", { name: "Start again" }),
@@ -317,7 +334,9 @@ test("the turn-on dialog refuses a wrong password, and a setup the server no lon
   await dialog.getByLabel("Password").fill(reader.credentials.password);
   await dialog.getByRole("button", { name: "Continue" }).click();
   const secondKey = await shownSetupKey(dialog);
-  expect(secondKey).not.toBe(firstKey);
+  expect(secondKey === firstKey, "the new setup key is the expired one").toBe(
+    false,
+  );
   await code.fill(await authenticatorFor(secondKey).nextCode());
   await code.press("Enter");
   await expect(shownRecoveryCodes(page).codes).toHaveCount(10);

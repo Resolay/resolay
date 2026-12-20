@@ -17,7 +17,7 @@ import {
 } from "@resolay/schema";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
-import type { Queryable } from "../../db/client.ts";
+import type { Queryable, Transaction } from "../../db/client.ts";
 import { identityProvider } from "../../db/schema.ts";
 import { open, type SecretKey, seal } from "../../secret-box.ts";
 
@@ -132,6 +132,42 @@ export async function findProvider(
     .select()
     .from(identityProvider)
     .where(eq(identityProvider.slug, slug));
+  return row ? parseProviderRow(row) : null;
+}
+
+export const ProviderBinding = z.object({
+  id: IdentityProviderId,
+  issuer: z.string(),
+});
+export type ProviderBinding = z.infer<typeof ProviderBinding>;
+
+export function bindingOf(provider: Provider): ProviderBinding {
+  return {
+    id: provider.id,
+    issuer:
+      provider.protocol === "saml"
+        ? provider.config.idpEntityId
+        : provider.config.issuer,
+  };
+}
+
+function providerWithId(db: Queryable, id: IdentityProviderId) {
+  return db.select().from(identityProvider).where(eq(identityProvider.id, id));
+}
+
+export async function providerById(
+  db: Queryable,
+  id: IdentityProviderId,
+): Promise<Provider | null> {
+  const [row] = await providerWithId(db, id);
+  return row ? parseProviderRow(row) : null;
+}
+
+export async function holdProvider(
+  tx: Transaction,
+  id: IdentityProviderId,
+): Promise<Provider | null> {
+  const [row] = await providerWithId(tx, id).for("share");
   return row ? parseProviderRow(row) : null;
 }
 

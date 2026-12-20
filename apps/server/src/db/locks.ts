@@ -1,4 +1,4 @@
-import { asc, eq, sql } from "drizzle-orm";
+import { asc, eq, inArray, sql } from "drizzle-orm";
 import type { Connection, Transaction } from "./client.ts";
 import { actor, appUser, notificationFanout, projectMember } from "./schema.ts";
 
@@ -8,7 +8,18 @@ const lockSpace = {
   pushEndpoints: 3,
   emailConfiguration: 4,
   emailStartup: 5,
+  identitySubject: 6,
 } as const;
+
+export async function lockIdentitySubject(
+  tx: Transaction,
+  providerId: string,
+  subject: string,
+): Promise<void> {
+  await tx.execute(
+    sql`SELECT pg_advisory_xact_lock(${lockSpace.identitySubject}::integer, hashtext(${providerId} || ':' || ${subject}))`,
+  );
+}
 
 export async function lockTaskGraph(tx: Transaction): Promise<void> {
   await tx.execute(
@@ -39,15 +50,34 @@ export async function lockMembershipsOf(
     .for("update");
 }
 
-export async function lockUserAccount(
+const accountLockStrength = {
+  share: "share",
+  change: "no key update",
+  "key-change": "update",
+} as const;
+
+export type AccountLock = keyof typeof accountLockStrength;
+
+export async function lockUserAccounts(
   tx: Transaction,
-  userId: string,
+  userIds: readonly string[],
+  mode: AccountLock,
 ): Promise<void> {
+  if (userIds.length === 0) return;
   await tx
     .select({ id: appUser.actorId })
     .from(appUser)
-    .where(eq(appUser.actorId, userId))
-    .for("no key update");
+    .where(inArray(appUser.actorId, [...userIds]))
+    .orderBy(asc(appUser.actorId))
+    .for(accountLockStrength[mode]);
+}
+
+export function lockUserAccount(
+  tx: Transaction,
+  userId: string,
+  mode: AccountLock,
+): Promise<void> {
+  return lockUserAccounts(tx, [userId], mode);
 }
 
 export async function lockPushEndpoint(

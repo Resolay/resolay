@@ -11262,7 +11262,7 @@
         ],
         "responses": {
           "302": {
-            "description": "A sign-in goes to the app and sets the session cookie, or, when refused, goes to `/sign-in?denied={reason}`. A link goes to `/settings/account/security?link={slug}&result={result}`, where `result` is `linked`, `failed` when the provider refused or could not be reached, or the reason it was refused. A link callback requires a session or bearer personal access token for the account that started the link. A callback with no caller or a different caller goes to `/sign-in?denied=session-changed`. The reasons are `password-only`, `link-from-settings`, `deactivated`, `invite-required`, `email-in-use`, `email-missing`, `identity-in-use`, `provider-already-linked`, `state-mismatch`, `session-changed`, `provider-disabled`, `response-refused`, `unsolicited-response`.",
+            "description": "A sign-in goes to the app and sets the session cookie, or, when refused, goes to `/sign-in?denied={reason}`. A link goes to `/settings/account/security?link={slug}&result={result}`, where `result` is `linked`, `failed` when the provider refused or could not be reached, or the reason it was refused. A link callback requires the browser session that started the link. A callback with no caller, another session, or a bearer token goes to `/sign-in?denied=session-changed`. The reasons are `password-only`, `link-from-settings`, `deactivated`, `invite-required`, `email-in-use`, `email-missing`, `identity-in-use`, `provider-already-linked`, `state-mismatch`, `session-changed`, `provider-disabled`, `response-refused`, `unsolicited-response`.",
             "headers": {
               "location": {
                 "schema": {
@@ -11274,7 +11274,7 @@
             }
           },
           "400": {
-            "description": "sso-flow-missing: no sign-in or link is in progress in this browser, or it expired. validation: the slug is malformed.",
+            "description": "sso-flow-missing: no sign-in or link is in progress in this browser, it expired, it was already completed, or the identity provider's issuer changed after the code was checked. validation: the slug is malformed.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -11477,7 +11477,7 @@
             }
           },
           "400": {
-            "description": "sso-flow-missing: no accepted response waits in this browser, or it expired after 60 seconds. validation: the slug is malformed.",
+            "description": "sso-flow-missing: no accepted response waits in this browser, it expired after 60 seconds, it was already used, or the identity provider's issuer changed since it was accepted. validation: the slug is malformed.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -11950,7 +11950,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Starts linking an identity at this provider to the caller, and sets a 10-minute cookie that ties the callback to this browser. SAML link completion requires the starting session. OpenID Connect accepts any session or bearer personal access token for the starting account.",
+            "description": "Starts linking an identity at this provider to the caller, and sets a 10-minute cookie that ties the callback to this browser. Both protocols complete a link only in the browser session that started it.",
             "content": {
               "application/json": {
                 "schema": {
@@ -12260,7 +12260,7 @@
             }
           },
           "401": {
-            "description": "unauthenticated: no session. invalid-credentials: the code does not match the enrollment's secret.",
+            "description": "unauthenticated: no session, or the session ended before the change was saved. invalid-credentials: the code does not match the enrollment's secret.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -12336,7 +12336,7 @@
             }
           },
           "401": {
-            "description": "unauthenticated: no session. invalid-credentials: the code is wrong or already used.",
+            "description": "unauthenticated: no session, or the session ended before the change was saved. invalid-credentials: the code is wrong or already used.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -12528,7 +12528,7 @@
             }
           },
           "401": {
-            "description": "unauthenticated: no session. invalid-credentials: the code is wrong, already used, or a recovery code, or two-factor authentication is off.",
+            "description": "unauthenticated: no session, or the session ended before the change was saved. invalid-credentials: the code is wrong, already used, or a recovery code, or two-factor authentication is off.",
             "content": {
               "application/problem+json": {
                 "schema": {
