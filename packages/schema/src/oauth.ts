@@ -181,6 +181,9 @@ export const oauthRevokeRoute = createRoute({
 
 const OAuthScopeName = z.enum(["read", "write"]);
 
+export const OAuthAccess = z.enum(["full", "read"]);
+export type OAuthAccess = z.infer<typeof OAuthAccess>;
+
 export const ProtectedResourceMetadata = z
   .object({
     resource: z.url().openapi({ example: "https://resolay.example.com/mcp" }),
@@ -422,7 +425,7 @@ export const oauthDecisionRoute = createRoute({
                 "The sealed request from the consent page's URL, valid for 10 minutes and only for the person it was made for.",
             }),
             decision: z.enum(["approve", "cancel"]),
-            access: z.enum(["full", "read"]).optional().openapi({
+            access: OAuthAccess.optional().openapi({
               description:
                 "`full` grants `read write` and is allowed only when the request asked `write` on `/mcp`; `read`, the default, grants `read`.",
             }),
@@ -468,7 +471,7 @@ export const OAuthConsent = z
     }),
     account: z.object({ name: z.string(), email: z.string() }),
     resource: z.enum(mcpEndpoints),
-    access: z.enum(["full", "read"]).openapi({
+    access: OAuthAccess.openapi({
       description:
         "The most the person can grant: `full` when the request asked `write` on `/mcp`, so the page offers **Full access**, chosen, and **Read only**; `read` when the request asked only `read` or the resource is `/mcp/readonly`, so the page offers **Read only** alone.",
     }),

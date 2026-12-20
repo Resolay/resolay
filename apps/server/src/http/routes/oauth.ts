@@ -8,6 +8,7 @@ import {
   mcpReadOnlyRoute,
   mcpResourceMetadataRoute,
   mcpRoute,
+  OAuthAccess,
   OAuthClientRegistration,
   type OAuthConsent,
   type OAuthError,
@@ -645,11 +646,11 @@ export function registerOAuthRoutes(
     const form = await formOf(c);
     const sealed = form?.get("request");
     const decision = form?.get("decision");
-    const access = form?.get("access") ?? "read";
+    const access = OAuthAccess.safeParse(form?.get("access") ?? "read");
     if (
       sealed === undefined ||
       (decision !== "approve" && decision !== "cancel") ||
-      (access !== "full" && access !== "read")
+      !access.success
     ) {
       return refusalPage(c, "malformed");
     }
@@ -660,14 +661,14 @@ export function registerOAuthRoutes(
     if (decision === "cancel") {
       return backToClient(c, pending, { error: "access_denied" });
     }
-    if (!within(access, pending.access)) {
+    if (!within(access.data, pending.access)) {
       return refusalPage(c, "access-exceeded");
     }
     if (!(await findClient(db, pending.clientId))) {
       return refusalPage(c, "unknown-client");
     }
     const code = await db.transaction((tx) =>
-      grantWithCode(tx, pending, access, clientInfo(c)),
+      grantWithCode(tx, pending, access.data, clientInfo(c)),
     );
     return backToClient(c, pending, { code });
   });

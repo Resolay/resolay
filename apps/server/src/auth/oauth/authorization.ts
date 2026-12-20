@@ -1,4 +1,4 @@
-import { type McpEndpoint, mcpEndpoints } from "@resolay/schema";
+import { type McpEndpoint, mcpEndpoints, OAuthAccess } from "@resolay/schema";
 import { z } from "zod";
 import { open, type SecretKey, seal } from "../../secret-box.ts";
 import { sha256 } from "../secrets.ts";
@@ -25,7 +25,7 @@ const PendingAuthorization = z.object({
   codeChallenge: z.string(),
   state: z.string().nullable(),
   endpoint: z.enum(mcpEndpoints),
-  access: z.enum(["full", "read"]),
+  access: OAuthAccess,
 });
 
 export type PendingAuthorization = z.infer<typeof PendingAuthorization>;

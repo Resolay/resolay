@@ -1,7 +1,7 @@
-import type { McpEndpoint, Scope } from "@resolay/schema";
+import type { McpEndpoint, OAuthAccess, Scope } from "@resolay/schema";
 import type { OAuthGrantScopes } from "../../db/schema.ts";
 
-export type Access = "full" | "read";
+export type Access = OAuthAccess;
 
 export const grantScopesOf: Record<Access, OAuthGrantScopes> = {
   full: ["read", "write"],
