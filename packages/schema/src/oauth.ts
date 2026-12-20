@@ -183,7 +183,7 @@ export const oauthRevokeRoute = createRoute({
   responses: {
     200: {
       description:
-        "For an agent, the token is revoked when it is a live access token of the authenticated agent; any other token, revoked, expired, unknown, or another agent's, changes nothing. For an MCP client, an access or refresh token of one of its grants that Resolay still stores ends the whole grant, with every code and token of it, also when that token itself has expired or been used. Resolay stores an access token as long as its grant lasts, and a refresh token until the hourly pruning after its 25 days, on a server with the `all` or `worker` role; a pair that a repeated refresh replaced is deleted at once. A token no longer stored, an unknown token, or another client's changes nothing. Every case gets the same answer.",
+        "For an agent, the token is revoked when it is a live access token of the authenticated agent; any other token, revoked, expired, unknown, or another agent's, changes nothing. For an MCP client, an access or refresh token of one of its grants that Resolay still stores ends the whole grant, with every code and token of it, also when that token itself has expired or been used. Resolay stores an access token as long as its grant lasts, and a refresh token until the hourly pruning after its 25 days, on a server with the `all` or `worker` role; a pair that a repeated refresh replaced is deleted at once, and so are the grant's earlier access tokens that can write once a refresh narrows the grant to `read`. A token no longer stored, an unknown token, or another client's changes nothing. Every case gets the same answer.",
     },
     400: oauthErrorResponse(
       "`invalid_request` for a body that is not a form, a form that exceeds its parameter count, name, or value limits, a repeated parameter, both ways of client authentication, or a missing `token`.",
@@ -575,7 +575,7 @@ export const OAuthGrant = z
     }),
     scopes: z.array(OAuthScopeName).openapi({
       description:
-        "`read` for **Read only**, `read` and `write` for **Full access**.",
+        "`read` for **Read only**, `read` and `write` for **Full access**. A refresh with `scope` `read` narrows a grant to `read` and deletes the grant's earlier access tokens that can write.",
       example: ["read", "write"],
     }),
     createdAt: z.iso.datetime().openapi({
@@ -600,7 +600,7 @@ export const listOAuthGrantsRoute = createRoute({
   responses: {
     200: {
       description:
-        "The caller's grants, newest first. A grant is listed while it holds an unexpired code or refresh token, so up to 25 days after its newest refresh token was issued.",
+        "The caller's grants, newest first. A grant is listed while it holds an unexpired code or refresh token, so up to 25 days after its newest refresh token was issued. A grant whose code the client never exchanged leaves the list when the code expires, 10 minutes after it was issued.",
       content: {
         "application/json": {
           schema: z.object({ data: z.array(OAuthGrant) }),
