@@ -36,14 +36,14 @@ function thisRun(): string {
 
 let world: World;
 
-test.beforeAll(async () => {
+test.beforeAll(async ({ browser }) => {
   test.setTimeout(180_000);
   claimCapturesFolder(
     capturesDir,
     ["index.html", ...captures.map(({ path }) => path)],
     thisRun(),
   );
-  world = await seedAcceptanceWorld();
+  world = await seedAcceptanceWorld(browser);
 });
 
 test.afterAll(() => {

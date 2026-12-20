@@ -277,9 +277,9 @@ const test = base.extend<{
   },
 });
 
-test.beforeAll(async () => {
+test.beforeAll(async ({ browser }) => {
   test.setTimeout(180_000);
-  world = await seedAcceptanceWorld();
+  world = await seedAcceptanceWorld(browser);
 });
 
 function suffix() {

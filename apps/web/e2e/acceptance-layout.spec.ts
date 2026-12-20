@@ -23,9 +23,9 @@ import { joinByInvite, newReader, workspace } from "./people.ts";
 import { expect, type Locator, test } from "./test.ts";
 
 let world: World;
-test.beforeAll(async () => {
+test.beforeAll(async ({ browser }) => {
   test.setTimeout(180_000);
-  world = await seedAcceptanceWorld();
+  world = await seedAcceptanceWorld(browser);
 });
 
 function screen(id: string) {
