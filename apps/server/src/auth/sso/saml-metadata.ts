@@ -1,6 +1,7 @@
 import { X509Certificate } from "node:crypto";
 import {
   isLoopbackHostname,
+  SamlIdpMetadata,
   type SamlMetadataSource,
   SamlMetadataUrl,
   type SamlSettings,
@@ -17,7 +18,7 @@ export type IdpMetadata = Pick<
 
 export type Read<Value> =
   | { ok: true; value: Value }
-  | { ok: false; detail: string };
+  | { ok: false; detail: string; limitsExceeded?: true };
 
 const refused = (detail: string) => ({ ok: false as const, detail });
 
@@ -34,13 +35,12 @@ function elements(
   return Array.from(parent.getElementsByTagNameNS(namespace, name));
 }
 
-function certificateOf(base64: string): string | null {
-  const der = base64.replace(/\s+/g, "");
+function isCertificate(base64: string): boolean {
   try {
-    new X509Certificate(Buffer.from(der, "base64"));
-    return der;
+    new X509Certificate(Buffer.from(base64, "base64"));
+    return true;
   } catch {
-    return null;
+    return false;
   }
 }
 
@@ -77,18 +77,14 @@ export function parseIdpMetadata(xml: string): Read<IdpMetadata> {
   const signingKeys = elements(idp, metadataNamespace, "KeyDescriptor").filter(
     (key) => (key.getAttribute("use") || "signing") === "signing",
   );
-  const certificates = signingKeys.flatMap((key) =>
+  const idpCerts = signingKeys.flatMap((key) =>
     elements(key, signatureNamespace, "X509Certificate").map((certificate) =>
-      certificateOf(certificate.textContent ?? ""),
+      (certificate.textContent ?? "").replace(/\s+/g, ""),
     ),
   );
-  const idpCerts = certificates.filter((der) => der !== null);
-  if (idpCerts.length === 0 || idpCerts.length !== certificates.length) {
-    return refused(
-      "The metadata needs at least one signing certificate, and each must be a valid X.509 certificate.",
-    );
+  if (idpCerts.length === 0) {
+    return refused("The metadata needs at least one signing certificate.");
   }
-
   const idpSsoUrl = elements(idp, metadataNamespace, "SingleSignOnService")
     .find((service) => service.getAttribute("Binding") === redirectBinding)
     ?.getAttribute("Location");
@@ -102,9 +98,26 @@ export function parseIdpMetadata(xml: string): Read<IdpMetadata> {
       "The metadata's single sign-on URL must use https. Plain http works only for localhost and 127.0.0.1.",
     );
   }
+  const settings = SamlIdpMetadata.safeParse({
+    idpEntityId,
+    idpCerts,
+    idpSsoUrl,
+  });
+  if (!settings.success) {
+    return {
+      ok: false,
+      limitsExceeded: true,
+      detail: settings.error.issues.map((issue) => issue.message).join(" "),
+    };
+  }
+  if (!idpCerts.every(isCertificate)) {
+    return refused(
+      "Each signing certificate must be a valid X.509 certificate.",
+    );
+  }
   return {
     ok: true,
-    value: { idpEntityId, idpCerts: [...new Set(idpCerts)], idpSsoUrl },
+    value: { ...settings.data, idpCerts: [...new Set(idpCerts)] },
   };
 }
 

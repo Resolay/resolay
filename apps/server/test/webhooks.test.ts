@@ -6,7 +6,7 @@ import {
   WebhookWithSecret,
 } from "@resolay/schema";
 import { Webhook } from "standardwebhooks";
-import { describe, expect, test } from "vitest";
+import { describe, expect, onTestFinished, test } from "vitest";
 import { database } from "../src/db/client.ts";
 import {
   dispatchOnce,
@@ -22,6 +22,7 @@ import {
   transactWithEvents,
 } from "../src/events/log.ts";
 import { appFor, dispatcherFor, send } from "./client.ts";
+import { closePool } from "./database.ts";
 import { addUser, setUpWorkspace, type Workspace } from "./fixtures.ts";
 import { type Received, startReceiver } from "./receiver.ts";
 
@@ -93,6 +94,53 @@ async function subscription(workspace: Workspace, id: string) {
 }
 
 describe("webhook delivery", () => {
+  test("webhook filters accept 100 event patterns and project IDs and refuse 101 or a pattern over 128 characters with 400", async () => {
+    const workspace = await setUpWorkspace();
+    onTestFinished(() => closePool(workspace.pool));
+    const url = "http://127.0.0.1/hook";
+    const pattern = "actor.".padEnd(128, "x");
+    const types = Array<string>(100).fill(pattern);
+    const projectIds = Array.from({ length: 100 }, () => randomUUID());
+    const submit = (method: string, path: string, filter: unknown) =>
+      send(workspace.app, method, path, {
+        as: workspace.admin,
+        body: { url, filter },
+      });
+    const path = "/api/v1/webhooks";
+    const accepted = await submit("POST", path, { types, projectIds });
+    expect(accepted.status).toBe(201);
+    const hookPath = `${path}/${WebhookWithSecret.parse(accepted.body).id}`;
+    expect(
+      (await submit("PATCH", hookPath, { types, projectIds })).status,
+    ).toBe(200);
+    const cases = [
+      {
+        filter: {
+          types: [...types, "actor.*"],
+          projectIds: [...projectIds, randomUUID()],
+        },
+        pointers: ["/filter/types", "/filter/projectIds"],
+      },
+      { filter: { types: [`${pattern}x`] }, pointers: ["/filter/types/0"] },
+    ];
+    await Promise.all(
+      cases.flatMap(({ filter, pointers }) =>
+        [submit("POST", path, filter), submit("PATCH", hookPath, filter)].map(
+          async (sent) => {
+            const refused = await sent;
+            expect(refused.status, JSON.stringify(refused.body)).toBe(400);
+            expect(refused.body).toMatchObject({
+              type: "urn:resolay:problem:validation",
+              errors: expect.arrayContaining(
+                pointers.map((pointer) => expect.objectContaining({ pointer })),
+              ),
+            });
+          },
+        ),
+      ),
+    );
+  });
+
   test("deliveries verify with the standardwebhooks package and carry the Resolay headers", async () => {
     const workspace = await setUpWorkspace();
     const receiver = await startReceiver();

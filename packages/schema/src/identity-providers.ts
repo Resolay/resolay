@@ -9,6 +9,7 @@ export type IdentityProviderId = z.infer<typeof IdentityProviderId>;
 
 export const ProviderSlug = z
   .string()
+  .max(63)
   .regex(/^[a-z0-9][a-z0-9-]{0,62}$/, {
     error:
       "Use 1 to 63 lowercase letters, digits, or hyphens, starting with a letter or digit.",
@@ -47,6 +48,13 @@ export const IssuerUrl = z
   });
 export type IssuerUrl = z.infer<typeof IssuerUrl>;
 
+const providerUrlMaxLength = 2048;
+export const IssuerUrlInput = IssuerUrl.max(providerUrlMaxLength).openapi(
+  "IssuerUrlInput",
+  { maxLength: providerUrlMaxLength },
+);
+export const OidcClientId = z.string().trim().min(1).max(500);
+
 export const PresetId = z
   .enum(["authentik-oidc", "okta-oidc", "generic-oidc", "generic-saml"])
   .openapi("IdentityProviderPresetId");
@@ -81,14 +89,23 @@ export const ClaimMapping = z
   .openapi("ClaimMapping");
 export type ClaimMapping = z.infer<typeof ClaimMapping>;
 
-export const OidcScopes = z
-  .array(z.string().regex(/^[\x21\x23-\x5B\x5D-\x7E]+$/))
-  .min(1)
-  .max(20)
-  .refine((scopes) => scopes.includes("openid"), {
-    error: "Include the openid scope.",
-  })
-  .openapi("OidcScopes", { example: ["openid", "email", "profile"] });
+const OidcScope = z.string().regex(/^[\x21\x23-\x5B\x5D-\x7E]+$/);
+const oidcScopes = (scope: typeof OidcScope) =>
+  z
+    .array(scope)
+    .min(1)
+    .max(20)
+    .refine((scopes) => scopes.includes("openid"), {
+      error: "Include the openid scope.",
+    });
+
+export const OidcScopes = oidcScopes(OidcScope).openapi("OidcScopes", {
+  example: ["openid", "email", "profile"],
+});
+export const OidcScopesInput = oidcScopes(OidcScope.max(256)).openapi(
+  "OidcScopesInput",
+  { example: ["openid", "email", "profile"] },
+);
 export type OidcScopes = z.infer<typeof OidcScopes>;
 
 export const EmailDomain = z
@@ -99,24 +116,32 @@ export const EmailDomain = z
     error: "Use a domain such as example.com.",
   });
 
-export const JitProvisioning = z
-  .object({
+const jitProvisioning = (domain: typeof EmailDomain) =>
+  z.object({
     enabled: z.boolean(),
-    allowedDomains: z.array(EmailDomain).max(100).openapi({
+    allowedDomains: z.array(domain).max(100).openapi({
       description:
         "Email domains that may create accounts. A listed domain admits only a trusted email. Empty admits every email, trusted or not.",
     }),
-  })
-  .openapi("JitProvisioning", {
-    description:
-      "Create a member account on first sign-in for a person with no account and no invite.",
   });
+
+const jitDescription =
+  "Create a member account on first sign-in for a person with no account and no invite.";
+
+export const JitProvisioning = jitProvisioning(EmailDomain).openapi(
+  "JitProvisioning",
+  { description: jitDescription },
+);
 export type JitProvisioning = z.infer<typeof JitProvisioning>;
+
+export const JitProvisioningInput = jitProvisioning(
+  EmailDomain.max(253),
+).openapi("JitProvisioningInput", { description: jitDescription });
 
 export const OidcSettings = z
   .object({
     issuer: IssuerUrl,
-    clientId: z.string().trim().min(1).max(500),
+    clientId: OidcClientId,
     scopes: OidcScopes,
     claims: ClaimMapping,
     tokenEndpointAuthMethod: TokenEndpointAuthMethod,
@@ -132,7 +157,7 @@ export type SsoProtocol = z.infer<typeof SsoProtocol>;
 export const samlMetadataMaxBytes = 256 * 1024;
 
 export const SamlMetadataUrl = z
-  .url({ protocol: /^https?$/ })
+  .url({ protocol: /^https?$/, abort: true })
   .refine(
     (value) => {
       const url = new URL(value);
@@ -160,9 +185,14 @@ export const SamlMetadataInput = z
   .trim()
   .min(1)
   .max(samlMetadataMaxBytes)
+  .refine(
+    (value) => value.startsWith("<") || value.length <= providerUrlMaxLength,
+    {
+      error: `Use at most ${providerUrlMaxLength} characters for the metadata URL.`,
+    },
+  )
   .openapi({
-    description:
-      "The identity provider's metadata: its URL, or the metadata XML itself. A value that starts with `<` is read as XML.",
+    description: `The identity provider's metadata: its URL (up to ${providerUrlMaxLength} characters), or the metadata XML itself. A value that starts with \`<\` is read as XML.`,
   });
 
 export const SamlMetadataSource = z
@@ -187,6 +217,23 @@ export type SamlAttributeMapping = z.infer<typeof SamlAttributeMapping>;
 
 export const SamlEmailTrust = EmailTrust.exclude(["claim"]);
 export type SamlEmailTrust = z.infer<typeof SamlEmailTrust>;
+
+export const SamlSigningCertificate = z.string().max(16 * 1024, {
+  error:
+    "Each signing certificate may contain at most 16,384 base64 characters.",
+});
+
+export const SamlIdpMetadata = z.object({
+  idpEntityId: z.string().max(providerUrlMaxLength, {
+    error: `The metadata's entity ID may contain at most ${providerUrlMaxLength} characters.`,
+  }),
+  idpCerts: z.array(SamlSigningCertificate).max(8, {
+    error: "The metadata may supply at most eight signing certificates.",
+  }),
+  idpSsoUrl: z.url().max(providerUrlMaxLength, {
+    error: `The metadata's single sign-on URL may contain at most ${providerUrlMaxLength} characters.`,
+  }),
+});
 
 export const SamlSettings = z
   .object({
@@ -257,18 +304,20 @@ export const CreateIdentityProvider = z
     slug: ProviderSlug,
     displayName: DisplayName,
     enabled: z.boolean().default(true),
-    fields: z.record(z.string(), z.string()).openapi({
-      description:
-        "Values for the preset's fields, keyed by field name. See `GET /api/v1/admin/identity-provider-presets`.",
-    }),
+    fields: z
+      .record(z.string().max(100), z.string().max(samlMetadataMaxBytes))
+      .openapi({
+        description:
+          "Values for the preset's fields, keyed by field name. See `GET /api/v1/admin/identity-provider-presets`.",
+      }),
     emailTrust: EmailTrust.optional().openapi({
       description: "Defaults to the preset's choice.",
     }),
     tokenEndpointAuthMethod: TokenEndpointAuthMethod.optional().openapi({
       description: "Defaults to the preset's choice.",
     }),
-    jit: JitProvisioning.default({ enabled: false, allowedDomains: [] }),
-    scopes: OidcScopes.optional().openapi({
+    jit: JitProvisioningInput.default({ enabled: false, allowedDomains: [] }),
+    scopes: OidcScopesInput.optional().openapi({
       description: "For an OpenID Connect preset only.",
     }),
     claims: ClaimMapping.partial().optional().openapi({
@@ -293,13 +342,13 @@ export const UpdateIdentityProvider = z
     displayName: DisplayName,
     enabled: z.boolean(),
     emailTrust: EmailTrust,
-    jit: JitProvisioning,
+    jit: JitProvisioningInput,
     config: z
       .object({
-        issuer: IssuerUrl,
-        clientId: z.string().trim().min(1).max(500),
+        issuer: IssuerUrlInput,
+        clientId: OidcClientId,
         clientSecret: ClientSecret,
-        scopes: OidcScopes,
+        scopes: OidcScopesInput,
         claims: ClaimMapping.partial(),
         tokenEndpointAuthMethod: TokenEndpointAuthMethod,
         metadata: SamlMetadataInput,

@@ -1,5 +1,5 @@
 import { AgentClientSecret, OAuthTokenResponse } from "@resolay/schema";
-import { describe, expect, test } from "vitest";
+import { describe, expect, onTestFinished, test } from "vitest";
 import { sha256 } from "../src/auth/secrets.ts";
 import { failureLimits } from "../src/auth/throttle.ts";
 import {
@@ -8,6 +8,7 @@ import {
   liveTokensPerAgent,
 } from "../src/auth/tokens.ts";
 import { type Credentials, send, sendForm } from "./client.ts";
+import { closePool } from "./database.ts";
 import {
   addAgent,
   addUser,
@@ -54,6 +55,63 @@ async function liveTokenCount(
 }
 
 describe("POST /oauth/token", () => {
+  test("OAuth token and revocation forms accept 32 parameters and refuse the next parameter or an overlong name or value with 400", async () => {
+    const workspace = await setUpWorkspace();
+    onTestFinished(() => closePool(workspace.pool));
+    const coder = await addAgent(workspace, "coder");
+    const headers = { authorization: basicAuthorization(coder) };
+    const longName = "x".repeat(128);
+    const accepted = { [longName]: "x".repeat(4096) };
+    for (const [path, required] of [
+      ["/oauth/token", grant],
+      ["/oauth/revoke", { token: "unused-token" }],
+    ] as const) {
+      const extras = Object.fromEntries(
+        Array.from({ length: 31 - Object.keys(required).length }, (_, i) => [
+          `x${i}`,
+          "x",
+        ]),
+      );
+      const send = (form: Record<string, string>) =>
+        sendForm(workspace.app, path, { ...required, ...form }, headers);
+      expect((await send({ ...accepted, ...extras })).status).toBe(200);
+      for (const [form, pointer] of [
+        [{ ...accepted, ...extras, extra: "x" }, ""],
+        [{ [`${longName}x`]: "x" }, ""],
+        [{ field: "x".repeat(4097) }, "/field"],
+      ] as const) {
+        const refused = await send(form);
+        expect(refused.status).toBe(400);
+        expect(refused.headers.get("cache-control")).toBe("no-store");
+        expect(refused.body).toMatchObject({
+          type: "urn:resolay:problem:validation",
+          errors: [{ pointer }],
+        });
+      }
+    }
+  });
+
+  test("the OAuth scope list accepts 32 entries and refuses 33 or a scope name over 128 characters with 400", async () => {
+    const workspace = await setUpWorkspace();
+    onTestFinished(() => closePool(workspace.pool));
+    const coder = await addAgent(workspace, "coder");
+    const issue = (scope: string) =>
+      requestToken(workspace, coder, { ...grant, scope });
+    const limit = Array<string>(32).fill("read").join(" ");
+    const accepted = await issue(limit);
+    expect(accepted.status).toBe(200);
+    expect(OAuthTokenResponse.parse(accepted.body).scope).toBe("read");
+    oauthRefused(await issue("x".repeat(128)), 400, "invalid_scope");
+    for (const scope of [`${limit},read`, "x".repeat(129)]) {
+      const refused = await issue(scope);
+      expect(refused.status).toBe(400);
+      expect(refused.body).toMatchObject({
+        type: "urn:resolay:problem:validation",
+        errors: [{ pointer: "/scope" }],
+      });
+    }
+  });
+
   test("HTTP Basic and the client_id and client_secret fields each get a 30-day rso_ token with no refresh token, and both at once get invalid_request", async () => {
     const workspace = await setUpWorkspace();
     const coder = await addAgent(workspace, "coder");

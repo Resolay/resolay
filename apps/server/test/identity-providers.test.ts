@@ -3,10 +3,12 @@ import {
   OidcIdentityProvider,
   ValidationProblem,
 } from "@resolay/schema";
-import { describe, expect, test } from "vitest";
+import { describe, expect, onTestFinished, test } from "vitest";
 import { parseProviderRow } from "../src/auth/sso/providers.ts";
 import { parseEgressAllow } from "../src/events/egress.ts";
 import { appFor, send } from "./client.ts";
+import { closePool } from "./database.ts";
+import { stubLookup } from "./dns.ts";
 import {
   addIdentityProvider,
   addUser,
@@ -83,6 +85,165 @@ test("a stored OIDC config without a token endpoint auth method reads as client_
 });
 
 describe("identity provider administration", () => {
+  test("OIDC provider creation accepts its field limits and refuses each one above its limit with 400", async () => {
+    const workspace = await setUpWorkspace();
+    onTestFinished(() => closePool(workspace.pool));
+    const issuerPrefix = "https://203.0.113.10/";
+    const issuer = issuerPrefix.padEnd(2048, "x");
+    const domain = [63, 63, 63, 61]
+      .map((length) => "a".repeat(length))
+      .join(".");
+    const scopes = ["openid", ...Array<string>(19).fill("x".repeat(256))];
+    const jit = {
+      enabled: true,
+      allowedDomains: Array<string>(100).fill(domain),
+    };
+    const fields = {
+      issuer,
+      clientId: "x".repeat(500),
+      clientSecret: "x".repeat(2000),
+    };
+    const provider = {
+      ...genericWithIssuer(issuer),
+      slug: "x".repeat(63),
+      displayName: "x".repeat(100),
+      fields,
+      jit,
+      scopes,
+      claims: { email: "x".repeat(100) },
+    };
+    const accepted = await createProvider(workspace, provider);
+    expect(accepted.status, JSON.stringify(accepted.body)).toBe(201);
+    const invalidBodies = [
+      {
+        changes: {
+          slug: `${provider.slug}x`,
+          displayName: `${provider.displayName}x`,
+          claims: { email: `${provider.claims.email}x` },
+          scopes: [...scopes, "email"],
+          jit: {
+            ...jit,
+            allowedDomains: [...jit.allowedDomains, domain],
+          },
+        },
+        pointers: [
+          "/slug",
+          "/displayName",
+          "/claims/email",
+          "/scopes",
+          "/jit/allowedDomains",
+        ],
+      },
+      {
+        changes: {
+          scopes: ["openid", "x".repeat(257)],
+          jit: { ...jit, allowedDomains: [`${domain}x`] },
+        },
+        pointers: ["/scopes/1", "/jit/allowedDomains/0"],
+      },
+      {
+        changes: {
+          fields: {
+            issuer: `${issuer}x`,
+            clientId: `${fields.clientId}x`,
+            clientSecret: `${fields.clientSecret}x`,
+          },
+        },
+        pointers: [
+          "/fields/issuer",
+          "/fields/clientId",
+          "/fields/clientSecret",
+        ],
+      },
+    ];
+    await Promise.all(
+      invalidBodies.map(async ({ changes, pointers }) => {
+        const refused = await createProvider(workspace, {
+          ...provider,
+          ...changes,
+        });
+        expect(refused.status, JSON.stringify(refused.body)).toBe(400);
+        expect(refused.body).toMatchObject({
+          type: "urn:resolay:problem:validation",
+          errors: expect.arrayContaining(
+            pointers.map((pointer) => expect.objectContaining({ pointer })),
+          ),
+        });
+      }),
+    );
+
+    const { id } = OidcIdentityProvider.parse(accepted.body);
+    const update = (body: unknown) =>
+      send(workspace.app, "PATCH", `/api/v1/admin/identity-providers/${id}`, {
+        as: workspace.admin,
+        body,
+      });
+    expect(
+      (
+        await update({
+          config: { issuer: issuerPrefix.padEnd(2048, "y") },
+          jit,
+        })
+      ).status,
+    ).toBe(200);
+    const refused = await update({
+      config: { issuer: `${issuer}x` },
+      jit: { ...jit, allowedDomains: [`${domain}a`] },
+    });
+    expect(refused.status).toBe(400);
+    expect(refused.body).toMatchObject({
+      type: "urn:resolay:problem:validation",
+      errors: expect.arrayContaining([
+        expect.objectContaining({ pointer: "/config/issuer" }),
+        expect.objectContaining({ pointer: "/jit/allowedDomains/0" }),
+      ]),
+    });
+  });
+
+  test("OIDC presets accept 100-character application slugs and authorization server IDs and refuse 101 with 400", async () => {
+    const workspace = await setUpWorkspace();
+    onTestFinished(() => closePool(workspace.pool));
+    const value = "a".repeat(100);
+    const cases = [
+      {
+        ...authentik,
+        fields: { ...authentik.fields, applicationSlug: value },
+        field: "applicationSlug",
+      },
+      {
+        preset: "okta-oidc",
+        slug: "okta",
+        displayName: "OIDC",
+        fields: {
+          domain: "public.example.test",
+          authorizationServerId: value,
+          clientId: "id",
+          clientSecret,
+        },
+        field: "authorizationServerId",
+      },
+    ];
+    stubLookup("public.example.test", () => [
+      { address: "203.0.113.10", family: 4 },
+    ]);
+    for (const { field, ...provider } of cases) {
+      const create = (value: string) =>
+        createProvider(workspace, {
+          ...provider,
+          fields: { ...provider.fields, [field]: value },
+        });
+      expect((await create(value)).status).toBe(201);
+      const refused = await create(`${value}x`);
+      expect(refused.status).toBe(400);
+      expect(refused.body).toMatchObject({
+        type: "urn:resolay:problem:validation",
+        errors: expect.arrayContaining([
+          expect.objectContaining({ pointer: `/fields/${field}` }),
+        ]),
+      });
+    }
+  });
+
   test("admins read the Authentik, Okta and Generic OIDC presets as data, each with its fields, optional fields and defaults; members cannot", async () => {
     const workspace = await setUpWorkspace();
     const sent = await send(

@@ -4,7 +4,12 @@ import {
   clientIdPattern,
   type OAuthError,
   type OAuthTokenResponse,
+  oauthFormFieldNameMaxLength,
+  oauthFormFieldValueMaxLength,
+  oauthFormMaxFields,
   oauthRevokeRoute,
+  oauthScopeMaxItems,
+  oauthScopeMaxLength,
   oauthTokenRoute,
   Scope,
   scopesHeldBy,
@@ -21,8 +26,10 @@ import type { Database, Transaction } from "../../db/client.ts";
 import { actor, agent } from "../../db/schema.ts";
 import type { AppDependencies } from "../app.ts";
 import { type AppEnv, clientInfo } from "../caller.ts";
+import { jsonPointer, problem } from "../problem.ts";
 
 type Refusal =
+  | { field: string; detail: string }
   | { error: OAuthError["error"]; description?: string }
   | { error: "invalid_client"; description: string; retryAfter: number };
 
@@ -42,6 +49,13 @@ const formMediaType = "application/x-www-form-urlencoded";
 const unknownClientSecretHash = randomBytes(32);
 
 function refuse(c: Context<AppEnv>, refusal: Refusal): Response {
+  if ("field" in refusal) {
+    return formValidationProblem(
+      c,
+      jsonPointer([refusal.field]),
+      refusal.detail,
+    );
+  }
   const body: OAuthError =
     refusal.description === undefined
       ? { error: refusal.error }
@@ -56,10 +70,43 @@ function refuse(c: Context<AppEnv>, refusal: Refusal): Response {
   return c.json(body, refusalStatus[refusal.error]);
 }
 
-async function formOf(c: Context<AppEnv>): Promise<Form | null> {
+function formValidationProblem(
+  c: Context<AppEnv>,
+  pointer: string,
+  detail: string,
+) {
+  return problem(c, "validation", {
+    errors: [{ in: "body", pointer, detail }],
+  });
+}
+
+async function formOf(c: Context<AppEnv>): Promise<Form | Response | null> {
   const mediaType = c.req.header("content-type")?.split(";")[0]?.trim();
   if (mediaType?.toLowerCase() !== formMediaType) return null;
   const params = new URLSearchParams(await c.req.text());
+  if (params.size > oauthFormMaxFields) {
+    return formValidationProblem(
+      c,
+      "",
+      `Send at most ${oauthFormMaxFields} parameters.`,
+    );
+  }
+  for (const [name, value] of params) {
+    if (name.length > oauthFormFieldNameMaxLength) {
+      return formValidationProblem(
+        c,
+        "",
+        `Use at most ${oauthFormFieldNameMaxLength} characters per parameter name.`,
+      );
+    }
+    if (value.length > oauthFormFieldValueMaxLength) {
+      return formValidationProblem(
+        c,
+        jsonPointer([name]),
+        `Use at most ${oauthFormFieldValueMaxLength} characters per parameter value.`,
+      );
+    }
+  }
   const names = [...params.keys()];
   if (new Set(names).size !== names.length) return null;
   return new Map([...params].filter(([, value]) => value !== ""));
@@ -170,11 +217,12 @@ async function asClient(
       description: `Send a ${formMediaType} body that names each parameter once.`,
     });
   }
+  if (form instanceof Response) return form;
   const presented = presentedClient(c.req.header("authorization"), form);
-  if ("error" in presented) return refuse(c, presented);
+  if (!("clientId" in presented)) return refuse(c, presented);
   return db.transaction(async (tx) => {
     const client = await authenticateClient(tx, presented, clientInfo(c));
-    return "error" in client
+    return !("agentId" in client)
       ? refuse(c, client)
       : work(tx, client.agentId, form);
   });
@@ -191,9 +239,22 @@ function requestedScopes(form: Form): Scope[] | Refusal {
       description: "The only grant is client_credentials.",
     };
   }
-  const names = new Set(
-    (form.get("scope") ?? "").split(/[ ,]/).filter((name) => name !== ""),
-  );
+  const entries = (form.get("scope") ?? "")
+    .split(/[ ,]/)
+    .filter((name) => name !== "");
+  if (entries.length > oauthScopeMaxItems) {
+    return {
+      field: "scope",
+      detail: `Send at most ${oauthScopeMaxItems} scope entries.`,
+    };
+  }
+  if (entries.some((name) => name.length > oauthScopeMaxLength)) {
+    return {
+      field: "scope",
+      detail: `Use at most ${oauthScopeMaxLength} characters per scope.`,
+    };
+  }
+  const names = new Set(entries);
   if (names.size === 0) {
     return { error: "invalid_request", description: "scope is missing." };
   }
@@ -216,7 +277,7 @@ export function registerOAuthRoutes(
   app.post(oauthTokenRoute.path, (c) =>
     asClient(c, db, async (tx, agentId, form) => {
       const scopes = requestedScopes(form);
-      if ("error" in scopes) return refuse(c, scopes);
+      if (!Array.isArray(scopes)) return refuse(c, scopes);
       const { secret, expiresIn } = await issueAccessToken(tx, agentId, scopes);
       return c.json(
         {

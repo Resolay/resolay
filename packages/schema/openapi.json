@@ -22,7 +22,7 @@
         "description": "`rate-limited`: the caller is over its hourly request limit. Every answer to a request with a token or without credentials carries the three `X-RateLimit-Requests-*` headers.",
         "headers": {
           "Retry-After": {
-            "description": "Seconds to wait until one more request fits.",
+            "description": "Whole seconds to wait before retrying.",
             "required": true,
             "schema": {
               "type": "integer"
@@ -176,6 +176,78 @@
         "format": "uuid"
       },
       "TaskChangeId": {
+        "type": "string",
+        "format": "uuid"
+      },
+      "OidcScopesInput": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "maxLength": 256,
+          "pattern": "^[\\x21\\x23-\\x5B\\x5D-\\x7E]+$"
+        },
+        "minItems": 1,
+        "maxItems": 20,
+        "example": [
+          "openid",
+          "email",
+          "profile"
+        ]
+      },
+      "JitProvisioningInput": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "allowedDomains": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 253,
+              "pattern": "^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}$"
+            },
+            "maxItems": 100,
+            "description": "Email domains that may create accounts. A listed domain admits only a trusted email. Empty admits every email, trusted or not."
+          }
+        },
+        "required": [
+          "enabled",
+          "allowedDomains"
+        ],
+        "description": "Create a member account on first sign-in for a person with no account and no invite."
+      },
+      "WebhookFilterInput": {
+        "type": "object",
+        "properties": {
+          "types": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WebhookEventTypePattern"
+            },
+            "maxItems": 100,
+            "default": [],
+            "description": "Event types or globs to send. Empty sends every type."
+          },
+          "projectIds": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProjectId"
+            },
+            "maxItems": 100,
+            "default": [],
+            "description": "Projects whose events to send. Empty sends events of every project the owner can see, and events outside projects."
+          }
+        },
+        "additionalProperties": false
+      },
+      "WebhookEventTypePattern": {
+        "type": "string",
+        "maxLength": 128,
+        "pattern": "^(\\*|[a-z_]+\\.(\\*|[a-z_]+))$",
+        "example": "actor.*"
+      },
+      "ProjectId": {
         "type": "string",
         "format": "uuid"
       },
@@ -364,6 +436,7 @@
       },
       "ProviderSlug": {
         "type": "string",
+        "maxLength": 63,
         "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
         "example": "authentik"
       },
@@ -744,10 +817,6 @@
           "role"
         ]
       },
-      "ProjectId": {
-        "type": "string",
-        "format": "uuid"
-      },
       "ProjectKey": {
         "type": "string",
         "pattern": "^[A-Z][A-Z0-9]{1,9}$",
@@ -903,7 +972,8 @@
             "items": {
               "$ref": "#/components/schemas/Scope"
             },
-            "minItems": 1
+            "minItems": 1,
+            "maxItems": 32
           },
           "expiresInDays": {
             "type": [
@@ -9034,7 +9104,7 @@
             "default": ""
           },
           "filter": {
-            "$ref": "#/components/schemas/WebhookFilter"
+            "$ref": "#/components/schemas/WebhookFilterInput"
           }
         },
         "required": [
@@ -9054,7 +9124,7 @@
             "maxLength": 500
           },
           "filter": {
-            "$ref": "#/components/schemas/WebhookFilter"
+            "$ref": "#/components/schemas/WebhookFilterInput"
           },
           "disabledReason": {
             "type": [
@@ -9906,7 +9976,8 @@
           "fields": {
             "type": "object",
             "additionalProperties": {
-              "type": "string"
+              "type": "string",
+              "maxLength": 262144
             },
             "description": "Values for the preset's fields, keyed by field name. See `GET /api/v1/admin/identity-provider-presets`."
           },
@@ -9931,12 +10002,12 @@
             ]
           },
           "jit": {
-            "$ref": "#/components/schemas/JitProvisioning"
+            "$ref": "#/components/schemas/JitProvisioningInput"
           },
           "scopes": {
             "allOf": [
               {
-                "$ref": "#/components/schemas/OidcScopes"
+                "$ref": "#/components/schemas/OidcScopesInput"
               },
               {
                 "description": "For an OpenID Connect preset only."
@@ -10032,13 +10103,13 @@
             "$ref": "#/components/schemas/EmailTrust"
           },
           "jit": {
-            "$ref": "#/components/schemas/JitProvisioning"
+            "$ref": "#/components/schemas/JitProvisioningInput"
           },
           "config": {
             "type": "object",
             "properties": {
               "issuer": {
-                "$ref": "#/components/schemas/IssuerUrl"
+                "$ref": "#/components/schemas/IssuerUrlInput"
               },
               "clientId": {
                 "type": "string",
@@ -10051,7 +10122,7 @@
                 "maxLength": 2000
               },
               "scopes": {
-                "$ref": "#/components/schemas/OidcScopes"
+                "$ref": "#/components/schemas/OidcScopesInput"
               },
               "claims": {
                 "type": "object",
@@ -10093,7 +10164,7 @@
                 "type": "string",
                 "minLength": 1,
                 "maxLength": 262144,
-                "description": "The identity provider's metadata: its URL, or the metadata XML itself. A value that starts with `<` is read as XML."
+                "description": "The identity provider's metadata: its URL (up to 2048 characters), or the metadata XML itself. A value that starts with `<` is read as XML."
               },
               "attributes": {
                 "type": "object",
@@ -10125,6 +10196,12 @@
             "description": "`issuer`, `clientId`, `clientSecret`, `scopes`, `claims`, and `tokenEndpointAuthMethod` belong to an OpenID Connect provider. `metadata`, `attributes`, and `allowIdpInitiated` belong to a SAML provider. A field of the other protocol is refused."
           }
         }
+      },
+      "IssuerUrlInput": {
+        "type": "string",
+        "format": "uri",
+        "example": "https://auth.example.com/application/o/resolay/",
+        "maxLength": 2048
       },
       "AuditEntry": {
         "type": "object",
@@ -10236,6 +10313,7 @@
         "properties": {
           "access_token": {
             "type": "string",
+            "maxLength": 4096,
             "example": "rso_7pQ2wN4cXk9vB3mR8tY1zL5hD6fJ0sA2qE4uW7iO9gH"
           },
           "token_type": {
@@ -10436,6 +10514,15 @@
           },
           "429": {
             "description": "Too many wrong setup tokens from this address. The `Retry-After` header gives the number of seconds to wait. Or `rate-limited`: the caller is over its hourly request limit. Every answer to a request with a token or without credentials carries the three `X-RateLimit-Requests-*` headers.",
+            "headers": {
+              "Retry-After": {
+                "description": "Whole seconds to wait before retrying.",
+                "required": true,
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -10513,6 +10600,15 @@
           },
           "429": {
             "description": "Too many failed sign-ins from this address or for this email, or too many wrong codes for this account. Retry after the `Retry-After` header. Or `rate-limited`: the caller is over its hourly request limit. Every answer to a request with a token or without credentials carries the three `X-RateLimit-Requests-*` headers.",
+            "headers": {
+              "Retry-After": {
+                "description": "Whole seconds to wait before retrying.",
+                "required": true,
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -11770,6 +11866,15 @@
           },
           "429": {
             "description": "Too many wrong codes for this account. Retry after the `Retry-After` header. Or `rate-limited`: the caller is over its hourly request limit. Every answer to a request with a token or without credentials carries the three `X-RateLimit-Requests-*` headers.",
+            "headers": {
+              "Retry-After": {
+                "description": "Whole seconds to wait before retrying.",
+                "required": true,
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -11862,6 +11967,15 @@
           },
           "429": {
             "description": "Too many wrong passwords for this account. Retry after the `Retry-After` header. Or `rate-limited`: the caller is over its hourly request limit. Every answer to a request with a token or without credentials carries the three `X-RateLimit-Requests-*` headers.",
+            "headers": {
+              "Retry-After": {
+                "description": "Whole seconds to wait before retrying.",
+                "required": true,
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -11944,6 +12058,15 @@
           },
           "429": {
             "description": "Too many wrong codes for this account. Retry after the `Retry-After` header. Or `rate-limited`: the caller is over its hourly request limit. Every answer to a request with a token or without credentials carries the three `X-RateLimit-Requests-*` headers.",
+            "headers": {
+              "Retry-After": {
+                "description": "Whole seconds to wait before retrying.",
+                "required": true,
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -19113,6 +19236,15 @@
           },
           "429": {
             "description": "Three test requests in the last minute. Retry after the `Retry-After` header. Or `rate-limited`: the caller is over its hourly request limit. Every answer to a request with a token or without credentials carries the three `X-RateLimit-Requests-*` headers.",
+            "headers": {
+              "Retry-After": {
+                "description": "Whole seconds to wait before retrying.",
+                "required": true,
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -21850,7 +21982,7 @@
       "post": {
         "requestBody": {
           "required": true,
-          "description": "The agent authenticates with HTTP Basic, `base64(client_id:client_secret)` with each part form-urlencoded, or with the `client_id` and `client_secret` fields, never both. Every answer carries `Cache-Control: no-store` and `Pragma: no-cache`.",
+          "description": "The agent authenticates with HTTP Basic, `base64(client_id:client_secret)` with each part form-urlencoded, or with the `client_id` and `client_secret` fields, never both. Every answer carries `Cache-Control: no-store` and `Pragma: no-cache`. The form accepts up to 32 parameters, with names up to 128 characters and values up to 4096 characters.",
           "content": {
             "application/x-www-form-urlencoded": {
               "schema": {
@@ -21864,15 +21996,18 @@
                   },
                   "scope": {
                     "type": "string",
-                    "description": "The scopes to grant, separated by spaces or commas. An agent holds at most `read`, `tasks:write`, and `comments:write`. A token for a different set of scopes revokes the agent's earlier tokens.",
+                    "maxLength": 4096,
+                    "description": "The scopes to grant, separated by spaces or commas, up to 32 entries of 128 characters each. An agent holds at most `read`, `tasks:write`, and `comments:write`. A token for a different set of scopes revokes the agent's earlier tokens.",
                     "example": "read tasks:write comments:write"
                   },
                   "client_id": {
                     "type": "string",
+                    "maxLength": 4096,
                     "description": "The agent's client ID, when the client skips HTTP Basic."
                   },
                   "client_secret": {
                     "type": "string",
+                    "maxLength": 4096,
                     "description": "The agent's client secret, when the client skips HTTP Basic."
                   }
                 },
@@ -21896,11 +22031,16 @@
             }
           },
           "400": {
-            "description": "`invalid_request` for a body that is not a form, a repeated parameter, both ways of client authentication, or a missing `grant_type` or `scope`. `unsupported_grant_type` for a grant other than `client_credentials`. `invalid_scope` for an unknown scope or one that agents never hold.",
+            "description": "`invalid_request` for a body that is not a form, a repeated parameter, both ways of client authentication, or a missing `grant_type` or `scope`. `unsupported_grant_type` for a grant other than `client_credentials`. `invalid_scope` for an unknown scope or one that agents never hold. The request failed validation.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/OAuthError"
+                }
+              },
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
                 }
               }
             }
@@ -21927,6 +22067,15 @@
           },
           "429": {
             "description": "`invalid_client` after too many failed client authentications for this client ID from this address. Retry after the `Retry-After` header. Or `invalid_request` with `error_description` `Rate limited`: the address is over its hourly request limit. Every answer carries the three `X-RateLimit-Requests-*` headers.",
+            "headers": {
+              "Retry-After": {
+                "description": "Whole seconds to wait before retrying.",
+                "required": true,
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -21942,7 +22091,7 @@
       "post": {
         "requestBody": {
           "required": true,
-          "description": "The agent authenticates with HTTP Basic, `base64(client_id:client_secret)` with each part form-urlencoded, or with the `client_id` and `client_secret` fields, never both. Every answer carries `Cache-Control: no-store` and `Pragma: no-cache`.",
+          "description": "The agent authenticates with HTTP Basic, `base64(client_id:client_secret)` with each part form-urlencoded, or with the `client_id` and `client_secret` fields, never both. Every answer carries `Cache-Control: no-store` and `Pragma: no-cache`. The form accepts up to 32 parameters, with names up to 128 characters and values up to 4096 characters.",
           "content": {
             "application/x-www-form-urlencoded": {
               "schema": {
@@ -21950,18 +22099,22 @@
                 "properties": {
                   "token": {
                     "type": "string",
+                    "maxLength": 4096,
                     "description": "An access token of the authenticated agent."
                   },
                   "token_type_hint": {
                     "type": "string",
+                    "maxLength": 4096,
                     "description": "Ignored."
                   },
                   "client_id": {
                     "type": "string",
+                    "maxLength": 4096,
                     "description": "The agent's client ID, when the client skips HTTP Basic."
                   },
                   "client_secret": {
                     "type": "string",
+                    "maxLength": 4096,
                     "description": "The agent's client secret, when the client skips HTTP Basic."
                   }
                 },
@@ -21977,11 +22130,16 @@
             "description": "The token is revoked when it is a live access token of the authenticated agent. Any other token, revoked, expired, unknown, or another agent's, changes nothing and gets the same answer."
           },
           "400": {
-            "description": "`invalid_request` for a body that is not a form, a repeated parameter, both ways of client authentication, or a missing `token`.",
+            "description": "`invalid_request` for a body that is not a form, a repeated parameter, both ways of client authentication, or a missing `token`. The request failed validation.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/OAuthError"
+                }
+              },
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
                 }
               }
             }
@@ -22008,6 +22166,15 @@
           },
           "429": {
             "description": "`invalid_client` after too many failed client authentications for this client ID from this address. Retry after the `Retry-After` header. Or `invalid_request` with `error_description` `Rate limited`: the address is over its hourly request limit. Every answer carries the three `X-RateLimit-Requests-*` headers.",
+            "headers": {
+              "Retry-After": {
+                "description": "Whole seconds to wait before retrying.",
+                "required": true,
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {

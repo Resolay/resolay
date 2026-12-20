@@ -4,7 +4,9 @@ import {
   ClientSecret,
   type EmailTrust,
   type IdentityProviderPreset,
-  IssuerUrl,
+  type IssuerUrl,
+  IssuerUrlInput,
+  OidcClientId,
   type OidcScopes,
   type PresetId,
   type SamlAttributeMapping,
@@ -29,10 +31,11 @@ function isUrlHostname(hostname: string): boolean {
 }
 
 const fieldKinds = {
-  url: IssuerUrl,
+  url: IssuerUrlInput,
   slug: z
     .string()
     .trim()
+    .max(100)
     .regex(/^[a-z0-9][a-z0-9_-]{0,99}$/, {
       error: "Use lowercase letters, digits, hyphens, or underscores.",
     }),
@@ -54,10 +57,11 @@ const fieldKinds = {
   identifier: z
     .string()
     .trim()
+    .max(100)
     .regex(/^[A-Za-z0-9]{1,100}$/, {
       error: "Use up to 100 letters and digits.",
     }),
-  text: z.string().trim().min(1).max(500),
+  text: OidcClientId,
   secret: ClientSecret,
   samlMetadata: SamlMetadataInput,
 } as const;
@@ -162,7 +166,7 @@ export const presets: Record<PresetId, Preset> = {
       ...clientFields,
     ],
     toConfig: ({ baseUrl, applicationSlug, clientId, clientSecret }) => ({
-      issuer: IssuerUrl.parse(
+      issuer: IssuerUrlInput.parse(
         `${baseUrl.replace(/\/+$/, "")}/application/o/${applicationSlug}/`,
       ),
       clientId,
@@ -198,7 +202,7 @@ export const presets: Record<PresetId, Preset> = {
       ...clientFields,
     ],
     toConfig: ({ domain, authorizationServerId, clientId, clientSecret }) => ({
-      issuer: IssuerUrl.parse(
+      issuer: IssuerUrlInput.parse(
         authorizationServerId === ""
           ? `https://${domain}`
           : `https://${domain}/oauth2/${authorizationServerId}`,
@@ -229,7 +233,7 @@ export const presets: Record<PresetId, Preset> = {
       ...clientFields,
     ],
     toConfig: ({ issuer, clientId, clientSecret }) => ({
-      issuer: IssuerUrl.parse(issuer),
+      issuer: IssuerUrlInput.parse(issuer),
       clientId,
       clientSecret,
     }),

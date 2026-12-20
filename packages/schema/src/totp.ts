@@ -9,7 +9,11 @@ import {
   sessionOnlyResponse,
   unauthenticatedResponse,
 } from "./auth.ts";
-import { problemResponse, validationResponse } from "./problem.ts";
+import {
+  problemResponse,
+  retryAfterProblemResponse,
+  validationResponse,
+} from "./problem.ts";
 
 export const TotpStatus = z
   .object({
@@ -95,7 +99,7 @@ const totpEnabledResponse = problemResponse(
   "totp-enabled: two-factor authentication is already on.",
 );
 
-const wrongCodeLimitResponse = problemResponse(
+const wrongCodeLimitResponse = retryAfterProblemResponse(
   "Too many wrong codes for this account. Retry after the `Retry-After` header.",
 );
 
@@ -138,7 +142,7 @@ export const startTotpEnrollmentRoute = createRoute({
     ),
     403: sessionOnlyResponse,
     409: totpEnabledResponse,
-    429: problemResponse(
+    429: retryAfterProblemResponse(
       "Too many wrong passwords for this account. Retry after the `Retry-After` header.",
     ),
   },
