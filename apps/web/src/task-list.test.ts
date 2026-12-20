@@ -195,10 +195,22 @@ test("status type groups put work in progress first and completed work last, kee
     ),
   );
   expect(shown(groups)).toEqual([
-    { heading: "In progress", rows: ["ENG-2", "ENG-4"] },
+    { heading: "In Progress", rows: ["ENG-2", "ENG-4"] },
     { heading: "Todo", rows: ["ENG-3"] },
     { heading: "Backlog", rows: ["ENG-1"] },
     { heading: "Done", rows: ["ENG-6"] },
+  ]);
+});
+
+test("status type headings use the same case as default status names", () => {
+  expect(shown(groupRows([], "statusType", context))).toEqual([
+    { heading: "In Progress", rows: [] },
+    { heading: "Todo", rows: [] },
+    { heading: "Triage", rows: [] },
+    { heading: "Backlog", rows: [] },
+    { heading: "Done", rows: [] },
+    { heading: "Canceled", rows: [] },
+    { heading: "Other", rows: [] },
   ]);
 });
 

@@ -1,21 +1,49 @@
 import { randomBytes } from "node:crypto";
 import type { IncomingHttpHeaders } from "node:http";
 import {
+  type AdminOAuthClient,
+  type CreatedAdminOAuthClient,
   clientIdPattern,
   mcpClientGrantTypes,
   type OAuthClientRegistration,
   type OAuthClientSummary,
   type OAuthRegisteredClient,
+  type RegisterAdminOAuthClient,
+  type RotatedOAuthClientSecret,
 } from "@resolay/schema";
-import { eq, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  count,
+  countDistinct,
+  desc,
+  eq,
+  max,
+  sql,
+} from "drizzle-orm";
 import { z } from "zod";
-import { one, type Queryable } from "../../db/client.ts";
-import { oauthClient } from "../../db/schema.ts";
+import { one, type Queryable, type Transaction } from "../../db/client.ts";
+import { toActorSummary } from "../../db/projects.ts";
+import {
+  actor,
+  type OAuthClientSource,
+  oauthClient,
+  oauthCode,
+  oauthGrant,
+  oauthRefreshToken,
+} from "../../db/schema.ts";
+import { lockWindowKey } from "../../db/sliding-window.ts";
 import { checkedRequest } from "../../events/checked-request.ts";
 import type { EgressAllowList } from "../../events/egress.ts";
+import { audit } from "../audit.ts";
 import { sameHash, sha256 } from "../secrets.ts";
 import { newClientSecret } from "../tokens.ts";
-import { redirectTargetOf } from "./redirect-uri.ts";
+import type { OAuthAdmin } from "./policy.ts";
+import {
+  isRegisteredRedirectUri,
+  redirectTargetOf,
+  redirectUriHasCredentials,
+} from "./redirect-uri.ts";
 
 export type ClientRef =
   | { kind: "registered"; id: string }
@@ -27,6 +55,8 @@ export type OAuthClient = {
   id: string;
   name: string;
   redirectUris: readonly string[];
+  registration: OAuthClientSource;
+  disabled: boolean;
 } & (
   | { kind: "secret"; method: SecretMethod; secretHash: Buffer }
   | { kind: "public" }
@@ -67,9 +97,10 @@ export function clientRefOf(value: string): ClientRef | null {
 export function clientSummaryOf({
   id,
   name,
-}: Pick<OAuthClient, "id" | "name">): OAuthClientSummary {
+  registration,
+}: Pick<OAuthClient, "id" | "name" | "registration">): OAuthClientSummary {
   const host = clientRefOf(id)?.kind === "document" ? new URL(id).host : null;
-  return { id, name, host };
+  return { id, name, host, registeredByAdmin: registration === "admin" };
 }
 
 export function authenticates(
@@ -91,25 +122,39 @@ export function authenticates(
   }
 }
 
+export function clientListsRedirect(client: OAuthClient, uri: string): boolean {
+  return (
+    redirectTargetOf(uri) !== null &&
+    (client.registration === "admin"
+      ? client.redirectUris.includes(uri)
+      : isRegisteredRedirectUri(client.redirectUris, uri))
+  );
+}
+
 export async function findClient(
   db: Queryable,
   id: string,
+  lock?: "share",
 ): Promise<OAuthClient | null> {
-  const [row] = await db
+  const query = db
     .select({
       id: oauthClient.id,
       name: oauthClient.name,
       redirectUris: oauthClient.redirectUris,
       authMethod: oauthClient.authMethod,
       secretHash: oauthClient.secretHash,
-      document: sql<boolean>`${oauthClient.metadataExpiresAt} IS NOT NULL`,
+      registration: oauthClient.registration,
+      disabled: sql<boolean>`${oauthClient.disabledAt} IS NOT NULL`,
       fresh: sql<boolean>`coalesce(${oauthClient.metadataExpiresAt} > now(), false)`,
     })
     .from(oauthClient)
     .where(eq(oauthClient.id, id));
+  const [row] = lock ? await query.for(lock) : await query;
   if (!row) return null;
-  const held = { id: row.id, name: row.name, redirectUris: row.redirectUris };
-  if (row.document) return { ...held, kind: "document", fresh: row.fresh };
+  const { id: clientId, name, redirectUris, registration, disabled } = row;
+  const held = { id: clientId, name, redirectUris, registration, disabled };
+  if (registration === "document")
+    return { ...held, kind: "document", fresh: row.fresh };
   if (row.authMethod === "none" || row.secretHash === null) {
     return { ...held, kind: "public" };
   }
@@ -133,6 +178,7 @@ export async function registerClient(
       .values({
         id: randomBytes(16).toString("hex"),
         name: registration.client_name,
+        registration: "dynamic",
         redirectUris: registration.redirect_uris,
         authMethod: method,
         secretHash: secret?.hash ?? null,
@@ -172,49 +218,352 @@ function cacheLifetimeSeconds({
   );
 }
 
-export async function fetchClientDocument(
-  db: Queryable,
+export async function fetchDocument(
   url: string,
   allow: EgressAllowList,
-): Promise<OAuthClient | null> {
+  { rejectRedirectCredentials = false } = {},
+): Promise<
+  | { name: string; redirectUris: string[]; lifetime: number }
+  | { detail: string }
+  | { invalid: string }
+> {
   const answer = await checkedRequest(
     new URL(url),
     { method: "GET", headers: { accept: "application/json" }, body: "" },
     allow,
     { ...documentFetchLimits, responseBody: "complete" },
   );
-  if (answer.kind === "failed" || answer.status !== 200 || !answer.readToEnd) {
-    return null;
+  const failed = (reason: string) => ({
+    detail: `The document could not be fetched: ${reason}.`,
+  });
+  if (answer.kind === "failed") {
+    if (answer.error === "egress-blocked")
+      return failed("the outbound address rule refused the address");
+    if (answer.error === "timeout") return failed("the request timed out");
+    return failed("the server did not return a complete response");
   }
+  if (answer.status !== 200)
+    return failed(`the server returned HTTP ${answer.status}`);
+  if (!answer.readToEnd) return failed("the response exceeded 64 KB");
   let parsed: unknown;
   try {
     parsed = JSON.parse(answer.body.toString("utf8"));
   } catch {
-    return null;
+    return failed("the response is not JSON");
+  }
+  if (
+    parsed &&
+    typeof parsed === "object" &&
+    "client_id" in parsed &&
+    parsed.client_id !== url
+  ) {
+    return { detail: "The document's client_id does not equal this URL." };
   }
   const document = ClientIdDocument.safeParse(parsed);
-  if (
-    !document.success ||
-    document.data.client_id !== url ||
-    document.data.redirect_uris.some((uri) => redirectTargetOf(uri) === null)
-  ) {
-    return null;
+  if (!document.success) {
+    if (document.error.issues.some(({ path }) => path[0] === "client_id")) {
+      return { detail: "The document's client_id does not equal this URL." };
+    }
+    return {
+      detail:
+        "The document does not list client_name and 1 to 20 redirect_uris, or names a token_endpoint_auth_method other than none.",
+    };
   }
-  const lifetime = cacheLifetimeSeconds(answer.headers);
-  const values = {
+  if (rejectRedirectCredentials) {
+    const index = document.data.redirect_uris.findIndex(
+      redirectUriHasCredentials,
+    );
+    if (index !== -1) {
+      return {
+        invalid: `The redirect URI at index ${index} must not contain a username or password.`,
+      };
+    }
+  }
+  const invalid = document.data.redirect_uris.find(
+    (uri) => redirectTargetOf(uri) === null,
+  );
+  if (invalid !== undefined) {
+    const uri = URL.canParse(invalid) ? new URL(invalid) : null;
+    const address =
+      uri &&
+      !uri.username &&
+      !uri.password &&
+      !uri.search &&
+      !uri.hash &&
+      uri.host
+        ? `: ${uri.origin}${uri.pathname}`
+        : "";
+    return {
+      detail: `The document lists a redirect URI that Resolay does not accept${address}.`,
+    };
+  }
+  return {
     name: document.data.client_name,
     redirectUris: document.data.redirect_uris,
+    lifetime: cacheLifetimeSeconds(answer.headers),
+  };
+}
+
+export async function fetchClientDocument(
+  db: Queryable,
+  url: string,
+  allow: EgressAllowList,
+): Promise<OAuthClient | null> {
+  const document = await fetchDocument(url, allow);
+  if ("detail" in document || "invalid" in document) return null;
+  const { name, redirectUris, lifetime } = document;
+  const values = {
+    name,
+    redirectUris,
+    fetchedAt: sql`clock_timestamp()`,
     metadataExpiresAt: sql`now() + make_interval(secs => ${lifetime})`,
   };
   await db
     .insert(oauthClient)
-    .values({ id: url, authMethod: "none", ...values })
+    .values({
+      id: url,
+      authMethod: "none",
+      registration: "document",
+      ...values,
+    })
     .onConflictDoUpdate({ target: oauthClient.id, set: values });
   return {
     id: url,
     name: values.name,
     redirectUris: values.redirectUris,
     kind: "document",
+    registration: "document",
+    disabled: false,
     fresh: lifetime > 0,
   };
+}
+
+export const liveGrant = sql`(EXISTS (SELECT 1 FROM ${oauthCode} WHERE ${oauthCode.grantId} = ${oauthGrant.id} AND ${oauthCode.expiresAt} > now())
+  OR EXISTS (SELECT 1 FROM ${oauthRefreshToken} WHERE ${oauthRefreshToken.grantId} = ${oauthGrant.id} AND ${oauthRefreshToken.expiresAt} > now()))`;
+
+const adminClient = eq(oauthClient.registration, "admin");
+
+function liveConnections(
+  db: Queryable,
+  clientId: string | typeof oauthClient.id,
+) {
+  return db
+    .select({
+      grants: count().as("grants"),
+      people: countDistinct(oauthGrant.userId).as("people"),
+    })
+    .from(oauthGrant)
+    .where(and(eq(oauthGrant.clientId, clientId), liveGrant));
+}
+
+function adminClientsQuery(db: Queryable) {
+  const connections = liveConnections(db, oauthClient.id).as("connections");
+  const lastUsedAt = db
+    .select({ at: max(oauthGrant.lastUsedAt) })
+    .from(oauthGrant)
+    .where(eq(oauthGrant.clientId, oauthClient.id));
+  return db
+    .select({
+      id: oauthClient.id,
+      name: oauthClient.name,
+      redirectUris: oauthClient.redirectUris,
+      tokenEndpointAuthMethod: oauthClient.authMethod,
+      disabled: sql<boolean>`${oauthClient.disabledAt} IS NOT NULL`,
+      createdAt: oauthClient.createdAt,
+      createdBy: {
+        id: actor.id,
+        kind: actor.kind,
+        handle: actor.handle,
+        displayName: actor.displayName,
+        ownerId: sql<null>`NULL`,
+        deactivatedAt: actor.deactivatedAt,
+      },
+      connections: { grants: connections.grants, people: connections.people },
+      lastUsedAt: sql`(${lastUsedAt})`.mapWith(oauthGrant.lastUsedAt),
+    })
+    .from(oauthClient)
+    .innerJoin(actor, eq(actor.id, oauthClient.createdBy))
+    .crossJoinLateral(connections);
+}
+
+type AdminClientRow = Awaited<ReturnType<typeof adminClientsQuery>>[number];
+
+function toAdminOAuthClient(row: AdminClientRow): AdminOAuthClient {
+  return {
+    ...row,
+    createdAt: row.createdAt.toISOString(),
+    createdBy: toActorSummary(row.createdBy),
+    lastUsedAt: row.lastUsedAt?.toISOString() ?? null,
+  };
+}
+
+export async function findAdminClient(
+  db: Queryable,
+  id: string,
+): Promise<AdminOAuthClient | null> {
+  const [found] = await adminClientsQuery(db).where(
+    and(adminClient, eq(oauthClient.id, id)),
+  );
+  return found ? toAdminOAuthClient(found) : null;
+}
+
+export async function listAdminClients(
+  db: Queryable,
+  { after, limit }: { after: string | null; limit: number },
+): Promise<AdminOAuthClient[]> {
+  const rows = await adminClientsQuery(db)
+    .where(
+      and(
+        adminClient,
+        after === null
+          ? undefined
+          : sql`
+      (${oauthClient.createdAt}, ${oauthClient.id}) < (
+        SELECT cursor_client.created_at, cursor_client.id FROM oauth_client AS cursor_client
+        WHERE cursor_client.id = ${after} AND cursor_client.registration = 'admin'
+      )`,
+      ),
+    )
+    .orderBy(desc(oauthClient.createdAt), desc(oauthClient.id))
+    .limit(limit + 1);
+  return rows.map(toAdminOAuthClient);
+}
+
+export async function registerAdminClient(
+  tx: Transaction,
+  input: RegisterAdminOAuthClient,
+  by: OAuthAdmin,
+): Promise<CreatedAdminOAuthClient> {
+  const { name, redirectUris, tokenEndpointAuthMethod } = input;
+  const secret = tokenEndpointAuthMethod === "none" ? null : newClientSecret();
+  const { id } = one(
+    await tx
+      .insert(oauthClient)
+      .values({
+        id: randomBytes(16).toString("hex"),
+        name,
+        redirectUris,
+        authMethod: tokenEndpointAuthMethod,
+        registration: "admin",
+        createdBy: by.userId,
+        secretHash: secret?.hash ?? null,
+      })
+      .returning({ id: oauthClient.id }),
+  );
+  await audit(tx, {
+    action: "oauthClientRegister",
+    outcome: "success",
+    actorId: by.userId,
+    userId: by.userId,
+    client: by.client,
+    detail: { clientId: id, name, redirectUris, tokenEndpointAuthMethod },
+  });
+  const registered = await findAdminClient(tx, id);
+  if (!registered) throw new Error("OAuth client registration was not saved");
+  return { ...registered, clientSecret: secret?.secret ?? null };
+}
+
+export function lockClientGrantCreation(
+  tx: Transaction,
+  id: string,
+): Promise<void> {
+  return lockWindowKey(tx, `oauth-client-grant-creation:${id}`);
+}
+
+function adminClientRow(tx: Transaction, id: string) {
+  return tx
+    .select({
+      name: oauthClient.name,
+      disabledAt: oauthClient.disabledAt,
+      method: oauthClient.authMethod,
+    })
+    .from(oauthClient)
+    .where(and(adminClient, eq(oauthClient.id, id)))
+    .for("no key update");
+}
+
+export async function disableAdminClient(
+  tx: Transaction,
+  id: string,
+  by: OAuthAdmin,
+): Promise<AdminOAuthClient | null> {
+  await lockClientGrantCreation(tx, id);
+  await tx
+    .select({ id: oauthGrant.id })
+    .from(oauthGrant)
+    .where(eq(oauthGrant.clientId, id))
+    .orderBy(asc(oauthGrant.id))
+    .for("update");
+  const [client] = await adminClientRow(tx, id);
+  if (!client) return null;
+  if (client.disabledAt === null) {
+    const { grants, people } = one(await liveConnections(tx, id));
+    await tx
+      .update(oauthClient)
+      .set({ disabledAt: sql`now()` })
+      .where(eq(oauthClient.id, id));
+    await tx.delete(oauthGrant).where(eq(oauthGrant.clientId, id));
+    await audit(tx, {
+      action: "oauthClientDisable",
+      outcome: "success",
+      actorId: by.userId,
+      userId: by.userId,
+      client: by.client,
+      detail: {
+        clientId: id,
+        name: client.name,
+        grantsEnded: grants,
+        people,
+      },
+    });
+  }
+  return findAdminClient(tx, id);
+}
+
+export async function enableAdminClient(
+  tx: Transaction,
+  id: string,
+  by: OAuthAdmin,
+): Promise<AdminOAuthClient | null> {
+  const [client] = await adminClientRow(tx, id);
+  if (!client) return null;
+  if (client.disabledAt !== null) {
+    await tx
+      .update(oauthClient)
+      .set({ disabledAt: null })
+      .where(eq(oauthClient.id, id));
+    await audit(tx, {
+      action: "oauthClientEnable",
+      outcome: "success",
+      actorId: by.userId,
+      userId: by.userId,
+      client: by.client,
+      detail: { clientId: id, name: client.name },
+    });
+  }
+  return findAdminClient(tx, id);
+}
+
+export async function rotateAdminClientSecret(
+  tx: Transaction,
+  id: string,
+  by: OAuthAdmin,
+): Promise<RotatedOAuthClientSecret | "oauth-client-public" | null> {
+  const [client] = await adminClientRow(tx, id);
+  if (!client) return null;
+  if (client.method === "none") return "oauth-client-public";
+  const { secret, hash } = newClientSecret();
+  await tx
+    .update(oauthClient)
+    .set({ secretHash: hash })
+    .where(eq(oauthClient.id, id));
+  await audit(tx, {
+    action: "oauthClientSecretRotate",
+    outcome: "success",
+    actorId: by.userId,
+    userId: by.userId,
+    client: by.client,
+    detail: { clientId: id, name: client.name },
+  });
+  return { clientId: id, clientSecret: secret };
 }

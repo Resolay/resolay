@@ -57,6 +57,7 @@ import {
   authenticates,
   type ClientPresentation,
   type ClientRef,
+  clientListsRedirect,
   clientRefOf,
   clientSummaryOf,
   fetchClientDocument,
@@ -73,6 +74,7 @@ import {
   type IssuedPair,
   issueCode,
   issuePair,
+  lockCodeGrant,
   lockGrantOfToken,
   lockRefresh,
   revokeGrantOfPerson,
@@ -84,7 +86,13 @@ import {
   protectedResourceMetadata,
 } from "../../auth/oauth/metadata.ts";
 import {
-  isRegisteredRedirectUri,
+  clientAllowedInTransaction,
+  readApproval,
+  readOAuthClientPolicy,
+  registrationOpen,
+  type StoredPolicy,
+} from "../../auth/oauth/policy.ts";
+import {
   redirectTargetOf,
   redirectWith,
 } from "../../auth/oauth/redirect-uri.ts";
@@ -96,6 +104,7 @@ import { type Attempt, enforceFailureLimits } from "../../auth/throttle.ts";
 import { issueAccessToken, revokeAccessToken } from "../../auth/tokens.ts";
 import type { Database, Transaction } from "../../db/client.ts";
 import { actor, agent } from "../../db/schema.ts";
+import { readWorkspace } from "../../db/workspace.ts";
 import type { AppDependencies } from "../app.ts";
 import { type AppEnv, authorizeSession, clientInfo } from "../caller.ts";
 import { problem } from "../problem.ts";
@@ -294,19 +303,6 @@ function authenticateClient(
   });
 }
 
-function authenticateMcpClient(
-  tx: Transaction,
-  client: OAuthClient,
-  presented: ClientPresentation,
-  from: ClientInfo,
-): Promise<{ authenticated: true } | Refusal> {
-  return failureLimited(tx, presented.clientId, from, async () =>
-    authenticates(client, presented)
-      ? { authenticated: true }
-      : { refusedFor: null },
-  );
-}
-
 async function asClient(
   c: Context<AppEnv>,
   db: Database,
@@ -373,25 +369,40 @@ function tokenAnswer(
   );
 }
 
-type McpClientWork = (tx: Transaction) => Promise<Response>;
-
-function asMcpClient(
+function asMcpClient<Held>(
   c: Context<AppEnv>,
   db: Database,
-  client: OAuthClient,
   presented: ClientPresentation,
-  work: McpClientWork,
+  hold: (tx: Transaction) => Promise<Held>,
+  work: (tx: Transaction, client: OAuthClient, held: Held) => Promise<Response>,
 ): Promise<Response> {
   return db.transaction(async (tx) => {
-    const authenticated = await authenticateMcpClient(
+    const authenticated = await failureLimited(
       tx,
-      client,
-      presented,
+      presented.clientId,
       clientInfo(c),
+      async () => {
+        const held = await hold(tx);
+        const client = await findClient(tx, presented.clientId, "share");
+        return client && authenticates(client, presented)
+          ? { authenticated: { client, held } }
+          : { refusedFor: null };
+      },
     );
-    return "error" in authenticated ? refuse(c, authenticated) : work(tx);
+    return "error" in authenticated
+      ? refuse(c, authenticated)
+      : work(
+          tx,
+          authenticated.authenticated.client,
+          authenticated.authenticated.held,
+        );
   });
 }
+
+const blockedGrant: Refusal = {
+  error: "invalid_grant",
+  description: "A workspace admin has not allowed this client.",
+};
 
 const pageTexts = {
   malformed:
@@ -406,6 +417,8 @@ const pageTexts = {
   expired:
     "This request expired, or was made in another sign-in or for another account. Start connecting again from the app.",
   "access-exceeded": "The app did not ask for full access.",
+  "client-not-allowed":
+    "A workspace admin decides which apps may connect to Resolay. Ask an admin to allow this one.",
 } as const;
 
 function refusalPage(
@@ -413,14 +426,18 @@ function refusalPage(
   reason: keyof typeof pageTexts,
   status: 400 | 401 | 403 = 400,
 ): Response {
+  const clientBlocked = reason === "client-not-allowed";
+  const heading = clientBlocked
+    ? "This app cannot connect"
+    : "Connecting the app stopped";
   return c.html(
     `<!doctype html>
 <html lang="en">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Resolay</title></head>
-<body><h1>Connecting the app stopped</h1><p>${pageTexts[reason]}</p></body>
+<body><h1>${heading}</h1><p>${pageTexts[reason]}</p>${clientBlocked ? '<a href="/">Go to Resolay</a>' : ""}</body>
 </html>
 `,
-    status,
+    clientBlocked ? 403 : status,
   );
 }
 
@@ -441,6 +458,8 @@ function registerTokenAndRevokeRoutes(
     tx: Transaction,
     client: OAuthClient,
     form: Form,
+    held: Awaited<ReturnType<typeof lockCodeGrant>>,
+    policy: StoredPolicy,
   ): Promise<Response> => {
     const code = form.get("code");
     const redirectUri = form.get("redirect_uri");
@@ -451,7 +470,19 @@ function registerTokenAndRevokeRoutes(
         description: "code, redirect_uri, and code_verifier are required.",
       });
     }
-    const spent = await spendCode(tx, code);
+    const spent = await spendCode(tx, code, held);
+    if (!spent && client.registration === "document")
+      return refuse(c, invalidGrant);
+    if (
+      !(await clientAllowedInTransaction(
+        tx,
+        client,
+        spent?.redirectUri ?? null,
+        policy,
+      ))
+    ) {
+      return refuse(c, blockedGrant);
+    }
     if (
       !spent?.live ||
       !spent.personActive ||
@@ -473,6 +504,8 @@ function registerTokenAndRevokeRoutes(
     tx: Transaction,
     client: OAuthClient,
     form: Form,
+    locked: Awaited<ReturnType<typeof lockRefresh>>,
+    policy: StoredPolicy,
   ): Promise<Response> => {
     const presented = form.get("refresh_token");
     if (!presented) {
@@ -481,16 +514,30 @@ function registerTokenAndRevokeRoutes(
         description: "refresh_token is missing.",
       });
     }
-    const locked = await lockRefresh(tx, presented);
-    if (!locked) return refuse(c, invalidGrant);
-    const transition = refreshTransition(
-      locked.presented,
-      client.id,
-      locked.at,
-    );
-    if (transition.kind === "refuse") return refuse(c, invalidGrant);
-    if (transition.kind === "end-grant") {
+    if (!locked && client.registration === "document")
+      return refuse(c, invalidGrant);
+    const transition =
+      locked && refreshTransition(locked.presented, client.id, locked.at);
+    if (locked && transition?.kind === "end-grant") {
       await endGrant(tx, locked.grant, clientInfo(c), "refresh-reuse");
+      return refuse(c, invalidGrant);
+    }
+    if (
+      !(await clientAllowedInTransaction(
+        tx,
+        client,
+        locked?.grant.redirectUri ?? null,
+        policy,
+      ))
+    ) {
+      return refuse(c, blockedGrant);
+    }
+    if (
+      !locked ||
+      !transition ||
+      transition.kind === "refuse" ||
+      transition.kind === "end-grant"
+    ) {
       return refuse(c, invalidGrant);
     }
     if (!isGrantResource(form, locked.grant)) {
@@ -524,25 +571,60 @@ function registerTokenAndRevokeRoutes(
     if ("error" in presented) return refuse(c, presented);
     const client = await findClient(db, presented.clientId);
     if (client) {
-      return asMcpClient(c, db, client, presented, async (tx) => {
-        switch (grantType) {
-          case undefined:
-            return refuse(c, {
-              error: "invalid_request",
-              description: "grant_type is missing.",
-            });
-          case "authorization_code":
-            return exchangeCode(c, tx, client, form);
-          case "refresh_token":
-            return refreshPair(c, tx, client, form);
-          default:
-            return refuse(c, {
-              error: "unsupported_grant_type",
-              description:
-                "An MCP client's grants are authorization_code and refresh_token.",
-            });
+      switch (grantType) {
+        case "authorization_code": {
+          const code = form.get("code");
+          return asMcpClient(
+            c,
+            db,
+            presented,
+            async (tx) => {
+              const policy = await readOAuthClientPolicy(tx, { lock: "share" });
+              return {
+                policy,
+                held: code ? await lockCodeGrant(tx, code) : null,
+              };
+            },
+            (tx, current, { policy, held }) =>
+              exchangeCode(c, tx, current, form, held, policy),
+          );
         }
-      });
+        case "refresh_token": {
+          const refresh = form.get("refresh_token");
+          return asMcpClient(
+            c,
+            db,
+            presented,
+            async (tx) => {
+              const policy = await readOAuthClientPolicy(tx, { lock: "share" });
+              return {
+                policy,
+                locked: refresh ? await lockRefresh(tx, refresh) : null,
+              };
+            },
+            (tx, current, { policy, locked }) =>
+              refreshPair(c, tx, current, form, locked, policy),
+          );
+        }
+        default:
+          return asMcpClient(
+            c,
+            db,
+            presented,
+            async () => null,
+            async () =>
+              grantType === undefined
+                ? refuse(c, {
+                    error: "invalid_request",
+                    description: "grant_type is missing.",
+                  })
+                : refuse(c, {
+                    error: "unsupported_grant_type",
+                    description:
+                      "An MCP client's grants are authorization_code and refresh_token.",
+                  }),
+          );
+      }
     }
     return asClient(c, db, presented, async (tx, agentId) => {
       const scopes = requestedScopes(form, entries);
@@ -567,20 +649,25 @@ function registerTokenAndRevokeRoutes(
     if ("error" in presented) return refuse(c, presented);
     const client = await findClient(db, presented.clientId);
     if (client) {
-      return asMcpClient(c, db, client, presented, async (tx) => {
-        const token = form.get("token");
-        if (token === undefined) {
-          return refuse(c, {
-            error: "invalid_request",
-            description: "token is missing.",
-          });
-        }
-        const grant = await lockGrantOfToken(tx, token);
-        if (grant?.clientId === client.id) {
-          await endGrant(tx, grant, clientInfo(c));
-        }
-        return c.body(null, 200);
-      });
+      const token = form.get("token");
+      return asMcpClient(
+        c,
+        db,
+        presented,
+        (tx) => (token ? lockGrantOfToken(tx, token) : Promise.resolve(null)),
+        async (tx, current, grant) => {
+          if (token === undefined) {
+            return refuse(c, {
+              error: "invalid_request",
+              description: "token is missing.",
+            });
+          }
+          if (grant?.clientId === current.id) {
+            await endGrant(tx, grant, clientInfo(c));
+          }
+          return c.body(null, 200);
+        },
+      );
     }
     return asClient(c, db, presented, async (tx, agentId) => {
       const token = form.get("token");
@@ -596,44 +683,63 @@ function registerTokenAndRevokeRoutes(
   });
 }
 
-function registerSignInRoutes(
-  app: OpenAPIHono<AppEnv>,
-  {
-    db,
-    publicUrl,
-    secretKey,
-    egressAllow,
-    oauthClientRegistration,
-    now,
-  }: AppDependencies,
-): void {
-  const issuer = issuerOf(publicUrl);
-
-  const resolveClient = async (ref: ClientRef): Promise<OAuthClient | null> => {
-    const known = await findClient(
-      db,
-      ref.kind === "registered" ? ref.id : ref.url,
-    );
-    if (
-      ref.kind === "registered" ||
-      (known?.kind === "document" && known.fresh)
-    ) {
-      return known;
-    }
-    return fetchClientDocument(db, ref.url, egressAllow);
+function authorizationClients({ db, egressAllow }: AppDependencies) {
+  const resolveClient = async (
+    ref: ClientRef,
+  ): Promise<OAuthClient | "client-not-allowed" | null> => {
+    if (ref.kind === "registered") return findClient(db, ref.id);
+    const resolved = await db.transaction(async (tx) => {
+      const policy = await readOAuthClientPolicy(tx, { lock: "share" });
+      if (
+        policy === "registeredOnly" &&
+        (await readApproval(tx, ref.url, { lock: "share" }))?.disabledAt !==
+          null
+      ) {
+        return { client: "client-not-allowed" as const };
+      }
+      const known = await findClient(tx, ref.url);
+      if (known?.kind === "document" && known.fresh) return { client: known };
+      return {
+        fetching: Promise.allSettled([
+          fetchClientDocument(db, ref.url, egressAllow),
+        ]),
+      };
+    });
+    if (!resolved.fetching) return resolved.client;
+    const [result] = await resolved.fetching;
+    if (result.status === "rejected") throw result.reason;
+    return result.value;
   };
 
   const clientSendingTo = async (
     ref: ClientRef | null,
     redirectUri: string,
-  ): Promise<OAuthClient | "unknown-client" | "redirect-uri"> => {
-    const client = ref && (await resolveClient(ref));
-    if (!client) return "unknown-client";
-    return isRegisteredRedirectUri(client.redirectUris, redirectUri) &&
-      redirectTargetOf(redirectUri) !== null
-      ? client
-      : "redirect-uri";
+  ): Promise<
+    OAuthClient | "unknown-client" | "redirect-uri" | "client-not-allowed"
+  > => {
+    const resolved = ref && (await resolveClient(ref));
+    if (!resolved) return "unknown-client";
+    if (typeof resolved === "string") return resolved;
+    return db.transaction(async (tx) => {
+      const policy = await readOAuthClientPolicy(tx, { lock: "share" });
+      const client = await findClient(tx, resolved.id, "share");
+      if (!client) return "unknown-client";
+      if (!clientListsRedirect(client, redirectUri)) return "redirect-uri";
+      return (await clientAllowedInTransaction(tx, client, redirectUri, policy))
+        ? client
+        : "client-not-allowed";
+    });
   };
+  return clientSendingTo;
+}
+
+function registerSignInRoutes(
+  app: OpenAPIHono<AppEnv>,
+  dependencies: AppDependencies,
+): void {
+  const { db, publicUrl, secretKey, now } = dependencies;
+  const issuer = issuerOf(publicUrl);
+  const clientSendingTo = authorizationClients(dependencies);
 
   const backToClient = (
     c: Context<AppEnv>,
@@ -681,6 +787,8 @@ function registerSignInRoutes(
         return refusalPage(c, "signed-out", 401);
       case "consent-needed":
         return toConsentPage(c, pending);
+      case "client-not-allowed":
+        return refusalPage(c, "client-not-allowed");
     }
   };
 
@@ -692,51 +800,64 @@ function registerSignInRoutes(
       c.json(protectedResourceMetadata(publicUrl, endpoint), 200),
     );
   }
-  app.openapi(authorizationServerMetadataRoute, (c) =>
-    c.json(
+  app.openapi(authorizationServerMetadataRoute, async (c) => {
+    const workspace = dependencies.oauthClientRegistration
+      ? await readWorkspace(db)
+      : null;
+    c.header("Cache-Control", "no-store");
+    return c.json(
       authorizationServerMetadata(publicUrl, {
-        clientRegistration: oauthClientRegistration,
+        clientRegistration: registrationOpen(
+          dependencies,
+          workspace?.settings.oauthClientPolicy,
+        ),
       }),
       200,
-    ),
-  );
+    );
+  });
 
   app.post(oauthRegisterRoute.path, async (c) => {
-    if (!oauthClientRegistration) return problem(c, "not-found");
-    const refused = (
-      error: OAuthRegistrationError["error"],
-      description: string,
-    ) =>
-      c.json(
-        {
-          error,
-          error_description: description,
-        } satisfies OAuthRegistrationError,
-        400,
-      );
     const body: unknown = await c.req.json().catch(() => undefined);
-    const registration = OAuthClientRegistration.safeParse(body);
-    if (!registration.success) {
-      return registration.error.issues.some(
-        (issue) => issue.path[0] === "redirect_uris",
-      )
-        ? refused("invalid_redirect_uri", "Name 1 to 20 redirect URIs.")
-        : refused(
-            "invalid_client_metadata",
-            "Send a JSON object with client_name and redirect_uris. grant_types, when sent, is authorization_code and refresh_token; response_types is code; token_endpoint_auth_method is none, client_secret_basic, or client_secret_post.",
-          );
-    }
-    if (
-      registration.data.redirect_uris.some(
-        (uri) => redirectTargetOf(uri) === null,
-      )
-    ) {
-      return refused(
-        "invalid_redirect_uri",
-        "Each redirect URI is https, http on a loopback host, or a private-use scheme with a dot, without a fragment and without code, state, iss, error, error_description, or error_uri in its query.",
-      );
-    }
-    return c.json(await registerClient(db, registration.data), 201);
+    return db.transaction(async (tx) => {
+      const policy = (await readWorkspace(tx, { lock: "share" }))?.settings
+        .oauthClientPolicy;
+      if (!registrationOpen(dependencies, policy)) {
+        return problem(c, "not-found");
+      }
+      const refused = (
+        error: OAuthRegistrationError["error"],
+        description: string,
+      ) =>
+        c.json(
+          {
+            error,
+            error_description: description,
+          } satisfies OAuthRegistrationError,
+          400,
+        );
+      const registration = OAuthClientRegistration.safeParse(body);
+      if (!registration.success) {
+        return registration.error.issues.some(
+          (issue) => issue.path[0] === "redirect_uris",
+        )
+          ? refused("invalid_redirect_uri", "Name 1 to 20 redirect URIs.")
+          : refused(
+              "invalid_client_metadata",
+              "Send a JSON object with client_name and redirect_uris. grant_types, when sent, is authorization_code and refresh_token; response_types is code; token_endpoint_auth_method is none, client_secret_basic, or client_secret_post.",
+            );
+      }
+      if (
+        registration.data.redirect_uris.some(
+          (uri) => redirectTargetOf(uri) === null,
+        )
+      ) {
+        return refused(
+          "invalid_redirect_uri",
+          "Each redirect URI is https, http on a loopback host, or a private-use scheme with a dot, without a fragment and without code, state, iss, error, error_description, or error_uri in its query.",
+        );
+      }
+      return c.json(await registerClient(tx, registration.data), 201);
+    });
   });
 
   app.get(oauthAuthorizeRoute.path, async (c) => {
@@ -819,8 +940,9 @@ export function registerOAuthRoutes(
 
 export function registerOAuthConsentRoute(
   app: OpenAPIHono<AppEnv>,
-  { db, secretKey, now }: AppDependencies,
+  dependencies: AppDependencies,
 ): void {
+  const { db, secretKey, now } = dependencies;
   app.openapi(getOAuthConsentRoute, async (c) => {
     const auth = authorizeSession(c, "read");
     if ("denied" in auth) return auth.denied;
@@ -832,21 +954,39 @@ export function registerOAuthConsentRoute(
     ) {
       return problem(c, "not-found");
     }
-    const client = await findClient(db, pending.clientId);
-    const target = redirectTargetOf(pending.redirectUri);
-    if (!client || !target) return problem(c, "not-found");
-    return c.json(
-      {
-        client: clientSummaryOf(client),
-        redirectHost: target.host,
-        redirectAppScheme: target.appScheme,
-        loopbackRedirect: target.loopback,
-        account: { name: auth.user.displayName, email: auth.user.email },
-        resource: pending.endpoint,
-        access: pending.access,
-      } satisfies OAuthConsent,
-      200,
-    );
+    return db.transaction(async (tx) => {
+      const policy = await readOAuthClientPolicy(tx, { lock: "share" });
+      const client = await findClient(tx, pending.clientId, "share");
+      const target = redirectTargetOf(pending.redirectUri);
+      if (!client || !target) return problem(c, "not-found");
+      if (
+        !(await clientAllowedInTransaction(
+          tx,
+          client,
+          pending.redirectUri,
+          policy,
+        ))
+      ) {
+        return problem(c, "client-not-allowed");
+      }
+      if (
+        policy === "registeredOnly" &&
+        !clientListsRedirect(client, pending.redirectUri)
+      )
+        return problem(c, "not-found");
+      return c.json(
+        {
+          client: clientSummaryOf(client),
+          redirectHost: target.host,
+          redirectAppScheme: target.appScheme,
+          loopbackRedirect: target.loopback,
+          account: { name: auth.user.displayName, email: auth.user.email },
+          resource: pending.endpoint,
+          access: pending.access,
+        } satisfies OAuthConsent,
+        200,
+      );
+    });
   });
 }
 

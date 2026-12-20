@@ -112,7 +112,7 @@ export const localActivityDate = new Intl.DateTimeFormat(undefined, {
 });
 
 const statusTypeGroups: readonly { type: StatusType; label: string }[] = [
-  { type: "started", label: "In progress" },
+  { type: "started", label: "In Progress" },
   { type: "unstarted", label: "Todo" },
   { type: "triage", label: "Triage" },
   { type: "backlog", label: "Backlog" },

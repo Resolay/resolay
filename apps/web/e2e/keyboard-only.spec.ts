@@ -470,7 +470,35 @@ test("below 768 pixels the navigation drawer opens from the keyboard, Tab and Sh
   await expect(trigger).not.toBeFocused();
 });
 
-test("below 1024 pixels Tab reaches a task's Properties toggle, Enter opens the section, Tab reaches its Status picker, and Space on the toggle closes it", async ({
+test("Tab reaches Task actions, Enter opens the menu, ArrowDown reaches Move to project, Enter opens the dialog, and Escape returns focus to Task actions", async ({
+  openByKeyboard,
+}) => {
+  const identifier = world.tasks.imagePipeline;
+  const keys = await openByKeyboard({
+    size: "narrow",
+    at: `/tasks/${identifier}`,
+  });
+  const trigger = keys.screen.getByRole("button", { name: "Task actions" });
+  await keys.tabTo(trigger);
+  await keys.press("Enter");
+  const menu = keys.screen.getByRole("menu", { name: "Task actions" });
+  await expect(menu).toBeVisible();
+  await keys.press("ArrowDown");
+  await keys.expectFocusOn(
+    menu.getByRole("menuitem", { name: "Move to project…" }),
+  );
+  await keys.press("Enter");
+  const dialog = keys.screen.getByRole("dialog", {
+    name: `Move ${identifier}`,
+  });
+  await expect(dialog).toBeVisible();
+  await keys.expectFocusOn(dialog.getByRole("combobox", { name: "Project" }));
+  await keys.press("Escape");
+  await expect(dialog).toBeHidden();
+  await keys.expectFocusOn(trigger);
+});
+
+test("below 1024 pixels Tab reaches the Properties and Relay trail toggles, each toggle identifies its region, Enter opens it, and Space closes it", async ({
   openByKeyboard,
 }) => {
   const keys = await openByKeyboard({
@@ -478,23 +506,80 @@ test("below 1024 pixels Tab reaches a task's Properties toggle, Enter opens the 
     at: `/tasks/${world.tasks.imagePipeline}`,
   });
   const toggle = keys.screen.getByRole("button", { name: "Properties" });
+  const properties = keys.screen.getByRole("region", {
+    name: "Properties",
+    includeHidden: true,
+  });
+  const trailToggle = keys.screen.getByRole("button", { name: "Relay trail" });
+  const trail = keys.screen.getByRole("region", {
+    name: "Relay trail",
+    includeHidden: true,
+  });
+  for (const [disclosure, region] of [
+    [toggle, properties],
+    [trailToggle, trail],
+  ] as const) {
+    const controls = await disclosure.getAttribute("aria-controls");
+    expect(controls).toEqual(expect.stringMatching(/^\S+$/));
+    await expect.poll(() => region.getAttribute("id")).toBe(controls);
+  }
+
   await expect(toggle).toHaveAttribute("aria-expanded", "false");
   await keys.tabTo(toggle);
   await keys.press("Enter");
   await expect(toggle).toHaveAttribute("aria-expanded", "true");
   await keys.expectFocusOn(toggle);
-  await keys.tabTo(
-    keys.screen
-      .getByRole("region", { name: "Properties" })
-      .getByRole("button", { name: /^Status: / }),
-  );
+  await keys.tabTo(properties.getByRole("button", { name: /^Status: / }));
   await keys.tabBackTo(toggle);
   await keys.press("Space");
   await expect(toggle).toHaveAttribute("aria-expanded", "false");
-  await expect(
-    keys.screen.getByRole("region", { name: "Properties" }),
-  ).toBeHidden();
+  await expect(properties).toBeHidden();
   await keys.expectFocusOn(toggle);
+
+  const entry = trail.getByRole("listitem", { includeHidden: true }).first();
+  await expect(trailToggle).toHaveAttribute("aria-expanded", "false");
+  await expect(entry).toBeAttached();
+  await expect(entry).toBeHidden();
+  await keys.tabThrough([trailToggle]);
+  await keys.press("Enter");
+  await expect(trailToggle).toHaveAttribute("aria-expanded", "true");
+  await expect(entry).toBeVisible();
+  await keys.expectFocusOn(trailToggle);
+  await keys.press("Space");
+  await expect(trailToggle).toHaveAttribute("aria-expanded", "false");
+  await expect(entry).toBeHidden();
+  await keys.expectFocusOn(trailToggle);
+});
+
+test("Tab from the comment link popover to Comment closes it, and Escape keeps focus on Comment", async ({
+  openByKeyboard,
+}) => {
+  const keys = await openByKeyboard({
+    at: `/tasks/${world.tasks.imagePipeline}`,
+  });
+  const editor = keys.screen.getByRole("textbox", {
+    name: "Comment",
+    exact: true,
+  });
+  const submit = keys.screen.getByRole("button", {
+    name: "Comment",
+    exact: true,
+  });
+  const link = keys.screen.getByRole("textbox", { name: "Link", exact: true });
+
+  await keys.tabTo(editor);
+  await keys.type("The revised notes are ready.");
+  await keys.press("ControlOrMeta+A");
+  await keys.press("ControlOrMeta+K");
+  await keys.expectFocusOn(link);
+  await keys.tabThrough([
+    keys.screen.getByRole("button", { name: "Apply", exact: true }),
+    keys.screen.getByRole("button", { name: "Remove link" }),
+    submit,
+  ]);
+  await expect(link).toBeHidden();
+  await keys.press("Escape");
+  await keys.expectFocusOn(submit);
 });
 
 test("C on a focused row opens New task with the title focused, Tab moves through Description, Status, Priority, Assignee, Discard, Cancel and Create task, and Enter on Create task creates the task, opens it and focuses its title", async ({

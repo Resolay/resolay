@@ -6,7 +6,7 @@ export function ShownOnce({
   value,
   children,
 }: {
-  label: "Signing secret" | "Invite link";
+  label: "Signing secret" | "Invite link" | "Client secret";
   value: string;
   children?: ReactNode;
 }) {

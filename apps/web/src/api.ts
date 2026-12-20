@@ -1,11 +1,14 @@
 import {
   type ActorId,
   type EventSeq,
+  getAdminOAuthClientRoute,
   getAgentRoute,
   getAgentWebhookRoute,
   getAuthPolicyRoute,
   getInviteRoute,
   getNotificationSettingsRoute,
+  getOAuthClientApprovalRoute,
+  getOAuthClientPolicyRoute,
   getOAuthConsentRoute,
   getProjectRoute,
   getSignInLinkRoute,
@@ -16,6 +19,7 @@ import {
   getWorkspaceRoute,
   instanceRoute,
   listActorsRoute,
+  listAdminOAuthClientsRoute,
   listAgentsRoute,
   listAgentTokensRoute,
   listAuditEntriesRoute,
@@ -29,6 +33,7 @@ import {
   listLabelsRoute,
   listMyChatIntegrationsRoute,
   listNotificationsRoute,
+  listOAuthClientApprovalsRoute,
   listOAuthGrantsRoute,
   listProjectChatIntegrationsRoute,
   listProjectMembersRoute,
@@ -433,6 +438,64 @@ export const invitesQuery = queryOptions({
   queryFn: ({ signal }) =>
     api.requestAll(listInvitesRoute, { query: { limit: 200 }, signal }),
 });
+
+export const oauthClientPolicyQuery = queryOptions({
+  queryKey: ["admin", "oauth-client-policy"],
+  queryFn: ({ signal }) => api.request(getOAuthClientPolicyRoute, { signal }),
+});
+
+export const adminOAuthClientsQuery = queryOptions({
+  queryKey: ["admin", "oauth-clients"],
+  queryFn: ({ signal }) =>
+    api.requestAll(listAdminOAuthClientsRoute, {
+      query: { limit: 200 },
+      signal,
+    }),
+});
+
+export function adminOAuthClientQuery(id: string) {
+  return queryOptions({
+    queryKey: ["admin", "oauth-clients", id],
+    queryFn: async ({ signal }) => {
+      try {
+        return await api.request(getAdminOAuthClientRoute, {
+          params: { id },
+          signal,
+        });
+      } catch (error) {
+        if (isProblem(error, "not-found")) return null;
+        throw error;
+      }
+    },
+  });
+}
+
+export const oauthClientApprovalsQuery = queryOptions({
+  queryKey: ["admin", "oauth-client-approvals"],
+  queryFn: ({ signal }) =>
+    api.requestAll(listOAuthClientApprovalsRoute, {
+      query: { limit: 200 },
+      signal,
+    }),
+});
+
+export function oauthClientApprovalQuery(id: string) {
+  return queryOptions({
+    queryKey: ["admin", "oauth-client-approvals", id],
+    queryFn: async ({ signal }) => {
+      try {
+        return await api.request(getOAuthClientApprovalRoute, {
+          params: { id },
+          signal,
+        });
+      } catch (error) {
+        if (isProblem(error, "not-found") || isProblem(error, "validation"))
+          return null;
+        throw error;
+      }
+    },
+  });
+}
 
 export function webhookQuery(id: WebhookId) {
   return queryOptions({

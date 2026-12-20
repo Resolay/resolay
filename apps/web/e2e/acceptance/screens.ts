@@ -300,12 +300,18 @@ async function openTask(page: Page, world: World) {
   await expect(
     activity.getByText(world.taskText.reply, { exact: true }),
   ).toBeVisible();
-  await expect(
-    page
-      .getByRole("region", { name: "Relay trail" })
-      .getByRole("listitem")
-      .first(),
-  ).toBeVisible();
+  const trailToggle = page.getByRole("button", { name: "Relay trail" });
+  const relayEntry = page
+    .getByRole("region", { name: "Relay trail", includeHidden: true })
+    .getByRole("listitem", { includeHidden: true })
+    .first();
+  if ((page.viewportSize()?.width ?? 1024) < 1024) {
+    await expect(trailToggle).toHaveAttribute("aria-expanded", "false");
+    await expect(relayEntry).toBeAttached();
+    await expect(relayEntry).toBeHidden();
+  } else {
+    await expect(relayEntry).toBeVisible();
+  }
   const description = page
     .getByRole("region", { name: "Description" })
     .getByRole("textbox", { name: "Description" });
@@ -317,6 +323,7 @@ async function openTask(page: Page, world: World) {
   return {
     activity,
     properties: page.getByRole("button", { name: "Properties" }),
+    trailToggle,
   };
 }
 
@@ -492,9 +499,10 @@ export const screens: readonly Screen[] = [
     viewer: "viewer",
     onlyBelowWidth: 1024,
     async open(page, world) {
-      const { properties } = await openTask(page, world);
+      const { properties, trailToggle } = await openTask(page, world);
       await properties.click();
       await expect(properties).toHaveAttribute("aria-expanded", "true");
+      await expect(trailToggle).toHaveAttribute("aria-expanded", "false");
       await scrollToTop(properties);
     },
   },
