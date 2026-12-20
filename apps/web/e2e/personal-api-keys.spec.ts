@@ -3,12 +3,15 @@ import { createClient, isProblem } from "@resolay/sdk";
 import { moveFocusTo } from "./acceptance/keyboard.ts";
 import { signedInApi } from "./api.ts";
 import { admin, forwardedFor, ownAddress, serverUrl } from "./instance.ts";
+import { cellsOf, onThePage } from "./key-prefixes.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, type Locator, type Page, test } from "./test.ts";
+import { unrecorded } from "./unrecorded.ts";
 import { openSettings } from "./workspace-menu.ts";
 
 test.use({
+  ...unrecorded,
   locale: "en-US",
   timezoneId: "UTC",
   permissions: ["clipboard-read", "clipboard-write"],
@@ -95,23 +98,44 @@ test("a personal API key shows its secret once, works with the API, is stored no
     "Copy your API key now. You will not see it again.",
   );
   const secret = await copied(page, shown, "Copy API key");
-  expect(secret).toMatch(/^rsp_\w+$/);
-  await expect(shown.locator("code")).toHaveText(secret);
+  expect(
+    /^rsp_\w+$/.test(secret),
+    "the copied text is a personal API key",
+  ).toBe(true);
+  await expect
+    .poll(
+      async () =>
+        (await shown.locator("code").textContent())?.trim() === secret,
+      { message: "the shown key is the copied one" },
+    )
+    .toBe(true);
   const asKey = keyClient(secret);
   expect((await asKey.request(meRoute)).scopes).toEqual(["read"]);
 
   await shown.getByRole("button", { name: "Done" }).click();
   await expect(shown).toHaveCount(0);
-  await expect(page.getByText(secret)).toHaveCount(0);
+  await expect
+    .poll(() => onThePage(page, secret), {
+      message: "the key is gone from the page",
+    })
+    .toBe(false);
 
   await page.reload();
   const row = keys.getByRole("row").filter({ hasText: "Deploy script" });
   await expect(row).toBeVisible();
-  await expect(page.getByText(secret)).toHaveCount(0);
-  expect(await page.content()).not.toContain(secret);
+  expect(await onThePage(page, secret), "the reloaded page shows no key").toBe(
+    false,
+  );
+  expect(
+    (await page.content()).includes(secret),
+    "the page source holds no key",
+  ).toBe(false);
   const stored = await storedByTheBrowser(page);
   expect(stored).toContain(new URL("/api/v1/me", serverUrl).href);
-  expect(stored.filter((value) => value.includes(secret))).toEqual([]);
+  expect(
+    stored.some((value) => value.includes(secret)),
+    "the browser stores no key",
+  ).toBe(false);
 
   const [listed] = await (await signedInApi(admin)).requestAll(
     listTokensRoute,
@@ -132,15 +156,17 @@ test("a personal API key shows its secret once, works with the API, is stored no
     "Actions",
   ]);
   const shownAt = (at: string) => time.format(new Date(at));
-  await expect(row.getByRole("cell")).toHaveText([
-    "Deploy script",
-    `${listed.prefix}…`,
-    "Read",
-    shownAt(listed.createdAt),
-    shownAt(listed.expiresAt),
-    shownAt(listed.lastUsedAt),
-    "Revoke",
-  ]);
+  await expect
+    .poll(() => cellsOf(row, listed.prefix))
+    .toEqual([
+      "Deploy script",
+      "its prefix",
+      "Read",
+      shownAt(listed.createdAt),
+      shownAt(listed.expiresAt),
+      shownAt(listed.lastUsedAt),
+      "Revoke",
+    ]);
 
   await row.getByRole("button", { name: "Revoke Deploy script" }).click();
   const dialog = page.getByRole("dialog", { name: "Revoke API key" });

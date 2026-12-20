@@ -5,9 +5,13 @@ import { admin, serverUrl } from "./instance.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, type Page, type Request, test } from "./test.ts";
+import { unrecorded } from "./unrecorded.ts";
 import { openSettings, openWorkspaceMenu } from "./workspace-menu.ts";
 
-test.use({ permissions: ["clipboard-read", "clipboard-write"] });
+test.use({
+  ...unrecorded,
+  permissions: ["clipboard-read", "clipboard-write"],
+});
 
 async function openSecurity(page: Page) {
   const settings = await openSettings(page);

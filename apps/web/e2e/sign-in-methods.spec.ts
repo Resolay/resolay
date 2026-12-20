@@ -15,6 +15,9 @@ import { admin } from "./instance.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, fromItsOwnAddress, type Page, test } from "./test.ts";
+import { unrecorded } from "./unrecorded.ts";
+
+test.use(unrecorded);
 
 let idp: FakeOidcProvider;
 test.beforeAll(async () => {

@@ -23,6 +23,8 @@ pnpm docs:build   # build the documentation site from docs/
 
 `pnpm e2e` runs on Chromium. CI also runs the Inbox, push, and offline tests on Firefox and WebKit. To run them yourself, install the browsers with `pnpm --filter @resolay/web exec playwright install --with-deps chromium firefox` and run `pnpm --filter @resolay/web exec playwright test --project=firefox`, or the same with `webkit`. Chromium is needed too, because the setup tests always run on it.
 
+A spec that creates or shows an API key or its prefix, an agent token or client secret, a webhook or single sign-on secret, an authenticator setup key or recovery codes, or an invite, sign-in or setup link calls `test.use(unrecorded)` from `apps/web/e2e/unrecorded.ts`, so it records no trace, screenshot or video. When an end-to-end job fails, CI deletes the `error-context.md` page snapshots from `apps/web/test-results`, and uploads the rest only when `apps/web/scripts/failure-artifacts.ts` finds no such key material and no seeded test passphrase in it, inside trace archives too. A trace of a test that signs in through the form holds the passphrase it typed, so that failure uploads nothing. The job log names every failed test.
+
 ### Web acceptance screens
 
 `apps/web/e2e/acceptance/screens.ts` lists the 32 web acceptance screens. The captures and three end-to-end specs, `accessibility`, `keyboard-only` and `acceptance-layout`, use the same list and the same seeded workspace. Those specs run in the `acceptance` Playwright project and the captures in the `captures` project. Neither project records a trace, a screenshot or a video, because the screens show API key prefixes. A spec that opens the acceptance screens belongs in the `acceptance` project.

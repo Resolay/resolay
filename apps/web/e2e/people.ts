@@ -11,6 +11,7 @@ import {
 import { type Client, createClient } from "@resolay/sdk";
 import { signedInApi } from "./api.ts";
 import { admin, forwardedFor, ownAddress, serverUrl } from "./instance.ts";
+import { passphrases } from "./passphrases.ts";
 
 export type Reader = {
   user: User;
@@ -52,7 +53,7 @@ export async function newReader(
   const suffix = randomBytes(4).toString("hex");
   const credentials = {
     email: `reader-${suffix}@example.test`,
-    password: "inbox correct horse battery",
+    password: passphrases.reader,
   };
   const address = ownAddress();
   const user = await joinByInvite(

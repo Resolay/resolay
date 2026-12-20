@@ -31,6 +31,7 @@ import {
 import type { Client } from "@resolay/sdk";
 import { agentApi, signedInApi } from "../api.ts";
 import { admin, databaseUrlVariable } from "../instance.ts";
+import { passphrases } from "../passphrases.ts";
 import { joinByInvite, type Person } from "../people.ts";
 
 export const personas = {
@@ -38,21 +39,21 @@ export const personas = {
     displayName: "Mira Castell",
     handle: "mira",
     email: "mira@example.test",
-    password: "acceptance viewer passphrase",
+    password: passphrases.viewer,
     role: "admin",
   },
   member: {
     displayName: "Teo Varga",
     handle: "teo",
     email: "teo@example.test",
-    password: "acceptance member passphrase",
+    password: passphrases.member,
     role: "member",
   },
   newcomer: {
     displayName: "Noor Haddad",
     handle: "noor",
     email: "noor@example.test",
-    password: "acceptance newcomer passphrase",
+    password: passphrases.newcomer,
     role: "member",
   },
 } as const satisfies Record<string, Person>;
@@ -63,7 +64,7 @@ const colleague = {
   displayName: "Lena Brandt",
   handle: "lena",
   email: "lena@example.test",
-  password: "acceptance colleague passphrase",
+  password: passphrases.colleague,
   role: "member",
 } as const satisfies Person;
 

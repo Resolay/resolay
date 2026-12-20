@@ -1,5 +1,6 @@
 import { randomInt } from "node:crypto";
 import { fileURLToPath } from "node:url";
+import { passphrases } from "./passphrases.ts";
 
 export const serverEntry = fileURLToPath(
   new URL("../../server/dist/cli/main.js", import.meta.url),
@@ -32,5 +33,5 @@ export const admin = {
   displayName: "Ada Admin",
   handle: "ada",
   email: "ada@example.test",
-  password: "correct horse battery staple",
+  password: passphrases.admin,
 };

@@ -1,14 +1,18 @@
 import { createInviteRoute, listProjectsRoute } from "@resolay/schema";
 import { signedInApi } from "./api.ts";
 import { admin } from "./instance.ts";
+import { passphrases } from "./passphrases.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, fromItsOwnAddress, test } from "./test.ts";
+import { unrecorded } from "./unrecorded.ts";
+
+test.use(unrecorded);
 
 const member = {
   displayName: "Bob Builder",
   handle: "bob",
   email: "bob@example.test",
-  password: "another correct horse battery",
+  password: passphrases.invitee,
 };
 
 test("an admin sets up a project, delegates a task with a note, and closes it after the member hands it back", async ({
