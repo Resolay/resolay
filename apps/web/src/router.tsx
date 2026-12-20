@@ -280,7 +280,7 @@ const projectRoute = createRoute({
     const project = await findProject(queryClient, params.key);
     if (project !== undefined && project.key !== params.key) {
       throw redirect({
-        href: `/teams/${encodeURIComponent(project.key)}${location.searchStr}`,
+        href: `/teams/${encodeURIComponent(project.key)}${location.searchStr}${location.hash ? `#${location.hash}` : ""}`,
         replace: true,
       });
     }
@@ -306,7 +306,7 @@ const legacyProjectRoute = createRoute({
   path: "/projects/$key",
   beforeLoad: ({ params, location }) => {
     throw redirect({
-      href: `/teams/${encodeURIComponent(params.key)}${location.searchStr}`,
+      href: `/teams/${encodeURIComponent(params.key)}${location.searchStr}${location.hash ? `#${location.hash}` : ""}`,
       replace: true,
     });
   },
@@ -324,7 +324,7 @@ const projectSettingsRoute = createRoute({
     const project = await findProject(queryClient, params.key);
     if (project !== undefined && project.key !== params.key) {
       throw redirect({
-        href: `/teams/${encodeURIComponent(project.key)}/settings${location.searchStr}`,
+        href: `/teams/${encodeURIComponent(project.key)}/settings${location.searchStr}${location.hash ? `#${location.hash}` : ""}`,
         replace: true,
       });
     }
@@ -347,7 +347,7 @@ const legacyProjectSettingsRoute = createRoute({
   path: "/projects/$key/settings",
   beforeLoad: ({ params, location }) => {
     throw redirect({
-      href: `/teams/${encodeURIComponent(params.key)}/settings${location.searchStr}`,
+      href: `/teams/${encodeURIComponent(params.key)}/settings${location.searchStr}${location.hash ? `#${location.hash}` : ""}`,
       replace: true,
     });
   },

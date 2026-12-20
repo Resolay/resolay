@@ -1,5 +1,6 @@
 import { isProblem } from "@resolay/sdk";
 import { type ErrorComponentProps, useRouter } from "@tanstack/react-router";
+import { problemMessage } from "../problem-message.ts";
 import { Button } from "../ui/button.tsx";
 import { NotFound } from "./not-found.tsx";
 
@@ -13,7 +14,9 @@ export function RouteError({ error }: ErrorComponentProps) {
     >
       <h1 className="text-base font-semibold">Something went wrong</h1>
       <p className="mt-1 text-ink-muted">
-        {error instanceof Error ? error.message : "The page could not load."}
+        {error instanceof Error
+          ? problemMessage(error)
+          : "The page could not load."}
       </p>
       <Button className="mt-4" onClick={() => router.invalidate()}>
         Try again

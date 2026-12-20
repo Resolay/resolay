@@ -21,53 +21,72 @@ function sourceFiles(directory: string): string[] {
   });
 }
 
-test("visible labels call the existing unit a team", () => {
+function violationsIn(file: string, content: string): string[] {
   const violations: string[] = [];
-  for (const file of sourceFiles(
-    fileURLToPath(new URL("../src", import.meta.url)),
-  )) {
-    if (allowedFiles.has(file)) continue;
-    const source = ts.createSourceFile(
-      file,
-      readFileSync(file, "utf8"),
-      ts.ScriptTarget.Latest,
-      true,
-      file.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
-    );
-    function visit(node: ts.Node) {
-      if (!node.parent) {
-        ts.forEachChild(node, visit);
-        return;
-      }
-      const parent = ts.isJsxExpression(node.parent)
-        ? node.parent.parent
-        : node.parent;
-      const isAttribute =
-        ts.isJsxAttribute(parent) &&
-        visibleProperties.has(parent.name.getText(source));
-      const isProperty =
-        ts.isPropertyAssignment(parent) &&
-        visibleProperties.has(parent.name.getText(source));
-      const text =
-        ts.isJsxText(node) ||
-        ts.isStringLiteral(node) ||
-        ts.isNoSubstitutionTemplateLiteral(node)
-          ? node.text
-          : ts.isTemplateExpression(node)
-            ? node.head.text +
-              node.templateSpans.map((span) => span.literal.text).join("")
-            : "";
-      if (
-        (ts.isJsxText(node) || isAttribute || isProperty || /\s/.test(text)) &&
-        /\bprojects?\b/i.test(text)
-      ) {
-        const line =
-          source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
-        violations.push(`${file}:${line}: ${text.trim()}`);
-      }
+  const source = ts.createSourceFile(
+    file,
+    content,
+    ts.ScriptTarget.Latest,
+    true,
+    file.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
+  );
+  function visit(node: ts.Node) {
+    if (!node.parent) {
       ts.forEachChild(node, visit);
+      return;
     }
-    visit(source);
+    const parent = ts.isJsxExpression(node.parent)
+      ? node.parent.parent
+      : node.parent;
+    const isAttribute =
+      ts.isJsxAttribute(parent) &&
+      visibleProperties.has(parent.name.getText(source));
+    const isProperty =
+      ts.isPropertyAssignment(parent) &&
+      visibleProperties.has(parent.name.getText(source));
+    const text =
+      ts.isJsxText(node) ||
+      ts.isStringLiteral(node) ||
+      ts.isNoSubstitutionTemplateLiteral(node)
+        ? node.text
+        : ts.isTemplateExpression(node)
+          ? node.head.text +
+            node.templateSpans.map((span) => span.literal.text).join("")
+          : "";
+    if (
+      (ts.isJsxText(node) ||
+        isAttribute ||
+        isProperty ||
+        (ts.isPropertyAssignment(parent) && /^projects?$/i.test(text)) ||
+        /\s/.test(text)) &&
+      /\bprojects?\b/i.test(text)
+    ) {
+      const line =
+        source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
+      violations.push(`${file}:${line}: ${text.trim()}`);
+    }
+    ts.forEachChild(node, visit);
   }
+  visit(source);
+  return violations;
+}
+
+test("single-word property values are checked as visible labels", () => {
+  expect(
+    violationsIn("labels.ts", 'const labels = { project: "Projects" };'),
+  ).toEqual(["labels.ts:1: Projects"]);
+  expect(
+    violationsIn("labels.ts", 'const labels = { project: "Teams" };'),
+  ).toEqual([]);
+});
+
+test("visible labels call the existing unit a team", () => {
+  const violations = sourceFiles(
+    fileURLToPath(new URL("../src", import.meta.url)),
+  ).flatMap((file) =>
+    allowedFiles.has(file)
+      ? []
+      : violationsIn(file, readFileSync(file, "utf8")),
+  );
   expect(violations).toEqual([]);
 });

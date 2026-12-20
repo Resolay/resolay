@@ -3,6 +3,7 @@ import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useId, useState } from "react";
 import { api, meQuery } from "../api.ts";
 import { type CommandGroup, matchingCommands } from "../commands.ts";
+import { problemMessage } from "../problem-message.ts";
 import { composing } from "../shell-keys.ts";
 import { DialogContent } from "./dialog.tsx";
 
@@ -109,7 +110,7 @@ export function CommandPalette({
   const status = search.searching
     ? "Searching tasks…"
     : search.error !== null
-      ? `Couldn't search tasks. ${search.error.message}`
+      ? `Couldn't search tasks. ${problemMessage(search.error)}`
       : options.length === 0
         ? "No results"
         : null;

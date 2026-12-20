@@ -387,29 +387,38 @@ test("a refused creation keeps everything typed and says why at the field, a sec
   await expect(dialog.getByLabel("Priority")).toHaveValue("2");
 
   await assignee.selectOption({ label: "No assignee" });
-  const creations: string[] = [];
-  page.on("request", (request) => {
-    if (
-      request.method() === "POST" &&
-      new URL(request.url()).pathname === "/api/v1/tasks"
-    ) {
-      creations.push(request.url());
-    }
+  let releaseWrite!: () => void;
+  const writeGate = new Promise<void>((resolve) => {
+    releaseWrite = resolve;
   });
-  await page.route("**/api/v1/tasks", async (route) => {
-    await new Promise((resolve) => setTimeout(resolve, 500));
-    await route.fallback();
+  let writeArrived!: () => void;
+  const intercepted = new Promise<void>((resolve) => {
+    writeArrived = resolve;
+  });
+  const writes: Promise<void>[] = [];
+  await page.route("**/api/v1/tasks", (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    const write = (async () => {
+      writeArrived();
+      await writeGate;
+      await route.fallback();
+    })();
+    writes.push(write);
+    return write;
   });
   const create = dialog.getByRole("button", { name: "Create task" });
   await create.click();
+  await intercepted;
   await create.click({ force: true });
   await page.keyboard.press("Escape");
   await expect(dialog.getByRole("button", { name: "Cancel" })).toBeDisabled();
+  releaseWrite();
   await expect(
     page.getByRole("heading", { name: "Fix the gate" }),
   ).toBeVisible();
-  await page.unrouteAll({ behavior: "ignoreErrors" });
-  expect(creations).toHaveLength(1);
+  await page.unroute("**/api/v1/tasks");
+  await Promise.all(writes);
+  expect(writes).toHaveLength(1);
   const created = await reader.api.requestAll(listTasksRoute, {
     query: { project: garden.key, q: "gate" },
   });
