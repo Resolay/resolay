@@ -63,7 +63,7 @@ Each tool call is an API call made with the token. The token's scopes and the ca
 
 `get_task`, `list_tasks`, `list_comments`, `list_projects`, `get_project`, `list_task_statuses`, `get_task_status`, `list_task_labels`, `list_users`, `get_user`, `whoami`, `get_workspace`, and `get_notifications`.
 
-A client connected there cannot change any data, whatever its token's scopes. Its calls still update the token's `lastUsedAt`, at most once a minute.
+A client connected there cannot change workspace content, whatever its token's scopes. Authentication still updates the token's `lastUsedAt` at most once a minute, and tool calls count toward the [API rate limits](api.md#rate-limits).
 
 ### Answers
 
@@ -127,14 +127,14 @@ To add Resolay to an MCP client, run `pnpm build` and point the client at the bu
 }
 ```
 
-For a server behind an access proxy, `RESOLAY_HEADERS` carries the headers the proxy requires. Behind Cloudflare Access with a service token, the `env` is:
+If an authenticating reverse proxy in front of Resolay requires client credentials in request headers, set those headers in `RESOLAY_HEADERS`. This example sets credentials for both the proxy and the Resolay agent.
 
 ```json
 {
   "RESOLAY_URL": "https://resolay.example.test",
   "RESOLAY_CLIENT_ID": "<agent client ID>",
   "RESOLAY_CLIENT_SECRET": "<agent client secret>",
-  "RESOLAY_HEADERS": "CF-Access-Client-Id=<service token client ID>,CF-Access-Client-Secret=<service token client secret>"
+  "RESOLAY_HEADERS": "X-Access-Client-Id=<proxy client ID>,X-Access-Client-Secret=<proxy client secret>"
 }
 ```
 
