@@ -34,6 +34,14 @@ export function forgetAuditDenialForOtherUser(
   const denied = client.getQueryData<{ userId: string | undefined }>(
     auditAccessDeniedKey,
   );
-  if (denied && denied.userId !== userId)
+  if (denied && denied.userId !== userId) {
+    client.removeQueries({
+      predicate: (query) =>
+        query.queryKey[0] === "admin" &&
+        (query.queryKey[1] === "audit-entries" ||
+          query.queryKey[1] === "audit-entry-types") &&
+        query.state.status === "error",
+    });
     client.setQueryData(auditAccessDeniedKey, null);
+  }
 }

@@ -30,6 +30,19 @@ function localMidnight({ year, monthIndex, date }: CalendarDay): Date {
   const target = new Date(0);
   target.setUTCFullYear(year, monthIndex, date);
   target.setUTCHours(0, 0, 0, 0);
+  const local = new Date(0);
+  local.setHours(0, 0, 0, 0);
+  local.setFullYear(year, monthIndex, date);
+  if (
+    local.getFullYear() === target.getUTCFullYear() &&
+    local.getMonth() === target.getUTCMonth() &&
+    local.getDate() === target.getUTCDate() &&
+    local.getHours() === 0 &&
+    local.getMinutes() === 0 &&
+    local.getSeconds() === 0 &&
+    local.getMilliseconds() === 0
+  )
+    return local;
   const day = (instant: number) => {
     const local = new Date(instant);
     const value = new Date(0);

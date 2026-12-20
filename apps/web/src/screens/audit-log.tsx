@@ -29,7 +29,10 @@ import {
   meQuery,
   usersQuery,
 } from "../api.ts";
-import { auditAccessDeniedKey } from "../audit-access.ts";
+import {
+  auditAccessDeniedKey,
+  handleAuditQueryError,
+} from "../audit-access.ts";
 import {
   type AuditLogSearch,
   type AuditOutcome,
@@ -84,7 +87,14 @@ export async function loadAuditLog(
       );
       await queryClient.ensureQueryData(auditEntryTypesQuery);
     }
+    await Promise.all([
+      queryClient.ensureQueryData(usersQuery),
+      queryClient.ensureQueryData(actorsQuery),
+      queryClient.ensureQueryData(identityProvidersQuery),
+    ]);
   } catch (error) {
+    if (isProblem(error) && error.status === 403)
+      handleAuditQueryError(queryClient, error, auditEntryTypesQuery.queryKey);
     if (
       queryClient.getQueryData(auditAccessDeniedKey) ||
       (isProblem(error) && error.status === 403)
@@ -92,11 +102,6 @@ export async function loadAuditLog(
       return;
     throw error;
   }
-  await Promise.all([
-    queryClient.ensureQueryData(usersQuery),
-    queryClient.ensureQueryData(actorsQuery),
-    queryClient.ensureQueryData(identityProvidersQuery),
-  ]);
 }
 
 function useAuditEntries(search: AuditLogSearch, enabled = true) {
@@ -178,6 +183,9 @@ function AuthorizedAuditLog({ search }: { search: AuditLogSearch }) {
             staleTime: 0,
           }),
           queryClient.fetchQuery({ ...auditEntryTypesQuery, staleTime: 0 }),
+          queryClient.fetchQuery({ ...usersQuery, staleTime: 0 }),
+          queryClient.fetchQuery({ ...actorsQuery, staleTime: 0 }),
+          queryClient.fetchQuery({ ...identityProvidersQuery, staleTime: 0 }),
         ]);
         if (
           active &&
@@ -185,7 +193,14 @@ function AuthorizedAuditLog({ search }: { search: AuditLogSearch }) {
           queryClient.getQueryData(auditAccessDeniedKey) === denial
         )
           queryClient.setQueryData(auditAccessDeniedKey, null);
-      } catch {}
+      } catch (error) {
+        if (isProblem(error) && error.status === 403)
+          handleAuditQueryError(
+            queryClient,
+            error,
+            auditEntryTypesQuery.queryKey,
+          );
+      }
     };
     void revalidate();
     window.addEventListener("focus", revalidate);
@@ -421,6 +436,17 @@ function Entries({
   } | null>(null);
   const tableRef = useRef<HTMLTableElement>(null);
   const fallbackRef = useRef<HTMLDivElement>(null);
+  const loadMoreFocused = useRef(false);
+  useLayoutEffect(() => {
+    if (
+      entries.isError &&
+      loadMoreFocused.current &&
+      document.activeElement === document.body
+    ) {
+      document.querySelector<HTMLButtonElement>("[data-audit-retry]")?.focus();
+      loadMoreFocused.current = false;
+    }
+  }, [entries.isError]);
   const [focusResult, setFocusResult] = useState<{
     control: HTMLButtonElement;
     first?: string | undefined;
@@ -488,7 +514,17 @@ function Entries({
   if (entries.isError && entries.data === undefined)
     return (
       <div ref={fallbackRef} tabIndex={-1}>
-        <FormAlert>{entries.error.message}</FormAlert>
+        <FormAlert>
+          <span className="flex flex-wrap items-center gap-x-3 gap-y-2">
+            {entries.error.message}
+            <Button
+              data-audit-retry
+              onClick={(event) => void retry(event.currentTarget, false)}
+            >
+              Try again
+            </Button>
+          </span>
+        </FormAlert>
       </div>
     );
   if (shown.length === 0 && !entries.isError) {
@@ -572,8 +608,17 @@ function Entries({
       ) : entries.hasNextPage ? (
         <div>
           <Button
-            disabled={entries.isFetching}
-            onClick={(event) => void loadMore(event.currentTarget)}
+            aria-disabled={entries.isFetching}
+            className="aria-disabled:opacity-50"
+            onFocus={() => {
+              loadMoreFocused.current = true;
+            }}
+            onBlur={() => {
+              loadMoreFocused.current = false;
+            }}
+            onClick={(event) => {
+              if (!entries.isFetching) void loadMore(event.currentTarget);
+            }}
           >
             Load more
           </Button>

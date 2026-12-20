@@ -569,7 +569,7 @@ test("focus rechecks the user after demotion and restores access on the same rou
   const blockedMe = new Promise<void>((resolve) => {
     releaseMe = resolve;
   });
-  await page.route("**/api/v1/me", async (route) => {
+  await page.context().route("**/api/v1/me", async (route) => {
     if (demoted) await blockedMe;
     const response = await fetchFromItsOwnAddress(route, page.context());
     const user = await response.json();
@@ -578,31 +578,41 @@ test("focus rechecks the user after demotion and restores access on the same rou
       json: { ...user, role: demoted ? "member" : "admin" },
     });
   });
-  await page.route("**/api/v1/audit-entries**", (route) =>
-    denied
-      ? route.fulfill({
-          status: 403,
-          contentType: "application/problem+json",
-          json: {
-            type: "urn:resolay:problem:forbidden",
-            title: "Not allowed",
-            status: 403,
-          },
-        })
-      : route.fallback(),
-  );
-  await page.clock.setFixedTime(Date.now() + 31_000);
+  let deniedRequests = 0;
+  let revalidationFinished = () => {};
+  const revalidated = new Promise<void>((resolve) => {
+    revalidationFinished = resolve;
+  });
+  await page.route("**/api/v1/audit-entries**", async (route) => {
+    if (!denied) return route.fallback();
+    deniedRequests += 1;
+    await route.fulfill({
+      status: 403,
+      contentType: "application/problem+json",
+      json: {
+        type: "urn:resolay:problem:forbidden",
+        title: "Not allowed",
+        status: 403,
+      },
+    });
+    if (deniedRequests >= 2) revalidationFinished();
+  });
+  const start = Date.now();
+  await page.clock.setFixedTime(start + 31_000);
   await page.evaluate('window.dispatchEvent(new Event("visibilitychange"))');
   try {
     await expect(page.getByRole("heading", { name: "Not found" })).toBeVisible({
       timeout: 15_000,
     });
+    await revalidated;
   } finally {
     releaseMe();
   }
+  await page.evaluate('window.dispatchEvent(new Event("visibilitychange"))');
   await expect(
     page.getByRole("link", { name: "Audit log", exact: true }),
   ).toHaveCount(0);
+  await page.clock.setFixedTime(start + 62_000);
   demoted = false;
   denied = false;
   await page.evaluate('window.dispatchEvent(new Event("focus"))');
@@ -631,6 +641,123 @@ test("a background refresh failure offers a retry while showing the previous row
     .getByRole("button", { name: "Try again" })
     .click();
   await expect(table).toBeFocused();
+});
+
+test("a supporting read denial stays hidden until access is restored", async ({
+  page,
+}) => {
+  await aRoleChange();
+  await signIn(page, admin);
+  let denied = true;
+  let requests = 0;
+  await page.route("**/api/v1/users**", (route) => {
+    requests += 1;
+    return denied
+      ? route.fulfill({
+          status: 403,
+          contentType: "application/problem+json",
+          json: {
+            type: "urn:resolay:problem:forbidden",
+            title: "Not allowed",
+            status: 403,
+          },
+        })
+      : route.fallback();
+  });
+  await page.goto("/settings/audit-log");
+  await expect(page.getByRole("heading", { name: "Not found" })).toBeVisible();
+  await expect.poll(() => requests).toBeGreaterThan(1);
+  await expect(page.getByRole("heading", { name: "Not found" })).toBeVisible();
+  denied = false;
+  await page.evaluate('window.dispatchEvent(new Event("focus"))');
+  await expect(
+    page.getByRole("heading", { name: "Audit log", level: 1 }),
+  ).toBeVisible({ timeout: 15_000 });
+});
+
+test("a different signed-in admin can open the audit log after entry types were denied", async ({
+  page,
+}) => {
+  await aRoleChange();
+  await signIn(page, admin);
+  let switched = false;
+  const secondId = randomUUID();
+  await page.context().route("**/api/v1/me", async (route) => {
+    const response = await fetchFromItsOwnAddress(route, page.context());
+    const user = await response.json();
+    await route.fulfill({
+      response,
+      json: switched ? { ...user, id: secondId } : user,
+    });
+  });
+  await page.route("**/api/v1/audit-entry-types**", (route) =>
+    switched
+      ? route.fallback()
+      : route.fulfill({
+          status: 403,
+          contentType: "application/problem+json",
+          json: {
+            type: "urn:resolay:problem:forbidden",
+            title: "Not allowed",
+            status: 403,
+          },
+        }),
+  );
+  await page.goto("/settings/audit-log");
+  await expect(page.getByRole("heading", { name: "Not found" })).toBeVisible();
+  switched = true;
+  await page.clock.setFixedTime(Date.now() + 62_000);
+  await page.evaluate('window.dispatchEvent(new Event("visibilitychange"))');
+  await expect(
+    page.getByRole("heading", { name: "Audit log", level: 1 }),
+  ).toBeVisible({ timeout: 15_000 });
+});
+
+test("a failed background refresh moves focus from Load more to Try again", async ({
+  page,
+}) => {
+  await aRoleChange();
+  await signIn(page, admin);
+  await mockFirstPageWithCursor(page);
+  await openAuditLog(page);
+  const loadMore = page.getByRole("button", { name: "Load more" });
+  await loadMore.focus();
+  await page.route("**/api/v1/audit-entries**", (route) =>
+    route.fulfill({ status: 503 }),
+  );
+  await page.clock.setFixedTime(Date.now() + 31_000);
+  await page.evaluate('window.dispatchEvent(new Event("visibilitychange"))');
+  await expect(page.getByRole("button", { name: "Try again" })).toBeFocused({
+    timeout: 15_000,
+  });
+});
+
+test("a failed first-page reload offers a focused retry", async ({ page }) => {
+  await aRoleChange();
+  await signIn(page, admin);
+  await mockFirstPageWithCursor(page);
+  let failFirst = false;
+  await page.route("**/api/v1/audit-entries**", (route) => {
+    if (new URL(route.request().url()).searchParams.has("cursor"))
+      return route.fulfill({
+        status: 400,
+        contentType: "application/problem+json",
+        json: cursorProblem,
+      });
+    if (failFirst) return route.fulfill({ status: 503 });
+    return route.fallback();
+  });
+  await openAuditLog(page);
+  await page.getByRole("button", { name: "Load more" }).click();
+  const reload = page.getByRole("button", { name: "Reload from first page" });
+  await expect(reload).toBeVisible();
+  failFirst = true;
+  await reload.click();
+  const retry = page.getByRole("button", { name: "Try again" });
+  await expect(retry).toBeFocused({ timeout: 15_000 });
+  failFirst = false;
+  await retry.click();
+  await expect(page.getByRole("table", { name: "Audit log" })).toBeFocused();
 });
 
 test("a late further page is not shown or announced for a different filter", async ({
@@ -827,7 +954,7 @@ test("an expired cursor reloads the first page with the current filters", async 
   await expect(alert).toHaveCount(0);
 });
 
-test("Load more stays disabled during a background refresh", async ({
+test("Load more stays focusable and ignores clicks during a background refresh", async ({
   page,
 }) => {
   await aRoleChange();
@@ -851,13 +978,18 @@ test("Load more stays disabled during a background refresh", async ({
   await page.evaluate('window.dispatchEvent(new Event("visibilitychange"))');
   await requestStarted;
   try {
-    await expect(
-      page.getByRole("button", { name: "Load more" }),
-    ).toBeDisabled();
+    const loadMore = page.getByRole("button", { name: "Load more" });
+    await loadMore.focus();
+    await expect(loadMore).toHaveAttribute("aria-disabled", "true");
+    await loadMore.dispatchEvent("click");
+    await expect(loadMore).toBeFocused();
   } finally {
     release?.();
   }
-  await expect(page.getByRole("button", { name: "Load more" })).toBeEnabled();
+  await expect(page.getByRole("button", { name: "Load more" })).toHaveAttribute(
+    "aria-disabled",
+    "false",
+  );
 });
 
 test("quick type toggles use the latest URL while requests are slow", async ({
@@ -911,13 +1043,13 @@ for (const stage of ["initial load", "refresh", "Load more"] as const) {
       await expect(entriesIn(table)).toHaveCount(1);
     }
     let permissionRequests = 0;
-    let requestsBeforeForbidden = 0;
+    let requestsBeforeForbidden: number | undefined;
     page.on("request", (request) => {
       if (new URL(request.url()).pathname === "/api/v1/me")
         permissionRequests += 1;
     });
     await page.route("**/api/v1/audit-entries**", async (route) => {
-      requestsBeforeForbidden = permissionRequests;
+      requestsBeforeForbidden ??= permissionRequests;
       await route.fulfill({
         status: 403,
         contentType: "application/problem+json",
@@ -947,7 +1079,7 @@ for (const stage of ["initial load", "refresh", "Load more"] as const) {
       ).toBeFocused();
     await expect
       .poll(() => permissionRequests)
-      .toBeGreaterThan(requestsBeforeForbidden);
+      .toBeGreaterThan(requestsBeforeForbidden ?? Number.POSITIVE_INFINITY);
   });
 }
 

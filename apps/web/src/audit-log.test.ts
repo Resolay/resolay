@@ -211,6 +211,16 @@ describe("the audit entries query of a search", () => {
     });
   });
 
+  test("a repeated local midnight uses its earliest instant", () => {
+    inTimeZone("America/St_Johns");
+    expect(
+      auditEntriesQueryOf({ from: "2009-11-01", to: "2010-11-06" }),
+    ).toEqual({
+      createdAfter: "2009-11-01T02:29:59.999999Z",
+      createdBefore: "2010-11-07T02:30:00.000Z",
+    });
+  });
+
   test("a gap starting before midnight resolves to the first valid time of the day", () => {
     inTimeZone("America/Toronto");
     expect(auditEntriesQueryOf({ from: "1919-03-31" }).createdAfter).toBe(
