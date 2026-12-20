@@ -1,6 +1,7 @@
 import {
   approveOAuthClientDocumentRoute,
   disableOAuthClientApprovalRoute,
+  type OAuthAccess,
   type OAuthClientApproval,
   type OAuthClientDocumentPreview,
   previewOAuthClientApprovalRoute,
@@ -37,6 +38,11 @@ import { useInvalidatingWrite } from "../ui/use-invalidating-write.ts";
 import { When } from "../ui/when.tsx";
 import { NotFound } from "./not-found.tsx";
 import { ClientId, grantCount, Redirects } from "./oauth-client-details.tsx";
+
+import {
+  MaximumAccessChoices,
+  MaximumAccessRow,
+} from "./oauth-client-maximum-access.tsx";
 
 const approvalTitle = "Approve metadata document";
 const relativeTime = new Intl.RelativeTimeFormat(undefined, {
@@ -141,6 +147,7 @@ export function ApprovedMetadataDocuments() {
 function ApprovalDialog({ approval }: { approval?: OAuthClientApproval }) {
   const [open, setOpen] = useState(false);
   const [clientId, setClientId] = useState(approval?.clientId ?? "");
+  const [maximumAccess, setMaximumAccess] = useState<OAuthAccess>("full");
   const [preview, setPreview] = useState<OAuthClientDocumentPreview | null>(
     null,
   );
@@ -149,12 +156,17 @@ function ApprovalDialog({ approval }: { approval?: OAuthClientApproval }) {
     gcTime: 0,
     mutationFn: (id: string) =>
       api.request(previewOAuthClientApprovalRoute, { body: { clientId: id } }),
-    onSuccess: setPreview,
+    onSuccess: (document) => {
+      setMaximumAccess(document.maximumAccess);
+      setPreview(document);
+    },
   });
   const approve = useMutation({
     gcTime: 0,
     mutationFn: (preview: string) =>
-      api.request(approveOAuthClientDocumentRoute, { body: { preview } }),
+      api.request(approveOAuthClientDocumentRoute, {
+        body: { preview, maximumAccess },
+      }),
     onSuccess: async (saved) => {
       queryClient.setQueryData(
         oauthClientApprovalQuery(saved.id).queryKey,
@@ -244,6 +256,10 @@ function ApprovalDialog({ approval }: { approval?: OAuthClientApproval }) {
             {approval?.disabled && (
               <p>Connections ended when it was disabled do not come back.</p>
             )}
+            <MaximumAccessChoices
+              value={maximumAccess}
+              onChange={setMaximumAccess}
+            />
             <ErrorAlert error={approve.error} />
             <div className="flex justify-end gap-2">
               <Button
@@ -358,6 +374,7 @@ function ApprovalDetail({ id }: { id: string }) {
         <dd>
           <Redirects uris={approval.redirectUris} publicClient />
         </dd>
+        <MaximumAccessRow client={approval} />
         <dt>Status</dt>
         <dd>{disabled ? "Disabled" : "Approved"}</dd>
         <dt>Approved by</dt>

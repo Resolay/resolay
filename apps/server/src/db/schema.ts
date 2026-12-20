@@ -19,6 +19,7 @@ import {
   type NotificationId,
   type NotificationSettings,
   NotificationType,
+  OAuthAccess,
   type ProjectId,
   ProjectRole,
   PushChannel,
@@ -244,6 +245,7 @@ export const oauthClient = pgTable(
     metadataExpiresAt: instant(),
     fetchedAt: instant(),
     registration: text().notNull().$type<OAuthClientSource>(),
+    maximumAccess: text().notNull().default("full").$type<OAuthAccess>(),
     createdBy: uuid().references(() => actor.id),
     disabledAt: instant(),
     createdAt: instant().notNull().defaultNow(),
@@ -261,6 +263,14 @@ export const oauthClient = pgTable(
     check(
       "oauth_client_registration",
       sql`${table.registration} IN (${literalList(oauthClientRegistrations)})`,
+    ),
+    check(
+      "oauth_client_maximum_access",
+      sql`${table.maximumAccess} IN (${literalList(OAuthAccess.options)})`,
+    ),
+    check(
+      "oauth_client_only_admin_maximum_access",
+      sql`${table.registration} = 'admin' OR ${table.maximumAccess} = 'full'`,
     ),
     check(
       "oauth_client_document_expires",
@@ -292,10 +302,15 @@ export const oauthClientApproval = pgTable(
       .notNull()
       .references(() => actor.id),
     approvedAt: instant().notNull(),
+    maximumAccess: text().notNull().default("full").$type<OAuthAccess>(),
     disabledAt: instant(),
     createdAt: instant().notNull().defaultNow(),
   },
   (table) => [
+    check(
+      "oauth_client_approval_maximum_access",
+      sql`${table.maximumAccess} IN (${literalList(OAuthAccess.options)})`,
+    ),
     check(
       "oauth_client_approval_redirect_uris",
       sql`cardinality(${table.redirectUris}) BETWEEN 1 AND 20`,

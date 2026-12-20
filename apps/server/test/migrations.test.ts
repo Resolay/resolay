@@ -1313,3 +1313,72 @@ test("the approval migration backfills redirect URIs from unspent codes and pres
     (await pool.query("SELECT id FROM oauth_client_approval")).rowCount,
   ).toBe(0);
 });
+
+test("maximum access defaults to full on existing clients and approvals and accepts read only for admin clients and approvals", async () => {
+  const { pool } = await createDatabase("empty");
+  const db = drizzle({ client: pool });
+  await migrate(db, {
+    migrationsFolder: migrationsUpTo("0033_oauth_client_approvals"),
+  });
+  const {
+    rows: [person],
+  } = await pool.query<{ id: string }>(
+    "INSERT INTO actor (kind, handle, display_name) VALUES ('human', 'ada', 'Ada') RETURNING id",
+  );
+  await pool.query(
+    "INSERT INTO app_user (actor_id, email, role) VALUES ($1, 'ada@example.test', 'admin')",
+    [person?.id],
+  );
+  const redirect = "https://client.example.test/callback";
+  await pool.query(
+    `INSERT INTO oauth_client (id, name, redirect_uris, auth_method, registration, created_by, metadata_expires_at)
+     VALUES ('admin', 'Registered', ARRAY[$1]::text[], 'none', 'admin', $2, null),
+            ('dynamic', 'Dynamic', ARRAY[$1]::text[], 'none', 'dynamic', null, null),
+            ('https://client.example.test/document', 'Document', ARRAY[$1]::text[], 'none', 'document', null, now())`,
+    [redirect, person?.id],
+  );
+  await pool.query(
+    `INSERT INTO oauth_client_approval (client_id, name, redirect_uris, approved_by, approved_at)
+     VALUES ('https://client.example.test/document', 'Document', ARRAY[$1]::text[], $2, now())`,
+    [redirect, person?.id],
+  );
+
+  await migrate(db, { migrationsFolder });
+  expect(
+    (
+      await pool.query(
+        "SELECT registration, maximum_access FROM oauth_client ORDER BY registration",
+      )
+    ).rows,
+  ).toEqual([
+    { registration: "admin", maximum_access: "full" },
+    { registration: "document", maximum_access: "full" },
+    { registration: "dynamic", maximum_access: "full" },
+  ]);
+  expect(
+    (await pool.query("SELECT maximum_access FROM oauth_client_approval")).rows,
+  ).toEqual([{ maximum_access: "full" }]);
+  await pool.query(
+    "UPDATE oauth_client SET maximum_access = 'read' WHERE registration = 'admin'",
+  );
+  await pool.query("UPDATE oauth_client_approval SET maximum_access = 'read'");
+  await expect(
+    pool.query(
+      "UPDATE oauth_client SET maximum_access = 'read' WHERE registration <> 'admin'",
+    ),
+  ).rejects.toMatchObject({
+    constraint: "oauth_client_only_admin_maximum_access",
+  });
+  await expect(
+    pool.query(
+      "UPDATE oauth_client SET maximum_access = 'write' WHERE registration = 'admin'",
+    ),
+  ).rejects.toMatchObject({
+    constraint: "oauth_client_maximum_access",
+  });
+  await expect(
+    pool.query("UPDATE oauth_client_approval SET maximum_access = 'write'"),
+  ).rejects.toMatchObject({
+    constraint: "oauth_client_approval_maximum_access",
+  });
+});

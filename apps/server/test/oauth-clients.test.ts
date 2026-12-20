@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import {
   AdminOAuthClient,
+  AuditEntryTypeDescription,
   AuthorizationServerMetadata,
   CreatedAdminOAuthClient,
   Me,
@@ -13,7 +14,7 @@ import {
   RotatedOAuthClientSecret,
 } from "@resolay/schema";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
-import { lockClientGrantCreation } from "../src/auth/oauth/clients.ts";
+import { lockClientGrantCreation } from "../src/auth/oauth/grant-access.ts";
 import { pruneOAuthSignIn } from "../src/auth/oauth/grants.ts";
 import { sha256 } from "../src/auth/secrets.ts";
 import { parseConfig } from "../src/config.ts";
@@ -46,6 +47,7 @@ import {
   consentRequest,
   decide,
   exchange,
+  issued,
   pkce,
   redirectUri,
   refresh,
@@ -400,6 +402,7 @@ test("disable ends two people's connections and enable never restores either con
   expect((await readClient()).connections).toEqual({
     grants: 2,
     people: 2,
+    writable: { grants: 2, people: 2 },
   });
   expect((await readClient()).lastUsedAt).toBeNull();
   for (const tokens of [first, second]) {
@@ -470,6 +473,7 @@ test("disable audits only live connections and deletes expired grants too", asyn
   expect(AdminOAuthClient.parse(detail.body).connections).toEqual({
     grants: 1,
     people: 1,
+    writable: { grants: 1, people: 1 },
   });
   expect((await setDisabled(workspace, client.id, true)).status).toBe(200);
   const { rows } = await pool.query(
@@ -710,6 +714,7 @@ test("client administration audits the admin and the changed fields without reco
       ...identity,
       redirectUris: input.redirectUris,
       tokenEndpointAuthMethod: "client_secret_post",
+      maximumAccess: "full",
     },
     identity,
     { ...identity, grantsEnded: 0, people: 0 },
@@ -817,4 +822,117 @@ test("an admin registration binds the exact loopback redirect URI", async () => 
   );
   expect(answer.status).toBe(400);
   expect(answer.headers.get("location")).toBeNull();
+});
+
+test("admin registration accepts Read only and client updates require exactly one supported field", async () => {
+  const { app, admin } = await setUpWorkspace();
+  const created = await send(app, "POST", clientsPath, {
+    as: admin,
+    body: { ...input, maximumAccess: "read" },
+  });
+  expect(created.status).toBe(201);
+  const client = CreatedAdminOAuthClient.parse(created.body);
+  expect(client.maximumAccess).toBe("read");
+  expect((await signedIn(app, admin, client.id)).scope).toBe("read");
+  for (const body of [
+    {},
+    { maximumAccess: "write" },
+    { disabled: true, maximumAccess: "full" },
+    { maximumAccess: "read", extra: true },
+    { disabled: true, extra: true },
+  ]) {
+    const sent = await send(app, "PATCH", `${clientsPath}/${client.id}`, {
+      as: admin,
+      body,
+    });
+    expect([sent.status, Problem.parse(sent.body).type]).toEqual([
+      400,
+      "urn:resolay:problem:validation",
+    ]);
+  }
+});
+
+test("lowering narrows every writable grant, audits distinct people once, and raising keeps those grants read only", async () => {
+  const workspace = await setUpWorkspace();
+  const { app, admin, pool } = workspace;
+  const client = await createClient(workspace);
+  expect(client.maximumAccess).toBe("full");
+  const second = await person(workspace, "second");
+  const firstPair = await signedIn(app, admin, client.id);
+  const anotherPair = await signedIn(app, admin, client.id);
+  const secondPair = await signedIn(app, second.credentials, client.id);
+  await signedIn(app, second.credentials, client.id, { scope: "read" }, "read");
+  const { id, name } = client;
+  const path = `${clientsPath}/${id}`;
+  const seen = AdminOAuthClient.parse(
+    (await send(app, "GET", path, { as: admin })).body,
+  );
+  expect(seen.connections).toEqual({
+    grants: 4,
+    people: 2,
+    writable: { grants: 3, people: 2 },
+  });
+  for (const maximumAccess of ["read", "read", "full", "full"]) {
+    const response = await send(app, "PATCH", path, {
+      as: admin,
+      body: { maximumAccess },
+    });
+    expect(response.status).toBe(200);
+    expect(AdminOAuthClient.parse(response.body)).toMatchObject({
+      maximumAccess,
+      connections: { grants: 4, people: 2, writable: { grants: 0, people: 0 } },
+    });
+  }
+  for (const pair of [firstPair, anotherPair, secondPair]) {
+    const old = await whoamiOver(app, "/mcp", {
+      kind: "token",
+      secret: pair.access_token,
+    });
+    expect(old.status).toBe(401);
+    expect(issued(await refresh(app, id, pair.refresh_token)).scope).toBe(
+      "read",
+    );
+  }
+  const by = Me.parse(
+    (await send(app, "GET", "/api/v1/me", { as: admin })).body,
+  ).id;
+  const { rows } = await pool.query(
+    "SELECT actor_id, detail FROM auth_audit WHERE action = 'oauthClientAccessChange' ORDER BY id",
+  );
+  expect(rows).toEqual([
+    {
+      actor_id: by,
+      detail: {
+        clientId: id,
+        name,
+        approvalId: null,
+        maximumAccess: { from: "full", to: "read" },
+        grantsNarrowed: 3,
+        people: 2,
+      },
+    },
+    {
+      actor_id: by,
+      detail: {
+        clientId: id,
+        name,
+        approvalId: null,
+        maximumAccess: { from: "read", to: "full" },
+        grantsNarrowed: 0,
+        people: 0,
+      },
+    },
+  ]);
+  const types = await send(app, "GET", "/api/v1/audit-entry-types", {
+    as: admin,
+  });
+  expect(
+    AuditEntryTypeDescription.array().parse(
+      (types.body as { data: unknown }).data,
+    ),
+  ).toContainEqual({
+    type: "oauthClientAccessChange",
+    description:
+      "An admin changed the maximum access of an OAuth client or of an approved metadata document.",
+  });
 });

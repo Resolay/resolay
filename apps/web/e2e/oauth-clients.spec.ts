@@ -395,6 +395,11 @@ test("an admin limits MCP sign-in, scopes a metadata approval, and ends its conn
       added.getByText(first.redirectUri, { exact: true }),
     ).toBeVisible();
     await expect(added.getByText(localRedirectWarning)).toBeVisible();
+    await expect(
+      added
+        .getByRole("group", { name: "Maximum access" })
+        .getByRole("radio", { name: "Read & Write" }),
+    ).toBeChecked();
     const created = answered(
       page,
       "POST",
@@ -514,5 +519,141 @@ test("an admin limits MCP sign-in, scopes a metadata approval, and ends its conn
     await context.close();
     await instance.stop();
     rmSync(temp, { recursive: true, force: true });
+  }
+});
+
+test("an admin lowers an OAuth client's maximum and the person approves again to write after it is raised", async ({
+  page,
+  browser,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const { api, project } = await workspace();
+  const reader = await newReader(api, project);
+  const memberContext = await browser.newContext({ baseURL: serverUrl.origin });
+  const callback = await loopbackCallback();
+  try {
+    const member = await memberContext.newPage();
+    await signIn(member, reader.credentials);
+    await signIn(page, admin);
+    await page.goto("/settings/api");
+    const name = `Limited client ${randomBytes(4).toString("hex")}`;
+    await page.getByRole("button", { name: "New OAuth client" }).click();
+    const registration = page.getByRole("dialog", { name: "New OAuth client" });
+    await registration.getByLabel("Name").fill(name);
+    await registration.getByLabel("Redirect URIs").fill(callback.redirectUri);
+    const choices = registration.getByRole("group", { name: "Maximum access" });
+    await expect(
+      choices.getByRole("radio", { name: "Read & Write" }),
+    ).toBeChecked();
+    await expect(
+      choices.getByRole("radio", { name: "Read only" }),
+    ).toBeVisible();
+    const created = answered(page, "POST", clientsEndpoint);
+    await registration
+      .getByRole("button", { name: "Register", exact: true })
+      .click();
+    const response = await created;
+    expect(response.status()).toBe(201);
+    const client = CreatedAdminOAuthClient.parse(await response.json());
+    await expect(page.getByRole("heading", { name })).toBeVisible();
+
+    const old = await connectOAuthClient(
+      member,
+      client.id,
+      callback.redirectUri,
+    );
+    expect(old.scope).toBe("read write");
+    const change = page.getByRole("button", { name: "Change maximum access" });
+    const counts = answered(page, "GET", clientEndpoint);
+    await change.press("Enter");
+    expect((await counts).status()).toBe(200);
+    const lower = page.getByRole("dialog", {
+      name: `Limit ${name} to Read only?`,
+    });
+    await expect(lower).toContainText(
+      "1 grant of 1 person that can write are narrowed to read at once. Raising the limit later does not give them write access again; each person approves the app again.",
+    );
+    await expect(lower.getByRole("button", { name: "Cancel" })).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(
+      lower.getByRole("button", { name: "Limit to Read only" }),
+    ).toBeFocused();
+    const lowered = answered(page, "PATCH", clientEndpoint);
+    await page.keyboard.press("Enter");
+    expect((await lowered).status()).toBe(200);
+    await expect(lower).toBeHidden();
+
+    const read = await connectOAuthClient(
+      member,
+      client.id,
+      callback.redirectUri,
+      "/mcp",
+      serverUrl,
+      async () => {
+        await expect(member.getByRole("radio")).toHaveCount(1);
+        await expect(
+          member.getByRole("radio", { name: "Read only" }),
+        ).toBeChecked();
+        await expect(
+          member.getByText("A workspace admin allows this app to read only."),
+        ).toBeVisible();
+      },
+    );
+    expect(read.scope).toBe("read");
+    const write = (token: string) =>
+      callMcp(new URL("/mcp", serverUrl).href, `Bearer ${token}`, {
+        name: "save_task",
+        arguments: { projectId: project.id, title: "Write after approval" },
+      });
+    const refused = await write(read.access_token);
+    expect(refused.status).toBe(403);
+    expect(refused.headers.get("www-authenticate")).toContain(
+      'error="insufficient_scope"',
+    );
+
+    await change.press("Enter");
+    const raise = page.getByRole("dialog", {
+      name: `Allow Read & Write for ${name}?`,
+    });
+    await expect(raise).toContainText(
+      "Connections made while the limit was Read only keep reading only until each person approves the app again.",
+    );
+    await expect(raise.getByRole("button", { name: "Cancel" })).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(
+      raise.getByRole("button", { name: "Allow Read & Write" }),
+    ).toBeFocused();
+    const raised = answered(page, "PATCH", clientEndpoint);
+    await page.keyboard.press("Enter");
+    expect((await raised).status()).toBe(200);
+    await expect(raise).toBeHidden();
+    expect((await write(read.access_token)).status).toBe(403);
+
+    const authorization = clientAuthorization(
+      client.id,
+      callback.redirectUri,
+      pkce().challenge,
+    );
+    authorization.searchParams.delete("prompt");
+    await member.goto(authorization.href);
+    await expect(
+      member.getByRole("radio", { name: "Full access" }),
+    ).toBeVisible();
+    const full = await connectOAuthClient(
+      member,
+      client.id,
+      callback.redirectUri,
+    );
+    expect(full.scope).toBe("read write");
+    const saved = await write(full.access_token);
+    expect(saved.status).toBe(200);
+    expect(await saved.json()).toMatchObject({
+      result: {
+        structuredContent: { task: { title: "Write after approval" } },
+      },
+    });
+  } finally {
+    callback.listener.close();
+    await memberContext.close();
   }
 });

@@ -7,14 +7,21 @@ import type {
 } from "@modelcontextprotocol/sdk/shared/auth.js";
 import {
   ActorId,
+  CreatedAdminOAuthClient,
   Handle,
   type McpEndpoint,
+  mcpEndpoints,
+  OAuthClientApproval,
+  OAuthClientDocumentPreview,
   OAuthConsent,
   type OAuthError,
   OAuthRegisteredClient,
   oauthAuthorizationRequestMaxLength,
 } from "@resolay/schema";
 import { describe, expect, onTestFinished, test } from "vitest";
+import { changeApprovalMaximum } from "../src/auth/oauth/approvals.ts";
+import { changeAdminClientMaximum } from "../src/auth/oauth/clients.ts";
+import { lockClientGrantCreation } from "../src/auth/oauth/grant-access.ts";
 import {
   applyRefresh,
   endGrant,
@@ -32,6 +39,7 @@ import { deactivateActor } from "../src/db/deactivation.ts";
 import { lockUserAccount } from "../src/db/locks.ts";
 import { pruneExpired } from "../src/events/dispatcher.ts";
 import { parseEgressAllow } from "../src/events/egress.ts";
+import { callerOfBearer } from "../src/http/caller.ts";
 import {
   appFor,
   type Credentials,
@@ -43,6 +51,7 @@ import {
 import { requestDuringChange } from "./during-lock.ts";
 import {
   addAgentCreatedBy,
+  adminId,
   agentToken,
   basicAuthorization,
   createProject,
@@ -661,6 +670,7 @@ describe("the consent page and the decision", () => {
         redirectAppScheme: null,
         loopbackRedirect: true,
         account: { name: "mia", email: "mia@example.test" },
+        maximumAccess: "full",
         ...asked,
       });
     }
@@ -2081,3 +2091,307 @@ describe("beside MCP clients", () => {
     expect(await count(workspace, "oauth_grant")).toBe(0);
   });
 });
+
+const maximumClientKinds = ["admin client", "approved document"] as const;
+type ManagedClient = (typeof maximumClientKinds)[number];
+const registeredClientPath = "/api/v1/admin/oauth-clients";
+const approvedDocumentPath = "/api/v1/admin/oauth-client-approvals";
+
+async function documentClientId() {
+  const receiver = await startReceiver(trustLoopbackCertificate());
+  const reply = {
+    status: 200,
+    headers: { "cache-control": "max-age=3600" },
+    body: JSON.stringify({
+      client_id: receiver.url,
+      client_name: "Document client",
+      redirect_uris: [redirectUri],
+    }),
+  };
+  receiver.respondWith([reply, reply]);
+  return receiver.url;
+}
+
+async function managedClient(
+  { app, workspace: { admin } }: Awaited<ReturnType<typeof team>>,
+  kind: ManagedClient,
+) {
+  if (kind === "admin client") {
+    const created = await send(app, "POST", registeredClientPath, {
+      as: admin,
+      body: {
+        name: "Admin client",
+        redirectUris: [redirectUri],
+        tokenEndpointAuthMethod: "none",
+      },
+    });
+    expect(created.status).toBe(201);
+    const { id } = CreatedAdminOAuthClient.parse(created.body);
+    return { id, clientId: id, path: `${registeredClientPath}/${id}` };
+  }
+  const clientId = await documentClientId();
+  const shown = await send(app, "POST", `${approvedDocumentPath}/preview`, {
+    as: admin,
+    body: { clientId },
+  });
+  expect(shown.status).toBe(200);
+  const approved = await send(app, "POST", approvedDocumentPath, {
+    as: admin,
+    body: { preview: OAuthClientDocumentPreview.parse(shown.body).preview },
+  });
+  expect(approved.status).toBe(201);
+  const { id } = OAuthClientApproval.parse(approved.body);
+  return { id, clientId, path: `${approvedDocumentPath}/${id}` };
+}
+
+describe.each(maximumClientKinds)("%s maximum access", (kind) => {
+  describe.each(mcpEndpoints)("on %s", (endpoint) => {
+    const fields = { resource: `${issuer}${endpoint}` };
+    const requested = endpoint === "/mcp" ? "full" : "read";
+
+    test("consent reports Read only after lowering and a read grant covers the capped request", async () => {
+      const setup = await team();
+      const { app, workspace, mia } = setup;
+      const { admin } = workspace;
+      const { clientId, path } = await managedClient(setup, kind);
+      const pending = await consentRequest(
+        app,
+        mia.credentials,
+        clientId,
+        fields,
+      );
+      const consentPath = `/api/v1/oauth/consent?request=${encodeURIComponent(pending.request)}`;
+      const getConsent = async () =>
+        OAuthConsent.parse(
+          (await send(app, "GET", consentPath, { as: mia.credentials })).body,
+        );
+      expect(await getConsent()).toMatchObject({
+        access: requested,
+        maximumAccess: "full",
+      });
+      expect(
+        (
+          await send(app, "PATCH", path, {
+            as: admin,
+            body: { maximumAccess: "read" },
+          })
+        ).status,
+      ).toBe(200);
+      expect(await getConsent()).toMatchObject({
+        access: "read",
+        maximumAccess: "read",
+        resource: endpoint,
+      });
+      const decision = locationOf(
+        await decide(app, mia.credentials, {
+          request: pending.request,
+          decision: "approve",
+          access: requested,
+        }),
+      );
+      expect(decision.searchParams.get("code")).toBeTruthy();
+      expect(await rows(workspace, "SELECT scopes FROM oauth_grant")).toEqual([
+        { scopes: ["read"] },
+      ]);
+
+      const { challenge, verifier } = pkce();
+      const skipped = locationOf(
+        await authorize(
+          app,
+          mia.credentials,
+          authorizeQuery(clientId, challenge, fields),
+        ),
+      );
+      expect(skipped.searchParams.get("code")).toBeTruthy();
+      expect(
+        issued(
+          await exchange(
+            app,
+            clientId,
+            skipped.searchParams.get("code") ?? "",
+            verifier,
+          ),
+        ).scope,
+      ).toBe("read");
+
+      expect(
+        (
+          await send(app, "PATCH", path, {
+            as: admin,
+            body: { maximumAccess: "full" },
+          })
+        ).status,
+      ).toBe(200);
+      const raised = locationOf(
+        await authorize(
+          app,
+          mia.credentials,
+          authorizeQuery(clientId, pkce().challenge, fields),
+        ),
+      );
+      if (endpoint === "/mcp") {
+        expect(raised.pathname).toBe("/oauth/consent");
+      } else {
+        expect(raised.searchParams.get("code")).toBeTruthy();
+      }
+    });
+
+    test("exchange, refresh, and token use honor the current maximum with grants left unchanged by the admin update", async () => {
+      const setup = await team();
+      const { app, workspace, project } = setup;
+      const { admin, pool } = workspace;
+      const { id, clientId } = await managedClient(setup, kind);
+      const before = await signedIn(app, admin, clientId, fields, requested);
+      const outstanding = await approvedCode(
+        app,
+        admin,
+        clientId,
+        fields,
+        requested,
+      );
+      const adminClient = kind === "admin client";
+      await pool.query(
+        adminClient
+          ? "UPDATE oauth_client SET maximum_access = 'read' WHERE id = $1"
+          : "UPDATE oauth_client_approval SET maximum_access = 'read' WHERE id = $1",
+        [id],
+      );
+      const as = { kind: "token", secret: before.access_token } as const;
+      expect((await whoamiOver(app, endpoint, as)).status).toBe(200);
+      const write = await postMcp(
+        app,
+        endpoint,
+        as,
+        toolCall("save_task", {
+          projectId: project.id,
+          title: "A task",
+        }),
+      );
+      if (endpoint === "/mcp") {
+        expect(write.status).toBe(403);
+        expect(write.headers.get("www-authenticate")).toContain(
+          'error="insufficient_scope"',
+        );
+      } else {
+        expect(await write.json()).toMatchObject({
+          result: {
+            isError: true,
+            content: [
+              { text: expect.stringContaining("Tool save_task not found") },
+            ],
+          },
+        });
+      }
+      const exchanged = issued(
+        await exchange(app, clientId, outstanding.code, outstanding.verifier),
+      );
+      expect(exchanged.scope).toBe("read");
+      const untouched = endpoint === "/mcp" ? ["read", "write"] : ["read"];
+      expect(
+        await rows(workspace, "SELECT scopes FROM oauth_grant ORDER BY id"),
+      ).toEqual([{ scopes: untouched }, { scopes: untouched }]);
+      const refreshed = issued(
+        await refresh(app, clientId, before.refresh_token),
+      );
+      expect(refreshed.scope).toBe("read");
+      for (const pair of [exchanged, refreshed]) {
+        const caller = await callerOfBearer(
+          database(pool),
+          `Bearer ${pair.access_token}`,
+          endpoint,
+        );
+        expect(caller?.scopes).toEqual(new Set(["read"]));
+      }
+    });
+
+    test("approval waits for an in-flight lowering and records a read grant", async () => {
+      const setup = await team();
+      const { app, workspace, mia } = setup;
+      const { id, clientId } = await managedClient(setup, kind);
+      const { request, verifier } = await consentRequest(
+        app,
+        mia.credentials,
+        clientId,
+        fields,
+      );
+      const change =
+        kind === "admin client"
+          ? changeAdminClientMaximum
+          : changeApprovalMaximum;
+      const userId = await adminId(workspace);
+      const decision = locationOf(
+        await requestDuringChange(workspace, {
+          lock: (tx) => lockClientGrantCreation(tx, clientId),
+          request: async () =>
+            decide(app, mia.credentials, {
+              request,
+              decision: "approve",
+              access: requested,
+            }),
+          beforeCommit: async (tx) => {
+            expect(
+              await change(tx, id, "read", {
+                userId,
+                client: { ip: null, userAgent: null },
+              }),
+            ).toMatchObject({ maximumAccess: "read" });
+          },
+        }),
+      );
+      expect(await rows(workspace, "SELECT scopes FROM oauth_grant")).toEqual([
+        { scopes: ["read"] },
+      ]);
+      expect(
+        issued(
+          await exchange(
+            app,
+            clientId,
+            decision.searchParams.get("code") ?? "",
+            verifier,
+          ),
+        ).scope,
+      ).toBe("read");
+    });
+  });
+});
+
+test.each(["self-registered client", "unapproved metadata document"])(
+  "%s can use the requested access on both endpoints within the endpoint and OAuth scopes",
+  async (kind) => {
+    const { app, workspace } = await team();
+    const { admin, pool } = workspace;
+    const clientId =
+      kind === "self-registered client"
+        ? (await registered(app, "none", { maximumAccess: "read" })).client_id
+        : await documentClientId();
+    for (const endpoint of mcpEndpoints) {
+      const access = endpoint === "/mcp" ? "full" : "read";
+      const fields = { resource: `${issuer}${endpoint}`, scope: "read write" };
+      const { request } = await consentRequest(app, admin, clientId, fields);
+      const shown = await send(
+        app,
+        "GET",
+        `/api/v1/oauth/consent?request=${encodeURIComponent(request)}`,
+        { as: admin },
+      );
+      expect(OAuthConsent.parse(shown.body)).toMatchObject({
+        maximumAccess: "full",
+        access,
+      });
+      const token = await signedIn(app, admin, clientId, fields, access);
+      const pair = issued(await refresh(app, clientId, token.refresh_token));
+      const caller = await callerOfBearer(
+        database(pool),
+        `Bearer ${pair.access_token}`,
+        endpoint,
+      );
+      expect(caller?.scopes).toEqual(
+        new Set(
+          access === "full"
+            ? ["read", "tasks:write", "comments:write"]
+            : ["read"],
+        ),
+      );
+    }
+  },
+);

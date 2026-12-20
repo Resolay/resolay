@@ -37,6 +37,7 @@ import type { Context } from "hono";
 import { audit } from "../../auth/audit.ts";
 import {
   type Access,
+  capAccess,
   parseScope,
   scopeAnswerOf,
   within,
@@ -86,7 +87,7 @@ import {
   protectedResourceMetadata,
 } from "../../auth/oauth/metadata.ts";
 import {
-  clientAllowedInTransaction,
+  allowedClientMaximum,
   readApproval,
   readOAuthClientPolicy,
   registrationOpen,
@@ -473,16 +474,13 @@ function registerTokenAndRevokeRoutes(
     const spent = await spendCode(tx, code, held);
     if (!spent && client.registration === "document")
       return refuse(c, invalidGrant);
-    if (
-      !(await clientAllowedInTransaction(
-        tx,
-        client,
-        spent?.redirectUri ?? null,
-        policy,
-      ))
-    ) {
-      return refuse(c, blockedGrant);
-    }
+    const maximum = await allowedClientMaximum(
+      tx,
+      client,
+      spent?.redirectUri ?? null,
+      policy,
+    );
+    if (maximum === null) return refuse(c, blockedGrant);
     if (
       !spent?.live ||
       !spent.personActive ||
@@ -495,8 +493,9 @@ function registerTokenAndRevokeRoutes(
     if (!isGrantResource(form, spent.grant)) {
       return refuse(c, { error: "invalid_target" });
     }
-    const pair = await issuePair(tx, spent.grant, spent.grant.access);
-    return tokenAnswer(c, pair, spent.grant.access);
+    const access = capAccess(spent.grant.access, maximum);
+    const pair = await issuePair(tx, spent.grant, access);
+    return tokenAnswer(c, pair, access);
   };
 
   const refreshPair = async (
@@ -522,16 +521,13 @@ function registerTokenAndRevokeRoutes(
       await endGrant(tx, locked.grant, clientInfo(c), "refresh-reuse");
       return refuse(c, invalidGrant);
     }
-    if (
-      !(await clientAllowedInTransaction(
-        tx,
-        client,
-        locked?.grant.redirectUri ?? null,
-        policy,
-      ))
-    ) {
-      return refuse(c, blockedGrant);
-    }
+    const maximum = await allowedClientMaximum(
+      tx,
+      client,
+      locked?.grant.redirectUri ?? null,
+      policy,
+    );
+    if (maximum === null) return refuse(c, blockedGrant);
     if (
       !locked ||
       !transition ||
@@ -551,8 +547,9 @@ function registerTokenAndRevokeRoutes(
         description: `This grant holds at most ${scopeAnswerOf(locked.grant.access)}.`,
       });
     }
-    const pair = await applyRefresh(tx, locked, transition, asked);
-    return tokenAnswer(c, pair, asked);
+    const access = capAccess(asked, maximum);
+    const pair = await applyRefresh(tx, locked, transition, access);
+    return tokenAnswer(c, pair, access);
   };
 
   app.post(oauthTokenRoute.path, async (c) => {
@@ -725,7 +722,8 @@ function authorizationClients({ db, egressAllow }: AppDependencies) {
       const client = await findClient(tx, resolved.id, "share");
       if (!client) return "unknown-client";
       if (!clientListsRedirect(client, redirectUri)) return "redirect-uri";
-      return (await clientAllowedInTransaction(tx, client, redirectUri, policy))
+      return (await allowedClientMaximum(tx, client, redirectUri, policy)) !==
+        null
         ? client
         : "client-not-allowed";
     });
@@ -959,16 +957,13 @@ export function registerOAuthConsentRoute(
       const client = await findClient(tx, pending.clientId, "share");
       const target = redirectTargetOf(pending.redirectUri);
       if (!client || !target) return problem(c, "not-found");
-      if (
-        !(await clientAllowedInTransaction(
-          tx,
-          client,
-          pending.redirectUri,
-          policy,
-        ))
-      ) {
-        return problem(c, "client-not-allowed");
-      }
+      const maximumAccess = await allowedClientMaximum(
+        tx,
+        client,
+        pending.redirectUri,
+        policy,
+      );
+      if (maximumAccess === null) return problem(c, "client-not-allowed");
       if (
         policy === "registeredOnly" &&
         !clientListsRedirect(client, pending.redirectUri)
@@ -982,7 +977,8 @@ export function registerOAuthConsentRoute(
           loopbackRedirect: target.loopback,
           account: { name: auth.user.displayName, email: auth.user.email },
           resource: pending.endpoint,
-          access: pending.access,
+          access: capAccess(pending.access, maximumAccess),
+          maximumAccess,
         } satisfies OAuthConsent,
         200,
       );
