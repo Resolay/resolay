@@ -765,7 +765,7 @@ function HandoffForm(props: HandoffProps & { onDone: () => void }) {
 function HandoffNote({ item }: { item: ChangeTimelineItem }) {
   if (item.handoff === null) return null;
   return item.handoff.deletedAt === null ? (
-    <div className="mt-1.5 rounded-md border-line border-l-2 bg-hover/60 px-3 py-2 text-[13px]">
+    <div className="mt-1.5 rounded-md border-line border-l-2 bg-hover/60 px-3 py-2 text-[13px] max-lg:[&_.markdown]:wrap-anywhere">
       <Markdown source={item.handoff.body} />
     </div>
   ) : (

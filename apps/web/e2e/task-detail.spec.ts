@@ -14,6 +14,7 @@ import {
 } from "@resolay/schema";
 import type { Client } from "@resolay/sdk";
 import { agentApi } from "./api.ts";
+import { expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, type Reader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, type Locator, type Page, test } from "./test.ts";
@@ -486,16 +487,17 @@ test("a property change waits for the server: two quick changes both save, a cha
   expect((await serverTask(api, task)).priority).toBe(1);
 });
 
-test("below 1024 pixels Properties and Relay trail are collapsed keyboard disclosures before Activity in one column, with no horizontal scrolling at 390 pixels", async ({
+test("below 1024 pixels Properties and Relay trail are collapsed keyboard disclosures before Activity in one column, with no horizontal scrolling at 390 pixels even when the trail shows a long hand-off note", async ({
   page,
 }) => {
   const { api } = await workspace();
   const project = await newProject(api, "Garden");
   const reader = await newReader(api, project);
   const task = await newTask(api, project, `Prune the roses ${suffix()}`);
+  const handoffNote = `Use the sharp shears and follow the pruning sequence marked on the garden plan. The reference for the climbing roses is ${"RoseBedPruningReference".repeat(8)}.`;
   await api.request(updateTaskRoute, {
     params: { ref: task.identifier },
-    body: { delegateId: reader.user.id, handoffNote: "Use the sharp shears." },
+    body: { delegateId: reader.user.id, handoffNote },
   });
   await api.request(createCommentRoute, {
     params: { ref: task.identifier },
@@ -511,7 +513,7 @@ test("below 1024 pixels Properties and Relay trail are collapsed keyboard disclo
     name: "Relay trail",
     includeHidden: true,
   });
-  const handoff = relay.getByText("Use the sharp shears.");
+  const handoff = relay.getByText(handoffNote, { exact: true });
   const activityHeading = activity(page).getByRole("heading", {
     name: "Activity",
   });
@@ -542,11 +544,7 @@ test("below 1024 pixels Properties and Relay trail are collapsed keyboard disclo
   await expect(
     properties(page).getByRole("button", { name: "Status: Backlog" }),
   ).toBeFocused();
-  expect(
-    await page.evaluate<boolean>(
-      "document.documentElement.scrollWidth <= window.innerWidth",
-    ),
-  ).toBe(true);
+  await expectNoHorizontalScroll(page);
 
   await toggle.focus();
   await page.keyboard.press("Space");
@@ -559,6 +557,7 @@ test("below 1024 pixels Properties and Relay trail are collapsed keyboard disclo
   await page.keyboard.press("Enter");
   await expect(trailToggle).toHaveAttribute("aria-expanded", "true");
   await expect(handoff).toBeVisible();
+  await expectNoHorizontalScroll(page);
   await expect
     .poll(() => top(activityHeading))
     .toBeGreaterThan(collapsedActivityTop);
