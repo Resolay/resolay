@@ -1,6 +1,7 @@
 import { accessOf, type McpEndpoint, OAuthGrant } from "@resolay/schema";
 import {
   and,
+  arrayContained,
   asc,
   desc,
   eq,
@@ -338,6 +339,14 @@ export async function applyRefresh(
       .update(oauthGrant)
       .set({ scopes: grantScopesOf[access] })
       .where(eq(oauthGrant.id, locked.grant.id));
+    await tx
+      .delete(apiToken)
+      .where(
+        and(
+          eq(apiToken.grantId, locked.grant.id),
+          not(arrayContained(apiToken.scopes, tokenScopesOf[access])),
+        ),
+      );
   }
   const { refreshHash, ...pair } = await issuePair(tx, locked.grant, access);
   await tx

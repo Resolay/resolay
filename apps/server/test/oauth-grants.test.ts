@@ -256,6 +256,29 @@ describe("a person's authorized applications", () => {
     ).toBeGreaterThanOrEqual(before);
   });
 
+  test("a refresh that narrows a grant to read deletes the grant's earlier access tokens that can write: the earlier full access token gets 401 on /mcp, the list shows read only, and the new read token works", async () => {
+    const { app, mia } = await team();
+    const client = await registered(app);
+    const full = await signedIn(app, mia.credentials, client.client_id);
+    expect((await whoamiOver(app, "/mcp", bearerOf(full))).status).toBe(200);
+
+    const narrowed = issued(
+      await refresh(app, client.client_id, full.refresh_token, {
+        scope: "read",
+      }),
+    );
+
+    expect(narrowed.scope).toBe("read");
+    expect((await whoamiOver(app, "/mcp", bearerOf(full))).status).toBe(401);
+    expect(
+      (await grantsOf(app, mia.credentials)).map((grant) => grant.scopes),
+    ).toEqual([["read"]]);
+    expect(await whoamiOver(app, "/mcp", bearerOf(narrowed))).toMatchObject({
+      status: 200,
+      id: mia.id,
+    });
+  });
+
   test("a grant with no unexpired code or refresh token, which pruning deletes, is not listed, and DELETE answers 404 for it", async () => {
     const { workspace, app, mia } = await team();
     const client = await registered(app);
