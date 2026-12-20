@@ -27,6 +27,8 @@ import {
 import { trustLoopbackCertificate } from "./loopback-tls.ts";
 import { whoamiOver } from "./mcp-client.ts";
 import {
+  approvedCode,
+  exchange,
   issued,
   redirectUri,
   refresh,
@@ -46,18 +48,35 @@ async function team() {
   return { workspace, app, mia, coder };
 }
 
-async function grantsOf(app: TestApp, as: Credentials): Promise<OAuthGrant[]> {
+async function rawGrantsOf(app: TestApp, as: Credentials): Promise<unknown> {
   const sent = await send(app, "GET", grantsPath, { as });
   expect(sent.status, JSON.stringify(sent.body)).toBe(200);
-  return OAuthGrant.array().parse((sent.body as { data: unknown }).data);
+  return sent.body;
+}
+
+async function grantsOf(app: TestApp, as: Credentials): Promise<OAuthGrant[]> {
+  const listed = (await rawGrantsOf(app, as)) as { data: unknown };
+  return OAuthGrant.array().parse(listed.data);
 }
 
 function bearerOf({ access_token }: { access_token: string }): Credentials {
   return { kind: "token", secret: access_token };
 }
 
-function revoke(app: TestApp, as: Credentials, id: string) {
-  return send(app, "DELETE", `${grantsPath}/${id}`, { as });
+function revoke(
+  app: TestApp,
+  as: Credentials,
+  id: string,
+  origin: string | null = publicUrl.origin,
+) {
+  return send(app, "DELETE", `${grantsPath}/${id}`, { as, origin });
+}
+
+async function auditLog(workspace: Pick<Workspace, "pool">) {
+  const { rows } = await workspace.pool.query(
+    "SELECT * FROM auth_audit ORDER BY id",
+  );
+  return rows;
 }
 
 async function oauthRevokes(workspace: Pick<Workspace, "pool">) {
@@ -187,13 +206,63 @@ describe("a person's authorized applications", () => {
     expect(await oauthRevokes(workspace)).toHaveLength(1);
   });
 
-  test("lists each grant newest first with its client, endpoint, and scopes: a metadata document client by its host, a registered client with host null, and lastUsedAt once a token was used", async () => {
+  test("Revoke access sent with the session cookie and a foreign Origin, or with no Origin, answers 403 origin-mismatch, and the grant keeps working with the audit log unchanged", async () => {
+    const { workspace, app, mia } = await team();
+    const client = await registered(app);
+    const tokens = await signedIn(app, mia.credentials, client.client_id);
+    const [grant] = await grantsOf(app, mia.credentials);
+    if (grant === undefined) throw new Error("The approval is listed");
+    const logged = await auditLog(workspace);
+
+    for (const origin of ["https://other.example.test", null]) {
+      refused(
+        await revoke(app, mia.credentials, grant.id, origin),
+        "origin-mismatch",
+      );
+    }
+
+    expect(await auditLog(workspace)).toEqual(logged);
+    expect(await grantsOf(app, mia.credentials)).toEqual([grant]);
+    expect(await whoamiOver(app, "/mcp", bearerOf(tokens))).toMatchObject({
+      status: 200,
+      id: mia.id,
+    });
+    issued(await refresh(app, client.client_id, tokens.refresh_token));
+  });
+
+  test("Revoke access before the client exchanges its code ends the grant: the exchange gets invalid_grant and the grant stays gone", async () => {
     const { app, mia } = await team();
     const client = await registered(app);
-    const registeredTokens = await signedIn(
+    const { code, verifier } = await approvedCode(
       app,
       mia.credentials,
       client.client_id,
+    );
+    const [grant] = await grantsOf(app, mia.credentials);
+    if (grant === undefined) throw new Error("The approval is listed");
+
+    expect((await revoke(app, mia.credentials, grant.id)).status).toBe(204);
+
+    oauthRefused(
+      await exchange(app, client.client_id, code, verifier),
+      400,
+      "invalid_grant",
+    );
+    expect(await grantsOf(app, mia.credentials)).toEqual([]);
+  });
+
+  test("lists each grant newest first in exactly id, client, resource, scopes, createdAt, and lastUsedAt: a public metadata document client by its host, a confidential registered client with host null, and lastUsedAt once a token was used", async () => {
+    const { app, mia } = await team();
+    const confidential = await registered(app, "client_secret_post");
+    const { code, verifier } = await approvedCode(
+      app,
+      mia.credentials,
+      confidential.client_id,
+    );
+    const confidentialTokens = issued(
+      await exchange(app, confidential.client_id, code, verifier, {
+        client_secret: confidential.client_secret ?? "",
+      }),
     );
     const document = await startReceiver(trustLoopbackCertificate());
     document.respondWith([
@@ -218,41 +287,46 @@ describe("a person's authorized applications", () => {
       "read",
     );
 
-    const listed = await grantsOf(app, mia.credentials);
-    expect(listed).toEqual([
-      {
-        id: expect.any(String),
-        client: {
-          id: document.url,
-          name: "Test client",
-          host: new URL(document.url).host,
+    const listed = (confidentialLastUsedAt: unknown) => ({
+      data: [
+        {
+          id: expect.any(String),
+          client: {
+            id: document.url,
+            name: "Test client",
+            host: new URL(document.url).host,
+          },
+          resource: "/mcp/readonly",
+          scopes: ["read"],
+          createdAt: expect.any(String),
+          lastUsedAt: null,
         },
-        resource: "/mcp/readonly",
-        scopes: ["read"],
-        createdAt: expect.any(String),
-        lastUsedAt: null,
-      },
-      {
-        id: expect.any(String),
-        client: { id: client.client_id, name: "Test client", host: null },
-        resource: "/mcp",
-        scopes: ["read", "write"],
-        createdAt: expect.any(String),
-        lastUsedAt: null,
-      },
-    ]);
+        {
+          id: expect.any(String),
+          client: {
+            id: confidential.client_id,
+            name: "Test client",
+            host: null,
+          },
+          resource: "/mcp",
+          scopes: ["read", "write"],
+          createdAt: expect.any(String),
+          lastUsedAt: confidentialLastUsedAt,
+        },
+      ],
+    });
+    expect(await rawGrantsOf(app, mia.credentials)).toStrictEqual(listed(null));
 
     const before = Date.now() - 60_000;
     expect(
-      (await whoamiOver(app, "/mcp", bearerOf(registeredTokens))).status,
+      (await whoamiOver(app, "/mcp", bearerOf(confidentialTokens))).status,
     ).toBe(200);
-    const [documentGrant, registeredGrant] = await grantsOf(
-      app,
-      mia.credentials,
+    expect(await rawGrantsOf(app, mia.credentials)).toStrictEqual(
+      listed(expect.any(String)),
     );
-    expect(documentGrant?.lastUsedAt).toBeNull();
+    const [, confidentialGrant] = await grantsOf(app, mia.credentials);
     expect(
-      Date.parse(registeredGrant?.lastUsedAt ?? ""),
+      Date.parse(confidentialGrant?.lastUsedAt ?? ""),
     ).toBeGreaterThanOrEqual(before);
   });
 
