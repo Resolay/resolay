@@ -222,6 +222,59 @@ test("an edited e2e spec narrows e2e to that spec, and a renamed spec runs the w
   ).toBeUndefined();
 });
 
+test("a captures spec runs the whole e2e suite, because pnpm e2e does not run the captures project", () => {
+  expect(
+    plan(modified("apps/web/e2e/captures.spec.ts"), formalPaths).e2eSpecs,
+  ).toBeUndefined();
+});
+
+test("a change to the pinned MCP tool list runs the API check test that reads it", () => {
+  expect(
+    plan(modified("packages/mcp/tools.v0.4.0.json"), formalPaths).tests.related,
+  ).toContain("scripts/api-check.test.ts");
+});
+
+test("a check that ran no test is reported as not run, never as passed", async () => {
+  const results = await runChecks(
+    plan(modified("scripts/push-latency.ts"), formalPaths),
+    options("--only", "tests"),
+    async () => ({
+      passed: true,
+      output: "No affected test files found\n",
+      ranNothingBecause: "no test imports the changed files",
+    }),
+    () => {},
+  );
+  expect(results.find(({ id }) => id === "tests")).toMatchObject({
+    status: "not run: unavailable",
+    reason: "no test imports the changed files",
+  });
+  expect(exitCodeOf(results)).toBe(3);
+});
+
+test("--only runs the check that a named check needs", async () => {
+  const run = await runStubs(
+    ["apps/server/src/db/schema.ts"],
+    ["--only", "migrations"],
+  );
+  expect(run.ran).toEqual(["typecheck", "migrations"]);
+  expect(run.status("migrations")?.status).toBe("passed");
+});
+
+test("a path given to a run that is not on disk counts as deleted", () => {
+  const { stdout } = preflight(
+    "--json",
+    "--skip",
+    checkOrder.join(","),
+    "apps/server/src/no-such-file.ts",
+  );
+  const report = JSON.parse(stdout);
+  expect(report.changeSet.changes).toEqual([
+    { path: "apps/server/src/no-such-file.ts", kind: "deleted" },
+  ]);
+  expect(report.exitCode).toBe(3);
+});
+
 test("every path that formal.yml runs on selects formal", () => {
   const samples = formalPaths
     .filter((glob) => !glob.startsWith("!"))

@@ -337,7 +337,11 @@ export const areas: Area[] = [
   {
     paths: ["packages/mcp/**"],
     checks: [...generatedFiles, "tests"],
-    tests: { projects: ["@resolay/mcp", "@resolay/server"], related: true },
+    tests: {
+      projects: ["@resolay/mcp", "@resolay/server"],
+      related: true,
+      pinned: ["scripts/api-check.test.ts"],
+    },
   },
   {
     paths: ["packages/cli/**"],
@@ -489,7 +493,8 @@ export type Plan = {
 };
 
 const narrowable = /\.(?:ts|tsx)$/;
-const e2eSpec = /^apps\/web\/e2e\/.+\.spec\.ts$/;
+const specThatPnpmE2eRuns =
+  /^apps\/web\/e2e\/(?!.*captures\.spec\.ts$).+\.spec\.ts$/;
 const everyCheckButFormal = checkOrder.filter((id) => id !== "formal");
 
 export function plan(
@@ -540,7 +545,7 @@ export function plan(
   const e2eSpecs =
     everything.length === 0 &&
     e2eWhy.length > 0 &&
-    e2eWhy.every((path) => e2eSpec.test(path)) &&
+    e2eWhy.every((path) => specThatPnpmE2eRuns.test(path)) &&
     changes.every(
       (change) =>
         !e2eWhy.includes(change.path) ||

@@ -307,7 +307,12 @@ export type Result = {
   reason?: string;
 };
 
-export type CheckRun = { passed: boolean; output: string; reason?: string };
+export type CheckRun = {
+  passed: boolean;
+  output: string;
+  reason?: string;
+  ranNothingBecause?: string;
+};
 
 export type RunCheck = (id: CheckId) => Promise<CheckRun>;
 
@@ -328,7 +333,12 @@ function reasonNotToRun(
   if (options.skip.includes(id)) {
     return { status: "not run: skipped", reason: "skipped with --skip" };
   }
-  if (options.only !== undefined && !options.only.includes(id)) {
+  const named =
+    options.only === undefined ||
+    options.only.some(
+      (only) => only === id || checks[only].needs?.check === id,
+    );
+  if (!named) {
     return { status: "not run: skipped", reason: "not named in --only" };
   }
   if (cost === "heavy" && options.only === undefined && !options.heavy) {
@@ -391,7 +401,12 @@ export async function runChecks(
       };
     }
     const durationMs = Math.round(performance.now() - started);
-    const status = run.passed ? "passed" : "failed";
+    const status: Status = !run.passed
+      ? "failed"
+      : run.ranNothingBecause === undefined
+        ? "passed"
+        : "not run: unavailable";
+    const reason = run.ranNothingBecause ?? run.reason;
     print(
       `${options.verbose ? `${id} ` : ""}${status} in ${duration(durationMs)}\n`,
     );
@@ -399,7 +414,9 @@ export async function runChecks(
       if (!options.verbose && run.output !== "") {
         print(run.output.endsWith("\n") ? run.output : `${run.output}\n`);
       }
-      if (run.reason !== undefined) print(`${id}: ${run.reason}\n`);
+    }
+    if (status !== "passed" && reason !== undefined) {
+      print(`${id}: ${reason}\n`);
     }
     results.push({
       id,
@@ -407,7 +424,7 @@ export async function runChecks(
       why,
       status,
       durationMs,
-      ...(run.reason === undefined ? {} : { reason: run.reason }),
+      ...(reason === undefined ? {} : { reason }),
     });
   }
   return results;
@@ -806,9 +823,20 @@ function checkRunner(
       return checkGeneratedFile(id, context);
     }
     if (id === "migrations") return checkMigrations(context);
-    return runCommands(commandsFor(id, selection, exists), context);
+    const commands = commandsFor(id, selection, exists);
+    const run = await runCommands(commands, context);
+    const onlyRelated = commands.length === 1 && commands[0]?.[3] === "related";
+    return run.passed && onlyRelated && run.output.includes(noAffectedTests)
+      ? {
+          ...run,
+          ranNothingBecause:
+            "no test imports the changed files, so vitest ran no test; CI runs every test",
+        }
+      : run;
   };
 }
+
+const noAffectedTests = "No affected test files found";
 
 function stopChildren(
   children: Set<ChildProcess>,
@@ -844,23 +872,25 @@ async function main(): Promise<void> {
   }
   const root = repository;
   const invokedFrom = process.env.INIT_CWD ?? process.cwd();
+  const exists = (path: string) => existsSync(join(root, path));
   const changeSet: ChangeSet =
     parsed.paths.length > 0
       ? {
           source: "arguments",
-          changes: parsed.paths.map((path) => ({
-            path: relative(root, resolve(invokedFrom, path))
+          changes: parsed.paths.map((given) => {
+            const path = relative(root, resolve(invokedFrom, given))
               .split(sep)
-              .join("/"),
-            kind: "modified",
-          })),
+              .join("/");
+            const kind =
+              parsed.planOnly || exists(path) ? "modified" : "deleted";
+            return { path, kind };
+          }),
         }
       : collectChangeSet(root, parsed.base);
   const selection =
     changeSet.source === "unknown"
       ? planForUnknownChange(changeSet.reason)
       : plan(changeSet.changes, formalPullRequestPaths(root));
-  const exists = (path: string) => existsSync(join(root, path));
   const echo = (text: string) => {
     (parsed.json ? process.stderr : process.stdout).write(text);
   };
@@ -893,12 +923,19 @@ async function main(): Promise<void> {
     children: new Set(),
     stopping: false,
   };
+  const stop = (code: number) => {
+    rmSync(scratch, { recursive: true, force: true });
+    process.exit(code);
+  };
   for (const [signal, code] of Object.entries(signalExitCodes)) {
-    process.once(signal, async () => {
+    process.on(signal, async () => {
+      if (context.stopping) {
+        await stopChildren(context.children, "SIGKILL");
+        stop(code);
+      }
       context.stopping = true;
       await stopChildren(context.children, signal as NodeJS.Signals);
-      rmSync(scratch, { recursive: true, force: true });
-      process.exit(code);
+      stop(code);
     });
   }
   try {
