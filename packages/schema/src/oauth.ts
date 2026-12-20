@@ -230,7 +230,7 @@ export const AuthorizationServerMetadata = z
     revocation_endpoint: z.url(),
     registration_endpoint: z.url().optional().openapi({
       description:
-        "Present only while the server sets RESOLAY_OAUTH_CLIENT_REGISTRATION=on.",
+        "Present only while the server sets RESOLAY_OAUTH_CLIENT_REGISTRATION=on and OAuth sign-in is available at the public URL over HTTPS or HTTP on a loopback host.",
     }),
     scopes_supported: z.array(OAuthScopeName),
     response_types_supported: z.array(z.literal("code")),
@@ -382,7 +382,7 @@ export const oauthRegisterRoute = createRoute({
   method: "post",
   path: "/oauth/register",
   description:
-    "Dynamic client registration (RFC 7591) for MCP clients, deprecated in the MCP authorization specification revision 2026-07-28. Served only while the server sets RESOLAY_OAUTH_CLIENT_REGISTRATION=on, and otherwise answers 404. It takes no credential. Other client metadata is ignored, and a client that needs other settings registers again. A registered client with no grant is deleted 30 days after it registered or was last granted.",
+    "Dynamic client registration (RFC 7591) for MCP clients, deprecated in the MCP authorization specification revision 2026-07-28. Served only while the server sets RESOLAY_OAUTH_CLIENT_REGISTRATION=on and OAuth sign-in is available at the public URL over HTTPS or HTTP on a loopback host, and otherwise answers 404. It takes no credential. Other client metadata is ignored, and a client that needs other settings registers again. A registered client with no grant is deleted 30 days after it registered or was last granted.",
   request: {
     body: {
       required: true,

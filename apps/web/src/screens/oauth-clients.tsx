@@ -66,8 +66,7 @@ function localRedirect(uri: string): boolean {
   const { protocol, hostname } = new URL(uri);
   return (
     protocol.slice(0, -1).includes(".") ||
-    (protocol === "http:" &&
-      ["127.0.0.1", "[::1]", "localhost"].includes(hostname))
+    ["127.0.0.1", "[::1]", "localhost"].includes(hostname)
   );
 }
 
@@ -155,17 +154,19 @@ function DynamicRegistrationStatus() {
   const {
     data: { dynamicRegistration },
   } = useSuspenseQuery(oauthClientPolicyQuery);
-  const on = dynamicRegistration.accepting;
+  const { configured, accepting } = dynamicRegistration;
   return (
     <div className="grid gap-1">
       <dl className="flex items-center gap-2 text-[13px]">
         <dt className="font-medium">Dynamic client registration</dt>
-        <dd>{on ? "On" : "Off"}</dd>
+        <dd>{accepting ? "On" : "Off"}</dd>
       </dl>
       <p className="text-xs text-ink-muted">
-        {on
+        {accepting
           ? "On. MCP clients may register themselves at /oauth/register without signing in, because the server sets RESOLAY_OAUTH_CLIENT_REGISTRATION=on. Dynamic client registration is deprecated in the MCP authorization specification revision 2026-07-28. To turn it off, remove the variable and restart the server; clients that already registered keep working."
-          : "Off. MCP clients cannot register themselves at /oauth/register. Dynamic client registration is deprecated in the MCP authorization specification revision 2026-07-28; MCP clients use a client ID metadata document instead. To turn it on, set RESOLAY_OAUTH_CLIENT_REGISTRATION=on and restart the server."}
+          : configured
+            ? "Off. The server sets RESOLAY_OAUTH_CLIENT_REGISTRATION=on, but OAuth sign-in needs an https public URL, so MCP clients cannot register. Dynamic client registration is deprecated in the MCP authorization specification revision 2026-07-28."
+            : "Off. MCP clients cannot register themselves at /oauth/register. Dynamic client registration is deprecated in the MCP authorization specification revision 2026-07-28; MCP clients use a client ID metadata document instead. To turn it on, set RESOLAY_OAUTH_CLIENT_REGISTRATION=on and restart the server."}
       </p>
     </div>
   );

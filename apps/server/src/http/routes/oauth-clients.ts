@@ -24,7 +24,7 @@ import { problem } from "../problem.ts";
 
 export function registerOAuthClientRoutes(
   app: OpenAPIHono<AppEnv>,
-  { db, oauthClientRegistration }: AppDependencies,
+  { db, oauthSignIn, oauthClientRegistration }: AppDependencies,
 ): void {
   app.openapi(getOAuthClientPolicyRoute, (c) => {
     const auth = authorizeHuman(c, "admin");
@@ -33,7 +33,7 @@ export function registerOAuthClientRoutes(
       {
         dynamicRegistration: {
           configured: oauthClientRegistration,
-          accepting: oauthClientRegistration,
+          accepting: oauthSignIn && oauthClientRegistration,
         },
       },
       200,

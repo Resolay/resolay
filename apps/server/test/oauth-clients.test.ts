@@ -15,6 +15,7 @@ import {
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import { lockClientGrantCreation } from "../src/auth/oauth/clients.ts";
 import { pruneOAuthSignIn } from "../src/auth/oauth/grants.ts";
+import { sha256 } from "../src/auth/secrets.ts";
 import { parseConfig } from "../src/config.ts";
 import { database } from "../src/db/client.ts";
 import {
@@ -211,6 +212,21 @@ test.each([false, true])(
     ).toBe(404);
   },
 );
+
+test("configured registration is not accepting when OAuth sign-in is unavailable", async () => {
+  const workspace = await setUpWorkspace();
+  const app = appFor(workspace, {
+    publicUrl: new URL("http://server.example.test"),
+    oauthClientRegistration: true,
+  });
+
+  const status = await send(app, "GET", policyPath, { as: workspace.admin });
+  expect(status.status).toBe(200);
+  expect(OAuthClientPolicy.parse(status.body)).toEqual({
+    dynamicRegistration: { configured: true, accepting: false },
+  });
+  expect((await register(app)).status).toBe(404);
+});
 
 test("existing dynamically registered clients can sign in and refresh after registration is turned off", async () => {
   const workspace = await setUpWorkspace();
@@ -723,6 +739,11 @@ test("the policy also refuses a disabled client whose grant rows are still prese
   ]) {
     expect([answer.status, answer.body]).toEqual([400, blockedGrant]);
   }
+  const refreshRows = await pool.query(
+    "SELECT used_at, replaced_by FROM oauth_refresh_token WHERE hash = $1",
+    [sha256(tokens.refresh_token)],
+  );
+  expect(refreshRows.rows).toEqual([{ used_at: null, replaced_by: null }]);
 
   await pool.query("UPDATE oauth_client SET disabled_at = NULL WHERE id = $1", [
     client.id,
