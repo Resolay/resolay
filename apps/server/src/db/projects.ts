@@ -11,6 +11,7 @@ import {
   type ProjectRole,
   ProjectSnapshot,
   Status,
+  suggestTeamKey,
 } from "@resolay/schema";
 import { and, asc, eq, inArray, type SQL, sql } from "drizzle-orm";
 import {
@@ -40,11 +41,7 @@ export const defaultStatuses = [
 export const fallbackProjectKey = ProjectKey.parse("TASK");
 
 export function defaultProjectKey(workspaceName: string): ProjectKey {
-  const prefix = workspaceName
-    .toUpperCase()
-    .replaceAll(/[^A-Z0-9]/g, "")
-    .slice(0, 3);
-  return ProjectKey.safeParse(prefix).data ?? fallbackProjectKey;
+  return suggestTeamKey(workspaceName) ?? fallbackProjectKey;
 }
 
 export type ProjectRow = typeof project.$inferSelect;

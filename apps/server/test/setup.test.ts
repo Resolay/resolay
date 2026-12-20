@@ -135,6 +135,8 @@ describe("first-run setup", () => {
 
   test.each([
     ["Acme", "ACM"],
+    ["Alpha-9", "ALP"],
+    ["!!", "TASK"],
     ["Résolay Labs", "RSO"],
     ["q2 team", "Q2T"],
     ["Ab", "AB"],
