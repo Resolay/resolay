@@ -11759,7 +11759,7 @@
             }
           },
           "401": {
-            "description": "unauthenticated: no session. invalid-credentials: the code does not match the enrollment's secret.",
+            "description": "unauthenticated: no session, or the session ended before the change was saved. invalid-credentials: the code does not match the enrollment's secret.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -11835,7 +11835,7 @@
             }
           },
           "401": {
-            "description": "unauthenticated: no session. invalid-credentials: the code is wrong or already used.",
+            "description": "unauthenticated: no session, or the session ended before the change was saved. invalid-credentials: the code is wrong or already used.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -12027,7 +12027,7 @@
             }
           },
           "401": {
-            "description": "unauthenticated: no session. invalid-credentials: the code is wrong, already used, or a recovery code, or two-factor authentication is off.",
+            "description": "unauthenticated: no session, or the session ended before the change was saved. invalid-credentials: the code is wrong, already used, or a recovery code, or two-factor authentication is off.",
             "content": {
               "application/problem+json": {
                 "schema": {

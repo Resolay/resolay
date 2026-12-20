@@ -1,6 +1,6 @@
 import { and, eq, gt, isNull, lt, sql } from "drizzle-orm";
 import type { Queryable, Transaction } from "../db/client.ts";
-import { lockUserAccount } from "../db/locks.ts";
+import { type AccountLock, lockUserAccount } from "../db/locks.ts";
 import { actor, apiToken, appUser, webSession } from "../db/schema.ts";
 import { randomUrlToken, sha256 } from "./secrets.ts";
 
@@ -100,6 +100,16 @@ export async function holdSessionOf(
     of: webSession,
   });
   return row?.expiresAt ?? null;
+}
+
+export async function holdSessionAndAccount(
+  tx: Transaction,
+  userId: string,
+  sessionId: string,
+  mode: AccountLock,
+): Promise<boolean> {
+  await lockUserAccount(tx, userId, mode);
+  return (await holdSessionOf(tx, sessionHashOf(sessionId), userId)) !== null;
 }
 
 export async function userOfSession(

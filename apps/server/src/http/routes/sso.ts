@@ -18,7 +18,10 @@ import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { z } from "zod";
 import { audit } from "../../auth/audit.ts";
 import { sessionHashOf } from "../../auth/sessions.ts";
-import { lockSignInPaths, passwordSignInOf } from "../../auth/sign-in-paths.ts";
+import {
+  holdPasswordSignIn,
+  lockSignInPaths,
+} from "../../auth/sign-in-paths.ts";
 import { discardFlow, recordFlow, SsoFlowId } from "../../auth/sso/flows.ts";
 import {
   authorizationRequest,
@@ -355,11 +358,11 @@ export function registerSsoRoutes(
     const { id } = c.req.valid("param");
     const userId = auth.user.id;
     const outcome = await db.transaction(async (tx) => {
+      const passwordSignIn = await holdPasswordSignIn(tx);
       await lockUserAccount(tx, userId, "change");
       const paths = (await lockSignInPaths(tx, [userId])).get(userId);
       const target = paths?.identities.find((identity) => identity.id === id);
       if (!paths || !target) return "not-found" as const;
-      const passwordSignIn = await passwordSignInOf(tx);
       const record = (
         result: { outcome: "success"; actorId: string } | { outcome: "denied" },
         detail: Record<string, unknown> = {},
