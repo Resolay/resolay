@@ -76,49 +76,56 @@ export function pkce() {
 
 const form = { "content-type": "application/x-www-form-urlencoded" };
 
-export async function connectedClient(
-  signedIn: Page,
-): Promise<{ clientId: string; tokens: OAuthTokenResponse }> {
+export async function testClient(name: string) {
   const callback = await loopbackCallback();
-  try {
-    const client = OAuthRegisteredClient.parse(
-      await json(new URL("/oauth/register", serverUrl).href, {
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          client_name: "Test client",
-          redirect_uris: [callback.redirectUri],
-        }),
+  const client = OAuthRegisteredClient.parse(
+    await json(new URL("/oauth/register", serverUrl).href, {
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        client_name: name,
+        redirect_uris: [callback.redirectUri],
       }),
-    );
-    const { verifier, challenge } = pkce();
-    await signedIn.goto(
-      `/oauth/authorize?${new URLSearchParams({
-        response_type: "code",
-        client_id: client.client_id,
-        redirect_uri: callback.redirectUri,
-        code_challenge: challenge,
-        code_challenge_method: "S256",
-      })}`,
-    );
-    await signedIn.getByRole("button", { name: "Approve" }).click();
-    const code = (await callback.answer).get("code");
-    if (code === null) throw new Error("The approval carries a code");
-    const tokens = OAuthTokenResponse.parse(
-      await json(new URL("/oauth/token", serverUrl).href, {
-        headers: form,
-        body: new URLSearchParams({
-          grant_type: "authorization_code",
-          code,
-          redirect_uri: callback.redirectUri,
+    }),
+  );
+  return {
+    clientId: client.client_id,
+    async connect(
+      signedIn: Page,
+      endpoint: "/mcp" | "/mcp/readonly" = "/mcp",
+    ): Promise<OAuthTokenResponse> {
+      const { verifier, challenge } = pkce();
+      await signedIn.goto(
+        `/oauth/authorize?${new URLSearchParams({
+          response_type: "code",
           client_id: client.client_id,
-          code_verifier: verifier,
+          redirect_uri: callback.redirectUri,
+          code_challenge: challenge,
+          code_challenge_method: "S256",
+          resource: new URL(endpoint, serverUrl).href,
+          prompt: "consent",
+        })}`,
+      );
+      await signedIn.getByRole("button", { name: "Approve" }).click();
+      await signedIn.waitForURL(
+        (url) => `${url.origin}${url.pathname}` === callback.redirectUri,
+      );
+      const code = new URL(signedIn.url()).searchParams.get("code");
+      if (code === null) throw new Error("The approval carries a code");
+      return OAuthTokenResponse.parse(
+        await json(new URL("/oauth/token", serverUrl).href, {
+          headers: form,
+          body: new URLSearchParams({
+            grant_type: "authorization_code",
+            code,
+            redirect_uri: callback.redirectUri,
+            client_id: client.client_id,
+            code_verifier: verifier,
+          }),
         }),
-      }),
-    );
-    return { clientId: client.client_id, tokens };
-  } finally {
-    callback.listener.close();
-  }
+      );
+    },
+    close: () => callback.listener.close(),
+  };
 }
 
 export function refreshWith(

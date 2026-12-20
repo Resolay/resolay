@@ -1,10 +1,11 @@
-import { listOAuthGrantsRoute } from "@resolay/schema";
+import { listOAuthGrantsRoute, type OAuthGrant } from "@resolay/schema";
+import { expectFocusShown, moveFocusTo } from "./acceptance/keyboard.ts";
 import { serverUrl } from "./instance.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
-import { callMcp, connectedClient, refreshWith } from "./mcp-client.ts";
-import { newReader, workspace } from "./people.ts";
+import { callMcp, refreshWith, testClient } from "./mcp-client.ts";
+import { newReader, type Reader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
-import { expect, test } from "./test.ts";
+import { expect, type Locator, type Page, test } from "./test.ts";
 
 test.use({ locale: "en-US", timezoneId: "UTC" });
 
@@ -14,27 +15,62 @@ const time = new Intl.DateTimeFormat("en-US", {
   timeZone: "UTC",
 });
 
+function revokeNameOf(grant: OAuthGrant): string {
+  return `Revoke access for ${grant.client.name} on ${grant.resource}, authorized ${time.format(new Date(grant.createdAt))}`;
+}
+
+function revokeTextOf(grant: OAuthGrant): string {
+  return `${grant.client.name} loses its connection to ${grant.resource} at once, and its tokens stop working. You authorized this connection on ${time.format(new Date(grant.createdAt))}.`;
+}
+
+async function signedInReader(page: Page): Promise<Reader> {
+  const { api, project } = await workspace();
+  const reader = await newReader(api, project);
+  await signIn(page, reader.credentials);
+  return reader;
+}
+
+async function connect(
+  page: Page,
+  name: string,
+  endpoints: readonly ("/mcp" | "/mcp/readonly")[] = ["/mcp"],
+) {
+  const client = await testClient(name);
+  try {
+    for (const endpoint of endpoints) await client.connect(page, endpoint);
+  } finally {
+    client.close();
+  }
+}
+
+async function grantsOf(reader: Reader): Promise<OAuthGrant[]> {
+  return (await reader.api.request(listOAuthGrantsRoute)).data;
+}
+
+function authorizedApplications(page: Page): Locator {
+  return page.getByRole("region", { name: "Authorized applications" });
+}
+
+function scrollsSideways(element: Locator): Promise<boolean> {
+  return element.evaluate((box) => box.scrollWidth > box.clientWidth);
+}
+
 test("a person sees the MCP client they connected under Authorized applications at desktop width and at 390 pixels, revokes its access, and its tokens stop working", async ({
   page,
 }) => {
-  const { api, project } = await workspace();
-  const reader = await newReader(api, project);
+  const reader = await signedInReader(page);
   const mcpUrl = new URL("/mcp", serverUrl).href;
-  await signIn(page, reader.credentials);
-  const { clientId, tokens } = await connectedClient(page);
+  const client = await testClient("Test client");
+  const tokens = await client.connect(page).finally(client.close);
   const bearer = `Bearer ${tokens.access_token}`;
   expect((await callMcp(mcpUrl, bearer)).status).toBe(200);
-  const {
-    data: [grant],
-  } = await reader.api.request(listOAuthGrantsRoute);
+  const [grant] = await grantsOf(reader);
   if (grant === undefined || grant.lastUsedAt === null) {
     throw new Error("The grant is listed and its token was just used");
   }
 
   await page.goto("/settings/account/security");
-  const section = page.getByRole("region", {
-    name: "Authorized applications",
-  });
+  const section = authorizedApplications(page);
   const row = section.getByRole("listitem");
   await expect(row).toHaveCount(1);
   const authorized = time.format(new Date(grant.createdAt));
@@ -76,7 +112,170 @@ test("a person sees the MCP client they connected under Authorized applications 
   await expectNoHorizontalScroll(page);
 
   expect((await callMcp(mcpUrl, bearer)).status).toBe(401);
-  const refreshed = await refreshWith(clientId, tokens.refresh_token ?? "");
+  const refreshed = await refreshWith(
+    client.clientId,
+    tokens.refresh_token ?? "",
+  );
   expect(refreshed.status).toBe(400);
   expect(await refreshed.json()).toMatchObject({ error: "invalid_grant" });
+});
+
+test("two grants of one test client show as two rows whose Revoke access buttons, and the dialogs they open, name the client, the endpoint and the time each was authorized, so the two names differ", async ({
+  page,
+}) => {
+  const reader = await signedInReader(page);
+  await connect(page, "Test client", ["/mcp", "/mcp/readonly"]);
+  const grants = await grantsOf(reader);
+  expect(grants.map((grant) => grant.resource).sort()).toEqual([
+    "/mcp",
+    "/mcp/readonly",
+  ]);
+  expect(new Set(grants.map(revokeNameOf)).size).toBe(2);
+
+  await page.goto("/settings/account/security");
+  const section = authorizedApplications(page);
+  await expect(section.getByRole("listitem")).toHaveCount(2);
+  await expect(
+    section.getByRole("button", { name: "Revoke access for Test client" }),
+  ).toHaveCount(2);
+  const dialog = page.getByRole("dialog", { name: "Revoke access" });
+  for (const grant of grants) {
+    const revoke = section.getByRole("button", {
+      name: revokeNameOf(grant),
+      exact: true,
+    });
+    await expect(revoke).toHaveCount(1);
+    await revoke.click();
+    await expect(dialog).toHaveAccessibleDescription(revokeTextOf(grant));
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(dialog).toBeHidden();
+  }
+});
+
+for (const width of [1280, 390]) {
+  test(`at ${width} pixels wide and from the keyboard alone, Revoke access opens its dialog with focus on Cancel, Escape and Cancel close it with focus back on that button, and after a revoke focus moves to the next grant's Revoke access, to the previous one's when the last row went, and to the section heading when none is left`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 844 });
+    const reader = await signedInReader(page);
+    for (const name of [
+      "First test client",
+      "Second test client",
+      "Third test client",
+    ]) {
+      await connect(page, name);
+    }
+    await page.goto("/settings/account/security");
+    const section = authorizedApplications(page);
+    await expect(section.getByRole("listitem")).toHaveCount(3);
+    const revokeFor = (name: string) =>
+      section.getByRole("button", { name: `Revoke access for ${name} on` });
+    const dialog = page.getByRole("dialog", { name: "Revoke access" });
+    const cancel = dialog.getByRole("button", { name: "Cancel" });
+    const confirm = dialog.getByRole("button", { name: "Revoke access" });
+    const revokeFromKeyboard = async () => {
+      await page.keyboard.press("Enter");
+      await expectFocusShown(page, cancel);
+      await page.keyboard.press("Tab");
+      await expectFocusShown(page, confirm);
+      await page.keyboard.press("Enter");
+      await expect(dialog).toBeHidden();
+    };
+
+    await moveFocusTo(page, "Tab", revokeFor("Second test client"));
+    await page.keyboard.press("Enter");
+    await expectFocusShown(page, cancel);
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+    await expectFocusShown(page, revokeFor("Second test client"));
+    await page.keyboard.press("Enter");
+    await expectFocusShown(page, cancel);
+    await page.keyboard.press("Enter");
+    await expect(dialog).toBeHidden();
+    await expectFocusShown(page, revokeFor("Second test client"));
+
+    await revokeFromKeyboard();
+    await expect(revokeFor("Second test client")).toHaveCount(0);
+    await expectFocusShown(page, revokeFor("First test client"));
+
+    await revokeFromKeyboard();
+    await expect(revokeFor("First test client")).toHaveCount(0);
+    await expectFocusShown(page, revokeFor("Third test client"));
+
+    await revokeFromKeyboard();
+    await expect(
+      section.getByText("No authorized applications.", { exact: true }),
+    ).toBeVisible();
+    await expectFocusShown(
+      page,
+      section.getByRole("heading", { name: "Authorized applications" }),
+    );
+    expect(await grantsOf(reader)).toEqual([]);
+  });
+}
+
+test("a client name of 200 characters without a break wraps inside its row and inside the Revoke access dialog, and neither scrolls sideways at 390 pixels", async ({
+  page,
+}) => {
+  const name = "Testclient".repeat(20);
+  expect(name).toHaveLength(200);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await signedInReader(page);
+  await connect(page, name);
+
+  await page.goto("/settings/account/security");
+  const list = authorizedApplications(page).getByRole("list", {
+    name: "Authorized applications",
+  });
+  const shown = list.getByText(name, { exact: true });
+  await expect(shown).toBeVisible();
+  expect(await scrollsSideways(list)).toBe(false);
+  const listBox = await list.boundingBox();
+  const nameBox = await shown.boundingBox();
+  expect(
+    listBox !== null &&
+      nameBox !== null &&
+      nameBox.x >= listBox.x &&
+      nameBox.x + nameBox.width <= listBox.x + listBox.width,
+  ).toBe(true);
+  await expectNoHorizontalScroll(page);
+
+  await list.getByRole("button", { name: "Revoke access" }).click();
+  const dialog = page.getByRole("dialog", { name: "Revoke access" });
+  await expect(dialog).toContainText(name);
+  expect(await scrollsSideways(dialog)).toBe(false);
+  const dialogBox = await dialog.boundingBox();
+  expect(
+    dialogBox !== null &&
+      dialogBox.x >= 0 &&
+      dialogBox.x + dialogBox.width <= 390,
+  ).toBe(true);
+});
+
+test("a client name that looks like markup shows as its literal text in the row, in the Revoke access name and in the dialog", async ({
+  page,
+}) => {
+  const name = '<b>Test client</b> & "quotes"';
+  const reader = await signedInReader(page);
+  await connect(page, name);
+  const [grant] = await grantsOf(reader);
+  if (grant === undefined) throw new Error("The grant is listed");
+  expect(grant.client.name).toBe(name);
+
+  await page.goto("/settings/account/security");
+  const row = authorizedApplications(page).getByRole("listitem");
+  const shown = row.getByText(name, { exact: true });
+  await expect(shown).toBeVisible();
+  expect(await shown.textContent()).toBe(name);
+  await expect(row.locator("b")).toHaveCount(0);
+  const revoke = row.getByRole("button", { name: "Revoke access" });
+  await expect(revoke).toHaveAccessibleName(revokeNameOf(grant));
+
+  await revoke.click();
+  const dialog = page.getByRole("dialog", { name: "Revoke access" });
+  await expect(dialog).toHaveAccessibleDescription(revokeTextOf(grant));
+  expect(
+    await dialog.getByText(revokeTextOf(grant), { exact: true }).textContent(),
+  ).toBe(revokeTextOf(grant));
+  await expect(dialog.locator("b")).toHaveCount(0);
 });
