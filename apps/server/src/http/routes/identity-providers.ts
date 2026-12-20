@@ -16,7 +16,7 @@ import {
   updateIdentityProviderRoute,
   type ValidationIssue,
 } from "@resolay/schema";
-import { and, asc, eq, gt, isNull } from "drizzle-orm";
+import { and, asc, eq, gt, isNull, sql } from "drizzle-orm";
 import { audit } from "../../auth/audit.ts";
 import {
   applyPasswordSignIn,
@@ -331,7 +331,9 @@ export function registerIdentityProviderRoutes(
       .select()
       .from(identityProvider)
       .where(eq(identityProvider.id, id));
-    return row ? parseProviderRow(row) : null;
+    return row
+      ? { ...parseProviderRow(row), metadataRevision: row.metadataRevision }
+      : null;
   };
 
   const issuerInUse = (c: Parameters<typeof problem>[0]) =>
@@ -339,6 +341,14 @@ export function registerIdentityProviderRoutes(
       detail:
         "Identities are linked to this provider, and their subjects belong to its current issuer. Add a new provider for the new issuer instead.",
     });
+
+  const metadataChanged = (c: Parameters<typeof problem>[0]) =>
+    problem(c, "saml-metadata-changed", {
+      detail:
+        "The SAML metadata changed while this request was running. Try again.",
+    });
+
+  const nextMetadataRevision = sql`${identityProvider.metadataRevision} + 1`;
 
   app.openapi(listIdentityProviderPresetsRoute, (c) => {
     const auth = authorizeHuman(c, "admin");
@@ -474,6 +484,9 @@ export function registerIdentityProviderRoutes(
         .where(eq(identityProvider.id, id))
         .for("update");
       if (!row) return "not-found" as const;
+      if (metadata && row.metadataRevision !== before?.metadataRevision) {
+        return "metadata-changed" as const;
+      }
       const current = parseProviderRow(row);
       const disables = current.enabled && change.enabled === false;
       if (disables && !(await membersCanSignIn(tx, passwordSignIn, id))) {
@@ -493,6 +506,7 @@ export function registerIdentityProviderRoutes(
             emailTrust: change.emailTrust ?? current.emailTrust,
             jit: change.jit ?? current.jit,
             config,
+            metadataRevision: metadata ? nextMetadataRevision : undefined,
           })
           .where(eq(identityProvider.id, id))
           .returning(),
@@ -520,6 +534,7 @@ export function registerIdentityProviderRoutes(
       });
     }
     if (updated === "issuer-in-use") return issuerInUse(c);
+    if (updated === "metadata-changed") return metadataChanged(c);
     if ("refused" in updated) {
       return updated.refused === "validation"
         ? problem(c, "validation", { errors: updated.errors })
@@ -555,21 +570,22 @@ export function registerIdentityProviderRoutes(
         .from(identityProvider)
         .where(eq(identityProvider.id, id))
         .for("update");
-      const current = row ? parseProviderRow(row) : null;
-      if (current?.protocol !== "saml") return "not-found" as const;
-      const sameSource =
-        JSON.stringify(current.config.idpMetadata) ===
-        JSON.stringify(before.config.idpMetadata);
-      const config = await withMetadata(
-        tx,
-        current,
-        sameSource ? metadata.value : null,
-      );
+      if (!row) return "not-found" as const;
+      const current = parseProviderRow(row);
+      if (current.protocol !== "saml") return "not-found" as const;
+      if (
+        row.metadataRevision !== before.metadataRevision ||
+        JSON.stringify(current.config.idpMetadata) !==
+          JSON.stringify(before.config.idpMetadata)
+      ) {
+        return "metadata-changed" as const;
+      }
+      const config = await withMetadata(tx, current, metadata.value);
       if (config === "issuer-in-use") return config;
       const saved = one(
         await tx
           .update(identityProvider)
-          .set({ config })
+          .set({ config, metadataRevision: nextMetadataRevision })
           .where(eq(identityProvider.id, id))
           .returning(),
       );
@@ -586,6 +602,7 @@ export function registerIdentityProviderRoutes(
     });
     if (refreshed === "not-found") return problem(c, "not-found");
     if (refreshed === "issuer-in-use") return issuerInUse(c);
+    if (refreshed === "metadata-changed") return metadataChanged(c);
     return c.json(toIdentityProvider(refreshed, publicUrl), 200);
   });
 

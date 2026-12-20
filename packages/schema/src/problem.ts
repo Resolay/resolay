@@ -60,6 +60,10 @@ export const problemCatalog = {
     status: 409,
     title: "Linked identities depend on this identity provider",
   },
+  "saml-metadata-changed": {
+    status: 409,
+    title: "SAML metadata changed",
+  },
   "sign-in-lockout": {
     status: 409,
     title: "Members would have no way to sign in",

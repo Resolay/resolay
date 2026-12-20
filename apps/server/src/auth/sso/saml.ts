@@ -281,6 +281,13 @@ function emailOf(value: string | null): Email | null {
   return parsed.success ? parsed.data : null;
 }
 
+function destinationForAudit(destination: string | null): string {
+  if (!destination) return "missing";
+  const url = URL.parse(destination);
+  if (url?.protocol !== "https:" && url?.protocol !== "http:") return "invalid";
+  return shortened(`${url.origin}${url.pathname}`, echoedValueMaxLength);
+}
+
 export type SamlAnswer =
   | { ok: true; claims: SsoClaims; inResponseTo: string | null }
   | {
@@ -334,9 +341,10 @@ export async function claimsOfResponse(
   }
   if (!profile) return refused("The response carries no assertion.");
 
-  if (received.getAttribute("Destination") !== acsUrl.href) {
+  const destination = received.getAttribute("Destination");
+  if (destination !== acsUrl.href) {
     return refused(
-      `The response's Destination is ${shortened(received.getAttribute("Destination") || "missing", echoedValueMaxLength)}, not ${acsUrl.href}.`,
+      `The response's Destination is ${destinationForAudit(destination)}, not ${acsUrl.href}.`,
     );
   }
   const verified = VerifiedAssertion.safeParse(profile.getAssertion?.());

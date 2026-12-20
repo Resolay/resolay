@@ -28,7 +28,7 @@
     "file": "packages/schema/openapi.json",
     "id": "response-body-wrapped-in-one-of",
     "at": "PATCH /api/v1/admin/identity-providers/{id}",
-    "text": "the response body was restructured into a oneOf, so a field that was previously guaranteed may no longer be present [880ac7f792a9]",
+    "text": "the response body was restructured into a oneOf, so a field that was previously guaranteed may no longer be present [707e92a68b70]",
     "reason": "The answer is the updated provider, which is a SAML provider only when the provider updated is one. Updating an OpenID Connect provider answers every field v0.4.0 guaranteed."
   },
   {
@@ -68,7 +68,7 @@
     "file": "packages/schema/openapi.json",
     "id": "request-property-max-length-set",
     "at": "PATCH /api/v1/admin/identity-providers/{id}",
-    "text": "the `config/issuer` request property's maxLength was set to `2048` [880ac7f792a9]",
+    "text": "the `config/issuer` request property's maxLength was set to `2048` [707e92a68b70]",
     "reason": "The 2,048-character limit bounds the issuer URL an admin can store."
   },
   {
@@ -76,7 +76,7 @@
     "file": "packages/schema/openapi.json",
     "id": "request-property-max-length-set",
     "at": "PATCH /api/v1/admin/identity-providers/{id}",
-    "text": "the `config/scopes/items` request property's maxLength was set to `256` [880ac7f792a9]",
+    "text": "the `config/scopes/items` request property's maxLength was set to `256` [707e92a68b70]",
     "reason": "Each OpenID Connect scope name can use up to 256 characters, which bounds the size of the stored scope list."
   },
   {
@@ -84,7 +84,7 @@
     "file": "packages/schema/openapi.json",
     "id": "request-property-max-length-set",
     "at": "PATCH /api/v1/admin/identity-providers/{id}",
-    "text": "the `jit/allowedDomains/items` request property's maxLength was set to `253` [880ac7f792a9]",
+    "text": "the `jit/allowedDomains/items` request property's maxLength was set to `253` [707e92a68b70]",
     "reason": "Each entry is an email domain. The limit bounds the stored domain without changing who existing settings admit."
   },
   {
@@ -92,7 +92,7 @@
     "file": "packages/schema/openapi.json",
     "id": "request-parameter-max-length-set",
     "at": "GET /api/v1/auth/sso/{slug}/callback",
-    "text": "for the `path` request parameter `slug`, the maxLength was set to `63` [aa9bc68876af]",
+    "text": "for the `path` request parameter `slug`, the maxLength was set to `63` [792794cc351f]",
     "reason": "The provider slug already allowed at most 63 characters. The limit makes the existing rule explicit."
   },
   {
@@ -108,7 +108,7 @@
     "file": "packages/schema/openapi.json",
     "id": "request-parameter-max-length-set",
     "at": "POST /api/v1/me/identities/{slug}/link",
-    "text": "for the `path` request parameter `slug`, the maxLength was set to `63` [7a2b2203dc96]",
+    "text": "for the `path` request parameter `slug`, the maxLength was set to `63` [c2fceffdc9ab]",
     "reason": "The provider slug already allowed at most 63 characters. The limit makes the existing rule explicit."
   },
   {
