@@ -293,6 +293,16 @@ function TaskRow({ row, presentation, write, onOpen }: ItemProps) {
   const ids = useRowIds();
   return (
     <li className="relative flex min-h-10 flex-wrap items-center gap-x-2 gap-y-0 border-line border-b px-3 py-1 text-[13px] md:h-10 md:flex-nowrap md:py-0 last:border-b-0 hover:bg-hover has-[a:focus-visible]:bg-hover">
+      {presentation.fields.fieldPriority ? (
+        <PriorityPicker id={ids.priority} task={task} write={write} />
+      ) : null}
+      <span
+        id={ids.identifier}
+        className="shrink-0 font-mono text-xs text-ink-muted sm:w-16"
+      >
+        {task.identifier}
+      </span>
+      <StatusPicker id={ids.status} row={row} write={write} />
       <Link
         to="/tasks/$identifier"
         params={{ identifier: task.identifier }}
@@ -314,16 +324,6 @@ function TaskRow({ row, presentation, write, onOpen }: ItemProps) {
         row={row}
         presentation={presentation}
       />
-      {presentation.fields.fieldPriority ? (
-        <PriorityPicker id={ids.priority} task={task} write={write} />
-      ) : null}
-      <span
-        id={ids.identifier}
-        className="shrink-0 font-mono text-xs text-ink-muted sm:w-16"
-      >
-        {task.identifier}
-      </span>
-      <StatusPicker id={ids.status} row={row} write={write} />
       <Holder id={ids.holder} row={row} presentation={presentation} />
     </li>
   );

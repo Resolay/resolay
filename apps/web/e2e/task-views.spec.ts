@@ -458,18 +458,15 @@ test("a status changes from the keyboard through its labeled picker; a stale cha
 
   await page.keyboard.press("j");
   await expect(page.getByRole("link", { name: loaf.identifier })).toBeFocused();
-  await page.keyboard.press("Tab");
-  const priorityPicker = taskItem(page, loaf).getByRole("button", {
-    name: "Priority: No priority",
-  });
-  await expect(priorityPicker).toBeFocused();
-  await page.keyboard.press("Tab");
+  await page.keyboard.press("Shift+Tab");
   const statusPicker = taskItem(page, loaf).getByRole("button", {
     name: "Status: Backlog",
   });
   await expect(statusPicker).toBeFocused();
   await page.keyboard.press("Shift+Tab");
-  await expect(priorityPicker).toBeFocused();
+  await expect(
+    taskItem(page, loaf).getByRole("button", { name: "Priority: No priority" }),
+  ).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(statusPicker).toBeFocused();
   await page.keyboard.press("Enter");
