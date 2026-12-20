@@ -291,7 +291,9 @@
         "type": "object",
         "properties": {
           "openapi": {
-            "type": "string"
+            "type": "string",
+            "deprecated": true,
+            "description": "Deprecated: use `none` instead."
           }
         },
         "required": [

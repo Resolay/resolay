@@ -43,6 +43,7 @@ import {
   listCommentsRoute,
   updateCommentRoute,
 } from "./comments.ts";
+import { deprecated } from "./deprecation.ts";
 import { getActorRoute, listActorsRoute } from "./directory.ts";
 import { listEventsRoute } from "./events.ts";
 import { healthzRoute, readyzRoute } from "./health.ts";
@@ -164,7 +165,7 @@ import {
 import { getWorkspaceRoute, updateWorkspaceRoute } from "./workspace.ts";
 
 export const OpenApiDocument = z
-  .looseObject({ openapi: z.string() })
+  .looseObject({ openapi: deprecated(z.string(), "none") })
   .openapi("OpenApiDocument");
 export type OpenApiDocument = z.infer<typeof OpenApiDocument>;
 
