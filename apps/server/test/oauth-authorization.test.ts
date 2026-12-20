@@ -2299,6 +2299,7 @@ describe.each(maximumClientKinds)("%s maximum access", (kind) => {
         database(workspace.pool),
         `Bearer ${pair.access_token}`,
         "/mcp",
+        "mcp",
       );
       expect(caller?.scopes).toEqual(new Set(["read"]));
     },
