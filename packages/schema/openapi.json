@@ -22765,7 +22765,7 @@
     },
     "/oauth/authorize": {
       "get": {
-        "description": "The authorization request of an MCP client's OAuth sign-in. A `client_id` that is an `https` URL with a path names a client ID metadata document, fetched only after the person signs in, through the outbound address rule, within 5 seconds and 64 KB, following no redirect, and kept for its `Cache-Control` max-age, at most 24 hours. Every answer carries `Content-Security-Policy: frame-ancestors 'none'`.",
+        "description": "The authorization request of an MCP client's OAuth sign-in. Its path and query, percent-encoded, are at most 1,280 characters, so that the request survives single sign-on as the page to return to. A `client_id` that is an `https` URL with a path names a client ID metadata document, fetched only after the person signs in, through the outbound address rule, within 5 seconds and 64 KB, following no redirect, and kept for its `Cache-Control` max-age, at most 24 hours. Every answer carries `Content-Security-Policy: frame-ancestors 'none'`.",
         "parameters": [
           {
             "schema": {
@@ -22871,7 +22871,7 @@
             }
           },
           "400": {
-            "description": "A page with a fixed explanation, never a redirect: the request is malformed, the client is unknown or its metadata document could not be read, or `redirect_uri` is not one of the client's.",
+            "description": "A page with a fixed explanation, never a redirect: the request is malformed or too long, the client is unknown or its metadata document could not be read, or `redirect_uri` is not one of the client's.",
             "content": {
               "text/html": {
                 "schema": {

@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { oauthAuthorizationRequestMaxLength } from "@resolay/schema";
 import { describe, expect, test } from "vitest";
 import {
   parseAuthorizationRequest,
@@ -280,8 +281,13 @@ describe("the shape of an authorization request", () => {
     code_challenge_method: "S256",
   };
 
+  const authorizeUrl = (query: URLSearchParams | string) =>
+    new URL(`https://resolay.test/oauth/authorize?${query}`);
+
   test("a complete request parses, with no state, resource, or scope and no prompt", () => {
-    expect(parseAuthorizationRequest(new URLSearchParams(valid))).toEqual({
+    expect(
+      parseAuthorizationRequest(authorizeUrl(new URLSearchParams(valid))),
+    ).toEqual({
       client: { kind: "registered", id: clientId },
       redirectUri: valid.redirect_uri,
       codeChallenge: valid.code_challenge,
@@ -303,16 +309,45 @@ describe("the shape of an authorization request", () => {
     { code_challenge: `${valid.code_challenge}A` },
     { code_challenge_method: "plain" },
     { code_challenge_method: "" },
-    { state: "s".repeat(2049) },
   ])("%o is malformed", (change) => {
     expect(
-      parseAuthorizationRequest(new URLSearchParams({ ...valid, ...change })),
+      parseAuthorizationRequest(
+        authorizeUrl(new URLSearchParams({ ...valid, ...change })),
+      ),
     ).toBeNull();
   });
 
   test("a parameter given twice is malformed", () => {
     const query = new URLSearchParams(valid);
     query.append("redirect_uri", "http://127.0.0.1/other");
-    expect(parseAuthorizationRequest(query)).toBeNull();
+    expect(parseAuthorizationRequest(authorizeUrl(query))).toBeNull();
+  });
+
+  const withState = (state: string, more = "") =>
+    authorizeUrl(`${new URLSearchParams(valid)}&state=${state}${more}`);
+  const room =
+    oauthAuthorizationRequestMaxLength -
+    withState("").pathname.length -
+    withState("").search.length;
+
+  test("a request whose percent-encoded path and query are at most 1,280 characters parses, and one character more is malformed, whichever parameter carries it", () => {
+    expect(
+      parseAuthorizationRequest(withState("s".repeat(room))),
+    ).not.toBeNull();
+    expect(
+      parseAuthorizationRequest(withState("s".repeat(room + 1))),
+    ).toBeNull();
+    expect(
+      parseAuthorizationRequest(withState("s".repeat(room - 3), "&x=s")),
+    ).toBeNull();
+  });
+
+  test("the length counts characters as percent-encoded, so a state of 200 é, 1,200 characters encoded, makes a request malformed", () => {
+    expect(room).toBeLessThan(1200);
+    expect(
+      parseAuthorizationRequest(
+        authorizeUrl(new URLSearchParams({ ...valid, state: "é".repeat(200) })),
+      ),
+    ).toBeNull();
   });
 });

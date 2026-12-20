@@ -21,6 +21,7 @@ export const oauthFormFieldNameMaxLength = 128;
 export const oauthFormFieldValueMaxLength = 4096;
 export const oauthScopeMaxItems = 32;
 export const oauthScopeMaxLength = 128;
+export const oauthAuthorizationRequestMaxLength = 1280;
 
 const FormValue = z.string().max(oauthFormFieldValueMaxLength);
 
@@ -405,8 +406,7 @@ function redirectToClient(description: string) {
 export const oauthAuthorizeRoute = createRoute({
   method: "get",
   path: "/oauth/authorize",
-  description:
-    "The authorization request of an MCP client's OAuth sign-in. A `client_id` that is an `https` URL with a path names a client ID metadata document, fetched only after the person signs in, through the outbound address rule, within 5 seconds and 64 KB, following no redirect, and kept for its `Cache-Control` max-age, at most 24 hours. Every answer carries `Content-Security-Policy: frame-ancestors 'none'`.",
+  description: `The authorization request of an MCP client's OAuth sign-in. Its path and query, percent-encoded, are at most ${oauthAuthorizationRequestMaxLength.toLocaleString("en-US")} characters, so that the request survives single sign-on as the page to return to. A \`client_id\` that is an \`https\` URL with a path names a client ID metadata document, fetched only after the person signs in, through the outbound address rule, within 5 seconds and 64 KB, following no redirect, and kept for its \`Cache-Control\` max-age, at most 24 hours. Every answer carries \`Content-Security-Policy: frame-ancestors 'none'\`.`,
   request: {
     query: z.object({
       response_type: z.literal("code"),
@@ -442,7 +442,7 @@ export const oauthAuthorizeRoute = createRoute({
       "Without a session, to `/sign-in?redirect=` and back here. With one, to the consent page `/oauth/consent?request=…`, or, when the person already holds a grant of this client on this resource with the same or wider scopes and `prompt` is not `consent`, straight to `redirect_uri` with `code`, `state`, and `iss`. Once the client and `redirect_uri` check out, an error redirects to `redirect_uri` with `error` (`invalid_target` for another `resource`, `invalid_scope` for another scope), `state`, and `iss`.",
     ),
     400: htmlPage(
-      "A page with a fixed explanation, never a redirect: the request is malformed, the client is unknown or its metadata document could not be read, or `redirect_uri` is not one of the client's.",
+      "A page with a fixed explanation, never a redirect: the request is malformed or too long, the client is unknown or its metadata document could not be read, or `redirect_uri` is not one of the client's.",
     ),
   },
 });

@@ -1,6 +1,7 @@
 import {
   EventsPage,
   OidcIdentityProvider,
+  sessionCookieName,
   signInReturnParameter,
   ssoFlowCookieName,
 } from "@resolay/schema";
@@ -16,6 +17,7 @@ import {
   addUser,
   adminPassword,
   invite,
+  longestAuthorizationRequest,
   memberPassword,
   personalToken,
   setUpWorkspace,
@@ -149,7 +151,10 @@ const nora: FakeUser = {
   groups: ["engineering"],
 };
 
-async function workspaceWithGenericProvider(idp: FakeOidcProvider) {
+async function workspaceWithGenericProvider(
+  idp: FakeOidcProvider,
+  slug = "corp",
+) {
   const workspace = await setUpWorkspace();
   const created = await send(
     workspace.app,
@@ -159,7 +164,7 @@ async function workspaceWithGenericProvider(idp: FakeOidcProvider) {
       as: workspace.admin,
       body: {
         preset: "generic-oidc",
-        slug: "corp",
+        slug,
         displayName: "Corp",
         fields: {
           issuer: idp.issuer,
@@ -239,6 +244,38 @@ test("an OIDC sign-in started with a return path to /oauth/authorize ends there,
     expect([redirect, attempt.location]).toEqual([redirect, location]);
     expect((await signedInUser(workspace.app, attempt)).email).toBe(nora.email);
   }
+});
+
+test("the longest authorization request /oauth/authorize accepts, 1,280 characters ending in backslashes, signs in through OIDC with a 63-character provider slug: the flow cookie stays under 4,000 bytes and the sign-in returns to the request, which reaches the consent page", async () => {
+  const slug = "s".repeat(63);
+  const workspace = await workspaceWithGenericProvider(idp, slug);
+  const longest = await longestAuthorizationRequest(workspace);
+  const toSignIn = await workspace.app.request(longest);
+  expect(toSignIn.status).toBe(302);
+  const returnPath = new URL(
+    toSignIn.headers.get("location") ?? "",
+  ).searchParams.get(signInReturnParameter);
+  expect(returnPath).toBe(longest);
+  idp.signInAs(nora);
+  const attempt = await ssoRoundTrip(workspace.app, {
+    slug,
+    startQuery: `?${new URLSearchParams({ [signInReturnParameter]: longest })}`,
+  });
+  const flowCookie = attempt.startCookies
+    .map((header) => header.split(";")[0] ?? "")
+    .find((pair) => pair.startsWith(`${ssoFlowCookieName}=`));
+  expect(flowCookie?.replace("=", "").length).toBeLessThan(4000);
+  expect(attempt.location).toBe(`${publicUrl.origin}${longest}`);
+  const signedIn = attempt.credentials;
+  if (signedIn?.kind !== "session")
+    throw new Error("The sign-in set no session");
+  const consent = await workspace.app.request(longest, {
+    headers: { cookie: `${sessionCookieName}=${signedIn.sessionId}` },
+  });
+  expect(consent.status).toBe(302);
+  expect(new URL(consent.headers.get("location") ?? "").pathname).toBe(
+    "/oauth/consent",
+  );
 });
 
 describe.each(presetsUnderTest)("single sign-on with $name", (subject) => {

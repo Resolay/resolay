@@ -1,4 +1,9 @@
-import { type McpEndpoint, mcpEndpoints, OAuthAccess } from "@resolay/schema";
+import {
+  type McpEndpoint,
+  mcpEndpoints,
+  OAuthAccess,
+  oauthAuthorizationRequestMaxLength,
+} from "@resolay/schema";
 import { z } from "zod";
 import { open, type SecretKey, seal } from "../../secret-box.ts";
 import { sameHash, sha256 } from "../secrets.ts";
@@ -47,8 +52,6 @@ const SealedConsent = PendingAuthorization.extend({ expiresAt: z.number() });
 
 export const consentLifetimeMinutes = 10;
 
-const maxStateLength = 2048;
-
 const s256Challenge = /^[A-Za-z0-9_-]{43}$/;
 
 const codeVerifierPattern = /^[A-Za-z0-9._~-]{43,128}$/;
@@ -68,11 +71,17 @@ const parameterNames = [
 type ParameterName = (typeof parameterNames)[number];
 
 export function parseAuthorizationRequest(
-  query: URLSearchParams,
+  url: URL,
 ): AuthorizationRequest | null {
+  if (
+    url.pathname.length + url.search.length >
+    oauthAuthorizationRequestMaxLength
+  ) {
+    return null;
+  }
   const values = new Map<ParameterName, string>();
   for (const name of parameterNames) {
-    const given = query.getAll(name).filter((value) => value !== "");
+    const given = url.searchParams.getAll(name).filter((value) => value !== "");
     if (given.length > 1) return null;
     if (given[0] !== undefined) values.set(name, given[0]);
   }
@@ -85,8 +94,7 @@ export function parseAuthorizationRequest(
     values.get("code_challenge_method") !== "S256" ||
     !s256Challenge.test(codeChallenge) ||
     client === null ||
-    redirectUri === undefined ||
-    (state?.length ?? 0) > maxStateLength
+    redirectUri === undefined
   ) {
     return null;
   }

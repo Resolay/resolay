@@ -564,12 +564,8 @@ export function registerOAuthRoutes(
     c: Context<AppEnv>,
     pending: PendingAuthorization,
   ): Response => {
-    const sealed = sealConsent(secretKey, pending, now());
-    if (sealed.length > oauthFormFieldValueMaxLength) {
-      return backToClient(c, pending, { error: "invalid_request" });
-    }
     const consent = new URL(oauthConsentPagePath, publicUrl);
-    consent.searchParams.set("request", sealed);
+    consent.searchParams.set("request", sealConsent(secretKey, pending, now()));
     return c.redirect(consent.href, 302);
   };
 
@@ -649,7 +645,7 @@ export function registerOAuthRoutes(
 
   app.get(oauthAuthorizeRoute.path, async (c) => {
     const url = new URL(c.req.url);
-    const request = parseAuthorizationRequest(url.searchParams);
+    const request = parseAuthorizationRequest(url);
     if (!request) return refusalPage(c, "malformed");
     const session = signedIn(c);
     if (session === null) {

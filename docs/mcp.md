@@ -54,7 +54,7 @@ A person connects an MCP client that supports OAuth with the URL alone: `<public
 
 1. The endpoint answers the client's first request with `401`. Its `WWW-Authenticate` header names the endpoint's protected resource metadata, such as `<public url>/.well-known/oauth-protected-resource/mcp`.
 2. That document names the public URL as the authorization server. `<public url>/.well-known/oauth-authorization-server` lists the authorization, token, and revocation endpoints, and the registration endpoint when [registration](#registration) is on.
-3. The client opens the browser at `/oauth/authorize` with a PKCE challenge. Only `S256` is accepted.
+3. The client opens the browser at `/oauth/authorize` with a PKCE challenge. Only `S256` is accepted. The path and query of the request, percent-encoded, are at most 1,280 characters, so that single sign-on can carry the request back; a longer one shows an error page.
 4. A person who is signed out signs in first, with a password or single sign-on, and returns to the request.
 5. The person approves the client on the consent page.
 6. The browser returns to the client's redirect URI with `code`, `state`, and `iss`. The client exchanges the code and its PKCE verifier at `POST /oauth/token` for an access token and a refresh token.

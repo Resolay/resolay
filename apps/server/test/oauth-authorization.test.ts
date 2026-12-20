@@ -14,6 +14,7 @@ import {
   type OAuthError,
   OAuthRegisteredClient,
   OAuthTokenResponse,
+  oauthAuthorizationRequestMaxLength,
   sessionCookieName,
 } from "@resolay/schema";
 import { describe, expect, onTestFinished, test } from "vitest";
@@ -601,36 +602,38 @@ describe("the authorization request", () => {
     expect(await count(workspace, "oauth_grant")).toBe(0);
   });
 
-  test("a request whose sealed consent would not fit in one form value redirects with invalid_request before the consent page, and a long state that fits reaches it", async () => {
+  test("a request whose path and query exceed 1,280 characters shows the error page before and after sign-in and never redirects, and one of 1,280 characters reaches the consent page and is approved", async () => {
     const { workspace, app, mia } = await team();
     const client = await registered(app);
-    const { challenge } = pkce();
-    const tooLong = locationOf(
-      await authorize(
+    const { challenge, verifier } = pkce();
+    const query = authorizeQuery(client.client_id, challenge, { state: "" });
+    const room =
+      oauthAuthorizationRequestMaxLength - `/oauth/authorize?${query}`.length;
+    const longest = `${query}${"\\".repeat(room)}`;
+    for (const as of [{ kind: "anonymous" } as const, mia.credentials]) {
+      refusalPage(await authorize(app, as, `${longest}\\`));
+    }
+    const consent = locationOf(await authorize(app, mia.credentials, longest));
+    expect(consent.pathname).toBe("/oauth/consent");
+    const back = locationOf(
+      await decide(app, mia.credentials, {
+        request: consent.searchParams.get("request") ?? "",
+        decision: "approve",
+        access: "full",
+      }),
+    );
+    expect(back.searchParams.get("state")).toBe(
+      new URLSearchParams(longest).get("state"),
+    );
+    issued(
+      await exchange(
         app,
-        mia.credentials,
-        authorizeQuery(client.client_id, challenge, {
-          state: "é".repeat(2048),
-        }),
+        client.client_id,
+        back.searchParams.get("code") ?? "",
+        verifier,
       ),
     );
-    expect(`${tooLong.origin}${tooLong.pathname}`).toBe(redirectUri);
-    expect([...tooLong.searchParams]).toEqual([
-      ["error", "invalid_request"],
-      ["state", "é".repeat(2048)],
-      ["iss", issuer],
-    ]);
-    const fits = locationOf(
-      await authorize(
-        app,
-        mia.credentials,
-        authorizeQuery(client.client_id, challenge, {
-          state: "s".repeat(1024),
-        }),
-      ),
-    );
-    expect(fits.pathname).toBe("/oauth/consent");
-    expect(await count(workspace, "oauth_grant")).toBe(0);
+    expect(await count(workspace, "oauth_grant")).toBe(1);
   });
 
   test("every redirect to the client carries iss: a code after approval, a code when consent is skipped, access_denied on cancel, and an error", async () => {

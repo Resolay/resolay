@@ -44,15 +44,20 @@ import {
   addIdentityProvider,
   addUser,
   adminPassword,
+  longestAuthorizationRequest,
   memberPassword,
   setUpWorkspace,
   type Workspace,
 } from "./fixtures.ts";
 
 const slug = "corp";
-const acsPath = `/api/v1/auth/saml/${slug}/acs`;
+const acsPathOf = (providerSlug: string) =>
+  `/api/v1/auth/saml/${providerSlug}/acs`;
+const spEntityIdOf = (providerSlug: string) =>
+  `${publicUrl.origin}/api/v1/auth/saml/${providerSlug}/metadata`;
+const acsPath = acsPathOf(slug);
 const acsUrl = `${publicUrl.origin}${acsPath}`;
-const spEntityId = `${publicUrl.origin}/api/v1/auth/saml/${slug}/metadata`;
+const spEntityId = spEntityIdOf(slug);
 const idpOrigin = "https://idp.example.test";
 
 type SamlWorkspace = Workspace & { idp: FakeSamlIdp; providerId: string };
@@ -103,8 +108,10 @@ function cookieOf(setCookie: string, name: string): string | null {
   return value ? `${name}=${value}` : null;
 }
 
-async function startSignIn(app: TestApp, query = "") {
-  const response = await app.request(`/api/v1/auth/saml/${slug}/start${query}`);
+async function startSignIn(app: TestApp, query = "", providerSlug = slug) {
+  const response = await app.request(
+    `/api/v1/auth/saml/${providerSlug}/start${query}`,
+  );
   expect(response.status).toBe(302);
   const setCookie = response.headers.get("set-cookie") ?? "";
   const redirect = new URL(response.headers.get("location") ?? "");
@@ -124,9 +131,10 @@ async function postResponse(
   app: TestApp,
   samlResponse: string,
   cookies: (string | null)[] = [],
+  path = acsPath,
 ): Promise<Posted> {
   const sent = cookies.filter((cookie) => cookie !== null);
-  const response = await app.request(acsPath, {
+  const response = await app.request(path, {
     method: "POST",
     headers: {
       "content-type": "application/x-www-form-urlencoded",
@@ -230,6 +238,47 @@ describe("SAML sign-in started from Resolay", () => {
       ]);
       expect(posted.sessionId).not.toBeNull();
     }
+  });
+
+  test("the longest authorization request /oauth/authorize accepts, 1,280 characters ending in backslashes, signs in through SAML with a 63-character provider slug: the flow cookie stays under 4,000 bytes and the sign-in returns to the request, which reaches the consent page", async () => {
+    const longSlug = "s".repeat(63);
+    const workspace = await setUpWorkspace();
+    const idp = fakeSamlIdp({
+      acsUrl: `${publicUrl.origin}${acsPathOf(longSlug)}`,
+      entityId: spEntityIdOf(longSlug),
+    });
+    await addSamlProvider(workspace, idp, { slug: longSlug });
+    const longest = await longestAuthorizationRequest(workspace);
+    const toSignIn = await workspace.app.request(longest);
+    expect(toSignIn.status).toBe(302);
+    expect(
+      new URL(toSignIn.headers.get("location") ?? "").searchParams.get(
+        signInReturnParameter,
+      ),
+    ).toBe(longest);
+    const flow = await startSignIn(
+      workspace.app,
+      `?${new URLSearchParams({ [signInReturnParameter]: longest })}`,
+      longSlug,
+    );
+    expect(flow.flowCookie.replace("=", "").length).toBeLessThan(4000);
+    const posted = await postResponse(
+      workspace.app,
+      idp.response({ ...nora, inResponseTo: flow.requestId }),
+      [flow.flowCookie],
+      acsPathOf(longSlug),
+    );
+    expect([posted.status, posted.location]).toEqual([
+      302,
+      `${publicUrl.origin}${longest}`,
+    ]);
+    const consent = await workspace.app.request(longest, {
+      headers: { cookie: `${sessionCookieName}=${posted.sessionId}` },
+    });
+    expect(consent.status).toBe(302);
+    expect(new URL(consent.headers.get("location") ?? "").pathname).toBe(
+      "/oauth/consent",
+    );
   });
 
   test("the start route sends an unsigned request to the provider's redirect endpoint and sets a sealed flow cookie scoped to the ACS", async () => {
