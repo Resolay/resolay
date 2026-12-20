@@ -3,7 +3,9 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
+  type Stats,
   writeFileSync,
 } from "node:fs";
 import { join, resolve } from "node:path";
@@ -16,14 +18,30 @@ export function capturesFolder(appFolder: string, setting = ""): string {
   return resolve(appFolder, setting || "captures");
 }
 
-function onDisk(path: string): boolean {
-  try {
-    lstatSync(path);
-    return true;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
-    throw error;
+function onDisk(root: string, file: string): boolean {
+  const parts = file.split("/");
+  for (let depth = 1; depth <= parts.length; depth++) {
+    const path = join(root, ...parts.slice(0, depth));
+    let entry: Stats;
+    try {
+      entry = lstatSync(path);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+      throw error;
+    }
+    const last = depth === parts.length;
+    if (entry.isSymbolicLink()) {
+      throw new Error(
+        `${path} is a symbolic link, and the capture run neither deletes nor writes through one. Remove it, or set RESOLAY_CAPTURES_DIR to a new or empty folder.`,
+      );
+    }
+    if (last ? !entry.isFile() : !entry.isDirectory()) {
+      throw new Error(
+        `${path} is not a ${last ? "file" : "folder"}, so the capture run cannot use it. Remove it, or set RESOLAY_CAPTURES_DIR to a new or empty folder.`,
+      );
+    }
   }
+  return true;
 }
 
 function captureFiles(files: unknown, source: string): string[] {
@@ -38,9 +56,9 @@ function captureFiles(files: unknown, source: string): string[] {
   return files;
 }
 
-function manifestIn(folder: string): string[] | null {
-  const manifest = join(folder, manifestName);
-  if (!onDisk(manifest)) return null;
+function manifestIn(root: string): string[] | null {
+  if (!onDisk(root, manifestName)) return null;
+  const manifest = join(root, manifestName);
   let parsed: unknown;
   try {
     parsed = JSON.parse(readFileSync(manifest, "utf8"));
@@ -59,25 +77,26 @@ export function claimCapturesFolder(
 ): void {
   const wanted = captureFiles([...files], "The capture run");
   mkdirSync(folder, { recursive: true });
-  const earlier = manifestIn(folder);
-  if (earlier === null && readdirSync(folder).length > 0) {
+  const root = realpathSync(folder);
+  const earlier = manifestIn(root);
+  if (earlier === null && readdirSync(root).length > 0) {
     throw new Error(
-      `${folder} is neither empty nor a folder an earlier capture wrote, since it holds no ${manifestName}. Set RESOLAY_CAPTURES_DIR to a new or empty folder.`,
+      `${root} is neither empty nor a folder an earlier capture wrote, since it holds no ${manifestName}. Set RESOLAY_CAPTURES_DIR to a new or empty folder.`,
     );
   }
   const listed = new Set(earlier);
   const present = [...new Set([...listed, ...wanted])].filter((file) =>
-    onDisk(join(folder, file)),
+    onDisk(root, file),
   );
   const foreign = present.filter((file) => !listed.has(file));
   if (foreign.length > 0) {
     throw new Error(
-      `${folder} holds ${foreign.join(", ")}, which this run would write and its ${manifestName} does not list. Move ${foreign.length === 1 ? "it" : "them"} out of the folder, or set RESOLAY_CAPTURES_DIR to a new or empty folder.`,
+      `${root} holds ${foreign.join(", ")}, which this run would write and its ${manifestName} does not list. Move ${foreign.length === 1 ? "it" : "them"} out of the folder, or set RESOLAY_CAPTURES_DIR to a new or empty folder.`,
     );
   }
-  for (const file of present) rmSync(join(folder, file));
+  for (const file of present) rmSync(join(root, file));
   writeFileSync(
-    join(folder, manifestName),
+    join(root, manifestName),
     `${JSON.stringify({ files: wanted }, null, 2)}\n`,
   );
 }

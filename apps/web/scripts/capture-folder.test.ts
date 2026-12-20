@@ -6,7 +6,9 @@ import {
   readdirSync,
   readFileSync,
   readlinkSync,
+  realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -26,7 +28,7 @@ const thisRun = ["index.html", "sign-in/desktop-light.png"];
 let scratch: string;
 
 beforeEach(() => {
-  scratch = mkdtempSync(join(tmpdir(), "capture-folder-"));
+  scratch = realpathSync(mkdtempSync(join(tmpdir(), "capture-folder-")));
 });
 
 afterEach(() => {
@@ -143,6 +145,91 @@ describe("claiming the captures folder", () => {
         files: ["index.html", "sign-in/desktop-light.png"],
       });
     }
+  });
+
+  test("refuses a screen folder that is a symbolic link out of the captures folder, whether a manifest lists the screenshot in it or not, and leaves the linked screenshot", () => {
+    const reference = join(scratch, "reference");
+    put(reference, "desktop-light.png", "a reference screenshot");
+    const cases = [
+      {
+        name: "listed",
+        manifest: { files: ["index.html", "inbox/desktop-light.png"] },
+        run: thisRun,
+      },
+      {
+        name: "unlisted",
+        manifest: { files: ["index.html"] },
+        run: [...thisRun, "inbox/desktop-light.png"],
+      },
+      {
+        name: "unmarked",
+        manifest: null,
+        run: [...thisRun, "inbox/desktop-light.png"],
+      },
+    ];
+    for (const { name, manifest, run } of cases) {
+      const folder = join(scratch, name);
+      put(folder, "index.html", "earlier index");
+      symlinkSync(reference, join(folder, "inbox"));
+      if (manifest !== null) {
+        writeFileSync(join(folder, manifestName), JSON.stringify(manifest));
+      }
+      const before = contentsOf(folder);
+      expect(() => claimCapturesFolder(folder, run), name).toThrow(
+        manifest === null
+          ? `${folder} is neither empty nor a folder an earlier capture wrote`
+          : `${join(folder, "inbox")} is a symbolic link`,
+      );
+      expect(contentsOf(folder), name).toEqual(before);
+      expect(contentsOf(reference), name).toEqual({
+        "desktop-light.png": Buffer.from("a reference screenshot").toString(
+          "base64",
+        ),
+      });
+    }
+  });
+
+  test("refuses a manifest that is a symbolic link, and leaves the file it points to", () => {
+    const elsewhere = join(scratch, "elsewhere.json");
+    const listing = JSON.stringify({ files: ["index.html"] });
+    writeFileSync(elsewhere, listing);
+    const folder = join(scratch, "captures");
+    put(folder, "index.html", "earlier index");
+    symlinkSync(elsewhere, join(folder, manifestName));
+    const before = contentsOf(folder);
+    expect(() => claimCapturesFolder(folder, thisRun)).toThrow(
+      `${join(folder, manifestName)} is a symbolic link`,
+    );
+    expect(contentsOf(folder)).toEqual(before);
+    expect(readFileSync(elsewhere, "utf8")).toBe(listing);
+  });
+
+  test("takes a captures folder that is itself a symbolic link as the folder it points to, claims it when an earlier capture wrote it and refuses it otherwise", () => {
+    const earlier = join(scratch, "earlier");
+    put(earlier, "index.html", "earlier index");
+    put(earlier, "sign-in/desktop-light.png", "earlier capture");
+    put(earlier, "notes.txt", "added by hand");
+    writeFileSync(
+      join(earlier, manifestName),
+      JSON.stringify({ files: ["index.html", "sign-in/desktop-light.png"] }),
+    );
+    const latest = join(scratch, "latest");
+    symlinkSync(earlier, latest);
+    claimCapturesFolder(latest, thisRun);
+    expect(readlinkSync(latest)).toBe(earlier);
+    expect(filesIn(earlier)).toEqual([manifestName, "notes.txt"]);
+    expect(manifestOf(earlier)).toEqual({ files: thisRun });
+
+    const foreign = join(scratch, "exports");
+    put(foreign, "index.html", "<p>my page</p>");
+    const shortcut = join(scratch, "shortcut");
+    symlinkSync(foreign, shortcut);
+    expect(() => claimCapturesFolder(shortcut, thisRun)).toThrow(
+      `${foreign} is neither empty nor a folder an earlier capture wrote`,
+    );
+    expect(contentsOf(foreign)).toEqual({
+      "index.html": Buffer.from("<p>my page</p>").toString("base64"),
+    });
   });
 
   test("refuses a manifest that lists a path outside the capture layout, and deletes nothing", () => {
