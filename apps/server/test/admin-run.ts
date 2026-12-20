@@ -1,12 +1,8 @@
-import pg from "pg";
 import { vi } from "vitest";
 import { runAdmin } from "../src/cli/admin.ts";
 import type { Config } from "../src/config.ts";
 import { parseTrustedProxies } from "../src/http/client-address.ts";
 import { loopbackAllowed, publicUrl, secretKey } from "./client.ts";
-import { withTestConnections } from "./database.ts";
-
-const connectionsPerAdminCommand = new pg.Pool().options.max;
 
 function configFor(url: string): Config {
   return {
@@ -30,9 +26,7 @@ export async function runAdminCommand(
 ): Promise<string> {
   const write = vi.spyOn(process.stdout, "write").mockReturnValue(true);
   try {
-    await withTestConnections(connectionsPerAdminCommand, () =>
-      runAdmin(configFor(url), argv),
-    );
+    await runAdmin(configFor(url), argv);
     return write.mock.calls.map(([chunk]) => String(chunk)).join("");
   } finally {
     write.mockRestore();

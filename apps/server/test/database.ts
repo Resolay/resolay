@@ -1,71 +1,146 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import pg from "pg";
-import { afterAll, aroundEach, inject } from "vitest";
+import { inject } from "vitest";
 import {
   connectionsPerTestPool,
-  connectionsPerWorker,
+  positiveSafeInteger,
 } from "./connection-budget.ts";
 import { templateDatabase } from "./postgres.global.ts";
 
 export type TestDatabase = { url: string; pool: pg.Pool };
 
 const idleConnectionKeptForMilliseconds = 1_000;
-const connectionsPerDatabaseCreation = 1;
+export const poolDrainMs = 1_000;
+const forcedPoolCloseMs = 1_000;
 
-type PoolScope = { pools: pg.Pool[]; closed: boolean };
-const filePoolScope: PoolScope = { pools: [], closed: false };
+type PoolScope = { name: string; pools: TestPool[]; closed: boolean };
+
+let filePoolScope: PoolScope;
 const testPoolScope = new AsyncLocalStorage<PoolScope>();
-const poolConnectionCleanups = new WeakMap<pg.Pool, () => Promise<void>>();
-const closingPools = new WeakMap<pg.Pool, Promise<void>>();
 
-export function closePool(pool: pg.Pool): Promise<void> {
-  const closing = closingPools.get(pool);
-  if (closing) return closing;
-  const closed = pool.end().then(poolConnectionCleanups.get(pool));
-  closingPools.set(pool, closed);
-  return closed;
+class TestPool extends pg.Pool {
+  declare readonly _pendingQueue: { callback: (error: Error) => void }[];
+  readonly scopeName: string;
+  readonly sockets = new Map<pg.Client, Promise<void>>();
+  readonly checkedOut = new Set<pg.Client>();
+  #closing?: Promise<void>;
+
+  constructor(scopeName: string, options: pg.PoolConfig) {
+    super({
+      ...options,
+      Client: class extends pg.Client {
+        constructor(config?: pg.ClientConfig) {
+          super(config);
+          pool.sockets.set(
+            this,
+            new Promise<void>((resolve) => {
+              this.connection.stream.once("close", () => {
+                pool.sockets.delete(this);
+                pool.checkedOut.delete(this);
+                resolve();
+              });
+            }),
+          );
+        }
+      },
+    });
+    const pool = this;
+    this.scopeName = scopeName;
+    this.on("acquire", (client) => this.checkedOut.add(client));
+    this.on("release", (_, client) => this.checkedOut.delete(client));
+  }
+
+  close(): Promise<void> {
+    this.#closing ??= drainPool(this);
+    return this.#closing;
+  }
+}
+
+async function withDeadline(work: Promise<unknown>, ms: number, error: Error) {
+  let timeout: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      work,
+      new Promise<never>((_, reject) => {
+        timeout = setTimeout(() => reject(error), ms);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+async function drainPool(pool: TestPool) {
+  const { sockets, checkedOut, scopeName } = pool;
+  try {
+    const ended = pool.end();
+    await withDeadline(
+      Promise.all([ended, ...sockets.values()]),
+      poolDrainMs,
+      new Error(`Pool drain exceeded ${poolDrainMs} ms`),
+    );
+    if (pool.waitingCount)
+      throw new Error("Pool ended with queued checkout requests");
+  } catch (cause) {
+    const pending = pool.waitingCount + sockets.size - checkedOut.size;
+    const message = `Failed to close pool for "${scopeName}" (${checkedOut.size} checked out, ${pending} pending)`;
+    const error = new Error(message, { cause });
+    for (const client of sockets.keys()) {
+      client.end(() => {});
+      client.connection.stream.destroy();
+    }
+    for (const request of pool._pendingQueue.splice(0)) request.callback(error);
+    try {
+      await withDeadline(
+        Promise.all(sockets.values()),
+        forcedPoolCloseMs,
+        new Error(
+          `Sockets still open after ${forcedPoolCloseMs} ms of forced pool close`,
+        ),
+      );
+    } catch (forceError) {
+      throw new AggregateError([error, forceError], message);
+    }
+    throw error;
+  }
+}
+
+export function closePool(pool: TestPool): Promise<void> {
+  return pool.close();
 }
 
 async function closePools(scope: PoolScope) {
   scope.closed = true;
-  await Promise.all(scope.pools.splice(0).map(closePool));
+  const results = await Promise.allSettled(
+    scope.pools.splice(0).map(closePool),
+  );
+  const errors = results.flatMap((result) =>
+    result.status === "rejected" ? [result.reason] : [],
+  );
+  if (errors.length === 1) throw errors[0];
+  if (errors.length > 1)
+    throw new AggregateError(
+      errors,
+      `Failed to close pools for "${scope.name}"`,
+    );
 }
 
-aroundEach(async (runTest) => {
-  const scope: PoolScope = { pools: [], closed: false };
+export function startFilePoolScope(name: string) {
+  const scope = { name, pools: [], closed: false };
+  filePoolScope = scope;
+  return () => closePools(scope);
+}
+
+export async function runInTestPoolScope(
+  name: string,
+  run: () => Promise<void>,
+) {
+  const scope = { name, pools: [], closed: false };
   try {
-    await testPoolScope.run(scope, runTest);
+    await testPoolScope.run(scope, run);
   } finally {
     await closePools(scope);
-  }
-});
-
-afterAll(() => closePools(filePoolScope));
-
-let reservedWorkerConnections = 0;
-
-function reserveTestConnections(connections: number): () => void {
-  if (reservedWorkerConnections + connections > connectionsPerWorker) {
-    throw new Error(
-      `Request for ${connections} connections exceeds the test connection budget of ${connectionsPerWorker} per worker (${reservedWorkerConnections} already reserved)`,
-    );
-  }
-  reservedWorkerConnections += connections;
-  return () => {
-    reservedWorkerConnections -= connections;
-  };
-}
-
-export async function withTestConnections<T>(
-  connections: number,
-  run: () => Promise<T>,
-): Promise<T> {
-  const release = reserveTestConnections(connections);
-  try {
-    return await run();
-  } finally {
-    release();
   }
 }
 
@@ -75,28 +150,19 @@ export function createTestPool(
     pg.PoolConfig,
     "connectionTimeoutMillis" | "idleTimeoutMillis" | "max" | "options"
   >,
-): pg.Pool {
+): TestPool {
   const scope = testPoolScope.getStore() ?? filePoolScope;
   if (scope.closed)
     throw new Error("Cannot open a pool after its test scope closes");
-  const pool = new pg.Pool({
+  const max = positiveSafeInteger(
+    options?.max === undefined ? connectionsPerTestPool : options.max,
+    "Test pool max",
+  );
+  const pool = new TestPool(scope.name, {
     connectionString: url,
     idleTimeoutMillis: idleConnectionKeptForMilliseconds,
-    max: connectionsPerTestPool,
     ...options,
-  });
-  const releaseConnections = reserveTestConnections(pool.options.max);
-  const pendingDisconnects = new Set<Promise<void>>();
-  pool.on("connect", (client: pg.PoolClient) => {
-    const disconnected = new Promise<void>((resolve) =>
-      client.once("end", resolve),
-    );
-    pendingDisconnects.add(disconnected);
-    void disconnected.then(() => pendingDisconnects.delete(disconnected));
-  });
-  poolConnectionCleanups.set(pool, async () => {
-    await Promise.all(pendingDisconnects);
-    releaseConnections();
+    max,
   });
   scope.pools.push(pool);
   return pool;
@@ -105,19 +171,17 @@ export function createTestPool(
 export async function createDatabase(
   from: "migrated" | "empty" = "migrated",
   options?: string,
-): Promise<TestDatabase> {
+) {
   const adminUrl = inject("postgresAdminUrl");
   const name = `test_${randomUUID().replaceAll("-", "")}`;
   const url = adminUrl.replace(/\/postgres$/, `/${name}`);
-  await withTestConnections(connectionsPerDatabaseCreation, async () => {
-    const admin = new pg.Client({ connectionString: adminUrl });
-    try {
-      await admin.connect();
-      const template = from === "migrated" ? templateDatabase : "template0";
-      await admin.query(`CREATE DATABASE ${name} TEMPLATE ${template}`);
-    } finally {
-      await admin.end();
-    }
-  });
+  const admin = new pg.Client({ connectionString: adminUrl });
+  try {
+    await admin.connect();
+    const template = from === "migrated" ? templateDatabase : "template0";
+    await admin.query(`CREATE DATABASE ${name} TEMPLATE ${template}`);
+  } finally {
+    await admin.end();
+  }
   return { url, pool: createTestPool(url, { options }) };
 }
