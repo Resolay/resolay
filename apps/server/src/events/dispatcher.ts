@@ -364,13 +364,15 @@ function stillClaimedBy(delivery: ClaimedDelivery): SQL | undefined {
 
 const acceptedDigestWriteTries = 3;
 
+type Accepted = Extract<Outcome, { kind: "succeeded" }>;
+
 async function sendClaimedDigest(
   pass: EmailPass,
   delivery: ClaimedDelivery,
   digest: Digest,
 ): Promise<void> {
   const attempt = delivery.attempt + 1;
-  const send: { accepted?: Outcome } = {};
+  const send: { accepted?: Accepted } = {};
   try {
     await transactOnWatchedConnection(pass.db, async (tx, connectionLost) => {
       await holdEmailConfiguration(tx);
@@ -396,32 +398,81 @@ async function sendClaimedDigest(
           connectionLost,
         ]),
       );
-      if (outcome.kind === "succeeded") send.accepted = outcome;
-      await record(underLock, emailQueue, delivery, attempt, outcome);
+      if (outcome.kind !== "succeeded") {
+        await record(underLock, emailQueue, delivery, attempt, outcome);
+        return;
+      }
+      send.accepted = outcome;
+      await recordAcceptedUnderTheSendLocks(tx, delivery, attempt, outcome);
     });
   } catch (error) {
     if (!send.accepted) throw error;
-    await recordAcceptedDigest(pass, delivery, attempt, send.accepted);
+    await recordAcceptedAfterTheSendLocks(
+      pass,
+      delivery,
+      attempt,
+      send.accepted,
+    );
   }
 }
 
-async function recordAcceptedDigest(
-  pass: EmailPass,
+function writeAccepted(
+  db: Queryable,
   delivery: ClaimedDelivery,
   attempt: number,
-  accepted: Outcome,
+  accepted: Accepted,
+): Promise<boolean> {
+  return setDelivery(db, emailQueue, delivery, {
+    state: "succeeded",
+    attempt,
+    lastStatus: accepted.status,
+    lastError: null,
+  });
+}
+
+async function recordAcceptedUnderTheSendLocks(
+  tx: Transaction,
+  delivery: ClaimedDelivery,
+  attempt: number,
+  accepted: Accepted,
 ): Promise<void> {
   let failure: unknown;
   for (let tries = 0; tries < acceptedDigestWriteTries; tries += 1) {
     try {
-      await record(pass, emailQueue, delivery, attempt, accepted);
+      await tx.transaction(async (savepoint) => {
+        if (!(await writeAccepted(savepoint, delivery, attempt, accepted))) {
+          throw new Error("The locked digest did not take the sent outcome");
+        }
+      });
+      return;
+    } catch (error) {
+      failure = error;
+    }
+  }
+  throw failure;
+}
+
+async function recordAcceptedAfterTheSendLocks(
+  pass: EmailPass,
+  delivery: ClaimedDelivery,
+  attempt: number,
+  accepted: Accepted,
+): Promise<void> {
+  let failure: unknown;
+  for (let tries = 0; tries < acceptedDigestWriteTries; tries += 1) {
+    try {
+      if (!(await writeAccepted(pass.db, delivery, attempt, accepted))) {
+        process.stderr.write(
+          `dispatcher: email digest ${delivery.key} was accepted, and its claim was lost before that was recorded\n`,
+        );
+      }
       return;
     } catch (error) {
       failure = error;
     }
   }
   process.stderr.write(
-    `dispatcher: an accepted email digest was not recorded: ${String(failure)}\n`,
+    `dispatcher: email digest ${delivery.key} was accepted and not recorded: ${String(failure)}\n`,
   );
 }
 

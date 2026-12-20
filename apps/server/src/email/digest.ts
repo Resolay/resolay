@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from "node:timers/promises";
 import {
   ActorId,
   type NotificationId,
@@ -25,7 +26,11 @@ import {
   type Transporter,
 } from "nodemailer";
 import type { EmailConfig } from "../config.ts";
-import type { Database, Queryable } from "../db/client.ts";
+import {
+  type Database,
+  isTransactionConflict,
+  type Queryable,
+} from "../db/client.ts";
 import {
   holdEmailConfiguration,
   lockEmailConfiguration,
@@ -77,10 +82,31 @@ const hasQueuedAnEmailDigest = sql<boolean>`(
   EXISTS (SELECT 1 FROM ${notificationEmail})
   OR EXISTS (SELECT 1 FROM ${notification} WHERE ${notification.emailedAt} IS NOT NULL))`;
 
+const startAttempts = 3;
+const startRetryDelayMs = 200;
+
 export async function prepareEmailAtStart(
   db: Database,
   configured: boolean,
   fanOutBatchSize?: number,
+): Promise<void> {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      await fanOutAndRecordEmailConfigured(db, configured, fanOutBatchSize);
+      return;
+    } catch (error) {
+      if (attempt === startAttempts || !isTransactionConflict(error)) {
+        throw error;
+      }
+      await sleep(startRetryDelayMs * attempt);
+    }
+  }
+}
+
+async function fanOutAndRecordEmailConfigured(
+  db: Database,
+  configured: boolean,
+  fanOutBatchSize: number | undefined,
 ): Promise<void> {
   await db.transaction(async (tx) => {
     const fanoutSeq = await lockNotificationFanOut(tx);

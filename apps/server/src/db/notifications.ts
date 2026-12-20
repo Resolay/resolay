@@ -66,11 +66,16 @@ export const neverEmailedNorSkipped = and(
   isNull(notification.emailSkippedAt),
 );
 
-const inADigestNotYetSent = inArray(
-  notification.id,
-  sql`(SELECT unnest(${notificationEmail.notificationIds}) FROM ${notificationEmail}
-    WHERE ${notificationEmail.state} = 'pending')`,
-);
+function inADigestNotYetSent(userId: ActorId | undefined): SQL {
+  const ofThePerson = userId
+    ? sql`AND ${notificationEmail.userId} = ${userId}`
+    : sql``;
+  return inArray(
+    notification.id,
+    sql`(SELECT unnest(${notificationEmail.notificationIds}) FROM ${notificationEmail}
+      WHERE ${notificationEmail.state} = 'pending' ${ofThePerson})`,
+  );
+}
 
 async function updateInIdOrder(
   db: Queryable,
@@ -96,15 +101,16 @@ async function updateInIdOrder(
 
 export async function skipEmailNotYetSent(
   db: Queryable,
-  scope?: SQL,
+  of?: { userId: ActorId; types?: readonly NotificationType[] },
 ): Promise<void> {
   await updateInIdOrder(
     db,
     and(
       isNull(notification.archivedAt),
       isNull(notification.emailSkippedAt),
-      or(isNull(notification.emailedAt), inADigestNotYetSent),
-      scope,
+      or(isNull(notification.emailedAt), inADigestNotYetSent(of?.userId)),
+      of && eq(notification.userId, of.userId),
+      of?.types && inArray(notification.type, [...of.types]),
     ),
     { emailSkippedAt: sql`now()` },
   );
@@ -380,18 +386,12 @@ export async function mergeSettings(
     const merged = mergedSettings(stored, change);
     const gainingEmail = categoriesGainingEmail(stored, merged);
     if (gainingEmail.length > 0) {
-      await skipEmailNotYetSent(
-        tx,
-        and(
-          eq(notification.userId, userId),
-          inArray(
-            notification.type,
-            NotificationType.options.filter((type) =>
-              gainingEmail.includes(notificationCategoryOf[type]),
-            ),
-          ),
+      await skipEmailNotYetSent(tx, {
+        userId,
+        types: NotificationType.options.filter((type) =>
+          gainingEmail.includes(notificationCategoryOf[type]),
         ),
-      );
+      });
     }
     await tx
       .update(notificationSettings)

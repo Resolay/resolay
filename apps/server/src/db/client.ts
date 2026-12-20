@@ -36,6 +36,20 @@ export function one<Row>(rows: readonly Row[]): Row {
   return row;
 }
 
+const transactionConflictCodes = new Set(["40P01", "40001"]);
+
+export function isTransactionConflict(error: unknown): boolean {
+  const cause =
+    error instanceof Error && "cause" in error ? error.cause : error;
+  return (
+    typeof cause === "object" &&
+    cause !== null &&
+    "code" in cause &&
+    typeof cause.code === "string" &&
+    transactionConflictCodes.has(cause.code)
+  );
+}
+
 export function isUniqueViolation(error: unknown, constraint: string): boolean {
   const cause =
     error instanceof Error && "cause" in error ? error.cause : error;

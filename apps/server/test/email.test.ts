@@ -1066,7 +1066,7 @@ describe("notifications from before email was turned on are never emailed", () =
     const held = receiver.holdNext();
     const sending = sendDue(deps);
     settledBeforeTeardown(sending);
-    await held.arrived;
+    await reachedSmtp(held, sending);
     await changeSettings(app, bob.credentials, emailSwitchOff);
     const turningOn = changeSettings(app, bob.credentials, emailSwitchOn);
     settledBeforeTeardown(turningOn);
@@ -1596,6 +1596,63 @@ describe("the instance gains email", () => {
     expect(receiver.received).toEqual([]);
   }, 15_000);
 
+  async function failWritesOfTheEmailRecord(
+    workspace: Workspace,
+    failures: "the first" | "every",
+  ): Promise<void> {
+    const failing =
+      failures === "every" ? "true" : "nextval('email_record_writes') = 1";
+    await workspace.pool.query(`
+      CREATE SEQUENCE email_record_writes;
+      CREATE FUNCTION deadlock_on_the_email_record() RETURNS trigger LANGUAGE plpgsql AS $body$
+      BEGIN
+        IF ${failing} THEN
+          RAISE EXCEPTION 'deadlock detected' USING ERRCODE = '40P01';
+        END IF;
+        RETURN NEW;
+      END $body$;
+      CREATE TRIGGER deadlock_on_the_email_record BEFORE INSERT ON instance_email
+        FOR EACH ROW EXECUTE FUNCTION deadlock_on_the_email_record();`);
+  }
+
+  test("a start that is aborted by a deadlock is tried again, and then records the configuration and skips earlier notifications", async () => {
+    const team = await emailTeam();
+    const { workspace, bob, receiver, dispatcher } = team;
+    const db = database(workspace.pool);
+    await assignToBob(team, "Earlier");
+    await fanOut(db);
+    await failWritesOfTheEmailRecord(workspace, "the first");
+
+    await prepareEmailAtStart(db, true);
+    const { rows } = await workspace.pool.query(
+      "SELECT configured FROM instance_email",
+    );
+    expect(rows).toEqual([{ configured: true }]);
+    expect(await emailMarksOf(workspace, bob)).toEqual([
+      { emailed: false, skipped: true },
+    ]);
+    await dispatchOnce(dispatcher());
+    expect(receiver.received).toEqual([]);
+  });
+
+  test("a start whose every attempt is aborted by a deadlock fails, and leaves no record that email is configured and no notification skipped", async () => {
+    const team = await emailTeam();
+    const { workspace, bob } = team;
+    const db = database(workspace.pool);
+    await assignToBob(team, "Earlier");
+    await fanOut(db);
+    await failWritesOfTheEmailRecord(workspace, "every");
+
+    await expect(prepareEmailAtStart(db, true)).rejects.toThrow();
+    const { rows } = await workspace.pool.query(
+      "SELECT configured FROM instance_email",
+    );
+    expect(rows).toEqual([]);
+    expect(await emailMarksOf(workspace, bob)).toEqual([
+      { emailed: false, skipped: false },
+    ]);
+  });
+
   test("a restart with email configured both times skips nothing, and a notification past the delay is still emailed", async () => {
     const team = await emailTeam();
     const { workspace, receiver, dispatcher } = team;
@@ -1841,7 +1898,20 @@ function raceOfThisTest(): Race {
 }
 
 function settledBeforeTeardown(work: Promise<unknown>): void {
+  work.catch(() => undefined);
   raceOfThisTest().work.push(work);
+}
+
+async function reachedSmtp(
+  held: HeldMail,
+  sending: Promise<unknown>,
+): Promise<void> {
+  await Promise.race([
+    held.arrived,
+    sending.then(() => {
+      throw new Error("The send ended before it reached SMTP");
+    }),
+  ]);
 }
 
 async function dispatcherWithItsOwnReceiver({ workspace }: EmailTeam): Promise<{
@@ -2059,7 +2129,7 @@ describe("a send under the person's lock", () => {
     const held = receiver.holdNext();
     const sending = sendDue(deps);
     settledBeforeTeardown(sending);
-    await held.arrived;
+    await reachedSmtp(held, sending);
     await workspace.pool.query(
       `SELECT pg_terminate_backend(pid) FROM pg_stat_activity
        WHERE datname = current_database() AND state = 'idle in transaction'`,
@@ -2105,6 +2175,75 @@ describe("a send under the person's lock", () => {
     await makeDigestsDue(workspace);
     await dispatchOnce(deps);
     expect(receiver.dataAttempts()).toBe(1);
+  });
+
+  test("a digest that SMTP accepted keeps its locks until it is recorded as sent, so a second dispatcher does not send it and turning the Email switch on does not skip it", async () => {
+    const team = await emailTeam();
+    const { workspace, bob, receiver, dispatcher } = team;
+    const app = appFor(workspace, { emailConfigured: true });
+    const other = await dispatcherWithItsOwnReceiver(team);
+    await assignToBob(team, "Alpha");
+    const deps = dispatcher();
+    await fanOut(deps.db);
+    expect(await queueEmailDigests(deps.db, emailOf(deps))).toBe(1);
+    const laterSentWrites = 8500085;
+    await workspace.pool.query(`
+      CREATE SEQUENCE sent_digest_writes;
+      CREATE FUNCTION fail_the_first_sent_digest_write_and_hold_the_next() RETURNS trigger LANGUAGE plpgsql AS $body$
+      BEGIN
+        IF NEW.state = 'succeeded' THEN
+          IF nextval('sent_digest_writes') = 1 THEN
+            RAISE EXCEPTION 'the first write of a sent digest fails';
+          END IF;
+          PERFORM pg_advisory_xact_lock(${laterSentWrites});
+        END IF;
+        RETURN NEW;
+      END $body$;
+      CREATE TRIGGER fail_the_first_sent_digest_write_and_hold_the_next BEFORE UPDATE ON notification_email
+        FOR EACH ROW EXECUTE FUNCTION fail_the_first_sent_digest_write_and_hold_the_next();`);
+    const gate = await heldTransaction(workspace);
+    await gate.query("SELECT pg_advisory_xact_lock($1)", [laterSentWrites]);
+
+    const sending = sendDue(deps);
+    settledBeforeTeardown(sending);
+    await untilWaitingOnALock(workspace, {
+      waiters: [sending],
+      blockedBy: gate.pid,
+    });
+    await changeSettings(app, bob.credentials, emailSwitchOff);
+    const turningOn = changeSettings(app, bob.credentials, emailSwitchOn);
+    settledBeforeTeardown(turningOn);
+    await Promise.race([
+      turningOn,
+      untilWaitingOnALock(workspace, {
+        waiters: [sending],
+        atLeast: 2,
+      }).catch(() => undefined),
+    ]);
+    await workspace.pool.query(
+      `UPDATE notification_email SET next_attempt_at = now()
+       WHERE id IN (SELECT id FROM notification_email WHERE state = 'pending' FOR UPDATE SKIP LOCKED)`,
+    );
+    const competing = sendDue(other.deps);
+    settledBeforeTeardown(competing);
+    await Promise.race([
+      competing,
+      untilWaitingOnALock(workspace, {
+        waiters: [sending],
+        atLeast: 3,
+      }).catch(() => undefined),
+    ]);
+    await gate.end("COMMIT");
+    await Promise.all([sending, turningOn, competing]);
+
+    expect(receiver.received).toHaveLength(1);
+    expect(other.receiver.dataAttempts()).toBe(0);
+    expect(await digestRows(workspace)).toMatchObject([
+      { state: "succeeded", attempt: 1, lastStatus: 250, lastError: null },
+    ]);
+    expect(await emailMarksOf(workspace, bob)).toEqual([
+      { emailed: true, skipped: false },
+    ]);
   });
 
   test("a notification whose snooze ends while the send waits for the person's lock is sent", async () => {
@@ -2198,7 +2337,7 @@ describe("SMTP replies", () => {
     receiver.refuseNext(451, "Try again later");
     const sending = dispatchOnce(deps);
     settledBeforeTeardown(sending);
-    await held.arrived;
+    await reachedSmtp(held, sending);
     const beforeTheReply = await databaseSeconds(workspace);
     held.letThrough();
     await sending;

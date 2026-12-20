@@ -25,13 +25,7 @@ import { one, type Queryable } from "../../db/client.ts";
 import { deactivateActor } from "../../db/deactivation.ts";
 import { lockNotificationFanOut } from "../../db/locks.ts";
 import { skipEmailNotYetSent } from "../../db/notifications.ts";
-import {
-  actor,
-  appUser,
-  invite,
-  notification,
-  userTotp,
-} from "../../db/schema.ts";
+import { actor, appUser, invite, userTotp } from "../../db/schema.ts";
 import { createUser, toUser, userColumns, usersQuery } from "../../db/users.ts";
 import { actorChanged, actorCreated } from "../../events/actor-events.ts";
 import { transactWithEvents } from "../../events/log.ts";
@@ -285,7 +279,7 @@ export function registerUserRoutes(
           .set({ deactivatedAt: null })
           .where(eq(actor.id, id));
         if (target.deactivatedAt !== null) {
-          await skipEmailNotYetSent(tx, eq(notification.userId, id));
+          await skipEmailNotYetSent(tx, { userId: id });
         }
       }
       await audit(tx, {
