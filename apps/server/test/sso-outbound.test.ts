@@ -6,7 +6,7 @@ import {
   page,
   ssoFlowCookieName,
 } from "@resolay/schema";
-import { enableNonRepudiationChecks } from "openid-client";
+import { customFetch, enableNonRepudiationChecks } from "openid-client";
 import {
   afterAll,
   afterEach,
@@ -20,6 +20,7 @@ import {
   authorizationRequest,
   claimsOfCallback,
   discoveryCache,
+  providerRequestLimits,
 } from "../src/auth/sso/oidc.ts";
 import {
   callbackUrl,
@@ -29,6 +30,7 @@ import {
   type OidcProvider,
 } from "../src/auth/sso/providers.ts";
 import { database } from "../src/db/client.ts";
+import { checkedFetch } from "../src/events/checked-request.ts";
 import { parseEgressAllow } from "../src/events/egress.ts";
 import {
   appFor,
@@ -37,6 +39,7 @@ import {
   secretKey,
   send,
 } from "./client.ts";
+import { closePool } from "./database.ts";
 import {
   type FakeOidcProvider,
   startFakeOidcProvider,
@@ -282,6 +285,63 @@ describe("identity provider requests follow the outbound address rule", () => {
       },
     );
   });
+
+  test.each([
+    { allow: "", allowed: false },
+    { allow: "127.0.0.1", allowed: true },
+  ])(
+    "an OIDC loopback JWKS fetch obeys RESOLAY_EGRESS_ALLOW='$allow'",
+    async ({ allow, allowed }) => {
+      const workspace = await setUpWorkspace();
+      onTestFinished(() => closePool(workspace.pool));
+      const { provider, clientSecret } = await providerAt(
+        workspace,
+        idp.issuer,
+      );
+      idp.signInAs({ sub: "idp-nora", email: "nora@example.test" });
+      const egressAllow = parseEgressAllow("127.0.0.1");
+      const discovered = await discoveryCache(egressAllow)(
+        provider,
+        clientSecret,
+      );
+      if (!discovered.ok) throw new Error(discovered.error);
+      const { configuration } = discovered;
+      const jwksUrl = configuration.serverMetadata().jwks_uri;
+      expect(jwksUrl).toBe(`${idp.issuer}jwks/`);
+      const configuredFetch = configuration[customFetch];
+      if (!configuredFetch)
+        throw new Error("The provider has no configured fetch");
+      egressAllow.addresses = parseEgressAllow(allow).addresses;
+      const tokenFetch = checkedFetch(loopbackAllowed, providerRequestLimits);
+      configuration[customFetch] = (url, options) =>
+        (url === configuration.serverMetadata().token_endpoint
+          ? tokenFetch
+          : configuredFetch)(url, options);
+      enableNonRepudiationChecks(configuration);
+
+      const { url, flow } = await authorizationRequest(
+        configuration,
+        provider,
+        callbackUrl(publicUrl, corp),
+      );
+      const authorized = await fetch(url, { redirect: "manual" });
+      const callback = new URL(authorized.headers.get("location") ?? "");
+      const before = idp.jwksRequests;
+      const result = await claimsOfCallback(
+        configuration,
+        provider,
+        callback,
+        flow,
+      );
+
+      expect(result).toMatchObject(
+        allowed
+          ? { ok: true, claims: { subject: "idp-nora" } }
+          : { ok: false, error: "egress-blocked" },
+      );
+      expect(idp.jwksRequests - before).toBe(allowed ? 1 : 0);
+    },
+  );
 
   test("an identity provider's redirect is not followed", async () => {
     const workspace = await setUpWorkspace();

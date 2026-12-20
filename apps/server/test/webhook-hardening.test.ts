@@ -25,6 +25,8 @@ import {
   seal,
 } from "../src/secret-box.ts";
 import { dispatcherFor, loopbackAllowed, secretKey, send } from "./client.ts";
+import { closePool } from "./database.ts";
+import { stubLookup } from "./dns.ts";
 import { addUser, setUpWorkspace, type Workspace } from "./fixtures.ts";
 import { trustLoopbackCertificate } from "./loopback-tls.ts";
 import { startReceiver } from "./receiver.ts";
@@ -108,6 +110,38 @@ async function startEndlessResponder(
 }
 
 describe("webhook hardening", () => {
+  test("a webhook saved with a public DNS answer is refused at delivery when the next answer is private", async () => {
+    const workspace = await setUpWorkspace();
+    onTestFinished(() => closePool(workspace.pool));
+    const receiver = await startReceiver(trustLoopbackCertificate());
+    const url = new URL(receiver.url);
+    url.hostname = "receiver.example.test";
+    let address = "203.0.113.10";
+    const resolve = vi.fn(() => [{ address, family: 4 }]);
+    stubLookup(url.hostname, resolve);
+    const hook = await subscribe(workspace, url.href);
+    expect(resolve).toHaveBeenCalledOnce();
+
+    address = "127.0.0.1";
+    await appendEvents(workspace, 1);
+    await dispatchOnce(dispatcherFor(workspace, parseEgressAllow(undefined)));
+
+    const { rows } = await workspace.pool.query(
+      "SELECT state, attempt, last_status, last_error FROM webhook_delivery WHERE subscription_id = $1",
+      [hook.id],
+    );
+    expect(rows).toEqual([
+      {
+        state: "pending",
+        attempt: 1,
+        last_status: null,
+        last_error: "egress-blocked",
+      },
+    ]);
+    expect(resolve).toHaveBeenCalledTimes(2);
+    expect(receiver.received).toHaveLength(0);
+  });
+
   test("checked HTTP and HTTPS requests ignore environment proxies", async () => {
     const http = await startReceiver();
     const https = await startReceiver(trustLoopbackCertificate());
