@@ -290,7 +290,7 @@ export const samlAcsRoute = createRoute({
   path: "/api/v1/auth/saml/{slug}/acs",
   operationId: "finishSamlSignOn",
   description:
-    "The assertion consumer service accepts a cross-origin browser POST. Resolay checks both signatures, the assertion, issuer, audience, destination, recipient, timing, and replay. Responses to pending requests must match the browser that started them. See the [SAML guide](https://github.com/Resolay/resolay/blob/main/docs/sso/saml.md#what-resolay-checks-on-each-response) for the full list.",
+    "The assertion consumer service accepts a cross-origin browser POST. Resolay checks both signatures, the assertion, issuer, audience, destination, recipient, timing, and replay. Responses to pending requests must match the browser that started them. See the [SAML guide](https://docs.resolay.com/sso/saml#what-resolay-checks-on-each-response) for the full list.",
   request: {
     params: providerParams,
     body: {

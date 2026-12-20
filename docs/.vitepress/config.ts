@@ -62,6 +62,8 @@ const sidebar = [
 ];
 
 export default defineConfig({
+  cleanUrls: true,
+  sitemap: { hostname: "https://docs.resolay.com" },
   title: "Resolay",
   description:
     "A self-hosted, open-source task tracker for teams of people and AI agents.",

@@ -34,8 +34,8 @@ The root `package.json` holds the version. Every workspace package carries the s
 5. Check the result:
    - The GitHub release `vX.Y.Z` lists the merged pull requests and ends with the image reference `ghcr.io/resolay/resolay:X.Y.Z@sha256:…` and the command that verifies its signature.
    - `docker run --rm ghcr.io/resolay/resolay:X.Y.Z version` prints `X.Y.Z`.
-   - From a machine that did not build the image, the commands in [Verifying images](docs/verifying-images.md) pass.
-6. Add an `## API` section before the `## Image` heading in the release notes. On rerun, the release workflow keeps the notes before `## Image` and rewrites the image block with the current image reference, the cosign signature verification command, and the [Verifying images](docs/verifying-images.md) link. List every item the release deprecates or removes, and every entry that `packages/schema/api-breaking-acknowledged.json` holds for the previous release tag. Those entries no longer apply after this release, and the API check fails until the next pull request deletes them. After the first release that contains `packages/mcp/tools.json`, also delete `packages/mcp/tools.v0.4.0.json`, its fallback entry in `scripts/api-check.ts`, the test of that pinned fallback in `scripts/api-check.test.ts`, and the snapshot's exclusion in `biome.json`. [API stability](docs/api-stability.md) describes the rules.
+   - From a machine that did not build the image, the commands in [Verifying images](https://docs.resolay.com/verifying-images) pass.
+6. Add an `## API` section before the `## Image` heading in the release notes. On rerun, the release workflow keeps the notes before `## Image` and rewrites the image block with the current image reference, the cosign signature verification command, and the [Verifying images](https://docs.resolay.com/verifying-images) link. List every item the release deprecates or removes, and every entry that `packages/schema/api-breaking-acknowledged.json` holds for the previous release tag. Those entries no longer apply after this release, and the API check fails until the next pull request deletes them. After the first release that contains `packages/mcp/tools.json`, also delete `packages/mcp/tools.v0.4.0.json`, its fallback entry in `scripts/api-check.ts`, the test of that pinned fallback in `scripts/api-check.test.ts`, and the snapshot's exclusion in `biome.json`. [API stability](https://docs.resolay.com/api-stability) describes the rules.
 
 Publishing runs one job at a time, with room for up to 100 pending publish jobs. The highest release tag check decides which job can move the image tags.
 
@@ -49,7 +49,7 @@ Publishing runs one job at a time, with room for up to 100 pending publish jobs.
 | `ghcr.io/resolay/resolay:main`          | every push to main | the head of `main`, not a release |
 | `ghcr.io/resolay/resolay:sha-<7 chars>` | every push to main | that commit on `main`             |
 
-Images are built for `linux/amd64` and `linux/arm64`. Release images are signed with cosign and carry an SBOM and a provenance attestation for each platform. The `main` and `sha-<7 chars>` images are not signed. [Verifying images](docs/verifying-images.md) has the commands and names the early releases that are `linux/amd64` only and unsigned.
+Images are built for `linux/amd64` and `linux/arm64`. Release images are signed with cosign and carry an SBOM and a provenance attestation for each platform. The `main` and `sha-<7 chars>` images are not signed. [Verifying images](https://docs.resolay.com/verifying-images) has the commands and names the early releases that are `linux/amd64` only and unsigned.
 
 Pin `X.Y.Z`, or `X.Y` to take patches, rather than `latest`. A new minor version can carry a breaking change or a migration, and `latest` moves to it without notice. `docker/compose.yaml` names `latest`, so set the tag you want there.
 
