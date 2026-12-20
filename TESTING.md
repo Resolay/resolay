@@ -7,6 +7,10 @@ Two scripts use a Resolay server the way an agent does, through the API and a we
 
 CI runs both against the compose stack on one host, the outage test with a one-minute outage.
 
+## Formal models
+
+Run `pnpm formal` from the repository root to check bounded models of task handoffs, event ordering, task graphs, and inbox updates. See [the model guide](formal/README.md) for setup, invariants, and counterexamples.
+
 ## Agent end-to-end test across two hosts
 
 The server host runs the compose stack. The agent host runs `scripts/agent-e2e.ts`, which acts for the people and the agents and receives the agents' webhooks. The two hosts connect across the public internet or a separate network.
