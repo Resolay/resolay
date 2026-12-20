@@ -68,7 +68,10 @@ test("only the deploy job runs in the docs environment", () => {
     name: "docs",
     url: "https://docs.resolay.com",
   });
-  expect(workflow.jobs.build.environment).toBeUndefined();
+  const environmentJobs = Object.entries(workflow.jobs)
+    .filter(([, job]) => job.environment !== undefined)
+    .map(([jobId]) => jobId);
+  expect(environmentJobs).toEqual(["deploy"]);
 });
 
 test("the build job dry-runs Wrangler without secrets", () => {
@@ -110,6 +113,7 @@ test("Cloudflare secrets occur only in the deploy script step environment", () =
     /secrets\.CLOUDFLARE_(?:API_TOKEN|ACCOUNT_ID)/.test(JSON.stringify(step)),
   );
   expect(secretSteps).toHaveLength(1);
+  expect(workflow.jobs.deploy.steps).toContain(secretSteps[0]);
   expect(secretSteps[0]?.name).toBe("Deploy documentation");
   expect(secretSteps[0]?.run).toBe("bash scripts/deploy-docs.sh");
   expect(secretSteps[0]?.env).toEqual({
