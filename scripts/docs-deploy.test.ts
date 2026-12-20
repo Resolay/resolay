@@ -69,7 +69,9 @@ test("only the deploy job runs in the docs environment", () => {
     url: "https://docs.resolay.com",
   });
   const environmentJobs = Object.entries(workflow.jobs)
-    .filter(([, job]) => job.environment !== undefined)
+    .filter(
+      ([, job]) => (job as { environment?: unknown }).environment !== undefined,
+    )
     .map(([jobId]) => jobId);
   expect(environmentJobs).toEqual(["deploy"]);
 });
