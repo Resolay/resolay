@@ -23,7 +23,10 @@ import { liveGrant } from "./clients.ts";
 import { isRegisteredRedirectUri } from "./redirect-uri.ts";
 
 export type StoredPolicy = WorkspaceSettings["oauthClientPolicy"];
-type RegistrationConfig = { oauthClientRegistration: boolean };
+type RegistrationConfig = {
+  oauthClientRegistration: boolean;
+  oauthSignIn: boolean;
+};
 type PolicyClient = { registration: OAuthClientSource; disabled: boolean };
 type Approval = { disabledAt: Date | null; redirectUris: readonly string[] };
 
@@ -95,7 +98,9 @@ export function registrationOpen(
   config: RegistrationConfig,
   policy: StoredPolicy,
 ): boolean {
-  return config.oauthClientRegistration && policy === "any";
+  return (
+    config.oauthSignIn && config.oauthClientRegistration && policy === "any"
+  );
 }
 
 export async function describeOAuthClientPolicy(

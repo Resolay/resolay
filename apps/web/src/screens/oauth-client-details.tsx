@@ -7,8 +7,7 @@ export function localRedirect(uri: string): boolean {
   const { protocol, hostname } = new URL(uri);
   return (
     protocol.slice(0, -1).includes(".") ||
-    (protocol === "http:" &&
-      ["127.0.0.1", "[::1]", "localhost"].includes(hostname))
+    ["127.0.0.1", "[::1]", "localhost"].includes(hostname)
   );
 }
 

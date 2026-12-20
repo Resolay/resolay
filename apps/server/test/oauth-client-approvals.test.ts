@@ -226,12 +226,14 @@ test("clientAllowed requires an enabled client and scopes document approvals to 
   }
 });
 
-test("registration opens only when configured and the stored mode is any", () => {
-  for (const oauthClientRegistration of [false, true]) {
-    for (const mode of ["any", "registeredOnly"] as const) {
-      expect(registrationOpen({ oauthClientRegistration }, mode)).toBe(
-        oauthClientRegistration && mode === "any",
-      );
+test("registration opens only when sign-in is available, configured and the stored mode is any", () => {
+  for (const oauthSignIn of [false, true]) {
+    for (const oauthClientRegistration of [false, true]) {
+      for (const mode of ["any", "registeredOnly"] as const) {
+        expect(
+          registrationOpen({ oauthSignIn, oauthClientRegistration }, mode),
+        ).toBe(oauthSignIn && oauthClientRegistration && mode === "any");
+      }
     }
   }
 });

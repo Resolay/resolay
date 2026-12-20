@@ -58,6 +58,30 @@ test("an admin sees that dynamic client registration is on and cannot change it 
   ).toHaveCount(0);
 });
 
+test("configured registration is off while OAuth sign-in is unavailable", async ({
+  page,
+}) => {
+  await signIn(page, admin);
+  await page.route("**/api/v1/admin/oauth-client-policy", async (route) => {
+    const response = await route.fetch();
+    const policy = await response.json();
+    await route.fulfill({
+      response,
+      json: {
+        ...policy,
+        dynamicRegistration: { configured: true, accepting: false },
+      },
+    });
+  });
+  await page.goto("/settings/api");
+  await expect(
+    page.getByText(
+      "Off. The server sets RESOLAY_OAUTH_CLIENT_REGISTRATION=on, but OAuth sign-in needs an https public URL, so MCP clients cannot register. Dynamic client registration is deprecated in the MCP authorization specification revision 2026-07-28.",
+      { exact: true },
+    ),
+  ).toBeVisible();
+});
+
 test("an admin copies a new client secret once, sees its connection, and disables it", async ({
   page,
   context,
@@ -212,16 +236,17 @@ test("a public client shows a warning for each local redirect in its form and de
   await redirects.fill(
     [
       "http://127.0.0.1:33418/callback",
+      "https://localhost/callback",
       "com.example.app:/callback",
       "https://client.example.test/callback",
     ].join("\n"),
   );
-  await expect(dialog.getByText(localRedirectWarning)).toHaveCount(2);
+  await expect(dialog.getByText(localRedirectWarning)).toHaveCount(3);
   const registered = answered(page, "POST", clientsEndpoint);
   await dialog.getByRole("button", { name: "Register", exact: true }).click();
   expect((await registered).status()).toBe(201);
   await expect(page.getByRole("heading", { name })).toBeVisible();
-  await expect(page.getByText(localRedirectWarning)).toHaveCount(2);
+  await expect(page.getByText(localRedirectWarning)).toHaveCount(3);
   await expect(page.getByRole("status", { name: "Client secret" })).toHaveCount(
     0,
   );

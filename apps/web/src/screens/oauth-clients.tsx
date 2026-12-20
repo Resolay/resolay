@@ -153,11 +153,11 @@ export function OAuthClientsSection() {
 
 function DynamicRegistrationStatus() {
   const {
-    data: { dynamicRegistration },
+    data: { dynamicRegistration, registeredClientsOnly },
   } = useSuspenseQuery(oauthClientPolicyQuery);
-  const on = dynamicRegistration.accepting;
-  const paused = dynamicRegistration.configured && !on;
-  const status = on ? "On" : paused ? "Paused" : "Off";
+  const { configured, accepting } = dynamicRegistration;
+  const paused = configured && registeredClientsOnly;
+  const status = accepting ? "On" : paused ? "Paused" : "Off";
   return (
     <div className="grid gap-1">
       <dl className="flex items-center gap-2 text-[13px]">
@@ -165,11 +165,13 @@ function DynamicRegistrationStatus() {
         <dd>{status}</dd>
       </dl>
       <p className="text-xs text-ink-muted">
-        {on
+        {accepting
           ? "On. MCP clients may register themselves at /oauth/register without signing in, because the server sets RESOLAY_OAUTH_CLIENT_REGISTRATION=on. Dynamic client registration is deprecated in the MCP authorization specification revision 2026-07-28. To turn it off, remove the variable and restart the server; clients that already registered keep working."
           : paused
             ? "Paused. The server sets RESOLAY_OAUTH_CLIENT_REGISTRATION=on, but registration does not accept while only OAuth clients allowed by an admin may sign in. Dynamic client registration is deprecated in the MCP authorization specification revision 2026-07-28."
-            : "Off. MCP clients cannot register themselves at /oauth/register. Dynamic client registration is deprecated in the MCP authorization specification revision 2026-07-28; MCP clients use a client ID metadata document instead. To turn it on, set RESOLAY_OAUTH_CLIENT_REGISTRATION=on and restart the server."}
+            : configured
+              ? "Off. The server sets RESOLAY_OAUTH_CLIENT_REGISTRATION=on, but OAuth sign-in needs an https public URL, so MCP clients cannot register. Dynamic client registration is deprecated in the MCP authorization specification revision 2026-07-28."
+              : "Off. MCP clients cannot register themselves at /oauth/register. Dynamic client registration is deprecated in the MCP authorization specification revision 2026-07-28; MCP clients use a client ID metadata document instead. To turn it on, set RESOLAY_OAUTH_CLIENT_REGISTRATION=on and restart the server."}
       </p>
     </div>
   );
