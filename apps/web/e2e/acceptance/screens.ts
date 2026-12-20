@@ -123,24 +123,28 @@ export function appliesTo(
 
 type SignedInState = Awaited<ReturnType<BrowserContext["storageState"]>>;
 
-const signedInStates = new Map<PersonaId, Promise<SignedInState>>();
+type Credentials = { email: string; password: string };
+
+export type Visitor = Viewer | Credentials;
+
+const signedInStates = new Map<string, Promise<SignedInState>>();
 
 function signedInState(
   browser: Browser,
-  persona: PersonaId,
+  credentials: Credentials,
 ): Promise<SignedInState> {
-  const known = signedInStates.get(persona);
+  const known = signedInStates.get(credentials.email);
   if (known !== undefined) return known;
   const state = (async () => {
     const context = await browser.newContext({ baseURL: serverUrl.origin });
     try {
-      await signIn(await context.newPage(), personas[persona]);
+      await signIn(await context.newPage(), credentials);
       return await context.storageState();
     } finally {
       await context.close();
     }
   })();
-  signedInStates.set(persona, state);
+  signedInStates.set(credentials.email, state);
   return state;
 }
 
@@ -165,7 +169,7 @@ export async function showScreen(
 export async function openPageAs(
   browser: Browser,
   look: Look,
-  viewer: Viewer,
+  viewer: Visitor,
 ): Promise<{ context: BrowserContext; page: Page }> {
   const context = await browser.newContext({
     baseURL: serverUrl.origin,
@@ -178,7 +182,12 @@ export async function openPageAs(
     permissions: ["notifications"],
     ...(viewer === "signedOut"
       ? {}
-      : { storageState: await signedInState(browser, viewer) }),
+      : {
+          storageState: await signedInState(
+            browser,
+            typeof viewer === "string" ? personas[viewer] : viewer,
+          ),
+        }),
   });
   await fromItsOwnAddress(context);
   return { context, page: await context.newPage() };

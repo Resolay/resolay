@@ -11,12 +11,8 @@ import {
   sizes,
   zoomedWindows,
 } from "./acceptance/screens.ts";
-import {
-  personas,
-  seedAcceptanceWorld,
-  type World,
-} from "./acceptance/world.ts";
-import { signedInApi } from "./api.ts";
+import { seedAcceptanceWorld, type World } from "./acceptance/world.ts";
+import { newReader, workspace } from "./people.ts";
 import { expect, type Locator, test } from "./test.ts";
 
 let world: World;
@@ -123,7 +119,7 @@ test("display menu stays inside the viewport and scrolls to its actions", async 
 test("at 200% zoom of a 1440x900 window a status menu longer than the window stays inside it, and End reaches the last status, which shows whole and Enter sets", async ({
   browser,
 }) => {
-  const api = await signedInApi(personas.viewer);
+  const { api } = await workspace();
   const key = `M${randomBytes(3).toString("hex").toUpperCase()}`;
   const project = await api.request(createProjectRoute, {
     body: { key, name: `Long menus ${key}` },
@@ -142,10 +138,11 @@ test("at 200% zoom of a 1440x900 window a status menu longer than the window sta
   const { task } = await api.request(createTaskRoute, {
     body: { projectId: project.id, title: "Walk the review rounds" },
   });
+  const member = await newReader(api, project);
   const { context, page } = await openPageAs(
     browser,
     { ...zoomedWindows["1440x900"], colorScheme: "light" },
-    "viewer",
+    member.credentials,
   );
   try {
     await page.goto(`/tasks/${task.identifier}`);

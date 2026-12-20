@@ -9,6 +9,7 @@ import {
   createTokenRoute,
   deleteInviteRoute,
   listAgentsRoute,
+  listCommentsRoute,
   listInvitesRoute,
   listLabelsRoute,
   listNotificationsRoute,
@@ -23,6 +24,7 @@ import {
   type Scope,
   setProjectMemberRoute,
   subscribeToTaskRoute,
+  type TaskIdentifier,
   updateNotificationRoute,
   updateTaskRoute,
 } from "@resolay/schema";
@@ -99,9 +101,11 @@ type Holding = {
   handoffNote?: string;
 };
 
+type Comment = { by: Teller; comment: string };
+
 type Step =
   | { by: Teller; change: Holding }
-  | { by: Teller; comment: string }
+  | Comment
   | { by: "agent"; progress: string }
   | { by: Exclude<Teller, "agent">; subscribe: true };
 
@@ -112,7 +116,7 @@ type Story = {
   createdBy: Exclude<Teller, "agent">;
   opening: Holding & { status: StatusName; priority: Priority };
   labels?: readonly LabelName[];
-  steps?: readonly Step[];
+  steps?: readonly [...Step[], Comment];
   readByViewer?: true;
 };
 
@@ -375,6 +379,32 @@ export async function seedAcceptanceWorld(): Promise<World> {
     return task.identifier;
   }
 
+  async function toldInFull(
+    identifier: TaskIdentifier,
+    story: Story,
+  ): Promise<string> {
+    const said = (
+      await viewerApi.requestAll(listCommentsRoute, {
+        params: { ref: identifier },
+      })
+    )
+      .filter((comment) => comment.type !== "handoff")
+      .map((comment) => `${comment.authorId} said ${comment.body}`);
+    const meant = (story.steps ?? []).flatMap((step) => {
+      if ("comment" in step)
+        return [`${actorIds[step.by]} said ${step.comment}`];
+      if ("progress" in step)
+        return [`${actorIds.agent} said ${step.progress}`];
+      return [];
+    });
+    if (said.join("\n") !== meant.join("\n")) {
+      throw new Error(
+        `${identifier} "${story.title}" was told only in part: it holds the comments ${JSON.stringify(said)}, not ${JSON.stringify(meant)}. Each story ends with a comment, so one that stopped part way lacks at least that one. Seed the acceptance workspace into a fresh database.`,
+      );
+    }
+    return identifier;
+  }
+
   const told = new Map(
     (
       await viewerApi.requestAll(listTasksRoute, {
@@ -384,7 +414,11 @@ export async function seedAcceptanceWorld(): Promise<World> {
   );
   const tasks = {} as Record<StoryId, string>;
   for (const story of stories) {
-    tasks[story.id] = told.get(story.title) ?? (await tell(story));
+    const identifier = told.get(story.title);
+    tasks[story.id] =
+      identifier === undefined
+        ? await tell(story)
+        : await toldInFull(identifier, story);
   }
 
   const keys = await viewerApi.requestAll(listTokensRoute, {

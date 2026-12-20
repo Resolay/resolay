@@ -3,9 +3,7 @@ import {
   createProjectRoute,
   createTaskRoute,
   listNotificationsRoute,
-  meRoute,
   type Project,
-  setProjectMemberRoute,
 } from "@resolay/schema";
 import type { Client } from "@resolay/sdk";
 import {
@@ -21,15 +19,15 @@ import {
   type Screen,
   screens,
   sizes,
-  type Viewer,
+  type Visitor,
 } from "./acceptance/screens.ts";
 import {
   personas,
   seedAcceptanceWorld,
   type World,
 } from "./acceptance/world.ts";
-import { signedInApi } from "./api.ts";
 import { workspaceName } from "./instance.ts";
+import { newReader, type Reader, workspace } from "./people.ts";
 import { test as base, expect, type Locator, type Page } from "./test.ts";
 
 type TabScope = { kind: "page" } | { kind: "dialog"; name: string };
@@ -179,7 +177,7 @@ class KeyboardOnly {
 type Size = "desktop" | "narrow";
 
 type Start = { size?: Size } & (
-  | { at: string; as?: Viewer }
+  | { at: string; as?: Visitor }
   | { screen: Screen }
 );
 
@@ -266,29 +264,28 @@ function suffix() {
   return randomBytes(3).toString("hex").toUpperCase();
 }
 
-async function drillProject(): Promise<{ api: Client; project: Project }> {
-  const api = await signedInApi(personas.viewer);
+async function drillProject(): Promise<{
+  admin: Client;
+  project: Project;
+  driller: Reader;
+}> {
+  const { api } = await workspace();
   const key = `K${suffix()}`;
   const project = await api.request(createProjectRoute, {
     body: { key, name: `Drills ${key}` },
   });
-  return { api, project };
+  return { admin: api, project, driller: await newReader(api, project) };
 }
 
-async function notificationsForTheViewer(count: number): Promise<string[]> {
-  const { api: viewerApi, project } = await drillProject();
-  const memberApi = await signedInApi(personas.member);
-  const viewer = await viewerApi.request(meRoute);
-  const member = await memberApi.request(meRoute);
-  await viewerApi.request(setProjectMemberRoute, {
-    params: { key: project.key, actorId: member.id },
-    body: { role: "member" },
-  });
+async function notificationsForADriller(
+  count: number,
+): Promise<{ driller: Reader; titles: string[] }> {
+  const { admin, project, driller } = await drillProject();
   const titles: string[] = [];
   for (let index = 0; index < count; index++) {
     const title = `Check the gutter ${index + 1} ${suffix()}`;
-    await memberApi.request(createTaskRoute, {
-      body: { projectId: project.id, title, assigneeId: viewer.id },
+    await admin.request(createTaskRoute, {
+      body: { projectId: project.id, title, assigneeId: driller.user.id },
     });
     titles.push(title);
   }
@@ -296,7 +293,7 @@ async function notificationsForTheViewer(count: number): Promise<string[]> {
     .poll(
       async () =>
         (
-          await viewerApi.requestAll(listNotificationsRoute, {
+          await driller.api.requestAll(listNotificationsRoute, {
             query: { limit: 200 },
           })
         )
@@ -305,7 +302,7 @@ async function notificationsForTheViewer(count: number): Promise<string[]> {
       { timeout: 15_000 },
     )
     .toBe(count);
-  return titles;
+  return { driller, titles };
 }
 
 function screenOf(id: string): Screen {
@@ -481,11 +478,14 @@ test("below 1024 pixels Tab reaches a task's Properties toggle, Enter opens the 
 test("C on a focused row opens New task with the title focused, Tab moves through Description, Status, Priority, Assignee, Discard, Cancel and Create task, and Enter on Create task creates the task, opens it and focuses its title", async ({
   openByKeyboard,
 }) => {
-  const { api, project } = await drillProject();
-  await api.request(createTaskRoute, {
+  const { project, driller } = await drillProject();
+  await driller.api.request(createTaskRoute, {
     body: { projectId: project.id, title: `Sort the seed packets ${suffix()}` },
   });
-  const keys = await openByKeyboard({ at: `/projects/${project.key}` });
+  const keys = await openByKeyboard({
+    as: driller.credentials,
+    at: `/projects/${project.key}`,
+  });
   await keys.focusFirstRow();
   await keys.press("c");
   const composer = keys.screen.getByRole("dialog", { name: "New task" });
@@ -582,7 +582,8 @@ test("Ctrl+K and Meta+K open the command menu with the search focused, Tab and S
 test("a command or New task that opens a page focuses that page's heading, whether it was opened from its shell button, which keeps focus when Escape dismisses it, or by Ctrl+K or C with nothing focused", async ({
   openByKeyboard,
 }) => {
-  const { project } = await drillProject();
+  const { project, driller } = await drillProject();
+  const as = driller.credentials;
   const projectPage = `/projects/${project.key}`;
   const taskPage = new RegExp(`/tasks/${project.key}-\\d+$`);
   const heading = (keys: KeyboardOnly, name: string) =>
@@ -590,7 +591,7 @@ test("a command or New task that opens a page focuses that page's heading, wheth
   const nothingFocused = (keys: KeyboardOnly) =>
     expect(keys.screen.locator("body")).toBeFocused();
 
-  const fromButtons = await openByKeyboard({ at: "/my-tasks/assigned" });
+  const fromButtons = await openByKeyboard({ as, at: "/my-tasks/assigned" });
   const menuButton = fromButtons.screen.getByRole("button", {
     name: "Command menu",
   });
@@ -629,7 +630,7 @@ test("a command or New task that opens a page focuses that page's heading, wheth
   await fromButtons.expectAt(taskPage);
   await fromButtons.expectFocusOn(heading(fromButtons, fromButton));
 
-  const fromKeys = await openByKeyboard({ at: projectPage });
+  const fromKeys = await openByKeyboard({ as, at: projectPage });
   await expect(heading(fromKeys, project.name)).toBeVisible();
   await nothingFocused(fromKeys);
   await fromKeys.press("Control+k");
@@ -643,7 +644,7 @@ test("a command or New task that opens a page focuses that page's heading, wheth
   await fromKeys.expectOn("/inbox", "Inbox");
   await fromKeys.expectFocusOn(heading(fromKeys, "Inbox"));
 
-  const fromC = await openByKeyboard({ at: projectPage });
+  const fromC = await openByKeyboard({ as, at: projectPage });
   await expect(heading(fromC, project.name)).toBeVisible();
   await nothingFocused(fromC);
   await fromC.press("c");
@@ -662,11 +663,17 @@ test("a command or New task that opens a page focuses that page's heading, wheth
 test("in the Inbox J reaches the newest notification, U marks it read and unread, H opens Snooze and Enter on 1 hour snoozes it onto the next one, and Backspace archives a notification and focuses its neighbor", async ({
   openByKeyboard,
 }) => {
-  const [oldest, middle, newest] = await notificationsForTheViewer(3);
+  const {
+    driller,
+    titles: [, oldest, middle, newest],
+  } = await notificationsForADriller(4);
   if (oldest === undefined || middle === undefined || newest === undefined) {
-    throw new Error("Three notifications were created");
+    throw new Error("Four notifications were created");
   }
-  const keys = await openByKeyboard({ at: "/inbox" });
+  const keys = await openByKeyboard({
+    as: driller.credentials,
+    at: "/inbox",
+  });
   const list = keys.screen.getByRole("list", { name: "Notifications" });
   const row = (title: string) => list.getByRole("link", { name: title });
   await expect(row(oldest)).toBeVisible();
