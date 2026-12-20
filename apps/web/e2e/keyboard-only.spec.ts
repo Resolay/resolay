@@ -141,6 +141,10 @@ class KeyboardOnly {
     ).toEqual([]);
     const backward = await this.#walk("Shift+Tab", limit);
     expect(backward.ended, endsRight("Shift+Tab")).toBe(ending);
+    expect(
+      backward.stops.flatMap(({ missingIndicator }) => missingIndicator ?? []),
+      "focus stops that Shift+Tab reaches without a visible focus indicator",
+    ).toEqual([]);
     const [start, ...rest] = forward.stops;
     const reversed =
       scope.kind === "page"
@@ -803,12 +807,34 @@ test("the page Tab walk passes a page that Tab and Shift+Tab move out of, and fa
   );
 });
 
-test("the focus check accepts a focus ring on a control or on its drawn ::after, names a control whose only shadow shows without focus too, whose focus shadow is transparent, whose focus ring is on a ::before that is not drawn, or that lies outside the viewport, and leaves a focused radio checked", async ({
+test("the page Tab walk fails a page whose controls show focus when Tab reaches them but not when Shift+Tab does", async ({
+  page,
+}) => {
+  const keys = new KeyboardOnly(page);
+  await page.setContent(`
+    <title>Three buttons</title>
+    <style>
+      button:focus-visible { outline: 2px solid #184c8d; }
+      .back button:focus-visible { outline: none; }
+    </style>
+    <button>One</button><button>Two</button><button>Three</button>
+    <script>
+      addEventListener("keydown", (event) => {
+        document.body.classList.toggle("back", event.key === "Tab" && event.shiftKey);
+      });
+    </script>
+  `);
+  await expect(keys.expectTabOrder({ kind: "page" })).rejects.toThrow(
+    "focus stops that Shift+Tab reaches without a visible focus indicator",
+  );
+});
+
+test("the focus check accepts a focus ring on a control or on its drawn ::after and a shadow ring that fades in, names a control whose only shadow shows without focus too, also when a :first-child or [name] selector draws it, whose focus shadow is transparent, whose focus ring is on a ::before that is not drawn, or that lies outside the viewport, and leaves focus, a checked radio and a text selection as they were", async ({
   page,
 }) => {
   await page.setContent(`
     <style>
-      button { position: relative; box-shadow: 0 1px 3px rgb(0 0 0 / 0.4); }
+      button { position: relative; box-shadow: 0 1px 3px rgb(0 0 0 / 0.4); transition: box-shadow 1s, outline-color 1s; }
       button:focus-visible { outline: none; }
       .ring:focus-visible { outline: 2px solid #184c8d; outline-offset: 2px; }
       .drawn::after { content: ""; position: absolute; inset: 0; }
@@ -816,32 +842,71 @@ test("the focus check accepts a focus ring on a control or on its drawn ::after,
       .clear:focus-visible { box-shadow: 0 0 0 3px transparent; }
       .away { position: absolute; left: -500px; }
       .away:focus-visible { outline: 2px solid #184c8d; }
+      .first:first-child, .named[name], .glow:focus-visible { box-shadow: 0 0 0 3px #184c8d; }
     </style>
     <button class="ring">Focus ring</button>
     <button class="drawn">Ring drawn after</button>
+    <button class="glow">Shadow ring that fades in</button>
     <button>Permanent shadow</button>
     <button class="clear">Clear shadow</button>
     <button class="undrawn">Ring on nothing</button>
     <button class="away">Off screen</button>
+    <p><button class="first">First child shadow</button> <span>beside it</span></p>
+    <button class="named" name="kept">Named shadow</button>
     <form>
       <input type="radio" name="choice" aria-label="Other choice">
       <input type="radio" name="choice" aria-label="Chosen" class="ring" checked>
+      <input aria-label="Draft" class="ring" value="Water the ferns">
     </form>
   `);
   const missing: (string | null)[] = [];
-  for (let press = 0; press < 7; press++) {
+  const stillFocused: (string | null)[] = [];
+  for (let press = 0; press < 11; press++) {
     await page.keyboard.press("Tab");
+    const before = await page.evaluate(
+      () => document.activeElement?.outerHTML ?? null,
+    );
     missing.push((await page.evaluate(activeFocusStop)).missingIndicator);
+    stillFocused.push(
+      await page.evaluate(
+        (was) =>
+          document.activeElement?.outerHTML === was &&
+          document.activeElement.matches(":focus-visible")
+            ? null
+            : `${was} lost focus`,
+        before,
+      ),
+    );
   }
   expect(missing).toEqual([
+    null,
     null,
     null,
     expect.stringContaining('"Permanent shadow" shows no visible outline'),
     expect.stringContaining('"Clear shadow" shows no visible outline'),
     expect.stringContaining('"Ring on nothing" shows no visible outline'),
     expect.stringContaining('"Off screen" is not visible in the viewport'),
+    expect.stringContaining('"First child shadow" shows no visible outline'),
+    expect.stringContaining('"Named shadow" shows no visible outline'),
+    null,
     null,
   ]);
+  expect(stillFocused, "every checked control keeps its focus").toEqual(
+    Array(11).fill(null),
+  );
+  const draft = page.getByRole("textbox", { name: "Draft" });
+  await expect(draft).toBeFocused();
+  expect(
+    await draft.evaluate((field: HTMLInputElement) => [
+      field.value,
+      field.selectionStart,
+      field.selectionEnd,
+    ]),
+  ).toEqual(["Water the ferns", 0, "Water the ferns".length]);
+  await page.keyboard.press("Shift+Tab");
   await expect(page.getByRole("radio", { name: "Chosen" })).toBeFocused();
   await expect(page.getByRole("radio", { name: "Chosen" })).toBeChecked();
+  await expect(
+    page.getByRole("radio", { name: "Other choice" }),
+  ).not.toBeChecked();
 });

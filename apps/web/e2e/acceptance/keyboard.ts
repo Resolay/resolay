@@ -116,15 +116,57 @@ export function activeFocusStop(): FocusStop {
     });
   }
 
-  const whenFocused = indicators(focused);
-  const unfocused = focused.cloneNode(false) as Element;
-  unfocused.removeAttribute("name");
-  focused.after(unfocused);
+  const target = focused as HTMLElement;
+  const still = new CSSStyleSheet();
+  still.replaceSync("*, *::before, *::after { transition: none !important; }");
+  const sheets = document.adoptedStyleSheets;
+  document.adoptedStyleSheets = [...sheets, still];
+  const focusEvents = ["focus", "blur", "focusin", "focusout"];
+  const unseen = (event: Event) => event.stopImmediatePropagation();
+  for (const type of focusEvents) addEventListener(type, unseen, true);
+  const selection = document.getSelection();
+  const ranges =
+    selection === null || !target.isContentEditable
+      ? []
+      : Array.from({ length: selection.rangeCount }, (_, index) =>
+          selection.getRangeAt(index),
+        );
+  const field =
+    target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement
+      ? target
+      : null;
+  const caret =
+    field === null
+      ? null
+      : ([
+          field.selectionStart,
+          field.selectionEnd,
+          field.selectionDirection,
+        ] as const);
+  let whenFocused: string[];
   let withoutFocus: string[];
   try {
-    withoutFocus = indicators(unfocused);
+    whenFocused = indicators(target);
+    target.blur();
+    withoutFocus =
+      document.activeElement === target ? whenFocused : indicators(target);
+    target.focus({ preventScroll: true, focusVisible: true } as FocusOptions);
+    if (field !== null && caret !== null && caret[0] !== null) {
+      field.setSelectionRange(caret[0], caret[1], caret[2] ?? undefined);
+    }
+    if (ranges.length > 0 && selection !== null) {
+      selection.removeAllRanges();
+      for (const range of ranges) selection.addRange(range);
+    }
   } finally {
-    unfocused.remove();
+    for (const type of focusEvents) removeEventListener(type, unseen, true);
+    document.adoptedStyleSheets = sheets;
+  }
+  if (document.activeElement !== target || !target.matches(":focus-visible")) {
+    return {
+      ...stop,
+      missingIndicator: `${element} lost its focus or :focus-visible while the check looked at it without focus`,
+    };
   }
   return whenFocused.some((each) => !withoutFocus.includes(each))
     ? { ...stop, missingIndicator: null }
