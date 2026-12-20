@@ -296,8 +296,8 @@ export async function grantOfToken(
     .select(grantFields)
     .from(oauthGrant)
     .where(
-      sql`EXISTS (SELECT 1 FROM ${oauthRefreshToken} WHERE ${oauthRefreshToken.grantId} = ${oauthGrant.id} AND ${oauthRefreshToken.hash} = ${hash})
-        OR EXISTS (SELECT 1 FROM ${apiToken} WHERE ${apiToken.grantId} = ${oauthGrant.id} AND ${apiToken.hash} = ${hash})`,
+      sql`${oauthGrant.id} IN (SELECT ${oauthRefreshToken.grantId} FROM ${oauthRefreshToken} WHERE ${oauthRefreshToken.hash} = ${hash}
+        UNION ALL SELECT ${apiToken.grantId} FROM ${apiToken} WHERE ${apiToken.hash} = ${hash} AND ${apiToken.grantId} IS NOT NULL)`,
     );
   return row ? grantOf(row) : null;
 }
