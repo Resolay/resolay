@@ -935,7 +935,7 @@ async function singleSignOnRequest(
       [userId, providerId, subject],
     );
   }
-  return () =>
+  const request = () =>
     completeSso(database(workspace.pool), {
       provider: {
         id: providerId,
@@ -954,6 +954,7 @@ async function singleSignOnRequest(
       intent: { kind: "sign-in" },
       client: { ip: null, userAgent: null },
     });
+  return { providerId, subject, request };
 }
 
 test.each([
@@ -989,12 +990,13 @@ test.each([
         method === "linked single sign-on identity" ||
         method === "verified single sign-on email"
       ) {
-        return singleSignOnRequest(
+        const { request } = await singleSignOnRequest(
           workspace,
           mia.id,
           email,
           method === "linked single sign-on identity",
         );
+        return request;
       }
       const { secret, recoveryCodes } = await enroll(
         workspace,
@@ -1065,7 +1067,7 @@ test.each([
   },
 );
 
-test("a sign-in link that expires while waiting for the account lock is refused", async () => {
+test("a sign-in link live at transaction start can be used after it expires while waiting for the account lock", async () => {
   const workspace = await clockedWorkspace();
   const userId = await adminId(workspace);
   const token = await issueSignInLink(database(workspace.pool), userId);
@@ -1080,11 +1082,11 @@ test("a sign-in link that expires while waiting for the account lock is refused"
         WHERE user_id = ${userId} AND pid = ${waitingPid}
       `),
   });
-  refusedWith(signedIn, 404, "not-found");
+  expect(signedIn.status, JSON.stringify(signedIn.body)).toBe(200);
   expect(await auditRows(workspace, "login")).toContainEqual({
-    outcome: "failure",
+    outcome: "success",
     user_id: userId,
-    detail: { via: "sign-in-link", reason: "expired" },
+    detail: { via: "sign-in-link" },
   });
 });
 
@@ -1092,7 +1094,7 @@ test("a single sign-on identity unlinked while sign-in waited for the account lo
   const workspace = await clockedWorkspace();
   const email = "mia@example.test";
   const mia = await addUser(workspace, "mia", "member", email);
-  const request = await singleSignOnRequest(workspace, mia.id, email, true);
+  const { request } = await singleSignOnRequest(workspace, mia.id, email, true);
   const signedIn = await requestDuringChange(workspace, {
     lock: (tx) => lockUserAccount(tx, mia.id),
     request,
@@ -1100,6 +1102,85 @@ test("a single sign-on identity unlinked while sign-in waited for the account lo
       tx.execute(sql`DELETE FROM user_identity WHERE user_id = ${mia.id}`),
   });
   expect(signedIn).toEqual({ outcome: "denied", reason: "response-refused" });
+});
+
+test.each([true, false])(
+  "a member promoted while single sign-on waits may sign in only if the identity is already linked (%s)",
+  async (linked) => {
+    const workspace = await clockedWorkspace();
+    const email = "mia@example.test";
+    const mia = await addUser(workspace, "mia", "member", email);
+    const { providerId, subject, request } = await singleSignOnRequest(
+      workspace,
+      mia.id,
+      email,
+      false,
+    );
+    const signedIn = await requestDuringChange(workspace, {
+      lock: (tx) => lockUserAccount(tx, mia.id),
+      request,
+      beforeCommit: async (tx) => {
+        if (linked) {
+          await tx.execute(sql`
+            INSERT INTO user_identity (user_id, provider_id, subject)
+            VALUES (${mia.id}, ${providerId}, ${subject})
+          `);
+        }
+        await tx.execute(
+          sql`UPDATE app_user SET role = 'admin' WHERE actor_id = ${mia.id}`,
+        );
+      },
+    });
+    if (!linked) {
+      expect(signedIn).toEqual({
+        outcome: "denied",
+        reason: "link-from-settings",
+      });
+      return;
+    }
+    expect(signedIn).toMatchObject({ outcome: "signed-in", userId: mia.id });
+    expect(await auditRows(workspace, "ssoLogin")).toEqual([
+      {
+        outcome: "success",
+        user_id: mia.id,
+        detail: { email, subject, decision: "known-identity" },
+      },
+    ]);
+    const { rows } = await workspace.pool.query(
+      "SELECT last_login_at IS NOT NULL AS used FROM user_identity WHERE provider_id = $1",
+      [providerId],
+    );
+    expect(rows).toEqual([{ used: true }]);
+  },
+);
+
+test("email-based single sign-on is refused and audited if its provider is deleted while sign-in waits", async () => {
+  const workspace = await clockedWorkspace();
+  const email = "mia@example.test";
+  const mia = await addUser(workspace, "mia", "member", email);
+  const { providerId, subject, request } = await singleSignOnRequest(
+    workspace,
+    mia.id,
+    email,
+    false,
+  );
+  const signedIn = await requestDuringChange(workspace, {
+    lock: (tx) =>
+      tx.execute(sql`DELETE FROM identity_provider WHERE id = ${providerId}`),
+    request,
+  });
+  expect(signedIn).toEqual({ outcome: "denied", reason: "provider-disabled" });
+  const { rows } = await workspace.pool.query(
+    "SELECT outcome, user_id, provider_id, detail FROM auth_audit WHERE action = 'ssoLogin'",
+  );
+  expect(rows).toEqual([
+    {
+      outcome: "denied",
+      user_id: mia.id,
+      provider_id: null,
+      detail: { email, subject, reason: "provider-disabled" },
+    },
+  ]);
 });
 
 describe("recovery codes and turning two-factor authentication off", () => {
@@ -1325,7 +1406,7 @@ test.each([
   ["DELETE", "/api/v1/me/totp", "totpDisable"],
   ["POST", "/api/v1/me/totp/recovery-codes", "recoveryCodesRegenerate"],
 ] as const)(
-  "%s %s applies the sign-in address limit across accounts",
+  "%s %s counts address failures across accounts independently of sign-in failures",
   async (method, path, action) => {
     const workspace = await clockedWorkspace();
     const mia = await addUser(workspace, "mia", "member", "mia@example.test");
@@ -1343,15 +1424,20 @@ test.each([
       right = { code: codeAt(secret, workspace.clock.now) };
     }
     const peer = visitor(1);
+    const signInPeer = visitor(2);
     await workspace.pool.query(
       `INSERT INTO auth_audit (action, outcome, user_id, ip, detail)
-       SELECT $1, 'failure', gen_random_uuid(), $2, jsonb_build_object('reason', $3::text)
-       FROM generate_series(1, $4::integer)`,
+       SELECT action, 'failure', gen_random_uuid(), ip, jsonb_build_object('reason', reason)
+       FROM (VALUES ($1::text, $2::inet, $3::text, $4::integer),
+                    ('login', $5::inet, 'password', $6::integer)) AS seeded(action, ip, reason, failures)
+       CROSS JOIN LATERAL generate_series(1, failures)`,
       [
         action,
         peer,
         checksPassword ? "password" : "totp",
         failureLimits.ip - 1,
+        signInPeer,
+        failureLimits.ip,
       ],
     );
     const attempt = (body: object, from: string) =>
@@ -1367,33 +1453,48 @@ test.each([
       user_id: mia.id,
       detail: { reason: "too-many-attempts", limit: "ip" },
     });
-    expect((await attempt(right, visitor(2))).status).toBe(
+    expect((await signIn(workspace.app, root, peer)).status).toBe(200);
+    blocked(await signIn(workspace.app, root, signInPeer));
+    expect((await attempt(right, signInPeer)).status).toBe(
       method === "DELETE" ? 204 : 200,
     );
   },
 );
 
 describe("the limit on wrong codes and wrong passwords for one account", () => {
-  test("the account failure window excludes attempts that expire while waiting for its lock", async () => {
+  test("the account failure window excludes attempts that expire during a lock wait and timestamps new failures after the wait begins", async () => {
     const workspace = await clockedWorkspace();
     const userId = await adminId(workspace);
+    let waitingAt: string | undefined;
     const sent = await requestDuringChange(workspace, {
       lock: (tx) => lockAccountFailureLimit(tx, userId),
       request: () =>
         send(workspace.app, "POST", "/api/v1/me/totp/enrollment", {
           as: workspace.admin,
-          body: { password: adminPassword },
+          body: { password: "Wrong password" },
         }),
-      beforeCommit: (tx, waitingPid) =>
-        tx.execute(sql`
+      beforeCommit: async (tx, waitingPid) => {
+        const { rows } = await tx.execute<{ waiting_at: string }>(
+          sql`SELECT clock_timestamp()::text AS waiting_at`,
+        );
+        waitingAt = one(rows).waiting_at;
+        await tx.execute(sql`
           INSERT INTO auth_audit (action, outcome, user_id, detail, at)
           SELECT 'totpEnable', 'failure', ${userId}, '{"reason":"password"}',
             xact_start - make_interval(mins => ${failureWindowMinutes}) + interval '1 microsecond'
           FROM pg_stat_activity, generate_series(1, ${accountFailureLimit}::integer)
           WHERE pid = ${waitingPid}
-        `),
+        `);
+      },
     });
-    expect(sent.status, JSON.stringify(sent.body)).toBe(200);
+    refusedWith(sent, 401, "invalid-credentials");
+    const { rows } = await workspace.pool.query(
+      `SELECT at > $2::timestamptz AS recorded_after_wait
+       FROM auth_audit WHERE user_id = $1 AND action = 'totpEnable' AND outcome = 'failure'
+       ORDER BY at DESC LIMIT 1`,
+      [userId, waitingAt],
+    );
+    expect(rows).toEqual([{ recorded_after_wait: true }]);
   });
 
   test(

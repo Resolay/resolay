@@ -110,7 +110,7 @@ export async function useSignInLink(
     .where(and(matchingToken, eq(signInLink.userId, owner.userId)))
     .returning({
       userId: signInLink.userId,
-      live: sql<boolean>`${signInLink.expiresAt} > statement_timestamp()`,
+      live: sql<boolean>`${signInLink.expiresAt} > now()`,
     });
   if (!link) return { outcome: "unknown" };
   if (!link.live) {

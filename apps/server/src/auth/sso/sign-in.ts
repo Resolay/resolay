@@ -3,6 +3,7 @@ import {
   ActorId,
   type Email,
   Handle,
+  type IdentityProviderId,
   InviteId,
   type SsoDenyReason,
   type User,
@@ -182,20 +183,22 @@ async function createSsoUser(
 
 async function apply(
   tx: Transaction,
-  decision: Resolution,
+  initialDecision: Resolution,
   request: SsoRequest,
 ): Promise<WriteWithEvents<SsoOutcome>> {
   const { provider, claims, client } = request;
+  let decision = initialDecision;
   const record = (
     result: { outcome: "success"; actorId: ActorId } | { outcome: "denied" },
     userId: ActorId | null,
     detail: Record<string, unknown>,
+    providerId: IdentityProviderId | null = provider.id,
   ) =>
     audit(tx, {
       action: request.intent.kind === "link" ? "ssoLink" : "ssoLogin",
       ...result,
       userId,
-      providerId: provider.id,
+      providerId,
       client,
       detail: { subject: claims.subject, email: claims.email, ...detail },
     });
@@ -229,8 +232,9 @@ async function apply(
   const denied = async (
     reason: SsoDenyReason,
     userId: ActorId | null,
+    providerId?: IdentityProviderId | null,
   ): Promise<SsoOutcome> => {
-    await record({ outcome: "denied" }, userId, { reason });
+    await record({ outcome: "denied" }, userId, { reason }, providerId);
     return { outcome: "denied", reason };
   };
 
@@ -240,15 +244,25 @@ async function apply(
   });
 
   if (decision.kind === "link-by-email") {
-    await tx
+    const [lockedProvider] = await tx
       .select({ id: identityProvider.id })
       .from(identityProvider)
       .where(eq(identityProvider.id, provider.id))
       .for("key share");
+    if (!lockedProvider) {
+      return noEvents(await denied("provider-disabled", decision.userId, null));
+    }
   }
   if (decision.kind === "known-identity" || decision.kind === "link-by-email") {
-    await lockUserAccount(tx, decision.userId);
-    const account = await accountById(tx, decision.userId);
+    const { userId } = decision;
+    await lockUserAccount(tx, userId);
+    const account = await accountById(tx, userId);
+    if (
+      decision.kind === "link-by-email" &&
+      (await accountOfIdentity(tx, request))?.id === userId
+    ) {
+      decision = { kind: "known-identity", userId };
+    }
     const refusal = account.breakGlass
       ? "password-only"
       : !account.active
@@ -256,7 +270,7 @@ async function apply(
         : decision.kind === "link-by-email" && account.role === "admin"
           ? "link-from-settings"
           : null;
-    if (refusal) return noEvents(await denied(refusal, decision.userId));
+    if (refusal) return noEvents(await denied(refusal, userId));
   }
 
   switch (decision.kind) {

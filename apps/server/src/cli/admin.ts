@@ -24,6 +24,7 @@ import { turnOffTotp } from "../auth/totp.ts";
 import type { Config } from "../config.ts";
 import { type Database, database, type Transaction } from "../db/client.ts";
 import { deactivateActor } from "../db/deactivation.ts";
+import { lockUserAccount } from "../db/locks.ts";
 import { appUser, userIdentity } from "../db/schema.ts";
 import {
   type CreateUserResult,
@@ -289,14 +290,23 @@ async function breakGlass(
   ]);
 }
 
-async function lockAccountByEmail(tx: Transaction, email: Email) {
-  const [locked] = await tx
+async function lockAccountByEmail(
+  tx: Transaction,
+  email: Email,
+  strength: "no key update" | "update" = "no key update",
+) {
+  const matching = tx
     .select({ id: appUser.actorId })
     .from(appUser)
-    .where(eq(appUser.email, email))
-    .for("update");
-  if (!locked) return undefined;
-  const [account] = await usersQuery(tx).where(eq(appUser.actorId, locked.id));
+    .where(eq(appUser.email, email));
+  const [owner] = await (strength === "update"
+    ? matching.for("update")
+    : matching);
+  if (!owner) return undefined;
+  if (strength === "no key update") await lockUserAccount(tx, owner.id);
+  const [account] = await usersQuery(tx).where(
+    and(eq(appUser.actorId, owner.id), eq(appUser.email, email)),
+  );
   return account;
 }
 
@@ -306,7 +316,7 @@ async function transferBreakGlass(db: Database, values: Values): Promise<void> {
     db,
     async (tx) => {
       const refuse = (message: string) => ({ result: message, events: [] });
-      const target = await lockAccountByEmail(tx, email);
+      const target = await lockAccountByEmail(tx, email, "update");
       if (!target) return refuse(`No user has the email ${email}.`);
       if (target.deactivatedAt) return refuse(`${email} is deactivated.`);
       const [withPassword] = await tx
