@@ -70,7 +70,6 @@ import {
   refresh,
   register,
   registered,
-  setDynamicRegistration,
   signedIn,
 } from "./oauth-flow.ts";
 import { startReceiver } from "./receiver.ts";
@@ -96,8 +95,7 @@ async function team() {
   const project = await createProject(workspace, workspace.admin, "ENG");
   await setMember(workspace, "ENG", mia.id);
   await setMember(workspace, "ENG", coder.id);
-  const { app } = workspace;
-  await setDynamicRegistration(app, workspace.admin, true);
+  const app = appFor(workspace, { oauthClientRegistration: true });
   return { workspace, app, mia, coder, project };
 }
 
@@ -872,8 +870,10 @@ describe("the consent page and the decision", () => {
     const workspace = await setUpWorkspace();
     const mia = await person(workspace, "mia");
     let now = new Date();
-    const app = appFor(workspace, { now: () => now });
-    await setDynamicRegistration(app, workspace.admin, true);
+    const app = appFor(workspace, {
+      oauthClientRegistration: true,
+      now: () => now,
+    });
     const client = await registered(app);
     const { request } = await consentRequest(
       app,

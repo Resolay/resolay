@@ -89,7 +89,6 @@ import {
   revokeOAuthGrantRoute,
   rotateAdminOAuthClientSecretRoute,
   updateAdminOAuthClientRoute,
-  updateOAuthClientPolicyRoute,
 } from "./oauth.ts";
 import {
   bodyTooLargeResponse,
@@ -247,7 +246,6 @@ export const contractRoutes = [
   getAuthPolicyRoute,
   updateAuthPolicyRoute,
   getOAuthClientPolicyRoute,
-  updateOAuthClientPolicyRoute,
   listAdminOAuthClientsRoute,
   registerAdminOAuthClientRoute,
   getAdminOAuthClientRoute,

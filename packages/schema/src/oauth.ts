@@ -230,7 +230,7 @@ export const AuthorizationServerMetadata = z
     revocation_endpoint: z.url(),
     registration_endpoint: z.url().optional().openapi({
       description:
-        "Present only while an admin has turned on dynamic client registration.",
+        "Present only while the server sets RESOLAY_OAUTH_CLIENT_REGISTRATION=on.",
     }),
     scopes_supported: z.array(OAuthScopeName),
     response_types_supported: z.array(z.literal("code")),
@@ -382,7 +382,7 @@ export const oauthRegisterRoute = createRoute({
   method: "post",
   path: "/oauth/register",
   description:
-    "Dynamic client registration (RFC 7591) for MCP clients. Served only while an admin has turned on dynamic client registration in the workspace settings. It takes no credential. Other client metadata is ignored, and a client that needs other settings registers again. A registered client with no grant is deleted 30 days after it registered or was last granted.",
+    "Dynamic client registration (RFC 7591) for MCP clients, deprecated in the MCP authorization specification revision 2026-07-28. Served only while the server sets RESOLAY_OAUTH_CLIENT_REGISTRATION=on, and otherwise answers 404. It takes no credential. Other client metadata is ignored, and a client that needs other settings registers again. A registered client with no grant is deleted 30 days after it registered or was last granted.",
   request: {
     body: {
       required: true,
@@ -639,8 +639,16 @@ export const revokeOAuthGrantRoute = createRoute({
 });
 
 export const OAuthClientPolicy = z
-  .strictObject({ dynamicRegistration: z.boolean() })
-  .openapi("OAuthClientPolicy");
+  .object({
+    dynamicRegistration: z.object({
+      configured: z.boolean(),
+      accepting: z.boolean(),
+    }),
+  })
+  .openapi("OAuthClientPolicy", {
+    description:
+      "Whether RESOLAY_OAUTH_CLIENT_REGISTRATION turns on dynamic client registration, and whether POST /oauth/register accepts now. No route changes it.",
+  });
 export type OAuthClientPolicy = z.infer<typeof OAuthClientPolicy>;
 
 const OAuthClientId = z.string().regex(clientIdPattern);
@@ -717,24 +725,6 @@ export const getOAuthClientPolicyRoute = createRoute({
   operationId: "getOAuthClientPolicy",
   security: authenticated,
   responses: { 200: policyResponse, ...oauthAdminResponses },
-});
-
-export const updateOAuthClientPolicyRoute = createRoute({
-  method: "patch",
-  path: oauthClientPolicyPath,
-  operationId: "updateOAuthClientPolicy",
-  security: authenticated,
-  request: {
-    body: {
-      required: true,
-      content: { "application/json": { schema: OAuthClientPolicy } },
-    },
-  },
-  responses: {
-    200: policyResponse,
-    400: validationResponse,
-    ...oauthAdminResponses,
-  },
 });
 
 export const listAdminOAuthClientsRoute = createRoute({

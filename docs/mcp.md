@@ -127,9 +127,9 @@ The document's `client_id` must equal its URL, its `redirect_uris` must contain 
 
 #### Registration
 
-Dynamic client registration is a workspace setting, off by default. A workspace admin turns it on in Settings > API > OAuth clients, or with `PATCH /api/v1/admin/oauth-client-policy`. While it is off, `POST /oauth/register` answers `404` and the authorization server metadata leaves out `registration_endpoint`. Turning it off stops new registrations; clients that already registered keep working.
+Dynamic client registration is deprecated in the MCP authorization specification revision 2026-07-28. MCP clients of that revision use a client ID metadata document, which needs no registration. For older clients, the server serves dynamic client registration at `POST /oauth/register`, and names it in the authorization server metadata, while it runs with `RESOLAY_OAUTH_CLIENT_REGISTRATION=on`. The variable is `off` by default, and then the route answers `404`. To change it, set or remove the variable and restart the server. Settings > API > OAuth clients shows whether registration is on, and cannot change it.
 
-Registration takes no credential. Turning it on lets anyone who reaches the server register a client. A registered client still needs a person to sign in and approve it, and the consent page shows `registered` for it. A self-registered client with no grant is deleted 30 days after it registered or was last granted.
+Registration takes no credential. Turning it on lets anyone who reaches the server register a client. A registered client still needs a person to sign in and approve it, and the consent page shows `registered` for it. A registered client with no grant is deleted 30 days after it registered or was last granted.
 
 A client registers without a secret, as a public client, or with `client_secret_basic` or `client_secret_post` and gets an `rss_…` secret once. Every registered client has the `authorization_code` and `refresh_token` grants and the `code` response type. A registration that sends `grant_types` or `response_types` must name exactly those, in any order, or it gets `400 invalid_client_metadata`. The answer names both grants and `code`.
 

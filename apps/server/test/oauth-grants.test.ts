@@ -34,7 +34,6 @@ import {
   redirectUri,
   refresh,
   registered,
-  setDynamicRegistration,
   signedIn,
 } from "./oauth-flow.ts";
 import { startReceiver } from "./receiver.ts";
@@ -46,8 +45,7 @@ async function team() {
   const workspace = await setUpWorkspace();
   const mia = await person(workspace, "mia");
   const coder = await addAgentCreatedBy(workspace, mia, "coder");
-  const { app } = workspace;
-  await setDynamicRegistration(app, workspace.admin, true);
+  const app = appFor(workspace, { oauthClientRegistration: true });
   return { workspace, app, mia, coder };
 }
 

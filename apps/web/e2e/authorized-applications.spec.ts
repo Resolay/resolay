@@ -2,11 +2,9 @@ import {
   listOAuthGrantsRoute,
   type OAuthGrant,
   revokeOAuthGrantRoute,
-  updateOAuthClientPolicyRoute,
 } from "@resolay/schema";
 import { expectFocusShown, moveFocusTo } from "./acceptance/keyboard.ts";
-import { signedInApi } from "./api.ts";
-import { admin, serverUrl } from "./instance.ts";
+import { serverUrl } from "./instance.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
 import { callMcp, refreshWith, testClient } from "./mcp-client.ts";
 import { newReader, type Reader, workspace } from "./people.ts";
@@ -15,20 +13,6 @@ import { expect, type Locator, type Page, test } from "./test.ts";
 import { unrecorded } from "./unrecorded.ts";
 
 test.use({ ...unrecorded, locale: "en-US", timezoneId: "UTC" });
-
-test.beforeEach(async () => {
-  const api = await signedInApi(admin);
-  await api.request(updateOAuthClientPolicyRoute, {
-    body: { dynamicRegistration: true },
-  });
-});
-
-test.afterEach(async () => {
-  const api = await signedInApi(admin);
-  await api.request(updateOAuthClientPolicyRoute, {
-    body: { dynamicRegistration: false },
-  });
-});
 
 const time = new Intl.DateTimeFormat("en-US", {
   dateStyle: "medium",

@@ -4,7 +4,6 @@ import {
   registerAdminOAuthClientRoute,
   rotateAdminOAuthClientSecretRoute,
   updateAdminOAuthClientRoute,
-  updateOAuthClientPolicyRoute,
 } from "@resolay/schema";
 import {
   type QueryClient,
@@ -53,8 +52,6 @@ const NewClientSecret = createContext<RefObject<PendingSecret | null> | null>(
   null,
 );
 
-const registrationHint =
-  "MCP clients may register themselves at /oauth/register without signing in. Turning it off stops new registrations; clients that already registered keep working.";
 const redirectHint =
   "Exact URIs. Each is https, http on 127.0.0.1, [::1] or localhost, or an app scheme such as com.example.app:/callback.";
 const localRedirectWarning =
@@ -100,7 +97,7 @@ export function OAuthClientsSection() {
         are under Applications, and personal API keys under each person's
         Security &amp; access.
       </p>
-      <DynamicRegistration />
+      <DynamicRegistrationStatus />
       {clients.length === 0 ? (
         <p className="text-[13px] text-ink-muted">
           No OAuth clients registered.
@@ -154,40 +151,22 @@ export function OAuthClientsSection() {
   );
 }
 
-function DynamicRegistration() {
-  const { data: policy } = useSuspenseQuery(oauthClientPolicyQuery);
-  const update = useInvalidatingWrite(
-    [oauthClientPolicyQuery.queryKey],
-    (dynamicRegistration: boolean) =>
-      api.request(updateOAuthClientPolicyRoute, {
-        body: { dynamicRegistration },
-      }),
-  );
-  const hintId = useId();
-  const [chosen, choose] = useState<boolean | null>(null);
-  const checked = chosen ?? policy.dynamicRegistration;
+function DynamicRegistrationStatus() {
+  const {
+    data: { dynamicRegistration },
+  } = useSuspenseQuery(oauthClientPolicyQuery);
+  const on = dynamicRegistration.accepting;
   return (
     <div className="grid gap-1">
-      <label className="flex items-center gap-2 text-[13px] font-medium">
-        <input
-          type="checkbox"
-          role="switch"
-          checked={checked}
-          aria-checked={checked}
-          aria-describedby={hintId}
-          disabled={chosen !== null}
-          onChange={(event) => {
-            const on = event.currentTarget.checked;
-            choose(on);
-            update.mutate(on, { onSettled: () => choose(null) });
-          }}
-        />
-        Dynamic client registration
-      </label>
-      <p id={hintId} className="text-xs text-ink-muted">
-        {registrationHint}
+      <dl className="flex items-center gap-2 text-[13px]">
+        <dt className="font-medium">Dynamic client registration</dt>
+        <dd>{on ? "On" : "Off"}</dd>
+      </dl>
+      <p className="text-xs text-ink-muted">
+        {on
+          ? "On. MCP clients may register themselves at /oauth/register without signing in, because the server sets RESOLAY_OAUTH_CLIENT_REGISTRATION=on. Dynamic client registration is deprecated in the MCP authorization specification revision 2026-07-28. To turn it off, remove the variable and restart the server; clients that already registered keep working."
+          : "Off. MCP clients cannot register themselves at /oauth/register. Dynamic client registration is deprecated in the MCP authorization specification revision 2026-07-28; MCP clients use a client ID metadata document instead. To turn it on, set RESOLAY_OAUTH_CLIENT_REGISTRATION=on and restart the server."}
       </p>
-      <ErrorAlert error={update.error} />
     </div>
   );
 }

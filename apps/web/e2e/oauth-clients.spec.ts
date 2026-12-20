@@ -1,9 +1,5 @@
 import { randomBytes } from "node:crypto";
-import {
-  CreatedAdminOAuthClient,
-  OAuthTokenResponse,
-  updateOAuthClientPolicyRoute,
-} from "@resolay/schema";
+import { CreatedAdminOAuthClient, OAuthTokenResponse } from "@resolay/schema";
 import { answered } from "./api.ts";
 import { admin, serverUrl } from "./instance.ts";
 import { callMcp, loopbackCallback, pkce } from "./mcp-client.ts";
@@ -20,29 +16,24 @@ const policyEndpoint = /^\/api\/v1\/admin\/oauth-client-policy$/;
 const localRedirectWarning =
   "This redirect URI reaches any app on the person's device. Approve connections only from apps you trust.";
 
-test("an admin saves the dynamic registration switch and sees each setting after reload", async ({
+test("an admin sees that dynamic client registration is on and cannot change it here", async ({
   page,
 }) => {
-  const { api } = await workspace();
-  await api.request(updateOAuthClientPolicyRoute, {
-    body: { dynamicRegistration: false },
-  });
   await signIn(page, admin);
+  const status = answered(page, "GET", policyEndpoint);
   await page.goto("/settings/api");
-  const setting = page.getByRole("switch", {
-    name: "Dynamic client registration",
-  });
-  await expect(setting).not.toBeChecked();
-  for (const on of [true, false]) {
-    const saved = answered(page, "PATCH", policyEndpoint);
-    const readBack = answered(page, "GET", policyEndpoint);
-    await setting.click();
-    expect((await saved).status()).toBe(200);
-    expect((await readBack).status()).toBe(200);
-    await expect(setting).toBeEnabled();
-    await page.reload();
-    await expect(setting).toBeChecked({ checked: on });
-  }
+  expect((await status).status()).toBe(200);
+  await expect(
+    page.getByText("Dynamic client registration", { exact: true }),
+  ).toBeVisible();
+  await expect(page.getByText("On", { exact: true })).toBeVisible();
+  await expect(
+    page.getByText(
+      "On. MCP clients may register themselves at /oauth/register without signing in, because the server sets RESOLAY_OAUTH_CLIENT_REGISTRATION=on. Dynamic client registration is deprecated in the MCP authorization specification revision 2026-07-28. To turn it off, remove the variable and restart the server; clients that already registered keep working.",
+      { exact: true },
+    ),
+  ).toBeVisible();
+  await expect(page.getByRole("switch")).toHaveCount(0);
 });
 
 test("an admin copies a new client secret once, sees its connection, and disables it", async ({

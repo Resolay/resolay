@@ -25,7 +25,7 @@ import {
 import { one, type Queryable, type Transaction } from "../db/client.ts";
 import { actor, apiToken, oauthClient, oauthGrant } from "../db/schema.ts";
 import { tokenScopesOf } from "./oauth/access.ts";
-import { clientAllowed, readOAuthClientPolicy } from "./oauth/policy.ts";
+import { clientAllowed } from "./oauth/policy.ts";
 import { base62Length, randomBase62, sha256 } from "./secrets.ts";
 
 export const personalTokenPrefix = "rsp_";
@@ -333,7 +333,6 @@ export async function bearerOfToken(
   const { grant, ...bearer } = row;
   if (!grant)
     return { ...bearer, kind: family === "personal" ? "personal" : "agent" };
-  const policy = await readOAuthClientPolicy(db, { lock: "share" });
   const [held] = await db
     .select({ id: oauthGrant.id })
     .from(oauthGrant)
@@ -342,13 +341,12 @@ export async function bearerOfToken(
   if (!held) return null;
   const [client] = await db
     .select({
-      registration: oauthClient.registration,
       disabled: sql<boolean>`${oauthClient.disabledAt} IS NOT NULL`,
     })
     .from(oauthClient)
     .where(eq(oauthClient.id, grant.clientId))
     .for("share");
-  if (!client || !clientAllowed(client, policy)) return null;
+  if (!client || !clientAllowed(client)) return null;
   const [current] = await token();
   if (!current?.grant) return null;
   const granted = tokenScopesOf[accessOf(current.grant.scopes)];

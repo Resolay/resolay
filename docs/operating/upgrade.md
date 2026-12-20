@@ -39,10 +39,6 @@ The steps use exact versions of the form `X.Y.Z`, so that the server, the agents
 
 The server applies pending migrations on start, under a Postgres advisory lock, so several replicas can start at once.
 
-## Version notes
-
-`RESOLAY_OAUTH_CLIENT_REGISTRATION` is no longer read. A server that finds it set writes a warning at start and goes on. Dynamic client registration starts off on every server. If you had set it to `on`, a workspace admin turns on Dynamic client registration in Settings > API > OAuth clients.
-
 ## Go back to the earlier version
 
 Downgrades are not supported. To go back, restore the backup from step 3. Everything written since that backup is lost.

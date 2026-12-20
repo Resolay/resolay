@@ -29,7 +29,6 @@ const validBodies: Record<string, unknown> = {
   getAuthPolicy: undefined,
   updateAuthPolicy: { passwordSignIn: true },
   getOAuthClientPolicy: undefined,
-  updateOAuthClientPolicy: { dynamicRegistration: true },
   listAdminOAuthClients: undefined,
   registerAdminOAuthClient: {
     name: "Test client",

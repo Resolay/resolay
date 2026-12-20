@@ -32,6 +32,7 @@ export function appFor(
       | "egressAllow"
       | "webApp"
       | "emailConfigured"
+      | "oauthClientRegistration"
       | "trustedProxies"
       | "publicUrl"
       | "now"
@@ -48,6 +49,7 @@ export function appFor(
     webApp: null,
     emailConfigured: false,
     oauthSignIn: offersOAuthSignIn(overrides.publicUrl ?? publicUrl),
+    oauthClientRegistration: false,
     now: () => new Date(),
     ...overrides,
   });

@@ -1514,13 +1514,25 @@
         "type": "object",
         "properties": {
           "dynamicRegistration": {
-            "type": "boolean"
+            "type": "object",
+            "properties": {
+              "configured": {
+                "type": "boolean"
+              },
+              "accepting": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "configured",
+              "accepting"
+            ]
           }
         },
         "required": [
           "dynamicRegistration"
         ],
-        "additionalProperties": false
+        "description": "Whether RESOLAY_OAUTH_CLIENT_REGISTRATION turns on dynamic client registration, and whether POST /oauth/register accepts now. No route changes it."
       },
       "AdminOAuthClient": {
         "allOf": [
@@ -10587,7 +10599,6 @@
           "totpReset",
           "recoveryCodesRegenerate",
           "oauthAuthorize",
-          "oauthClientPolicyChange",
           "oauthClientRegister",
           "oauthClientDisable",
           "oauthClientEnable",
@@ -10886,7 +10897,7 @@
           "registration_endpoint": {
             "type": "string",
             "format": "uri",
-            "description": "Present only while an admin has turned on dynamic client registration."
+            "description": "Present only while the server sets RESOLAY_OAUTH_CLIENT_REGISTRATION=on."
           },
           "scopes_supported": {
             "type": "array",
@@ -13740,82 +13751,6 @@
               "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "429": {
-            "$ref": "#/components/responses/RateLimited"
-          }
-        }
-      },
-      "patch": {
-        "operationId": "updateOAuthClientPolicy",
-        "security": [
-          {
-            "bearerAuth": []
-          },
-          {
-            "sessionCookie": []
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/OAuthClientPolicy"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "The workspace's OAuth client policy.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/OAuthClientPolicy"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "The request failed validation.",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ValidationProblem"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Missing or invalid credentials.",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "The caller is not a workspace admin, lacks the `admin` scope, or the origin does not match.",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Problem"
-                }
-              }
-            }
-          },
-          "413": {
-            "description": "The request body is larger than the server reads.",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/BodyTooLargeProblem"
                 }
               }
             }
@@ -23591,7 +23526,7 @@
     },
     "/oauth/register": {
       "post": {
-        "description": "Dynamic client registration (RFC 7591) for MCP clients. Served only while an admin has turned on dynamic client registration in the workspace settings. It takes no credential. Other client metadata is ignored, and a client that needs other settings registers again. A registered client with no grant is deleted 30 days after it registered or was last granted.",
+        "description": "Dynamic client registration (RFC 7591) for MCP clients, deprecated in the MCP authorization specification revision 2026-07-28. Served only while the server sets RESOLAY_OAUTH_CLIENT_REGISTRATION=on, and otherwise answers 404. It takes no credential. Other client metadata is ignored, and a client that needs other settings registers again. A registered client with no grant is deleted 30 days after it registered or was last granted.",
         "requestBody": {
           "required": true,
           "content": {

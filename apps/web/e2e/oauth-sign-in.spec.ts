@@ -5,7 +5,6 @@ import {
   OAuthRegisteredClient,
   OAuthTokenResponse,
   ProtectedResourceMetadata,
-  updateOAuthClientPolicyRoute,
 } from "@resolay/schema";
 import { answered } from "./api.ts";
 import { serverUrl } from "./instance.ts";
@@ -13,7 +12,6 @@ import { expectNoHorizontalScroll } from "./layout.ts";
 import { callMcp, json, loopbackCallback, pkce } from "./mcp-client.ts";
 import { newReader, workspace } from "./people.ts";
 import { expect, test } from "./test.ts";
-
 import { unrecorded } from "./unrecorded.ts";
 
 test.use({ ...unrecorded, viewport: { width: 390, height: 844 } });
@@ -44,9 +42,6 @@ test("a test client that knows only the /mcp URL registers, sends the person to 
 }) => {
   const { api, project } = await workspace();
   const reader = await newReader(api, project);
-  await api.request(updateOAuthClientPolicyRoute, {
-    body: { dynamicRegistration: true },
-  });
   const mcpUrl = new URL("/mcp", serverUrl).href;
   const { resource, issuer, server } = await discover(mcpUrl);
   expect(resource).toBe(mcpUrl);
@@ -157,8 +152,5 @@ test("a test client that knows only the /mcp URL registers, sends the person to 
     });
   } finally {
     callback.listener.close();
-    await api.request(updateOAuthClientPolicyRoute, {
-      body: { dynamicRegistration: false },
-    });
   }
 });

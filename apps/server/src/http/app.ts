@@ -63,6 +63,7 @@ export type AppDependencies = {
   webApp: WebApp | null;
   emailConfigured: boolean;
   oauthSignIn: boolean;
+  oauthClientRegistration: boolean;
   now: Clock;
 };
 

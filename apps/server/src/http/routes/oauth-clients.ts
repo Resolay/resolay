@@ -7,7 +7,6 @@ import {
   registerAdminOAuthClientRoute,
   rotateAdminOAuthClientSecretRoute,
   updateAdminOAuthClientRoute,
-  updateOAuthClientPolicyRoute,
 } from "@resolay/schema";
 import {
   disableAdminClient,
@@ -17,11 +16,6 @@ import {
   registerAdminClient,
   rotateAdminClientSecret,
 } from "../../auth/oauth/clients.ts";
-import {
-  applyOAuthClientPolicy,
-  describeOAuthClientPolicy,
-  readOAuthClientPolicy,
-} from "../../auth/oauth/policy.ts";
 import { redirectTargetOf } from "../../auth/oauth/redirect-uri.ts";
 import type { AppDependencies } from "../app.ts";
 import { type AppEnv, authorizeHuman, clientInfo } from "../caller.ts";
@@ -30,24 +24,18 @@ import { problem } from "../problem.ts";
 
 export function registerOAuthClientRoutes(
   app: OpenAPIHono<AppEnv>,
-  { db }: AppDependencies,
+  { db, oauthClientRegistration }: AppDependencies,
 ): void {
-  app.openapi(getOAuthClientPolicyRoute, async (c) => {
+  app.openapi(getOAuthClientPolicyRoute, (c) => {
     const auth = authorizeHuman(c, "admin");
     if ("denied" in auth) return auth.denied;
     return c.json(
-      describeOAuthClientPolicy(await readOAuthClientPolicy(db)),
-      200,
-    );
-  });
-
-  app.openapi(updateOAuthClientPolicyRoute, async (c) => {
-    const auth = authorizeHuman(c, "admin");
-    if ("denied" in auth) return auth.denied;
-    const change = c.req.valid("json");
-    const by = { userId: auth.user.id, client: clientInfo(c) };
-    return c.json(
-      await db.transaction((tx) => applyOAuthClientPolicy(tx, change, by)),
+      {
+        dynamicRegistration: {
+          configured: oauthClientRegistration,
+          accepting: oauthClientRegistration,
+        },
+      },
       200,
     );
   });

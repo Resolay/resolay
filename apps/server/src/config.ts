@@ -45,6 +45,7 @@ const Environment = z.object({
       .optional(),
   ),
   RESOLAY_EMAIL_FROM: unsetWhenEmpty(z.string().trim().min(1).optional()),
+  RESOLAY_OAUTH_CLIENT_REGISTRATION: z.enum(["on", "off"]).default("off"),
   PORT: z.coerce.number().int().min(1).max(65535).default(3000),
 });
 
@@ -64,6 +65,7 @@ export type Config = {
   databaseConnectRetry: DatabaseConnectRetry;
   email: EmailConfig | null;
   oauthSignIn: boolean;
+  oauthClientRegistration: boolean;
   port: number;
 };
 
@@ -128,16 +130,8 @@ export function parseConfig(environment: NodeJS.ProcessEnv): Config {
       parsed.data.RESOLAY_EMAIL_FROM,
     ),
     oauthSignIn: offersOAuthSignIn(publicUrl),
+    oauthClientRegistration:
+      parsed.data.RESOLAY_OAUTH_CLIENT_REGISTRATION === "on",
     port: parsed.data.PORT,
   };
-}
-
-export function retiredVariableWarnings(
-  environment: NodeJS.ProcessEnv,
-): string[] {
-  return environment.RESOLAY_OAUTH_CLIENT_REGISTRATION === undefined
-    ? []
-    : [
-        "RESOLAY_OAUTH_CLIENT_REGISTRATION is no longer read. Dynamic client registration is a workspace setting: Settings > API > OAuth clients.",
-      ];
 }

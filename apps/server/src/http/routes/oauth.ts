@@ -84,10 +84,7 @@ import {
   issuerOf,
   protectedResourceMetadata,
 } from "../../auth/oauth/metadata.ts";
-import {
-  clientAllowed,
-  readOAuthClientPolicy,
-} from "../../auth/oauth/policy.ts";
+import { clientAllowed } from "../../auth/oauth/policy.ts";
 import {
   isRegisteredRedirectUri,
   redirectTargetOf,
@@ -101,7 +98,6 @@ import { type Attempt, enforceFailureLimits } from "../../auth/throttle.ts";
 import { issueAccessToken, revokeAccessToken } from "../../auth/tokens.ts";
 import type { Database, Transaction } from "../../db/client.ts";
 import { actor, agent } from "../../db/schema.ts";
-import type { WorkspaceSettings } from "../../db/workspace.ts";
 import type { AppDependencies } from "../app.ts";
 import { type AppEnv, authorizeSession, clientInfo } from "../caller.ts";
 import { problem } from "../problem.ts";
@@ -456,7 +452,6 @@ function registerTokenAndRevokeRoutes(
     client: OAuthClient,
     form: Form,
     held: Awaited<ReturnType<typeof lockCodeGrant>>,
-    policy: WorkspaceSettings["oauthClientPolicy"],
   ): Promise<Response> => {
     const code = form.get("code");
     const redirectUri = form.get("redirect_uri");
@@ -468,7 +463,7 @@ function registerTokenAndRevokeRoutes(
       });
     }
     const spent = await spendCode(tx, code, held);
-    if (!clientAllowed(client, policy)) return refuse(c, blockedGrant);
+    if (!clientAllowed(client)) return refuse(c, blockedGrant);
     if (
       !spent?.live ||
       !spent.personActive ||
@@ -491,7 +486,6 @@ function registerTokenAndRevokeRoutes(
     client: OAuthClient,
     form: Form,
     locked: Awaited<ReturnType<typeof lockRefresh>>,
-    policy: WorkspaceSettings["oauthClientPolicy"],
   ): Promise<Response> => {
     const presented = form.get("refresh_token");
     if (!presented) {
@@ -506,7 +500,7 @@ function registerTokenAndRevokeRoutes(
       await endGrant(tx, locked.grant, clientInfo(c), "refresh-reuse");
       return refuse(c, invalidGrant);
     }
-    if (!clientAllowed(client, policy)) return refuse(c, blockedGrant);
+    if (!clientAllowed(client)) return refuse(c, blockedGrant);
     if (
       !locked ||
       !transition ||
@@ -553,13 +547,8 @@ function registerTokenAndRevokeRoutes(
             c,
             db,
             presented,
-            async (tx) => {
-              const policy = await readOAuthClientPolicy(tx, { lock: "share" });
-              const held = code ? await lockCodeGrant(tx, code) : null;
-              return { policy, held };
-            },
-            (tx, current, { policy, held }) =>
-              exchangeCode(c, tx, current, form, held, policy),
+            async (tx) => (code ? lockCodeGrant(tx, code) : null),
+            (tx, current, held) => exchangeCode(c, tx, current, form, held),
           );
         }
         case "refresh_token": {
@@ -568,13 +557,8 @@ function registerTokenAndRevokeRoutes(
             c,
             db,
             presented,
-            async (tx) => {
-              const policy = await readOAuthClientPolicy(tx, { lock: "share" });
-              const locked = refresh ? await lockRefresh(tx, refresh) : null;
-              return { policy, locked };
-            },
-            (tx, current, { policy, locked }) =>
-              refreshPair(c, tx, current, form, locked, policy),
+            async (tx) => (refresh ? lockRefresh(tx, refresh) : null),
+            (tx, current, locked) => refreshPair(c, tx, current, form, locked),
           );
         }
         default:
@@ -656,7 +640,14 @@ function registerTokenAndRevokeRoutes(
 
 function registerSignInRoutes(
   app: OpenAPIHono<AppEnv>,
-  { db, publicUrl, secretKey, egressAllow, now }: AppDependencies,
+  {
+    db,
+    publicUrl,
+    secretKey,
+    egressAllow,
+    oauthClientRegistration,
+    now,
+  }: AppDependencies,
 ): void {
   const issuer = issuerOf(publicUrl);
 
@@ -683,7 +674,6 @@ function registerSignInRoutes(
     const resolved = ref && (await resolveClient(ref));
     if (!resolved) return "unknown-client";
     return db.transaction(async (tx) => {
-      const policy = await readOAuthClientPolicy(tx, { lock: "share" });
       const client = await findClient(tx, resolved.id, "share");
       if (!client) return "unknown-client";
       const registered =
@@ -692,7 +682,7 @@ function registerSignInRoutes(
           : isRegisteredRedirectUri(client.redirectUris, redirectUri);
       if (!registered || redirectTargetOf(redirectUri) === null)
         return "redirect-uri";
-      return clientAllowed(client, policy) ? client : "client-not-allowed";
+      return clientAllowed(client) ? client : "client-not-allowed";
     });
   };
 
@@ -755,60 +745,52 @@ function registerSignInRoutes(
       c.json(protectedResourceMetadata(publicUrl, endpoint), 200),
     );
   }
-  app.openapi(authorizationServerMetadataRoute, async (c) => {
-    const policy = await readOAuthClientPolicy(db);
+  app.openapi(authorizationServerMetadataRoute, (c) => {
     c.header("Cache-Control", "no-store");
     return c.json(
       authorizationServerMetadata(publicUrl, {
-        clientRegistration: policy === "anyWithRegistration",
+        clientRegistration: oauthClientRegistration,
       }),
       200,
     );
   });
 
   app.post(oauthRegisterRoute.path, async (c) => {
+    if (!oauthClientRegistration) return problem(c, "not-found");
+    const refused = (
+      error: OAuthRegistrationError["error"],
+      description: string,
+    ) =>
+      c.json(
+        {
+          error,
+          error_description: description,
+        } satisfies OAuthRegistrationError,
+        400,
+      );
     const body: unknown = await c.req.json().catch(() => undefined);
-    return db.transaction(async (tx) => {
-      if (
-        (await readOAuthClientPolicy(tx, { lock: "share" })) !==
-        "anyWithRegistration"
-      ) {
-        return problem(c, "not-found");
-      }
-      const refused = (
-        error: OAuthRegistrationError["error"],
-        description: string,
-      ) =>
-        c.json(
-          {
-            error,
-            error_description: description,
-          } satisfies OAuthRegistrationError,
-          400,
-        );
-      const registration = OAuthClientRegistration.safeParse(body);
-      if (!registration.success) {
-        return registration.error.issues.some(
-          (issue) => issue.path[0] === "redirect_uris",
-        )
-          ? refused("invalid_redirect_uri", "Name 1 to 20 redirect URIs.")
-          : refused(
-              "invalid_client_metadata",
-              "Send a JSON object with client_name and redirect_uris. grant_types, when sent, is authorization_code and refresh_token; response_types is code; token_endpoint_auth_method is none, client_secret_basic, or client_secret_post.",
-            );
-      }
-      if (
-        registration.data.redirect_uris.some(
-          (uri) => redirectTargetOf(uri) === null,
-        )
-      ) {
-        return refused(
-          "invalid_redirect_uri",
-          "Each redirect URI is https, http on a loopback host, or a private-use scheme with a dot, without a fragment and without code, state, iss, error, error_description, or error_uri in its query.",
-        );
-      }
-      return c.json(await registerClient(tx, registration.data), 201);
-    });
+    const registration = OAuthClientRegistration.safeParse(body);
+    if (!registration.success) {
+      return registration.error.issues.some(
+        (issue) => issue.path[0] === "redirect_uris",
+      )
+        ? refused("invalid_redirect_uri", "Name 1 to 20 redirect URIs.")
+        : refused(
+            "invalid_client_metadata",
+            "Send a JSON object with client_name and redirect_uris. grant_types, when sent, is authorization_code and refresh_token; response_types is code; token_endpoint_auth_method is none, client_secret_basic, or client_secret_post.",
+          );
+    }
+    if (
+      registration.data.redirect_uris.some(
+        (uri) => redirectTargetOf(uri) === null,
+      )
+    ) {
+      return refused(
+        "invalid_redirect_uri",
+        "Each redirect URI is https, http on a loopback host, or a private-use scheme with a dot, without a fragment and without code, state, iss, error, error_description, or error_uri in its query.",
+      );
+    }
+    return c.json(await registerClient(db, registration.data), 201);
   });
 
   app.get(oauthAuthorizeRoute.path, async (c) => {
@@ -905,11 +887,10 @@ export function registerOAuthConsentRoute(
       return problem(c, "not-found");
     }
     return db.transaction(async (tx) => {
-      const policy = await readOAuthClientPolicy(tx, { lock: "share" });
       const client = await findClient(tx, pending.clientId, "share");
       const target = redirectTargetOf(pending.redirectUri);
       if (!client || !target) return problem(c, "not-found");
-      if (!clientAllowed(client, policy)) {
+      if (!clientAllowed(client)) {
         return problem(c, "client-not-allowed");
       }
       return c.json(
