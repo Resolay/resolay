@@ -91,16 +91,7 @@ jobs:
             echo "LD_LIBRARY_PATH=$LD_LIBRARY_PATH"
             echo "FONTCONFIG_FILE=$libs/fonts.conf"
           } >> "$GITHUB_ENV"
-      - run: |
-          set +e
-          pnpm --filter @resolay/web exec playwright test e2e/applications.spec.ts -g "scrolls inside its own box" --repeat-each 80 --workers 2 > probe.log 2>&1
-          a=$?
-          grep -E "PROBE|passed|failed|flaky" probe.log
-          grep -c "overflowAtFirst=true" probe.log
-          pnpm --filter @resolay/web exec playwright test e2e/applications.spec.ts e2e/settings.spec.ts e2e/shell.spec.ts e2e/members.spec.ts e2e/audit-log.spec.ts e2e/two-factor.spec.ts --repeat-each 2 --workers 2
-          b=$?
-          echo "target=$a files=$b"
-          [ $a -eq 0 ] && [ $b -eq 0 ]
+      - run: pnpm e2e
       - uses: actions/upload-artifact@v7
         if: failure()
         with:
