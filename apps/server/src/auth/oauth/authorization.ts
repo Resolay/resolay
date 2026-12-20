@@ -1,24 +1,22 @@
-import { createHash } from "node:crypto";
 import { type McpEndpoint, mcpEndpoints } from "@resolay/schema";
 import { z } from "zod";
 import { open, type SecretKey, seal } from "../../secret-box.ts";
+import { sha256 } from "../secrets.ts";
 import { type Access, accessOn, parseScope } from "./access.ts";
 import { type ClientRef, clientRefOf } from "./clients.ts";
 import { resourceOf } from "./metadata.ts";
 
-export type CodeChallenge = string & { readonly __brand: "CodeChallenge" };
-
 export type AuthorizationRequest = {
   client: ClientRef;
   redirectUri: string;
-  codeChallenge: CodeChallenge;
+  codeChallenge: string;
   state: string | null;
   resource: string | null;
   scope: string | null;
   promptConsent: boolean;
 };
 
-export type GrantRequest = { endpoint: McpEndpoint; access: Access };
+type GrantRequest = { endpoint: McpEndpoint; access: Access };
 
 const PendingAuthorization = z.object({
   userId: z.string(),
@@ -82,7 +80,7 @@ export function parseAuthorizationRequest(
   return {
     client,
     redirectUri,
-    codeChallenge: codeChallenge as CodeChallenge,
+    codeChallenge,
     state,
     resource: values.get("resource") ?? null,
     scope: values.get("scope") ?? null,
@@ -119,8 +117,7 @@ export function verifiesChallenge(
 ): boolean {
   return (
     codeVerifierPattern.test(verifier) &&
-    createHash("sha256").update(verifier, "ascii").digest("base64url") ===
-      challenge
+    sha256(verifier).toString("base64url") === challenge
   );
 }
 
