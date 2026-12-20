@@ -4,6 +4,7 @@ import {
   asc,
   eq,
   inArray,
+  isNotNull,
   isNull,
   lt,
   lte,
@@ -353,13 +354,16 @@ export async function lockGrantOfToken(
 ): Promise<LockedGrant | null> {
   const hash = sha256(token);
   const [found] = await tx
-    .select({ id: oauthGrant.id })
-    .from(oauthGrant)
-    .where(
-      sql`${oauthGrant.id} IN (SELECT ${oauthRefreshToken.grantId} FROM ${oauthRefreshToken} WHERE ${oauthRefreshToken.hash} = ${hash}
-        UNION ALL SELECT ${apiToken.grantId} FROM ${apiToken} WHERE ${apiToken.hash} = ${hash} AND ${apiToken.grantId} IS NOT NULL)`,
+    .select({ grantId: oauthRefreshToken.grantId })
+    .from(oauthRefreshToken)
+    .where(eq(oauthRefreshToken.hash, hash))
+    .unionAll(
+      tx
+        .select({ grantId: sql<string>`${apiToken.grantId}` })
+        .from(apiToken)
+        .where(and(eq(apiToken.hash, hash), isNotNull(apiToken.grantId))),
     );
-  const held = found && (await lockGrant(tx, found.id));
+  const held = found && (await lockGrant(tx, found.grantId));
   return held ? held.grant : null;
 }
 
