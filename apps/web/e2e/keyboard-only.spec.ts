@@ -157,9 +157,9 @@ class KeyboardOnly {
         ? [...forward.stops].reverse()
         : [...(start === undefined ? [] : [start]), ...rest.reverse()];
     expect(
-      path(backward.stops),
-      "Shift+Tab visits the same stops in reverse",
-    ).toEqual(path(reversed));
+      backward.stops.map(({ id }) => id),
+      `Shift+Tab visits the same stops in reverse: it went ${path(backward.stops).join(", ")} where Tab went ${path(reversed).join(", ")}`,
+    ).toEqual(reversed.map(({ id }) => id));
   }
 
   async #walk(key: "Tab" | "Shift+Tab", limit: number): Promise<Walk> {
@@ -185,9 +185,9 @@ class KeyboardOnly {
         return { stops, ended: "came back to where it started" };
       }
       expect(
-        path(stops),
-        `${key} reached ${stop.element} a second time before leaving`,
-      ).not.toContain(`${stop.id} ${stop.element}`);
+        stops.map(({ id }) => id),
+        `${key} reached ${stop.element} a second time before leaving: ${path(stops).join(", ")}`,
+      ).not.toContain(stop.id);
       stops.push(stop);
     }
     throw new Error(
