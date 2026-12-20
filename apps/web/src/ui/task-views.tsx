@@ -244,7 +244,7 @@ export function TaskPropertySummary({
   return (
     <span id={id} className="contents">
       {statusInHeading || status === null ? null : (
-        <span className="shrink-0 text-xs text-ink-muted max-sm:sr-only">
+        <span className="min-w-0 truncate text-xs text-ink-muted max-sm:sr-only">
           {status.name}
         </span>
       )}
@@ -272,7 +272,7 @@ function Holder({
     return (
       <span
         id={id}
-        className={`shrink-0 truncate text-right text-xs text-ink-muted ${inRow ? "max-w-full max-md:text-left md:order-1 md:w-32" : "w-20 sm:w-32"}`}
+        className={`min-w-0 truncate text-right text-xs text-ink-muted ${inRow ? "max-w-full max-md:shrink-0 max-md:text-left md:order-1 md:w-32" : "w-20 sm:w-32"}`}
       >
         {task.holderId === null ? "Unassigned" : actorName(task.holderId)}
       </span>
@@ -281,7 +281,7 @@ function Holder({
   return role === null ? null : (
     <span
       id={id}
-      className={`w-18 shrink-0 rounded-full border border-line px-2 py-0.5 text-center text-xs text-ink-muted ${inRow ? "max-md:ml-[calc(-0.5rem-1px)] max-md:w-auto md:order-1" : ""}`}
+      className={`w-18 rounded-full border border-line px-2 py-0.5 text-center text-xs text-ink-muted ${inRow ? "shrink-0 max-md:ml-[calc(-0.5rem-1px)] max-md:w-auto md:order-1" : "min-w-0 truncate"}`}
     >
       {roleLabels[role]}
     </span>
@@ -308,7 +308,7 @@ function TaskRow({ row, presentation, write, onOpen }: ItemProps) {
       ) : null}
       <span
         id={ids.identifier}
-        className="w-(--identifier-width) shrink-0 whitespace-nowrap font-mono text-xs text-ink-muted"
+        className="w-[calc(var(--identifier-width)+1px)] shrink-0 whitespace-nowrap font-mono text-xs text-ink-muted"
       >
         {task.identifier}
       </span>
@@ -320,7 +320,7 @@ function TaskRow({ row, presentation, write, onOpen }: ItemProps) {
         aria-labelledby={`${ids.identifier} ${ids.title}`}
         aria-describedby={describedBy(ids, row, presentation)}
         onClick={(click) => onOpen(task.identifier, click)}
-        className={`flex w-full min-w-0 items-center md:w-auto md:flex-1 ${stretchedLink}`}
+        className={`flex w-full min-w-0 items-center md:w-auto md:min-w-24 md:flex-1 ${stretchedLink}`}
       >
         <span
           id={ids.title}
@@ -343,11 +343,11 @@ function TaskCard({ row, presentation, write, onOpen }: ItemProps) {
   const { task } = row;
   const ids = useRowIds();
   return (
-    <li className="relative grid gap-1.5 rounded-md border border-field-boundary bg-surface p-2.5 text-[13px] shadow-xs hover:border-ink-muted">
-      <div className="flex items-center gap-2">
+    <li className="relative grid min-w-0 grid-cols-[minmax(0,1fr)] gap-1.5 rounded-md border border-field-boundary bg-surface p-2.5 text-[13px] shadow-xs hover:border-ink-muted">
+      <div className="flex min-w-0 items-center gap-2">
         <span
           id={ids.identifier}
-          className="min-w-0 flex-1 truncate font-mono text-xs text-ink-muted"
+          className="flex-1 whitespace-nowrap font-mono text-xs text-ink-muted"
         >
           {task.identifier}
         </span>

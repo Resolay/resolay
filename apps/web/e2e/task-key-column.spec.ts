@@ -1,14 +1,16 @@
 import { randomBytes, randomInt } from "node:crypto";
 import {
   createProjectRoute,
+  createStatusRoute,
   createTaskRoute,
-  listStatusesRoute,
   setProjectMemberRoute,
 } from "@resolay/schema";
 import type { Client } from "@resolay/sdk";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, type Page, test } from "./test.ts";
+
+test.use({ serviceWorkers: "block" });
 
 async function shortProject(api: Client) {
   for (let attempt = 0; attempt < 100; attempt++) {
@@ -53,6 +55,11 @@ async function checkRows(page: Page, identifiers: string[], compact: boolean) {
           textGap: statusRect.left - range.getBoundingClientRect().right,
           statusX: statusRect.left,
           titleX: title.getBoundingClientRect().left,
+          titleTop: title.getBoundingClientRect().top,
+          titleWidth: title.getBoundingClientRect().width,
+          identifierBottom: rect.bottom,
+          rowWidth: row.clientWidth,
+          rowScroll: row.scrollWidth,
           rowHeight: row.getBoundingClientRect().height,
         };
       }),
@@ -66,16 +73,23 @@ async function checkRows(page: Page, identifiers: string[], compact: boolean) {
     );
     for (const item of items) {
       expect(item.lines).toBe(1);
-      expect(item.fits).toBe(true);
+      expect(item.fits, JSON.stringify(item)).toBe(true);
       expect(item.gap).toBeGreaterThanOrEqual(0);
       expect(Math.abs(item.statusX - first.statusX)).toBeLessThanOrEqual(0.5);
-      if (page.viewportSize()?.width === 1280) {
-        expect(Math.abs(item.titleX - first.titleX)).toBeLessThanOrEqual(0.5);
+      expect(Math.abs(item.titleX - first.titleX)).toBeLessThanOrEqual(0.5);
+      expect(Math.abs(item.rowHeight - first.rowHeight)).toBeLessThanOrEqual(
+        0.5,
+      );
+      expect(item.rowScroll).toBeLessThanOrEqual(item.rowWidth);
+      if ((page.viewportSize()?.width ?? 0) < 768) {
+        expect(item.titleTop).toBeGreaterThanOrEqual(item.identifierBottom);
+      } else {
         expect(item.rowHeight).toBe(40);
+        expect(item.titleWidth).toBeGreaterThanOrEqual(96);
       }
       if (compact) expect(item.textGap).toBeLessThanOrEqual(10);
     }
-  }).toPass();
+  }).toPass({ timeout: 5000 });
   await expect
     .poll(() =>
       page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
@@ -107,62 +121,96 @@ test("identifier columns fit the widest task across groups and stay compact for 
     params: { key: long.key, actorId: reader.user.id },
     body: { role: "member" },
   });
-  const { data: statuses } = await api.request(listStatusesRoute, {
+  const status = await api.request(createStatusRoute, {
     params: { key: long.key },
+    body: {
+      name: "A very long synthetic status label for this task",
+      type: "started",
+      color: "#5e6ad2",
+    },
   });
-  const started = statuses.find((status) => status.type === "started");
-  if (!started) throw new Error("Missing started status");
   const { task: shortTask } = await api.request(createTaskRoute, {
     body: {
       projectId: short.id,
-      title: "Short task",
+      title: "Short task with a descriptive title",
       assigneeId: reader.user.id,
     },
   });
-  let longIdentifier = "";
-  for (let i = 0; i < 10; i++) {
-    const { task } = await api.request(createTaskRoute, {
-      body: {
-        projectId: long.id,
-        title: `Long task ${i}`,
-        ...(i === 9
-          ? { assigneeId: reader.user.id, statusId: started.id }
-          : {}),
-      },
-    });
-    longIdentifier = task.identifier;
-  }
+  const { task: blocker } = await api.request(createTaskRoute, {
+    body: { projectId: long.id, title: "Synthetic blocker" },
+  });
+  const { task: longTask } = await api.request(createTaskRoute, {
+    body: {
+      projectId: long.id,
+      title: "A long task title with several visible words",
+      assigneeId: reader.user.id,
+      statusId: status.id,
+      blockedBy: [blocker.id],
+    },
+  });
+  const longIdentifier = "ABCDEFGHIJ-123456789";
+  const shortIdentifier = "AB-1";
+  await page.route("**/api/v1/tasks?*", async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    body.data = body.data.map((task: { id: string; identifier: string }) => ({
+      ...task,
+      identifier:
+        task.id === longTask.id
+          ? longIdentifier
+          : task.id === shortTask.id
+            ? shortIdentifier
+            : task.identifier,
+    }));
+    await route.fulfill({ response, json: body });
+  });
   await signIn(page, reader.credentials);
   await expect(page.getByRole("link", { name: longIdentifier })).toBeVisible();
-  for (const width of [1280, 390, 320]) {
+  for (const width of [1280, 768, 390, 320]) {
     await page.setViewportSize({ width, height: 844 });
-    await checkRows(page, [shortTask.identifier, longIdentifier], false);
+    await checkRows(page, [shortIdentifier, longIdentifier], false);
   }
   await page.goto(`/projects/${short.key}`);
-  await expect(
-    page.getByRole("link", { name: shortTask.identifier }),
-  ).toBeVisible();
+  await expect(page.getByRole("link", { name: shortIdentifier })).toBeVisible();
   for (const width of [1280, 390, 320]) {
     await page.setViewportSize({ width, height: 844 });
-    await checkRows(page, [shortTask.identifier], true);
+    await checkRows(page, [shortIdentifier], true);
   }
+  await page.setViewportSize({ width: 1280, height: 844 });
+  await expect.poll(() => page.evaluate(() => innerWidth)).toBe(1280);
   await page.goto(`/projects/${long.key}?view=board`);
   const card = page
     .getByRole("listitem")
     .filter({ has: page.getByRole("link", { name: longIdentifier }) });
   await expect(card).toBeVisible();
-  await expect
-    .poll(() =>
-      card.evaluate((element) => {
-        const id = element.querySelector("[id]");
-        if (!(id instanceof HTMLElement)) return false;
-        const range = document.createRange();
-        range.selectNodeContents(id);
-        return (
-          range.getClientRects().length === 1 &&
-          id.scrollWidth <= id.clientWidth
-        );
-      }),
-    )
-    .toBe(true);
+  await expect(async () => {
+    const result = await card.evaluate((element) => {
+      const link = element.querySelector<HTMLAnchorElement>("[data-row]");
+      const ids = link?.getAttribute("aria-labelledby")?.split(" ") ?? [];
+      const identifier = document.getElementById(ids[0] ?? "");
+      const holder = element.querySelector<HTMLElement>(`[id$="holder"]`);
+      const lane = element.closest("ul");
+      if (!identifier || !holder || !lane)
+        throw new Error("Missing card fields");
+      const range = document.createRange();
+      range.selectNodeContents(identifier);
+      return {
+        lines: range.getClientRects().length,
+        fits: identifier.scrollWidth <= identifier.clientWidth,
+        gap:
+          holder.getBoundingClientRect().left -
+          identifier.getBoundingClientRect().right,
+        cardRight: element.getBoundingClientRect().right,
+        laneRight: lane.getBoundingClientRect().right,
+        cardScroll: element.scrollWidth,
+        cardWidth: element.clientWidth,
+      };
+    });
+    expect(result.lines).toBe(1);
+    expect(result.fits).toBe(true);
+    expect(result.gap).toBeGreaterThanOrEqual(0);
+    expect(result.cardRight).toBeLessThanOrEqual(result.laneRight);
+    expect(result.cardScroll).toBeLessThanOrEqual(result.cardWidth);
+    await expect(card.getByText(reader.user.displayName)).toBeVisible();
+  }).toPass();
 });
