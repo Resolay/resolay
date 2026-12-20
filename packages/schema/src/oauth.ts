@@ -382,7 +382,7 @@ export const oauthRegisterRoute = createRoute({
   method: "post",
   path: "/oauth/register",
   description:
-    "Dynamic client registration (RFC 7591) for MCP clients, deprecated in the MCP authorization specification revision 2026-07-28. Served only while the server sets RESOLAY_OAUTH_CLIENT_REGISTRATION=on, OAuth sign-in is available at the public URL over HTTPS or HTTP on a loopback host, and Only OAuth clients allowed by an admin is off, and otherwise answers 404. It takes no credential. Other client metadata is ignored, and a client that needs other settings registers again. A registered client with no grant is deleted 30 days after it registered or was last granted.",
+    "Dynamic client registration (RFC 7591) for MCP clients, deprecated in the MCP authorization specification revision 2026-07-28. Served after workspace setup, while the server sets RESOLAY_OAUTH_CLIENT_REGISTRATION=on, OAuth sign-in is available at the public URL over HTTPS or HTTP on a loopback host, and Only OAuth clients allowed by an admin is off. Otherwise it answers 404. It takes no credential. Other client metadata is ignored, and a client that needs other settings registers again. A registered client with no grant is deleted 30 days after it registered or was last granted.",
   request: {
     body: {
       required: true,
@@ -400,7 +400,7 @@ export const oauthRegisterRoute = createRoute({
       content: { "application/json": { schema: OAuthRegistrationError } },
     },
     404: problemResponse(
-      "Client registration is off, or the server offers no OAuth sign-in because its public URL is `http` on a host other than `127.0.0.1`, `[::1]`, or `localhost`.",
+      "Workspace setup has not finished, client registration is off, or the server offers no OAuth sign-in because its public URL is `http` on a host other than `127.0.0.1`, `[::1]`, or `localhost`.",
     ),
   },
 });
@@ -649,6 +649,10 @@ export const OAuthClientPolicy = z
     dynamicRegistration: z.strictObject({
       configured: z.boolean(),
       accepting: z.boolean(),
+      acceptsWhenAnyClient: z.boolean().openapi({
+        description:
+          "Whether dynamic client registration accepts requests with the admin-only client policy off.",
+      }),
     }),
     registeredClientsOnly: z.boolean(),
     refusedInMode: OAuthConnections,

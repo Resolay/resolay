@@ -96,7 +96,7 @@ export async function readOAuthClientPolicy(
 
 export function registrationOpen(
   config: RegistrationConfig,
-  policy: StoredPolicy,
+  policy: StoredPolicy | undefined,
 ): boolean {
   return (
     config.oauthSignIn && config.oauthClientRegistration && policy === "any"
@@ -159,6 +159,7 @@ export async function describeOAuthClientPolicy(
     dynamicRegistration: {
       configured: config.oauthClientRegistration,
       accepting: registrationOpen(config, policy),
+      acceptsWhenAnyClient: registrationOpen(config, "any"),
     },
     refusedInMode: {
       grants: refused.length,
@@ -178,9 +179,10 @@ export async function applyOAuthClientPolicy(
   by: OAuthAdmin,
 ): Promise<OAuthClientPolicy | "oauth-registration-changed"> {
   const current = await readOAuthClientPolicy(tx, { lock: "update" });
+  const dynamicRegistrationResumes = registrationOpen(config, "any");
   if (
     !change.registeredClientsOnly &&
-    change.dynamicRegistrationResumes !== config.oauthClientRegistration
+    change.dynamicRegistrationResumes !== dynamicRegistrationResumes
   ) {
     return "oauth-registration-changed";
   }
@@ -199,7 +201,7 @@ export async function applyOAuthClientPolicy(
           to: change.registeredClientsOnly,
         },
         ...(!change.registeredClientsOnly && {
-          dynamicRegistrationResumes: change.dynamicRegistrationResumes,
+          dynamicRegistrationResumes,
         }),
       },
     });

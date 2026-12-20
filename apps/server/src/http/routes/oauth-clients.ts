@@ -36,7 +36,10 @@ import {
   describeOAuthClientPolicy,
   readOAuthClientPolicy,
 } from "../../auth/oauth/policy.ts";
-import { redirectTargetOf } from "../../auth/oauth/redirect-uri.ts";
+import {
+  redirectTargetOf,
+  redirectUriHasCredentials,
+} from "../../auth/oauth/redirect-uri.ts";
 import { sha256 } from "../../auth/secrets.ts";
 import type { AppDependencies } from "../app.ts";
 import { type AppEnv, authorizeHuman, clientInfo } from "../caller.ts";
@@ -72,7 +75,7 @@ export function registerOAuthClientRoutes(
     return policy === "oauth-registration-changed"
       ? problem(c, policy, {
           detail:
-            "The server restarted with another RESOLAY_OAUTH_CLIENT_REGISTRATION value. Check what happens to dynamic client registration and confirm again.",
+            "Dynamic client registration availability changed. Check what happens to registration and confirm again.",
         })
       : c.json(policy, 200);
   });
@@ -95,13 +98,13 @@ export function registerOAuthClientRoutes(
     if ("denied" in auth) return auth.denied;
     const input = c.req.valid("json");
     const errors = input.redirectUris.flatMap((uri, index) =>
-      redirectTargetOf(uri) === null
+      redirectTargetOf(uri) === null || redirectUriHasCredentials(uri)
         ? [
             {
               in: "body" as const,
               pointer: `/redirectUris/${index}`,
               detail:
-                "Use HTTPS, HTTP on a loopback host, or a private-use scheme, without a fragment or authorization response parameters.",
+                "Use HTTPS, HTTP on a loopback host, or a private-use scheme, without a username, password, fragment, or authorization response parameters.",
             },
           ]
         : [],

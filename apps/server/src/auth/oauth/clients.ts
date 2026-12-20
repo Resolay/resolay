@@ -39,7 +39,11 @@ import { audit } from "../audit.ts";
 import { sameHash, sha256 } from "../secrets.ts";
 import { newClientSecret } from "../tokens.ts";
 import type { OAuthAdmin } from "./policy.ts";
-import { isRegisteredRedirectUri, redirectTargetOf } from "./redirect-uri.ts";
+import {
+  isRegisteredRedirectUri,
+  redirectTargetOf,
+  redirectUriHasCredentials,
+} from "./redirect-uri.ts";
 
 export type ClientRef =
   | { kind: "registered"; id: string }
@@ -214,7 +218,15 @@ function cacheLifetimeSeconds({
   );
 }
 
-export async function fetchDocument(url: string, allow: EgressAllowList) {
+export async function fetchDocument(
+  url: string,
+  allow: EgressAllowList,
+  { rejectRedirectCredentials = false } = {},
+): Promise<
+  | { name: string; redirectUris: string[]; lifetime: number }
+  | { detail: string }
+  | { invalid: string }
+> {
   const answer = await checkedRequest(
     new URL(url),
     { method: "GET", headers: { accept: "application/json" }, body: "" },
@@ -257,6 +269,16 @@ export async function fetchDocument(url: string, allow: EgressAllowList) {
         "The document does not list client_name and 1 to 20 redirect_uris, or names a token_endpoint_auth_method other than none.",
     };
   }
+  if (rejectRedirectCredentials) {
+    const index = document.data.redirect_uris.findIndex(
+      redirectUriHasCredentials,
+    );
+    if (index !== -1) {
+      return {
+        invalid: `The redirect URI at index ${index} must not contain a username or password.`,
+      };
+    }
+  }
   const invalid = document.data.redirect_uris.find(
     (uri) => redirectTargetOf(uri) === null,
   );
@@ -288,7 +310,7 @@ export async function fetchClientDocument(
   allow: EgressAllowList,
 ): Promise<OAuthClient | null> {
   const document = await fetchDocument(url, allow);
-  if ("detail" in document) return null;
+  if ("detail" in document || "invalid" in document) return null;
   const { name, redirectUris, lifetime } = document;
   const values = {
     name,

@@ -104,6 +104,7 @@ import { type Attempt, enforceFailureLimits } from "../../auth/throttle.ts";
 import { issueAccessToken, revokeAccessToken } from "../../auth/tokens.ts";
 import type { Database, Transaction } from "../../db/client.ts";
 import { actor, agent } from "../../db/schema.ts";
+import { readWorkspace } from "../../db/workspace.ts";
 import type { AppDependencies } from "../app.ts";
 import { type AppEnv, authorizeSession, clientInfo } from "../caller.ts";
 import { problem } from "../problem.ts";
@@ -800,12 +801,15 @@ function registerSignInRoutes(
     );
   }
   app.openapi(authorizationServerMetadataRoute, async (c) => {
+    const workspace = dependencies.oauthClientRegistration
+      ? await readWorkspace(db)
+      : null;
     c.header("Cache-Control", "no-store");
     return c.json(
       authorizationServerMetadata(publicUrl, {
         clientRegistration: registrationOpen(
           dependencies,
-          await readOAuthClientPolicy(db),
+          workspace?.settings.oauthClientPolicy,
         ),
       }),
       200,
@@ -815,7 +819,8 @@ function registerSignInRoutes(
   app.post(oauthRegisterRoute.path, async (c) => {
     const body: unknown = await c.req.json().catch(() => undefined);
     return db.transaction(async (tx) => {
-      const policy = await readOAuthClientPolicy(tx, { lock: "share" });
+      const policy = (await readWorkspace(tx, { lock: "share" }))?.settings
+        .oauthClientPolicy;
       if (!registrationOpen(dependencies, policy)) {
         return problem(c, "not-found");
       }
@@ -964,7 +969,10 @@ export function registerOAuthConsentRoute(
       ) {
         return problem(c, "client-not-allowed");
       }
-      if (!clientListsRedirect(client, pending.redirectUri))
+      if (
+        policy === "registeredOnly" &&
+        !clientListsRedirect(client, pending.redirectUri)
+      )
         return problem(c, "not-found");
       return c.json(
         {

@@ -155,8 +155,8 @@ function DynamicRegistrationStatus() {
   const {
     data: { dynamicRegistration, registeredClientsOnly },
   } = useSuspenseQuery(oauthClientPolicyQuery);
-  const { configured, accepting } = dynamicRegistration;
-  const paused = configured && registeredClientsOnly;
+  const { configured, accepting, acceptsWhenAnyClient } = dynamicRegistration;
+  const paused = acceptsWhenAnyClient && registeredClientsOnly;
   const status = accepting ? "On" : paused ? "Paused" : "Off";
   return (
     <div className="grid gap-1">
@@ -196,7 +196,7 @@ function AllowedClientsMode() {
       api.request(updateOAuthClientPolicyRoute, { body }),
   );
   const current = counts.data;
-  const resumes = current?.dynamicRegistration.configured ?? false;
+  const resumes = current?.dynamicRegistration.acceptsWhenAnyClient ?? false;
   const affected = current ? grantCount(current.refusedInMode) : "";
   return (
     <div className="grid gap-1">

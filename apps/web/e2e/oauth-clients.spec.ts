@@ -33,6 +33,7 @@ test.use(unrecorded);
 const clientsEndpoint = /^\/api\/v1\/admin\/oauth-clients$/;
 const clientEndpoint = /^\/api\/v1\/admin\/oauth-clients\/[0-9a-f]{32}$/;
 const policyEndpoint = /^\/api\/v1\/admin\/oauth-client-policy$/;
+const approvalEndpoint = /^\/api\/v1\/admin\/oauth-client-approvals\/[^/]+$/;
 const localRedirectWarning =
   "This redirect URI reaches any app on the person's device. Approve connections only from apps you trust.";
 
@@ -58,18 +59,23 @@ test("an admin sees that dynamic client registration is on and cannot change it 
   ).toHaveCount(0);
 });
 
-test("configured registration is off while OAuth sign-in is unavailable", async ({
+test("configured registration stays off when lifting the mode while OAuth sign-in is unavailable", async ({
   page,
 }) => {
   await signIn(page, admin);
+  let registeredClientsOnly = true;
   await page.route("**/api/v1/admin/oauth-client-policy", async (route) => {
-    const response = await route.fetch();
-    const policy = await response.json();
+    if (route.request().method() === "PATCH") registeredClientsOnly = false;
     await route.fulfill({
-      response,
       json: {
-        ...policy,
-        dynamicRegistration: { configured: true, accepting: false },
+        registeredClientsOnly,
+        refusedInMode: { grants: 0, people: 0 },
+        allowList: { registeredClients: 0, approvedDocuments: 0 },
+        dynamicRegistration: {
+          configured: true,
+          accepting: false,
+          acceptsWhenAnyClient: false,
+        },
       },
     });
   });
@@ -80,6 +86,28 @@ test("configured registration is off while OAuth sign-in is unavailable", async 
       { exact: true },
     ),
   ).toBeVisible();
+  const mode = page.getByRole("switch", {
+    name: "Only OAuth clients allowed by an admin",
+  });
+  await expect(mode).toBeChecked();
+  const readBeforeLift = answered(page, "GET", policyEndpoint);
+  await mode.click();
+  expect((await readBeforeLift).status()).toBe(200);
+  const dialog = page.getByRole("dialog", {
+    name: "Allow any MCP client again?",
+  });
+  await expect(
+    dialog.getByText("Dynamic client registration stays off."),
+  ).toBeVisible();
+  const lifted = answered(page, "PATCH", policyEndpoint);
+  await dialog.getByRole("button", { name: "Turn off", exact: true }).click();
+  const response = await lifted;
+  expect(response.status()).toBe(200);
+  expect(response.request().postDataJSON()).toEqual({
+    registeredClientsOnly: false,
+    dynamicRegistrationResumes: false,
+  });
+  await expect(mode).not.toBeChecked();
 });
 
 test("an admin copies a new client secret once, sees its connection, and disables it", async ({
@@ -433,7 +461,11 @@ test("an admin limits MCP sign-in, scopes a metadata approval, and ends its conn
     );
     await page.goto("/settings/api");
     await page.getByRole("link", { name }).click();
+    const approvalBeforeDisable = answered(page, "GET", approvalEndpoint);
+    const policyBeforeDisable = answered(page, "GET", policyEndpoint);
     await page.getByRole("button", { name: "Disable approval" }).click();
+    expect((await approvalBeforeDisable).status()).toBe(200);
+    expect((await policyBeforeDisable).status()).toBe(200);
     const disable = page.getByRole("dialog", {
       name: `Disable the approval of ${name}?`,
     });

@@ -36,7 +36,10 @@ import {
   lockClientGrantCreation,
 } from "./clients.ts";
 import { type OAuthAdmin, readApproval } from "./policy.ts";
-import { isRegisteredRedirectUri } from "./redirect-uri.ts";
+import {
+  isRegisteredRedirectUri,
+  redirectUriHasCredentials,
+} from "./redirect-uri.ts";
 
 type ApprovalAdmin = OAuthAdmin & SignedIn;
 
@@ -45,7 +48,10 @@ const SealedPreview = z.object({
   sessionHash: z.string(),
   clientId: z.string(),
   name: z.string(),
-  redirectUris: z.array(z.string()).min(1).max(20),
+  redirectUris: z
+    .array(z.string().refine((uri) => !redirectUriHasCredentials(uri)))
+    .min(1)
+    .max(20),
   approvedAt: z.string().nullable(),
   disabledAt: z.string().nullable(),
   expiresAt: z.number(),
@@ -61,7 +67,6 @@ function grantsOfDocument(db: Queryable, clientId: string) {
   return db
     .select({
       id: oauthGrant.id,
-      userId: oauthGrant.userId,
       redirectUri: oauthGrant.redirectUri,
     })
     .from(oauthGrant)
@@ -86,6 +91,18 @@ function connectionsOf(grants: readonly { userId: string }[]) {
   };
 }
 
+function approvalMatches(
+  approval: Awaited<ReturnType<typeof readApproval>>,
+  { name, redirectUris }: Pick<Preview, "name" | "redirectUris">,
+) {
+  return (
+    approval?.disabledAt === null &&
+    approval.name === name &&
+    approval.redirectUris.length === redirectUris.length &&
+    approval.redirectUris.every((uri, index) => uri === redirectUris[index])
+  );
+}
+
 export const invalidDocumentUrl =
   "Enter the exact https URL the app uses as its client ID: with a path, without a query or fragment, and with a lowercase host and no default port.";
 
@@ -104,16 +121,20 @@ export async function previewApproval(
   if (clientRefOf(clientId)?.kind !== "document")
     return { invalid: invalidDocumentUrl };
   const previous = await readApproval(db, clientId);
-  const document = await fetchDocument(clientId, egressAllow);
-  if ("detail" in document) return { detail: document.detail };
+  const document = await fetchDocument(clientId, egressAllow, {
+    rejectRedirectCredentials: true,
+  });
+  if ("detail" in document || "invalid" in document) return document;
   const { name, redirectUris } = document;
-  const grants = await db
-    .select({
-      userId: oauthGrant.userId,
-      redirectUri: oauthGrant.redirectUri,
-    })
-    .from(oauthGrant)
-    .where(and(eq(oauthGrant.clientId, clientId), liveGrant));
+  const grants = approvalMatches(previous, document)
+    ? []
+    : await db
+        .select({
+          userId: oauthGrant.userId,
+          redirectUri: oauthGrant.redirectUri,
+        })
+        .from(oauthGrant)
+        .where(and(eq(oauthGrant.clientId, clientId), liveGrant));
   const preview: Preview = {
     userId: admin.userId,
     sessionHash: admin.sessionHash,
@@ -252,13 +273,15 @@ async function endDocumentGrants(
   tx: Transaction,
   grants: Awaited<ReturnType<typeof holdDocumentGrants>>,
 ) {
-  if (grants.length > 0) {
-    const ids = sql.param(grants.map(({ id }) => id));
-    await tx
-      .delete(oauthGrant)
-      .where(sql`${oauthGrant.id} = ANY(${ids}::uuid[])`);
-  }
-  const { grants: grantsEnded, people } = connectionsOf(grants);
+  if (grants.length === 0) return { grantsEnded: 0, people: 0 };
+  const ids = sql.param(grants.map(({ id }) => id));
+  const affected = sql`${oauthGrant.id} = ANY(${ids}::uuid[])`;
+  const live = await tx
+    .select({ userId: oauthGrant.userId })
+    .from(oauthGrant)
+    .where(and(affected, liveGrant));
+  await tx.delete(oauthGrant).where(affected);
+  const { grants: grantsEnded, people } = connectionsOf(live);
   return { grantsEnded, people };
 }
 
@@ -306,22 +329,14 @@ export async function approveDocument(
       invalid:
         "The approval changed after the document was fetched. Fetch it again.",
     };
-  const outside = grantsOutside(grants, redirectUris);
-  const unchanged =
-    current.approvedAt === preview.approvedAt &&
-    current.disabledVersion === preview.disabledAt;
-  if (
-    !inserted &&
-    (!unchanged || outside.length === 0) &&
-    current.disabledAt === null &&
-    current.name === name &&
-    current.redirectUris.length === redirectUris.length &&
-    current.redirectUris.every((uri, index) => uri === redirectUris[index])
-  ) {
-    return { created: false, approval: await savedApproval(tx, current.id) };
-  }
   if (!inserted) {
-    if (!unchanged) {
+    if (approvalMatches(current, preview)) {
+      return { created: false, approval: await savedApproval(tx, current.id) };
+    }
+    if (
+      current.approvedAt !== preview.approvedAt ||
+      current.disabledVersion !== preview.disabledAt
+    ) {
       return {
         invalid:
           "The approval changed after the document was fetched. Fetch it again.",
@@ -332,7 +347,10 @@ export async function approveDocument(
       .set(values)
       .where(eq(oauthClientApproval.id, current.id));
   }
-  const ended = await endDocumentGrants(tx, outside);
+  const ended = await endDocumentGrants(
+    tx,
+    grantsOutside(grants, redirectUris),
+  );
   await audit(tx, {
     action: "oauthClientDocumentApprove",
     outcome: "success",
@@ -344,7 +362,9 @@ export async function approveDocument(
       clientId,
       name,
       redirectUris,
-      previousRedirectUris: inserted ? null : current.redirectUris,
+      previousRedirectUris: inserted
+        ? null
+        : current.redirectUris.filter((uri) => !redirectUriHasCredentials(uri)),
       wasDisabled: current.disabledAt !== null,
       ...ended,
     },
