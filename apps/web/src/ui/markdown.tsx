@@ -1,4 +1,4 @@
-import type { Project } from "@resolay/schema";
+import type { Project, ProjectMember } from "@resolay/schema";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { lazy, type Ref, Suspense } from "react";
 import {
@@ -40,6 +40,13 @@ function useMentionsOf(
 
 export function useMentionSource(project: Project): MentionSource {
   const { data: members } = useSuspenseQuery(membersQuery(project.key));
+  return useProjectMentionSource(project, members);
+}
+
+export function useProjectMentionSource(
+  project: Project,
+  members: readonly ProjectMember[],
+): MentionSource {
   const { data: tasks = [] } = useQuery(
     projectTasksQuery(project.key, "priority"),
   );

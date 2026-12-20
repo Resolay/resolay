@@ -53,7 +53,7 @@ import { Button } from "./button.tsx";
 import { DialogClose, DialogContent } from "./dialog.tsx";
 import { MarkdownField } from "./fields.tsx";
 import { ErrorAlert } from "./form-alert.tsx";
-import { useMentionSource } from "./markdown.tsx";
+import { type MentionSource, useProjectMentionSource } from "./markdown.tsx";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "./menu.tsx";
 import { PriorityIcon, priorities, priorityOf } from "./priority.tsx";
 import { StatusDot } from "./status-dot.tsx";
@@ -145,13 +145,15 @@ export function TaskComposeDialog({
       : { ...membersQuery(project.key), refetchOnMount: "always" },
   );
 
+  const statusesVerified =
+    statuses.isSuccess && statuses.fetchStatus === "idle";
+  const membersVerified = members.isSuccess && members.fetchStatus === "idle";
   const statusId =
-    statuses.data === undefined ||
-    statuses.data.some((status) => status.id === draft.statusId)
+    !statusesVerified || statuses.data.some(({ id }) => id === draft.statusId)
       ? draft.statusId
       : null;
   const assigneeId =
-    members.data === undefined ||
+    !membersVerified ||
     members.data.some(
       ({ actor }) =>
         actor.id === draft.assigneeId && actor.deactivatedAt === null,
@@ -161,9 +163,9 @@ export function TaskComposeDialog({
   if (statusId !== draft.statusId || assigneeId !== draft.assigneeId) {
     setDraft({ ...draft, statusId, assigneeId });
   }
-  const checkingProperties =
-    (draft.statusId !== null && statuses.isFetching) ||
-    (draft.assigneeId !== null && members.isFetching);
+  const unverifiedStatus = draft.statusId !== null && !statusesVerified;
+  const unverifiedAssignee = draft.assigneeId !== null && !membersVerified;
+  const hasUnverifiedProperties = unverifiedStatus || unverifiedAssignee;
 
   useEffect(() => keepComposeDraft(draft), [draft]);
 
@@ -256,7 +258,7 @@ export function TaskComposeDialog({
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (create.isPending || checkingProperties) return;
+    if (create.isPending || hasUnverifiedProperties) return;
     const missing = missingFields(draft);
     if (draft.projectId === null || firstProblem(missing) !== null) {
       showProblems(missing);
@@ -360,6 +362,7 @@ export function TaskComposeDialog({
                 <ProjectDescription
                   key={project.id}
                   project={project}
+                  members={members.data ?? []}
                   draft={draft}
                   error={problems.description}
                   edit={edit}
@@ -376,6 +379,36 @@ export function TaskComposeDialog({
             edit={edit}
             picker={picker}
           />
+          {unverifiedStatus && (
+            <PropertyRecovery
+              property="status"
+              failed={statuses.isError}
+              fetching={statuses.isFetching}
+              onRetry={() => {
+                focusField(formRef.current, "priority");
+                void statuses.refetch();
+              }}
+              onClear={() => {
+                focusField(formRef.current, "priority");
+                edit({ statusId: null });
+              }}
+            />
+          )}
+          {unverifiedAssignee && (
+            <PropertyRecovery
+              property="assignee"
+              failed={members.isError}
+              fetching={members.isFetching}
+              onRetry={() => {
+                focusField(formRef.current, "priority");
+                void members.refetch();
+              }}
+              onClear={() => {
+                focusField(formRef.current, "priority");
+                edit({ assigneeId: null });
+              }}
+            />
+          )}
         </div>
         <div className="px-4 empty:hidden">
           <ErrorAlert error={unplacedError} />
@@ -400,7 +433,7 @@ export function TaskComposeDialog({
             <Button
               type="submit"
               variant="primary"
-              disabled={create.isPending || checkingProperties}
+              disabled={create.isPending || hasUnverifiedProperties}
             >
               Create task
             </Button>
@@ -440,15 +473,22 @@ const noMentions = {
 
 function ProjectDescription({
   project,
+  members,
   ...props
 }: {
   project: Project;
+  members: readonly ProjectMember[];
   draft: ComposeDraft;
   error: string | undefined;
   edit: Edit;
   onSubmit: () => void;
 }) {
-  return <DescriptionEditor mentions={useMentionSource(project)} {...props} />;
+  return (
+    <DescriptionEditor
+      mentions={useProjectMentionSource(project, members)}
+      {...props}
+    />
+  );
 }
 
 function DescriptionEditor({
@@ -458,7 +498,7 @@ function DescriptionEditor({
   edit,
   onSubmit,
 }: {
-  mentions: typeof noMentions | ReturnType<typeof useMentionSource>;
+  mentions: MentionSource;
   onSubmit: () => void;
   draft: ComposeDraft;
   error: string | undefined;
@@ -494,17 +534,23 @@ function PropertyRow({
 }) {
   const fallback = defaultStatusOf(statuses);
   const status =
-    statuses.find((each) => each.id === draft.statusId) ?? fallback;
+    draft.statusId === null
+      ? fallback
+      : statuses.find((each) => each.id === draft.statusId);
+  const statusValue =
+    status?.name ?? (draft.statusId === null ? "Default" : "Unverified");
   const active = members.filter(({ actor }) => actor.deactivatedAt === null);
   const assignee = active.find(({ actor }) => actor.id === draft.assigneeId)
     ?.actor.displayName;
+  const assigneeValue =
+    assignee ?? (draft.assigneeId === null ? "No assignee" : "Unverified");
   return (
     <div className="flex min-w-0 flex-wrap items-start gap-2">
       <PropertyChip
         field="statusId"
         picker={picker}
         label="Status"
-        value={status?.name ?? "Default"}
+        value={statusValue}
         icon={<StatusDot status={status ?? undefined} />}
         disabled={statuses.length === 0}
         error={problems.statusId}
@@ -549,8 +595,8 @@ function PropertyRow({
         field="assigneeId"
         picker={picker}
         label="Assignee"
-        value={assignee ?? "No assignee"}
-        text={assignee ?? "Assignee"}
+        value={assigneeValue}
+        text={draft.assigneeId === null ? "Assignee" : assigneeValue}
         icon={
           <svg
             viewBox="0 0 16 16"
@@ -589,6 +635,45 @@ function PropertyRow({
           </MenuItem>
         ))}
       </PropertyChip>
+    </div>
+  );
+}
+
+function PropertyRecovery({
+  property,
+  failed,
+  fetching,
+  onRetry,
+  onClear,
+}: {
+  property: "status" | "assignee";
+  failed: boolean;
+  fetching: boolean;
+  onRetry: () => void;
+  onClear: () => void;
+}) {
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <p
+        role="status"
+        className={
+          failed && !fetching ? "text-xs text-danger" : "text-xs text-ink-muted"
+        }
+      >
+        {failed && !fetching
+          ? `Could not verify the saved ${property}.`
+          : `Checking the saved ${property}…`}
+      </p>
+      <Button
+        aria-label={`Retry ${property} lookup`}
+        disabled={fetching}
+        onClick={onRetry}
+      >
+        Retry
+      </Button>
+      <Button aria-label={`Clear saved ${property}`} onClick={onClear}>
+        Clear
+      </Button>
     </div>
   );
 }
