@@ -507,7 +507,7 @@ for (const width of [768, 1440, 390]) {
       )
       .not.toBeNull();
     if (mention === undefined) throw new Error("The mention is in the Inbox");
-    await member.api.request(updateNotificationRoute, {
+    const snoozed = await member.api.request(updateNotificationRoute, {
       params: { id: mention.id },
       body: {
         snoozedUntilAt: new Date(
@@ -515,6 +515,9 @@ for (const width of [768, 1440, 390]) {
         ).toISOString(),
       },
     });
+    if (snoozed.snoozedUntilAt === null) {
+      throw new Error("The mention is snoozed");
+    }
 
     const { context, page } = await openPageAs(
       browser,
@@ -537,6 +540,15 @@ for (const width of [768, 1440, 390]) {
       await expect(row).toContainText(commenter.displayName);
       await expect(row).toContainText("Snoozed until");
       await expect(row).toContainText(task.identifier);
+      const times: string[] = [];
+      for (const [name, at] of [
+        ["the time of the mention", snoozed.createdAt],
+        ["the time the snooze ends", snoozed.snoozedUntilAt],
+      ]) {
+        const time = row.locator(`time[datetime="${at}"]`);
+        await expect(time, `the row shows ${name}`).toBeVisible();
+        times.push(((await time.textContent()) ?? "").trim());
+      }
       await page.evaluate("document.fonts.ready.then(() => true)");
       await expect(async () => {
         const shown = await row.evaluate(shownTextBoxes);
@@ -548,6 +560,7 @@ for (const width of [768, 1440, 390]) {
             expect.stringContaining(commenter.displayName),
             "Snoozed until",
             task.identifier,
+            ...times,
           ]),
         );
         expect(overlapsAndSpills(shown)).toEqual([]);
