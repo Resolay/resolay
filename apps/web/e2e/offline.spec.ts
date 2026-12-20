@@ -5,10 +5,11 @@ import {
   createTaskRoute,
   getTaskTimelineRoute,
   listNotificationsRoute,
+  listStatusesRoute,
   loginRoute,
   updateTaskRoute,
 } from "@resolay/schema";
-import { offlineRuleFor } from "../src/offline.ts";
+import { offlineRuleFor, savedAnswerHeader } from "../src/offline.ts";
 import { signedInApi } from "./api.ts";
 import { admin, serverUrl } from "./instance.ts";
 import { newReader, type Reader, workspace } from "./people.ts";
@@ -642,6 +643,95 @@ test.describe("when the worker's own requests fail", () => {
     ({ browserName }) => browserName !== "chromium",
     "This browser cannot route service worker requests.",
   );
+
+  test("saved status and member responses keep New task blocked until each chip is cleared or freshly verified", async ({
+    page,
+    context,
+  }) => {
+    const { api, project } = await workspace();
+    const reader = await newReader(api, project);
+    const { data: statuses } = await api.request(listStatusesRoute, {
+      params: { key: project.key },
+    });
+    const todo = statuses.find(({ name }) => name === "Todo");
+    if (todo === undefined) throw new Error("A new project has Todo");
+
+    const unsaved = savingOf(page);
+    await signInWithTheWorker(page, reader.credentials);
+    const open = page.getByRole("button", { name: "Create new task" });
+    await open.click();
+    const dialog = page.getByRole("dialog", { name: "New task" });
+    const create = dialog.getByRole("button", { name: "Create task" });
+    const statusChip = dialog.getByRole("button", {
+      name: `Status: ${todo.name}`,
+    });
+    const assigneeChip = dialog.getByRole("button", {
+      name: `Assignee: ${reader.user.displayName}`,
+    });
+    const title = "Pack the field kit";
+    await dialog
+      .getByRole("combobox", { name: "Project" })
+      .selectOption(project.id);
+    await dialog.getByRole("textbox", { name: "Title" }).fill(title);
+    await dialog.getByRole("button", { name: "Status: Backlog" }).click();
+    await page.getByRole("menuitem", { name: todo.name, exact: true }).click();
+    await dialog.getByRole("button", { name: "Assignee: No assignee" }).click();
+    await page
+      .getByRole("menuitem", { name: reader.user.displayName, exact: true })
+      .click();
+    await expect(create).toBeEnabled();
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(dialog).toHaveCount(0);
+
+    const statusPath = `/api/v1/projects/${project.key}/statuses`;
+    const memberPath = `/api/v1/projects/${project.key}/members`;
+    await untilTheWorkerHasSaved(page, unsaved, [
+      statusPath,
+      `${memberPath}?limit=200`,
+    ]);
+    const propertyLookup = (url: URL) =>
+      url.pathname === statusPath || url.pathname === memberPath;
+    await context.route(propertyLookup, answerServiceUnavailable);
+    const savedLookups = [statusPath, memberPath].map((path) =>
+      page.waitForResponse(
+        (response) =>
+          new URL(response.url()).pathname === path &&
+          response.ok() &&
+          response.headers()[savedAnswerHeader] === "server",
+      ),
+    );
+    await open.click();
+    await Promise.all(savedLookups);
+    await expect(statusChip).toBeVisible();
+    await expect(assigneeChip).toBeVisible();
+    await expect(
+      dialog.getByText("Could not verify the saved status."),
+    ).toBeVisible();
+    await expect(
+      dialog.getByText("Could not verify the saved assignee."),
+    ).toBeVisible();
+    await expect(create).toBeDisabled();
+
+    await dialog.getByRole("button", { name: "Clear saved status" }).click();
+    await expect(
+      dialog.getByRole("button", { name: "Status: Backlog" }),
+    ).toBeVisible();
+    await expect(create).toBeDisabled();
+    await context.unroute(propertyLookup, answerServiceUnavailable);
+    await dialog.getByRole("button", { name: "Retry assignee lookup" }).click();
+    await expect(assigneeChip).toBeVisible();
+    await expect(create).toBeEnabled();
+    const creation = page.waitForRequest(
+      (request) =>
+        request.method() === "POST" &&
+        new URL(request.url()).pathname === createTaskRoute.path,
+    );
+    await create.click();
+    const body = (await creation).postDataJSON();
+    expect(body).not.toHaveProperty("statusId");
+    expect(body).toMatchObject({ assigneeId: reader.user.id });
+    await expect(page.getByRole("heading", { name: title })).toBeVisible();
+  });
 
   test("when the server answers 5xx after one online visit, My tasks and the Inbox show their saved lists under the not-responding banner, which goes away when the server answers again", async ({
     page,

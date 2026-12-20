@@ -27,10 +27,10 @@ import {
 } from "react";
 import {
   api,
-  membersQuery,
+  memberOptionsQuery,
   projectById,
   projectsQuery,
-  statusesQuery,
+  statusOptionsQuery,
 } from "../api.ts";
 import {
   type ComposeContext,
@@ -81,7 +81,8 @@ function openingDraft(
   const project = projectById(projects, context.projectId);
   if (project === undefined) return stillVisible;
   const members =
-    queryClient.getQueryData(membersQuery(project.key).queryKey) ?? [];
+    queryClient.getQueryData(memberOptionsQuery(project.key).queryKey)?.items ??
+    [];
   return inContext(stillVisible, context, activeMemberIds(members));
 }
 
@@ -137,24 +138,28 @@ export function TaskComposeDialog({
   const statuses = useQuery(
     project === null
       ? { queryKey: ["compose", "statuses"], queryFn: skipToken }
-      : { ...statusesQuery(project.key), refetchOnMount: "always" },
+      : { ...statusOptionsQuery(project.key), refetchOnMount: "always" },
   );
   const members = useQuery(
     project === null
       ? { queryKey: ["compose", "members"], queryFn: skipToken }
-      : { ...membersQuery(project.key), refetchOnMount: "always" },
+      : { ...memberOptionsQuery(project.key), refetchOnMount: "always" },
   );
 
   const statusesVerified =
-    statuses.isSuccess && statuses.fetchStatus === "idle";
-  const membersVerified = members.isSuccess && members.fetchStatus === "idle";
+    statuses.isSuccess &&
+    !statuses.data.saved &&
+    statuses.fetchStatus === "idle";
+  const membersVerified =
+    members.isSuccess && !members.data.saved && members.fetchStatus === "idle";
   const statusId =
-    !statusesVerified || statuses.data.some(({ id }) => id === draft.statusId)
+    !statusesVerified ||
+    statuses.data.items.some(({ id }) => id === draft.statusId)
       ? draft.statusId
       : null;
   const assigneeId =
     !membersVerified ||
-    members.data.some(
+    members.data.items.some(
       ({ actor }) =>
         actor.id === draft.assigneeId && actor.deactivatedAt === null,
     )
@@ -202,10 +207,10 @@ export function TaskComposeDialog({
   async function membersOf(project: Project): Promise<ProjectMember[]> {
     try {
       const [members] = await Promise.all([
-        queryClient.ensureQueryData(membersQuery(project.key)),
-        queryClient.ensureQueryData(statusesQuery(project.key)),
+        queryClient.ensureQueryData(memberOptionsQuery(project.key)),
+        queryClient.ensureQueryData(statusOptionsQuery(project.key)),
       ]);
-      return members;
+      return members.items;
     } catch {
       return [];
     }
@@ -362,7 +367,7 @@ export function TaskComposeDialog({
                 <ProjectDescription
                   key={project.id}
                   project={project}
-                  members={members.data ?? []}
+                  members={members.data?.items ?? []}
                   draft={draft}
                   error={problems.description}
                   edit={edit}
@@ -372,8 +377,8 @@ export function TaskComposeDialog({
             </Suspense>
           </div>
           <PropertyRow
-            statuses={statuses.data ?? []}
-            members={members.data ?? []}
+            statuses={statuses.data?.items ?? []}
+            members={members.data?.items ?? []}
             draft={draft}
             problems={problems}
             edit={edit}
@@ -382,7 +387,7 @@ export function TaskComposeDialog({
           {unverifiedStatus && (
             <PropertyRecovery
               property="status"
-              failed={statuses.isError}
+              failed={statuses.isError || statuses.data?.saved === true}
               fetching={statuses.isFetching}
               onRetry={() => {
                 focusField(formRef.current, "priority");
@@ -397,7 +402,7 @@ export function TaskComposeDialog({
           {unverifiedAssignee && (
             <PropertyRecovery
               property="assignee"
-              failed={members.isError}
+              failed={members.isError || members.data?.saved === true}
               fetching={members.isFetching}
               onRetry={() => {
                 focusField(formRef.current, "priority");

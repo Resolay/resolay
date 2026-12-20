@@ -587,19 +587,21 @@ test("a reopened draft drops a deleted status and a removed assignee from the ch
 test.describe("when a reopened draft has no cached property options", () => {
   test.use({ serviceWorkers: "block" });
 
-  for (const { action, title } of [
+  for (const { property, lookup, otherProperty } of [
     {
-      action: "retry",
-      title:
-        "failed status and assignee lookups block creation until Retry verifies the saved choices, and the request uses the values on the chips",
+      property: "status",
+      lookup: "statuses",
+      otherProperty: "assignee",
     },
     {
-      action: "clear",
-      title:
-        "clearing unverified status and assignee choices allows creation and omits both properties from the request",
+      property: "assignee",
+      lookup: "members",
+      otherProperty: "status",
     },
   ]) {
-    test(title, async ({ page }) => {
+    test(`a failed ${property} lookup alone blocks the Description submit shortcut until Retry verifies the chip values`, async ({
+      page,
+    }) => {
       const { api } = await workspace();
       const garden = await newProject(api, "Garden");
       const reader = await newReader(api, garden);
@@ -618,6 +620,8 @@ test.describe("when a reopened draft has no cached property options", () => {
       const create = dialog.getByRole("button", { name: "Create task" });
       const titleField = dialog.getByRole("textbox", { name: "Title" });
       const description = dialog.getByRole("textbox", { name: "Description" });
+      const statusChip = chip(page, `Status: ${todo.name}`);
+      const assigneeChip = chip(page, `Assignee: ${reader.user.displayName}`);
       await dialog
         .getByRole("combobox", { name: "Project" })
         .selectOption(garden.id);
@@ -634,93 +638,73 @@ test.describe("when a reopened draft has no cached property options", () => {
       await expect(dialog).toHaveCount(0);
       await page.clock.fastForward("05:01");
 
-      const allowedLookups = new Set<string>();
-      const releaseLookups = Promise.withResolvers<void>();
-      for (const lookup of ["statuses", "members"]) {
-        await page.route(
-          (url) => url.pathname === `/api/v1/projects/${garden.key}/${lookup}`,
-          async (route) => {
-            if (allowedLookups.has(lookup)) return route.fallback();
-            await releaseLookups.promise;
-            await route.fulfill({
-              status: 500,
-              contentType: "application/problem+json",
-              json: { title: "Lookup failed", status: 500 },
-            });
-          },
-        );
-      }
+      const failedLookup = (url: URL) =>
+        url.pathname === `/api/v1/projects/${garden.key}/${lookup}`;
+      const releaseLookup = Promise.withResolvers<void>();
+      await page.route(failedLookup, async (route) => {
+        await releaseLookup.promise;
+        await route.fulfill({
+          status: 500,
+          contentType: "application/problem+json",
+          json: { title: "Lookup failed", status: 500 },
+        });
+      });
       const creations: string[] = [];
-      await page.route("**/api/v1/tasks", (route) => {
-        if (route.request().method() === "POST") {
-          creations.push(route.request().url());
-          allowedLookups.add("statuses");
-          allowedLookups.add("members");
+      page.on("request", (request) => {
+        if (
+          request.method() === "POST" &&
+          new URL(request.url()).pathname === createTaskRoute.path
+        ) {
+          creations.push(request.url());
         }
-        return route.fallback();
       });
 
       try {
         await open.click();
-        await expect(chip(page, "Status: Unverified")).toBeVisible();
-        await expect(chip(page, "Assignee: Unverified")).toBeVisible();
-        await expect(create).toBeDisabled();
         await expect(
-          dialog.getByText("Checking the saved status…"),
+          chip(
+            page,
+            lookup === "statuses"
+              ? "Status: Unverified"
+              : "Assignee: Unverified",
+          ),
         ).toBeVisible();
         await expect(
-          dialog.getByText("Checking the saved assignee…"),
+          lookup === "statuses" ? assigneeChip : statusChip,
+        ).toBeVisible();
+        await expect(create).toBeDisabled();
+        await expect(
+          dialog.getByText(`Checking the saved ${property}…`),
         ).toBeVisible();
       } finally {
-        releaseLookups.resolve();
+        releaseLookup.resolve();
       }
 
-      for (const { property, lookup, chipName } of [
-        {
-          property: "status",
-          lookup: "statuses",
-          chipName:
-            action === "retry" ? `Status: ${todo.name}` : "Status: Default",
-        },
-        {
-          property: "assignee",
-          lookup: "members",
-          chipName:
-            action === "retry"
-              ? `Assignee: ${reader.user.displayName}`
-              : "Assignee: No assignee",
-        },
-      ]) {
-        const retry = chip(page, `Retry ${property} lookup`);
-        const clear = chip(page, `Clear saved ${property}`);
-        await expect(
-          dialog.getByText(`Could not verify the saved ${property}.`),
-        ).toBeVisible();
-        await expect(retry).toBeEnabled();
-        await expect(clear).toBeEnabled();
-        await expect(create).toBeDisabled();
-        await titleField.press("Enter");
-        await expect(titleField).toHaveValue("Prepare the greenhouse");
-        if (action === "retry") allowedLookups.add(lookup);
-        await moveFocusTo(page, "Tab", action === "retry" ? retry : clear);
-        await page.keyboard.press("Enter");
-        await expect(chip(page, chipName)).toBeVisible();
-      }
+      const retry = chip(page, `Retry ${property} lookup`);
+      await expect(
+        dialog.getByText(`Could not verify the saved ${property}.`),
+      ).toBeVisible();
+      await expect(retry).toBeEnabled();
+      await expect(chip(page, `Clear saved ${property}`)).toBeEnabled();
+      await expect(chip(page, `Retry ${otherProperty} lookup`)).toHaveCount(0);
+      await expect(create).toBeDisabled();
+      await description.press("ControlOrMeta+Enter");
+      await expect(titleField).toHaveValue("Prepare the greenhouse");
+      expect(creations).toHaveLength(0);
 
+      await page.unroute(failedLookup);
+      await moveFocusTo(page, "Tab", retry);
+      await page.keyboard.press("Enter");
+      await expect(statusChip).toBeVisible();
+      await expect(assigneeChip).toBeVisible();
       await expect(create).toBeEnabled();
       await expect(description).toContainText("Gather the seed trays.");
       const creation = nextCreation(page);
-      await create.click();
-      const body = (await creation).postDataJSON();
-      if (action === "retry") {
-        expect(body).toMatchObject({
-          statusId: todo.id,
-          assigneeId: reader.user.id,
-        });
-      } else {
-        expect(body).not.toHaveProperty("statusId");
-        expect(body).not.toHaveProperty("assigneeId");
-      }
+      await description.press("ControlOrMeta+Enter");
+      expect((await creation).postDataJSON()).toMatchObject({
+        statusId: todo.id,
+        assigneeId: reader.user.id,
+      });
       await expect(
         page.getByRole("heading", { name: "Prepare the greenhouse" }),
       ).toBeVisible();

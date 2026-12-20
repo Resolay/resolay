@@ -50,7 +50,12 @@ import {
   type User,
   type WebhookId,
 } from "@resolay/schema";
-import { createClient, isProblem, ProblemError } from "@resolay/sdk";
+import {
+  type Client,
+  createClient,
+  isProblem,
+  ProblemError,
+} from "@resolay/sdk";
 import {
   infiniteQueryOptions,
   type QueryClient,
@@ -90,7 +95,11 @@ function controllingWorker(): ServiceWorker | null {
   return navigator.serviceWorker?.controller ?? null;
 }
 
-export const apiFetch: typeof fetch = async (input, init) => {
+export async function apiFetch(
+  input: RequestInfo | URL,
+  init?: RequestInit,
+  onSavedAnswer?: () => void,
+): Promise<Response> {
   const request = requestAsSent(input, init);
   const isWrite = request.method !== "GET";
   if (isWrite && connectivity.current() === "offline") {
@@ -108,17 +117,29 @@ export const apiFetch: typeof fetch = async (input, init) => {
     connectivity.observe({ kind: "network-failure", request: sent });
     throw isWrite ? new Error(offlineMessage) : error;
   }
-  connectivity.observe(
-    evidenceOf(response, {
-      request: sent,
-      answeredByTheSavingWorker:
-        workerSaves && controllingWorker() === workerWhenSent,
-    }),
-  );
+  const evidence = evidenceOf(response, {
+    request: sent,
+    answeredByTheSavingWorker:
+      workerSaves && controllingWorker() === workerWhenSent,
+  });
+  connectivity.observe(evidence);
+  if (evidence.kind === "saved-answer") onSavedAnswer?.();
   return response;
-};
+}
 
 export const api = createClient({ fetch: apiFetch });
+
+async function withAnswerSource<T>(load: (client: Client) => Promise<T>) {
+  let saved = false;
+  const client = createClient({
+    fetch: (input, init) =>
+      apiFetch(input, init, () => {
+        saved = true;
+      }),
+  });
+  const items = await load(client);
+  return { items, saved };
+}
 
 export const instanceQuery = queryOptions({
   queryKey: ["instance"],
@@ -153,11 +174,22 @@ export const projectsQuery = queryOptions({
     api.requestAll(listProjectsRoute, { query: { limit: 200 }, signal }),
 });
 
-export function statusesQuery(key: ProjectKey) {
+export function statusOptionsQuery(key: ProjectKey) {
   return queryOptions({
     queryKey: ["projects", key, "statuses"],
-    queryFn: async ({ signal }) =>
-      (await api.request(listStatusesRoute, { params: { key }, signal })).data,
+    queryFn: ({ signal }) =>
+      withAnswerSource(
+        async (client) =>
+          (await client.request(listStatusesRoute, { params: { key }, signal }))
+            .data,
+      ),
+  });
+}
+
+export function statusesQuery(key: ProjectKey) {
+  return queryOptions({
+    ...statusOptionsQuery(key),
+    select: ({ items }) => items,
   });
 }
 
@@ -253,15 +285,24 @@ export function timelineQuery(identifier: string) {
   });
 }
 
-export function membersQuery(key: ProjectKey) {
+export function memberOptionsQuery(key: ProjectKey) {
   return queryOptions({
     queryKey: ["projects", key, "members"],
     queryFn: ({ signal }) =>
-      api.requestAll(listProjectMembersRoute, {
-        params: { key },
-        query: { limit: 200 },
-        signal,
-      }),
+      withAnswerSource((client) =>
+        client.requestAll(listProjectMembersRoute, {
+          params: { key },
+          query: { limit: 200 },
+          signal,
+        }),
+      ),
+  });
+}
+
+export function membersQuery(key: ProjectKey) {
+  return queryOptions({
+    ...memberOptionsQuery(key),
+    select: ({ items }) => items,
   });
 }
 
