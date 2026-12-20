@@ -162,7 +162,7 @@ function AuthorizedApplications() {
           {grants.map((grant, index) => (
             <li key={grant.id} className={`${row} flex-wrap`}>
               <div className="grid min-w-0 flex-1 basis-56 gap-0.5">
-                <span className="break-words font-medium">
+                <span className="wrap-anywhere font-medium">
                   {grant.client.name}
                 </span>
                 <span className="flex flex-wrap gap-x-3 text-xs text-ink-muted">

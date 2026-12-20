@@ -63,7 +63,7 @@ export function DialogContent({
           </div>
         )}
         {description === undefined ? null : (
-          <RadixDialog.Description className="-mt-2 text-ink-muted">
+          <RadixDialog.Description className="-mt-2 wrap-anywhere text-ink-muted">
             {description}
           </RadixDialog.Description>
         )}
