@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
-import { offlineMessage } from "../api.ts";
-import { useOnline } from "./use-online.ts";
+import { offlineMessage, serverNotRespondingMessage } from "../api.ts";
+import type { Connectivity } from "../connectivity.ts";
+import { useConnectivity } from "./use-online.ts";
 
 export function Banner({ children }: { children: ReactNode }) {
   return (
@@ -10,9 +11,15 @@ export function Banner({ children }: { children: ReactNode }) {
   );
 }
 
+const bannerText: Record<Connectivity, string | null> = {
+  online: null,
+  offline: offlineMessage,
+  "server-not-responding": serverNotRespondingMessage,
+};
+
 export function OfflineBanner() {
-  const online = useOnline();
+  const text = bannerText[useConnectivity()];
   return (
-    <div role="status">{online ? null : <Banner>{offlineMessage}</Banner>}</div>
+    <div role="status">{text === null ? null : <Banner>{text}</Banner>}</div>
   );
 }

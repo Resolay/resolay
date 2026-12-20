@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import {
+  isNewerThanTheRefusedSave,
   pendingSave,
   preconditionFailed,
   receiveSnapshot,
@@ -12,6 +13,18 @@ const normalize = (markdown: string) => markdown.trim();
 const draft = startDraft({ version: 3, description: "first " }, normalize);
 
 describe("a description draft", () => {
+  test("a refused save is retried only against a strictly newer task, so a saved answer with the refused version cannot resend the save forever", () => {
+    expect(
+      isNewerThanTheRefusedSave(draft, { version: 4, description: "first " }),
+    ).toBe(true);
+    expect(
+      isNewerThanTheRefusedSave(draft, { version: 3, description: "first " }),
+    ).toBe(false);
+    expect(
+      isNewerThanTheRefusedSave(draft, { version: 2, description: "older" }),
+    ).toBe(false);
+  });
+
   test("holding what the server has saves nothing", () => {
     expect(pendingSave(draft, "first")).toBeNull();
   });

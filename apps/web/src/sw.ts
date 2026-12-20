@@ -1,10 +1,15 @@
 import type { Instance, PushPayload } from "@resolay/schema";
 import {
+  answerNetworkFirst,
   apiCacheName,
   changesSession,
+  forgetSavedAnswers,
+  isServerError,
   type OfflineRule,
   offlineRuleFor,
   openTask,
+  savedAnswerInTheSameSession,
+  withoutSavedAnswerHeader,
 } from "./offline.ts";
 import {
   pushChannelOf,
@@ -28,12 +33,16 @@ const openedTasksKey = "/offline/opened-tasks";
 let session = 0;
 let pendingWrites: Promise<unknown> = Promise.resolve();
 
-function writeInOrder(write: (cache: Cache) => Promise<void>): Promise<void> {
-  const written = pendingWrites.then(async () =>
-    write(await caches.open(apiCacheName)),
+function afterPendingWrites<T>(use: (cache: Cache) => Promise<T>): Promise<T> {
+  const used = pendingWrites.then(async () =>
+    use(await caches.open(apiCacheName)),
   );
-  pendingWrites = written.catch(() => {});
-  return written;
+  pendingWrites = used.catch(() => {});
+  return used;
+}
+
+async function fromTheNetwork(request: Request | string): Promise<Response> {
+  return withoutSavedAnswerHeader(await fetch(request));
 }
 
 self.addEventListener("install", (event) => {
@@ -64,7 +73,13 @@ self.addEventListener("fetch", (event) => {
   if (request.method !== "GET") return;
   if (request.mode === "navigate") {
     if (!url.pathname.startsWith("/api/")) {
-      event.respondWith(fetch(request).catch(() => fromPrecache(appShell)));
+      event.respondWith(
+        fromTheNetwork(request).then(
+          (response) =>
+            isServerError(response.status) ? fromPrecache(appShell) : response,
+          () => fromPrecache(appShell),
+        ),
+      );
     }
     return;
   }
@@ -125,17 +140,17 @@ async function openAt(url: string): Promise<void> {
 }
 
 async function fetchThenForgetThePerson(event: FetchEvent): Promise<Response> {
-  const response = await fetch(event.request);
+  const response = await fromTheNetwork(event.request);
   session += 1;
-  event.waitUntil(writeInOrder((cache) => forgetThePerson(event, cache)));
+  event.waitUntil(afterPendingWrites((cache) => forgetThePerson(event, cache)));
   return response;
 }
 
 async function fromPrecache(request: Request | string): Promise<Response> {
-  return (
-    (await caches.match(request, { cacheName: precache.name })) ??
-    fetch(request)
-  );
+  const precached = await caches.match(request, { cacheName: precache.name });
+  return precached === undefined
+    ? fromTheNetwork(request)
+    : withoutSavedAnswerHeader(precached);
 }
 
 async function networkFirst(
@@ -144,15 +159,18 @@ async function networkFirst(
 ): Promise<Response> {
   const { request } = event;
   const startedIn = session;
-  let response: Response;
-  try {
-    response = await fetch(request);
-  } catch (error) {
-    const saved = await caches.match(request, { cacheName: apiCacheName });
-    if (saved === undefined) throw error;
-    return saved;
+  const { response, savable } = await answerNetworkFirst(
+    () => fetch(request),
+    (reason) =>
+      savedAnswerInTheSameSession({
+        lookUp: () => afterPendingWrites((cache) => cache.match(request)),
+        sessionChanged: () => startedIn !== session,
+        reason,
+      }),
+  );
+  if (savable) {
+    event.waitUntil(save(event, response.clone(), rule, startedIn));
   }
-  event.waitUntil(save(event, response.clone(), rule, startedIn));
   return response;
 }
 
@@ -163,7 +181,7 @@ function save(
   startedIn: number,
 ): Promise<void> {
   const { request } = event;
-  return writeInOrder(async (cache) => {
+  return afterPendingWrites(async (cache) => {
     if (startedIn !== session) return;
     if (rule.kind === "owner") {
       await saveSignedInUser(event, cache, response);
@@ -192,16 +210,23 @@ async function saveSignedInUser(
   const anotherPerson =
     user.kind !== "human" ||
     (saved !== undefined && (await saved.json()).id !== user.id);
+  let liveCache = cache;
   if (anotherPerson) {
     session += 1;
-    await forgetThePerson(event, cache);
+    liveCache = await forgetThePerson(event, cache);
   }
-  if (user.kind === "human") await cache.put(request, response);
+  if (user.kind === "human") await liveCache.put(request, response);
 }
 
-function forgetThePerson(event: FetchEvent, cache: Cache): Promise<void> {
-  event.waitUntil(unsubscribeFromPush());
-  return forgetWhere(cache, (rule) => rule?.kind !== "public");
+function forgetThePerson(event: FetchEvent, cache: Cache): Promise<Cache> {
+  return forgetSavedAnswers({
+    forgetThePersonsAnswers: () =>
+      forgetWhere(cache, (rule) => rule?.kind !== "public"),
+    forgetEveryAnswer: () => caches.delete(apiCacheName),
+    unsubscribeFromPush,
+    keepAlive: (work) => event.waitUntil(work),
+    openTheLiveCache: () => caches.open(apiCacheName),
+  });
 }
 
 async function unsubscribeFromPush(): Promise<void> {

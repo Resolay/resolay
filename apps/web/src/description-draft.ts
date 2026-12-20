@@ -55,6 +55,13 @@ export function pendingSave(
   return { ifMatch: `"${draft.base.version}"`, description: editorText };
 }
 
+export function isNewerThanTheRefusedSave(
+  draft: DescriptionDraft,
+  latest: Snapshot,
+): boolean {
+  return latest.version > draft.base.version;
+}
+
 export function preconditionFailed(
   draft: DescriptionDraft,
   latest: Snapshot,
