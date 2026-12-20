@@ -29,6 +29,8 @@ export const databaseUrlVariable = "RESOLAY_E2E_DATABASE_URL";
 
 export const workspaceName = "Acme";
 
+export const workspaceSetupLock = "the workspace setup";
+
 export const admin = {
   displayName: "Ada Admin",
   handle: "ada",

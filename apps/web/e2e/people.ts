@@ -27,7 +27,7 @@ export type Person = {
   role: WorkspaceRole;
 };
 
-function fromTheApp(address: string): Client {
+export function fromTheApp(address: string = ownAddress()): Client {
   return createClient({
     baseUrl: serverUrl.origin,
     fetch: (input, init) => {

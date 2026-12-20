@@ -12,6 +12,8 @@ const captures = /captures\.spec\.ts$/;
 
 const capturesOutput = /captures\.setup\.ts$/;
 
+const workspaceSetup = /workspace\.setup\.ts$/;
+
 export default defineConfig({
   testDir: "e2e",
   globalSetup: "./e2e/global-setup.ts",
@@ -26,14 +28,19 @@ export default defineConfig({
   projects: [
     { name: "first run", testMatch: firstRun },
     {
+      name: "workspace setup",
+      testMatch: workspaceSetup,
+      default: false,
+    },
+    {
       name: "workspace",
       testIgnore: [firstRun, acceptance, captures],
-      dependencies: ["first run"],
+      dependencies: ["workspace setup"],
     },
     {
       name: "acceptance",
       testMatch: acceptance,
-      dependencies: ["first run"],
+      dependencies: ["workspace setup"],
       use: unrecorded,
     },
     {
@@ -44,7 +51,7 @@ export default defineConfig({
     {
       name: "captures",
       testMatch: captures,
-      dependencies: ["first run", "captures output"],
+      dependencies: ["workspace setup", "captures output"],
       default: false,
       use: { channel: "chromium", ...unrecorded },
     },
@@ -59,13 +66,13 @@ export default defineConfig({
         },
       },
       testMatch: onEveryBrowser,
-      dependencies: ["first run"],
+      dependencies: ["workspace setup"],
     },
     {
       name: "webkit",
       use: devices["Desktop Safari"],
       testMatch: onEveryBrowser,
-      dependencies: ["first run"],
+      dependencies: ["workspace setup"],
     },
   ],
 });
