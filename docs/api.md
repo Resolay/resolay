@@ -36,7 +36,7 @@ The failed sign-in limits under [Authentication](#authentication) apply as well,
 
 The server serves its contract as an OpenAPI 3.1 document at `GET /api/v1/openapi.json`. The request needs no credentials. The same document is in the repository at [`packages/schema/openapi.json`](https://github.com/Resolay/resolay/blob/main/packages/schema/openapi.json). It is generated from the route definitions in `packages/schema`, and CI fails when the file differs from the code.
 
-The document describes the routes under `/api/v1`, `POST /oauth/token`, `POST /oauth/revoke`, `GET /healthz`, and `GET /readyz`. The [SDK](sdk.md) is a typed client for the same routes.
+The document describes the routes under `/api/v1`, the routes under `/oauth/`, the MCP endpoints and their OAuth metadata under `/.well-known/`, `GET /healthz`, and `GET /readyz`. The [SDK](sdk.md) is a typed client for the routes under `/api/v1` and the health endpoints.
 
 ## Errors
 
@@ -55,7 +55,7 @@ An error answer carries a problem document with the media type `application/prob
 - `detail` is an optional sentence about this occurrence.
 - Some problems add fields. `validation` adds `errors`, a list of objects with `in`, `pointer`, and `detail`. `in` is `body`, `query`, `path`, `header`, or `cookie`, and `pointer` is a JSON Pointer to the refused value. `migrations-pending` adds `pendingMigrations`, `events-pruned` adds `oldestSeq`, `sso-denied` adds `reason`, `scope-exceeds-caller` adds `missing`, `precondition-failed` adds `version`, and `dependency-cycle` adds `cycle`. The OpenAPI document gives a schema for some of these fields and not for all of them, so read an added field that it does not describe as it comes.
 
-An unknown path under `/api/` answers `404 not-found`. `POST /oauth/token` and `POST /oauth/revoke` answer OAuth 2.0 errors instead, a JSON object with `error`, such as `invalid_client`.
+An unknown path under `/api/` answers `404 not-found`. `POST /oauth/token`, `POST /oauth/revoke`, and `POST /oauth/register` answer OAuth 2.0 errors instead, a JSON object with `error`, such as `invalid_client`. `GET /oauth/authorize` and `POST /oauth/authorize` answer a page for the person in the browser, or redirect to the MCP client with `error`.
 
 The server defines these problems in [`packages/schema/src/problem.ts`](https://github.com/Resolay/resolay/blob/main/packages/schema/src/problem.ts):
 

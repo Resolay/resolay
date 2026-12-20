@@ -1003,6 +1003,81 @@
           "authorizationUrl"
         ]
       },
+      "OAuthConsent": {
+        "type": "object",
+        "properties": {
+          "client": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "host": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The host of the client's metadata document, or `null` for a registered client."
+              }
+            },
+            "required": [
+              "id",
+              "name",
+              "host"
+            ]
+          },
+          "redirectHost": {
+            "type": "string",
+            "description": "The host the approval is sent to, or the scheme of a private-use redirect URI.",
+            "example": "127.0.0.1:33418"
+          },
+          "loopbackRedirect": {
+            "type": "boolean",
+            "description": "Whether the approval goes to this device: `127.0.0.1`, `[::1]`, or `localhost`."
+          },
+          "account": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "email": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "email"
+            ]
+          },
+          "resource": {
+            "type": "string",
+            "enum": [
+              "/mcp",
+              "/mcp/readonly"
+            ]
+          },
+          "access": {
+            "type": "string",
+            "enum": [
+              "full",
+              "read"
+            ],
+            "description": "The most the person can grant: `full` when the request asked `write` on `/mcp`, so the page offers **Full access**, chosen, and **Read only**; `read` when the request asked only `read` or the resource is `/mcp/readonly`, so the page offers **Read only** alone."
+          }
+        },
+        "required": [
+          "client",
+          "redirectHost",
+          "loopbackRedirect",
+          "account",
+          "resource",
+          "access"
+        ]
+      },
       "TotpStatus": {
         "type": "object",
         "properties": {
@@ -10248,13 +10323,18 @@
           },
           "expires_in": {
             "type": "integer",
-            "description": "Whole seconds until the token expires.",
+            "description": "Whole seconds until the token expires: 30 days for an agent's token, 24 hours for a person's.",
             "example": 2592000
           },
           "scope": {
             "type": "string",
-            "description": "The granted scopes, separated by spaces.",
+            "description": "The granted scopes, separated by spaces. An agent's are API scopes such as `read tasks:write`; a person's are `read` or `read write`.",
             "example": "read tasks:write comments:write"
+          },
+          "refresh_token": {
+            "type": "string",
+            "description": "Only for a person's MCP client: an `rsr_…` refresh token that lasts 25 days and is replaced by each refresh.",
+            "example": "rsr_4kT9mQ2xW7vB1nR5cY8zL3hD6fJ0sA2qE4uW7iO9gH"
           }
         },
         "required": [
@@ -10273,7 +10353,9 @@
               "invalid_request",
               "invalid_client",
               "unsupported_grant_type",
-              "invalid_scope"
+              "invalid_scope",
+              "invalid_grant",
+              "invalid_target"
             ]
           },
           "error_description": {
@@ -10282,6 +10364,147 @@
         },
         "required": [
           "error"
+        ]
+      },
+      "OAuthRegisteredClient": {
+        "type": "object",
+        "properties": {
+          "client_id": {
+            "type": "string",
+            "description": "32 lowercase hexadecimal characters.",
+            "example": "3f9c1a7e5b2d4c6e8a0b1c2d3e4f5a6b"
+          },
+          "client_secret": {
+            "type": "string",
+            "description": "Only for a client with a secret: `rss_…`, shown only in this answer."
+          },
+          "client_secret_expires_at": {
+            "type": "number",
+            "enum": [
+              0
+            ],
+            "description": "With a secret: `0`, the secret does not expire."
+          },
+          "client_name": {
+            "type": "string"
+          },
+          "redirect_uris": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "grant_types": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "authorization_code",
+                "refresh_token"
+              ]
+            }
+          },
+          "response_types": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "code"
+              ]
+            }
+          },
+          "token_endpoint_auth_method": {
+            "type": "string",
+            "enum": [
+              "none",
+              "client_secret_basic",
+              "client_secret_post"
+            ]
+          }
+        },
+        "required": [
+          "client_id",
+          "client_name",
+          "redirect_uris",
+          "grant_types",
+          "response_types",
+          "token_endpoint_auth_method"
+        ]
+      },
+      "OAuthRegistrationError": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "string",
+            "enum": [
+              "invalid_redirect_uri",
+              "invalid_client_metadata"
+            ]
+          },
+          "error_description": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "error"
+        ]
+      },
+      "OAuthClientRegistration": {
+        "type": "object",
+        "properties": {
+          "client_name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "The name the consent page shows.",
+            "example": "Test client"
+          },
+          "redirect_uris": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "maxItems": 20,
+            "description": "Each is `https`, `http` on `127.0.0.1`, `[::1]`, or `localhost` with any port, or a private-use scheme with a dot such as `com.example.app:/callback`, never with a fragment. The authorization request must name one of them exactly.",
+            "example": [
+              "http://127.0.0.1:33418/callback"
+            ]
+          },
+          "grant_types": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "authorization_code",
+                "refresh_token"
+              ]
+            },
+            "minItems": 1
+          },
+          "response_types": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "code"
+              ]
+            },
+            "minItems": 1
+          },
+          "token_endpoint_auth_method": {
+            "type": "string",
+            "enum": [
+              "none",
+              "client_secret_basic",
+              "client_secret_post"
+            ],
+            "description": "`none`, the default, for a public client, or the way a client with a secret authenticates."
+          }
+        },
+        "required": [
+          "client_name",
+          "redirect_uris"
         ]
       },
       "ProtectedResourceMetadata": {
@@ -11723,6 +11946,84 @@
           },
           "409": {
             "description": "The caller has no other identity at an enabled provider, and no password while password sign-in is on, so unlinking would lock the account out.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/api/v1/oauth/consent": {
+      "get": {
+        "operationId": "getOAuthConsent",
+        "description": "What the consent page at `/oauth/consent` shows for a sealed authorization request.",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "description": "The `request` parameter of the consent page's URL."
+            },
+            "required": true,
+            "description": "The `request` parameter of the consent page's URL.",
+            "name": "request",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The client, where the approval goes, the account, and the access asked.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthConsent"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is an agent or used a token instead of a session, or the origin does not match.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The sealed request is malformed, expired, made for another person, or its client is gone.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -22010,7 +22311,7 @@
       "post": {
         "requestBody": {
           "required": true,
-          "description": "The agent authenticates with HTTP Basic, `base64(client_id:client_secret)` with each part form-urlencoded, or with the `client_id` and `client_secret` fields, never both. Every answer carries `Cache-Control: no-store` and `Pragma: no-cache`.",
+          "description": "An agent authenticates with HTTP Basic, `base64(client_id:client_secret)` with each part form-urlencoded, or with the `client_id` and `client_secret` fields, never both. A person's MCP client registered with a secret authenticates with the method it registered, `client_secret_basic` or `client_secret_post`; a public client, and every client ID metadata document client, sends `client_id` alone. A `client_id` of an MCP client takes the MCP client's grants; any other takes the agent's. Every answer carries `Cache-Control: no-store` and `Pragma: no-cache`.",
           "content": {
             "application/x-www-form-urlencoded": {
               "schema": {
@@ -22019,26 +22320,47 @@
                   "grant_type": {
                     "type": "string",
                     "enum": [
-                      "client_credentials"
+                      "client_credentials",
+                      "authorization_code",
+                      "refresh_token"
                     ]
                   },
                   "scope": {
                     "type": "string",
-                    "description": "The scopes to grant, separated by spaces or commas. An agent holds at most `read`, `tasks:write`, and `comments:write`. A token for a different set of scopes revokes the agent's earlier tokens.",
+                    "description": "With `client_credentials`, required: the scopes to grant, separated by spaces or commas. An agent holds at most `read`, `tasks:write`, and `comments:write`. A token for a different set of scopes revokes the agent's earlier tokens. With `refresh_token`, optional: `read`, or `read write` when the grant has `write`, to narrow the new pair, never wider than the grant.",
                     "example": "read tasks:write comments:write"
+                  },
+                  "code": {
+                    "type": "string",
+                    "description": "With `authorization_code`, required: the code from the redirect, valid once and for 10 minutes."
+                  },
+                  "redirect_uri": {
+                    "type": "string",
+                    "description": "With `authorization_code`, required: the `redirect_uri` of the authorization request."
+                  },
+                  "code_verifier": {
+                    "type": "string",
+                    "description": "With `authorization_code`, required: the PKCE verifier whose S256 challenge the authorization request carried."
+                  },
+                  "refresh_token": {
+                    "type": "string",
+                    "description": "With `refresh_token`, required: the client's latest `rsr_…` refresh token."
+                  },
+                  "resource": {
+                    "type": "string",
+                    "description": "With `authorization_code` or `refresh_token`, when present: the resource of the grant, `<public url>/mcp` or `<public url>/mcp/readonly`; any other is `invalid_target`."
                   },
                   "client_id": {
                     "type": "string",
-                    "description": "The agent's client ID, when the client skips HTTP Basic."
+                    "description": "The client ID, when the client skips HTTP Basic. A public MCP client sends only this."
                   },
                   "client_secret": {
                     "type": "string",
-                    "description": "The agent's client secret, when the client skips HTTP Basic."
+                    "description": "The client secret, when the client authenticates with `client_secret_post`."
                   }
                 },
                 "required": [
-                  "grant_type",
-                  "scope"
+                  "grant_type"
                 ]
               }
             }
@@ -22046,7 +22368,7 @@
         },
         "responses": {
           "200": {
-            "description": "An access token for the agent, `rso_…`, valid for 30 days. An agent keeps at most 1,000 live tokens, and issuing one more revokes the least recently used.",
+            "description": "For an agent's `client_credentials`, an access token, `rso_…`, valid for 30 days; an agent keeps at most 1,000 live tokens, and issuing one more revokes the least recently used. For a person's MCP client, an access token, `rso_…`, valid for 24 hours on the MCP endpoint of its grant only, and a refresh token. A refresh token works once; the earlier access token lives until it expires. A refresh whose answer was lost can be repeated with the same refresh token within 30 minutes of its first use, until the refresh token it issued is used, and the repeat replaces that pair.",
             "content": {
               "application/json": {
                 "schema": {
@@ -22056,7 +22378,7 @@
             }
           },
           "400": {
-            "description": "`invalid_request` for a body that is not a form, a repeated parameter, both ways of client authentication, or a missing `grant_type` or `scope`. `unsupported_grant_type` for a grant other than `client_credentials`. `invalid_scope` for an unknown scope or one that agents never hold.",
+            "description": "`invalid_request` for a body that is not a form, a repeated parameter, both ways of client authentication, or a missing parameter. `unsupported_grant_type` for a grant the client does not have: an agent has `client_credentials`, a person's MCP client `authorization_code` and `refresh_token`. `invalid_scope` for an unknown scope, one that agents never hold, or one wider than the grant. `invalid_grant` for a code that is spent, expired, or issued to another client or redirect URI, a verifier that does not match the challenge, a refresh token that is unknown, another client's, older than 25 days, or already used, or a person who was deactivated. `invalid_target` for a `resource` that is not the grant's.",
             "content": {
               "application/json": {
                 "schema": {
@@ -22102,7 +22424,7 @@
       "post": {
         "requestBody": {
           "required": true,
-          "description": "The agent authenticates with HTTP Basic, `base64(client_id:client_secret)` with each part form-urlencoded, or with the `client_id` and `client_secret` fields, never both. Every answer carries `Cache-Control: no-store` and `Pragma: no-cache`.",
+          "description": "An agent authenticates with HTTP Basic, `base64(client_id:client_secret)` with each part form-urlencoded, or with the `client_id` and `client_secret` fields, never both. A person's MCP client registered with a secret authenticates with the method it registered, `client_secret_basic` or `client_secret_post`; a public client, and every client ID metadata document client, sends `client_id` alone. A `client_id` of an MCP client takes the MCP client's grants; any other takes the agent's. Every answer carries `Cache-Control: no-store` and `Pragma: no-cache`.",
           "content": {
             "application/x-www-form-urlencoded": {
               "schema": {
@@ -22110,7 +22432,7 @@
                 "properties": {
                   "token": {
                     "type": "string",
-                    "description": "An access token of the authenticated agent."
+                    "description": "An access token of the authenticated agent, or an access or refresh token of the authenticated MCP client."
                   },
                   "token_type_hint": {
                     "type": "string",
@@ -22118,11 +22440,11 @@
                   },
                   "client_id": {
                     "type": "string",
-                    "description": "The agent's client ID, when the client skips HTTP Basic."
+                    "description": "The client ID, when the client skips HTTP Basic. A public MCP client sends only this."
                   },
                   "client_secret": {
                     "type": "string",
-                    "description": "The agent's client secret, when the client skips HTTP Basic."
+                    "description": "The client secret, when the client authenticates with `client_secret_post`."
                   }
                 },
                 "required": [
@@ -22134,7 +22456,7 @@
         },
         "responses": {
           "200": {
-            "description": "The token is revoked when it is a live access token of the authenticated agent. Any other token, revoked, expired, unknown, or another agent's, changes nothing and gets the same answer."
+            "description": "The token is revoked when it is a live access token of the authenticated agent. For an MCP client, either token of one of its grants ends the whole grant, with every code and token of it. Any other token, revoked, expired, unknown, or another client's, changes nothing and gets the same answer."
           },
           "400": {
             "description": "`invalid_request` for a body that is not a form, a repeated parameter, both ways of client authentication, or a missing `token`.",
@@ -22175,6 +22497,283 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "/oauth/register": {
+      "post": {
+        "description": "Dynamic client registration (RFC 7591) for MCP clients, served only while `RESOLAY_OAUTH_CLIENT_REGISTRATION` is `on`. It takes no credential. Other client metadata is ignored, and a client that needs other settings registers again. A registered client with no grant is deleted 30 days after it registered or was last granted.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OAuthClientRegistration"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The registered client.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthRegisteredClient"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_redirect_uri` for a missing or refused redirect URI, `invalid_client_metadata` for a body that is not JSON or any other field out of range.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthRegistrationError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Client registration is off.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is larger than the server reads.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BodyTooLargeProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/oauth/authorize": {
+      "get": {
+        "description": "The authorization request of an MCP client's OAuth sign-in. A `client_id` that is an `https` URL with a path names a client ID metadata document, fetched only after the person signs in, through the outbound address rule, within 5 seconds and 64 KB, following no redirect, and kept for its `Cache-Control` max-age, at most 24 hours. Every answer carries `Content-Security-Policy: frame-ancestors 'none'`.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "code"
+              ]
+            },
+            "required": true,
+            "name": "response_type",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "A registered client's ID, or the `https` URL of the client's metadata document."
+            },
+            "required": true,
+            "description": "A registered client's ID, or the `https` URL of the client's metadata document.",
+            "name": "client_id",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "One of the client's redirect URIs, compared exactly."
+            },
+            "required": true,
+            "description": "One of the client's redirect URIs, compared exactly.",
+            "name": "redirect_uri",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "The S256 PKCE challenge, 43 base64url characters."
+            },
+            "required": true,
+            "description": "The S256 PKCE challenge, 43 base64url characters.",
+            "name": "code_challenge",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "S256"
+              ]
+            },
+            "required": true,
+            "name": "code_challenge_method",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "name": "state",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "`<public url>/mcp`, the default, or `<public url>/mcp/readonly`. A token works only on the endpoint its grant names."
+            },
+            "required": false,
+            "description": "`<public url>/mcp`, the default, or `<public url>/mcp/readonly`. A token works only on the endpoint its grant names.",
+            "name": "resource",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "`read` and `write`, separated by spaces or commas; `read` is always added, and `read write` is the default. `/mcp/readonly` grants `read` only."
+            },
+            "required": false,
+            "description": "`read` and `write`, separated by spaces or commas; `read` is always added, and `read write` is the default. `/mcp/readonly` grants `read` only.",
+            "name": "scope",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "With `consent`, the consent page shows even when the person already granted this client as much on this resource."
+            },
+            "required": false,
+            "description": "With `consent`, the consent page shows even when the person already granted this client as much on this resource.",
+            "name": "prompt",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "302": {
+            "description": "Without a session, to `/sign-in?redirect=` and back here. With one, to the consent page `/oauth/consent?request=…`, or, when the person already holds a grant of this client on this resource with the same or wider scopes and `prompt` is not `consent`, straight to `redirect_uri` with `code`, `state`, and `iss`. Once the client and `redirect_uri` check out, an error redirects to `redirect_uri` with `error` (`invalid_target` for another `resource`, `invalid_scope` for another scope), `state`, and `iss`.",
+            "headers": {
+              "location": {
+                "schema": {
+                  "type": "string"
+                },
+                "required": true
+              }
+            }
+          },
+          "400": {
+            "description": "A page with a fixed explanation, never a redirect: the request is malformed, the client is unknown or its metadata document could not be read, or `redirect_uri` is not one of the client's.",
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      },
+      "post": {
+        "description": "The person's answer on the consent page, a form post from the web app with the session cookie. The `Origin` header must be the public URL's origin. Every answer carries `Content-Security-Policy: frame-ancestors 'none'`.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "request": {
+                    "type": "string",
+                    "description": "The sealed request from the consent page's URL, valid for 10 minutes and only for the person it was made for."
+                  },
+                  "decision": {
+                    "type": "string",
+                    "enum": [
+                      "approve",
+                      "cancel"
+                    ]
+                  },
+                  "access": {
+                    "type": "string",
+                    "enum": [
+                      "full",
+                      "read"
+                    ],
+                    "description": "`full` grants `read write` and is allowed only when the request asked `write` on `/mcp`; `read`, the default, grants `read`."
+                  }
+                },
+                "required": [
+                  "request",
+                  "decision"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "302": {
+            "description": "To `redirect_uri`: on approval with `code`, valid once for 10 minutes, `state`, and `iss`; on cancel with `error=access_denied`, `state`, and `iss`.",
+            "headers": {
+              "location": {
+                "schema": {
+                  "type": "string"
+                },
+                "required": true
+              }
+            }
+          },
+          "400": {
+            "description": "A page with a fixed explanation: the form is malformed, the sealed request is expired or another person's, or `access` is `full` where the request allows only `read`.",
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "A page with a fixed explanation: no session.",
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A page with a fixed explanation: the `Origin` header is missing or not the public URL's.",
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is larger than the server reads.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BodyTooLargeProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         }
       }

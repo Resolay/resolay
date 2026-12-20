@@ -1,5 +1,16 @@
 import { createRoute, z } from "@hono/zod-openapi";
-import { type McpEndpoint, mcpReadOnlyRoute, mcpRoute } from "./mcp.ts";
+import {
+  sessionOnly,
+  sessionOnlyResponse,
+  unauthenticatedResponse,
+} from "./auth.ts";
+import {
+  type McpEndpoint,
+  mcpEndpoints,
+  mcpReadOnlyRoute,
+  mcpRoute,
+} from "./mcp.ts";
+import { problemResponse, validationResponse } from "./problem.ts";
 
 const formMediaType = "application/x-www-form-urlencoded";
 
@@ -10,6 +21,8 @@ export const OAuthError = z
       "invalid_client",
       "unsupported_grant_type",
       "invalid_scope",
+      "invalid_grant",
+      "invalid_target",
     ]),
     error_description: z.string().optional(),
   })
@@ -23,12 +36,19 @@ export const OAuthTokenResponse = z
     }),
     token_type: z.literal("Bearer"),
     expires_in: z.number().int().openapi({
-      description: "Whole seconds until the token expires.",
+      description:
+        "Whole seconds until the token expires: 30 days for an agent's token, 24 hours for a person's.",
       example: 2592000,
     }),
     scope: z.string().openapi({
-      description: "The granted scopes, separated by spaces.",
+      description:
+        "The granted scopes, separated by spaces. An agent's are API scopes such as `read tasks:write`; a person's are `read` or `read write`.",
       example: "read tasks:write comments:write",
+    }),
+    refresh_token: z.string().optional().openapi({
+      description:
+        "Only for a person's MCP client: an `rsr_…` refresh token that lasts 25 days and is replaced by each refresh.",
+      example: "rsr_4kT9mQ2xW7vB1nR5cY8zL3hD6fJ0sA2qE4uW7iO9gH",
     }),
   })
   .openapi("OAuthTokenResponse");
@@ -36,15 +56,17 @@ export type OAuthTokenResponse = z.infer<typeof OAuthTokenResponse>;
 
 const clientFields = {
   client_id: z.string().optional().openapi({
-    description: "The agent's client ID, when the client skips HTTP Basic.",
+    description:
+      "The client ID, when the client skips HTTP Basic. A public MCP client sends only this.",
   }),
   client_secret: z.string().optional().openapi({
-    description: "The agent's client secret, when the client skips HTTP Basic.",
+    description:
+      "The client secret, when the client authenticates with `client_secret_post`.",
   }),
 };
 
 const clientAuthentication =
-  "The agent authenticates with HTTP Basic, `base64(client_id:client_secret)` with each part form-urlencoded, or with the `client_id` and `client_secret` fields, never both. Every answer carries `Cache-Control: no-store` and `Pragma: no-cache`.";
+  "An agent authenticates with HTTP Basic, `base64(client_id:client_secret)` with each part form-urlencoded, or with the `client_id` and `client_secret` fields, never both. A person's MCP client registered with a secret authenticates with the method it registered, `client_secret_basic` or `client_secret_post`; a public client, and every client ID metadata document client, sends `client_id` alone. A `client_id` of an MCP client takes the MCP client's grants; any other takes the agent's. Every answer carries `Cache-Control: no-store` and `Pragma: no-cache`.";
 
 function oauthErrorResponse(description: string) {
   return {
@@ -71,11 +93,35 @@ export const oauthTokenRoute = createRoute({
       content: {
         [formMediaType]: {
           schema: z.object({
-            grant_type: z.literal("client_credentials"),
-            scope: z.string().openapi({
+            grant_type: z.enum([
+              "client_credentials",
+              "authorization_code",
+              "refresh_token",
+            ]),
+            scope: z.string().optional().openapi({
               description:
-                "The scopes to grant, separated by spaces or commas. An agent holds at most `read`, `tasks:write`, and `comments:write`. A token for a different set of scopes revokes the agent's earlier tokens.",
+                "With `client_credentials`, required: the scopes to grant, separated by spaces or commas. An agent holds at most `read`, `tasks:write`, and `comments:write`. A token for a different set of scopes revokes the agent's earlier tokens. With `refresh_token`, optional: `read`, or `read write` when the grant has `write`, to narrow the new pair, never wider than the grant.",
               example: "read tasks:write comments:write",
+            }),
+            code: z.string().optional().openapi({
+              description:
+                "With `authorization_code`, required: the code from the redirect, valid once and for 10 minutes.",
+            }),
+            redirect_uri: z.string().optional().openapi({
+              description:
+                "With `authorization_code`, required: the `redirect_uri` of the authorization request.",
+            }),
+            code_verifier: z.string().optional().openapi({
+              description:
+                "With `authorization_code`, required: the PKCE verifier whose S256 challenge the authorization request carried.",
+            }),
+            refresh_token: z.string().optional().openapi({
+              description:
+                "With `refresh_token`, required: the client's latest `rsr_…` refresh token.",
+            }),
+            resource: z.string().optional().openapi({
+              description:
+                "With `authorization_code` or `refresh_token`, when present: the resource of the grant, `<public url>/mcp` or `<public url>/mcp/readonly`; any other is `invalid_target`.",
             }),
             ...clientFields,
           }),
@@ -86,11 +132,11 @@ export const oauthTokenRoute = createRoute({
   responses: {
     200: {
       description:
-        "An access token for the agent, `rso_…`, valid for 30 days. An agent keeps at most 1,000 live tokens, and issuing one more revokes the least recently used.",
+        "For an agent's `client_credentials`, an access token, `rso_…`, valid for 30 days; an agent keeps at most 1,000 live tokens, and issuing one more revokes the least recently used. For a person's MCP client, an access token, `rso_…`, valid for 24 hours on the MCP endpoint of its grant only, and a refresh token. A refresh token works once; the earlier access token lives until it expires. A refresh whose answer was lost can be repeated with the same refresh token within 30 minutes of its first use, until the refresh token it issued is used, and the repeat replaces that pair.",
       content: { "application/json": { schema: OAuthTokenResponse } },
     },
     400: oauthErrorResponse(
-      "`invalid_request` for a body that is not a form, a repeated parameter, both ways of client authentication, or a missing `grant_type` or `scope`. `unsupported_grant_type` for a grant other than `client_credentials`. `invalid_scope` for an unknown scope or one that agents never hold.",
+      "`invalid_request` for a body that is not a form, a repeated parameter, both ways of client authentication, or a missing parameter. `unsupported_grant_type` for a grant the client does not have: an agent has `client_credentials`, a person's MCP client `authorization_code` and `refresh_token`. `invalid_scope` for an unknown scope, one that agents never hold, or one wider than the grant. `invalid_grant` for a code that is spent, expired, or issued to another client or redirect URI, a verifier that does not match the challenge, a refresh token that is unknown, another client's, older than 25 days, or already used, or a person who was deactivated. `invalid_target` for a `resource` that is not the grant's.",
     ),
     401: unauthenticatedClientResponse,
     429: throttledClientResponse,
@@ -108,7 +154,8 @@ export const oauthRevokeRoute = createRoute({
         [formMediaType]: {
           schema: z.object({
             token: z.string().openapi({
-              description: "An access token of the authenticated agent.",
+              description:
+                "An access token of the authenticated agent, or an access or refresh token of the authenticated MCP client.",
             }),
             token_type_hint: z.string().optional().openapi({
               description: "Ignored.",
@@ -122,7 +169,7 @@ export const oauthRevokeRoute = createRoute({
   responses: {
     200: {
       description:
-        "The token is revoked when it is a live access token of the authenticated agent. Any other token, revoked, expired, unknown, or another agent's, changes nothing and gets the same answer.",
+        "The token is revoked when it is a live access token of the authenticated agent. For an MCP client, either token of one of its grants ends the whole grant, with every code and token of it. Any other token, revoked, expired, unknown, or another client's, changes nothing and gets the same answer.",
     },
     400: oauthErrorResponse(
       "`invalid_request` for a body that is not a form, a repeated parameter, both ways of client authentication, or a missing `token`.",
@@ -214,5 +261,245 @@ export const authorizationServerMetadataRoute = createRoute({
         "application/json": { schema: AuthorizationServerMetadata },
       },
     },
+  },
+});
+
+export const OAuthClientRegistration = z
+  .object({
+    client_name: z.string().trim().min(1).max(200).openapi({
+      description: "The name the consent page shows.",
+      example: "Test client",
+    }),
+    redirect_uris: z
+      .array(z.string())
+      .min(1)
+      .max(20)
+      .openapi({
+        description:
+          "Each is `https`, `http` on `127.0.0.1`, `[::1]`, or `localhost` with any port, or a private-use scheme with a dot such as `com.example.app:/callback`, never with a fragment. The authorization request must name one of them exactly.",
+        example: ["http://127.0.0.1:33418/callback"],
+      }),
+    grant_types: z
+      .array(z.enum(["authorization_code", "refresh_token"]))
+      .min(1)
+      .optional(),
+    response_types: z.array(z.literal("code")).min(1).optional(),
+    token_endpoint_auth_method: z
+      .enum(["none", "client_secret_basic", "client_secret_post"])
+      .optional()
+      .openapi({
+        description:
+          "`none`, the default, for a public client, or the way a client with a secret authenticates.",
+      }),
+  })
+  .openapi("OAuthClientRegistration");
+export type OAuthClientRegistration = z.infer<typeof OAuthClientRegistration>;
+
+export const OAuthRegisteredClient = z
+  .object({
+    client_id: z.string().openapi({
+      description: "32 lowercase hexadecimal characters.",
+      example: "3f9c1a7e5b2d4c6e8a0b1c2d3e4f5a6b",
+    }),
+    client_secret: z.string().optional().openapi({
+      description:
+        "Only for a client with a secret: `rss_…`, shown only in this answer.",
+    }),
+    client_secret_expires_at: z.literal(0).optional().openapi({
+      description: "With a secret: `0`, the secret does not expire.",
+    }),
+    client_name: z.string(),
+    redirect_uris: z.array(z.string()),
+    grant_types: z.array(z.enum(["authorization_code", "refresh_token"])),
+    response_types: z.array(z.literal("code")),
+    token_endpoint_auth_method: z.enum([
+      "none",
+      "client_secret_basic",
+      "client_secret_post",
+    ]),
+  })
+  .openapi("OAuthRegisteredClient");
+export type OAuthRegisteredClient = z.infer<typeof OAuthRegisteredClient>;
+
+export const OAuthRegistrationError = z
+  .object({
+    error: z.enum(["invalid_redirect_uri", "invalid_client_metadata"]),
+    error_description: z.string().optional(),
+  })
+  .openapi("OAuthRegistrationError");
+export type OAuthRegistrationError = z.infer<typeof OAuthRegistrationError>;
+
+export const oauthRegisterRoute = createRoute({
+  method: "post",
+  path: "/oauth/register",
+  description:
+    "Dynamic client registration (RFC 7591) for MCP clients, served only while `RESOLAY_OAUTH_CLIENT_REGISTRATION` is `on`. It takes no credential. Other client metadata is ignored, and a client that needs other settings registers again. A registered client with no grant is deleted 30 days after it registered or was last granted.",
+  request: {
+    body: {
+      required: true,
+      content: { "application/json": { schema: OAuthClientRegistration } },
+    },
+  },
+  responses: {
+    201: {
+      description: "The registered client.",
+      content: { "application/json": { schema: OAuthRegisteredClient } },
+    },
+    400: {
+      description:
+        "`invalid_redirect_uri` for a missing or refused redirect URI, `invalid_client_metadata` for a body that is not JSON or any other field out of range.",
+      content: { "application/json": { schema: OAuthRegistrationError } },
+    },
+    404: problemResponse("Client registration is off."),
+  },
+});
+
+function htmlPage(description: string) {
+  return { description, content: { "text/html": { schema: z.string() } } };
+}
+
+function redirectToClient(description: string) {
+  return { description, headers: z.object({ location: z.string() }) };
+}
+
+export const oauthAuthorizeRoute = createRoute({
+  method: "get",
+  path: "/oauth/authorize",
+  description:
+    "The authorization request of an MCP client's OAuth sign-in. A `client_id` that is an `https` URL with a path names a client ID metadata document, fetched only after the person signs in, through the outbound address rule, within 5 seconds and 64 KB, following no redirect, and kept for its `Cache-Control` max-age, at most 24 hours. Every answer carries `Content-Security-Policy: frame-ancestors 'none'`.",
+  request: {
+    query: z.object({
+      response_type: z.literal("code"),
+      client_id: z.string().openapi({
+        description:
+          "A registered client's ID, or the `https` URL of the client's metadata document.",
+      }),
+      redirect_uri: z.string().openapi({
+        description: "One of the client's redirect URIs, compared exactly.",
+      }),
+      code_challenge: z.string().openapi({
+        description: "The S256 PKCE challenge, 43 base64url characters.",
+      }),
+      code_challenge_method: z.literal("S256"),
+      state: z.string().optional(),
+      resource: z.string().optional().openapi({
+        description:
+          "`<public url>/mcp`, the default, or `<public url>/mcp/readonly`. A token works only on the endpoint its grant names.",
+      }),
+      scope: z.string().optional().openapi({
+        description:
+          "`read` and `write`, separated by spaces or commas; `read` is always added, and `read write` is the default. `/mcp/readonly` grants `read` only.",
+      }),
+      prompt: z.string().optional().openapi({
+        description:
+          "With `consent`, the consent page shows even when the person already granted this client as much on this resource.",
+      }),
+    }),
+  },
+  responses: {
+    302: redirectToClient(
+      "Without a session, to `/sign-in?redirect=` and back here. With one, to the consent page `/oauth/consent?request=…`, or, when the person already holds a grant of this client on this resource with the same or wider scopes and `prompt` is not `consent`, straight to `redirect_uri` with `code`, `state`, and `iss`. Once the client and `redirect_uri` check out, an error redirects to `redirect_uri` with `error` (`invalid_target` for another `resource`, `invalid_scope` for another scope), `state`, and `iss`.",
+    ),
+    400: htmlPage(
+      "A page with a fixed explanation, never a redirect: the request is malformed, the client is unknown or its metadata document could not be read, or `redirect_uri` is not one of the client's.",
+    ),
+  },
+});
+
+export const oauthDecisionRoute = createRoute({
+  method: "post",
+  path: "/oauth/authorize",
+  description:
+    "The person's answer on the consent page, a form post from the web app with the session cookie. The `Origin` header must be the public URL's origin. Every answer carries `Content-Security-Policy: frame-ancestors 'none'`.",
+  request: {
+    body: {
+      required: true,
+      content: {
+        [formMediaType]: {
+          schema: z.object({
+            request: z.string().openapi({
+              description:
+                "The sealed request from the consent page's URL, valid for 10 minutes and only for the person it was made for.",
+            }),
+            decision: z.enum(["approve", "cancel"]),
+            access: z.enum(["full", "read"]).optional().openapi({
+              description:
+                "`full` grants `read write` and is allowed only when the request asked `write` on `/mcp`; `read`, the default, grants `read`.",
+            }),
+          }),
+        },
+      },
+    },
+  },
+  responses: {
+    302: redirectToClient(
+      "To `redirect_uri`: on approval with `code`, valid once for 10 minutes, `state`, and `iss`; on cancel with `error=access_denied`, `state`, and `iss`.",
+    ),
+    400: htmlPage(
+      "A page with a fixed explanation: the form is malformed, the sealed request is expired or another person's, or `access` is `full` where the request allows only `read`.",
+    ),
+    401: htmlPage("A page with a fixed explanation: no session."),
+    403: htmlPage(
+      "A page with a fixed explanation: the `Origin` header is missing or not the public URL's.",
+    ),
+  },
+});
+
+export const oauthConsentPagePath = "/oauth/consent";
+
+export const OAuthConsent = z
+  .object({
+    client: z.object({
+      id: z.string(),
+      name: z.string(),
+      host: z.string().nullable().openapi({
+        description:
+          "The host of the client's metadata document, or `null` for a registered client.",
+      }),
+    }),
+    redirectHost: z.string().openapi({
+      description:
+        "The host the approval is sent to, or the scheme of a private-use redirect URI.",
+      example: "127.0.0.1:33418",
+    }),
+    loopbackRedirect: z.boolean().openapi({
+      description:
+        "Whether the approval goes to this device: `127.0.0.1`, `[::1]`, or `localhost`.",
+    }),
+    account: z.object({ name: z.string(), email: z.string() }),
+    resource: z.enum(mcpEndpoints),
+    access: z.enum(["full", "read"]).openapi({
+      description:
+        "The most the person can grant: `full` when the request asked `write` on `/mcp`, so the page offers **Full access**, chosen, and **Read only**; `read` when the request asked only `read` or the resource is `/mcp/readonly`, so the page offers **Read only** alone.",
+    }),
+  })
+  .openapi("OAuthConsent");
+export type OAuthConsent = z.infer<typeof OAuthConsent>;
+
+export const getOAuthConsentRoute = createRoute({
+  method: "get",
+  path: "/api/v1/oauth/consent",
+  operationId: "getOAuthConsent",
+  description: `What the consent page at \`${oauthConsentPagePath}\` shows for a sealed authorization request.`,
+  security: sessionOnly,
+  request: {
+    query: z.object({
+      request: z.string().openapi({
+        description: "The `request` parameter of the consent page's URL.",
+      }),
+    }),
+  },
+  responses: {
+    200: {
+      description:
+        "The client, where the approval goes, the account, and the access asked.",
+      content: { "application/json": { schema: OAuthConsent } },
+    },
+    400: validationResponse,
+    401: unauthenticatedResponse,
+    403: sessionOnlyResponse,
+    404: problemResponse(
+      "The sealed request is malformed, expired, made for another person, or its client is gone.",
+    ),
   },
 });

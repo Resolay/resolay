@@ -1,0 +1,353 @@
+import type { McpEndpoint } from "@resolay/schema";
+import { and, eq, isNull, lt, lte, not, or, sql } from "drizzle-orm";
+import { one, type Queryable, type Transaction } from "../../db/client.ts";
+import {
+  actor,
+  apiToken,
+  oauthClient,
+  oauthCode,
+  oauthGrant,
+  oauthRefreshToken,
+} from "../../db/schema.ts";
+import { audit } from "../audit.ts";
+import { randomBase62, sha256 } from "../secrets.ts";
+import type { ClientInfo } from "../sessions.ts";
+import {
+  freshToken,
+  newRefreshToken,
+  type RefreshToken,
+  type TokenSecret,
+} from "../tokens.ts";
+import {
+  type Access,
+  accessOf,
+  grantScopesOf,
+  tokenScopesOf,
+} from "./access.ts";
+import {
+  consentLifetimeMinutes,
+  type PendingAuthorization,
+} from "./authorization.ts";
+import {
+  type PresentedRefresh,
+  type RefreshTransition,
+  refreshTokenLifetimeDays,
+} from "./refresh.ts";
+
+export const codeLifetimeMinutes = 10;
+export const accessTokenLifetimeSeconds = 24 * 60 * 60;
+
+export type Grant = {
+  id: string;
+  userId: string;
+  clientId: string;
+  endpoint: McpEndpoint;
+  access: Access;
+};
+
+export type IssuedPair = {
+  accessToken: TokenSecret;
+  refreshToken: RefreshToken;
+};
+
+export type SpentCode = {
+  grant: Grant;
+  redirectUri: string;
+  codeChallenge: string;
+  live: boolean;
+  personActive: boolean;
+};
+
+export type LockedRefresh = {
+  hash: Buffer;
+  grant: Grant;
+  presented: PresentedRefresh;
+  at: Date;
+};
+
+const grantFields = {
+  id: oauthGrant.id,
+  userId: oauthGrant.userId,
+  clientId: oauthGrant.clientId,
+  endpoint: oauthGrant.resource,
+  scopes: oauthGrant.scopes,
+};
+
+function grantOf({
+  scopes,
+  ...held
+}: Omit<Grant, "access"> & {
+  scopes: typeof oauthGrant.$inferSelect.scopes;
+}): Grant {
+  return { ...held, access: accessOf(scopes) };
+}
+
+const liveGrant = sql`(EXISTS (SELECT 1 FROM ${oauthCode} WHERE ${oauthCode.grantId} = ${oauthGrant.id} AND ${oauthCode.expiresAt} > now())
+  OR EXISTS (SELECT 1 FROM ${oauthRefreshToken} WHERE ${oauthRefreshToken.grantId} = ${oauthGrant.id} AND ${oauthRefreshToken.expiresAt} > now()))`;
+
+export async function heldAccess(
+  db: Queryable,
+  {
+    userId,
+    clientId,
+    endpoint,
+  }: Pick<Grant, "userId" | "clientId" | "endpoint">,
+): Promise<Access | null> {
+  const held = await db
+    .select({ scopes: oauthGrant.scopes })
+    .from(oauthGrant)
+    .where(
+      and(
+        eq(oauthGrant.userId, userId),
+        eq(oauthGrant.clientId, clientId),
+        eq(oauthGrant.resource, endpoint),
+        liveGrant,
+      ),
+    );
+  if (held.length === 0) return null;
+  return held.some(({ scopes }) => accessOf(scopes) === "full")
+    ? "full"
+    : "read";
+}
+
+export async function grantWithCode(
+  tx: Transaction,
+  pending: PendingAuthorization,
+  access: Access,
+  from: ClientInfo,
+): Promise<string> {
+  const grant = one(
+    await tx
+      .insert(oauthGrant)
+      .values({
+        userId: pending.userId,
+        clientId: pending.clientId,
+        resource: pending.endpoint,
+        scopes: grantScopesOf[access],
+      })
+      .returning({ id: oauthGrant.id }),
+  );
+  const code = randomBase62();
+  await tx.insert(oauthCode).values({
+    codeHash: sha256(code),
+    grantId: grant.id,
+    redirectUri: pending.redirectUri,
+    codeChallenge: pending.codeChallenge,
+    expiresAt: sql`now() + make_interval(mins => ${codeLifetimeMinutes})`,
+  });
+  await tx
+    .update(oauthClient)
+    .set({ lastGrantedAt: sql`now()` })
+    .where(eq(oauthClient.id, pending.clientId));
+  await audit(tx, {
+    action: "oauthAuthorize",
+    outcome: "success",
+    actorId: pending.userId,
+    userId: pending.userId,
+    client: from,
+    detail: { clientId: pending.clientId, scopes: grantScopesOf[access] },
+  });
+  return code;
+}
+
+export async function spendCode(
+  tx: Transaction,
+  code: string,
+): Promise<SpentCode | null> {
+  const [spent] = await tx
+    .delete(oauthCode)
+    .where(eq(oauthCode.codeHash, sha256(code)))
+    .returning({
+      grantId: oauthCode.grantId,
+      redirectUri: oauthCode.redirectUri,
+      codeChallenge: oauthCode.codeChallenge,
+      live: sql<boolean>`${oauthCode.expiresAt} > now()`,
+    });
+  if (!spent) return null;
+  const [row] = await tx
+    .select({
+      ...grantFields,
+      personActive: sql<boolean>`${actor.deactivatedAt} IS NULL`,
+    })
+    .from(oauthGrant)
+    .innerJoin(actor, eq(actor.id, oauthGrant.userId))
+    .where(eq(oauthGrant.id, spent.grantId));
+  if (!row) return null;
+  const { personActive, ...grant } = row;
+  return {
+    grant: grantOf(grant),
+    redirectUri: spent.redirectUri,
+    codeChallenge: spent.codeChallenge,
+    live: spent.live,
+    personActive,
+  };
+}
+
+export async function issuePair(
+  tx: Transaction,
+  grant: Pick<Grant, "id" | "userId">,
+  access: Access,
+): Promise<IssuedPair & { refreshHash: Buffer }> {
+  const issued = freshToken("access");
+  const token = one(
+    await tx
+      .insert(apiToken)
+      .values({
+        ...issued.stored,
+        kind: "human",
+        actorId: grant.userId,
+        grantId: grant.id,
+        scopes: tokenScopesOf[access],
+        expiresAt: sql`now() + make_interval(secs => ${accessTokenLifetimeSeconds})`,
+      })
+      .returning({ id: apiToken.id }),
+  );
+  const refresh = newRefreshToken();
+  await tx.insert(oauthRefreshToken).values({
+    hash: refresh.hash,
+    grantId: grant.id,
+    accessTokenId: token.id,
+    expiresAt: sql`now() + make_interval(days => ${refreshTokenLifetimeDays})`,
+  });
+  return {
+    accessToken: issued.secret,
+    refreshToken: refresh.secret,
+    refreshHash: refresh.hash,
+  };
+}
+
+export async function lockRefresh(
+  tx: Transaction,
+  secret: string,
+): Promise<LockedRefresh | null> {
+  const [row] = await tx
+    .select({
+      hash: oauthRefreshToken.hash,
+      expiresAt: oauthRefreshToken.expiresAt,
+      usedAt: oauthRefreshToken.usedAt,
+      replacedBy: oauthRefreshToken.replacedBy,
+      grant: grantFields,
+      personActive: sql<boolean>`${actor.deactivatedAt} IS NULL`,
+      at: sql`now()`.mapWith(oauthRefreshToken.expiresAt),
+    })
+    .from(oauthRefreshToken)
+    .innerJoin(oauthGrant, eq(oauthGrant.id, oauthRefreshToken.grantId))
+    .innerJoin(actor, eq(actor.id, oauthGrant.userId))
+    .where(eq(oauthRefreshToken.hash, sha256(secret)))
+    .for("update", { of: oauthRefreshToken });
+  if (!row) return null;
+  const [successor] = row.replacedBy
+    ? await tx
+        .select({
+          hash: oauthRefreshToken.hash,
+          usedAt: oauthRefreshToken.usedAt,
+        })
+        .from(oauthRefreshToken)
+        .where(eq(oauthRefreshToken.hash, row.replacedBy))
+        .for("update")
+    : [];
+  const grant = grantOf(row.grant);
+  return {
+    hash: row.hash,
+    grant,
+    at: row.at,
+    presented: {
+      clientId: grant.clientId,
+      expiresAt: row.expiresAt,
+      usedAt: row.usedAt,
+      personActive: row.personActive,
+      successor: successor ?? null,
+    },
+  };
+}
+
+export async function applyRefresh(
+  tx: Transaction,
+  locked: LockedRefresh,
+  transition: Exclude<RefreshTransition, { kind: "refuse" }>,
+  access: Access,
+): Promise<IssuedPair> {
+  if (transition.kind === "replace-successor") {
+    const [replaced] = await tx
+      .delete(oauthRefreshToken)
+      .where(eq(oauthRefreshToken.hash, transition.successor))
+      .returning({ accessTokenId: oauthRefreshToken.accessTokenId });
+    if (replaced?.accessTokenId) {
+      await tx.delete(apiToken).where(eq(apiToken.id, replaced.accessTokenId));
+    }
+  }
+  const { refreshHash, ...pair } = await issuePair(tx, locked.grant, access);
+  await tx
+    .update(oauthRefreshToken)
+    .set({
+      usedAt: sql`coalesce(${oauthRefreshToken.usedAt}, now())`,
+      replacedBy: refreshHash,
+    })
+    .where(eq(oauthRefreshToken.hash, locked.hash));
+  return pair;
+}
+
+export async function grantOfToken(
+  db: Queryable,
+  token: string,
+): Promise<Grant | null> {
+  const hash = sha256(token);
+  const [row] = await db
+    .select(grantFields)
+    .from(oauthGrant)
+    .where(
+      sql`EXISTS (SELECT 1 FROM ${oauthRefreshToken} WHERE ${oauthRefreshToken.grantId} = ${oauthGrant.id} AND ${oauthRefreshToken.hash} = ${hash})
+        OR EXISTS (SELECT 1 FROM ${apiToken} WHERE ${apiToken.grantId} = ${oauthGrant.id} AND ${apiToken.hash} = ${hash})`,
+    );
+  return row ? grantOf(row) : null;
+}
+
+export const unusedRegisteredClientDays = 30;
+
+export async function pruneOAuthSignIn(db: Queryable): Promise<void> {
+  await db.delete(oauthCode).where(lte(oauthCode.expiresAt, sql`now()`));
+  await db
+    .delete(oauthRefreshToken)
+    .where(lte(oauthRefreshToken.expiresAt, sql`now()`));
+  await db.delete(oauthGrant).where(not(liveGrant));
+  await db
+    .delete(oauthClient)
+    .where(
+      and(
+        sql`NOT EXISTS (SELECT 1 FROM ${oauthGrant} WHERE ${oauthGrant.clientId} = ${oauthClient.id})`,
+        or(
+          and(
+            isNull(oauthClient.metadataExpiresAt),
+            lt(
+              sql`coalesce(${oauthClient.lastGrantedAt}, ${oauthClient.createdAt})`,
+              sql`now() - make_interval(days => ${unusedRegisteredClientDays})`,
+            ),
+          ),
+          lt(
+            oauthClient.metadataExpiresAt,
+            sql`now() - make_interval(mins => ${consentLifetimeMinutes})`,
+          ),
+        ),
+      ),
+    );
+}
+
+export async function endGrant(
+  tx: Transaction,
+  grant: Grant,
+  from: ClientInfo,
+): Promise<void> {
+  const ended = await tx
+    .delete(oauthGrant)
+    .where(eq(oauthGrant.id, grant.id))
+    .returning({ id: oauthGrant.id });
+  if (ended.length === 0) return;
+  await audit(tx, {
+    action: "oauthRevoke",
+    outcome: "success",
+    actorId: grant.userId,
+    userId: grant.userId,
+    client: from,
+    detail: { clientId: grant.clientId, scopes: grantScopesOf[grant.access] },
+  });
+}

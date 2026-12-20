@@ -33,7 +33,10 @@ import { registerIdentityProviderRoutes } from "./routes/identity-providers.ts";
 import { registerLabelRoutes } from "./routes/labels.ts";
 import { registerMcpRoutes } from "./routes/mcp.ts";
 import { registerNotificationRoutes } from "./routes/notifications.ts";
-import { registerOAuthRoutes } from "./routes/oauth.ts";
+import {
+  registerOAuthConsentRoute,
+  registerOAuthRoutes,
+} from "./routes/oauth.ts";
 import { registerProjectRoutes } from "./routes/projects.ts";
 import { registerPushSubscriptionRoutes } from "./routes/push-subscriptions.ts";
 import { registerSamlRoutes } from "./routes/saml.ts";
@@ -79,6 +82,10 @@ export function createApp(dependencies: AppDependencies) {
     c.header("Cache-Control", "no-store");
     c.header("Pragma", "no-cache");
   });
+  app.use("/oauth/*", async (c, next) => {
+    await next();
+    c.header("Content-Security-Policy", "frame-ancestors 'none'");
+  });
   app.use(resolveClient(trustedProxies), resolveCaller(db, now));
   app.use(requestBodyLimit);
 
@@ -111,6 +118,7 @@ export function createApp(dependencies: AppDependencies) {
   registerAuthRoutes(app, dependencies);
   registerTokenRoutes(app, dependencies);
   registerTotpRoutes(app, dependencies);
+  registerOAuthConsentRoute(app, dependencies);
   registerUserRoutes(app, dependencies);
   registerWorkspaceRoutes(app, dependencies);
   registerAgentRoutes(app, dependencies);

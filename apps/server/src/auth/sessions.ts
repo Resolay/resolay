@@ -1,7 +1,13 @@
 import { and, eq, gt, isNull, lt, sql } from "drizzle-orm";
 import type { Queryable, Transaction } from "../db/client.ts";
 import { lockUserAccount } from "../db/locks.ts";
-import { actor, apiToken, appUser, webSession } from "../db/schema.ts";
+import {
+  actor,
+  apiToken,
+  appUser,
+  oauthGrant,
+  webSession,
+} from "../db/schema.ts";
 import { randomUrlToken, sha256 } from "./secrets.ts";
 
 export const sessionLifetimeDays = 30;
@@ -57,6 +63,7 @@ export async function endAccessOf(
   userId: string,
 ): Promise<void> {
   await endSessionsOf(db, userId);
+  await db.delete(oauthGrant).where(eq(oauthGrant.userId, userId));
   await db
     .update(apiToken)
     .set({ revokedAt: sql`now()` })

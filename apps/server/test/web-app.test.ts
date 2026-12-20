@@ -103,6 +103,19 @@ describe("the web app", () => {
     expect(await response.text()).toBe(indexHtml);
   });
 
+  test("the consent page at /oauth/consent is the app's index.html, never cached and never framed", async () => {
+    const testDatabase = await createDatabase();
+    onTestFinished(() => closePool(testDatabase.pool));
+    const withDatabase = appFor(testDatabase, { webApp });
+    const response = await withDatabase.request("/oauth/consent?request=x");
+    expect(response.status).toBe(200);
+    expect(await response.text()).toBe(indexHtml);
+    expect(response.headers.get("content-security-policy")).toBe(
+      "frame-ancestors 'none'",
+    );
+    expect(response.headers.get("cache-control")).toBe("no-store");
+  });
+
   test("an unknown API path answers a 404 problem, not the app", async () => {
     const testDatabase = await createDatabase();
     onTestFinished(() => closePool(testDatabase.pool));

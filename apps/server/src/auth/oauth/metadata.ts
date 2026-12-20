@@ -1,13 +1,12 @@
 import {
   type AuthorizationServerMetadata,
   type McpEndpoint,
+  oauthAuthorizeRoute,
+  oauthRegisterRoute,
   oauthRevokeRoute,
   oauthTokenRoute,
   type ProtectedResourceMetadata,
 } from "@resolay/schema";
-
-export const authorizePath = "/oauth/authorize";
-export const registerPath = "/oauth/register";
 
 const scopesOf: Record<
   McpEndpoint,
@@ -53,10 +52,12 @@ export function authorizationServerMetadata(
   const at = (path: string) => new URL(path, publicUrl).href;
   return {
     issuer: issuerOf(publicUrl),
-    authorization_endpoint: at(authorizePath),
+    authorization_endpoint: at(oauthAuthorizeRoute.path),
     token_endpoint: at(oauthTokenRoute.path),
     revocation_endpoint: at(oauthRevokeRoute.path),
-    ...(clientRegistration ? { registration_endpoint: at(registerPath) } : {}),
+    ...(clientRegistration
+      ? { registration_endpoint: at(oauthRegisterRoute.path) }
+      : {}),
     scopes_supported: ["read", "write"],
     response_types_supported: ["code"],
     response_modes_supported: ["query"],

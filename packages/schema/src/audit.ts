@@ -41,7 +41,7 @@ export const auditEntryTypes = {
     "An admin or the server CLI removed a person's two-factor authentication.",
   recoveryCodesRegenerate: "A person replaced their two-factor recovery codes.",
   oauthAuthorize:
-    "A person approved an MCP client's OAuth sign-in, which lets the client act for them. Records the client ID and the scopes.",
+    "A person approved an MCP client's OAuth sign-in, on the consent page or again without it after approving as much before, which lets the client act for them. Records the client ID and the scopes.",
   oauthRevoke:
     "An MCP client's OAuth access to a person's account ended, revoked by the client or by the person. Records the client ID and the scopes.",
 } as const;

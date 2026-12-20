@@ -72,8 +72,12 @@ import {
 } from "./notifications.ts";
 import {
   authorizationServerMetadataRoute,
+  getOAuthConsentRoute,
   mcpReadOnlyResourceMetadataRoute,
   mcpResourceMetadataRoute,
+  oauthAuthorizeRoute,
+  oauthDecisionRoute,
+  oauthRegisterRoute,
   oauthRevokeRoute,
   oauthTokenRoute,
 } from "./oauth.ts";
@@ -209,6 +213,7 @@ export const contractRoutes = [
   listIdentitiesRoute,
   linkIdentityRoute,
   unlinkIdentityRoute,
+  getOAuthConsentRoute,
   getTotpRoute,
   startTotpEnrollmentRoute,
   enableTotpRoute,
@@ -351,13 +356,14 @@ const rateLimitedResponse = {
   },
 };
 
+const overHourlyLimitAtTokenEndpoint =
+  "`invalid_request` with `error_description` `Rate limited`: the address is over its hourly request limit. Every answer carries the three `X-RateLimit-Requests-*` headers.";
+
 const overHourlyLimit = [
   { prefix: "/api/v1/", description: rateLimitedResponse.description },
-  {
-    prefix: "/oauth/",
-    description:
-      "`invalid_request` with `error_description` `Rate limited`: the address is over its hourly request limit. Every answer carries the three `X-RateLimit-Requests-*` headers.",
-  },
+  { prefix: "/oauth/token", description: overHourlyLimitAtTokenEndpoint },
+  { prefix: "/oauth/revoke", description: overHourlyLimitAtTokenEndpoint },
+  { prefix: "/oauth/", description: rateLimitedResponse.description },
 ];
 
 type ContractRoute = Parameters<OpenAPIRegistry["registerPath"]>[0];
@@ -402,7 +408,14 @@ export function openApiDocument(): ReturnType<
   for (const [name, schema] of Object.entries(componentsSeenNullableFirst)) {
     registry.register(name, schema);
   }
-  for (const route of [...contractRoutes, oauthTokenRoute, oauthRevokeRoute]) {
+  for (const route of [
+    ...contractRoutes,
+    oauthTokenRoute,
+    oauthRevokeRoute,
+    oauthRegisterRoute,
+    oauthAuthorizeRoute,
+    oauthDecisionRoute,
+  ]) {
     registry.registerPath(
       withRateLimitedResponse(
         "request" in route && "body" in route.request

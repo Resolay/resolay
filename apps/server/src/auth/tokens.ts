@@ -27,6 +27,7 @@ import { base62Length, randomBase62, sha256 } from "./secrets.ts";
 export const personalTokenPrefix = "rsp_";
 export const accessTokenPrefix = "rso_";
 export const clientSecretPrefix = "rss_";
+export const refreshTokenPrefix = "rsr_";
 
 export const accessTokenLifetimeDays = 30;
 export const liveTokensPerAgent = 1000;
@@ -48,6 +49,8 @@ export type TokenSecret = string & { readonly __brand: "TokenSecret" };
 export type PresentedToken = { family: TokenFamily; secret: TokenSecret };
 
 export type ClientSecret = string & { readonly __brand: "ClientSecret" };
+
+export type RefreshToken = string & { readonly __brand: "RefreshToken" };
 
 export type TokenBearer = { actorId: string; scopes: Scope[] } & (
   | { kind: "personal" }
@@ -74,6 +77,11 @@ export function displayPrefix({ family, secret }: PresentedToken): string {
 
 export function newClientSecret(): { secret: ClientSecret; hash: Buffer } {
   const secret = `${clientSecretPrefix}${randomBase62()}` as ClientSecret;
+  return { secret, hash: sha256(secret) };
+}
+
+export function newRefreshToken(): { secret: RefreshToken; hash: Buffer } {
+  const secret = `${refreshTokenPrefix}${randomBase62()}` as RefreshToken;
   return { secret, hash: sha256(secret) };
 }
 

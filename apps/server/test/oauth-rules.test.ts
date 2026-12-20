@@ -1,4 +1,6 @@
 import { describe, expect, test } from "vitest";
+import { parseAuthorizationRequest } from "../src/auth/oauth/authorization.ts";
+import { clientRefOf } from "../src/auth/oauth/clients.ts";
 import { redirectTargetOf } from "../src/auth/oauth/redirect-uri.ts";
 import {
   type PresentedRefresh,
@@ -109,5 +111,81 @@ describe("redirect URIs", () => {
     "",
   ])("%s is refused", (uri) => {
     expect(redirectTargetOf(uri)).toBeNull();
+  });
+});
+
+describe("client IDs", () => {
+  test.each([
+    [
+      "3f9c1a7e5b2d4c6e8a0b1c2d3e4f5a6b",
+      { kind: "registered", id: "3f9c1a7e5b2d4c6e8a0b1c2d3e4f5a6b" },
+    ],
+    [
+      "https://client.example.test/metadata.json",
+      { kind: "document", url: "https://client.example.test/metadata.json" },
+    ],
+  ])("%s names a client", (value, ref) => {
+    expect(clientRefOf(value)).toEqual(ref);
+  });
+
+  test.each([
+    "3F9C1A7E5B2D4C6E8A0B1C2D3E4F5A6B",
+    "https://client.example.test",
+    "https://client.example.test/",
+    "http://client.example.test/metadata.json",
+    "https://client.example.test/metadata.json?v=1",
+    "https://client.example.test/metadata.json#x",
+    "https://user@client.example.test/metadata.json",
+    "https://client.example.test/a/../metadata.json",
+    "https://CLIENT.example.test/metadata.json",
+    "client",
+  ])("%s names no client", (value) => {
+    expect(clientRefOf(value)).toBeNull();
+  });
+});
+
+describe("the shape of an authorization request", () => {
+  const valid = {
+    response_type: "code",
+    client_id: clientId,
+    redirect_uri: "http://127.0.0.1/callback",
+    code_challenge: "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
+    code_challenge_method: "S256",
+  };
+
+  test("a complete request parses, with no state, resource, or scope and no prompt", () => {
+    expect(parseAuthorizationRequest(new URLSearchParams(valid))).toEqual({
+      client: { kind: "registered", id: clientId },
+      redirectUri: valid.redirect_uri,
+      codeChallenge: valid.code_challenge,
+      state: null,
+      resource: null,
+      scope: null,
+      promptConsent: false,
+    });
+  });
+
+  test.each([
+    { response_type: "token" },
+    { response_type: "" },
+    { client_id: "" },
+    { client_id: "not a client" },
+    { redirect_uri: "" },
+    { code_challenge: "" },
+    { code_challenge: "short" },
+    { code_challenge: `${valid.code_challenge}A` },
+    { code_challenge_method: "plain" },
+    { code_challenge_method: "" },
+    { state: "s".repeat(2049) },
+  ])("%o is malformed", (change) => {
+    expect(
+      parseAuthorizationRequest(new URLSearchParams({ ...valid, ...change })),
+    ).toBeNull();
+  });
+
+  test("a parameter given twice is malformed", () => {
+    const query = new URLSearchParams(valid);
+    query.append("redirect_uri", "http://127.0.0.1/other");
+    expect(parseAuthorizationRequest(query)).toBeNull();
   });
 });
