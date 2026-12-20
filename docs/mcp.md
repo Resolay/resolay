@@ -101,7 +101,13 @@ A client's redirect URI is `https`, `http` on `127.0.0.1`, `[::1]`, or `localhos
 
 #### Revoking
 
-The client revokes a grant at `POST /oauth/revoke` with either of its tokens. Both tokens of the grant stop working. Deactivating the person ends all of the person's grants.
+The person revokes a grant on **Settings > Security & access**. **Authorized applications** lists each grant with the client's name, the host of its [metadata document](#client-id-metadata-documents) or `registered`, the endpoint, **Full access** or **Read only**, and when it was authorized and last used. **Revoke access** asks for confirmation and ends the grant. A grant is listed until it is revoked or until its newest refresh token expires, 25 days after it was issued. Everyone, a workspace admin included, sees and revokes only their own grants.
+
+From a signed-in browser session, `GET /api/v1/me/oauth-grants` lists the same grants, and `DELETE /api/v1/me/oauth-grants/{id}` revokes one. A token cannot call either route.
+
+The client revokes a grant at `POST /oauth/revoke` with either of its tokens.
+
+Either way, every token of the grant stops working at once, and the [audit log](operating/audit-log.md#oauth-sign-in-for-mcp-clients) records `oauthRevoke`. Deactivating the person ends all of the person's grants.
 
 #### Client ID metadata documents
 
