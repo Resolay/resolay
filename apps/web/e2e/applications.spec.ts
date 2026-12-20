@@ -177,7 +177,7 @@ const time = new Intl.DateTimeFormat("en-US", {
   timeZone: "UTC",
 });
 
-test("an agent's access token list shows prefix, scopes, created, expires and last used, and scrolls inside its own box at 390 pixels", async ({
+test("an agent's access token list shows prefix, scopes, created, expires and last used, and at 390 pixels stacks inside its own box without scrolling sideways", async ({
   page,
 }) => {
   const { api, agent } = await newAgent("Lister");
@@ -233,19 +233,18 @@ test("an agent's access token list shows prefix, scopes, created, expires and la
   await expect
     .poll(() =>
       table.evaluate((element) => {
-        const scrollingContainer = element.parentElement;
-        const overflowX =
-          scrollingContainer?.ownerDocument.defaultView?.getComputedStyle(
-            scrollingContainer,
-          ).overflowX;
-        return (
-          scrollingContainer !== null &&
-          scrollingContainer.scrollWidth > scrollingContainer.clientWidth &&
-          (overflowX === "auto" || overflowX === "scroll")
-        );
+        const container = element.parentElement;
+        return {
+          stacked:
+            container?.ownerDocument.defaultView?.getComputedStyle(element)
+              .display === "block",
+          fits:
+            container !== null &&
+            container.scrollWidth <= container.clientWidth,
+        };
       }),
     )
-    .toBe(true);
+    .toEqual({ stacked: true, fits: true });
 });
 
 for (const width of [390, 720]) {
