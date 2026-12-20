@@ -146,6 +146,122 @@ for (const [id, title] of [
   });
 }
 
+type Placed = {
+  label: string;
+  top: number;
+  bottom: number;
+  left: number;
+  right: number;
+};
+
+function outOfReadingOrder(placed: readonly Placed[]): string[] {
+  return placed.slice(1).flatMap((next, index) => {
+    const previous = placed[index];
+    if (previous === undefined) return [];
+    const sameLine = next.top < previous.bottom && previous.top < next.bottom;
+    const follows = sameLine
+      ? next.left >= previous.right - 1
+      : next.top >= previous.bottom - 1;
+    return follows ? [] : [`${next.label} shows before ${previous.label}`];
+  });
+}
+
+const narrow = {
+  viewport: { width: 390, height: 844 },
+  deviceScaleFactor: 1,
+  colorScheme: "light",
+} as const;
+
+test("at 390 pixels Tab visits a task row's title, priority and status in the order they show", async ({
+  browser,
+}) => {
+  await showScreen(
+    browser,
+    narrow,
+    screen("project-list"),
+    world,
+    async (page) => {
+      const firstRow = page
+        .getByRole("main")
+        .getByRole("listitem")
+        .filter({ has: page.locator("a[data-row]") })
+        .first();
+      const link = firstRow.locator("a[data-row]");
+      await page.keyboard.press("j");
+      await expect(link).toBeFocused();
+      const focusInRow = () =>
+        firstRow.evaluate((row) => row.contains(document.activeElement));
+      for (let press = 0; press < 8 && (await focusInRow()); press++) {
+        await page.keyboard.press("Shift+Tab");
+      }
+      await page.keyboard.press("Tab");
+      const stops: Placed[] = [];
+      for (let press = 0; press < 8 && (await focusInRow()); press++) {
+        stops.push(
+          await page.evaluate(() => {
+            const focused = document.activeElement;
+            if (focused === null) throw new Error("Something has focus");
+            const box = focused.getBoundingClientRect();
+            return {
+              label:
+                focused.getAttribute("aria-label") ??
+                focused.textContent?.trim() ??
+                "",
+              top: box.top,
+              bottom: box.bottom,
+              left: box.left,
+              right: box.right,
+            };
+          }),
+        );
+        await page.keyboard.press("Tab");
+      }
+      expect(stops.map(({ label }) => label)).toEqual([
+        ((await link.textContent()) ?? "").trim(),
+        expect.stringMatching(/^Priority: /),
+        expect.stringMatching(/^Status: /),
+      ]);
+      expect(outOfReadingOrder(stops)).toEqual([]);
+    },
+  );
+});
+
+test("at 390 pixels an Inbox notification's link reads its title, activity, identifier and date in the order they show", async ({
+  browser,
+}) => {
+  await showScreen(browser, narrow, screen("inbox"), world, async (page) => {
+    const link = page
+      .getByRole("list", { name: "Notifications" })
+      .getByRole("link")
+      .first();
+    const pieces = await link.evaluate((element) => {
+      const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+      const placed = [];
+      for (
+        let node = walker.nextNode();
+        node !== null;
+        node = walker.nextNode()
+      ) {
+        const text = node.textContent?.trim() ?? "";
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        const box = range.getClientRects()[0];
+        if (text === "" || box === undefined || box.width <= 1) continue;
+        placed.push({
+          label: text,
+          top: box.top,
+          bottom: box.bottom,
+          left: box.left,
+          right: box.right,
+        });
+      }
+      return placed;
+    });
+    expect(pieces.length).toBeGreaterThanOrEqual(4);
+    expect(outOfReadingOrder(pieces)).toEqual([]);
+  });
+});
+
 test("the selected task tab has a two pixel accent indicator", async ({
   browser,
 }) => {

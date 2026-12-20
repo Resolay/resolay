@@ -250,30 +250,28 @@ function InboxRow({
             </>
           ) : null}
         </span>
-        <span className="grid min-w-0 flex-1 grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 md:grid-cols-1">
-          <span className="contents md:flex md:items-baseline md:gap-3">
-            <span className="order-3 shrink-0 font-mono text-xs text-ink-muted md:order-none md:w-20">
-              {item.task.identifier}
-            </span>
-            <span
-              className={`order-1 col-span-2 min-w-0 truncate md:order-none md:col-span-1 md:flex-1 ${unread ? "font-medium" : ""}`}
-            >
+        <span className="flex min-w-0 flex-1 flex-col gap-0.5 md:flex-row md:items-baseline md:gap-3">
+          <span className="grid min-w-0 flex-1 gap-0.5">
+            <span className={`min-w-0 truncate ${unread ? "font-medium" : ""}`}>
               {item.task.title}
             </span>
-            <span className="order-4 md:order-none">
-              <When at={item.createdAt} />
+            <span className="flex min-w-0 items-baseline gap-2 text-ink-muted">
+              <span className="shrink-0">{inboxSentence(item)}</span>
+              <span className="min-w-0 flex-1 truncate">
+                {item.comment?.excerpt}
+              </span>
+              {item.snoozedUntilAt === null ? null : (
+                <span className="shrink-0 text-xs">
+                  Snoozed until <When at={item.snoozedUntilAt} />
+                </span>
+              )}
             </span>
           </span>
-          <span className="order-2 col-span-2 flex min-w-0 items-baseline gap-2 text-ink-muted md:order-none md:col-span-1">
-            <span className="shrink-0">{inboxSentence(item)}</span>
-            <span className="min-w-0 flex-1 truncate">
-              {item.comment?.excerpt}
+          <span className="flex shrink-0 items-baseline gap-3">
+            <span className="font-mono text-xs text-ink-muted">
+              {item.task.identifier}
             </span>
-            {item.snoozedUntilAt === null ? null : (
-              <span className="shrink-0 text-xs">
-                Snoozed until <When at={item.snoozedUntilAt} />
-              </span>
-            )}
+            <When at={item.createdAt} />
           </span>
         </span>
       </Link>
