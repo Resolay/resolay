@@ -75,6 +75,19 @@ export type TaskRowData = {
   role: HoldingRole | null;
 };
 
+export function identifierWidth(
+  groups: readonly { rows: readonly { task: { identifier: string } }[] }[],
+): number {
+  return groups.reduce(
+    (width, group) =>
+      group.rows.reduce(
+        (max, row) => Math.max(max, row.task.identifier.length),
+        width,
+      ),
+    0,
+  );
+}
+
 export function holdingRole(task: Task, me: ActorId): HoldingRole | null {
   if (task.delegateId === me) return "delegate";
   if (task.assigneeId === me) return "assignee";

@@ -85,3 +85,8 @@ test("after sign-in, a path the server serves under /oauth/ loads as a page, any
     reloadDocument: false,
   });
 });
+
+test("returning to the filtered audit log retains its search parameters", () => {
+  const href = "/settings/admin/audit-log?type=userUpdate&hideSignIns=true";
+  expect(returnAfterSignIn(href)).toEqual({ href, reloadDocument: false });
+});

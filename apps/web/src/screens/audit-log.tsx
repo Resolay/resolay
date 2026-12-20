@@ -228,7 +228,7 @@ function AuditLog({
   search: AuditLogSearch;
   entries: ReturnType<typeof useAuditEntries>;
 }) {
-  const navigate = useNavigate({ from: "/settings/audit-log" });
+  const navigate = useNavigate({ from: "/settings/admin/audit-log" });
   const change: ChangeFilter = (changeOf) => {
     void navigate({
       search: (latest) => auditLogSearchOf({ ...latest, ...changeOf(latest) }),

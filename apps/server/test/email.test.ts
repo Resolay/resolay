@@ -566,7 +566,7 @@ describe("email digests", () => {
         "https://resolay.test/tasks/ENG-1",
         "",
         "-- ",
-        "Settings > Notifications: https://resolay.test/settings/notifications",
+        "Settings > Notifications: https://resolay.test/settings/account/notifications",
         `Unsubscribe: https://resolay.test/email-unsubscribe?token=${token}`,
       ].join("\n"),
     );
@@ -574,7 +574,7 @@ describe("email digests", () => {
       '<li>ada mentioned you in <a href="https://resolay.test/tasks/ENG-2">ENG-2</a> Import</li>',
       '<li>ada assigned <a href="https://resolay.test/tasks/ENG-1">ENG-1</a> Export to you</li>',
       '<li>ada commented on <a href="https://resolay.test/tasks/ENG-1">ENG-1</a> Export<blockquote>Looks good</blockquote></li>',
-      '<a href="https://resolay.test/settings/notifications">Settings &gt; Notifications</a>',
+      '<a href="https://resolay.test/settings/account/notifications">Settings &gt; Notifications</a>',
       `<a href="https://resolay.test/email-unsubscribe?token=${token}">Unsubscribe</a>`,
     ];
     const positions = lines.map((line) => mail.html.indexOf(line));
