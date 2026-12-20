@@ -1,6 +1,6 @@
 import { createRoute, z } from "@hono/zod-openapi";
 
-import { retryAfterHeader, validationResponse } from "./problem.ts";
+import { retryAfterHeader } from "./problem.ts";
 
 export const oauthFormMaxFields = 32;
 export const oauthFormFieldNameMaxLength = 128;
@@ -61,14 +61,6 @@ function oauthErrorResponse(description: string) {
   };
 }
 
-function invalidFormResponse(description: string) {
-  const oauth = oauthErrorResponse(description);
-  return {
-    description: `${description} ${validationResponse.description}`,
-    content: { ...oauth.content, ...validationResponse.content },
-  };
-}
-
 const unauthenticatedClientResponse = oauthErrorResponse(
   '`invalid_client`: no client authentication, an unknown client ID, a wrong secret, or a deactivated agent. The answer carries `WWW-Authenticate: Basic realm="resolay"`.',
 );
@@ -107,8 +99,8 @@ export const oauthTokenRoute = createRoute({
         "An access token for the agent, `rso_…`, valid for 30 days. An agent keeps at most 1,000 live tokens, and issuing one more revokes the least recently used.",
       content: { "application/json": { schema: OAuthTokenResponse } },
     },
-    400: invalidFormResponse(
-      "`invalid_request` for a body that is not a form, a repeated parameter, both ways of client authentication, or a missing `grant_type` or `scope`. `unsupported_grant_type` for a grant other than `client_credentials`. `invalid_scope` for an unknown scope or one that agents never hold.",
+    400: oauthErrorResponse(
+      "`invalid_request` for a body that is not a form, a form that exceeds its parameter count, name, or value limits, a repeated parameter, both ways of client authentication, or a missing `grant_type` or `scope`. `unsupported_grant_type` for a grant other than `client_credentials`. `invalid_scope` for a scope list that exceeds its entry count or length limits, an unknown scope, or one that agents never hold.",
     ),
     401: unauthenticatedClientResponse,
     429: throttledClientResponse,
@@ -142,8 +134,8 @@ export const oauthRevokeRoute = createRoute({
       description:
         "The token is revoked when it is a live access token of the authenticated agent. Any other token, revoked, expired, unknown, or another agent's, changes nothing and gets the same answer.",
     },
-    400: invalidFormResponse(
-      "`invalid_request` for a body that is not a form, a repeated parameter, both ways of client authentication, or a missing `token`.",
+    400: oauthErrorResponse(
+      "`invalid_request` for a body that is not a form, a form that exceeds its parameter count, name, or value limits, a repeated parameter, both ways of client authentication, or a missing `token`.",
     ),
     401: unauthenticatedClientResponse,
     429: throttledClientResponse,

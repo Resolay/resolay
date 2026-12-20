@@ -22031,16 +22031,11 @@
             }
           },
           "400": {
-            "description": "`invalid_request` for a body that is not a form, a repeated parameter, both ways of client authentication, or a missing `grant_type` or `scope`. `unsupported_grant_type` for a grant other than `client_credentials`. `invalid_scope` for an unknown scope or one that agents never hold. The request failed validation.",
+            "description": "`invalid_request` for a body that is not a form, a form that exceeds its parameter count, name, or value limits, a repeated parameter, both ways of client authentication, or a missing `grant_type` or `scope`. `unsupported_grant_type` for a grant other than `client_credentials`. `invalid_scope` for a scope list that exceeds its entry count or length limits, an unknown scope, or one that agents never hold.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/OAuthError"
-                }
-              },
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ValidationProblem"
                 }
               }
             }
@@ -22130,16 +22125,11 @@
             "description": "The token is revoked when it is a live access token of the authenticated agent. Any other token, revoked, expired, unknown, or another agent's, changes nothing and gets the same answer."
           },
           "400": {
-            "description": "`invalid_request` for a body that is not a form, a repeated parameter, both ways of client authentication, or a missing `token`. The request failed validation.",
+            "description": "`invalid_request` for a body that is not a form, a form that exceeds its parameter count, name, or value limits, a repeated parameter, both ways of client authentication, or a missing `token`.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/OAuthError"
-                }
-              },
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ValidationProblem"
                 }
               }
             }

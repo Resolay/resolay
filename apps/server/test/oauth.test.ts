@@ -1,5 +1,5 @@
 import { AgentClientSecret, OAuthTokenResponse } from "@resolay/schema";
-import { describe, expect, onTestFinished, test } from "vitest";
+import { describe, expect, onTestFinished, test, vi } from "vitest";
 import { sha256 } from "../src/auth/secrets.ts";
 import { failureLimits } from "../src/auth/throttle.ts";
 import {
@@ -55,7 +55,7 @@ async function liveTokenCount(
 }
 
 describe("POST /oauth/token", () => {
-  test("OAuth token and revocation forms accept 32 parameters and refuse the next parameter or an overlong name or value with 400", async () => {
+  test("OAuth token and revocation forms accept 32 parameters and refuse excess parameters or overlong names or values before client authentication", async () => {
     const workspace = await setUpWorkspace();
     onTestFinished(() => closePool(workspace.pool));
     const coder = await addAgent(workspace, "coder");
@@ -75,23 +75,36 @@ describe("POST /oauth/token", () => {
       const send = (form: Record<string, string>) =>
         sendForm(workspace.app, path, { ...required, ...form }, headers);
       expect((await send({ ...accepted, ...extras })).status).toBe(200);
-      for (const [form, pointer] of [
-        [{ ...accepted, ...extras, extra: "x" }, ""],
-        [{ [`${longName}x`]: "x" }, ""],
-        [{ field: "x".repeat(4097) }, "/field"],
+      using query = vi.spyOn(workspace.pool, "query");
+      using connect = vi.spyOn(workspace.pool, "connect");
+      for (const [form, description] of [
+        [{ ...accepted, ...extras, extra: "x" }, "Send at most 32 parameters."],
+        [
+          { [`${longName}x`]: "x" },
+          "Use at most 128 characters per parameter name.",
+        ],
+        [
+          { field: "x".repeat(4097) },
+          "Use at most 4096 characters per parameter value.",
+        ],
       ] as const) {
         const refused = await send(form);
         expect(refused.status).toBe(400);
         expect(refused.headers.get("cache-control")).toBe("no-store");
-        expect(refused.body).toMatchObject({
-          type: "urn:resolay:problem:validation",
-          errors: [{ pointer }],
+        expect(refused.headers.get("content-type")).toMatch(
+          /^application\/json\b/,
+        );
+        expect(refused.body).toEqual({
+          error: "invalid_request",
+          error_description: description,
         });
       }
+      expect(query).toHaveBeenCalledTimes(3);
+      expect(connect).toHaveBeenCalledTimes(3);
     }
   });
 
-  test("the OAuth scope list accepts 32 entries and refuses 33 or a scope name over 128 characters with 400", async () => {
+  test("the OAuth scope list accepts 32 entries and refuses 33 or a name over 128 characters before client authentication", async () => {
     const workspace = await setUpWorkspace();
     onTestFinished(() => closePool(workspace.pool));
     const coder = await addAgent(workspace, "coder");
@@ -102,14 +115,28 @@ describe("POST /oauth/token", () => {
     expect(accepted.status).toBe(200);
     expect(OAuthTokenResponse.parse(accepted.body).scope).toBe("read");
     oauthRefused(await issue("x".repeat(128)), 400, "invalid_scope");
-    for (const scope of [`${limit},read`, "x".repeat(129)]) {
-      const refused = await issue(scope);
-      expect(refused.status).toBe(400);
-      expect(refused.body).toMatchObject({
-        type: "urn:resolay:problem:validation",
-        errors: [{ pointer: "/scope" }],
-      });
+    using query = vi.spyOn(workspace.pool, "query");
+    using connect = vi.spyOn(workspace.pool, "connect");
+    for (const [scope, description] of [
+      [`${limit},read`, "Send at most 32 scope entries."],
+      ["x".repeat(129), "Use at most 128 characters per scope."],
+    ] as const) {
+      for (const refused of [
+        await issue(scope),
+        await sendForm(workspace.app, "/oauth/token", { ...grant, scope }),
+      ]) {
+        expect(refused.status).toBe(400);
+        expect(refused.headers.get("content-type")).toMatch(
+          /^application\/json\b/,
+        );
+        expect(refused.body).toEqual({
+          error: "invalid_scope",
+          error_description: description,
+        });
+      }
     }
+    expect(query).toHaveBeenCalledTimes(4);
+    expect(connect).toHaveBeenCalledTimes(4);
   });
 
   test("HTTP Basic and the client_id and client_secret fields each get a 30-day rso_ token with no refresh token, and both at once get invalid_request", async () => {
