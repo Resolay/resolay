@@ -225,6 +225,17 @@ test("an agent's access token list shows prefix, scopes, created, expires and la
   await expect(page.getByRole("navigation", { name: "Settings" })).toBeHidden();
   await expect(table).toBeVisible();
   await expectNoHorizontalScroll(page);
+  await expect
+    .poll(() =>
+      table.evaluate((element) => {
+        const scrollingContainer = element.parentElement;
+        return (
+          scrollingContainer !== null &&
+          scrollingContainer.scrollWidth > scrollingContainer.clientWidth
+        );
+      }),
+    )
+    .toBe(true);
 });
 
 test("setting an agent's webhook URL shows its signing secret once", async ({
