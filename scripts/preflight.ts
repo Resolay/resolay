@@ -143,7 +143,7 @@ export function parseArguments(
 
 export type ChangeSet =
   | { source: "arguments"; changes: Change[] }
-  | { source: "git"; base: string; changes: Change[] }
+  | { source: "git"; base: string; behind: number; changes: Change[] }
   | { source: "unknown"; reason: string };
 
 export function parseNameStatus(output: string): Change[] {
@@ -235,6 +235,7 @@ export function collectChangeSet(
   return {
     source: "git",
     base: ref,
+    behind: Number(output("rev-list", "--count", `HEAD..${ref}`).trim()),
     changes: mergeChanges([
       ...parseNameStatus(committed.stdout),
       ...parseNameStatus(
@@ -564,6 +565,11 @@ export function renderTable(results: readonly Result[]): string {
   ].join("\n")}\n`;
 }
 
+export function behindNotice(changeSet: ChangeSet): string | undefined {
+  if (changeSet.source !== "git" || changeSet.behind === 0) return undefined;
+  return `HEAD is ${plural(changeSet.behind, "commit")} behind ${changeSet.base}; CI tests the merge with main, so merge it and run preflight again before pushing.`;
+}
+
 export function jsonReport(
   changeSet: ChangeSet,
   selection: Plan,
@@ -573,6 +579,7 @@ export function jsonReport(
 ) {
   return {
     changeSet,
+    notice: behindNotice(changeSet) ?? null,
     everything: selection.everything,
     plan: [...selection.checks].map(([id, why]) => ({
       id,
@@ -863,8 +870,9 @@ async function main(): Promise<void> {
         `${JSON.stringify(jsonReport(changeSet, selection, results, exitCode, summary), null, 2)}\n`,
       );
     } else {
+      const notice = behindNotice(changeSet);
       echo(
-        `${results.length > 0 ? `\n${renderTable(results)}\n` : ""}${summary}\n`,
+        `${notice === undefined ? "" : `\n${notice}\n`}${results.length > 0 ? `\n${renderTable(results)}\n` : ""}${summary}\n`,
       );
     }
     process.exitCode = exitCode;

@@ -17,6 +17,7 @@ import { fileURLToPath } from "node:url";
 import { expect, onTestFinished, test } from "vitest";
 import { parse } from "yaml";
 import {
+  behindNotice,
   type ChangeSet,
   type CheckRun,
   type Context,
@@ -32,6 +33,7 @@ import {
   parseArguments,
   parseNameStatus,
   planSummary,
+  type Result,
   renderTable,
   runChecks,
   summaryOf,
@@ -388,6 +390,7 @@ test("the change set holds the commits since the merge base, staged, unstaged, a
   expect(collectChangeSet(directory, undefined)).toEqual({
     source: "git",
     base: "main",
+    behind: 1,
     changes: [
       { path: "committed.ts", kind: "added" },
       { path: "new name.ts", kind: "renamed" },
@@ -398,6 +401,39 @@ test("the change set holds the commits since the merge base, staged, unstaged, a
       { path: "untracked file.md", kind: "added" },
     ],
   });
+});
+
+test("a branch behind its base gets a notice to merge, in the text and in --json, and keeps its exit code", () => {
+  const directory = repositoryOn("main");
+  gitIn(directory, "switch", "--quiet", "--create", "feature");
+  write(directory, { "feature.ts": "export const feature = 1;\n" });
+  gitIn(directory, "switch", "--quiet", "main");
+  for (const name of ["one.ts", "two.ts"]) {
+    write(directory, { [name]: "export const later = 1;\n" });
+    gitIn(directory, "add", name);
+    gitIn(directory, "commit", "--quiet", "--message", name);
+  }
+  gitIn(directory, "switch", "--quiet", "feature");
+  const changeSet = collectChangeSet(directory, undefined);
+  const notice =
+    "HEAD is 2 commits behind main; CI tests the merge with main, so merge it and run preflight again before pushing.";
+  expect(behindNotice(changeSet)).toBe(notice);
+  const passed: Result[] = [
+    { id: "lint", cost: "fast", why: [], status: "passed", durationMs: 1 },
+  ];
+  const report = jsonReport(
+    changeSet,
+    plan([], formalPaths),
+    passed,
+    exitCodeOf(passed),
+    summaryOf(passed),
+  );
+  expect(report).toMatchObject({ notice, exitCode: 0 });
+
+  gitIn(directory, "merge", "--quiet", "--no-edit", "main");
+  const merged = collectChangeSet(directory, undefined);
+  expect(merged).toMatchObject({ source: "git", behind: 0 });
+  expect(behindNotice(merged)).toBeUndefined();
 });
 
 test("without a base to compare with, the change set is unknown and names the refs it tried", () => {
@@ -573,6 +609,7 @@ test("--json prints one object with the change set, the plan, the results, the e
   const report = JSON.parse(stdout);
   expect(Object.keys(report)).toEqual([
     "changeSet",
+    "notice",
     "everything",
     "plan",
     "results",
@@ -594,6 +631,7 @@ test("--json prints one object with the change set, the plan, the results, the e
   const changeSet: ChangeSet = {
     source: "git",
     base: "origin/main",
+    behind: 0,
     changes: modified("scripts/check-comments.ts"),
   };
   const selection = plan(changeSet.changes, formalPaths);
