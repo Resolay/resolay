@@ -18,6 +18,7 @@ import {
 } from "./acceptance/screens.ts";
 import { seedAcceptanceWorld, type World } from "./acceptance/world.ts";
 import { signedInApi } from "./api.ts";
+import { uncoveredWhole } from "./layout.ts";
 import { passphrases } from "./passphrases.ts";
 import { joinByInvite, newReader, workspace } from "./people.ts";
 import { expect, type Locator, test } from "./test.ts";
@@ -633,27 +634,6 @@ test("the selected task tab has a two pixel accent indicator in the primary colo
     },
   );
 });
-
-function uncoveredWhole(element: Element): string | null {
-  const box = element.getBoundingClientRect();
-  const inset = 3;
-  const points = [
-    [box.left + inset, box.top + inset],
-    [box.right - inset, box.top + inset],
-    [box.left + inset, box.bottom - inset],
-    [box.right - inset, box.bottom - inset],
-    [(box.left + box.right) / 2, (box.top + box.bottom) / 2],
-  ] as const;
-  for (const [x, y] of points) {
-    const hit = document.elementFromPoint(x, y);
-    if (hit === null || !element.contains(hit)) {
-      const shown =
-        hit === null ? "nothing" : hit.outerHTML.slice(0, 120).trim();
-      return `${element.outerHTML.slice(0, 80)} at ${Math.round(x)},${Math.round(y)} shows ${shown}`;
-    }
-  }
-  return null;
-}
 
 const composerDraftLines = [
   "Step 1: check the hero images",

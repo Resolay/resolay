@@ -132,24 +132,34 @@ const zoomLooks: [NamedLook, NamedLook] = [
   },
 ];
 
-test("New task and its validation error pass WCAG 2.2 A and AA at both zoomed sizes in light and dark", async ({
+test("the New task composer and its validation error pass WCAG 2.2 A and AA at all standard and zoomed sizes in light and dark", async ({
   browser,
 }) => {
   test.setTimeout(120_000);
+  const looks = [
+    ...sizes.filter(({ deviceScaleFactor }) => deviceScaleFactor === 1),
+    ...zoomLooks,
+  ];
   for (const id of ["composer", "composer-validation"]) {
     const screen = screens.find((each) => each.id === id);
     if (screen === undefined) throw new Error(`Missing screen ${id}`);
-    await showScreen(browser, zoomLooks[0], screen, world, async (page) => {
-      for (const look of zoomLooks) {
-        for (const colorScheme of ["light", "dark"] as const) {
-          await showIn(page, { ...look, colorScheme });
-          expect(
-            await axeViolations(page, (axe) => axe.withTags(wcagAa)),
-            `${id} at ${look.id}, ${colorScheme}`,
-          ).toEqual([]);
-        }
-      }
-    });
+    for (const look of looks) {
+      await showScreen(
+        browser,
+        { ...look, colorScheme: "light" },
+        screen,
+        world,
+        async (page) => {
+          for (const colorScheme of ["light", "dark"] as const) {
+            await showIn(page, { ...look, colorScheme });
+            expect(
+              await axeViolations(page, (axe) => axe.withTags(wcagAa)),
+              `${id} at ${look.id}, ${colorScheme}`,
+            ).toEqual([]);
+          }
+        },
+      );
+    }
   }
 });
 

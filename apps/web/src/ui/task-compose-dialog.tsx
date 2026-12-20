@@ -9,7 +9,9 @@ import {
 } from "@resolay/schema";
 import {
   type QueryClient,
+  skipToken,
   useMutation,
+  useQuery,
   useQueryClient,
   useSuspenseQuery,
 } from "@tanstack/react-query";
@@ -19,6 +21,7 @@ import {
   Suspense,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
@@ -84,6 +87,27 @@ function openingDraft(
 
 type Edit = (patch: Partial<ComposeDraft>) => void;
 
+type PropertyField = "statusId" | "priority" | "assigneeId";
+
+type PickerState = {
+  pending: boolean;
+  openField: PropertyField | null;
+  onChange: (field: PropertyField | null) => void;
+  onCloseAutoFocus: (event: Event) => void;
+};
+
+function focusField(form: HTMLFormElement | null, field: ComposeField) {
+  const target = form
+    ?.closest('[role="dialog"]')
+    ?.querySelector<HTMLElement>(`[data-field="${field}"]`);
+  target
+    ?.querySelector<HTMLElement>(
+      ':scope > button, input, select, [role="textbox"]',
+    )
+    ?.focus({ preventScroll: true });
+  target?.scrollIntoView({ block: "nearest", inline: "nearest" });
+}
+
 export function TaskComposeDialog({
   context,
   onCreated,
@@ -101,28 +125,57 @@ export function TaskComposeDialog({
     openingDraft(queryClient, projects, context),
   );
   const [problems, setProblems] = useState<ComposeProblems>({});
+  const [openField, setOpenField] = useState<PropertyField | null>(null);
   const formRef = useRef<HTMLFormElement>(null);
+  const pendingProblems = useRef<ComposeProblems | null>(null);
+  const restorePickerFocus = useRef(true);
   const projectFieldId = useId();
   const project =
     draft.projectId === null
       ? null
       : (projectById(projects, draft.projectId) ?? null);
+  const statuses = useQuery(
+    project === null
+      ? { queryKey: ["compose", "statuses"], queryFn: skipToken }
+      : { ...statusesQuery(project.key), refetchOnMount: "always" },
+  );
+  const members = useQuery(
+    project === null
+      ? { queryKey: ["compose", "members"], queryFn: skipToken }
+      : { ...membersQuery(project.key), refetchOnMount: "always" },
+  );
+
+  const statusId =
+    statuses.data === undefined ||
+    statuses.data.some((status) => status.id === draft.statusId)
+      ? draft.statusId
+      : null;
+  const assigneeId =
+    members.data === undefined ||
+    members.data.some(
+      ({ actor }) =>
+        actor.id === draft.assigneeId && actor.deactivatedAt === null,
+    )
+      ? draft.assigneeId
+      : null;
+  if (statusId !== draft.statusId || assigneeId !== draft.assigneeId) {
+    setDraft({ ...draft, statusId, assigneeId });
+  }
+  const checkingProperties =
+    (draft.statusId !== null && statuses.isFetching) ||
+    (draft.assigneeId !== null && members.isFetching);
 
   useEffect(() => keepComposeDraft(draft), [draft]);
 
-  function focusField(field: ComposeField) {
-    formRef.current
-      ?.closest('[role="dialog"]')
-      ?.querySelector<HTMLElement>(
-        `[data-field="${field}"] :is(input, select, [role="textbox"]), [data-field="${field}"] > button`,
-      )
-      ?.focus();
+  function closePicker() {
+    restorePickerFocus.current = false;
+    setOpenField(null);
   }
 
   function showProblems(found: ComposeProblems) {
+    closePicker();
+    pendingProblems.current = found;
     setProblems(found);
-    const first = firstProblem(found);
-    if (first !== null) focusField(first);
   }
 
   function clearProblems(fields: readonly string[]) {
@@ -182,24 +235,34 @@ export function TaskComposeDialog({
       ? create.error
       : null;
 
-  const noPropertiesYet = (
-    <PropertyRow
-      statuses={[]}
-      members={[]}
-      draft={draft}
-      problems={problems}
-      edit={edit}
-    />
-  );
+  useLayoutEffect(() => {
+    if (create.isPending || pendingProblems.current !== problems) return;
+    pendingProblems.current = null;
+    const first = firstProblem(problems);
+    if (first !== null) focusField(formRef.current, first);
+  }, [create.isPending, problems]);
+
+  const picker: PickerState = {
+    pending: create.isPending,
+    openField,
+    onChange: (field) => {
+      if (field !== null) restorePickerFocus.current = true;
+      setOpenField(field);
+    },
+    onCloseAutoFocus: (event) => {
+      if (!restorePickerFocus.current) event.preventDefault();
+    },
+  };
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (create.isPending) return;
+    if (create.isPending || checkingProperties) return;
     const missing = missingFields(draft);
     if (draft.projectId === null || firstProblem(missing) !== null) {
       showProblems(missing);
       return;
     }
+    closePicker();
     setProblems({});
     create.mutate(createBody({ ...draft, projectId: draft.projectId }));
   }
@@ -210,7 +273,10 @@ export function TaskComposeDialog({
       placement="compose"
       onOpenAutoFocus={(event) => {
         event.preventDefault();
-        focusField(draft.projectId === null ? "projectId" : "title");
+        focusField(
+          formRef.current,
+          draft.projectId === null ? "projectId" : "title",
+        );
       }}
       onCloseAutoFocus={onCloseAutoFocus}
       onEscapeKeyDown={(event) => {
@@ -302,18 +368,14 @@ export function TaskComposeDialog({
               )}
             </Suspense>
           </div>
-          {project === null ? (
-            noPropertiesYet
-          ) : (
-            <Suspense fallback={noPropertiesYet}>
-              <ProjectProperties
-                project={project}
-                draft={draft}
-                problems={problems}
-                edit={edit}
-              />
-            </Suspense>
-          )}
+          <PropertyRow
+            statuses={statuses.data ?? []}
+            members={members.data ?? []}
+            draft={draft}
+            problems={problems}
+            edit={edit}
+            picker={picker}
+          />
         </div>
         <div className="px-4 empty:hidden">
           <ErrorAlert error={unplacedError} />
@@ -335,7 +397,11 @@ export function TaskComposeDialog({
             <DialogClose asChild>
               <Button disabled={create.isPending}>Cancel</Button>
             </DialogClose>
-            <Button type="submit" variant="primary" disabled={create.isPending}>
+            <Button
+              type="submit"
+              variant="primary"
+              disabled={create.isPending || checkingProperties}
+            >
               Create task
             </Button>
           </div>
@@ -411,45 +477,32 @@ function DescriptionEditor({
   );
 }
 
-function ProjectProperties({
-  project,
-  ...props
-}: {
-  project: Project;
-  draft: ComposeDraft;
-  problems: ComposeProblems;
-  edit: Edit;
-}) {
-  const { data: statuses } = useSuspenseQuery(statusesQuery(project.key));
-  const { data: members } = useSuspenseQuery(membersQuery(project.key));
-  return <PropertyRow statuses={statuses} members={members} {...props} />;
-}
-
 function PropertyRow({
   statuses,
   members,
   draft,
   problems,
   edit,
+  picker,
 }: {
   statuses: readonly Status[];
   members: readonly ProjectMember[];
   draft: ComposeDraft;
   problems: ComposeProblems;
   edit: Edit;
+  picker: PickerState;
 }) {
   const fallback = defaultStatusOf(statuses);
   const status =
-    draft.statusId === null
-      ? fallback
-      : statuses.find((each) => each.id === draft.statusId);
+    statuses.find((each) => each.id === draft.statusId) ?? fallback;
   const active = members.filter(({ actor }) => actor.deactivatedAt === null);
-  const assignee = members.find(({ actor }) => actor.id === draft.assigneeId)
+  const assignee = active.find(({ actor }) => actor.id === draft.assigneeId)
     ?.actor.displayName;
   return (
     <div className="flex min-w-0 flex-wrap items-start gap-2">
       <PropertyChip
         field="statusId"
+        picker={picker}
         label="Status"
         value={status?.name ?? "Default"}
         icon={<StatusDot status={status ?? undefined} />}
@@ -458,7 +511,7 @@ function PropertyRow({
       >
         <MenuItem onSelect={() => edit({ statusId: null })}>
           <StatusDot status={fallback ?? undefined} />
-          <span className="truncate">
+          <span className="min-w-0 wrap-anywhere">
             {fallback === null ? "Default" : `Default (${fallback.name})`}
           </span>
         </MenuItem>
@@ -470,12 +523,13 @@ function PropertyRow({
               onSelect={() => edit({ statusId: choice.id })}
             >
               <StatusDot status={choice} />
-              <span className="truncate">{choice.name}</span>
+              <span className="min-w-0 wrap-anywhere">{choice.name}</span>
             </MenuItem>
           ))}
       </PropertyChip>
       <PropertyChip
         field="priority"
+        picker={picker}
         label="Priority"
         value={priorityOf(draft.priority).label}
         icon={<PriorityIcon priority={draft.priority} decorative />}
@@ -493,6 +547,7 @@ function PropertyRow({
       </PropertyChip>
       <PropertyChip
         field="assigneeId"
+        picker={picker}
         label="Assignee"
         value={assignee ?? "No assignee"}
         text={assignee ?? "Assignee"}
@@ -519,7 +574,7 @@ function PropertyRow({
             />
           </svg>
         }
-        disabled={members.length === 0}
+        disabled={active.length === 0}
         error={problems.assigneeId}
       >
         <MenuItem onSelect={() => edit({ assigneeId: null })}>
@@ -530,7 +585,7 @@ function PropertyRow({
             key={actor.id}
             onSelect={() => edit({ assigneeId: actor.id })}
           >
-            <span className="truncate">{actor.displayName}</span>
+            <span className="min-w-0 wrap-anywhere">{actor.displayName}</span>
           </MenuItem>
         ))}
       </PropertyChip>
@@ -540,6 +595,7 @@ function PropertyRow({
 
 function PropertyChip({
   field,
+  picker,
   label,
   value,
   text = value,
@@ -548,7 +604,8 @@ function PropertyChip({
   error,
   children,
 }: {
-  field: "statusId" | "priority" | "assigneeId";
+  field: PropertyField;
+  picker: PickerState;
   label: string;
   value: string;
   text?: string;
@@ -563,9 +620,12 @@ function PropertyChip({
       data-field={field}
       className="grid min-w-0 max-w-full justify-items-start gap-1.5"
     >
-      <Menu>
+      <Menu
+        open={picker.openField === field}
+        onOpenChange={(open) => picker.onChange(open ? field : null)}
+      >
         <MenuTrigger
-          disabled={disabled}
+          disabled={picker.pending || (disabled && error === undefined)}
           aria-label={`${label}: ${value}`}
           aria-invalid={error === undefined ? undefined : true}
           aria-describedby={error === undefined ? undefined : messageId}
@@ -576,7 +636,8 @@ function PropertyChip({
         </MenuTrigger>
         <MenuContent
           align="start"
-          className="max-w-(--radix-dropdown-menu-content-available-width)"
+          onCloseAutoFocus={picker.onCloseAutoFocus}
+          className="max-w-(--radix-dropdown-menu-content-available-width) [&_[role=menuitem]]:h-auto [&_[role=menuitem]]:min-h-8 [&_[role=menuitem]]:py-1.5"
         >
           {children}
         </MenuContent>

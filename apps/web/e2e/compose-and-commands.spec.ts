@@ -1,19 +1,24 @@
 import { randomBytes } from "node:crypto";
 import {
   createProjectRoute,
+  createStatusRoute,
   createTaskRoute,
+  defaultStatusColors,
+  deleteStatusRoute,
   listStatusesRoute,
   listTaskSubscribersRoute,
   listTasksRoute,
   type Project,
+  problemType,
   removeProjectMemberRoute,
   setProjectMemberRoute,
   type Task,
   updateProjectRoute,
 } from "@resolay/schema";
 import type { Client } from "@resolay/sdk";
-import { expectNoHorizontalScroll } from "./layout.ts";
-import { newReader, type Reader, workspace } from "./people.ts";
+import { expectNoHorizontalScroll, uncoveredWhole } from "./layout.ts";
+import { passphrases } from "./passphrases.ts";
+import { joinByInvite, newReader, type Reader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, type Locator, type Page, test } from "./test.ts";
 import { openWorkspaceMenu } from "./workspace-menu.ts";
@@ -380,7 +385,7 @@ test("C opens New task in the project the page shows with the title focused, a b
   ).toBeVisible();
 });
 
-test("a refused creation keeps text and chip values and focuses the invalid chip, a second click while sending creates one task, dismissal keeps the draft until Discard, and signing out forgets it", async ({
+test("a refused creation at 640 by 400 keeps the draft and reveals the focused chip and its error, repeated submissions create one task, dismissal keeps the draft until Discard, and signing out forgets it", async ({
   page,
 }) => {
   const { api } = await workspace();
@@ -390,11 +395,24 @@ test("a refused creation keeps text and chip values and focuses the invalid chip
   await signIn(page, reader.credentials);
   await visit(page, `/projects/${garden.key}`);
 
+  await page.setViewportSize({ width: 640, height: 400 });
   await page.getByRole("button", { name: "New task", exact: true }).click();
   const dialog = composer(page);
   await dialog.getByRole("textbox", { name: "Title" }).fill("Fix the gate");
-  await dialog.getByRole("textbox", { name: "Description" }).click();
-  await page.keyboard.type("The latch sticks.");
+  const description = dialog.getByRole("textbox", { name: "Description" });
+  const draftLines = [
+    "The latch sticks.",
+    "Check for loose screws.",
+    "Clean the strike plate.",
+    "Check the alignment.",
+    "Replace the latch if it still sticks.",
+    "Test the gate from both sides.",
+  ];
+  await description.click();
+  for (const [index, line] of draftLines.entries()) {
+    if (index > 0) await page.keyboard.press("Enter");
+    await page.keyboard.type(line);
+  }
   await chooseProperty(page, "Status: Backlog", "Todo");
   await chooseProperty(page, "Priority: No priority", "High");
   await chooseProperty(page, "Assignee: No assignee", helper.user.displayName);
@@ -406,12 +424,19 @@ test("a refused creation keeps text and chip values and focuses the invalid chip
   await expect(assignee).toHaveAttribute("aria-invalid", "true");
   await expect(assignee).toHaveAccessibleDescription(/.+/);
   await expect(assignee).toBeFocused();
+  const message = assignee
+    .locator("..")
+    .getByText(
+      "An assignee, delegate, or subscriber must be an active member of the project",
+    );
+  for (const target of [assignee, message]) {
+    await expect(target).toBeInViewport({ ratio: 1 });
+    await expect.poll(() => target.evaluate(uncoveredWhole)).toBeNull();
+  }
   await expect(dialog.getByRole("textbox", { name: "Title" })).toHaveValue(
     "Fix the gate",
   );
-  await expect(dialog.getByRole("textbox", { name: "Description" })).toHaveText(
-    "The latch sticks.",
-  );
+  await expect(description.locator("p")).toHaveText(draftLines);
   await expect(chip(page, "Status: Todo")).toBeVisible();
   await expect(chip(page, "Priority: High")).toBeVisible();
 
@@ -439,6 +464,7 @@ test("a refused creation keeps text and chip values and focuses the invalid chip
     await create.click();
     await expect(create).toBeDisabled();
     await create.click({ force: true });
+    await description.press("ControlOrMeta+Enter");
     await page.keyboard.press("Escape");
     await expect(dialog.getByRole("button", { name: "Cancel" })).toBeDisabled();
   } finally {
@@ -454,6 +480,7 @@ test("a refused creation keeps text and chip values and focuses the invalid chip
   });
   expect(created.map((task) => task.title)).toEqual(["Fix the gate"]);
 
+  await page.setViewportSize({ width: 1280, height: 720 });
   await visit(page, `/projects/${garden.key}`);
   await page.keyboard.press("c");
   await page.keyboard.type("Paint the shed");
@@ -495,6 +522,125 @@ test("a refused creation keeps text and chip values and focuses the invalid chip
   await visit(page, `/projects/${garden.key}`);
   await page.keyboard.press("c");
   await expect(dialog.getByRole("textbox", { name: "Title" })).toHaveValue("");
+});
+
+test("a reopened draft drops a deleted status and a removed assignee from the chips and the create request", async ({
+  page,
+}) => {
+  const { api } = await workspace();
+  const garden = await newProject(api, "Garden");
+  const reader = await newReader(api, garden);
+  const helper = await newReader(api, garden);
+  const status = await api.request(createStatusRoute, {
+    params: { key: garden.key },
+    body: {
+      name: "Ready for review",
+      type: "unstarted",
+      color: defaultStatusColors.unstarted,
+    },
+  });
+  const { data: statuses } = await api.request(listStatusesRoute, {
+    params: { key: garden.key },
+  });
+  const backlog = statuses.find(({ name }) => name === "Backlog");
+  if (backlog === undefined) throw new Error("A new project has a backlog");
+
+  await signIn(page, reader.credentials);
+  await visit(page, `/projects/${garden.key}`);
+  const open = page.getByRole("button", { name: "New task", exact: true });
+  await open.click();
+  const dialog = composer(page);
+  await dialog.getByRole("textbox", { name: "Title" }).fill("Tie the vines");
+  await chooseProperty(page, "Status: Backlog", status.name);
+  await chooseProperty(page, "Assignee: No assignee", helper.user.displayName);
+  await expect(chip(page, `Status: ${status.name}`)).toHaveText(status.name);
+  await expect(chip(page, `Assignee: ${helper.user.displayName}`)).toHaveText(
+    helper.user.displayName,
+  );
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toHaveCount(0);
+
+  await Promise.all([
+    api.request(deleteStatusRoute, {
+      params: { id: status.id },
+      query: { moveTo: backlog.id },
+    }),
+    api.request(removeProjectMemberRoute, {
+      params: { key: garden.key, actorId: helper.user.id },
+    }),
+  ]);
+  await open.click();
+  await expect(chip(page, "Status: Backlog")).toHaveText("Backlog");
+  await expect(chip(page, "Assignee: No assignee")).toHaveText("Assignee");
+  const creation = nextCreation(page);
+  await dialog.getByRole("button", { name: "Create task" }).click();
+  const body = (await creation).postDataJSON();
+  expect(body).not.toHaveProperty("statusId");
+  expect(body).not.toHaveProperty("assigneeId");
+  await expect(
+    page.getByRole("heading", { name: "Tie the vines" }),
+  ).toBeVisible();
+});
+
+test("submitting closes the open picker, disables all chips while sending, and focuses Assignee when the server rejects it", async ({
+  page,
+}) => {
+  const { api } = await workspace();
+  const garden = await newProject(api, "Garden");
+  const reader = await newReader(api, garden);
+  await signIn(page, reader.credentials);
+  await visit(page, `/projects/${garden.key}`);
+  await page.getByRole("button", { name: "New task", exact: true }).click();
+  await composer(page)
+    .getByRole("textbox", { name: "Title" })
+    .fill("Turn the soil");
+  await chooseProperty(page, "Assignee: No assignee", reader.user.displayName);
+  const assignee = chip(page, `Assignee: ${reader.user.displayName}`);
+  const status = chip(page, "Status: Backlog");
+  const reason = "Choose an active project member.";
+  const sending = Promise.withResolvers<void>();
+  await page.route("**/api/v1/tasks", async (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    await sending.promise;
+    await route.fulfill({
+      status: 400,
+      contentType: "application/problem+json",
+      json: {
+        type: problemType("validation"),
+        title: "Request validation failed",
+        status: 400,
+        errors: [{ in: "body", pointer: "/assigneeId", detail: reason }],
+      },
+    });
+  });
+
+  const menu = page.getByRole("menu");
+  await status.click();
+  await expect(menu).toBeVisible();
+  try {
+    const creation = nextCreation(page);
+    await page
+      .locator('[role="dialog"] form')
+      .evaluate((form: HTMLFormElement) => {
+        form.requestSubmit();
+      });
+    await creation;
+    await expect(menu).toHaveCount(0);
+    for (const button of [
+      status,
+      chip(page, "Priority: No priority"),
+      assignee,
+    ]) {
+      await expect(button).toBeDisabled();
+      await button.click({ force: true });
+      await expect(menu).toHaveCount(0);
+    }
+  } finally {
+    sending.resolve();
+  }
+  await expect(assignee).toBeEnabled();
+  await expect(assignee).toHaveAccessibleDescription(reason);
+  await expect(assignee).toBeFocused();
 });
 
 test("changing the project clears a status and an assignee the new project does not have and keeps the rest, and only the projects and members the person can see are offered", async ({
@@ -862,6 +1008,82 @@ test("the three New task property chips share a row below Description at 1440 pi
         ),
       ).toBe(true);
     }).toPass({ timeout: 5_000 });
+  }
+});
+
+test("at 390 pixels the property menus wrap long labels and show both member names in full", async ({
+  page,
+}) => {
+  const { api } = await workspace();
+  const garden = await newProject(api, "Garden");
+  const reader = await newReader(api, garden);
+  const prefix = "Alexandra Maximiliana Fairweather-Montgomery Winterbourne";
+  const names = [`${prefix} North`, `${prefix} South`];
+  for (const displayName of names) {
+    const handle = `gardener-${suffix()}`;
+    const member = await joinByInvite(api, {
+      displayName,
+      handle,
+      email: `${handle}@example.test`,
+      password: passphrases.reader,
+      role: "member",
+    });
+    await api.request(setProjectMemberRoute, {
+      params: { key: garden.key, actorId: member.id },
+      body: { role: "member" },
+    });
+  }
+  const statusName = "WIDE WEB MIGRATION WAITING FOR WORKSPACE APPROVAL";
+  await api.request(createStatusRoute, {
+    params: { key: garden.key },
+    body: {
+      name: statusName,
+      type: "unstarted",
+      color: defaultStatusColors.unstarted,
+    },
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await signIn(page, reader.credentials);
+  await visit(page, `/projects/${garden.key}`);
+  await page.getByRole("button", { name: "New task", exact: true }).click();
+
+  const menu = page.getByRole("menu");
+  for (const { trigger, labels } of [
+    { trigger: "Status: Backlog", labels: [statusName] },
+    { trigger: "Assignee: No assignee", labels: names },
+  ]) {
+    await chip(page, trigger).click();
+    await expectNoHorizontalScroll(page);
+    for (const name of labels) {
+      const item = menu.getByRole("menuitem", { name, exact: true });
+      await expect(item).toBeInViewport({ ratio: 1 });
+      await expect
+        .poll(() =>
+          item.getByText(name, { exact: true }).evaluate((label) => {
+            const range = document.createRange();
+            range.selectNodeContents(label);
+            const lines = [...range.getClientRects()];
+            const item = label.closest('[role="menuitem"]');
+            const menu = item?.closest('[role="menu"]');
+            if (item === null || menu == null) return false;
+            const row = item.getBoundingClientRect();
+            const bounds = menu.getBoundingClientRect();
+            return (
+              lines.length > 1 &&
+              lines.every(
+                (line) =>
+                  line.left >= Math.max(row.left, bounds.left) &&
+                  line.right <= Math.min(row.right, bounds.right) &&
+                  line.top >= Math.max(row.top, bounds.top) &&
+                  line.bottom <= Math.min(row.bottom, bounds.bottom),
+              )
+            );
+          }),
+        )
+        .toBe(true);
+    }
+    await page.keyboard.press("Escape");
+    await expect(chip(page, trigger)).toBeFocused();
   }
 });
 
