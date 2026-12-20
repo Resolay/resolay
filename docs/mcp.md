@@ -135,7 +135,7 @@ The document's `client_id` must equal its URL, its `redirect_uris` must contain 
 
 #### Registration
 
-Dynamic client registration is deprecated in the MCP authorization specification revision 2026-07-28. MCP clients of that revision use a client ID metadata document, which needs no registration. For older clients, the server serves dynamic client registration at `POST /oauth/register`, and names it in the authorization server metadata, while it runs with `RESOLAY_OAUTH_CLIENT_REGISTRATION=on`. The variable is `off` by default, and then the route answers `404`. To change it, set or remove the variable and restart the server. Settings > API > OAuth clients shows whether registration is on, off, or paused. While **Only OAuth clients allowed by an admin** is on, `POST /oauth/register` answers `404` and the authorization server metadata leaves out `registration_endpoint`, even with the variable on.
+Dynamic client registration is deprecated in the MCP authorization specification revision 2026-07-28. MCP clients of that revision use a client ID metadata document, which needs no registration. For older clients, the server serves dynamic client registration at `POST /oauth/register`, and names it in the authorization server metadata, while it runs with `RESOLAY_OAUTH_CLIENT_REGISTRATION=on`. The variable is `off` by default, and then the route answers `404`. To change it, set or remove the variable and restart the server. **Settings > Administration > OAuth clients** shows whether registration is on, off, or paused. While **Only OAuth clients allowed by an admin** is on, `POST /oauth/register` answers `404` and the authorization server metadata leaves out `registration_endpoint`, even with the variable on.
 
 Registration takes no credential. Turning it on lets anyone who reaches the server register a client. A registered client still needs a person to sign in and approve it, and the consent page shows `registered` for it. A registered client with no grant is deleted 30 days after it registered or was last granted.
 
@@ -143,7 +143,7 @@ A client registers without a secret, as a public client, or with `client_secret_
 
 #### Clients registered by an admin
 
-In **Settings > API > OAuth clients**, choose **New OAuth client** and enter a name and the exact redirect URIs. Choose **Public** for a client on a person's device or in a browser, or **Confidential** for a client on a server that can store a secret. A confidential client uses the **Authorization header** (`client_secret_basic`) by default or the **Request body** (`client_secret_post`). Copy the client ID and, for a confidential client, the secret shown after registration. People sign in and approve the connection with PKCE. The consent page shows **registered by an admin**.
+In **Settings > Administration > OAuth clients**, choose **New OAuth client** and enter a name and the exact redirect URIs. Choose **Public** for a client on a person's device or in a browser, or **Confidential** for a client on a server that can store a secret. A confidential client uses the **Authorization header** (`client_secret_basic`) by default or the **Request body** (`client_secret_post`). Copy the client ID and, for a confidential client, the secret shown after registration. People sign in and approve the connection with PKCE. The consent page shows **registered by an admin**.
 
 A public client's ID is not a secret. Anyone can send it, so it does not prove which app is calling. A client ID metadata document is always public and its URL follows the same rule. The redirect URIs decide where an approval goes. HTTPS sends the approval to the named host. A loopback or app-scheme redirect URI reaches any app on the person's device that handles it. A confidential client authenticates with its secret at the token endpoint.
 
@@ -151,7 +151,7 @@ A public client's ID is not a secret. Anyone can send it, so it does not prove w
 
 #### Only clients allowed by an admin
 
-In **Settings > API > OAuth clients**, turn on **Only OAuth clients allowed by an admin** to limit OAuth sign-in to enabled clients registered by an admin and enabled approvals of client ID metadata documents. The setting holds for the whole instance because one Resolay server serves one workspace. A metadata document is the first choice for a new MCP client and needs no approval while the mode is off. Dynamic client registration is deprecated in the MCP authorization specification revision 2026-07-28.
+In **Settings > Administration > OAuth clients**, turn on **Only OAuth clients allowed by an admin** to limit OAuth sign-in to enabled clients registered by an admin and enabled approvals of client ID metadata documents. The setting holds for the whole instance because one Resolay server serves one workspace. A metadata document is the first choice for a new MCP client and needs no approval while the mode is off. Dynamic client registration is deprecated in the MCP authorization specification revision 2026-07-28.
 
 To allow a metadata document, choose **Approve metadata document**, enter the exact client ID URL, and choose **Fetch document**. Review its name, host, and redirect URIs before choosing **Approve**. The URL must match character for character. Use HTTPS with a lowercase host and a path other than `/`, with no user name, password, default port, query, or fragment. A different case in the path or an extra trailing slash identifies another client. During sign-in the server never fetches an unapproved document while the mode is on.
 
@@ -166,7 +166,7 @@ An empty allow list blocks every MCP client from signing in with OAuth. Turning 
 Three kinds of token work:
 
 - A person's OAuth access token, `rso_…`, from [OAuth sign-in](#oauth-sign-in). It works only on the endpoint of its grant.
-- A person's personal access token, `rsp_…`. A signed-in person creates one with `POST /api/v1/me/tokens`.
+- A person's personal access token, `rsp_…`. A signed-in person creates one under **Settings > API keys** or with `POST /api/v1/me/tokens`.
 - An agent's access token, `rso_…`, from `POST /oauth/token`. It lasts 30 days and has no refresh token, so the client needs a new one in its header before it expires.
 
 A client secret, `rss_…`, of an agent or an MCP client does not work as a bearer token. A browser session does not work either, because `/mcp` reads only the `Authorization` header and never the session cookie.

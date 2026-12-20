@@ -346,7 +346,7 @@ function existingProviderProblems(
     }
     if (found.preset !== spec.preset) {
       return [
-        `The identity provider ${spec.slug} exists with the preset ${found.preset}, not ${spec.preset}. Delete it under Settings > Security, then run again.`,
+        `The identity provider ${spec.slug} exists with the preset ${found.preset}, not ${spec.preset}. Delete it under Settings > Administration > Security, then run again.`,
       ];
     }
     return redirectUriProblemOf(config, found) ?? [];
@@ -401,7 +401,7 @@ async function preflight(
   }
   if (!instance.passwordSignIn) {
     throw new PreflightFailed(
-      "Password sign-in is off. Turn it on under Settings > Security, then run again.",
+      "Password sign-in is off. Turn it on under Settings > Administration > Security, then run again.",
     );
   }
   ledger.passwordSignInBefore = instance.passwordSignIn;
@@ -443,7 +443,7 @@ async function preflight(
   const invited = namesOf(invites);
   if (invited.length > 0) {
     throw new PreflightFailed(
-      `${invited.join(" and ")} ${invited.length === 1 ? "has" : "have"} a pending invite, so the sign-in would accept the invite and not provision the account just in time. Revoke the invite under Settings > Members, or use another Authentik user.`,
+      `${invited.join(" and ")} ${invited.length === 1 ? "has" : "have"} a pending invite, so the sign-in would accept the invite and not provision the account just in time. Revoke the invite under Settings > Administration > Members, or use another account at the provider.`,
     );
   }
   for (const { api, user } of [secondAdmin, member]) {
@@ -653,7 +653,7 @@ function signInMethodsOn(page: Page, provider: ProviderSpec) {
 }
 
 async function passwordSwitchOn(page: Page) {
-  await page.goto("/settings/security");
+  await page.goto("/settings/admin/security");
   return page
     .getByRole("region", { name: expectedText.loginMethods, exact: true })
     .getByRole("switch", { name: expectedText.passwordSignInSwitch });
@@ -687,19 +687,21 @@ async function jitSignIn(
       return expectSignedInAs(checklist, page, newcomer.email);
     }),
   );
-  await check("Settings > Members lists the person as a member", () =>
-    inWindow(checklist, async (page) => {
-      await openSignedIn(checklist, page, breakGlass.account);
-      await page.goto("/settings/members");
-      const row = page
-        .getByRole("table", { name: expectedText.membersTable })
-        .getByRole("row")
-        .filter({ has: page.getByText(newcomer.email, { exact: true }) });
-      await expect(row.getByRole("cell").nth(1)).toHaveText(
-        expectedText.memberRole,
-      );
-      return `${newcomer.email}: ${expectedText.memberRole}`;
-    }),
+  await check(
+    "Settings > Administration > Members lists the person as a member",
+    () =>
+      inWindow(checklist, async (page) => {
+        await openSignedIn(checklist, page, breakGlass.account);
+        await page.goto("/settings/admin/members");
+        const row = page
+          .getByRole("table", { name: expectedText.membersTable })
+          .getByRole("row")
+          .filter({ has: page.getByText(newcomer.email, { exact: true }) });
+        await expect(row.getByRole("cell").nth(1)).toHaveText(
+          expectedText.memberRole,
+        );
+        return `${newcomer.email}: ${expectedText.memberRole}`;
+      }),
   );
 }
 
@@ -913,7 +915,7 @@ async function passwordSignInOff(
 ): Promise<void> {
   const { config, prepared } = checklist;
   await check(
-    "An admin turns Password sign-in off under Settings > Security",
+    "An admin turns Password sign-in off under Settings > Administration > Security",
     () =>
       inWindow(checklist, async (page) => {
         await openSignedIn(checklist, page, prepared.breakGlass.account);
@@ -1151,7 +1153,7 @@ async function restorePasswordSignIn(ledger: Ledger): Promise<string> {
         }
         if (!offRequestConfirmed) {
           throw new UnconfirmedRestore(
-            `written ${onOrOff} again, but unconfirmed: the request to turn password sign-in off may still arrive. Check Settings > Security.`,
+            `written ${onOrOff} again, but unconfirmed: the request to turn password sign-in off may still arrive. Check Settings > Administration > Security.`,
           );
         }
         return now === null
@@ -1165,7 +1167,7 @@ async function restorePasswordSignIn(ledger: Ledger): Promise<string> {
   }
   if (!offRequestConfirmed) {
     throw new UnconfirmedRestore(
-      "Password sign-in remains unconfirmed after retries. The request to turn it off may still arrive. Check Settings > Security.",
+      "Password sign-in remains unconfirmed after retries. The request to turn it off may still arrive. Check Settings > Administration > Security.",
     );
   }
   throw lastError;
@@ -1234,7 +1236,7 @@ async function runSteps(checklist: Checklist): Promise<StepResult[]> {
     await recorded(six, async () => {
       if (!adminSingleSignOnWorks) {
         six.notRun(
-          "An admin turns Password sign-in off under Settings > Security",
+          "An admin turns Password sign-in off under Settings > Administration > Security",
           "Step 5 did not pass, so no admin is known to sign in through single sign-on. Password sign-in stays on.",
         );
         return;

@@ -349,7 +349,7 @@ async function openComposer(page: Page, world: World) {
   return composer;
 }
 
-async function openSecurityAndAccess(page: Page): Promise<Locator> {
+async function openSecurityAndAccess(page: Page) {
   await visit(page, "/settings/account/security", "Security & access");
   await expect(
     page
@@ -357,7 +357,11 @@ async function openSecurityAndAccess(page: Page): Promise<Locator> {
       .getByRole("listitem")
       .first(),
   ).toBeVisible();
-  const keys = page.getByRole("region", { name: "Personal API keys" });
+}
+
+async function openApiKeys(page: Page): Promise<Locator> {
+  await visit(page, "/settings/account/api-keys", "API keys");
+  const keys = page.getByRole("region", { name: "API keys" });
   await expect(keys.getByRole("row").nth(1)).toBeVisible();
   return keys;
 }
@@ -365,11 +369,11 @@ async function openSecurityAndAccess(page: Page): Promise<Locator> {
 const keyPrefixes = {
   count: 1,
   locate: (page: Page) =>
-    page.getByRole("region", { name: "Personal API keys" }).locator("code"),
+    page.getByRole("region", { name: "API keys" }).locator("code"),
 };
 
 async function openSettingsDrawer(page: Page) {
-  await visit(page, "/settings/notifications", "Notifications");
+  await visit(page, "/settings/account/notifications", "Notifications");
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   await expect(
     page
@@ -575,7 +579,7 @@ export const screens: readonly Screen[] = [
     areas: ["settings"],
     viewer: "viewer",
     async open(page) {
-      await visit(page, "/settings/notifications", "Notifications");
+      await visit(page, "/settings/account/notifications", "Notifications");
     },
   },
   {
@@ -592,15 +596,14 @@ export const screens: readonly Screen[] = [
           .getByText("Not yet", { exact: true }),
       ).toBeVisible();
     },
-    masked: keyPrefixes,
   },
   {
     id: "settings-api-keys",
-    title: "Settings > Security & access scrolled to a personal API key",
+    title: "Settings > API keys scrolled to a personal API key",
     areas: ["settings"],
     viewer: "viewer",
     async open(page) {
-      const keys = await openSecurityAndAccess(page);
+      const keys = await openApiKeys(page);
       await scrollToTop(keys.getByRole("table"));
     },
     masked: keyPrefixes,
@@ -611,7 +614,7 @@ export const screens: readonly Screen[] = [
     areas: ["settings"],
     viewer: "viewer",
     async open(page) {
-      await visit(page, "/settings/workspace", "Workspace");
+      await visit(page, "/settings/admin/workspace", "Workspace");
     },
   },
   {
@@ -632,7 +635,7 @@ export const screens: readonly Screen[] = [
     areas: ["settings"],
     viewer: "member",
     async open(page) {
-      await visit(page, "/settings/notifications", "Notifications");
+      await visit(page, "/settings/account/notifications", "Notifications");
     },
   },
   {

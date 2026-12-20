@@ -1,18 +1,13 @@
 import {
   accessOf,
-  type CreatePersonalAccessToken,
-  createTokenRoute,
   disableTotpRoute,
   type IdentityLinkResult,
   type LinkedIdentity,
   linkIdentityRoute,
   type OAuthGrant,
-  type PersonalAccessToken,
   regenerateRecoveryCodesRoute,
   revokeOAuthGrantRoute,
-  revokeTokenRoute,
   type SsoProviderSummary,
-  scopesHeldBy,
   unlinkIdentityRoute,
 } from "@resolay/schema";
 import { isProblem } from "@resolay/sdk";
@@ -37,18 +32,9 @@ import {
   linkedIdentitiesQuery,
   meQuery,
   oauthGrantsQuery,
-  personalApiKeysQuery,
   totpQuery,
 } from "../api.ts";
-import { fieldErrors, textOf } from "../forms.ts";
 import { accessChoices } from "../oauth-access.ts";
-import {
-  type Access,
-  createKeyBody,
-  defaultExpiry,
-  expiryChoices,
-  scopeLabels,
-} from "../personal-api-keys.ts";
 import {
   linkResultNotice,
   signInMethodsOf,
@@ -61,18 +47,10 @@ import {
   statusAfter,
 } from "../two-factor.ts";
 import { Button } from "../ui/button.tsx";
-import { CopyButton } from "../ui/copy-button.tsx";
-import {
-  Dialog,
-  DialogClose,
-  DialogContent,
-  DialogTrigger,
-} from "../ui/dialog.tsx";
-import { SelectField } from "../ui/fields.tsx";
+import { ConfirmRevoke } from "../ui/confirm-revoke.tsx";
+import { Dialog, DialogContent, DialogTrigger } from "../ui/dialog.tsx";
 import { ErrorAlert, FormAlert } from "../ui/form-alert.tsx";
-import { KeyActionCell, KeyCell, KeyRow, KeyTable } from "../ui/key-table.tsx";
 import { row, rows, Section } from "../ui/section.tsx";
-import { TextField } from "../ui/text-field.tsx";
 import {
   CodeForm,
   EnrollmentFlow,
@@ -90,7 +68,6 @@ export type LinkResultSearch = { link?: string; result?: IdentityLinkResult };
 
 export function loadSecurityAndAccess(queryClient: QueryClient) {
   return Promise.all([
-    queryClient.ensureQueryData(personalApiKeysQuery),
     queryClient.ensureQueryData(instanceQuery),
     queryClient.ensureQueryData(hasPasswordQuery),
     queryClient.ensureQueryData(linkedIdentitiesQuery),
@@ -122,13 +99,6 @@ export function SecurityAndAccessScreen({
         <SignInMethodList />
       </Section>
       <TwoFactorSection />
-      <Section title="Personal API keys">
-        <p className="-mt-2 text-[13px] text-ink-muted">
-          Create API keys for your account with specific permissions.
-        </p>
-        <NewKey />
-        <Keys />
-      </Section>
       <AuthorizedApplications />
     </div>
   );
@@ -242,296 +212,6 @@ function RevokeGrant({
       actionLabel={`Revoke access for ${name} on ${grant.resource}, authorized ${authorized}`}
       title="Revoke access"
       description={`${name} loses its connection to ${grant.resource} at once, and its tokens stop working. You authorized this connection on ${authorized}.`}
-    />
-  );
-}
-
-function ConfirmRevoke({
-  confirming,
-  setConfirming,
-  revoke,
-  onRevoke,
-  action,
-  actionLabel,
-  title,
-  description,
-}: {
-  confirming: boolean;
-  setConfirming: (confirming: boolean) => void;
-  revoke: { error: Error | null; isPending: boolean; reset: () => void };
-  onRevoke: () => void;
-  action: string;
-  actionLabel: string;
-  title: string;
-  description: string;
-}) {
-  return (
-    <Dialog
-      open={confirming}
-      onOpenChange={(open) => {
-        setConfirming(open);
-        if (!open) revoke.reset();
-      }}
-    >
-      <DialogTrigger asChild>
-        <Button variant="ghost" aria-label={actionLabel}>
-          {action}
-        </Button>
-      </DialogTrigger>
-      {confirming ? (
-        <DialogContent title={title} description={description}>
-          <div className="grid gap-4">
-            <ErrorAlert error={revoke.error} />
-            <div className="flex justify-end gap-2">
-              <DialogClose asChild>
-                <Button variant="ghost">Cancel</Button>
-              </DialogClose>
-              <Button
-                variant="primary"
-                disabled={revoke.isPending}
-                onClick={onRevoke}
-              >
-                {action}
-              </Button>
-            </div>
-          </div>
-        </DialogContent>
-      ) : null}
-    </Dialog>
-  );
-}
-
-function NewKey() {
-  const queryClient = useQueryClient();
-  const { data: me } = useSuspenseQuery(meQuery);
-  const offered = [...scopesHeldBy(me.role)];
-  const [access, setAccess] = useState<Access>("full");
-  const [secret, setSecret] = useState<string | null>(null);
-  const create = useMutation({
-    mutationFn: async (body: CreatePersonalAccessToken): Promise<void> => {
-      const { secret } = await api.request(createTokenRoute, { body });
-      setSecret(secret);
-    },
-    onSuccess: () =>
-      queryClient.invalidateQueries({
-        queryKey: personalApiKeysQuery.queryKey,
-      }),
-  });
-  const errors = fieldErrors(create.error);
-  const fullAccessHint = useId();
-  return (
-    <>
-      <form
-        className="grid gap-4"
-        onSubmit={(event) => {
-          event.preventDefault();
-          const form = event.currentTarget;
-          const data = new FormData(form);
-          const checked = data.getAll("scopes");
-          const body = createKeyBody(
-            {
-              name: textOf(data, "name"),
-              access,
-              checkedScopes: offered.filter((scope) => checked.includes(scope)),
-              expiry:
-                expiryChoices.find(
-                  (expiry) => expiry.value === textOf(data, "expiry"),
-                ) ?? defaultExpiry,
-            },
-            me.role,
-          );
-          create.mutate(body, {
-            onSuccess: () => {
-              form.reset();
-              setAccess("full");
-            },
-          });
-        }}
-      >
-        <TextField
-          label="Name"
-          name="name"
-          required
-          maxLength={100}
-          error={errors.get("/name")}
-        />
-        <fieldset className="grid gap-2">
-          <legend className="mb-1.5 text-[13px] font-medium">
-            Permissions
-          </legend>
-          <div className="grid gap-0.5">
-            <label className="flex min-h-6 items-center gap-2 text-[13px]">
-              <input
-                type="radio"
-                name="access"
-                value="full"
-                checked={access === "full"}
-                onChange={() => setAccess("full")}
-                aria-describedby={fullAccessHint}
-                className="m-0 size-6 shrink-0"
-              />
-              Full access
-            </label>
-            <p id={fullAccessHint} className="pl-8 text-xs text-ink-muted">
-              Access to all the data your account can access.
-            </p>
-          </div>
-          <label className="flex min-h-6 items-center gap-2 text-[13px]">
-            <input
-              type="radio"
-              name="access"
-              value="restricted"
-              checked={access === "restricted"}
-              onChange={() => setAccess("restricted")}
-              className="m-0 size-6 shrink-0"
-            />
-            Only selected permissions
-          </label>
-          <div className="grid gap-1.5 pl-8">
-            {offered.map((scope) => (
-              <label
-                key={scope}
-                className="flex min-h-6 items-center gap-2 text-[13px] has-disabled:text-ink-faint"
-              >
-                <input
-                  type="checkbox"
-                  name="scopes"
-                  value={scope}
-                  disabled={access === "full"}
-                />
-                {scopeLabels[scope]}
-              </label>
-            ))}
-          </div>
-          {errors.has("/scopes") ? (
-            <p className="text-xs text-danger">
-              Choose at least one permission.
-            </p>
-          ) : null}
-        </fieldset>
-        <SelectField
-          label="Expiration"
-          name="expiry"
-          defaultValue={defaultExpiry.value}
-        >
-          {expiryChoices.map((expiry) => (
-            <option key={expiry.value} value={expiry.value}>
-              {expiry.label}
-            </option>
-          ))}
-        </SelectField>
-        {errors.size === 0 ? <ErrorAlert error={create.error} /> : null}
-        <div>
-          <Button type="submit" variant="primary" disabled={create.isPending}>
-            Create API key
-          </Button>
-        </div>
-      </form>
-      {secret === null ? null : (
-        <ShownOnce secret={secret} onDone={() => setSecret(null)} />
-      )}
-    </>
-  );
-}
-
-function ShownOnce({ secret, onDone }: { secret: string; onDone: () => void }) {
-  return (
-    <div
-      role="status"
-      className="grid gap-2 rounded-md border border-line bg-hover/60 p-3 text-[13px]"
-    >
-      <p>Copy your API key now. You will not see it again.</p>
-      <div className="flex items-center gap-3">
-        <code className="min-w-0 flex-1 break-all font-mono text-xs">
-          {secret}
-        </code>
-        <CopyButton label="Copy API key" value={secret} />
-      </div>
-      <div>
-        <Button onClick={onDone}>Done</Button>
-      </div>
-    </div>
-  );
-}
-
-function Keys() {
-  const { data: keys } = useSuspenseQuery(personalApiKeysQuery);
-  if (keys.length === 0) {
-    return <p className="text-[13px] text-ink-muted">No API keys.</p>;
-  }
-  return (
-    <KeyTable
-      columns={[
-        "Name",
-        "Prefix",
-        "Permissions",
-        "Created",
-        "Expires",
-        "Last used",
-      ]}
-    >
-      {keys.map((apiKey) => (
-        <KeyRow key={apiKey.id}>
-          <KeyCell column="Name" wrap="anywhere" className="font-medium">
-            {apiKey.name}
-          </KeyCell>
-          <KeyCell column="Prefix">
-            <code className="font-mono text-xs text-ink-muted">
-              {apiKey.prefix}…
-            </code>
-          </KeyCell>
-          <KeyCell column="Permissions" className="text-ink-muted">
-            {apiKey.scopes.map((scope) => scopeLabels[scope]).join(", ")}
-          </KeyCell>
-          <KeyCell column="Created">
-            <When at={apiKey.createdAt} />
-          </KeyCell>
-          <KeyCell column="Expires">
-            {apiKey.expiresAt === null ? (
-              <span className="text-xs text-ink-muted">Never</span>
-            ) : (
-              <When at={apiKey.expiresAt} />
-            )}
-          </KeyCell>
-          <KeyCell column="Last used">
-            {apiKey.lastUsedAt === null ? (
-              <span className="text-xs text-ink-muted">Not yet</span>
-            ) : (
-              <When at={apiKey.lastUsedAt} />
-            )}
-          </KeyCell>
-          <KeyActionCell>
-            <RevokeKey apiKey={apiKey} />
-          </KeyActionCell>
-        </KeyRow>
-      ))}
-    </KeyTable>
-  );
-}
-
-function RevokeKey({ apiKey }: { apiKey: PersonalAccessToken }) {
-  const queryClient = useQueryClient();
-  const [confirming, setConfirming] = useState(false);
-  const revoke = useMutation({
-    mutationFn: () =>
-      api.request(revokeTokenRoute, { params: { id: apiKey.id } }),
-    onSuccess: () => {
-      setConfirming(false);
-      return queryClient.invalidateQueries({
-        queryKey: personalApiKeysQuery.queryKey,
-      });
-    },
-  });
-  return (
-    <ConfirmRevoke
-      confirming={confirming}
-      setConfirming={setConfirming}
-      revoke={revoke}
-      onRevoke={() => revoke.mutate()}
-      action="Revoke"
-      actionLabel={`Revoke ${apiKey.name}`}
-      title="Revoke API key"
-      description={`${apiKey.name} stops working at once.`}
     />
   );
 }

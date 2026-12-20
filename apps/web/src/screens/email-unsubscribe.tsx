@@ -62,7 +62,7 @@ function InvalidLink() {
 function SettingsLink() {
   return (
     <Link
-      to="/settings/notifications"
+      to="/settings/account/notifications"
       className="font-medium text-ink underline"
     >
       Go to Settings &gt; Notifications

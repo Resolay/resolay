@@ -36,7 +36,7 @@ async function aRoleChange() {
 }
 
 async function openAuditLog(page: Page, search = "") {
-  await page.goto(`/settings/audit-log${search}`);
+  await page.goto(`/settings/admin/audit-log${search}`);
   await expect(
     page.getByRole("heading", { name: "Audit log", level: 1 }),
   ).toBeVisible();
@@ -136,7 +136,9 @@ test("choosing a person and two types from the menu named Type keeps only that p
   await person.selectOption({
     label: `${changer.user.displayName} (@${changer.user.handle})`,
   });
-  await expect(page).toHaveURL(`/settings/audit-log?actor=${changer.user.id}`);
+  await expect(page).toHaveURL(
+    `/settings/admin/audit-log?actor=${changer.user.id}`,
+  );
   await expect(cellOf(entries, "Type")).toHaveText([
     "userUpdate",
     "login",
@@ -160,7 +162,7 @@ test("choosing a person and two types from the menu named Type keeps only that p
     .getByRole("menuitemcheckbox", { name: "inviteAccept", exact: true })
     .click();
   await page.keyboard.press("Escape");
-  const filtered = `/settings/audit-log?type=inviteAccept%2CuserUpdate&actor=${changer.user.id}`;
+  const filtered = `/settings/admin/audit-log?type=inviteAccept%2CuserUpdate&actor=${changer.user.id}`;
   await expect(page).toHaveURL(filtered);
   await expect(cellOf(entries, "Type")).toHaveText([
     "userUpdate",
@@ -202,14 +204,14 @@ test("From and To on the day of an entry keep it, both days included, and days w
   await from.fill(day);
   await to.fill(day);
   await expect(page).toHaveURL(
-    `/settings/audit-log?actor=${changer.user.id}&from=${day}&to=${day}`,
+    `/settings/admin/audit-log?actor=${changer.user.id}&from=${day}&to=${day}`,
   );
   await expect(cellOf(entries, "Type").first()).toHaveText("userUpdate");
 
   await from.fill("2020-01-01");
   await to.fill("2020-01-02");
   await expect(page).toHaveURL(
-    `/settings/audit-log?actor=${changer.user.id}&from=2020-01-01&to=2020-01-02`,
+    `/settings/admin/audit-log?actor=${changer.user.id}&from=2020-01-01&to=2020-01-02`,
   );
   await expect(
     page.getByText("No audit entries match the filters"),
@@ -246,7 +248,7 @@ test("Hide sign-ins leaves out a person's successful sign-in and keeps their fai
   await hideSignIns.click();
   await expect(hideSignIns).toBeChecked();
   await expect(page).toHaveURL(
-    "/settings/audit-log?type=login&hideSignIns=true",
+    "/settings/admin/audit-log?type=login&hideSignIns=true",
   );
   await expect(theirs).toHaveCount(1);
   await expect(cellOf(theirs, "Metadata")).toContainText("Failure");
@@ -256,7 +258,7 @@ test("Hide sign-ins leaves out a person's successful sign-in and keeps their fai
 
   await hideSignIns.click();
   await expect(hideSignIns).not.toBeChecked();
-  await expect(page).toHaveURL("/settings/audit-log?type=login");
+  await expect(page).toHaveURL("/settings/admin/audit-log?type=login");
   await expect(theirs).toHaveCount(2);
 });
 
@@ -301,7 +303,7 @@ test("an actor in the URL who is not a person of the workspace shows as Unknown 
   await aRoleChange();
   const stranger = randomUUID();
   await signIn(page, admin);
-  await page.goto(`/settings/audit-log?actor=${stranger}`);
+  await page.goto(`/settings/admin/audit-log?actor=${stranger}`);
   const person = page.getByLabel("Person", { exact: true });
   await expect(person).toHaveValue(stranger);
   await expect(person.locator("option:checked")).toHaveText("Unknown person");
@@ -310,7 +312,7 @@ test("an actor in the URL who is not a person of the workspace shows as Unknown 
   ).toBeVisible();
 
   await person.selectOption({ label: "All people" });
-  await expect(page).toHaveURL("/settings/audit-log");
+  await expect(page).toHaveURL("/settings/admin/audit-log");
   await expect(
     person.getByRole("option", { name: "Unknown person" }),
   ).toHaveCount(0);
@@ -582,7 +584,7 @@ for (const trigger of ["focus", "visibilitychange"] as const) {
     const table = page.getByRole("table", { name: "Audit log" });
     await expect(table).toBeVisible();
     await expect(entriesIn(table).first()).toBeVisible();
-    await expect(page).toHaveURL(/\/settings\/audit-log/);
+    await expect(page).toHaveURL(/\/settings\/admin\/audit-log/);
   });
 }
 
@@ -656,7 +658,7 @@ test("focus rechecks the user after demotion and restores access on the same rou
   const table = page.getByRole("table", { name: "Audit log" });
   await expect(table).toBeVisible();
   await expect(entriesIn(table).first()).toBeVisible();
-  await expect(page).toHaveURL(/\/settings\/audit-log/);
+  await expect(page).toHaveURL(/\/settings\/admin\/audit-log/);
 });
 
 test("a background refresh failure offers a retry while showing the previous rows", async ({
@@ -708,7 +710,7 @@ test("a supporting read denial stays hidden until access is restored", async ({
     if (deniedResponses >= 2) denialFinished();
   });
   const deniedResponse = secondDeniedResponse(page, "/api/v1/users");
-  await page.goto("/settings/audit-log");
+  await page.goto("/settings/admin/audit-log");
   await expect(page.getByRole("heading", { name: "Not found" })).toBeVisible();
   await denialSettled;
   await (await deniedResponse).finished();
@@ -766,7 +768,7 @@ test("a different signed-in admin can open the audit log after entry types were 
     page,
     "/api/v1/audit-entry-types",
   );
-  await page.goto("/settings/audit-log");
+  await page.goto("/settings/admin/audit-log");
   await expect(page.getByRole("heading", { name: "Not found" })).toBeVisible();
   await denialSettled;
   await (await deniedResponse).finished();
@@ -1134,7 +1136,7 @@ for (const stage of ["initial load", "refresh", "Load more"] as const) {
         },
       });
     });
-    if (stage === "initial load") await page.goto("/settings/audit-log");
+    if (stage === "initial load") await page.goto("/settings/admin/audit-log");
     else if (stage === "Load more")
       await page.getByRole("button", { name: "Load more" }).click();
     else {
@@ -1226,7 +1228,7 @@ test("a member's settings have no Audit log item, and the Audit log URL shows No
   const nav = await openSettings(page);
   await expect(nav.getByRole("link", { name: "Audit log" })).toHaveCount(0);
 
-  await page.goto("/settings/audit-log?type=login");
+  await page.goto("/settings/admin/audit-log?type=login");
   await expect(page.getByRole("heading", { name: "Not found" })).toBeVisible();
   await expect(nav).toBeVisible();
   expect(auditRequests).toEqual([]);
