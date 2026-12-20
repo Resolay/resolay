@@ -44,6 +44,12 @@ const complete = {
   ]),
 };
 
+const totpSecrets = {
+  BREAK_GLASS_TOTP_SECRET: "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ",
+  SECOND_ADMIN_TOTP_SECRET: "IJBEGRCFIZDUQSKKJNGE2TSPKBIVEU2U",
+  MEMBER_TOTP_SECRET: "IFBEGRCFIZDUQSKKJNGE2TSPKBIVEU2U",
+};
+
 function envOf(values: Record<string, string>): NodeJS.ProcessEnv {
   return Object.fromEntries(
     Object.entries(values).map(([name, value]) => [
@@ -118,6 +124,10 @@ describe("parseChecklistConfig", () => {
     expect(config.breakGlass).toEqual({
       email: "root@example.test",
       password: "break-glass-password",
+      totp: {
+        variable: "AUTHENTIK_CHECKLIST_BREAK_GLASS_TOTP_SECRET",
+        secret: null,
+      },
       authentik: {
         label: "break-glass admin",
         variablePrefix: "AUTHENTIK_CHECKLIST_BREAK_GLASS_",
@@ -167,6 +177,32 @@ describe("parseChecklistConfig", () => {
       clientId: "access-id",
       clientSecret: "access-secret",
     });
+  });
+
+  test("reads the setup key for each account and accepts the grouped key shown by Resolay", () => {
+    const config = parseChecklistConfig(
+      envOf({
+        ...complete,
+        ...totpSecrets,
+        BREAK_GLASS_TOTP_SECRET: "GEZD GNBV GY3T QOJQ GEZD GNBV GY3T QOJQ",
+      }),
+      "/work",
+    );
+    expect(config.breakGlass.totp.secret?.toString()).toBe(
+      "12345678901234567890",
+    );
+    expect(config.secondAdmin.totp.secret?.toString()).toBe(
+      "BBCDEFGHIJKLMNOPQRST",
+    );
+    expect(config.member.totp.secret?.toString()).toBe("ABCDEFGHIJKLMNOPQRST");
+  });
+
+  test("names a malformed setup key's variable without printing its value", () => {
+    expect(
+      problemsOf({ ...complete, MEMBER_TOTP_SECRET: "invalid-secret" }),
+    ).toEqual([
+      "AUTHENTIK_CHECKLIST_MEMBER_TOTP_SECRET must be a 32-character base32 setup key.",
+    ]);
   });
 
   test("refuses one service token value without the other and names the missing one", () => {
@@ -244,7 +280,11 @@ test("the redirect URI of each checklist provider is its callback under the Reso
 
 test("the secret inputs are the set values of the rows marked secret", () => {
   const secrets = secretInputsOf(
-    envOf({ ...complete, CF_ACCESS_CLIENT_SECRET: "access-secret" }),
+    envOf({
+      ...complete,
+      ...totpSecrets,
+      CF_ACCESS_CLIENT_SECRET: "access-secret",
+    }),
   );
   expect(secrets.sort()).toEqual(
     [
@@ -258,6 +298,7 @@ test("the secret inputs are the set values of the rows marked secret", () => {
       "member-authentik",
       "new-1-authentik",
       "new-2-authentik",
+      ...Object.values(totpSecrets),
     ].sort(),
   );
 });

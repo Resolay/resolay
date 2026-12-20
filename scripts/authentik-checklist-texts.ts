@@ -27,6 +27,7 @@ export const expectedText = {
   memberRole: "Member",
   emailField: "Email",
   passwordField: "Password",
+  authenticationCodeField: "Authentication code",
   signInButton: "Sign in",
   homeHeading: "My tasks",
   breakGlassLinkIntro: (email: string) =>

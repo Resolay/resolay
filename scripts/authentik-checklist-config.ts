@@ -6,6 +6,7 @@ import {
   type ProviderSlug,
   ssoCallbackRoute,
 } from "@resolay/schema";
+import { decodeBase32 } from "./authentik-checklist-totp.ts";
 
 export const envPrefix = "AUTHENTIK_CHECKLIST_";
 
@@ -35,6 +36,12 @@ function accountRows<const Prefix extends AccountPrefix>(
       meaning: `Resolay password of ${who}.`,
       secret: true,
       required: true,
+    },
+    {
+      name: `${prefix}_TOTP_SECRET` as const,
+      meaning: `Base32 setup key for ${who}. Required if the Resolay account has two-factor authentication on.`,
+      secret: true,
+      required: false,
     },
     {
       name: `${prefix}_AUTHENTIK_PASSWORD` as const,
@@ -198,7 +205,10 @@ export type AuthentikUser = {
 
 export type Person = { email: Email; authentik: AuthentikUser };
 
-export type Account = Person & { password: string };
+export type Account = Person & {
+  password: string;
+  totp: { variable: string; secret: Buffer | null };
+};
 
 export type AccessToken = { clientId: string; clientSecret: string };
 
@@ -390,10 +400,28 @@ function accountOf(reader: Reader, prefix: AccountPrefix): Account | null {
   const email = emailOf(reader, `${prefix}_EMAIL`);
   const password = reader.text(`${prefix}_PASSWORD`);
   const authentik = authentikUserOf(reader, prefix, email);
+  const totpName = `${prefix}_TOTP_SECRET` as const;
+  const rawSecret = reader.text(totpName);
+  const setupKey = rawSecret?.replace(/\s/g, "");
+  let secret: Buffer | null = null;
+  if (setupKey !== undefined) {
+    if (/^[A-Z2-7]{32}$/i.test(setupKey)) {
+      secret = decodeBase32(setupKey.toUpperCase());
+    } else {
+      reader.problem(
+        `${variable(totpName)} must be a 32-character base32 setup key.`,
+      );
+    }
+  }
   if (email === null || password === undefined || authentik === null) {
     return null;
   }
-  return { email, password, authentik };
+  return {
+    email,
+    password,
+    authentik,
+    totp: { variable: variable(totpName), secret },
+  };
 }
 
 function newcomerOf(

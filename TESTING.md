@@ -165,14 +165,17 @@ A command variable holds a JSON array of strings, for example `["kubectl","exec"
 | `AUTHENTIK_CHECKLIST_JIT_DOMAIN`                      | yes      | no     | The one allowed email domain for just-in-time provisioning on both checklist providers.                                                                                              |
 | `AUTHENTIK_CHECKLIST_BREAK_GLASS_EMAIL`               | yes      | no     | Email of the break-glass admin, in Resolay and in Authentik.                                                                                                                         |
 | `AUTHENTIK_CHECKLIST_BREAK_GLASS_PASSWORD`            | yes      | yes    | Resolay password of the break-glass admin.                                                                                                                                           |
+| `AUTHENTIK_CHECKLIST_BREAK_GLASS_TOTP_SECRET`         | no       | yes    | Base32 setup key for the break-glass admin. Required if the Resolay account has two-factor authentication on.                                                                        |
 | `AUTHENTIK_CHECKLIST_BREAK_GLASS_AUTHENTIK_PASSWORD`  | yes      | yes    | Authentik password of the Authentik user with that email.                                                                                                                            |
 | `AUTHENTIK_CHECKLIST_BREAK_GLASS_AUTHENTIK_LOGIN`     | no       | no     | Authentik username of that user. Defaults to the email.                                                                                                                              |
 | `AUTHENTIK_CHECKLIST_SECOND_ADMIN_EMAIL`              | yes      | no     | Email of a second admin, in Resolay and in Authentik.                                                                                                                                |
 | `AUTHENTIK_CHECKLIST_SECOND_ADMIN_PASSWORD`           | yes      | yes    | Resolay password of a second admin.                                                                                                                                                  |
+| `AUTHENTIK_CHECKLIST_SECOND_ADMIN_TOTP_SECRET`        | no       | yes    | Base32 setup key for a second admin. Required if the Resolay account has two-factor authentication on.                                                                               |
 | `AUTHENTIK_CHECKLIST_SECOND_ADMIN_AUTHENTIK_PASSWORD` | yes      | yes    | Authentik password of the Authentik user with that email.                                                                                                                            |
 | `AUTHENTIK_CHECKLIST_SECOND_ADMIN_AUTHENTIK_LOGIN`    | no       | no     | Authentik username of that user. Defaults to the email.                                                                                                                              |
 | `AUTHENTIK_CHECKLIST_MEMBER_EMAIL`                    | yes      | no     | Email of a member, in Resolay and in Authentik.                                                                                                                                      |
 | `AUTHENTIK_CHECKLIST_MEMBER_PASSWORD`                 | yes      | yes    | Resolay password of a member.                                                                                                                                                        |
+| `AUTHENTIK_CHECKLIST_MEMBER_TOTP_SECRET`              | no       | yes    | Base32 setup key for a member. Required if the Resolay account has two-factor authentication on.                                                                                     |
 | `AUTHENTIK_CHECKLIST_MEMBER_AUTHENTIK_PASSWORD`       | yes      | yes    | Authentik password of the Authentik user with that email.                                                                                                                            |
 | `AUTHENTIK_CHECKLIST_MEMBER_AUTHENTIK_LOGIN`          | no       | no     | Authentik username of that user. Defaults to the email.                                                                                                                              |
 | `AUTHENTIK_CHECKLIST_NEW_PERSON_1_EMAIL`              | yes      | no     | Email of an Authentik user in JIT_DOMAIN with no Resolay account, for step 1.                                                                                                        |
@@ -198,7 +201,7 @@ node --conditions=@resolay/source scripts/authentik-checklist.ts
 
 A missing or malformed variable ends the run before anything starts, with exit code 2 and the names of the variables to fix. The five emails must name five different people. The script also refuses to start while `DEBUG`, `PWDEBUG` or `NODE_DEBUG` is set, because their debug output prints passwords and the sign-in link.
 
-Before step 1, the script checks that the instance answers, that password sign-in is on, that the three accounts sign in with their passwords and have the right roles, that the two new people have no account and no pending invite, and that the second admin and the member have no identity at the two checklist providers. When one of these fails, every step is reported as `not-run` with the reason.
+Before step 1, the script checks that the instance answers, that password sign-in is on, that the three accounts sign in with their passwords and have the right roles, that the two new people have no account and no pending invite, and that the second admin and the member have no identity at the two checklist providers. When Resolay asks for an authentication code, the script generates one from the account's setup key. If the key is missing, preflight names the variable to set. The script waits for a fresh 30-second time step before submitting another code for the same account. When preflight fails, every step is reported as `not-run` with the reason.
 
 Step 6 turns password sign-in off only when step 5 passed, so that an admin is known to sign in through single sign-on. Otherwise steps 6 and 7 are `not-run`.
 
@@ -206,14 +209,14 @@ Step 6 turns password sign-in off only when step 5 passed, so that an admin is k
 
 The script writes `authentik-checklist.json` and `authentik-checklist.md` to the output directory, whether the steps pass or fail, and prints one line for each step. Each step is `pass`, `fail` or `not-run`, with the time it ended and, unless it passed, the first check that did not pass. The Markdown file has the table **Step | Date | Instance version | Result**, then every check, then what was restored. The exit code is 0 only when all eight steps pass, everything was restored and nothing interrupted the run, and 1 otherwise. The Markdown file marks what could not be restored with `NOT RESTORED`.
 
-No password, client secret, service token value, sign-in link or command output goes to the report or the terminal.
+No password, two-factor setup key or authentication code, client secret, service token value, sign-in link or command output goes to the report or the terminal.
 
 ### What the run restores
 
 At the end, also when a step fails, the script:
 
 - sets password sign-in back to what it was before the run;
-- unlinks the identities of the second admin and the member at the two checklist providers;
+- unlinks the member's identities at the two checklist providers and unlinks the second admin's identities there only if password sign-in is confirmed back on;
 - signs out its own API sessions.
 
 It keeps the two identity providers, so their redirect URIs stay valid, and the accounts of the two new people, because no API removes an account. An admin can suspend them under **Settings > Members**.

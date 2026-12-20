@@ -71,6 +71,7 @@ import {
   instanceVersionOf,
   restartCountOf,
 } from "./authentik-checklist-texts.ts";
+import { TotpCodes } from "./authentik-checklist-totp.ts";
 
 const patienceMs = 20_000;
 
@@ -245,6 +246,7 @@ type Prepared = {
 type Ledger = {
   passwordSignInBefore: boolean | null;
   sessions: SignedIn[];
+  totpCodes: TotpCodes;
   providersWritten: string[];
   stepsStarted: boolean;
   offRequestConfirmed: Promise<boolean> | null;
@@ -254,6 +256,16 @@ const checklistSlugs: readonly string[] = Object.values(checklistProviders).map(
   (provider) => provider.slug,
 );
 
+function nextTotpCode(ledger: Ledger, account: Account): Promise<string> {
+  const { secret, variable } = account.totp;
+  if (secret === null) {
+    throw new PreflightFailed(
+      `Set ${variable}. This Resolay account requires an authentication code.`,
+    );
+  }
+  return ledger.totpCodes.next(account.email, secret, interruption.signal);
+}
+
 async function signedIn(
   config: ChecklistConfig,
   ledger: Ledger,
@@ -261,18 +273,28 @@ async function signedIn(
   prefix: "BREAK_GLASS" | "SECOND_ADMIN" | "MEMBER",
 ): Promise<SignedIn> {
   const api = resolayApi(config);
-  try {
-    const user = await api.request(loginRoute, {
-      body: { email: account.email, password: account.password },
+  const { email, password } = account;
+  const body = { email, password };
+  const user = await api
+    .request(loginRoute, { body })
+    .catch(async (error: unknown) => {
+      if (!isProblem(error, "totp-required")) {
+        throw new PreflightFailed(
+          `Could not sign in with ${variable(`${prefix}_PASSWORD`)}: ${apiRefusalOf(error)}`,
+        );
+      }
+      const code = await nextTotpCode(ledger, account);
+      return api
+        .request(loginRoute, { body: { ...body, code } })
+        .catch((refusal: unknown) => {
+          throw new PreflightFailed(
+            `Could not sign in with ${account.totp.variable}: ${apiRefusalOf(refusal)}`,
+          );
+        });
     });
-    const session = { account, api, user };
-    ledger.sessions.push(session);
-    return session;
-  } catch (error) {
-    throw new PreflightFailed(
-      `Could not sign in with ${variable(`${prefix}_PASSWORD`)}: ${apiRefusalOf(error)}`,
-    );
-  }
+  const session = { account, api, user };
+  ledger.sessions.push(session);
+  return session;
 }
 
 function providerFields(config: ChecklistConfig, spec: ProviderSpec) {
@@ -617,11 +639,16 @@ async function continueWith(
 }
 
 function signInWithPassword(
-  { config }: Checklist,
+  { config, ledger }: Checklist,
   page: Page,
   account: Account,
 ): Promise<void> {
-  return signInWithResolayPassword(page, account, config.resolayUrl.origin);
+  return signInWithResolayPassword(
+    page,
+    account,
+    config.resolayUrl.origin,
+    () => nextTotpCode(ledger, account),
+  );
 }
 
 async function openSignedIn(
@@ -957,10 +984,12 @@ async function passwordSignInOff(
   );
   await check("/sign-in shows only Continue with buttons", () =>
     inWindow(checklist, async (page) => {
+      const { ssoProviders } = await resolayApi(config).request(instanceRoute);
       await page.goto("/sign-in");
       return expectProviderLinksOnly(
         page,
         config.resolayUrl.origin,
+        ssoProviders,
         patienceMs,
       );
     }),
@@ -1390,6 +1419,7 @@ async function checklistReport(
   const ledger: Ledger = {
     passwordSignInBefore: null,
     sessions: [],
+    totpCodes: new TotpCodes(),
     providersWritten: [],
     stepsStarted: false,
     offRequestConfirmed: null,

@@ -11,17 +11,21 @@ import {
   acceptInviteRoute,
   createIdentityProviderRoute,
   createInviteRoute,
+  enableTotpRoute,
   getAuthPolicyRoute,
   listIdentitiesRoute,
   listIdentityProvidersRoute,
   loginRoute,
   problemMediaType,
+  SsoProviderSummary,
   sessionCookieName,
   setupRoute,
   ssoDenyDetail,
+  startTotpEnrollmentRoute,
   updateUserRoute,
 } from "@resolay/schema";
 import { type Client, createClient } from "@resolay/sdk";
+import { checklistProviders } from "../../../scripts/authentik-checklist-config.ts";
 import {
   expectProviderLinksOnly,
   expectVisibleRefusal,
@@ -39,6 +43,7 @@ import {
   startFakeOidcProvider,
 } from "../../server/test/fake-oidc-provider.ts";
 import { type AccessGate, startAccessGate } from "./access-gate.ts";
+import { authenticatorFor } from "./authenticator.ts";
 import { serverEntry } from "./instance.ts";
 import { type Instance, startInstance } from "./start-instance.ts";
 
@@ -230,6 +235,20 @@ function authentikPasswordOf(world: World, email: string): string {
   return account.password;
 }
 
+async function enrollBreakGlassTotp(world: World, admin: Client) {
+  const { secret, enrollmentToken } = await admin.request(
+    startTotpEnrollmentRoute,
+    {
+      body: { password: world.breakGlass.password },
+    },
+  );
+  const authenticator = authenticatorFor(secret);
+  await admin.request(enableTotpRoute, {
+    body: { enrollmentToken, code: await authenticator.nextCode() },
+  });
+  return { secret, authenticator };
+}
+
 function newPerson(world: World, consent: boolean): string {
   const email = `new-${randomBytes(4).toString("hex")}@${jitDomain}`;
   world.accounts.set(
@@ -317,7 +336,7 @@ function variablesOf(
 }
 
 function runScript(
-  env: Record<string, string>,
+  env: NodeJS.ProcessEnv,
   args: string[] = [],
   whileRunning: (child: ChildProcess) => void = () => {},
 ): Promise<Pick<Run, "exitCode" | "stdout" | "stderr">> {
@@ -354,7 +373,7 @@ async function runChecklist(
     whileRunning,
   }: {
     newPersons?: [string, string];
-    variables?: Record<string, string>;
+    variables?: NodeJS.ProcessEnv;
     whileRunning?: (child: ChildProcess) => void;
   } = {},
 ): Promise<Run> {
@@ -368,6 +387,8 @@ async function runChecklist(
     newPersons,
     breakGlassOutput,
   );
+  if (changed.BREAK_GLASS_TOTP_SECRET)
+    secrets.push(changed.BREAK_GLASS_TOTP_SECRET);
   const finished = await runScript(
     {
       ...Object.fromEntries(
@@ -435,8 +456,11 @@ function expectNoSecretIn(run: Run): void {
   }
 }
 
-async function expectRestored(world: World): Promise<void> {
-  const admin = await world.api();
+async function expectRestored(
+  world: World,
+  signedInAdmin?: Client,
+): Promise<void> {
+  const admin = signedInAdmin ?? (await world.api());
   expect(await admin.request(getAuthPolicyRoute)).toEqual({
     passwordSignIn: true,
   });
@@ -450,6 +474,7 @@ async function expectFailedPreflight(
   world: World,
   run: Run,
   why: string,
+  signedInAdmin?: Client,
 ): Promise<void> {
   const reason = expect.stringContaining(why);
   expect(run.report().preflight).toEqual({ status: "fail", reason });
@@ -459,7 +484,7 @@ async function expectFailedPreflight(
   }
   expect(run.exitCode).toBe(1);
   expectNoSecretIn(run);
-  const admin = await world.api();
+  const admin = signedInAdmin ?? (await world.api());
   expect(await admin.requestAll(listIdentityProvidersRoute)).toEqual([]);
   expect(await admin.request(getAuthPolicyRoute)).toEqual({
     passwordSignIn: true,
@@ -475,26 +500,31 @@ test.describe("the Authentik checklist script", () => {
     world = undefined;
   });
 
-  test("all eight steps pass with a third enabled provider behind an access gate, the run restores password sign-in and unlinks what it linked, and the access token reaches only Resolay", async () => {
+  test("all eight steps pass with break-glass two-factor sign-in and a third enabled provider, restore password sign-in and unlink what was linked, and send the access token only to Resolay", async () => {
     world = await startWorld({
       memberEmailVerified: true,
       passwordOnIdentification: false,
     });
-    await (await world.api()).request(createIdentityProviderRoute, {
+    const admin = await world.api();
+    await admin.request(createIdentityProviderRoute, {
       body: {
         preset: "generic-oidc",
         slug: "extra-provider",
         displayName: "Extra provider",
         fields: {
-          issuer: "https://extra.example.test",
+          issuer: "https://203.0.113.21",
           clientId: "extra",
           clientSecret: "extra-secret",
         },
       },
     });
+    const { secret, authenticator } = await enrollBreakGlassTotp(world, admin);
+    await authenticator.nextCode();
     const member = world.accounts.get(world.member.email);
     if (member) member.password = world.member.email;
-    const run = await runChecklist(world);
+    const run = await runChecklist(world, {
+      variables: { BREAK_GLASS_TOTP_SECRET: secret },
+    });
 
     expect(statusesOf(run)).toEqual(everyStepPasses);
     expect(stepOf(run, 6).checks).toContainEqual({
@@ -517,7 +547,7 @@ test.describe("the Authentik checklist script", () => {
       "pass: [redacted] has one identity at each provider",
     );
     expectNoSecretIn(run);
-    await expectRestored(world);
+    await expectRestored(world, admin);
     expect(world.idp.accessHeaderRequests).toBe(0);
     expect(world.gate.refusedRequests).toBe(0);
 
@@ -525,13 +555,29 @@ test.describe("the Authentik checklist script", () => {
       { AUTHENTIK_CHECKLIST_RESOLAY_URL: world.publicUrl.origin },
       ["--print-redirect-uris"],
     );
-    const providers = await (await world.api()).requestAll(
-      listIdentityProvidersRoute,
-    );
+    const providers = await admin.requestAll(listIdentityProvidersRoute);
     expect(printed.stdout.trim().split("\n")).toEqual(
       providers
         .filter((provider) => provider.slug !== "extra-provider")
         .map((provider) => provider.redirectUri),
+    );
+  });
+
+  test("preflight names the unset setup key when the break-glass admin has two-factor authentication on", async () => {
+    world = await startWorld({
+      memberEmailVerified: true,
+      passwordOnIdentification: false,
+    });
+    const admin = await world.api();
+    await enrollBreakGlassTotp(world, admin);
+    const run = await runChecklist(world, {
+      variables: { BREAK_GLASS_TOTP_SECRET: undefined },
+    });
+    await expectFailedPreflight(
+      world,
+      run,
+      "Set AUTHENTIK_CHECKLIST_BREAK_GLASS_TOTP_SECRET.",
+      admin,
     );
   });
 
@@ -992,6 +1038,12 @@ test.describe("the Authentik checklist script", () => {
     page,
   }) => {
     const origin = "https://resolay.example.test";
+    const providers = Object.values(checklistProviders).map(
+      ({ slug, displayName }) => ({
+        slug,
+        displayName,
+      }),
+    );
     const first =
       '<a href="/api/v1/auth/sso/authentik-checklist/start">Continue with Authentik checklist</a>';
     const second =
@@ -1003,18 +1055,45 @@ test.describe("the Authentik checklist script", () => {
         body: `<main>${both}</main><button>Outside</button>`,
       }),
     );
-    const check = () => expectProviderLinksOnly(page, origin, 5_000);
+    const check = () => expectProviderLinksOnly(page, origin, providers, 2_000);
     await page.goto(`${origin}/sign-in`);
     await check();
+    const duplicateName = SsoProviderSummary.parse({
+      slug: "extra-provider",
+      displayName: "Authentik\n checklist",
+    });
+    await page.setContent(
+      `<main>${both}<a href="/api/v1/auth/sso/extra-provider/start">Continue with Authentik checklist</a></main>`,
+    );
+    await expectProviderLinksOnly(
+      page,
+      origin,
+      [...providers, duplicateName],
+      2_000,
+    );
+    await expect(
+      expectProviderLinksOnly(page, origin, providers.slice(0, 1), 2_000),
+    ).rejects.toThrow(
+      "The checklist provider authentik-checklist-oidc is missing from Resolay's enabled providers.",
+    );
     for (const [controls, failure] of [
-      [first, /toBeVisible[\s\S]*Authentik checklist OIDC/],
+      [first, /toBeVisible[\s\S]*authentik-checklist-oidc\/start/],
       [`${both}<input autocomplete="username">`, "toHaveCount"],
       [`${both}<button>Next</button>`, "toHaveCount"],
       [`${both}<a href="/link">Sign in with a link</a>`, "toHaveCount"],
       [`${both}<a href="/link">Continue with Extra</a>`, "toHaveCount"],
       [
-        both.replace("authentik-checklist/start", "other/start"),
-        "toHaveAttribute",
+        `${both}<a href="/api/v1/auth/sso/unknown/start">Continue with Unknown</a>`,
+        "toHaveCount",
+      ],
+      [
+        `${both}<a href="/api/v1/auth/sso/extra/path/start">Continue with Extra</a>`,
+        "toHaveCount",
+      ],
+      [both.replace("authentik-checklist/start", "other/start"), "toBeVisible"],
+      [
+        both.replace("Continue with Authentik checklist", "Use Authentik"),
+        "toHaveText",
       ],
     ]) {
       await page.setContent(`<main>${controls}</main>`);
@@ -1067,6 +1146,7 @@ test.describe("the Authentik checklist script", () => {
           authentik: { label: "second admin" },
         },
         origin,
+        async () => "",
       ),
     ).rejects.toMatchObject({
       message:
@@ -1094,6 +1174,7 @@ test.describe("the Authentik checklist script", () => {
           password: "a password the impostor never sees",
         },
         "https://resolay.example.test",
+        async () => "",
       ),
     ).rejects.toThrow(
       "it is not Resolay at https://resolay.example.test. Nothing was typed there.",

@@ -1,6 +1,11 @@
 import { setTimeout as pause } from "node:timers/promises";
 import { expect, type Page } from "@playwright/test";
-import { ssoStartRoute } from "@resolay/schema";
+import {
+  type Instance,
+  loginRoute,
+  problemFields,
+  ssoStartRoute,
+} from "@resolay/schema";
 import {
   type AuthentikUser,
   checklistProviders,
@@ -118,6 +123,29 @@ function stuck(
   );
 }
 
+function requireResolayOrigin(page: Page, resolayOrigin: string): void {
+  const origin = URL.parse(page.url())?.origin;
+  if (origin !== resolayOrigin) {
+    throw new Error(
+      `The sign-in form is on a page at ${origin ?? "an unknown address"}, and it is not Resolay at ${resolayOrigin}. Nothing was typed there.`,
+    );
+  }
+}
+
+async function submitResolaySignIn(page: Page, resolayOrigin: string) {
+  const loginUrl = new URL(loginRoute.path, resolayOrigin).href;
+  const [response] = await Promise.all([
+    page.waitForResponse(
+      (answer) =>
+        answer.url() === loginUrl && answer.request().method() === "POST",
+    ),
+    page
+      .getByRole("button", { name: expectedText.signInButton, exact: true })
+      .click(),
+  ]);
+  return response;
+}
+
 export async function signInWithResolayPassword(
   page: Page,
   credentials: {
@@ -126,13 +154,9 @@ export async function signInWithResolayPassword(
     authentik: Pick<AuthentikUser, "label">;
   },
   resolayOrigin: string,
+  nextCode: () => Promise<string>,
 ): Promise<void> {
-  const origin = URL.parse(page.url())?.origin;
-  if (origin !== resolayOrigin) {
-    throw new Error(
-      `The sign-in form is on a page at ${origin ?? "an unknown address"}, and it is not Resolay at ${resolayOrigin}. Nothing was typed there.`,
-    );
-  }
+  requireResolayOrigin(page, resolayOrigin);
   await page
     .getByLabel(expectedText.emailField, { exact: true })
     .fill(credentials.email);
@@ -143,9 +167,33 @@ export async function signInWithResolayPassword(
         .fill(credentials.password),
     `Could not type the Resolay password for ${credentials.authentik.label} into the sign-in form.`,
   );
-  await page
-    .getByRole("button", { name: expectedText.signInButton, exact: true })
-    .click();
+  const response = await submitResolaySignIn(page, resolayOrigin);
+  if (response.ok()) return;
+  const role = credentials.authentik.label;
+  const challenge = problemFields("totp-required").safeParse(
+    await response.json().catch(() => null),
+  );
+  if (!challenge.success) {
+    throw new Error(
+      `Resolay refused password sign-in for ${role} (HTTP ${response.status()}).`,
+    );
+  }
+  const field = page.getByLabel(expectedText.authenticationCodeField, {
+    exact: true,
+  });
+  await expect(field).toBeVisible();
+  const code = await nextCode();
+  requireResolayOrigin(page, resolayOrigin);
+  await secretTyped(
+    () => field.fill(code),
+    `Could not type the Resolay authentication code for ${role} into the sign-in form.`,
+  );
+  const confirmed = await submitResolaySignIn(page, resolayOrigin);
+  if (!confirmed.ok()) {
+    throw new Error(
+      `Resolay refused the authentication code for ${role} (HTTP ${confirmed.status()}).`,
+    );
+  }
 }
 
 export async function signInAtAuthentik(
@@ -207,30 +255,35 @@ export async function expectVisibleRefusal(
 export async function expectProviderLinksOnly(
   page: Page,
   resolayOrigin: string,
+  providers: Instance["ssoProviders"],
   timeout: number,
 ): Promise<string> {
   await expect(page).toHaveURL(`${resolayOrigin}/sign-in`, { timeout });
   const panel = page.getByRole("main");
-  const providers = Object.values(checklistProviders);
+  for (const { slug } of Object.values(checklistProviders)) {
+    if (!providers.some((provider) => provider.slug === slug)) {
+      throw new Error(
+        `The checklist provider ${slug} is missing from Resolay's enabled providers.`,
+      );
+    }
+  }
   for (const provider of providers) {
-    const link = panel.getByRole("link", {
-      name: expectedText.continueWith(provider.displayName),
-      exact: true,
-    });
+    const href = ssoStartRoute.path.replace("{slug}", provider.slug);
+    const link = panel
+      .getByRole("link")
+      .and(panel.locator(`a[href="${href}"]`));
     await expect(link).toBeVisible({ timeout });
-    await expect(link).toHaveAttribute(
-      "href",
-      ssoStartRoute.path.replace("{slug}", provider.slug),
-      { timeout },
+    await expect(link).toHaveText(
+      expectedText.continueWith(provider.displayName),
+      {
+        useInnerText: true,
+        timeout,
+      },
     );
   }
   const controls = panel.locator(
-    'a[href], button, input, textarea, select, [role="button"], [role="link"], [role="textbox"], [contenteditable="true"]',
+    'a[href], area[href], button, input, textarea, select, summary, [role="button"], [role="link"], [role="textbox"], [contenteditable]:not([contenteditable="false"])',
   );
-  const [startPrefix, startSuffix] = ssoStartRoute.path.split("{slug}");
-  const providerLinks = panel
-    .locator(`a[href^="${startPrefix}"][href$="${startSuffix}"]`)
-    .filter({ hasText: /^Continue with .+$/ });
-  await expect(controls).toHaveCount(await providerLinks.count(), { timeout });
+  await expect(controls).toHaveCount(providers.length, { timeout });
   return (await controls.allInnerTexts()).join(", ");
 }
