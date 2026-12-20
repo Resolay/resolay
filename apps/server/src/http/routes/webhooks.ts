@@ -15,7 +15,7 @@ import {
   type WebhookWithSecret,
 } from "@resolay/schema";
 import { and, asc, desc, eq, gt, lt, lte, min, sql } from "drizzle-orm";
-import { isWorkspaceAdmin } from "../../auth/scopes.ts";
+import { canManageWorkspace } from "../../auth/scopes.ts";
 import type { Queryable, Transaction } from "../../db/client.ts";
 import { one } from "../../db/client.ts";
 import {
@@ -94,7 +94,7 @@ export async function urlAllowed(
 }
 
 function ownedBy(caller: Caller) {
-  return isWorkspaceAdmin(caller.actor)
+  return canManageWorkspace(caller)
     ? undefined
     : eq(webhookSubscription.ownerId, caller.actor.id);
 }

@@ -31,6 +31,14 @@ Each valid tool call makes one API call. Its input is the call's path parameters
 
 A successful `delete_comment` returns empty `content`. The API answers `204` with no body.
 
+## Administrative access
+
+MCP has no administrative tools or workspace administrative authority over HTTP or stdio. This applies to OAuth, personal API keys (including an admin's), and agent credentials. An MCP request keeps only the scopes it holds from `read`, `tasks:write`, and `comments:write`. Requests that need `admin` or `webhooks:manage` answer `403 forbidden`.
+
+An admin's MCP client can still read every project and task the admin can read, and `whoami` shows the admin's role. Task and comment writes follow their usual rules. Project management requires a project role of `admin`. Through MCP, an admin cannot manage the workspace, workspace-wide labels or label groups, webhooks, users, agents, identity providers, invites, or the audit log. Use the REST API for [administrative automation](api.md#administrative-automation).
+
+The server marks API requests forwarded from either HTTP endpoint as MCP requests. The stdio client sends `Resolay-Client: mcp` on every request. The header only removes authority. A client calling the REST API directly without the header uses the same key as a plain API client.
+
 ## Over HTTP
 
 Point the client at `/mcp` under the server's public URL. A client that supports OAuth sign-in needs nothing else. Any other client sends a token in the `Authorization` header.
@@ -143,7 +151,7 @@ Three kinds of token work:
 
 A client secret, `rss_…`, of an agent or an MCP client does not work as a bearer token. A browser session does not work either, because `/mcp` reads only the `Authorization` header and never the session cookie.
 
-Each tool call that reaches the API is made with the token. The token's scopes and the caller's permissions apply to it as to any other API request. On `/mcp`, a tool that writes answers `403` before it runs when the token lacks the scope its API call needs. See [Answers](#answers). An agent sees only the projects it has joined.
+Each tool call that reaches the API is made with the token. On `/mcp`, a tool that writes answers `403` before it runs when the caller lacks the scope its API call needs. An agent sees only the projects it has joined. See [Answers](#answers).
 
 ### Read-only endpoint
 

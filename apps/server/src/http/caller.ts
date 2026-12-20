@@ -10,7 +10,7 @@ import {
 } from "@resolay/schema";
 import type { Context, MiddlewareHandler } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
-import { holderOf } from "../auth/scopes.ts";
+import { holderOf, type WorkspaceAuthority } from "../auth/scopes.ts";
 import {
   type ClientInfo,
   renewSessionOnceADay,
@@ -37,12 +37,22 @@ import {
 
 export type Caller = {
   actor: Actor;
+  authority: WorkspaceAuthority;
   scopes: ReadonlySet<Scope>;
   credential:
     | { kind: "session"; sessionId: string }
     | { kind: "token" }
     | { kind: "oauth"; grantId: string; endpoint: McpEndpoint };
 };
+
+const mcpScopes = new Set<Scope>(["read", "tasks:write", "comments:write"]);
+
+function scopesForAuthority(
+  scopes: ReadonlySet<Scope>,
+  authority: WorkspaceAuthority,
+): ReadonlySet<Scope> {
+  return authority === "mcp" ? scopes.intersection(mcpScopes) : scopes;
+}
 
 const findActorOf: Record<
   TokenBearer["kind"],
@@ -112,13 +122,17 @@ async function presentedCaller(
   c: Context<AppEnv>,
   db: Database,
 ): Promise<Caller | "refused" | null> {
+  const via = c.env?.mcpEndpoint ?? null;
+  const authority =
+    via !== null || c.req.header("Resolay-Client") === "mcp" ? "mcp" : "full";
   const authorization = c.req.header("authorization");
   if (authorization !== undefined) {
-    const via = c.env?.mcpEndpoint ?? null;
-    return (await callerOfBearer(db, authorization, via)) ?? "refused";
+    return (
+      (await callerOfBearer(db, authorization, via, authority)) ?? "refused"
+    );
   }
   const sessionId = getCookie(c, sessionCookieName);
-  return sessionId ? callerOfSession(db, sessionId) : null;
+  return sessionId ? callerOfSession(db, sessionId, authority) : null;
 }
 
 function rateLimited(c: Context<AppEnv>, surface: CountedSurface): Response {
@@ -176,6 +190,7 @@ export async function callerOfBearer(
   db: Database,
   authorization: string,
   via: McpEndpoint | null,
+  authority: WorkspaceAuthority,
 ): Promise<Caller | null> {
   const [, credential = ""] = /^Bearer +(\S+)$/i.exec(authorization) ?? [];
   const presented = parseTokenSecret(credential);
@@ -188,7 +203,8 @@ export async function callerOfBearer(
   const scopes = bearer.scopes.filter((scope) => held.has(scope));
   return {
     actor,
-    scopes: new Set(scopes),
+    authority,
+    scopes: scopesForAuthority(new Set(scopes), authority),
     credential: credentialOf(bearer),
   };
 }
@@ -196,13 +212,15 @@ export async function callerOfBearer(
 async function callerOfSession(
   db: Database,
   sessionId: string,
+  authority: WorkspaceAuthority,
 ): Promise<Caller | null> {
   const session = await userOfSession(db, sessionId);
   const user = session ? await findUser(db, session.userId) : null;
   if (!session || !user) return null;
   return {
     actor: user,
-    scopes: scopesHeldBy(user.role),
+    authority,
+    scopes: scopesForAuthority(scopesHeldBy(user.role), authority),
     credential: { kind: "session", sessionId },
   };
 }

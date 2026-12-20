@@ -13,7 +13,11 @@ import {
   Status,
 } from "@resolay/schema";
 import { and, asc, eq, inArray, type SQL, sql } from "drizzle-orm";
-import { isWorkspaceAdmin } from "../auth/scopes.ts";
+import {
+  canManageWorkspace,
+  isWorkspaceAdmin,
+  type WorkspaceAuthority,
+} from "../auth/scopes.ts";
 import { type EventActor, type NewEvent, newEvent } from "../events/log.ts";
 import { one, type Queryable, type Transaction } from "./client.ts";
 import {
@@ -112,12 +116,18 @@ export function memberKey(projectId: ProjectId, actorId: string): SQL {
 
 export type ProjectAccess = "none" | "read" | "manage";
 
-export function projectAccess(
+function projectAccess(
   reader: Actor,
   projectRole: ProjectRole | null,
+  need: "read" | { manage: WorkspaceAuthority },
 ): ProjectAccess {
-  if (isWorkspaceAdmin(reader) || projectRole === "admin") return "manage";
-  return projectRole === null ? "none" : "read";
+  if (
+    projectRole === "admin" ||
+    (need !== "read" &&
+      canManageWorkspace({ actor: reader, authority: need.manage }))
+  )
+    return "manage";
+  return projectRole !== null || isWorkspaceAdmin(reader) ? "read" : "none";
 }
 
 export type VisibleProject = {
@@ -133,7 +143,7 @@ export async function projectFor(
   db: Queryable,
   reader: Actor,
   where: SQL,
-  need: Exclude<ProjectAccess, "none">,
+  need: "read" | { manage: WorkspaceAuthority },
   options: { lock?: boolean } = {},
 ): Promise<ProjectLookup> {
   const query = db
@@ -151,10 +161,10 @@ export async function projectFor(
     ? await query.for("no key update", { of: project })
     : await query;
   const access = visible
-    ? projectAccess(reader, visible.myRole)
+    ? projectAccess(reader, visible.myRole, need)
     : ("none" as const);
   if (!visible || access === "none") return { problem: "not-found" };
-  if (need === "manage" && access !== "manage") return { problem: "forbidden" };
+  if (need !== "read" && access !== "manage") return { problem: "forbidden" };
   return { found: visible };
 }
 

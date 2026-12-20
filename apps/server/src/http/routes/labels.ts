@@ -29,7 +29,7 @@ import {
   sql,
 } from "drizzle-orm";
 import { alias, type PgColumn } from "drizzle-orm/pg-core";
-import { isWorkspaceAdmin } from "../../auth/scopes.ts";
+import { canManageWorkspace } from "../../auth/scopes.ts";
 import {
   isUniqueViolation,
   one,
@@ -61,7 +61,7 @@ import {
   transactWithEvents,
 } from "../../events/log.ts";
 import type { AppDependencies } from "../app.ts";
-import { type AppEnv, authorize } from "../caller.ts";
+import { type AppEnv, authorize, type Caller } from "../caller.ts";
 import { decodeCursor, pageOf } from "../pagination.ts";
 import { problem } from "../problem.ts";
 
@@ -78,16 +78,15 @@ function toLabel(row: LabelRow): Label {
 
 async function refusalFor(
   db: Queryable,
-  actor: Actor,
+  caller: Caller,
   projectId: ProjectId | null,
-  need: "read" | "manage",
 ): Promise<ProjectRefusal | null> {
   if (projectId === null) {
-    return need === "manage" && !isWorkspaceAdmin(actor)
-      ? { problem: "forbidden" }
-      : null;
+    return canManageWorkspace(caller) ? null : { problem: "forbidden" };
   }
-  const lookup = await projectFor(db, actor, eq(project.id, projectId), need);
+  const lookup = await projectFor(db, caller.actor, eq(project.id, projectId), {
+    manage: caller.authority,
+  });
   return "problem" in lookup ? lookup : null;
 }
 
@@ -265,12 +264,7 @@ export function registerLabelRoutes(
         ProjectRefusal | NameTaken | LabelGroup
       >(db, async (tx) => {
         await lockLabelNames(tx, "labelGroup");
-        const refused = await refusalFor(
-          tx,
-          actor,
-          request.projectId,
-          "manage",
-        );
+        const refused = await refusalFor(tx, auth.caller, request.projectId);
         if (refused) return { result: refused, events: [] };
         const taken = await groupNameTaken(tx, request.name, request.projectId);
         if (taken) return { result: taken, events: [] };
@@ -317,7 +311,7 @@ export function registerLabelRoutes(
           .where(eq(labelGroup.id, id))
           .for("no key update");
         if (!row) return { result: { problem: "not-found" }, events: [] };
-        const refused = await refusalFor(tx, actor, row.projectId, "manage");
+        const refused = await refusalFor(tx, auth.caller, row.projectId);
         if (refused) return { result: refused, events: [] };
         const taken = await groupNameTaken(tx, change.name, row.projectId);
         if (taken) return { result: taken, events: [] };
@@ -398,12 +392,7 @@ export function registerLabelRoutes(
         | Label
       >(db, async (tx) => {
         await lockLabelNames(tx, "label");
-        const refused = await refusalFor(
-          tx,
-          actor,
-          request.projectId,
-          "manage",
-        );
+        const refused = await refusalFor(tx, auth.caller, request.projectId);
         if (refused) return { result: refused, events: [] };
         const namesakes = await namesakesOf(
           tx,
@@ -487,7 +476,7 @@ export function registerLabelRoutes(
           .for(change.groupId === undefined ? "no key update" : "update");
         if (!row) return { result: { problem: "not-found" }, events: [] };
         const before = toLabel(row);
-        const refused = await refusalFor(tx, actor, before.projectId, "manage");
+        const refused = await refusalFor(tx, auth.caller, before.projectId);
         if (refused) return { result: refused, events: [] };
         const namesakes =
           change.name === undefined
@@ -587,7 +576,7 @@ export function registerLabelRoutes(
           .where(eq(label.id, id))
           .for("update");
         if (!row) return { result: { problem: "not-found" }, events: [] };
-        const refused = await refusalFor(tx, actor, row.projectId, "manage");
+        const refused = await refusalFor(tx, auth.caller, row.projectId);
         if (refused) return { result: refused, events: [] };
         return {
           result: null,
