@@ -65,7 +65,7 @@ function progress({ backlog, unstarted, started, completed }: TaskCounts) {
   return total === 0 ? null : (completed + started / 4) / total;
 }
 
-function visibleTeams(
+export function visibleTeams(
   db: Queryable,
   caller: Caller,
   column: typeof outcomeTeam.teamId | typeof project.id,
@@ -311,7 +311,7 @@ export async function createOutcome(
   return { result: one(await withTotals(tx, caller, created)), events: [] };
 }
 
-async function participatingTeams(
+export async function participatingTeams(
   tx: Queryable,
   caller: Caller,
   id: OutcomeId,

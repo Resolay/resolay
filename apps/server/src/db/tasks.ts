@@ -8,6 +8,7 @@ import {
   LabelGroupId,
   LabelId,
   type ListedTask,
+  type OutcomeId,
   type ProjectId,
   StatusId,
   type StatusType,
@@ -71,15 +72,19 @@ import {
   type Writer,
 } from "../domain/tasks.ts";
 import { type NewEvent, type Refusable, systemActor } from "../events/log.ts";
+import type { Caller } from "../http/caller.ts";
 import { one, type Queryable, type Transaction } from "./client.ts";
 import { editDependencies } from "./dependencies.ts";
 import { lockTaskGraph } from "./locks.ts";
+import { participatingTeams, visibleTeams } from "./outcomes.ts";
 import { projectFor, projectKeyIs, statusesOf } from "./projects.ts";
 import {
   actor,
   comment,
   dependency,
   label,
+  outcome,
+  outcomeTeam,
   project,
   projectKey,
   projectMember,
@@ -105,6 +110,7 @@ export const isBlockedColumn = sql<boolean>`(${status.type} not in ('completed',
 const taskColumns = {
   id: task.id,
   projectId: task.projectId,
+  outcomeId: task.outcomeId,
   key: project.key,
   number: task.number,
   title: task.title,
@@ -168,6 +174,7 @@ export function toTask(row: TaskRow): Task {
 const nodeColumns = {
   id: task.id,
   projectId: task.projectId,
+  outcomeId: task.outcomeId,
   key: project.key,
   number: task.number,
   statusType: status.type,
@@ -184,6 +191,7 @@ function nodesQuery(db: Queryable) {
 function toNode(row: {
   id: TaskId;
   projectId: ProjectId;
+  outcomeId: OutcomeId | null;
   key: string;
   number: number;
   statusType: StatusType;
@@ -192,6 +200,7 @@ function toNode(row: {
     id: row.id,
     identifier: TaskIdentifier.parse(`${row.key}-${row.number}`),
     projectId: row.projectId,
+    outcomeId: row.outcomeId,
     statusType: row.statusType,
   };
 }
@@ -578,6 +587,41 @@ async function labelPlacements(
   );
 }
 
+async function outcomeAtDestination(
+  tx: Transaction,
+  teamId: ProjectId,
+  existing: OutcomeId | null | undefined,
+  requested: OutcomeId | null | undefined,
+  caller: Caller | undefined,
+): Promise<TaskContext["outcome"]> {
+  const id = requested === undefined ? existing : requested;
+  if (!id) return null;
+  const [requestedOutcome] = requested
+    ? await tx
+        .select({ archivedAt: outcome.archivedAt })
+        .from(outcome)
+        .where(eq(outcome.id, id))
+        .for("share")
+    : [];
+  if (requested && !requestedOutcome) return null;
+  const [participation] = await tx
+    .select({ teamId: outcomeTeam.teamId })
+    .from(outcomeTeam)
+    .where(
+      and(
+        eq(outcomeTeam.outcomeId, id),
+        eq(outcomeTeam.teamId, teamId),
+        requested && caller
+          ? visibleTeams(tx, caller, outcomeTeam.teamId)
+          : undefined,
+      ),
+    )
+    .for("key share");
+  return participation
+    ? { id, archived: Boolean(requestedOutcome?.archivedAt) }
+    : null;
+}
+
 async function loadContext(
   tx: Transaction,
   projectId: ProjectId,
@@ -585,6 +629,7 @@ async function loadContext(
   patch: TaskPatch,
   labels: Placements,
   ids: NewRowIds,
+  caller?: Caller,
 ): Promise<TaskContext> {
   const source = before?.task.projectId ?? projectId;
   const moved = source !== projectId;
@@ -593,6 +638,13 @@ async function loadContext(
     ...(moved ? await statusesOf(tx, source) : []),
   ];
   return {
+    outcome: await outcomeAtDestination(
+      tx,
+      projectId,
+      moved ? before?.task.outcomeId : undefined,
+      patch.outcomeId,
+      caller,
+    ),
     statuses: statuses.map((row) => ({
       id: StatusId.parse(row.id),
       projectId: row.projectId,
@@ -663,6 +715,9 @@ async function saveTaskWrite(
     delegateId: after.delegateId,
     parentId: after.parentId,
     dueOn: after.dueOn,
+    ...(target === "create" || change.changes.outcomeId
+      ? { outcomeId: after.outcomeId }
+      : {}),
     version: after.version,
     updatedAt: new Date(after.updatedAt),
     completedAt: dateOrNull(after.completedAt),
@@ -747,6 +802,7 @@ async function writeTask(
   members: ReadonlySet<ActorId>,
   labels: Placements,
   destination?: TaskPlace,
+  caller?: Caller,
 ): Promise<Refusable<TaskWrite, TaskRefusal>> {
   const ids = await newRowIds(tx);
   const projectId = destination?.projectId ?? before.task.projectId;
@@ -758,7 +814,7 @@ async function writeTask(
     patch,
     by,
     members,
-    await loadContext(tx, projectId, before, patch, labels, ids),
+    await loadContext(tx, projectId, before, patch, labels, ids, caller),
   );
 }
 
@@ -878,9 +934,10 @@ function movesInGraph(patch: UpdateTask): boolean {
 
 export async function createTask(
   tx: Transaction,
-  by: Actor,
+  caller: Caller,
   { projectId, blocks, blockedBy, ...request }: CreateTask,
 ): Promise<Refusable<TaskWrite, TaskWriteRefusal>> {
+  const by = caller.actor;
   const lookup = await projectFor(tx, by, eq(project.id, projectId), "read");
   if ("problem" in lookup) return { refusal: { problem: "not-found" } };
   const dependencies = await locateDependencyEdits(tx, by, {
@@ -906,7 +963,7 @@ export async function createTask(
     patch,
     by,
     members,
-    await loadContext(tx, projectId, null, patch, labels, ids),
+    await loadContext(tx, projectId, null, patch, labels, ids, caller),
   );
   if ("refusal" in written) return written;
   return withDependencyEdits(tx, by, ids.task, located, written);
@@ -914,7 +971,7 @@ export async function createTask(
 
 export async function updateTask(
   tx: Transaction,
-  by: Actor,
+  caller: Caller,
   ref: TaskRef,
   request: UpdateTask,
   expectedVersion: number | null,
@@ -924,6 +981,7 @@ export async function updateTask(
     TaskWriteRefusal | { problem: "precondition-failed"; version: number }
   >
 > {
+  const by = caller.actor;
   const located = await locateTask(tx, by, ref);
   if (!located) return { refusal: { problem: "not-found" } };
   const {
@@ -986,6 +1044,7 @@ export async function updateTask(
     members,
     labels,
     move?.place,
+    caller,
   );
   if ("refusal" in written) return written;
   const subTaskEvents = move
@@ -1237,13 +1296,14 @@ function descendantsOf(ancestorId: TaskId): SQL {
 
 export async function listTasks(
   db: Queryable,
-  reader: Actor,
+  caller: Caller,
   query: TaskListQuery,
 ): Promise<
   | TaskPage
   | { problem: "not-found" }
   | { problem: "validation"; errors: ValidationIssue[] }
 > {
+  const reader = caller.actor;
   const activity =
     query.activity === undefined ? null : myActivity(db, reader.id);
   const sorted = sortOf(query.sort, activity);
@@ -1280,6 +1340,17 @@ export async function listTasks(
     if ("problem" in lookup) return { problem: "not-found" };
     inProject = eq(task.projectId, lookup.found.row.id);
   }
+  let inOutcome: SQL | undefined;
+  if (query.outcome === "none") {
+    inOutcome = isNull(task.outcomeId);
+  } else if (query.outcome !== undefined) {
+    const teams = await participatingTeams(db, caller, query.outcome);
+    if (!teams.size) return { problem: "not-found" };
+    inOutcome = and(
+      eq(task.outcomeId, query.outcome),
+      inArray(task.projectId, [...teams]),
+    );
+  }
   const actorOf = (filter: ActorId | "me") =>
     filter === "me" ? reader.id : filter;
   const after = start.after;
@@ -1294,6 +1365,7 @@ export async function listTasks(
       and(
         visibleTo(reader),
         inProject,
+        inOutcome,
         named.parent === undefined
           ? undefined
           : eq(task.parentId, named.parent),

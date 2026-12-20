@@ -6,6 +6,7 @@ import {
   unauthenticatedResponse,
 } from "./auth.ts";
 import { LabelId } from "./labels.ts";
+import { OutcomeId } from "./outcome-id.ts";
 import { PageQuery, page } from "./pagination.ts";
 import { problemResponse, validationResponse } from "./problem.ts";
 import { ProjectId, ProjectKey } from "./projects.ts";
@@ -62,6 +63,8 @@ export const ActorRef = ActorSummary.pick({
 }).openapi("ActorRef");
 export type ActorRef = z.infer<typeof ActorRef>;
 
+const nullableOutcomeId = z.union([OutcomeId, z.null()]);
+
 const taskFields = {
   title: z.string(),
   description: z.string().openapi({ description: "Markdown." }),
@@ -79,6 +82,7 @@ const taskFields = {
   }),
   labelIds: z.array(LabelId),
   dueOn: z.nullable(DueOn),
+  outcomeId: nullableOutcomeId.default(null),
 };
 
 export const TaskField = z
@@ -92,6 +96,7 @@ export const TaskField = z
     "parentId",
     "labelIds",
     "dueOn",
+    "outcomeId",
   ])
   .openapi("TaskField", {
     description: "A field a client can write on a task.",
@@ -161,6 +166,7 @@ export const ResolvedTask = z
     id: TaskId,
     identifier: TaskIdentifier,
     projectId: ProjectId,
+    outcomeId: taskFields.outcomeId,
     statusType: ResolvedStatusType,
   })
   .openapi("ResolvedTask", {
@@ -212,6 +218,7 @@ export const TaskChanges = z
     parentId: fieldChange(taskFields.parentId),
     labelIds: fieldChange(taskFields.labelIds),
     dueOn: fieldChange(taskFields.dueOn),
+    outcomeId: fieldChange(nullableOutcomeId),
     projectId: fieldChange(ProjectId).openapi({
       description: "Set when the task moved to another project.",
     }),
@@ -361,6 +368,10 @@ const writableFields = {
       "Workspace-wide labels or labels of the task's project, at most one per group. Replaces the task's labels.",
   }),
   dueOn: z.nullable(DueOn),
+  outcomeId: z.union([OutcomeId.toLowerCase(), z.null()]).openapi({
+    description:
+      "The shared project, or null to unlink the task. The task's team must take part. When moving the task, this is checked against the target team.",
+  }),
   handoffNote: HandoffNote,
 };
 
@@ -451,6 +462,13 @@ export const TaskSort = z.enum(taskSorts).openapi("TaskSort", {
 export type TaskSort = z.infer<typeof TaskSort>;
 
 export const TaskListQuery = PageQuery.extend({
+  outcome: z
+    .union([OutcomeId, z.literal("none")])
+    .optional()
+    .openapi({
+      description:
+        "A visible shared project's ID, or `none` for unlinked tasks.",
+    }),
   project: ProjectKey.optional(),
   status: StatusId.optional(),
   statusType: StatusType.optional(),
@@ -528,6 +546,7 @@ export const TaskSummary = z
     id: TaskId,
     identifier: TaskIdentifier,
     projectId: ProjectId,
+    outcomeId: taskFields.outcomeId,
     title: z.string(),
     statusType: StatusType,
     assigneeId: z.nullable(ActorId),
@@ -705,7 +724,7 @@ const taskWriteConflict = problemResponse(
   `\`task-tree-cycle\`: the parent is the task itself or one of its descendants. ${dependencyCycle} ${keyInUseRefusal}`,
 );
 const fieldRefusals =
-  "`actor-not-member`: an assignee or delegate is not an active member of the project. `handoff-without-change`: a `handoffNote` on a write that changes neither the assignee nor the delegate; the problem carries the current `assigneeId` and `delegateId`. `status-not-in-project`, `label-not-in-project`, or `labels-share-group`.";
+  "`actor-not-member`: an assignee or delegate is not an active member of the project. `handoff-without-change`: a `handoffNote` on a write that changes neither the assignee nor the delegate; the problem carries the current `assigneeId` and `delegateId`. `status-not-in-project`, `label-not-in-project`, or `labels-share-group`. `team-not-in-outcome`: the outcome is unknown or the task's team does not take part. `outcome-archived`: the requested outcome is archived and cannot accept a new link.";
 const keyReusedRefusal =
   "`idempotency-key-reused`: the key came with a different request.";
 const writeRefused = problemResponse(`${fieldRefusals} ${keyReusedRefusal}`);
@@ -729,7 +748,7 @@ export const listTasksRoute = createRoute({
     401: unauthenticatedResponse,
     403: missingScopeResponse,
     404: problemResponse(
-      "No such project, or no such task named by a filter, is visible to the caller.",
+      "No such team, outcome, or task named by a filter is visible to the caller.",
     ),
   },
 });

@@ -841,6 +841,7 @@ describe("notifications", () => {
       id: ids.task,
       identifier: "ENG-7",
       projectId: ids.project,
+      outcomeId: null,
       title: "Task 7",
       statusType: "started",
       assigneeId: ids.actor,

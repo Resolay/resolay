@@ -123,6 +123,7 @@ export async function summaries(
     .select({
       id: task.id,
       projectId: task.projectId,
+      outcomeId: task.outcomeId,
       key: project.key,
       number: task.number,
       title: task.title,

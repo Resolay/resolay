@@ -64,7 +64,7 @@ export function registerTaskRoutes(
   app.openapi(listTasksRoute, async (c) => {
     const auth = authorize(c, "read");
     if ("denied" in auth) return auth.denied;
-    const page = await listTasks(db, auth.caller.actor, c.req.valid("query"));
+    const page = await listTasks(db, auth.caller, c.req.valid("query"));
     if ("problem" in page) {
       return page.problem === "validation"
         ? problem(c, "validation", { errors: page.errors })
@@ -129,7 +129,7 @@ export function registerTaskRoutes(
         c.req.valid("header")["idempotency-key"],
         request,
       ),
-      (tx) => createTask(tx, actor, request),
+      (tx) => createTask(tx, auth.caller, request),
       (write) => ({ status: 201, body: writeResult(write) }),
     );
     if (run.outcome !== "answered") return unanswered(c, run);
@@ -148,7 +148,13 @@ export function registerTaskRoutes(
       db,
       idempotencyRequest(c, actor.id, headers["idempotency-key"], patch),
       (tx) =>
-        updateTask(tx, actor, ref, patch, expectedVersion(headers["if-match"])),
+        updateTask(
+          tx,
+          auth.caller,
+          ref,
+          patch,
+          expectedVersion(headers["if-match"]),
+        ),
       (write) => ({ status: 200, body: writeResult(write) }),
     );
     if (run.outcome !== "answered") return unanswered(c, run);

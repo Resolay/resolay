@@ -133,6 +133,7 @@ describe("the task graph", () => {
       id: center.id,
       identifier: center.identifier,
       projectId: center.projectId,
+      outcomeId: null,
       title: "Center",
       statusType: "backlog",
       assigneeId: null,

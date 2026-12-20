@@ -51,6 +51,7 @@ export const taskFixture: Task = {
   id: "00000000-0000-7000-8000-000000000001" as TaskId,
   identifier: "MODEL-1" as TaskIdentifier,
   projectId,
+  outcomeId: null,
   number: 1,
   creatorId: human.id,
   title: "Model task",

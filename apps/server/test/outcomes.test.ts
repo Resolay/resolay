@@ -11,10 +11,12 @@ import { listed, outcomes, result } from "./outcome-fixtures.ts";
 import {
   newTask,
   noChildren,
+  patchTask,
   person,
   refused,
   statusIdOf,
   taskAction,
+  written,
 } from "./task-fixtures.ts";
 
 async function setup() {
@@ -230,16 +232,14 @@ test("archive hides a project, preserves its links and refuses edits until resto
     title: "Done",
     projectId: other.id,
     statusId: await statusIdOf(workspace, other.key, "completed"),
+    outcomeId: item.id,
   });
   const archived = await newTask(workspace, workspace.admin, {
     title: "Archived",
     projectId: other.id,
+    outcomeId: item.id,
   });
   await taskAction(workspace, workspace.admin, archived.id, "archive");
-  await workspace.pool.query(
-    "UPDATE task SET outcome_id = $1 WHERE id = ANY($2::uuid[])",
-    [item.id, [done.id, archived.id]],
-  );
   const closed = result(await api.archive(item.id));
   expect(closed).toMatchObject({
     version: 2,
@@ -260,9 +260,8 @@ test("archive hides a project, preserves its links and refuses edits until resto
       "outcome-team-has-tasks",
     ),
   ).toMatchObject({ teamId: other.id, count: 2 });
-  await workspace.pool.query(
-    "UPDATE task SET outcome_id = NULL WHERE id = $1",
-    [done.id],
+  written(
+    await patchTask(workspace, workspace.admin, done.id, { outcomeId: null }),
   );
   expect(
     refused(
@@ -282,6 +281,16 @@ test("archive hides a project, preserves its links and refuses edits until resto
       [item.id, lead.id],
     ),
   ).rejects.toMatchObject({ constraint: "outcome_lead_team_takes_part" });
+  written(
+    await patchTask(workspace, workspace.admin, archived.id, {
+      outcomeId: null,
+    }),
+  );
+  expect(
+    result(await api.edit(item.id, { teamIds: [lead.id] })).teams.map(
+      (team) => team.id,
+    ),
+  ).toEqual([lead.id]);
 });
 
 test("concurrent team replacements apply each caller's additions and removals once", async () => {

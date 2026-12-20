@@ -1,18 +1,13 @@
 import type {
   ChildCounts,
-  ProjectId,
   ResolvedStatusType,
   ResolvedTask,
   StatusType,
   Task,
   TaskId,
-  TaskIdentifier,
 } from "@resolay/schema";
 
-export type GraphNode = {
-  id: TaskId;
-  identifier: TaskIdentifier;
-  projectId: ProjectId;
+export type GraphNode = Omit<ResolvedTask, "statusType"> & {
   statusType: StatusType;
 };
 
@@ -66,8 +61,8 @@ export function replaceNode(
 export function everyResolved(
   nodes: readonly GraphNode[],
 ): ResolvedTask[] | null {
-  const resolved = nodes.flatMap(({ id, identifier, projectId, statusType }) =>
-    isResolved(statusType) ? [{ id, identifier, projectId, statusType }] : [],
+  const resolved = nodes.flatMap(({ statusType, ...node }) =>
+    isResolved(statusType) ? [{ ...node, statusType }] : [],
   );
   return resolved.length === nodes.length ? resolved : null;
 }

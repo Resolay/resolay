@@ -3101,6 +3101,17 @@
               }
             ]
           },
+          "outcomeId": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OutcomeId"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
           "holderId": {
             "type": [
               "string",
@@ -3568,6 +3579,35 @@
               "to"
             ]
           },
+          "outcomeId": {
+            "type": "object",
+            "properties": {
+              "from": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/OutcomeId"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "to": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/OutcomeId"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "from",
+              "to"
+            ]
+          },
           "projectId": {
             "type": "object",
             "properties": {
@@ -3769,6 +3809,17 @@
                 ]
               }
             ]
+          },
+          "outcomeId": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OutcomeId"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The shared project, or null to unlink the task. The task's team must take part. When moving the task, this is checked against the target team."
           },
           "handoffNote": {
             "type": "string",
@@ -3981,6 +4032,17 @@
           },
           "projectId": {
             "$ref": "#/components/schemas/ProjectId"
+          },
+          "outcomeId": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OutcomeId"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
           },
           "title": {
             "type": "string"
@@ -4317,6 +4379,17 @@
                 ]
               }
             ]
+          },
+          "outcomeId": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OutcomeId"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The shared project, or null to unlink the task. The task's team must take part. When moving the task, this is checked against the target team."
           },
           "handoffNote": {
             "type": "string",
@@ -8428,6 +8501,16 @@
                       "null"
                     ],
                     "format": "date-time"
+                  },
+                  "outcomeId": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/OutcomeId"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   }
                 }
               },
@@ -8808,6 +8891,17 @@
           },
           "projectId": {
             "$ref": "#/components/schemas/ProjectId"
+          },
+          "outcomeId": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OutcomeId"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
           },
           "statusType": {
             "$ref": "#/components/schemas/ResolvedStatusType"
@@ -19108,6 +19202,26 @@
           },
           {
             "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/OutcomeId"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "none"
+                  ]
+                }
+              ],
+              "description": "A visible shared project's ID, or `none` for unlinked tasks."
+            },
+            "required": false,
+            "description": "A visible shared project's ID, or `none` for unlinked tasks.",
+            "name": "outcome",
+            "in": "query"
+          },
+          {
+            "schema": {
               "$ref": "#/components/schemas/ProjectKey"
             },
             "required": false,
@@ -19470,7 +19584,7 @@
             }
           },
           "404": {
-            "description": "No such project, or no such task named by a filter, is visible to the caller.",
+            "description": "No such team, outcome, or task named by a filter is visible to the caller.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -19598,7 +19712,7 @@
             }
           },
           "422": {
-            "description": "`actor-not-member`: an assignee or delegate is not an active member of the project. `handoff-without-change`: a `handoffNote` on a write that changes neither the assignee nor the delegate; the problem carries the current `assigneeId` and `delegateId`. `status-not-in-project`, `label-not-in-project`, or `labels-share-group`. `idempotency-key-reused`: the key came with a different request.",
+            "description": "`actor-not-member`: an assignee or delegate is not an active member of the project. `handoff-without-change`: a `handoffNote` on a write that changes neither the assignee nor the delegate; the problem carries the current `assigneeId` and `delegateId`. `status-not-in-project`, `label-not-in-project`, or `labels-share-group`. `team-not-in-outcome`: the outcome is unknown or the task's team does not take part. `outcome-archived`: the requested outcome is archived and cannot accept a new link. `idempotency-key-reused`: the key came with a different request.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -19868,7 +19982,7 @@
             }
           },
           "422": {
-            "description": "`actor-not-member`: an assignee or delegate is not an active member of the project. `handoff-without-change`: a `handoffNote` on a write that changes neither the assignee nor the delegate; the problem carries the current `assigneeId` and `delegateId`. `status-not-in-project`, `label-not-in-project`, or `labels-share-group`. `dependency-on-itself`: `blocks` or `blockedBy` names the task itself. `idempotency-key-reused`: the key came with a different request.",
+            "description": "`actor-not-member`: an assignee or delegate is not an active member of the project. `handoff-without-change`: a `handoffNote` on a write that changes neither the assignee nor the delegate; the problem carries the current `assigneeId` and `delegateId`. `status-not-in-project`, `label-not-in-project`, or `labels-share-group`. `team-not-in-outcome`: the outcome is unknown or the task's team does not take part. `outcome-archived`: the requested outcome is archived and cannot accept a new link. `dependency-on-itself`: `blocks` or `blockedBy` names the task itself. `idempotency-key-reused`: the key came with a different request.",
             "content": {
               "application/problem+json": {
                 "schema": {
