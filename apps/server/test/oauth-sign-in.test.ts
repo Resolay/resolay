@@ -24,6 +24,8 @@ async function team() {
   return { workspace, mia, coder, project };
 }
 
+type Team = Awaited<ReturnType<typeof team>>;
+
 function toolCall(name: string, args: Record<string, unknown> = {}) {
   return {
     jsonrpc: "2.0",
@@ -148,6 +150,72 @@ describe("a person's OAuth access token", () => {
     expect(answer.status).toBe(401);
     expect(answer.challenge).toMatch(/, error="invalid_token"$/);
   });
+});
+
+describe("the challenges of the MCP endpoints", () => {
+  test.each([
+    { endpoint: "/mcp", scope: "read write" },
+    { endpoint: "/mcp/readonly", scope: "read" },
+  ] as const)(
+    '$endpoint answers 401 without a token with a challenge naming its resource metadata and scope "$scope", and an expired OAuth token of its grant gets the same challenge with error="invalid_token"',
+    async ({ endpoint, scope }) => {
+      const { workspace, mia } = await team();
+      const challenge = `Bearer realm="resolay", resource_metadata="https://resolay.test/.well-known/oauth-protected-resource${endpoint}", scope="${scope}"`;
+      const anonymous = await whoamiOver(workspace.app, endpoint, {
+        kind: "anonymous",
+      });
+      expect([anonymous.status, anonymous.challenge]).toEqual([401, challenge]);
+      const token = await oauthToken(workspace, mia.id, { resource: endpoint });
+      await workspace.pool.query(
+        "UPDATE api_token SET expires_at = now() - interval '1 second' WHERE hash = $1",
+        [sha256(token.secret)],
+      );
+      const expired = await whoamiOver(workspace.app, endpoint, token);
+      expect([expired.status, expired.challenge]).toEqual([
+        401,
+        `${challenge}, error="invalid_token"`,
+      ]);
+    },
+  );
+
+  test.each([
+    {
+      bearer: "a person's OAuth token of a read-only grant on /mcp",
+      token: async ({ workspace, mia }: Team) =>
+        oauthToken(workspace, mia.id, { access: "read" }),
+    },
+    {
+      bearer: "an agent's access token with only read",
+      token: async ({ workspace, coder }: Team) =>
+        agentToken(workspace, coder, ["read"]),
+    },
+  ])(
+    "$bearer reads over /mcp, and a write tool there gets 403 with an insufficient_scope challenge for read and write before the tool runs",
+    async ({ token }) => {
+      const crew = await team();
+      const as = await token(crew);
+      expect((await whoamiOver(crew.workspace.app, "/mcp", as)).status).toBe(
+        200,
+      );
+      const response = await postMcp(
+        crew.workspace.app,
+        "/mcp",
+        as,
+        toolCall("save_task", {
+          projectId: crew.project.id,
+          title: "Parse the fixtures",
+        }),
+      );
+      expect(response.status).toBe(403);
+      expect(response.headers.get("www-authenticate")).toBe(
+        'Bearer error="insufficient_scope", scope="read write", resource_metadata="https://resolay.test/.well-known/oauth-protected-resource/mcp"',
+      );
+      const tasks = await send(crew.workspace.app, "GET", "/api/v1/tasks", {
+        as: crew.workspace.admin,
+      });
+      expect((tasks.body as { data: unknown[] }).data).toEqual([]);
+    },
+  );
 });
 
 describe("the OAuth metadata documents", () => {

@@ -391,7 +391,7 @@ export function openApiDocument(): ReturnType<
     type: "http",
     scheme: "bearer",
     description:
-      "A personal access token, `rsp_…`, or an agent's access token, `rso_…`, from `POST /oauth/token`.",
+      "A personal access token, `rsp_…`, or an agent's access token, `rso_…`, from `POST /oauth/token`. A person's OAuth access token, also `rso_…`, works only on the MCP endpoint its grant names.",
   });
   registry.registerComponent("securitySchemes", "sessionCookie", {
     type: "apiKey",

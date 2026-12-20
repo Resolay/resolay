@@ -9,7 +9,7 @@
       "bearerAuth": {
         "type": "http",
         "scheme": "bearer",
-        "description": "A personal access token, `rsp_…`, or an agent's access token, `rso_…`, from `POST /oauth/token`."
+        "description": "A personal access token, `rsp_…`, or an agent's access token, `rso_…`, from `POST /oauth/token`. A person's OAuth access token, also `rso_…`, works only on the MCP endpoint its grant names."
       },
       "sessionCookie": {
         "type": "apiKey",
@@ -22228,7 +22228,7 @@
             }
           },
           "401": {
-            "description": "No `Authorization` header, or a bearer that is not a live personal access token or agent access token. The answer carries a `WWW-Authenticate: Bearer` challenge, with `error=\"invalid_token\"` when a credential was presented. A session cookie is never accepted.",
+            "description": "No `Authorization` header, or a bearer that is not a live personal access token, agent access token, or OAuth access token of a grant on `/mcp`. The answer carries `WWW-Authenticate: Bearer realm=\"resolay\", resource_metadata=\"<public url>/.well-known/oauth-protected-resource/mcp\", scope=\"read write\"`, followed by `error=\"invalid_token\"` when a credential was presented. A session cookie is never accepted.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -22238,7 +22238,7 @@
             }
           },
           "403": {
-            "description": "An `Origin` header other than the server's public URL.",
+            "description": "An `Origin` header other than the server's public URL. Or a `tools/call` of a tool that writes by a bearer without the `tasks:write` scope, refused before the tool runs, with `WWW-Authenticate: Bearer error=\"insufficient_scope\", scope=\"read write\", resource_metadata=\"<public url>/.well-known/oauth-protected-resource/mcp\"`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -22347,7 +22347,7 @@
             }
           },
           "401": {
-            "description": "No `Authorization` header, or a bearer that is not a live personal access token or agent access token. The answer carries a `WWW-Authenticate: Bearer` challenge, with `error=\"invalid_token\"` when a credential was presented. A session cookie is never accepted.",
+            "description": "No `Authorization` header, or a bearer that is not a live personal access token, agent access token, or OAuth access token of a grant on `/mcp/readonly`. The answer carries `WWW-Authenticate: Bearer realm=\"resolay\", resource_metadata=\"<public url>/.well-known/oauth-protected-resource/mcp/readonly\", scope=\"read\"`, followed by `error=\"invalid_token\"` when a credential was presented. A session cookie is never accepted.",
             "content": {
               "application/problem+json": {
                 "schema": {
