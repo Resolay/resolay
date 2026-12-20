@@ -27,7 +27,6 @@ import {
   recoveryCodesText,
   refusalOf,
   type ShownTotpStatus,
-  type StoppedEnrollment,
   statusAfter,
   stoppedEnrollments,
   type TwoFactorWrite,
@@ -202,19 +201,21 @@ function UnexpectedRefusal({ refusal }: { refusal: Refusal | null }) {
   ) : null;
 }
 
-function StoppedStep({
-  step,
+export function TwoFactorNotice({
+  message,
+  action,
   onAction,
 }: {
-  step: StoppedEnrollment;
+  message: string;
+  action: string;
   onAction: () => void;
 }) {
-  const action = useFocusOnMount<HTMLButtonElement>();
+  const button = useFocusOnMount<HTMLButtonElement>();
   return (
     <div className="grid gap-4">
-      <FormAlert>{stoppedEnrollments[step].message}</FormAlert>
-      <Button ref={action} variant="primary" onClick={onAction}>
-        {stoppedEnrollments[step].action}
+      <FormAlert>{message}</FormAlert>
+      <Button ref={button} variant="primary" onClick={onAction}>
+        {action}
       </Button>
     </div>
   );
@@ -259,13 +260,18 @@ export function EnrollmentFlow({
       );
     case "expired":
       return (
-        <StoppedStep
-          step="expired"
+        <TwoFactorNotice
+          {...stoppedEnrollments.expired}
           onAction={() => step.onChange({ step: "password" })}
         />
       );
     case "already-on":
-      return <StoppedStep step="already-on" onAction={onAlreadyOn} />;
+      return (
+        <TwoFactorNotice
+          {...stoppedEnrollments["already-on"]}
+          onAction={onAlreadyOn}
+        />
+      );
   }
 }
 

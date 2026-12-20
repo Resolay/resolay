@@ -136,7 +136,13 @@ export function AppShell() {
 
 function TwoFactorBanner() {
   const { data: me } = useSuspenseQuery(meQuery);
-  const { data: totp } = useQuery({ ...totpQuery, enabled: me.breakGlass });
+  const { data: totp } = useQuery({
+    ...totpQuery,
+    enabled: me.breakGlass,
+    refetchInterval: (query) =>
+      showsTwoFactorBanner(me, query.state.data) ? 60_000 : false,
+    refetchIntervalInBackground: false,
+  });
   if (!showsTwoFactorBanner(me, totp)) return null;
   return (
     <Banner>

@@ -23,7 +23,7 @@ import {
 } from "../../auth/sign-in-paths.ts";
 import { one, type Queryable } from "../../db/client.ts";
 import { deactivateActor } from "../../db/deactivation.ts";
-import { lockNotificationFanOut } from "../../db/locks.ts";
+import { lockNotificationFanOut, lockUserAccount } from "../../db/locks.ts";
 import { skipEmailNotYetSent } from "../../db/notifications.ts";
 import { actor, appUser, invite, userTotp } from "../../db/schema.ts";
 import { createUser, toUser, userColumns, usersQuery } from "../../db/users.ts";
@@ -257,6 +257,7 @@ export function registerUserRoutes(
       | { outcome: "updated"; user: User }
     >(db, async (tx) => {
       if (change.deactivated === false) await lockNotificationFanOut(tx);
+      await lockUserAccount(tx, id);
       const [row] = await usersQuery(tx)
         .where(eq(actor.id, id))
         .for("no key update", { of: actor });

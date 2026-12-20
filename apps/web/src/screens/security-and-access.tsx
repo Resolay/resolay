@@ -12,6 +12,7 @@ import {
   scopesHeldBy,
   unlinkIdentityRoute,
 } from "@resolay/schema";
+import { isProblem } from "@resolay/sdk";
 import {
   type QueryClient,
   useMutation,
@@ -68,6 +69,7 @@ import {
   type Heading,
   RecoveryCodes,
   recoveryCodesHeading,
+  TwoFactorNotice,
   useTotpWrite,
   useTwoFactorHold,
 } from "../ui/two-factor.tsx";
@@ -531,26 +533,54 @@ function RegenerateRecoveryCodes({
   onCloseAutoFocus,
 }: TwoFactorDialogProps) {
   const [regenerated, setRegenerated] = useState<string[]>();
+  const queryClient = useQueryClient();
+  const { data: totp } = useSuspenseQuery(totpQuery);
   const hold = useTwoFactorHold();
   const regenerate = useTotpWrite(
     hold,
-    (code: string) =>
-      api.request(regenerateRecoveryCodesRoute, { body: { code } }),
+    async (code: string) => {
+      try {
+        return await api.request(regenerateRecoveryCodesRoute, {
+          body: { code },
+        });
+      } catch (error) {
+        if (isProblem(error, "invalid-credentials")) {
+          await queryClient.invalidateQueries({
+            queryKey: totpQuery.queryKey,
+            exact: true,
+          });
+        }
+        throw error;
+      }
+    },
     {
       issuesRecoveryCodes: true,
       statusAfter: ({ recoveryCodes }, shown) =>
         statusAfter.regenerate(shown, recoveryCodes),
     },
   );
+  const off = !totp.enabled && !regenerate.isPending;
+  const heading =
+    regenerated !== undefined
+      ? recoveryCodesHeading
+      : off
+        ? { title: regenerateHeading.title }
+        : regenerateHeading;
   return (
     <DialogContent
-      {...(regenerated === undefined
-        ? regenerateHeading
-        : recoveryCodesHeading)}
+      {...heading}
       {...hold.dialogEvents}
       onCloseAutoFocus={onCloseAutoFocus}
     >
-      {regenerated === undefined ? (
+      {regenerated !== undefined ? (
+        <RecoveryCodes codes={regenerated} hold={hold} onDone={onDone} />
+      ) : off ? (
+        <TwoFactorNotice
+          message="Two-factor authentication is off."
+          action="Continue"
+          onAction={onDone}
+        />
+      ) : (
         <CodeForm
           accepts="totp"
           refusal={refusalOf("regenerate", regenerate.error)}
@@ -572,8 +602,6 @@ function RegenerateRecoveryCodes({
             Cancel
           </Button>
         </CodeForm>
-      ) : (
-        <RecoveryCodes codes={regenerated} hold={hold} onDone={onDone} />
       )}
     </DialogContent>
   );
