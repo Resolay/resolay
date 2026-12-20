@@ -1,9 +1,11 @@
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
+  readlinkSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -44,6 +46,21 @@ function filesIn(folder: string): string[] {
 
 function manifestOf(folder: string): unknown {
   return JSON.parse(readFileSync(join(folder, manifestName), "utf8"));
+}
+
+function contentsOf(folder: string): Record<string, string> {
+  return Object.fromEntries(
+    readdirSync(folder, { recursive: true, encoding: "utf8" })
+      .sort()
+      .map((path) => {
+        const full = join(folder, path);
+        const entry = lstatSync(full);
+        if (entry.isSymbolicLink())
+          return [path, `link to ${readlinkSync(full)}`];
+        if (entry.isDirectory()) return [path, "folder"];
+        return [path, readFileSync(full, "base64")];
+      }),
+  );
 }
 
 describe("claiming the captures folder", () => {
@@ -99,6 +116,33 @@ describe("claiming the captures folder", () => {
       "readme.txt",
     ]);
     expect(manifestOf(earlier)).toEqual({ files: thisRun });
+  });
+
+  test("refuses, on every attempt, a folder an earlier capture wrote that holds a file this run would write and the manifest does not list, and leaves the folder and its manifest byte for byte as they were", () => {
+    const earlier = join(scratch, "captures");
+    put(earlier, "index.html", "earlier index");
+    put(earlier, "sign-in/desktop-light.png", "earlier capture");
+    put(earlier, "inbox/desktop-light.png", "a reference screenshot");
+    writeFileSync(
+      join(earlier, manifestName),
+      JSON.stringify({ files: ["index.html", "sign-in/desktop-light.png"] }),
+    );
+    const before = contentsOf(earlier);
+    for (const attempt of ["first", "second"]) {
+      expect(
+        () =>
+          claimCapturesFolder(earlier, [...thisRun, "inbox/desktop-light.png"]),
+        `the ${attempt} attempt`,
+      ).toThrow(
+        `${earlier} holds inbox/desktop-light.png, which this run would write`,
+      );
+      expect(contentsOf(earlier), `after the ${attempt} attempt`).toEqual(
+        before,
+      );
+      expect(manifestOf(earlier)).toEqual({
+        files: ["index.html", "sign-in/desktop-light.png"],
+      });
+    }
   });
 
   test("refuses a manifest that lists a path outside the capture layout, and deletes nothing", () => {

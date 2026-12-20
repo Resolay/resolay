@@ -1,4 +1,5 @@
 import {
+  lstatSync,
   mkdirSync,
   readdirSync,
   readFileSync,
@@ -15,11 +16,12 @@ export function capturesFolder(appFolder: string, setting = ""): string {
   return resolve(appFolder, setting || "captures");
 }
 
-function entriesOf(folder: string): string[] | null {
+function onDisk(path: string): boolean {
   try {
-    return readdirSync(folder);
+    lstatSync(path);
+    return true;
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
     throw error;
   }
 }
@@ -36,7 +38,9 @@ function captureFiles(files: unknown, source: string): string[] {
   return files;
 }
 
-function listedIn(manifest: string): string[] {
+function manifestIn(folder: string): string[] | null {
+  const manifest = join(folder, manifestName);
+  if (!onDisk(manifest)) return null;
   let parsed: unknown;
   try {
     parsed = JSON.parse(readFileSync(manifest, "utf8"));
@@ -53,23 +57,27 @@ export function claimCapturesFolder(
   folder: string,
   files: readonly string[],
 ): void {
-  const owned = captureFiles([...files], "The capture run");
-  const entries = entriesOf(folder);
-  if (entries === null) {
-    mkdirSync(folder, { recursive: true });
-  } else if (entries.length > 0) {
-    const manifest = join(folder, manifestName);
-    if (!entries.includes(manifestName)) {
-      throw new Error(
-        `${folder} is neither empty nor a folder an earlier capture wrote, since it holds no ${manifestName}. Set RESOLAY_CAPTURES_DIR to a new or empty folder.`,
-      );
-    }
-    for (const file of listedIn(manifest)) {
-      rmSync(join(folder, file), { force: true });
-    }
+  const wanted = captureFiles([...files], "The capture run");
+  mkdirSync(folder, { recursive: true });
+  const earlier = manifestIn(folder);
+  if (earlier === null && readdirSync(folder).length > 0) {
+    throw new Error(
+      `${folder} is neither empty nor a folder an earlier capture wrote, since it holds no ${manifestName}. Set RESOLAY_CAPTURES_DIR to a new or empty folder.`,
+    );
   }
+  const listed = new Set(earlier);
+  const present = [...new Set([...listed, ...wanted])].filter((file) =>
+    onDisk(join(folder, file)),
+  );
+  const foreign = present.filter((file) => !listed.has(file));
+  if (foreign.length > 0) {
+    throw new Error(
+      `${folder} holds ${foreign.join(", ")}, which this run would write and its ${manifestName} does not list. Move ${foreign.length === 1 ? "it" : "them"} out of the folder, or set RESOLAY_CAPTURES_DIR to a new or empty folder.`,
+    );
+  }
+  for (const file of present) rmSync(join(folder, file));
   writeFileSync(
     join(folder, manifestName),
-    `${JSON.stringify({ files: owned }, null, 2)}\n`,
+    `${JSON.stringify({ files: wanted }, null, 2)}\n`,
   );
 }
