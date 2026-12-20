@@ -35,7 +35,7 @@ test("a member's settings list their account pages and only the projects they ad
     body: { role: "admin" },
   });
   await signIn(page, reader.credentials);
-  await page.goto(`/projects/${administered.key}`);
+  await page.goto(`/teams/${administered.key}`);
   await expect(
     page.getByRole("heading", { name: administered.name, level: 1 }),
   ).toBeVisible();
@@ -55,7 +55,7 @@ test("a member's settings list their account pages and only the projects they ad
           - link "Notifications"
         - listitem:
           - link "Security & access"
-      - heading "Your projects"
+      - heading "Your teams"
       - list:
         - listitem:
           - link "${administered.name}"
@@ -91,7 +91,7 @@ test("a member's settings list their account pages and only the projects they ad
   ).toHaveAttribute("aria-current", "page");
 
   await nav.getByRole("link", { name: administered.name }).click();
-  await expect(page).toHaveURL(`/projects/${administered.key}/settings`);
+  await expect(page).toHaveURL(`/teams/${administered.key}/settings`);
   await expect(
     page.getByRole("region", { name: "Name and key" }),
   ).toBeVisible();
@@ -127,9 +127,9 @@ test("a member's settings list their account pages and only the projects they ad
     await expect(nav).toBeVisible();
   }
 
-  await page.goto(`/projects/${project.key}/settings`);
+  await page.goto(`/teams/${project.key}/settings`);
   await expect(page.getByRole("alert")).toHaveText(
-    "Only project admins and workspace admins manage this project's settings.",
+    "Only team admins and workspace admins manage this team's settings.",
   );
   await expect(page.getByRole("region", { name: "Name and key" })).toHaveCount(
     0,
@@ -141,7 +141,7 @@ test("a workspace admin's settings add Administration > Workspace, Members, Secu
 }) => {
   const { project } = await workspace();
   await signIn(page, admin);
-  await page.goto(`/projects/${project.key}?view=board`);
+  await page.goto(`/teams/${project.key}?view=board`);
   await expect(
     page.getByRole("heading", { name: project.name, level: 1 }),
   ).toBeVisible();
@@ -153,7 +153,7 @@ test("a workspace admin's settings add Administration > Workspace, Members, Secu
   await expect(nav.getByRole("heading")).toHaveText([
     "Account",
     "Administration",
-    "Your projects",
+    "Your teams",
   ]);
   await expect(nav.getByRole("list").nth(1).getByRole("link")).toHaveText([
     "Workspace",
@@ -173,7 +173,7 @@ test("a workspace admin's settings add Administration > Workspace, Members, Secu
     ["API", "/settings/api", "API"],
     ["Applications", "/settings/applications", "Applications"],
     ["Audit log", "/settings/audit-log", "Audit log"],
-    [project.name, `/projects/${project.key}/settings`, "Settings"],
+    [project.name, `/teams/${project.key}/settings`, "Settings"],
     ["Notifications", "/settings/notifications", "Notifications"],
   ] as const) {
     const link = nav.getByRole("link", { name, exact: true });
@@ -191,7 +191,7 @@ test("a workspace admin's settings add Administration > Workspace, Members, Secu
   ).toBeVisible();
 
   await nav.getByRole("link", { name: "Back to app" }).click();
-  await expect(page).toHaveURL(`/projects/${project.key}?view=board`);
+  await expect(page).toHaveURL(`/teams/${project.key}?view=board`);
   await expect(page.getByRole("navigation", { name: "Main" })).toBeVisible();
   await expect(nav).toHaveCount(0);
 });
@@ -247,7 +247,7 @@ test("below 768 pixels a deep settings URL opens as it is, a Settings control sh
 
   await control.click();
   await nav.getByRole("link", { name: project.name, exact: true }).click();
-  await expect(page).toHaveURL(`/projects/${project.key}/settings`);
+  await expect(page).toHaveURL(`/teams/${project.key}/settings`);
   await expect(page.getByRole("region", { name: "Statuses" })).toBeVisible();
   await expectNoHorizontalScroll(page);
   const name = await page.getByLabel("Name", { exact: true }).boundingBox();

@@ -114,7 +114,7 @@ describe("problems", () => {
   test("a missing project comes before a blank title", () => {
     const missing = missingFields({ ...emptyDraft, title: "  " });
     expect(missing).toEqual({
-      projectId: "Choose a project.",
+      projectId: "Choose a team.",
       title: "Enter a title.",
     });
     expect(firstProblem(missing)).toBe("projectId");

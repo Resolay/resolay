@@ -86,6 +86,12 @@ test("an admin creates a webhook to a local receiver and sees its signing secret
     const webhooks = page.getByRole("region", { name: "Webhooks" });
     await webhooks.getByRole("button", { name: "New webhook" }).click();
     const form = page.getByRole("form", { name: "New webhook" });
+    await expect(form.getByRole("group", { name: "Teams" })).toBeVisible();
+    await expect(
+      form.getByText(
+        "None checked sends the events of every team, and events outside teams.",
+      ),
+    ).toBeVisible();
     await form.getByRole("textbox", { name: "Label" }).fill(label);
     await form.getByRole("textbox", { name: "URL" }).fill(url);
     await form.getByRole("checkbox", { name: /^Tasks / }).check();

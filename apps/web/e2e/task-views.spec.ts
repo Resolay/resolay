@@ -790,7 +790,7 @@ test("an empty project opens New task with the project selected, an empty board 
   await expect(create).toBeVisible();
   await create.click();
   const dialog = page.getByRole("dialog", { name: "New task", exact: true });
-  await expect(dialog.getByLabel("Project", { exact: true })).toHaveValue(
+  await expect(dialog.getByLabel("Team", { exact: true })).toHaveValue(
     empty.id,
   );
   await page.keyboard.press("Escape");

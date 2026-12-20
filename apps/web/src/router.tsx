@@ -61,11 +61,6 @@ import {
   OAuthClientSettings,
 } from "./screens/oauth-clients.tsx";
 import { OAuthConsentScreen } from "./screens/oauth-consent.tsx";
-import { loadProject, ProjectScreen } from "./screens/project.tsx";
-import {
-  loadProjectSettings,
-  ProjectSettingsScreen,
-} from "./screens/project-settings.tsx";
 import { Pending, RouteError } from "./screens/route-error.tsx";
 import {
   type LinkResultSearch,
@@ -76,6 +71,11 @@ import { SetupScreen } from "./screens/setup.tsx";
 import { SignInScreen } from "./screens/sign-in.tsx";
 import { SignInLinkScreen } from "./screens/sign-in-link.tsx";
 import { loadTask, TaskScreen } from "./screens/task.tsx";
+import { loadProject, ProjectScreen } from "./screens/team.tsx";
+import {
+  loadProjectSettings,
+  ProjectSettingsScreen,
+} from "./screens/team-settings.tsx";
 import {
   ApiSettingsScreen,
   loadApiSettings,
@@ -271,18 +271,17 @@ const inboxRoute = createRoute({
 
 const projectRoute = createRoute({
   getParentRoute: () => appRoute,
-  path: "/projects/$key",
+  path: "/teams/$key",
   validateSearch: (search: Record<string, unknown>): { view?: Layout } =>
     search.view === "board" || search.view === "list"
       ? { view: search.view }
       : {},
-  beforeLoad: async ({ context: { queryClient }, params, search }) => {
+  beforeLoad: async ({ context: { queryClient }, params, location }) => {
     const project = await findProject(queryClient, params.key);
     if (project !== undefined && project.key !== params.key) {
       throw redirect({
-        to: "/projects/$key",
-        params: { key: project.key },
-        search,
+        href: `/teams/${encodeURIComponent(project.key)}${location.searchStr}`,
+        replace: true,
       });
     }
     return { project };
@@ -302,6 +301,17 @@ const projectRoute = createRoute({
   },
 });
 
+const legacyProjectRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/projects/$key",
+  beforeLoad: ({ params, location }) => {
+    throw redirect({
+      href: `/teams/${encodeURIComponent(params.key)}${location.searchStr}`,
+      replace: true,
+    });
+  },
+});
+
 const settingsRoute = createRoute({
   getParentRoute: () => appRoute,
   id: "settings",
@@ -309,13 +319,13 @@ const settingsRoute = createRoute({
 
 const projectSettingsRoute = createRoute({
   getParentRoute: () => settingsRoute,
-  path: "/projects/$key/settings",
-  beforeLoad: async ({ context: { queryClient }, params }) => {
+  path: "/teams/$key/settings",
+  beforeLoad: async ({ context: { queryClient }, params, location }) => {
     const project = await findProject(queryClient, params.key);
     if (project !== undefined && project.key !== params.key) {
       throw redirect({
-        to: "/projects/$key/settings",
-        params: { key: project.key },
+        href: `/teams/${encodeURIComponent(project.key)}/settings${location.searchStr}`,
+        replace: true,
       });
     }
     return { project };
@@ -329,6 +339,17 @@ const projectSettingsRoute = createRoute({
     return (
       <ProjectSettingsScreen projectId={projectSettingsRoute.useLoaderData()} />
     );
+  },
+});
+
+const legacyProjectSettingsRoute = createRoute({
+  getParentRoute: () => settingsRoute,
+  path: "/projects/$key/settings",
+  beforeLoad: ({ params, location }) => {
+    throw redirect({
+      href: `/teams/${encodeURIComponent(params.key)}/settings${location.searchStr}`,
+      replace: true,
+    });
   },
 });
 
@@ -513,6 +534,7 @@ const routeTree = rootRoute.addChildren([
     ]),
     inboxRoute,
     projectRoute,
+    legacyProjectRoute,
     taskRoute,
     agentsRoute,
     settingsRoute.addChildren([
@@ -531,6 +553,7 @@ const routeTree = rootRoute.addChildren([
       agentRoute,
       auditLogRoute,
       projectSettingsRoute,
+      legacyProjectSettingsRoute,
       unknownSettingsRoute,
     ]),
   ]),

@@ -100,7 +100,7 @@ export type ComposeProblems = Partial<Record<ComposeField, string>>;
 
 export function missingFields(draft: ComposeDraft): ComposeProblems {
   return {
-    ...(draft.projectId === null ? { projectId: "Choose a project." } : {}),
+    ...(draft.projectId === null ? { projectId: "Choose a team." } : {}),
     ...(draft.title.trim() === "" ? { title: "Enter a title." } : {}),
   };
 }

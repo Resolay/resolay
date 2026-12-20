@@ -348,18 +348,18 @@ function ProjectNav() {
         onClick={() => setExpanded(!expanded)}
         className={`${sidebarHeading} gap-1 rounded-md hover:bg-hover hover:text-ink`}
       >
-        Projects
+        Teams
         <Chevron className={expanded ? "" : "-rotate-90"} />
       </button>
       <div id={groupId} hidden={!expanded}>
         {projects.length === 0 ? (
-          <p className="px-2 py-1 text-xs text-ink-muted">No projects yet</p>
+          <p className="px-2 py-1 text-xs text-ink-muted">No teams yet</p>
         ) : (
           <ul className="grid gap-px">
             {projects.map((project) => (
               <li key={project.id}>
                 <Link
-                  to="/projects/$key"
+                  to="/teams/$key"
                   params={{ key: project.key }}
                   className={sidebarItem}
                 >
@@ -455,11 +455,11 @@ function SettingsNav({ backToApp }: { backToApp: AppPage }) {
           </SettingsSection>
         ) : null}
         {managed.length === 0 ? null : (
-          <SettingsSection title="Your projects">
+          <SettingsSection title="Your teams">
             {managed.map((project) => (
               <li key={project.id}>
                 <Link
-                  to="/projects/$key/settings"
+                  to="/teams/$key/settings"
                   params={{ key: project.key }}
                   className={sidebarItem}
                 >
