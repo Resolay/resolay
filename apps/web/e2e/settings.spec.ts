@@ -112,6 +112,7 @@ test("a member sees only account pages and administered projects, hides Administ
           level: 1,
         }),
       ).toBeVisible({ timeout: 15_000 });
+      await expect(adminPage).toHaveURL(detail.url);
     }
   } finally {
     await adminContext.close();
@@ -184,8 +185,9 @@ test("a member sees only account pages and administered projects, hides Administ
   await expect(commands.first()).toBeVisible();
   await expect(commands.filter({ hasText: "Go to Settings" })).toHaveCount(1);
   await expect(
-    palette.getByRole("option", {
-      name: /^Go to (Workspace|Members|Security|Agents|Webhooks|OAuth clients|Audit log|Administration)$/,
+    commands.filter({
+      hasText:
+        /Workspace|Members|Security|Agents|Webhooks|OAuth clients|Audit log|Administration/,
     }),
   ).toHaveCount(0);
   await commands.filter({ hasText: "Go to Settings" }).click();
@@ -218,6 +220,7 @@ test("a member sees only account pages and administered projects, hides Administ
     ).toBeVisible();
     await page.waitForLoadState("networkidle");
     await expect(nav).toBeVisible();
+    await expect(page).toHaveURL(refused);
   }
   expect(adminOnlyApiRequests).toEqual([]);
 
