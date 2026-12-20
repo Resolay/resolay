@@ -196,14 +196,17 @@ const serializer: MarkdownSerializer = new MarkdownSerializer(
         return;
       }
       const previous = index > 0 ? parent.child(index - 1) : null;
+      const previousText = previous?.textContent ?? "";
       const escapeLeadingAt =
         text.startsWith("@") &&
         previous?.isInline === true &&
-        previous.marks.some((mark) => mark.type.name === "link");
+        previous.marks.some((mark) => mark.type.name === "link") &&
+        /[\w@.-]$/.test(previousText);
       let start = 0;
       if (escapeLeadingAt) {
-        state.text("&#64;", false);
-        start = 1;
+        const leadingAtCount = /^@+/.exec(text)?.[0].length ?? 0;
+        state.text("&#64;".repeat(leadingAtCount), false);
+        start = leadingAtCount;
       }
       for (const match of tokenizer.linkify.match(text) ?? []) {
         if (safeHref(match.url) === null) continue;

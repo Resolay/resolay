@@ -92,3 +92,56 @@ test("an autolink with an entity-shaped query round-trips", () => {
   const doc = paragraph(schema.text(href, [marks.link.create({ href })]));
   expect(parseMarkdown(serializeMarkdown(doc)).toJSON()).toEqual(doc.toJSON());
 });
+
+const serverMentionPattern = /(?<![\w@.-])@([a-z0-9][a-z0-9_-]{0,38})/gi;
+
+const linkedLabel = (text: string) =>
+  schema.text(text, [marks.link.create({ href: "/x" })]);
+
+const expectedAfterLink = (
+  label: string,
+  following: Node,
+  mention: Node | null = null,
+) =>
+  paragraph(
+    linkedLabel(label),
+    ...(mention ? [mention, following] : [following]),
+  );
+
+test.each([
+  {
+    name: "a link ending in a mention boundary keeps the following mention",
+    label: "Ask ",
+    following: "@ada for review",
+    saved: "[Ask ](/x)@ada for review",
+    expected: expectedAfterLink(
+      "Ask ",
+      schema.text(" for review"),
+      nodes.mention.create({ handle: "ada" }),
+    ),
+    serverMentions: ["ada"],
+  },
+  {
+    name: "a link ending in a word character escapes every leading at-sign",
+    label: "foo",
+    following: "@@ada",
+    saved: "[foo](/x)&#64;&#64;ada",
+    expected: expectedAfterLink("foo", schema.text("@@ada")),
+    serverMentions: [],
+  },
+  {
+    name: "a link ending in a word character keeps an email-shaped suffix plain",
+    label: "person",
+    following: "@ada.example",
+    saved: "[person](/x)&#64;ada.example",
+    expected: expectedAfterLink("person", schema.text("@ada.example")),
+    serverMentions: [],
+  },
+])("$name", ({ label, following, saved, expected, serverMentions }) => {
+  const source = paragraph(linkedLabel(label), schema.text(following));
+  expect(serializeMarkdown(source)).toBe(saved);
+  expect(parseMarkdown(saved).toJSON()).toEqual(expected.toJSON());
+  expect(
+    [...saved.matchAll(serverMentionPattern)].map(([, handle]) => handle),
+  ).toEqual(serverMentions);
+});
