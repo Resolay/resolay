@@ -221,6 +221,8 @@ test("an agent's access token list shows prefix, scopes, created, expires and la
   }
 
   await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.getByRole("button", { name: "Settings" })).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "Settings" })).toBeHidden();
   await expect(table).toBeVisible();
   await expectNoHorizontalScroll(page);
 });
