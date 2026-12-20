@@ -164,3 +164,73 @@ export async function expectExpiredClaimIgnored(
     },
   ]);
 }
+
+export async function expectLeaseExpiresWhileBlocked(
+  workspace: Workspace,
+  table: DeliveryTable,
+  receiver: Receiver,
+  operation: "renewal" | number,
+): Promise<void> {
+  const deps = dispatcherFor(workspace);
+  await fanOut(deps.db);
+  const renewal = operation === "renewal";
+  await workspace.pool.query(`
+    CREATE FUNCTION shorten_lease() RETURNS trigger LANGUAGE plpgsql AS $body$
+    BEGIN
+      NEW.next_attempt_at := clock_timestamp() + interval '1 second';
+      RETURN NEW;
+    END $body$;
+    CREATE TRIGGER shorten_lease BEFORE UPDATE ON ${table}
+      FOR EACH ROW WHEN (OLD.next_attempt_at ${renewal ? "<=" : ">"} now() AND NEW.attempt = OLD.attempt)
+      EXECUTE FUNCTION shorten_lease();`);
+
+  const holder = await heldTransaction(workspace);
+  const lockDelivery = async () => {
+    await holder.query(`SELECT 1 FROM ${table} FOR UPDATE`);
+  };
+  const gate = renewal ? await heldTransaction(workspace) : null;
+  if (gate) {
+    await gate.query("LOCK TABLE event IN ACCESS EXCLUSIVE MODE");
+  } else if (typeof operation === "number") {
+    receiver.respondWith([{ status: operation, beforeReplying: lockDelivery }]);
+  }
+  const sending = sendDue(deps);
+  settledBeforeTeardown(sending);
+  if (gate) {
+    await untilWaitingOnALock(workspace, {
+      waiters: [sending],
+      blockedBy: gate.pid,
+    });
+    await lockDelivery();
+    await gate.end("ROLLBACK");
+  }
+  await untilWaitingOnALock(workspace, {
+    waiters: [sending],
+    blockedBy: holder.pid,
+  });
+  const { rows } = await workspace.pool.query(
+    `SELECT next_attempt_at::text, next_attempt_at > clock_timestamp() AS live FROM ${table}`,
+  );
+  expect(rows).toMatchObject([{ live: true }]);
+  await holder.query(`SELECT pg_sleep_until(next_attempt_at) FROM ${table}`);
+  await holder.end("ROLLBACK");
+  expect(await sending).toBe(1);
+  expect(receiver.received).toHaveLength(renewal ? 0 : 1);
+  expect(
+    (
+      await workspace.pool.query(
+        `SELECT state, attempt, last_status, last_error, next_attempt_at::text,
+            next_attempt_at <= clock_timestamp() AS expired FROM ${table}`,
+      )
+    ).rows,
+  ).toEqual([
+    {
+      state: "pending",
+      attempt: 0,
+      last_status: null,
+      last_error: null,
+      next_attempt_at: rows[0].next_attempt_at,
+      expired: true,
+    },
+  ]);
+}

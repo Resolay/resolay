@@ -348,13 +348,36 @@ const chatPingQueue: Queue = {
 
 type EmailPass = DispatcherDependencies & { email: EmailDelivery };
 
+function deliveryKey(queue: Queue, delivery: ClaimedDelivery) {
+  return and(
+    eq(queue.ownerIdColumn, delivery.owner_id),
+    eq(queue.keyColumn, Number(delivery.key)),
+  );
+}
+
+function withDeliveryLock<Result>(
+  db: Queryable,
+  queue: Queue,
+  delivery: ClaimedDelivery,
+  write: (tx: Transaction) => Promise<Result>,
+): Promise<Result> {
+  const lockAndWrite = async (tx: Transaction) => {
+    await tx
+      .select({ key: queue.keyColumn })
+      .from(queue.deliveries)
+      .where(deliveryKey(queue, delivery))
+      .for("update");
+    return write(tx);
+  };
+  return "$client" in db ? db.transaction(lockAndWrite) : lockAndWrite(db);
+}
+
 function stillClaimedBy(
   queue: Queue,
   delivery: ClaimedDelivery,
 ): SQL | undefined {
   return and(
-    eq(queue.ownerIdColumn, delivery.owner_id),
-    eq(queue.keyColumn, Number(delivery.key)),
+    deliveryKey(queue, delivery),
     eq(queue.deliveries.state, "pending"),
     sql`${queue.deliveries.nextAttemptAt} = ${delivery.claimed_until}::timestamptz`,
     queue === emailQueue
@@ -368,13 +391,17 @@ async function renewClaimForSend(
   queue: Queue,
   delivery: ClaimedDelivery,
 ): Promise<boolean> {
-  const [renewed] = await db
-    .update(queue.deliveries)
-    .set({
-      nextAttemptAt: sql`clock_timestamp() + make_interval(secs => ${claimLeaseSeconds})`,
-    })
-    .where(stillClaimedBy(queue, delivery))
-    .returning({ until: sql<string>`${queue.deliveries.nextAttemptAt}::text` });
+  const [renewed] = await withDeliveryLock(db, queue, delivery, (tx) =>
+    tx
+      .update(queue.deliveries)
+      .set({
+        nextAttemptAt: sql`clock_timestamp() + make_interval(secs => ${claimLeaseSeconds})`,
+      })
+      .where(stillClaimedBy(queue, delivery))
+      .returning({
+        until: sql<string>`${queue.deliveries.nextAttemptAt}::text`,
+      }),
+  );
   if (!renewed) return false;
   delivery.claimed_until = renewed.until;
   return true;
@@ -670,10 +697,15 @@ async function setDelivery(
   delivery: ClaimedDelivery,
   values: DeliveryColumns,
 ): Promise<boolean> {
-  const { rowCount } = await db
-    .update(queue.deliveries)
-    .set(values)
-    .where(stillClaimedBy(queue, delivery));
+  const write = async (writer: Queryable) =>
+    writer
+      .update(queue.deliveries)
+      .set(values)
+      .where(stillClaimedBy(queue, delivery));
+  const { rowCount } =
+    queue === emailQueue
+      ? await write(db)
+      : await withDeliveryLock(db, queue, delivery, write);
   return rowCount === 1;
 }
 

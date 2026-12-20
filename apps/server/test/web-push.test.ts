@@ -25,6 +25,7 @@ import { parseSecretKey, type SecretKey } from "../src/secret-box.ts";
 import { dispatcherFor, publicUrl } from "./client.ts";
 import {
   expectExpiredClaimIgnored,
+  expectLeaseExpiresWhileBlocked,
   expectLostClaimBeforeSend,
   expectLostClaimDuringSend,
   expectReceiverLockedFirst,
@@ -148,6 +149,20 @@ describe("the push service's answer", () => {
     }
     return team;
   }
+
+  test.each(["push_delivery", "push_test"] as const)(
+    "a 410 locks the receiver then %s and ignores a lease that expired while blocked",
+    async (table) => {
+      const { workspace, bob } = await onePush(table);
+      await expectLeaseExpiresWhileBlocked(
+        workspace,
+        table,
+        workspace.pushService,
+        410,
+      );
+      expect(await subscriptionsOf(workspace, bob.credentials)).toHaveLength(1);
+    },
+  );
 
   test.each(["push_delivery", "push_test"] as const)(
     "gone replies lock the subscription before %s so deletion can cascade",
