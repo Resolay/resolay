@@ -13,6 +13,12 @@ import {
 } from "@resolay/schema";
 import { sql } from "drizzle-orm";
 import { expect } from "vitest";
+import {
+  type Access,
+  grantScopesOf,
+  tokenScopesOf,
+} from "../src/auth/oauth/access.ts";
+import { accessTokenLifetimeSeconds } from "../src/auth/oauth/grants.ts";
 import { prepareSetup } from "../src/auth/setup.ts";
 import { freshToken } from "../src/auth/tokens.ts";
 import { createAgent } from "../src/db/agents.ts";
@@ -269,7 +275,7 @@ export async function oauthToken(
     clientId = randomBytes(16).toString("hex"),
   }: {
     resource?: McpEndpoint;
-    access?: "full" | "read";
+    access?: Access;
     clientId?: string;
   } = {},
 ): Promise<OAuthToken> {
@@ -290,7 +296,7 @@ export async function oauthToken(
         userId,
         clientId,
         resource,
-        scopes: access === "full" ? ["read", "write"] : ["read"],
+        scopes: grantScopesOf[access],
       })
       .returning({ id: oauthGrant.id }),
   );
@@ -300,9 +306,8 @@ export async function oauthToken(
     kind: "human",
     actorId: userId,
     grantId: grant.id,
-    scopes:
-      access === "full" ? ["read", "tasks:write", "comments:write"] : ["read"],
-    expiresAt: sql`now() + interval '24 hours'`,
+    scopes: tokenScopesOf[access],
+    expiresAt: sql`now() + make_interval(secs => ${accessTokenLifetimeSeconds})`,
   });
   return { kind: "token", secret, grantId: grant.id, clientId };
 }
