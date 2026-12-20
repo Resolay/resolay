@@ -1,12 +1,25 @@
-import { readdirSync, readFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import {
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test } from "vitest";
+import { parse } from "yaml";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
-const workflow = readFileSync(join(root, ".github/workflows/docs.yml"), "utf8");
+const workflow = parse(
+  readFileSync(join(root, ".github/workflows/docs.yml"), "utf8"),
+);
+const deployCondition =
+  "(github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')))";
 
-test("the assets-only Worker serves the custom domain and VitePress output", () => {
+test("the assets-only Worker serves the custom domain with default HTML handling", () => {
   const file = join(root, "docs/wrangler.jsonc");
   const config = JSON.parse(readFileSync(file, "utf8"));
   expect(config.account_id).toBeUndefined();
@@ -20,47 +33,43 @@ test("the assets-only Worker serves the custom domain and VitePress output", () 
     join(root, "docs/.vitepress/dist"),
   );
   expect(config.assets.not_found_handling).toBe("404-page");
+  expect(config.assets.html_handling ?? "auto-trailing-slash").toBe(
+    "auto-trailing-slash",
+  );
 });
 
-test("the deploy job checks release commits before work and gates each deploy step", () => {
-  expect(workflow).toContain(
-    "    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'release'",
+test("main and version tag pushes deploy the build artifact in a queued fixed group", () => {
+  expect(workflow.on).toEqual({
+    push: { branches: ["main"], tags: ["v*"] },
+    pull_request: null,
+  });
+  expect(workflow.jobs.deploy.if).toBe(deployCondition);
+  expect(workflow.jobs.deploy.needs).toBe("build");
+  expect(workflow.jobs.deploy.concurrency).toEqual({
+    group: "docs-deploy",
+    "cancel-in-progress": false,
+    queue: "max",
+  });
+  const upload = workflow.jobs.build.steps.find((step: { uses?: string }) =>
+    step.uses?.startsWith("actions/upload-artifact@"),
   );
-  const deploy = workflow.split("\n  deploy:\n")[1] ?? "";
-  expect(deploy).toContain(
-    "    steps:\n      - uses: actions/checkout@v7\n        with:\n          persist-credentials: false\n          fetch-depth: 0\n      - name: A release deploys only while its commit is the tip of main\n        id: release-check",
+  const download = workflow.jobs.deploy.steps.find((step: { uses?: string }) =>
+    step.uses?.startsWith("actions/download-artifact@"),
   );
-  expect(deploy).toContain("git fetch --no-tags origin main");
-  expect(deploy).toContain('"$(git rev-parse FETCH_HEAD)" != "$GITHUB_SHA"');
-  expect(deploy).toContain("::notice::");
-  const steps = deploy.split("\n      - ").slice(1);
-  const releaseCheckIndex = steps.findIndex((step) =>
-    step.startsWith(
-      "name: A release deploys only while its commit is the tip of main",
-    ),
-  );
-  expect(releaseCheckIndex).toBe(1);
-  const deployStepNames = steps
-    .slice(releaseCheckIndex + 1)
-    .map((step) => step.split("\n")[0]);
-  expect(deployStepNames).toEqual([
-    "uses: actions/setup-node@v7",
-    "run: npm install --global pnpm@12.26.0",
-    "run: pnpm install --frozen-lockfile",
-    "uses: actions/download-artifact@v7",
-    "name: Deploy documentation",
-  ]);
-  for (const step of steps.slice(releaseCheckIndex + 1)) {
-    expect(step).toContain("if: steps.release-check.outputs.deploy == 'true'");
-  }
+  expect(upload.if).toBe(deployCondition);
+  expect(upload.with.name).toBe(download.with.name);
+  expect(upload.with.path).toBe(download.with.path);
 });
 
 test("the build job dry-runs Wrangler without secrets", () => {
-  const build = workflow.split("\n  deploy:\n")[0] ?? "";
-  expect(build).toContain(
-    "pnpm exec wrangler deploy --dry-run --config docs/wrangler.jsonc",
-  );
-  expect(build).not.toContain("secrets.");
+  expect(JSON.stringify(workflow.jobs.build)).not.toContain("secrets.");
+  expect(
+    workflow.jobs.build.steps.some(
+      (step: { run?: string }) =>
+        step.run ===
+        "pnpm exec wrangler deploy --dry-run --config docs/wrangler.jsonc",
+    ),
+  ).toBe(true);
 });
 
 function filesUnder(path: string): string[] {
@@ -70,21 +79,77 @@ function filesUnder(path: string): string[] {
   });
 }
 
-test("Cloudflare secrets appear only in the deploy step environment", () => {
-  const deployStep =
-    workflow.split("      - name: Deploy documentation\n")[1] ?? "";
-  const expected = [
-    `          CLOUDFLARE_API_TOKEN: \${{ secrets.CLOUDFLARE_API_TOKEN }}`,
-    `          CLOUDFLARE_ACCOUNT_ID: \${{ secrets.CLOUDFLARE_ACCOUNT_ID }}`,
-  ];
-  for (const line of expected) expect(deployStep).toContain(line);
-  const references = filesUnder(join(root, ".github")).flatMap((file) =>
-    readFileSync(file, "utf8")
-      .split("\n")
-      .filter((line) => /secrets\.CLOUDFLARE_(API_TOKEN|ACCOUNT_ID)/.test(line))
-      .map((line) => [file, line]),
+test("Cloudflare secrets occur only in the deploy script step environment", () => {
+  const files = filesUnder(join(root, ".github"));
+  const references = files.flatMap((file) =>
+    [
+      ...readFileSync(file, "utf8").matchAll(
+        /secrets\.CLOUDFLARE_(?:API_TOKEN|ACCOUNT_ID)/g,
+      ),
+    ].map((match) => [file, match[0]]),
   );
-  expect(references).toEqual(
-    expected.map((line) => [join(root, ".github/workflows/docs.yml"), line]),
+  const file = join(root, ".github/workflows/docs.yml");
+  expect(references).toEqual([
+    [file, "secrets.CLOUDFLARE_API_TOKEN"],
+    [file, "secrets.CLOUDFLARE_ACCOUNT_ID"],
+  ]);
+  const steps = Object.values(workflow.jobs).flatMap(
+    (job) => (job as { steps: Record<string, unknown>[] }).steps,
   );
+  const secretSteps = steps.filter((step) =>
+    /secrets\.CLOUDFLARE_(?:API_TOKEN|ACCOUNT_ID)/.test(JSON.stringify(step)),
+  );
+  expect(secretSteps).toHaveLength(1);
+  expect(secretSteps[0]?.run).toBe("bash scripts/deploy-docs.sh");
+  expect(secretSteps[0]?.env).toEqual({
+    WRANGLER_SEND_METRICS: "false",
+    CLOUDFLARE_API_TOKEN: `\${{ secrets.CLOUDFLARE_API_TOKEN }}`,
+    CLOUDFLARE_ACCOUNT_ID: `\${{ secrets.CLOUDFLARE_ACCOUNT_ID }}`,
+  });
+});
+
+test("deployment checks the current main tip and propagates deploy failures", () => {
+  const temp = mkdtempSync(join(tmpdir(), "docs-deploy-"));
+  try {
+    const origin = join(temp, "origin.git");
+    const repo = join(temp, "repo");
+    execFileSync("git", ["init", "--bare", origin]);
+    execFileSync("git", ["init", "-b", "main", repo]);
+    const git = (...args: string[]) =>
+      execFileSync("git", args, { cwd: repo, encoding: "utf8" }).trim();
+    git("config", "user.name", "Test");
+    git("config", "user.email", "test@example.com");
+    git("remote", "add", "origin", origin);
+    writeFileSync(join(repo, "file"), "first");
+    git("add", "file");
+    git("commit", "-m", "first");
+    git("push", "origin", "main");
+    const first = git("rev-parse", "HEAD");
+    const marker = join(temp, "marker");
+    const run = (sha: string, command: string) =>
+      spawnSync("bash", [join(root, "scripts/deploy-docs.sh")], {
+        cwd: repo,
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          GITHUB_SHA: sha,
+          DOCS_DEPLOY_COMMAND: command,
+          MARKER: marker,
+        },
+      });
+    const current = run(first, 'touch "$MARKER"');
+    expect(current.status).toBe(0);
+    expect(readFileSync(marker, "utf8")).toBe("");
+    rmSync(marker);
+    writeFileSync(join(repo, "file"), "second");
+    git("commit", "-am", "second");
+    git("push", "origin", "main");
+    const stale = run(first, 'touch "$MARKER"');
+    expect(stale.status).toBe(0);
+    expect(stale.stdout).toContain("::notice::");
+    expect(() => readFileSync(marker)).toThrow();
+    expect(run(git("rev-parse", "HEAD"), "exit 42").status).toBe(42);
+  } finally {
+    rmSync(temp, { recursive: true, force: true });
+  }
 });

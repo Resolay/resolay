@@ -239,7 +239,7 @@ jobs:
               `      --certificate-identity ${repository}/.github/workflows/release.yml@refs/tags/${tag} \\`,
               "      --certificate-oidc-issuer https://token.actions.githubusercontent.com",
               "",
-              `[Verifying images](https://docs.resolay.com/verifying-images) shows how to read the SBOM and the provenance of each platform.`,
+              `[Verifying images](${repository}/blob/${tag}/docs/verifying-images.md) shows how to read the SBOM and the provenance of each platform.`,
             ].join("\n");
             const releases = await github.paginate(github.rest.repos.listReleases, { owner, repo, per_page: 100 });
             const matching = releases.filter((release) => release.tag_name === tag);

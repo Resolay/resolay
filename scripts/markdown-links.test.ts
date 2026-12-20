@@ -140,6 +140,7 @@ function canonicalPublicDocumentationLink(link: string): boolean {
   if (
     url.origin !== "https://docs.resolay.com" ||
     path.includes("//") ||
+    path.split("/").at(-1) === "index" ||
     /\.(?:md|html)/i.test(path)
   ) {
     return false;
@@ -162,9 +163,17 @@ function canonicalPublicDocumentationLink(link: string): boolean {
   }
 }
 
+function extractPublicDocumentationLinks(content: string): string[] {
+  return (
+    content.match(/https:\/\/docs\.resolay\.com(?:[/#][^\s)"'<>`\\$]*)?/g) ?? []
+  );
+}
+
 test.each([
   { link: publicDocumentationOrigin, accepted: true },
   { link: `${publicDocumentationOrigin}/index`, accepted: false },
+  { link: `${publicDocumentationOrigin}/sso/index`, accepted: false },
+  { link: `${publicDocumentationOrigin}#x`, accepted: false },
   { link: `${publicDocumentationOrigin}/sso//`, accepted: false },
   { link: `${publicDocumentationOrigin}/sso`, accepted: false },
   {
@@ -191,6 +200,7 @@ test.each([
 ])(
   "public documentation link $link is accepted: $accepted",
   ({ link, accepted }) => {
+    expect(extractPublicDocumentationLinks(link)).toEqual([link]);
     expect(canonicalPublicDocumentationLink(link)).toBe(accepted);
   },
 );
@@ -198,9 +208,7 @@ test.each([
 test("public documentation links reach a canonical page and its heading", () => {
   const broken = publicDocumentationFiles.flatMap((file) => {
     const content = readFileSync(join(repository, file), "utf8");
-    const links =
-      content.match(/https:\/\/docs\.resolay\.com(?:\/[^\s)"'<>`\\$]*)?/g) ??
-      [];
+    const links = extractPublicDocumentationLinks(content);
     return links
       .filter((link) => {
         return !canonicalPublicDocumentationLink(link.replace(/[.,;]$/, ""));
