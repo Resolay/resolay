@@ -32,11 +32,16 @@ export function TeamCreateDialog({
   const [submitted, setSubmitted] = useState(false);
   const nameRef = useRef<HTMLInputElement>(null);
   const keyRef = useRef<HTMLInputElement>(null);
+  const submitting = useRef(false);
   const create = useMutation({
     mutationFn: (body: { name: string; key: ProjectKey }) =>
       api.request(createProjectRoute, { body }),
     onSuccess: async (team) => {
       await queryClient.invalidateQueries({ queryKey: projectsQuery.queryKey });
+      queryClient.setQueryData(projectsQuery.queryKey, (teams) => [
+        ...(teams ?? []).filter((existing) => existing.id !== team.id),
+        team,
+      ]);
       onCreated(team.key);
     },
     onError: (error) => {
@@ -44,6 +49,9 @@ export function TeamCreateDialog({
       if (isProblem(error, "project-key-taken") || errorAt(errors, "/key"))
         keyRef.current?.focus();
       else if (errorAt(errors, "/name")) nameRef.current?.focus();
+    },
+    onSettled: () => {
+      submitting.current = false;
     },
   });
   const errors = fieldErrors(create.error);
@@ -61,7 +69,7 @@ export function TeamCreateDialog({
         : undefined));
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (create.isPending) return;
+    if (submitting.current) return;
     setSubmitted(true);
     const parsedName = ProjectName.safeParse(name);
     const parsedKey = ProjectKey.safeParse(key);
@@ -73,6 +81,7 @@ export function TeamCreateDialog({
       keyRef.current?.focus();
       return;
     }
+    submitting.current = true;
     create.mutate({ name: parsedName.data, key: parsedKey.data });
   }
   return (
@@ -80,10 +89,10 @@ export function TeamCreateDialog({
       title="Create team"
       onCloseAutoFocus={onCloseAutoFocus}
       onEscapeKeyDown={(event) => {
-        if (create.isPending) event.preventDefault();
+        if (submitting.current) event.preventDefault();
       }}
       onInteractOutside={(event) => {
-        if (create.isPending) event.preventDefault();
+        if (submitting.current) event.preventDefault();
       }}
     >
       <form className="grid gap-4" noValidate onSubmit={submit}>
@@ -94,8 +103,10 @@ export function TeamCreateDialog({
           autoComplete="off"
           maxLength={100}
           value={name}
+          readOnly={create.isPending}
           error={nameError}
           onChange={(event) => {
+            if (submitting.current) return;
             const value = event.target.value;
             setName(value);
             if (!keyEdited) setKey(suggestTeamKey(value) ?? "");
@@ -110,9 +121,11 @@ export function TeamCreateDialog({
           spellCheck={false}
           maxLength={10}
           value={key}
+          readOnly={create.isPending}
           hint={keyRule}
           error={keyError}
           onChange={(event) => {
+            if (submitting.current) return;
             setKeyEdited(true);
             setKey(event.target.value);
             create.reset();
@@ -126,7 +139,12 @@ export function TeamCreateDialog({
           }
         />
         <div className="flex justify-end gap-2">
-          <Button onClick={onCancel} disabled={create.isPending}>
+          <Button
+            onClick={() => {
+              if (!submitting.current) onCancel();
+            }}
+            disabled={create.isPending}
+          >
             Cancel
           </Button>
           <Button type="submit" variant="primary" disabled={create.isPending}>

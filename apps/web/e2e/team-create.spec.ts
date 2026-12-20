@@ -1,14 +1,21 @@
 import { randomBytes } from "node:crypto";
-import { createProjectRoute, updateProjectRoute } from "@resolay/schema";
+import {
+  createProjectRoute,
+  listProjectsRoute,
+  updateProjectRoute,
+} from "@resolay/schema";
 import { signedInApi } from "./api.ts";
 import { admin } from "./instance.ts";
-import { newReader } from "./people.ts";
+import { passphrases } from "./passphrases.ts";
+import { joinByInvite, newReader } from "./people.ts";
 import { signIn } from "./sign-in.ts";
-import { expect, test } from "./test.ts";
+import { expect, fetchFromItsOwnAddress, test } from "./test.ts";
 
 const key = () => `T${randomBytes(4).toString("hex").toUpperCase()}`;
 const rule = "Use 2 to 10 uppercase letters or digits, starting with a letter.";
 const taken = "Another team uses this key or used it before.";
+
+test.use({ serviceWorkers: "block" });
 
 test("suggests and validates a key, retains input on reserved keys, and opens the new team's settings", async ({
   page,
@@ -30,6 +37,14 @@ test("suggests and validates a key, retains input on reserved keys, and opens th
   });
   const reader = await newReader(api, existingTeam);
   await signIn(page, reader.credentials);
+  const submittedKeys: string[] = [];
+  page.on("request", (request) => {
+    if (
+      request.method() === "POST" &&
+      new URL(request.url()).pathname === "/api/v1/projects"
+    )
+      submittedKeys.push(request.postDataJSON().key);
+  });
   await page.getByRole("button", { name: "Create team" }).click();
   const dialog = page.getByRole("dialog", { name: "Create team" });
   const name = dialog.getByLabel("Name");
@@ -39,17 +54,8 @@ test("suggests and validates a key, retains input on reserved keys, and opens th
   await expect(dialog.getByText(rule)).toBeVisible();
   await keyInput.fill("1BAD");
   await expect(keyInput).toHaveAttribute("aria-invalid", "true");
-  let requests = 0;
-  page.on("request", (request) => {
-    if (
-      request.method() === "POST" &&
-      new URL(request.url()).pathname === "/api/v1/projects"
-    )
-      requests++;
-  });
   await dialog.getByRole("button", { name: "Create team" }).click();
   await expect(keyInput).toBeFocused();
-  expect(requests).toBe(0);
   for (const reserved of [existing, former]) {
     await keyInput.fill(reserved);
     const response = page.waitForResponse(
@@ -80,6 +86,154 @@ test("suggests and validates a key, retains input on reserved keys, and opens th
   ).toBeVisible();
   await page.getByRole("link", { name: /settings/i }).click();
   await expect(page).toHaveURL(`/teams/${fresh}/settings`);
+  await expect(
+    page.getByRole("region", { name: "Name and key" }),
+  ).toBeVisible();
+  expect(submittedKeys).toEqual([existing, former, fresh]);
+});
+
+test("keeps the dialog locked until creation settles and creates one team", async ({
+  page,
+}) => {
+  await signIn(page, admin);
+  const fresh = key();
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let received!: () => void;
+  const requestReceived = new Promise<void>((resolve) => {
+    received = resolve;
+  });
+  const submittedKeys: string[] = [];
+  await page.route(
+    (url) => url.pathname === "/api/v1/projects",
+    async (route) => {
+      if (route.request().method() !== "POST") return route.continue();
+      submittedKeys.push(route.request().postDataJSON().key);
+      const response = await fetchFromItsOwnAddress(route, page.context());
+      received();
+      await held;
+      await route.fulfill({ response });
+    },
+  );
+  await page.getByRole("button", { name: "Create team" }).click();
+  const dialog = page.getByRole("dialog", { name: "Create team" });
+  const name = dialog.getByLabel("Name");
+  const keyInput = dialog.getByLabel("Key");
+  await name.fill("Held team");
+  await keyInput.fill(fresh);
+  await dialog.getByRole("button", { name: "Create team" }).click();
+  await requestReceived;
+  await expect(name).toHaveJSProperty("readOnly", true);
+  await expect(keyInput).toHaveJSProperty("readOnly", true);
+  await name.focus();
+  await page.keyboard.type("changed");
+  await keyInput.focus();
+  await page.keyboard.type("changed");
+  await page.keyboard.press("Enter");
+  await expect(
+    dialog.getByRole("button", { name: "Create team" }),
+  ).toBeDisabled();
+  await expect(dialog.getByRole("button", { name: "Cancel" })).toBeDisabled();
+  await dialog.getByRole("button", { name: "Cancel" }).click({ force: true });
+  await page.keyboard.press("Escape");
+  await page.mouse.click(5, 5);
+  await expect(dialog).toBeVisible();
+  await expect(name).toHaveValue("Held team");
+  await expect(keyInput).toHaveValue(fresh);
+  const response = page.waitForResponse(
+    (result) =>
+      result.request().method() === "POST" &&
+      new URL(result.url()).pathname === "/api/v1/projects",
+  );
+  release();
+  expect((await response).status()).toBe(201);
+  await expect(page).toHaveURL(`/teams/${fresh}`);
+  expect(submittedKeys).toEqual([fresh]);
+  const api = await signedInApi(admin);
+  const teams = await api.requestAll(listProjectsRoute);
+  expect(teams.filter((team) => team.key === fresh)).toHaveLength(1);
+});
+
+test("opens the created team when its list refresh fails", async ({ page }) => {
+  await signIn(page, admin);
+  const fresh = key();
+  let created = false;
+  await page.route(
+    (url) => url.pathname === "/api/v1/projects",
+    async (route) => {
+      if (route.request().method() === "POST") {
+        const response = await fetchFromItsOwnAddress(route, page.context());
+        created = true;
+        return route.fulfill({ response });
+      }
+      if (created && route.request().method() === "GET")
+        return route.fulfill({ status: 503, body: "Unavailable" });
+      return route.continue();
+    },
+  );
+  await page.getByRole("button", { name: "Create team" }).click();
+  const dialog = page.getByRole("dialog", { name: "Create team" });
+  await dialog.getByLabel("Name").fill("Refresh team");
+  await dialog.getByLabel("Key").fill(fresh);
+  const response = page.waitForResponse(
+    (result) =>
+      result.request().method() === "POST" &&
+      new URL(result.url()).pathname === "/api/v1/projects",
+  );
+  const refresh = page.waitForResponse(
+    (result) =>
+      result.request().method() === "GET" &&
+      new URL(result.url()).pathname === "/api/v1/projects" &&
+      result.status() === 503,
+  );
+  await dialog.getByRole("button", { name: "Create team" }).click();
+  expect((await response).status()).toBe(201);
+  expect((await refresh).status()).toBe(503);
+  await expect(page).toHaveURL(`/teams/${fresh}`);
+  await expect(
+    page.getByRole("heading", { name: "Refresh team" }),
+  ).toBeVisible();
+});
+
+test("a member without teams can create the first team and then create tasks", async ({
+  page,
+}) => {
+  const api = await signedInApi(admin);
+  const suffix = randomBytes(4).toString("hex");
+  const credentials = {
+    email: `first-${suffix}@example.test`,
+    password: passphrases.member,
+  };
+  await joinByInvite(api, {
+    ...credentials,
+    handle: `first-${suffix}`,
+    displayName: `First ${suffix}`,
+    role: "member",
+  });
+  await signIn(page, credentials);
+  await expect(
+    page.getByRole("button", { name: "Create new task" }),
+  ).toBeDisabled();
+  await page.getByRole("button", { name: "Create team" }).click();
+  const dialog = page.getByRole("dialog", { name: "Create team" });
+  const fresh = key();
+  await dialog.getByLabel("Name").fill("First team");
+  await dialog.getByLabel("Key").fill(fresh);
+  const response = page.waitForResponse(
+    (result) =>
+      result.request().method() === "POST" &&
+      new URL(result.url()).pathname === "/api/v1/projects",
+  );
+  await dialog.getByRole("button", { name: "Create team" }).click();
+  expect((await response).status()).toBe(201);
+  await expect(page).toHaveURL(`/teams/${fresh}`);
+  await expect(
+    page.getByRole("button", { name: "Create new task" }),
+  ).toBeEnabled();
+  await page.getByRole("button", { name: "Create new task" }).click();
+  await expect(page.getByRole("dialog", { name: "New task" })).toBeVisible();
 });
 
 test("creates a team using the keyboard from the command menu", async ({
