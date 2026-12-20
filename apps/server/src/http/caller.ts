@@ -122,7 +122,7 @@ async function presentedCaller(
 }
 
 function rateLimited(c: Context<AppEnv>, surface: CountedSurface): Response {
-  if (surface === "api") return problem(c, "rate-limited");
+  if (surface !== "tokenEndpoint") return problem(c, "rate-limited");
   c.header("cache-control", "no-store");
   c.header("pragma", "no-cache");
   const body: OAuthError = {

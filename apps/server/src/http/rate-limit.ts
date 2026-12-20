@@ -112,13 +112,14 @@ export async function admitRequest(
   return spend.allowed;
 }
 
-export type CountedSurface = "api" | "tokenEndpoint";
+export type CountedSurface = "api" | "registration" | "tokenEndpoint";
 
 const tokenEndpoints = new Set(["/oauth/token", "/oauth/revoke"]);
 
 export function countedSurface(path: string): CountedSurface | null {
   const normalized = path.toLowerCase().replace(/\/{2,}/g, "/");
   if (tokenEndpoints.has(normalized)) return "tokenEndpoint";
+  if (normalized === "/oauth/register") return "registration";
   const counted =
     normalized === "/api/v1" ||
     normalized.startsWith("/api/v1/") ||
