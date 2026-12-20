@@ -29,6 +29,7 @@ const validBodies: Record<string, unknown> = {
   getAuthPolicy: undefined,
   updateAuthPolicy: { passwordSignIn: true },
   getOAuthClientPolicy: undefined,
+  updateOAuthClientPolicy: { registeredClientsOnly: true },
   listAdminOAuthClients: undefined,
   registerAdminOAuthClient: {
     name: "Test client",
@@ -38,6 +39,13 @@ const validBodies: Record<string, unknown> = {
   getAdminOAuthClient: undefined,
   updateAdminOAuthClient: { disabled: true },
   rotateAdminOAuthClientSecret: undefined,
+  listOAuthClientApprovals: undefined,
+  getOAuthClientApproval: undefined,
+  disableOAuthClientApproval: { disabled: true },
+  previewOAuthClientApproval: {
+    clientId: "https://client.example.test/client.json",
+  },
+  approveOAuthClientDocument: { preview: "sealed-preview" },
   updateWorkspace: { name: "Renamed" },
   listWebhooks: undefined,
   createWebhook: { url: "https://hooks.example.test/resolay" },

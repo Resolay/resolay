@@ -29,6 +29,7 @@ import {
   agentWebhookQuery,
   api,
   meQuery,
+  oauthClientApprovalsQuery,
   oauthClientPolicyQuery,
   projectsQuery,
   webhookDeliveriesQuery,
@@ -71,6 +72,7 @@ export async function loadApiSettings(queryClient: QueryClient): Promise<void> {
     queryClient.ensureQueryData(webhooksQuery),
     queryClient.ensureQueryData(adminOAuthClientsQuery),
     queryClient.ensureQueryData(oauthClientPolicyQuery),
+    queryClient.ensureQueryData(oauthClientApprovalsQuery),
     queryClient.ensureQueryData(actorsQuery),
   ]);
 }

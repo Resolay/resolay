@@ -26,6 +26,7 @@ import {
   sendForm,
   type TestApp,
 } from "./client.ts";
+import { createDatabase } from "./database.ts";
 import { requestDuringChange, waitersOnLocks } from "./during-lock.ts";
 import {
   addAgent,
@@ -179,6 +180,18 @@ test("dynamic client registration is off by default and accepts only on or off i
   }
 });
 
+test("dynamic registration stays closed until setup creates the workspace", async () => {
+  const db = await createDatabase();
+  const app = appFor(db, { oauthClientRegistration: true });
+  expect((await metadata(app)).registration_endpoint).toBeUndefined();
+  expect((await register(app)).status).toBe(404);
+  expect((await db.pool.query("SELECT id FROM oauth_client")).rowCount).toBe(0);
+
+  await setUpWorkspace(db);
+  expect((await metadata(app)).registration_endpoint).toBeDefined();
+  expect((await register(app)).status).toBe(201);
+});
+
 test.each([false, true])(
   "dynamic client registration %s controls discovery, registration, and the read-only admin status",
   async (oauthClientRegistration) => {
@@ -197,9 +210,13 @@ test.each([false, true])(
     const status = await send(app, "GET", policyPath, { as: admin });
     expect(status.status).toBe(200);
     expect(OAuthClientPolicy.parse(status.body)).toEqual({
+      registeredClientsOnly: false,
+      refusedInMode: { grants: 0, people: 0 },
+      allowList: { registeredClients: 0, approvedDocuments: 0 },
       dynamicRegistration: {
         configured: oauthClientRegistration,
         accepting: oauthClientRegistration,
+        acceptsWhenAnyClient: oauthClientRegistration,
       },
     });
     expect(
@@ -209,7 +226,7 @@ test.each([false, true])(
           body: { dynamicRegistration: !oauthClientRegistration },
         })
       ).status,
-    ).toBe(404);
+    ).toBe(400);
   },
 );
 
@@ -223,7 +240,14 @@ test("configured registration is not accepting when OAuth sign-in is unavailable
   const status = await send(app, "GET", policyPath, { as: workspace.admin });
   expect(status.status).toBe(200);
   expect(OAuthClientPolicy.parse(status.body)).toEqual({
-    dynamicRegistration: { configured: true, accepting: false },
+    registeredClientsOnly: false,
+    refusedInMode: { grants: 0, people: 0 },
+    allowList: { registeredClients: 0, approvedDocuments: 0 },
+    dynamicRegistration: {
+      configured: true,
+      accepting: false,
+      acceptsWhenAnyClient: false,
+    },
   });
   expect((await register(app)).status).toBe(404);
 });
@@ -286,6 +310,30 @@ test("an admin registers and pages clients and sees validation errors for refuse
     await rotateSecret(workspace, "missing"),
   ])
     expect(response.status).toBe(404);
+});
+
+test("admin registration rejects redirect URI credentials without recording them and dynamic registration accepts the URI", async () => {
+  const workspace = await setUpWorkspace();
+  const { admin, pool } = workspace;
+  const app = appFor(workspace, { oauthClientRegistration: true });
+  const password = randomBytes(16).toString("hex");
+  const uri = `https://user:${password}@client.example.test/callback`;
+  const refused = await send(app, "POST", clientsPath, {
+    as: admin,
+    body: { ...input, redirectUris: [redirectUri, uri] },
+  });
+  expect(refused.status).toBe(400);
+  expect(JSON.stringify(refused.body).includes(password)).toBe(false);
+  expect(refused.body).toMatchObject({
+    type: "urn:resolay:problem:validation",
+    errors: [{ pointer: "/redirectUris/1" }],
+  });
+  expect((await register(app, { redirect_uris: [uri] })).status).toBe(201);
+  const { rowCount } = await pool.query(
+    "SELECT id FROM auth_audit WHERE strpos(detail::text, $1) > 0",
+    [password],
+  );
+  expect(rowCount).toBe(0);
 });
 
 test.each(["basic", "post"] as const)(

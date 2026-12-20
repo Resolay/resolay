@@ -42,6 +42,12 @@ export const auditEntryTypes = {
   recoveryCodesRegenerate: "A person replaced their two-factor recovery codes.",
   oauthAuthorize:
     "A person approved an MCP client's OAuth sign-in, on the consent page or again without it after approving as much before, which lets the client act for them. Records the client ID and the scopes.",
+  oauthClientPolicyChange:
+    "An admin turned Only OAuth clients allowed by an admin on or off.",
+  oauthClientDocumentApprove:
+    "An admin approved an OAuth client's metadata document, or approved it again, for MCP sign-in.",
+  oauthClientDocumentDisable:
+    "An admin disabled the approval of an OAuth client's metadata document, which ended every connection made with it.",
   oauthClientRegister: "An admin registered an OAuth client for MCP sign-in.",
   oauthClientDisable:
     "An admin disabled an OAuth client, which ended every connection made with it.",

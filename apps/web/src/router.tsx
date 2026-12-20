@@ -52,6 +52,10 @@ import {
 import { NotFound } from "./screens/not-found.tsx";
 import { NotificationsScreen } from "./screens/notifications.tsx";
 import {
+  loadOAuthClientApproval,
+  OAuthClientApprovalScreen,
+} from "./screens/oauth-client-approval.tsx";
+import {
   loadOAuthClient,
   OAuthClientScreen,
   OAuthClientSettings,
@@ -447,6 +451,18 @@ const oauthClientRoute = createRoute({
   },
 });
 
+const oauthClientApprovalRoute = createRoute({
+  getParentRoute: () => apiSettingsLayout,
+  path: "/settings/api/oauth-client-approvals/$id",
+  loader: ({ context: { queryClient }, params }) =>
+    loadOAuthClientApproval(queryClient, params.id),
+  component: function OAuthClientApprovalRoute() {
+    return (
+      <OAuthClientApprovalScreen id={oauthClientApprovalRoute.useParams().id} />
+    );
+  },
+});
+
 const webhookRoute = createRoute({
   getParentRoute: () => settingsRoute,
   path: "/settings/api/webhooks/$id",
@@ -505,7 +521,11 @@ const routeTree = rootRoute.addChildren([
       workspaceSettingsRoute,
       membersRoute,
       workspaceSecurityRoute,
-      apiSettingsLayout.addChildren([apiSettingsRoute, oauthClientRoute]),
+      apiSettingsLayout.addChildren([
+        apiSettingsRoute,
+        oauthClientRoute,
+        oauthClientApprovalRoute,
+      ]),
       webhookRoute,
       applicationsRoute,
       agentRoute,

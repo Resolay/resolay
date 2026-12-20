@@ -1175,6 +1175,9 @@
           "client": {
             "$ref": "#/components/schemas/OAuthClientSummary"
           },
+          "clientAllowed": {
+            "type": "boolean"
+          },
           "resource": {
             "type": "string",
             "enum": [
@@ -1215,6 +1218,7 @@
         "required": [
           "id",
           "client",
+          "clientAllowed",
           "resource",
           "scopes",
           "createdAt",
@@ -1510,6 +1514,209 @@
           "passwordSignIn"
         ]
       },
+      "OAuthClientApproval": {
+        "type": "object",
+        "properties": {
+          "clientId": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "redirectUris": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "maxItems": 20
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "host": {
+            "type": "string"
+          },
+          "approvedBy": {
+            "$ref": "#/components/schemas/ActorSummary"
+          },
+          "approvedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "disabled": {
+            "type": "boolean"
+          },
+          "connections": {
+            "type": "object",
+            "properties": {
+              "grants": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "people": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "grants",
+              "people"
+            ]
+          },
+          "lastUsedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "documentNow": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "fetchedAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "notApproved": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "fetchedAt",
+              "notApproved"
+            ]
+          }
+        },
+        "required": [
+          "clientId",
+          "name",
+          "redirectUris",
+          "id",
+          "host",
+          "approvedBy",
+          "approvedAt",
+          "disabled",
+          "connections",
+          "lastUsedAt",
+          "documentNow"
+        ]
+      },
+      "ActorSummary": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/ActorId"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "human",
+              "agent"
+            ]
+          },
+          "handle": {
+            "$ref": "#/components/schemas/Handle"
+          },
+          "displayName": {
+            "type": "string"
+          },
+          "ownerId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The person who created an agent. Null for a person."
+          },
+          "deactivatedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "handle",
+          "displayName",
+          "ownerId",
+          "deactivatedAt"
+        ]
+      },
+      "OAuthClientDocumentPreview": {
+        "type": "object",
+        "properties": {
+          "clientId": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "redirectUris": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "maxItems": 20
+          },
+          "host": {
+            "type": "string"
+          },
+          "preview": {
+            "type": "string"
+          },
+          "added": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "dropped": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "grantsEnding": {
+            "type": "object",
+            "properties": {
+              "grants": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "people": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "grants",
+              "people"
+            ]
+          }
+        },
+        "required": [
+          "clientId",
+          "name",
+          "redirectUris",
+          "host",
+          "preview",
+          "added",
+          "dropped",
+          "grantsEnding"
+        ]
+      },
       "OAuthClientPolicy": {
         "type": "object",
         "properties": {
@@ -1521,18 +1728,102 @@
               },
               "accepting": {
                 "type": "boolean"
+              },
+              "acceptsWhenAnyClient": {
+                "type": "boolean",
+                "description": "Whether dynamic client registration accepts requests with the admin-only client policy off."
               }
             },
             "required": [
               "configured",
-              "accepting"
+              "accepting",
+              "acceptsWhenAnyClient"
+            ],
+            "additionalProperties": false
+          },
+          "registeredClientsOnly": {
+            "type": "boolean"
+          },
+          "refusedInMode": {
+            "type": "object",
+            "properties": {
+              "grants": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "people": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "grants",
+              "people"
+            ]
+          },
+          "allowList": {
+            "type": "object",
+            "properties": {
+              "registeredClients": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "approvedDocuments": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "registeredClients",
+              "approvedDocuments"
             ]
           }
         },
         "required": [
-          "dynamicRegistration"
+          "dynamicRegistration",
+          "registeredClientsOnly",
+          "refusedInMode",
+          "allowList"
         ],
-        "description": "Whether RESOLAY_OAUTH_CLIENT_REGISTRATION turns on dynamic client registration, and whether POST /oauth/register accepts now. No route changes it."
+        "additionalProperties": false
+      },
+      "UpdateOAuthClientPolicy": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "registeredClientsOnly": {
+                "type": "boolean",
+                "enum": [
+                  true
+                ]
+              }
+            },
+            "required": [
+              "registeredClientsOnly"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "registeredClientsOnly": {
+                "type": "boolean",
+                "enum": [
+                  false
+                ]
+              },
+              "dynamicRegistrationResumes": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "registeredClientsOnly",
+              "dynamicRegistrationResumes"
+            ],
+            "additionalProperties": false
+          }
+        ]
       },
       "AdminOAuthClient": {
         "allOf": [
@@ -1590,50 +1881,6 @@
               "lastUsedAt"
             ]
           }
-        ]
-      },
-      "ActorSummary": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "$ref": "#/components/schemas/ActorId"
-          },
-          "kind": {
-            "type": "string",
-            "enum": [
-              "human",
-              "agent"
-            ]
-          },
-          "handle": {
-            "$ref": "#/components/schemas/Handle"
-          },
-          "displayName": {
-            "type": "string"
-          },
-          "ownerId": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "uuid",
-            "description": "The person who created an agent. Null for a person."
-          },
-          "deactivatedAt": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "date-time"
-          }
-        },
-        "required": [
-          "id",
-          "kind",
-          "handle",
-          "displayName",
-          "ownerId",
-          "deactivatedAt"
         ]
       },
       "RegisterAdminOAuthClient": {
@@ -10599,6 +10846,9 @@
           "totpReset",
           "recoveryCodesRegenerate",
           "oauthAuthorize",
+          "oauthClientPolicyChange",
+          "oauthClientDocumentApprove",
+          "oauthClientDocumentDisable",
           "oauthClientRegister",
           "oauthClientDisable",
           "oauthClientEnable",
@@ -10897,7 +11147,7 @@
           "registration_endpoint": {
             "type": "string",
             "format": "uri",
-            "description": "Present only while the server sets RESOLAY_OAUTH_CLIENT_REGISTRATION=on and OAuth sign-in is available at the public URL over HTTPS or HTTP on a loopback host."
+            "description": "Present only while the server sets RESOLAY_OAUTH_CLIENT_REGISTRATION=on, OAuth sign-in is available at the public URL over HTTPS or HTTP on a loopback host, and Only OAuth clients allowed by an admin is off."
           },
           "scopes_supported": {
             "type": "array",
@@ -12374,7 +12624,7 @@
             }
           },
           "403": {
-            "description": "The caller has no session or the client is disabled.",
+            "description": "The caller has no session or the OAuth client is not allowed.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -13713,6 +13963,484 @@
         }
       }
     },
+    "/api/v1/admin/oauth-client-approvals": {
+      "post": {
+        "operationId": "approveOAuthClientDocument",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "preview": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "preview"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The OAuth client metadata document approval.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthClientApproval"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "The OAuth client metadata document approval.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthClientApproval"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is not a workspace admin, lacks the `admin` scope, or the origin does not match.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is larger than the server reads.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BodyTooLargeProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      },
+      "get": {
+        "operationId": "listOAuthClientApprovals",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": false,
+            "name": "cursor",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Approved metadata documents, most recently approved first.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/OAuthClientApproval"
+                      }
+                    },
+                    "nextCursor": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data",
+                    "nextCursor"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is not a workspace admin, lacks the `admin` scope, or the origin does not match.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/oauth-client-approvals/{id}": {
+      "patch": {
+        "operationId": "disableOAuthClientApproval",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "disabled": {
+                    "type": "boolean",
+                    "enum": [
+                      true
+                    ]
+                  }
+                },
+                "required": [
+                  "disabled"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The OAuth client metadata document approval.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthClientApproval"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is not a workspace admin, lacks the `admin` scope, or the origin does not match.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such metadata document approval.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is larger than the server reads.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BodyTooLargeProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      },
+      "get": {
+        "operationId": "getOAuthClientApproval",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The OAuth client metadata document approval.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthClientApproval"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is not a workspace admin, lacks the `admin` scope, or the origin does not match.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such metadata document approval.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/oauth-client-approvals/preview": {
+      "post": {
+        "operationId": "previewOAuthClientApproval",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "clientId": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "clientId"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The fetched metadata document and its sealed preview.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthClientDocumentPreview"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is not a workspace admin, lacks the `admin` scope, or the origin does not match.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is larger than the server reads.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BodyTooLargeProblem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The client's metadata document cannot be used.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
     "/api/v1/admin/oauth-client-policy": {
       "get": {
         "operationId": "getOAuthClientPolicy",
@@ -13751,6 +14479,92 @@
               "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      },
+      "patch": {
+        "operationId": "updateOAuthClientPolicy",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateOAuthClientPolicy"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The workspace's OAuth client policy.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthClientPolicy"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is not a workspace admin, lacks the `admin` scope, or the origin does not match.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Dynamic client registration changed since the dialog opened.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is larger than the server reads.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BodyTooLargeProblem"
                 }
               }
             }
@@ -23526,7 +24340,7 @@
     },
     "/oauth/register": {
       "post": {
-        "description": "Dynamic client registration (RFC 7591) for MCP clients, deprecated in the MCP authorization specification revision 2026-07-28. Served only while the server sets RESOLAY_OAUTH_CLIENT_REGISTRATION=on and OAuth sign-in is available at the public URL over HTTPS or HTTP on a loopback host, and otherwise answers 404. It takes no credential. Other client metadata is ignored, and a client that needs other settings registers again. A registered client with no grant is deleted 30 days after it registered or was last granted.",
+        "description": "Dynamic client registration (RFC 7591) for MCP clients, deprecated in the MCP authorization specification revision 2026-07-28. Served after workspace setup, while the server sets RESOLAY_OAUTH_CLIENT_REGISTRATION=on, OAuth sign-in is available at the public URL over HTTPS or HTTP on a loopback host, and Only OAuth clients allowed by an admin is off. Otherwise it answers 404. It takes no credential. Other client metadata is ignored, and a client that needs other settings registers again. A registered client with no grant is deleted 30 days after it registered or was last granted.",
         "requestBody": {
           "required": true,
           "content": {
@@ -23559,7 +24373,7 @@
             }
           },
           "404": {
-            "description": "Client registration is off, or the server offers no OAuth sign-in because its public URL is `http` on a host other than `127.0.0.1`, `[::1]`, or `localhost`.",
+            "description": "Workspace setup has not finished, client registration is off, or the server offers no OAuth sign-in because its public URL is `http` on a host other than `127.0.0.1`, `[::1]`, or `localhost`.",
             "content": {
               "application/problem+json": {
                 "schema": {

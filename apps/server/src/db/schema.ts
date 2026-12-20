@@ -242,6 +242,7 @@ export const oauthClient = pgTable(
     authMethod: text().notNull().$type<OAuthClientAuthMethod>(),
     secretHash: bytea().unique("oauth_client_secret_hash_unique"),
     metadataExpiresAt: instant(),
+    fetchedAt: instant(),
     registration: text().notNull().$type<OAuthClientSource>(),
     createdBy: uuid().references(() => actor.id),
     disabledAt: instant(),
@@ -280,6 +281,28 @@ export const oauthClient = pgTable(
   ],
 );
 
+export const oauthClientApproval = pgTable(
+  "oauth_client_approval",
+  {
+    id: uuidv7().primaryKey(),
+    clientId: text().notNull().unique(),
+    name: text().notNull(),
+    redirectUris: text().array().notNull(),
+    approvedBy: uuid()
+      .notNull()
+      .references(() => actor.id),
+    approvedAt: instant().notNull(),
+    disabledAt: instant(),
+    createdAt: instant().notNull().defaultNow(),
+  },
+  (table) => [
+    check(
+      "oauth_client_approval_redirect_uris",
+      sql`cardinality(${table.redirectUris}) BETWEEN 1 AND 20`,
+    ),
+  ],
+);
+
 export type OAuthGrantScopes = ["read"] | ["read", "write"];
 
 export const oauthGrant = pgTable(
@@ -292,6 +315,7 @@ export const oauthGrant = pgTable(
     clientId: text()
       .notNull()
       .references(() => oauthClient.id, { onDelete: "cascade" }),
+    redirectUri: text(),
     resource: text().notNull().$type<McpEndpoint>(),
     scopes: text().array().notNull().$type<OAuthGrantScopes>(),
     createdAt: instant().notNull().defaultNow(),

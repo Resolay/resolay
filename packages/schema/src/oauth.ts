@@ -230,7 +230,7 @@ export const AuthorizationServerMetadata = z
     revocation_endpoint: z.url(),
     registration_endpoint: z.url().optional().openapi({
       description:
-        "Present only while the server sets RESOLAY_OAUTH_CLIENT_REGISTRATION=on and OAuth sign-in is available at the public URL over HTTPS or HTTP on a loopback host.",
+        "Present only while the server sets RESOLAY_OAUTH_CLIENT_REGISTRATION=on, OAuth sign-in is available at the public URL over HTTPS or HTTP on a loopback host, and Only OAuth clients allowed by an admin is off.",
     }),
     scopes_supported: z.array(OAuthScopeName),
     response_types_supported: z.array(z.literal("code")),
@@ -382,7 +382,7 @@ export const oauthRegisterRoute = createRoute({
   method: "post",
   path: "/oauth/register",
   description:
-    "Dynamic client registration (RFC 7591) for MCP clients, deprecated in the MCP authorization specification revision 2026-07-28. Served only while the server sets RESOLAY_OAUTH_CLIENT_REGISTRATION=on and OAuth sign-in is available at the public URL over HTTPS or HTTP on a loopback host, and otherwise answers 404. It takes no credential. Other client metadata is ignored, and a client that needs other settings registers again. A registered client with no grant is deleted 30 days after it registered or was last granted.",
+    "Dynamic client registration (RFC 7591) for MCP clients, deprecated in the MCP authorization specification revision 2026-07-28. Served after workspace setup, while the server sets RESOLAY_OAUTH_CLIENT_REGISTRATION=on, OAuth sign-in is available at the public URL over HTTPS or HTTP on a loopback host, and Only OAuth clients allowed by an admin is off. Otherwise it answers 404. It takes no credential. Other client metadata is ignored, and a client that needs other settings registers again. A registered client with no grant is deleted 30 days after it registered or was last granted.",
   request: {
     body: {
       required: true,
@@ -400,7 +400,7 @@ export const oauthRegisterRoute = createRoute({
       content: { "application/json": { schema: OAuthRegistrationError } },
     },
     404: problemResponse(
-      "Client registration is off, or the server offers no OAuth sign-in because its public URL is `http` on a host other than `127.0.0.1`, `[::1]`, or `localhost`.",
+      "Workspace setup has not finished, client registration is off, or the server offers no OAuth sign-in because its public URL is `http` on a host other than `127.0.0.1`, `[::1]`, or `localhost`.",
     ),
   },
 });
@@ -560,7 +560,7 @@ export const getOAuthConsentRoute = createRoute({
     400: validationResponse,
     401: unauthenticatedResponse,
     403: problemResponse(
-      "The caller has no session or the client is disabled.",
+      "The caller has no session or the OAuth client is not allowed.",
     ),
     404: problemResponse(
       "The sealed request is malformed, expired, made in another sign-in or for another person, or its client is gone.",
@@ -578,6 +578,7 @@ export const OAuthGrant = z
   .object({
     id: OAuthGrantId,
     client: OAuthClientSummary,
+    clientAllowed: z.boolean(),
     resource: z.enum(mcpEndpoints).openapi({
       description: "The MCP endpoint the grant's tokens work on.",
     }),
@@ -638,18 +639,75 @@ export const revokeOAuthGrantRoute = createRoute({
   },
 });
 
+const OAuthConnections = z.object({
+  grants: z.number().int().nonnegative(),
+  people: z.number().int().nonnegative(),
+});
+
 export const OAuthClientPolicy = z
-  .object({
-    dynamicRegistration: z.object({
+  .strictObject({
+    dynamicRegistration: z.strictObject({
       configured: z.boolean(),
       accepting: z.boolean(),
+      acceptsWhenAnyClient: z.boolean().openapi({
+        description:
+          "Whether dynamic client registration accepts requests with the admin-only client policy off.",
+      }),
+    }),
+    registeredClientsOnly: z.boolean(),
+    refusedInMode: OAuthConnections,
+    allowList: z.object({
+      registeredClients: z.number().int().nonnegative(),
+      approvedDocuments: z.number().int().nonnegative(),
     }),
   })
-  .openapi("OAuthClientPolicy", {
-    description:
-      "Whether RESOLAY_OAUTH_CLIENT_REGISTRATION turns on dynamic client registration, and whether POST /oauth/register accepts now. No route changes it.",
-  });
+  .openapi("OAuthClientPolicy");
 export type OAuthClientPolicy = z.infer<typeof OAuthClientPolicy>;
+
+export const UpdateOAuthClientPolicy = z
+  .discriminatedUnion("registeredClientsOnly", [
+    z.strictObject({ registeredClientsOnly: z.literal(true) }),
+    z.strictObject({
+      registeredClientsOnly: z.literal(false),
+      dynamicRegistrationResumes: z.boolean(),
+    }),
+  ])
+  .openapi("UpdateOAuthClientPolicy");
+export type UpdateOAuthClientPolicy = z.infer<typeof UpdateOAuthClientPolicy>;
+
+const DocumentIdentity = z.object({
+  clientId: z.string(),
+  name: z.string(),
+  redirectUris: z.array(z.string()).min(1).max(20),
+});
+
+export const OAuthClientApproval = DocumentIdentity.extend({
+  id: z.uuid(),
+  host: z.string(),
+  approvedBy: ActorSummary,
+  approvedAt: z.iso.datetime(),
+  disabled: z.boolean(),
+  connections: OAuthConnections,
+  lastUsedAt: z.iso.datetime().nullable(),
+  documentNow: z
+    .object({
+      fetchedAt: z.iso.datetime(),
+      notApproved: z.array(z.string()),
+    })
+    .nullable(),
+}).openapi("OAuthClientApproval");
+export type OAuthClientApproval = z.infer<typeof OAuthClientApproval>;
+
+export const OAuthClientDocumentPreview = DocumentIdentity.extend({
+  host: z.string(),
+  preview: z.string(),
+  added: z.array(z.string()),
+  dropped: z.array(z.string()),
+  grantsEnding: OAuthConnections,
+}).openapi("OAuthClientDocumentPreview");
+export type OAuthClientDocumentPreview = z.infer<
+  typeof OAuthClientDocumentPreview
+>;
 
 const OAuthClientId = z.string().regex(clientIdPattern);
 
@@ -725,6 +783,27 @@ export const getOAuthClientPolicyRoute = createRoute({
   operationId: "getOAuthClientPolicy",
   security: authenticated,
   responses: { 200: policyResponse, ...oauthAdminResponses },
+});
+
+export const updateOAuthClientPolicyRoute = createRoute({
+  method: "patch",
+  path: oauthClientPolicyPath,
+  operationId: "updateOAuthClientPolicy",
+  security: authenticated,
+  request: {
+    body: {
+      required: true,
+      content: { "application/json": { schema: UpdateOAuthClientPolicy } },
+    },
+  },
+  responses: {
+    200: policyResponse,
+    400: validationResponse,
+    409: problemResponse(
+      "Dynamic client registration changed since the dialog opened.",
+    ),
+    ...oauthAdminResponses,
+  },
 });
 
 export const listAdminOAuthClientsRoute = createRoute({
@@ -815,5 +894,108 @@ export const rotateAdminOAuthClientSecretRoute = createRoute({
     ...oauthAdminResponses,
     404: unknownAdminOAuthClient,
     409: problemResponse("A public client has no secret."),
+  },
+});
+
+const approvalsPath = "/api/v1/admin/oauth-client-approvals";
+const approvalPath = "/api/v1/admin/oauth-client-approvals/{id}";
+const approvalParams = z.object({ id: z.uuid() });
+const approvalResponse = {
+  description: "The OAuth client metadata document approval.",
+  content: { "application/json": { schema: OAuthClientApproval } },
+};
+const approvalNotFound = problemResponse("No such metadata document approval.");
+const previewBody = z.strictObject({ clientId: z.string() });
+const approveBody = z.strictObject({ preview: z.string() });
+const disableApprovalBody = z.strictObject({ disabled: z.literal(true) });
+
+export const previewOAuthClientApprovalRoute = createRoute({
+  method: "post",
+  path: "/api/v1/admin/oauth-client-approvals/preview",
+  operationId: "previewOAuthClientApproval",
+  security: authenticated,
+  request: {
+    body: {
+      required: true,
+      content: { "application/json": { schema: previewBody } },
+    },
+  },
+  responses: {
+    200: {
+      description: "The fetched metadata document and its sealed preview.",
+      content: { "application/json": { schema: OAuthClientDocumentPreview } },
+    },
+    400: validationResponse,
+    ...oauthAdminResponses,
+    422: problemResponse("The client's metadata document cannot be used."),
+  },
+});
+
+export const approveOAuthClientDocumentRoute = createRoute({
+  method: "post",
+  path: approvalsPath,
+  operationId: "approveOAuthClientDocument",
+  security: authenticated,
+  request: {
+    body: {
+      required: true,
+      content: { "application/json": { schema: approveBody } },
+    },
+  },
+  responses: {
+    200: approvalResponse,
+    201: approvalResponse,
+    400: validationResponse,
+    ...oauthAdminResponses,
+  },
+});
+
+export const listOAuthClientApprovalsRoute = createRoute({
+  method: "get",
+  path: approvalsPath,
+  operationId: "listOAuthClientApprovals",
+  security: authenticated,
+  request: { query: PageQuery },
+  responses: {
+    200: {
+      description: "Approved metadata documents, most recently approved first.",
+      content: { "application/json": { schema: page(OAuthClientApproval) } },
+    },
+    400: validationResponse,
+    ...oauthAdminResponses,
+  },
+});
+
+export const getOAuthClientApprovalRoute = createRoute({
+  method: "get",
+  path: approvalPath,
+  operationId: "getOAuthClientApproval",
+  security: authenticated,
+  request: { params: approvalParams },
+  responses: {
+    200: approvalResponse,
+    400: validationResponse,
+    ...oauthAdminResponses,
+    404: approvalNotFound,
+  },
+});
+
+export const disableOAuthClientApprovalRoute = createRoute({
+  method: "patch",
+  path: approvalPath,
+  operationId: "disableOAuthClientApproval",
+  security: authenticated,
+  request: {
+    params: approvalParams,
+    body: {
+      required: true,
+      content: { "application/json": { schema: disableApprovalBody } },
+    },
+  },
+  responses: {
+    200: approvalResponse,
+    400: validationResponse,
+    ...oauthAdminResponses,
+    404: approvalNotFound,
   },
 });
