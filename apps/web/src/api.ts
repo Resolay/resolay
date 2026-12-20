@@ -78,9 +78,10 @@ function requestAsSent(
   input: RequestInfo | URL,
   init: RequestInit | undefined,
 ): Request {
-  return input instanceof Request
-    ? new Request(input.clone(), init)
-    : new Request(new URL(input, location.href), init);
+  return new Request(
+    input instanceof Request ? input : new URL(input, location.href),
+    init,
+  );
 }
 
 function controllingWorker(): ServiceWorker | null {
@@ -99,7 +100,7 @@ export const apiFetch: typeof fetch = async (input, init) => {
   const sent = connectivity.requestSent();
   let response: Response;
   try {
-    response = await fetch(input, init);
+    response = await fetch(request);
   } catch (error) {
     if (!(error instanceof TypeError) || request.signal.aborted) throw error;
     connectivity.observe({ kind: "network-failure", request: sent });

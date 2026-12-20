@@ -1,7 +1,8 @@
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import {
   answerNetworkFirst,
   changesSession,
+  forgetSavedAnswers,
   isServerError,
   type OfflineRequest,
   offlineRuleFor,
@@ -355,6 +356,58 @@ describe("answering from the network first", () => {
     await expect(
       answerNetworkFirst(() => Promise.reject(networkError), unreadableCache),
     ).rejects.toBe(networkError);
+  });
+});
+
+describe("forgetting the person's saved answers", () => {
+  const done = async () => {};
+  const refused = (what: string) => () => Promise.reject(new Error(what));
+
+  test("it is not over until the answers are deleted, even when the push unsubscription fails first", async () => {
+    let answersDeleted = false;
+    let finishDeleting = () => {};
+    const forgotten = forgetSavedAnswers({
+      forgetThePersonsAnswers: () =>
+        new Promise<void>((resolve) => {
+          finishDeleting = () => {
+            answersDeleted = true;
+            resolve();
+          };
+        }),
+      forgetEveryAnswer: done,
+      unsubscribeFromPush: refused("The push service is unreachable"),
+    });
+    let over = false;
+    void forgotten.then(() => {
+      over = true;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(over).toBe(false);
+    finishDeleting();
+    await forgotten;
+    expect(answersDeleted).toBe(true);
+  });
+
+  test("a failed push unsubscription does not fail it, and the whole cache is kept", async () => {
+    const forgetEveryAnswer = vi.fn(done);
+    await expect(
+      forgetSavedAnswers({
+        forgetThePersonsAnswers: done,
+        forgetEveryAnswer,
+        unsubscribeFromPush: refused("The push service is unreachable"),
+      }),
+    ).resolves.toBeUndefined();
+    expect(forgetEveryAnswer).not.toHaveBeenCalled();
+  });
+
+  test("when deleting the person's answers fails, every saved answer is deleted, so none is served to the next session", async () => {
+    const forgetEveryAnswer = vi.fn(done);
+    await forgetSavedAnswers({
+      forgetThePersonsAnswers: refused("The cache cannot be read"),
+      forgetEveryAnswer,
+      unsubscribeFromPush: done,
+    });
+    expect(forgetEveryAnswer).toHaveBeenCalledTimes(1);
   });
 });
 

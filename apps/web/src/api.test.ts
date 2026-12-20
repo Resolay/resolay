@@ -237,6 +237,35 @@ describe("apiFetch", () => {
     expect(send).toHaveBeenCalledTimes(1);
   });
 
+  test("a Request whose body was already read is sent with the body init gives it", async () => {
+    inABrowser();
+    const sent: string[] = [];
+    vi.stubGlobal("fetch", async (request: Request) => {
+      sent.push(`${request.method} ${await request.text()}`);
+      return new Response(null, { status: 201 });
+    });
+    const alreadyRead = new Request(`${origin}${tasksUrl}`, comment);
+    await alreadyRead.text();
+    await apiFetch(alreadyRead, { body: '{"title":"Pack the tent"}' });
+    expect(sent).toEqual(['POST {"title":"Pack the tent"}']);
+  });
+
+  test("a relative URL is sent as one request on the page's origin, with init's method, headers and body", async () => {
+    inABrowser();
+    const sent: Request[] = [];
+    vi.stubGlobal("fetch", async (request: Request) => {
+      sent.push(request);
+      return new Response(null, { status: 201 });
+    });
+    await apiFetch(tasksUrl, { ...comment, headers: { "if-match": '"7"' } });
+    const [request] = sent;
+    expect(sent).toHaveLength(1);
+    expect(request?.url).toBe(`${origin}${tasksUrl}`);
+    expect(request?.method).toBe("POST");
+    expect(request?.headers.get("if-match")).toBe('"7"');
+    expect(await request?.text()).toBe("{}");
+  });
+
   test("a request that cannot be built, such as a GET with a body, fails before it is sent and is not a network failure", async () => {
     inABrowser();
     const send = answers(200);
@@ -287,11 +316,12 @@ test("the unread badge asks for one page of 100 and shows 99+ without following 
     href: "https://resolay.example.test/",
     origin: "https://resolay.example.test",
   });
-  vi.stubGlobal("fetch", async (url: string) => {
-    requested.push(url);
+  vi.stubGlobal("fetch", async (request: Request) => {
+    const { pathname, search } = new URL(request.url);
+    requested.push(`${pathname}${search}`);
     return Response.json({
       data: [],
-      nextCursor: url.includes("cursor=") ? null : "next",
+      nextCursor: search.includes("cursor=") ? null : "next",
     });
   });
 

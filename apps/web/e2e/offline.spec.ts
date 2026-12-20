@@ -528,7 +528,10 @@ test("the worker removes the saved answer header from a precached answer", async
     await page.evaluate(`(async () => {
       const [name] = (await caches.keys()).filter((name) => name !== "resolay-api");
       const precache = await caches.open(name);
-      const shell = await (await precache.match("/index.html")).text();
+      const storedOnlyInThePrecache = "<!-- stored by the test -->";
+      const shell =
+        (await (await precache.match("/index.html")).text()) +
+        storedOnlyInThePrecache;
       await precache.put(
         "/index.html",
         new Response(shell, {
@@ -543,13 +546,15 @@ test("the worker removes the saved answer header from a precached answer", async
       return {
         precachedHeader: precached.headers.get("resolay-saved-answer"),
         returnedHeader: returned.headers.get("resolay-saved-answer"),
-        returnedTheShell: (await returned.text()) === shell,
+        returnedFromThePrecache: (await returned.text()).endsWith(
+          storedOnlyInThePrecache,
+        ),
       };
     })()`),
   ).toEqual({
     precachedHeader: "network",
     returnedHeader: null,
-    returnedTheShell: true,
+    returnedFromThePrecache: true,
   });
 });
 

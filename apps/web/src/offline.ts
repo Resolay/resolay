@@ -140,6 +140,22 @@ export async function answerNetworkFirst(
   return { response, savable: true };
 }
 
+export async function forgetSavedAnswers({
+  forgetThePersonsAnswers,
+  forgetEveryAnswer,
+  unsubscribeFromPush,
+}: {
+  forgetThePersonsAnswers: () => Promise<void>;
+  forgetEveryAnswer: () => Promise<unknown>;
+  unsubscribeFromPush: () => Promise<void>;
+}): Promise<void> {
+  const [forgotten] = await Promise.allSettled([
+    forgetThePersonsAnswers(),
+    unsubscribeFromPush(),
+  ]);
+  if (forgotten.status === "rejected") await forgetEveryAnswer();
+}
+
 export function openTask(
   order: readonly string[],
   ref: string,

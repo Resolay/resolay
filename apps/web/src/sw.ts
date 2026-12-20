@@ -3,6 +3,7 @@ import {
   answerNetworkFirst,
   apiCacheName,
   changesSession,
+  forgetSavedAnswers,
   isServerError,
   type OfflineRule,
   offlineRuleFor,
@@ -215,10 +216,12 @@ async function saveSignedInUser(
 }
 
 async function forgetThePerson(cache: Cache): Promise<void> {
-  await Promise.all([
-    forgetWhere(cache, (rule) => rule?.kind !== "public"),
-    unsubscribeFromPush(),
-  ]);
+  await forgetSavedAnswers({
+    forgetThePersonsAnswers: () =>
+      forgetWhere(cache, (rule) => rule?.kind !== "public"),
+    forgetEveryAnswer: () => caches.delete(apiCacheName),
+    unsubscribeFromPush,
+  });
 }
 
 async function unsubscribeFromPush(): Promise<void> {
