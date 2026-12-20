@@ -109,7 +109,7 @@ export async function holdSessionAndAccount(
   mode: AccountLock,
 ): Promise<boolean> {
   await lockUserAccount(tx, userId, mode);
-  return holdSessionOf(tx, sessionHashOf(sessionId), userId);
+  return (await holdSessionOf(tx, sessionHashOf(sessionId), userId)) !== null;
 }
 
 export async function userOfSession(
