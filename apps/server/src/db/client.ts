@@ -6,6 +6,11 @@ export type Database = NodePgDatabase<typeof schema> & { $client: pg.Pool };
 export type Transaction = Parameters<Parameters<Database["transaction"]>[0]>[0];
 export type Queryable = Database | Transaction;
 
+export const readSnapshot = {
+  isolationLevel: "repeatable read",
+  accessMode: "read only",
+} as const;
+
 export function database(pool: pg.Pool): Database {
   return drizzle({ client: pool, schema, casing: "snake_case" });
 }

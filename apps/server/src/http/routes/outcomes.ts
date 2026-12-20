@@ -111,6 +111,7 @@ export function registerOutcomeRoutes(
       const { problem: slug, ...details } = run.refusal;
       return problem(c, slug, details);
     }
+    if (run.result === null) return c.body(null, 204);
     return c.json(run.result, 200, etag(run.result));
   });
 

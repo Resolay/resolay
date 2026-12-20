@@ -157,7 +157,9 @@ In API version 1, a Project is an `outcome`, because `project` names a Team. A P
 
 You can see and edit a project when you belong to at least one participating team. You must belong to every team you name on creation or add later. Changing the lead team requires membership in both the current and new lead teams. Only members of the lead team can archive or restore a project. Workspace admins can act across all teams through a session or personal token. Over MCP they act as members.
 
-The `teams` array includes only teams you can see. If the lead team is hidden, `leadTeamId` is `null`. A project with no visible teams returns `404`. To remove the lead team, choose another participating team as lead first. A team with linked tasks, even closed or archived ones, cannot leave. The `409 outcome-team-has-tasks` response includes `teamId` and `count`.
+The `teams` array includes only teams you can see. If the lead team is hidden, `leadTeamId` is `null`. If your `PATCH` removes the last team you can see, the server saves your changes and returns `204` with no body. Subsequent requests for a project with no visible teams return `404`.
+
+To remove the lead team, choose another participating team as lead first. A team with linked tasks, even closed or archived ones, cannot leave. The `409 outcome-team-has-tasks` response includes `teamId` and `count`.
 
 Set `leadId` to an active person or agent in a participating team you can see, or to `null` to clear it. Leaving a team later does not clear the lead. Projects start in `backlog` by default and can move freely between `backlog`, `planned`, `started`, `paused`, `completed` and `canceled`. Entering `started` without a start date sets it to today in UTC. Dates use `YYYY-MM-DD`. The target date must be on or after the start date when both are set.
 
@@ -167,9 +169,9 @@ Send an `Idempotency-Key` on creation to retry the same request safely for 24 ho
 
 ### Tasks in a project
 
-Send `outcomeId` to `POST /tasks` or `PATCH /tasks/{ref}` to link a task to a project. Each task has at most one project. Linking leaves the task's team, number, identifier and readers unchanged. Send `outcomeId: null` to unlink, including from an archived project. An unknown project ID and a project that does not include the task's team both return `422 team-not-in-outcome`. A new link to an archived project returns `422 outcome-archived` once the team check passes.
+Send `outcomeId` to `POST /tasks` or `PATCH /tasks/{ref}` to link a task to a project. Each task has at most one project. Linking leaves the task's team, number, identifier and readers unchanged. Send `outcomeId: null` to unlink, including from an archived project. An unknown or hidden project ID returns `422 team-not-in-outcome`, as does a project that does not include the task's team. A new link to an archived project returns `422 outcome-archived` once the team check passes.
 
-Over MCP, linking to a project requires membership in the task's team. If that team is hidden, the link returns `422 team-not-in-outcome`. Filtering tasks by a project ID lists the tasks of participating teams you belong to.
+Over MCP, linking to a project requires membership in the task's team. If that team is hidden, the link returns `422 team-not-in-outcome`. A retry with the same idempotency key and a project ID checks access through the team in the saved response. Filtering tasks by a project ID lists the tasks of participating teams you belong to.
 
 When a task moves to another team, it keeps its project only if the destination team takes part. The same rule applies to each sub-task that moves along. If the move specifies `outcomeId`, Resolay checks it against the destination team. A change of project appears as `outcomeId: { from, to }` in the same history entry as the rest of the write.
 

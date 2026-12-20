@@ -73,7 +73,13 @@ import {
 } from "../domain/tasks.ts";
 import { type NewEvent, type Refusable, systemActor } from "../events/log.ts";
 import type { Caller } from "../http/caller.ts";
-import { one, type Queryable, type Transaction } from "./client.ts";
+import {
+  type Database,
+  one,
+  type Queryable,
+  readSnapshot,
+  type Transaction,
+} from "./client.ts";
 import { editDependencies } from "./dependencies.ts";
 import { lockTaskGraph } from "./locks.ts";
 import { participatingTeams, visibleTeams } from "./outcomes.ts";
@@ -587,6 +593,41 @@ async function labelPlacements(
   );
 }
 
+function outcomeParticipation(
+  db: Queryable,
+  id: OutcomeId,
+  teamId: ProjectId,
+  caller: Caller | undefined,
+  mode: "read" | "lock",
+) {
+  return db
+    .select({ teamId: outcomeTeam.teamId })
+    .from(outcomeTeam)
+    .where(
+      and(
+        eq(outcomeTeam.outcomeId, id),
+        eq(outcomeTeam.teamId, teamId),
+        caller && visibleTeams(db, caller, outcomeTeam.teamId, mode),
+      ),
+    );
+}
+
+export async function canReplayTaskLink(
+  db: Database,
+  caller: Caller,
+  id: OutcomeId,
+  teamId: ProjectId,
+): Promise<boolean> {
+  const [participation] = await outcomeParticipation(
+    db,
+    id,
+    teamId,
+    caller,
+    "read",
+  );
+  return participation !== undefined;
+}
+
 async function outcomeAtDestination(
   tx: Transaction,
   teamId: ProjectId,
@@ -604,19 +645,13 @@ async function outcomeAtDestination(
         .for("share")
     : [];
   if (requested && !requestedOutcome) return null;
-  const [participation] = await tx
-    .select({ teamId: outcomeTeam.teamId })
-    .from(outcomeTeam)
-    .where(
-      and(
-        eq(outcomeTeam.outcomeId, id),
-        eq(outcomeTeam.teamId, teamId),
-        requested && caller
-          ? visibleTeams(tx, caller, outcomeTeam.teamId)
-          : undefined,
-      ),
-    )
-    .for("key share");
+  const [participation] = await outcomeParticipation(
+    tx,
+    id,
+    teamId,
+    requested ? caller : undefined,
+    "lock",
+  ).for("key share");
   return participation
     ? { id, archived: Boolean(requestedOutcome?.archivedAt) }
     : null;
@@ -1294,7 +1329,13 @@ function descendantsOf(ancestorId: TaskId): SQL {
   return sql`(WITH RECURSIVE subtree(id) AS (SELECT id FROM ${task} WHERE parent_id = ${ancestorId} UNION SELECT below.id FROM ${task} AS below JOIN subtree ON below.parent_id = subtree.id) SELECT id FROM subtree)`;
 }
 
-export async function listTasks(
+export function listTasks(db: Database, caller: Caller, query: TaskListQuery) {
+  if (query.outcome === undefined || query.outcome === "none")
+    return taskPage(db, caller, query);
+  return db.transaction((tx) => taskPage(tx, caller, query), readSnapshot);
+}
+
+async function taskPage(
   db: Queryable,
   caller: Caller,
   query: TaskListQuery,
@@ -1344,7 +1385,7 @@ export async function listTasks(
   if (query.outcome === "none") {
     inOutcome = isNull(task.outcomeId);
   } else if (query.outcome !== undefined) {
-    const teams = await participatingTeams(db, caller, query.outcome);
+    const teams = await participatingTeams(db, caller, query.outcome, "read");
     if (!teams.size) return { problem: "not-found" };
     inOutcome = and(
       eq(task.outcomeId, query.outcome),

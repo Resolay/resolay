@@ -76,7 +76,7 @@ test("linking, unlinking, and relinking keep the task's team, number, identifier
       }),
       "not-found",
     );
-    const filter = `outcome=${outcomeId ?? "none"}`;
+    const filter = `outcome=${outcomeId?.toUpperCase() ?? "none"}`;
     expect(
       (await listTasks(workspace, member.credentials, filter)).data,
     ).toEqual([task]);
@@ -190,5 +190,61 @@ test("an explicit link on a move uses the destination team and shares its histor
     identifier: { from: before.identifier, to: task.identifier },
     outcomeId: { from: first.id, to: second.id },
   });
+  expect(await storedRows(workspace, "task_change", task.id)).toBe(2);
+});
+
+test("replaying task creation or a link requires access through the task's team", async () => {
+  const workspace = await setUpWorkspace();
+  const { admin } = workspace;
+  const team = await createProject(workspace, admin, "TEAM");
+  const member = await person(workspace, "member");
+  await setMember(workspace, team.key, member.id);
+  const item = result(
+    await outcomes(workspace, admin).create({
+      name: "Delivery",
+      leadTeamId: team.id,
+    }),
+    201,
+  );
+  const task = await newTask(workspace, admin, {
+    projectId: team.id,
+    title: "Link later",
+  });
+  const create = (outcomeId: string) =>
+    postTask(
+      workspace,
+      member.credentials,
+      {
+        projectId: team.id,
+        title: "Link now",
+        outcomeId,
+      },
+      { "Idempotency-Key": "create" },
+    );
+  const link = (outcomeId: string) =>
+    patchTask(
+      workspace,
+      member.credentials,
+      task.id,
+      { outcomeId },
+      {
+        "Idempotency-Key": "link",
+      },
+    );
+  for (const [request, status] of [
+    [create, 201],
+    [link, 200],
+  ] as const) {
+    const saved = written(await request(item.id.toUpperCase()), status);
+    const replayed = await request(item.id);
+    expect(replayed.headers.get("Idempotency-Replayed")).toBe("true");
+    expect(written(replayed, status)).toEqual(saved);
+  }
+  await workspace.pool.query(
+    "DELETE FROM project_member WHERE actor_id = $1 AND project_id = $2",
+    [member.id, team.id],
+  );
+  refused(await create(item.id), "team-not-in-outcome");
+  refused(await link(item.id), "team-not-in-outcome");
   expect(await storedRows(workspace, "task_change", task.id)).toBe(2);
 });

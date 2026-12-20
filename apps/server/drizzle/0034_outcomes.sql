@@ -26,6 +26,7 @@ CREATE TABLE "outcome_team" (
 ALTER TABLE "task" ADD COLUMN "outcome_id" uuid;--> statement-breakpoint
 ALTER TABLE "outcome" ADD CONSTRAINT "outcome_lead_id_actor_id_fk" FOREIGN KEY ("lead_id") REFERENCES "public"."actor"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "outcome" ADD CONSTRAINT "outcome_lead_team_takes_part" FOREIGN KEY ("id","lead_team_id") REFERENCES "public"."outcome_team"("outcome_id","team_id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "outcome_team" ADD CONSTRAINT "outcome_team_outcome_id_outcome_id_fk" FOREIGN KEY ("outcome_id") REFERENCES "public"."outcome"("id") ON DELETE no action ON UPDATE no action DEFERRABLE INITIALLY DEFERRED;--> statement-breakpoint
 ALTER TABLE "outcome_team" ADD CONSTRAINT "outcome_team_team_id_project_id_fk" FOREIGN KEY ("team_id") REFERENCES "public"."project"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 CREATE INDEX "outcome_team_team" ON "outcome_team" USING btree ("team_id","outcome_id");--> statement-breakpoint
 ALTER TABLE "task" ADD CONSTRAINT "task_outcome_team" FOREIGN KEY ("outcome_id","project_id") REFERENCES "public"."outcome_team"("outcome_id","team_id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint

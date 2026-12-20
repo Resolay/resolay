@@ -368,7 +368,7 @@ const writableFields = {
       "Workspace-wide labels or labels of the task's project, at most one per group. Replaces the task's labels.",
   }),
   dueOn: z.nullable(DueOn),
-  outcomeId: z.union([OutcomeId.toLowerCase(), z.null()]).openapi({
+  outcomeId: nullableOutcomeId.openapi({
     description:
       "The shared project, or null to unlink the task. The task's team must take part. When moving the task, this is checked against the target team.",
   }),

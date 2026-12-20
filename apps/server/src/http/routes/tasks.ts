@@ -19,6 +19,7 @@ import {
 import { linkTasks, unlinkTasks } from "../../db/dependencies.ts";
 import { graphAround } from "../../db/graph.ts";
 import {
+  canReplayTaskLink,
   createTask,
   findTask,
   listTasks,
@@ -134,6 +135,17 @@ export function registerTaskRoutes(
     );
     if (run.outcome !== "answered") return unanswered(c, run);
     const body = TaskWriteResult.parse(run.response.body);
+    if (
+      run.replayed &&
+      request.outcomeId &&
+      !(await canReplayTaskLink(
+        db,
+        auth.caller,
+        request.outcomeId,
+        body.task.projectId,
+      ))
+    )
+      return problem(c, "team-not-in-outcome");
     return c.json(body, 201, answerHeaders(body.task.version, run.replayed));
   });
 
@@ -159,6 +171,17 @@ export function registerTaskRoutes(
     );
     if (run.outcome !== "answered") return unanswered(c, run);
     const body = TaskWriteResult.parse(run.response.body);
+    if (
+      run.replayed &&
+      patch.outcomeId &&
+      !(await canReplayTaskLink(
+        db,
+        auth.caller,
+        patch.outcomeId,
+        body.task.projectId,
+      ))
+    )
+      return problem(c, "team-not-in-outcome");
     return c.json(body, 200, answerHeaders(body.task.version, run.replayed));
   });
 

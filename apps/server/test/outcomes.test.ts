@@ -75,6 +75,45 @@ test("creating a project includes the lead team exactly once and permits repeate
   expect(orphaned.rows).toEqual([]);
 });
 
+test("a participating team without a project is refused at commit", async () => {
+  const { workspace, lead } = await setup();
+  const insert = await heldTransaction(workspace);
+  await insert.query(
+    "INSERT INTO outcome_team (outcome_id, team_id) VALUES ($1, $2)",
+    [randomUUID(), lead.id],
+  );
+  await expect(insert.end("COMMIT")).rejects.toMatchObject({
+    code: "23503",
+    constraint: "outcome_team_outcome_id_outcome_id_fk",
+  });
+});
+
+test("team and lead UUIDs are case insensitive on creation and replacement", async () => {
+  const { workspace, api, lead, other, input } = await setup();
+  const sam = await person(workspace, "sam");
+  await setMember(workspace, other.key, sam.id);
+  const item = result(
+    await api.create({
+      ...input,
+      leadTeamId: lead.id.toUpperCase(),
+      leadId: sam.id.toUpperCase(),
+      teamIds: [lead.id, other.id, other.id.toUpperCase()],
+    }),
+    201,
+  );
+  expect(item.teams.map((team) => team.id)).toEqual([lead.id, other.id]);
+  expect(item).toMatchObject({ leadTeamId: lead.id, leadId: sam.id });
+  expect(
+    result(
+      await api.edit(item.id, {
+        teamIds: [lead.id, other.id.toUpperCase()],
+        leadTeamId: lead.id.toUpperCase(),
+        leadId: sam.id.toUpperCase(),
+      }),
+    ),
+  ).toEqual(item);
+});
+
 test("entering started fills a missing UTC start date and validates the resulting date range", async () => {
   const { workspace, input } = await setup();
   const api = outcomes(
@@ -315,8 +354,11 @@ test("concurrent team replacements apply each caller's additions and removals on
   ]);
 }, 30000);
 
-test("team removal waits for a pending task link and reports its count", async () => {
-  const { workspace, lead, other, api, input } = await setup();
+test("team removal holds membership while waiting for a pending task link and reporting its count", async () => {
+  const { workspace, other, api, input } = await setup();
+  const sam = await person(workspace, "sam");
+  await setMember(workspace, other.key, sam.id);
+  const member = outcomes(workspace, sam.credentials);
   const item = result(await api.create({ ...input, teamIds: [other.id] }), 201);
   const task = await newTask(workspace, workspace.admin, {
     title: "Pending",
@@ -327,16 +369,24 @@ test("team removal waits for a pending task link and reports its count", async (
     item.id,
     task.id,
   ]);
-  const edit = api.edit(item.id, { teamIds: [lead.id], name: "Refused" });
+  const edit = member.edit(item.id, { teamIds: [], name: "Refused" });
   settledBeforeTeardown(edit);
   await untilWaitingOnALock(workspace, {
     waiters: [edit],
     blockedBy: link.pid,
   });
+  const revoke = workspace.pool.query(
+    "DELETE FROM project_member WHERE project_id = $1 AND actor_id = $2",
+    [other.id, sam.id],
+  );
+  settledBeforeTeardown(revoke);
+  await untilWaitingOnALock(workspace, { waiters: [edit, revoke], atLeast: 2 });
   await link.end("COMMIT");
   expect(refused(await edit, "outcome-team-has-tasks")).toMatchObject({
     teamId: other.id,
     count: 1,
   });
+  expect((await revoke).rowCount).toBe(1);
+  refused(await member.get(item.id), "not-found");
   expect(result(await api.get(item.id)).name).toBe(input.name);
 }, 30000);

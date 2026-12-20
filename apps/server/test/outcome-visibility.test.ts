@@ -1,8 +1,10 @@
 import { randomUUID } from "node:crypto";
 import type { ListedTask, StatusType, Task, TaskCounts } from "@resolay/schema";
+import { sql } from "drizzle-orm";
 import fc from "fast-check";
 import { expect, test } from "vitest";
 import { send } from "./client.ts";
+import { requestDuringChange } from "./during-lock.ts";
 import {
   addAgent,
   adminId,
@@ -22,6 +24,7 @@ import {
   person,
   projectStatuses,
   refused,
+  statusIdOf,
   taskAction,
   written,
 } from "./task-fixtures.ts";
@@ -92,7 +95,128 @@ test("members see only their teams, outsiders get the same answer as for a missi
   for (const admin of [full, personal])
     expect(result(await admin.get(item.id))).toEqual(item);
   refused(await mcp.get(item.id), "not-found");
+  refused(await mcp.edit(item.id, { name: "No override" }), "not-found");
+  refused(await mcp.archive(item.id), "not-found");
+  refused(await mcp.restore(item.id), "not-found");
   expect(listed(await mcp.list()).data).toEqual([]);
+}, 30000);
+
+test("project detail cannot expose fields from before a membership grant", async () => {
+  const { workspace, full, editor, member, lead } = await setup();
+  const { id } = result(
+    await full.create({ name: "Private", leadTeamId: lead.id }),
+    201,
+  );
+  const read = await requestDuringChange(workspace, {
+    lock: (tx) => tx.execute(sql`LOCK TABLE task IN ACCESS EXCLUSIVE MODE`),
+    request: () => editor.get(id),
+    beforeCommit: async (tx) => {
+      await tx.execute(
+        sql`UPDATE outcome SET name = 'Shared' WHERE id = ${id}`,
+      );
+      await tx.execute(sql`INSERT INTO project_member (project_id, actor_id)
+        VALUES (${lead.id}, ${member.id})`);
+    },
+  });
+  refused(read, "not-found");
+  expect(result(await editor.get(id)).name).toBe("Shared");
+}, 30000);
+
+test("the project list reads fields, visible teams and task totals from one snapshot", async () => {
+  const { workspace, editor, member, lead, item } = await setup();
+  const before = result(await editor.get(item.id));
+  const done = await newTask(workspace, workspace.admin, {
+    title: "Done",
+    projectId: lead.id,
+    statusId: await statusIdOf(workspace, lead.key, "completed"),
+  });
+  const read = await requestDuringChange(workspace, {
+    lock: (tx) => tx.execute(sql`LOCK TABLE task IN ACCESS EXCLUSIVE MODE`),
+    request: () => editor.list(),
+    beforeCommit: async (tx) => {
+      await tx.execute(
+        sql`UPDATE outcome SET name = 'Updated' WHERE id = ${item.id}`,
+      );
+      await tx.execute(sql`INSERT INTO project_member (project_id, actor_id)
+        VALUES (${lead.id}, ${member.id})`);
+      await tx.execute(
+        sql`UPDATE task SET outcome_id = ${item.id} WHERE id = ${done.id}`,
+      );
+    },
+  });
+  expect(listed(read).data).toEqual([before]);
+  expect(listed(await editor.list()).data).toMatchObject([
+    { name: "Updated", leadTeamId: lead.id, taskCounts: { completed: 1 } },
+  ]);
+}, 30000);
+
+test("the project task filter reads access and linked tasks from one snapshot", async () => {
+  const { workspace, member, other, item } = await setup();
+  const linked = await newTask(workspace, workspace.admin, {
+    projectId: other.id,
+    title: "In progress",
+    outcomeId: item.id,
+  });
+  const request = () =>
+    send(workspace.app, "GET", `/api/v1/tasks?outcome=${item.id}`, {
+      as: member.credentials,
+    });
+  const read = await requestDuringChange(workspace, {
+    lock: (tx) => tx.execute(sql`LOCK TABLE task IN ACCESS EXCLUSIVE MODE`),
+    request,
+    beforeCommit: (tx) =>
+      tx.execute(sql`DELETE FROM project_member
+        WHERE project_id = ${other.id} AND actor_id = ${member.id}`),
+  });
+  expect(read.status).toBe(200);
+  expect(read.body).toEqual({ data: [linked], nextCursor: null });
+  refused(await request(), "not-found");
+}, 30000);
+
+test("creation replay requires project visibility and access to cached teams in the same snapshot", async () => {
+  const { workspace, editor, full, member, lead, other } = await setup();
+  const input = { name: "Delivery", leadTeamId: other.id };
+  const { id } = result(await editor.create(input, "once"), 201);
+  result(await full.edit(id, { leadTeamId: lead.id, teamIds: [lead.id] }));
+  await workspace.pool.query(
+    "UPDATE project_member SET project_id = $1 WHERE actor_id = $2 AND project_id = $3",
+    [lead.id, member.id, other.id],
+  );
+  const replay = await requestDuringChange(workspace, {
+    lock: (tx) => tx.execute(sql`LOCK TABLE project IN ACCESS EXCLUSIVE MODE`),
+    request: () => editor.create(input, "once"),
+    beforeCommit: (tx) =>
+      tx.execute(sql`UPDATE project_member SET project_id = ${other.id}
+        WHERE actor_id = ${member.id} AND project_id = ${lead.id}`),
+  });
+  refused(replay, "not-found");
+  refused(await editor.get(id), "not-found");
+}, 30000);
+
+test("removing the last visible team saves the edit and returns no project", async () => {
+  const { item, editor, full, lead } = await setup();
+  const response = await editor.edit(item.id, { teamIds: [], name: "Updated" });
+  expect(response.status).toBe(204);
+  expect(response.body).toBeNull();
+  expect(response.headers.has("ETag")).toBe(false);
+  refused(await editor.get(item.id), "not-found");
+  const saved = result(await full.get(item.id));
+  expect(saved.name).toBe("Updated");
+  expect(saved.teams.map((team) => team.id)).toEqual([lead.id]);
+}, 30000);
+
+test("creation replay withholds the saved project after access to one team is revoked", async () => {
+  const { workspace, input, manager, owner, lead, other } = await setup();
+  const created = result(await manager.create(input, "shared"), 201);
+  expect(created.teams.map((team) => team.id)).toEqual([lead.id, other.id]);
+  await workspace.pool.query(
+    "DELETE FROM project_member WHERE project_id = $1 AND actor_id = $2",
+    [other.id, owner.id],
+  );
+  const visible = result(await manager.get(created.id));
+  expect(visible.teams.map((team) => team.id)).toEqual([lead.id]);
+  const replay = refused(await manager.create(input, "shared"), "not-found");
+  expect(JSON.stringify(replay)).not.toContain(other.id);
 }, 30000);
 
 test("creation and adding a team require membership in every named team, including for agents", async () => {
@@ -216,8 +340,6 @@ test("changing the lead requires both teams and archiving or restoring requires 
   result(await editor.archive(id));
   result(await personal.restore(id));
   result(await full.edit(id, { leadTeamId: lead.id }));
-  refused(await mcp.edit(id, { name: "No override" }), "forbidden");
-  refused(await mcp.archive(id), "forbidden");
   await setMember(workspace, other.key, await adminId(workspace));
   expect(result(await mcp.edit(id, { name: "Member" })).leadTeamId).toBeNull();
   refused(await mcp.archive(id), "forbidden");
