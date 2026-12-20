@@ -354,6 +354,7 @@ export const totpQuery = queryOptions({
   queryKey: ["me", "totp"],
   queryFn: ({ signal }): Promise<ShownTotpStatus> =>
     api.request(getTotpRoute, { signal }),
+  refetchOnWindowFocus: "always",
 });
 
 export const linkedIdentitiesQuery = queryOptions({

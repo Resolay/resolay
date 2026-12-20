@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises";
+import { disableTotpRoute } from "@resolay/schema";
 import { signedInApi } from "./api.ts";
 import { authenticatorFor, turnOnTwoFactor } from "./authenticator.ts";
 import { admin, serverUrl } from "./instance.ts";
@@ -92,6 +93,38 @@ async function fitsSideways(locator: Locator) {
     (element) => element.scrollWidth <= element.clientWidth,
   );
 }
+
+test("regenerating after two-factor authentication is turned off elsewhere shows it is off", async ({
+  page,
+}) => {
+  const reader = await newPerson();
+  const { authenticator, recoveryCodes } = await turnOnTwoFactor(reader);
+  await signInWithCode(page, reader.credentials, async () => {
+    const code = recoveryCodes[0];
+    if (!code) throw new Error("Expected a recovery code");
+    return code;
+  });
+  const section = await openTwoFactor(page);
+  await section
+    .getByRole("button", { name: "Regenerate recovery codes" })
+    .click();
+  const dialog = page.getByRole("dialog", {
+    name: "Regenerate recovery codes",
+  });
+  const code = recoveryCodes[1];
+  if (!code) throw new Error("Expected a second recovery code");
+  await reader.api.request(disableTotpRoute, { body: { code } });
+  await dialog.getByLabel("6-digit code").fill(authenticator.wrongCode());
+  await dialog.getByRole("button", { name: "Regenerate" }).click();
+  await expect(
+    dialog.getByText("Two-factor authentication is off."),
+  ).toBeVisible();
+  await expect(dialog.getByText(wrongTotpCode)).toHaveCount(0);
+  await expect(dialog.getByLabel("6-digit code")).toHaveCount(0);
+  await dialog.getByRole("button", { name: "Continue" }).click();
+  await expect(section.getByText("Off", { exact: true })).toBeVisible();
+  await expect(section.getByRole("button", { name: "Turn on" })).toBeFocused();
+});
 
 test("settings dialogs can be cancelled on their editable steps", async ({
   page,
