@@ -52,28 +52,44 @@ function enclosingListItem(
 }
 
 function markListAsChecklist(tr: Transaction): Transaction {
-  let found = false;
-  tr.doc.nodesBetween(tr.selection.from, tr.selection.to, (node, pos) => {
-    if (found || node.type !== nodes.bulletList) return !found;
-    found = true;
-    node.forEach((item, offset) => {
-      if (item.attrs.checked === null)
-        tr.setNodeMarkup(pos + 1 + offset, undefined, { checked: false });
-    });
-    return false;
-  });
-  if (!found) {
-    const { $from } = tr.selection;
-    for (let depth = $from.depth; depth > 0; depth--) {
-      if ($from.node(depth).type !== nodes.bulletList) continue;
-      const pos = $from.before(depth);
-      $from.node(depth).forEach((item, offset) => {
-        if (item.attrs.checked === null)
-          tr.setNodeMarkup(pos + 1 + offset, undefined, { checked: false });
-      });
-      break;
+  let anchor: ResolvedPos | null = null;
+  const nearestList = ($pos: ResolvedPos) => {
+    for (let depth = $pos.depth; depth > 0; depth--) {
+      if ($pos.node(depth).type === nodes.bulletList) return depth;
     }
+    return 0;
+  };
+  if (nearestList(tr.selection.$from) > 0) anchor = tr.selection.$from;
+  if (anchor === null) {
+    tr.doc.nodesBetween(tr.selection.from, tr.selection.to, (node, pos) => {
+      if (anchor === null && node.isTextblock) {
+        const candidate = tr.doc.resolve(pos + 1);
+        if (nearestList(candidate) > 0) anchor = candidate;
+      }
+    });
   }
+  if (anchor === null) return tr;
+  const depth = nearestList(anchor);
+  const listPos = anchor.before(depth);
+  const positions: number[] = [];
+  anchor.node(depth).forEach((item, offset) => {
+    const pos = listPos + 1 + offset;
+    if (
+      item.attrs.checked === null &&
+      pos < tr.selection.to &&
+      pos + item.nodeSize > tr.selection.from
+    )
+      positions.push(pos);
+    else if (
+      item.attrs.checked === null &&
+      tr.selection.empty &&
+      pos < tr.selection.from &&
+      pos + item.nodeSize > tr.selection.from
+    )
+      positions.push(pos);
+  });
+  for (const pos of positions)
+    tr.setNodeMarkup(pos, undefined, { checked: false });
   return tr;
 }
 
@@ -247,7 +263,8 @@ const toggleChecklist =
     const { $from } = state.selection;
     for (let depth = $from.depth; depth > 0; depth--) {
       const item = $from.node(depth);
-      if (item.type !== nodes.listItem || item.attrs.checked === null) continue;
+      if (item.type !== nodes.listItem) continue;
+      if (item.attrs.checked === null) return false;
       const pos = $from.before(depth);
       const checked = !item.attrs.checked;
       if (dispatch) {
@@ -295,7 +312,7 @@ export function editingPlugins(onSubmit: Command | null): Plugin[] {
     keymap({
       ...(onSubmit === null
         ? {
-            "Mod-Enter": chainCommands(toggleChecklist(false), leaveCodeBlock),
+            "Mod-Enter": chainCommands(leaveCodeBlock, toggleChecklist(false)),
             "Mod-Shift-Enter": toggleChecklist(true),
           }
         : { "Mod-Enter": onSubmit }),

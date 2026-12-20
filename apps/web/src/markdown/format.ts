@@ -158,6 +158,21 @@ const entityOrAutolinkStart =
 const serializer: MarkdownSerializer = new MarkdownSerializer(
   {
     ...defaultMarkdownSerializer.nodes,
+    text(state, node) {
+      const text = node.text ?? "";
+      if (node.marks.some((mark) => mark.type.name === "link")) {
+        state.text(text);
+        return;
+      }
+      let start = 0;
+      for (const match of text.matchAll(/https?:\/\//gi)) {
+        const colon = match.index + match[0].indexOf(":");
+        state.text(text.slice(start, colon));
+        state.text("&#58;", false);
+        start = colon + 1;
+      }
+      state.text(text.slice(start));
+    },
     bullet_list(state, node) {
       state.renderList(
         node,
@@ -208,6 +223,19 @@ const serializer: MarkdownSerializer = new MarkdownSerializer(
   },
   {
     ...defaultMarkdownSerializer.marks,
+    link: {
+      open: "[",
+      close(_state, mark) {
+        const href = String(mark.attrs.href).replace(/[ ()<>\\]/g, (char) =>
+          char === "(" || char === ")" ? `\\${char}` : encodeURIComponent(char),
+        );
+        const title = mark.attrs.title
+          ? ` "${String(mark.attrs.title).replace(/"/g, '\\"')}"`
+          : "";
+        return `](${href}${title})`;
+      },
+      mixable: true,
+    },
     strike: {
       open: "~~",
       close: "~~",

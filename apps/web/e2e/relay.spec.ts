@@ -1,23 +1,25 @@
-import { createInviteRoute, listProjectsRoute } from "@resolay/schema";
+import { randomBytes } from "node:crypto";
+import { createInviteRoute, createProjectRoute } from "@resolay/schema";
 import { signedInApi } from "./api.ts";
 import { admin } from "./instance.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, fromItsOwnAddress, test } from "./test.ts";
-
-const member = {
-  displayName: "Bob Builder",
-  handle: "bob",
-  email: "bob@example.test",
-  password: "another correct horse battery",
-};
 
 test("an admin sets up a project, delegates a task with a note, and closes it after the member hands it back", async ({
   browser,
 }) => {
   test.setTimeout(90_000);
   const api = await signedInApi(admin);
-  const [project] = await api.requestAll(listProjectsRoute);
-  if (!project) throw new Error("Setup creates a first project");
+  const suffix = randomBytes(3).toString("hex");
+  const member = {
+    displayName: "Bob Builder",
+    handle: `bob${suffix}`,
+    email: `bob${suffix}@example.test`,
+    password: "another correct horse battery",
+  };
+  const project = await api.request(createProjectRoute, {
+    body: { key: `K${suffix.toUpperCase()}`, name: `Relay ${suffix}` },
+  });
   const invite = await api.request(createInviteRoute, {
     body: { email: member.email },
   });
@@ -43,7 +45,7 @@ test("an admin sets up a project, delegates a task with a note, and closes it af
   const members = ada.getByRole("region", { name: "Members" });
   await members
     .getByLabel("Add member")
-    .selectOption({ label: "Bob Builder (@bob)" });
+    .selectOption({ label: `Bob Builder (@${member.handle})` });
   await members.getByRole("button", { name: "Add", exact: true }).click();
   await expect(members.getByLabel("Role of Bob Builder")).toHaveValue("member");
 
@@ -91,7 +93,15 @@ test("an admin sets up a project, delegates a task with a note, and closes it af
   const delegate = ada.getByRole("dialog");
   await delegate.getByLabel("Delegate").selectOption({ label: "Bob Builder" });
   await delegate.getByLabel("Hand-off note").fill("Please check the copy.");
-  await delegate.getByRole("button", { name: "Delegate", exact: true }).click();
+  const note = delegate.getByLabel("Hand-off note");
+  await note.press("ControlOrMeta+A");
+  await note.press("ControlOrMeta+K");
+  await expect(delegate.getByLabel("Link", { exact: true })).toBeVisible();
+  await ada.keyboard.press("Escape");
+  await expect(delegate).toBeVisible();
+  await expect(note).toBeFocused();
+  await expect(note).toContainText("Please check the copy.");
+  await note.press("ControlOrMeta+Enter");
   await expect(delegate).toBeHidden();
   const adaRelay = ada.getByRole("region", { name: "Relay trail" });
   await expect(adaRelay).toContainText(

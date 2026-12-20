@@ -295,10 +295,15 @@ test("keyboard shortcuts in a comment save their documented Markdown", async ({
     await page.keyboard.type("text");
     await page.keyboard.press("ControlOrMeta+A");
     await page.keyboard.press(key);
+    await expect(
+      page.getByRole("button", { name: "Comment", exact: true }),
+    ).toBeEnabled();
+    const count = (await commentBodies(api, task.identifier)).length;
     await page.keyboard.press("ControlOrMeta+Enter");
     await expect
       .poll(() => commentBodies(api, task.identifier))
-      .toContain(expected);
+      .toHaveLength(count + 1);
+    expect((await commentBodies(api, task.identifier)).at(-1)).toBe(expected);
     await expect(field).toHaveText("");
   }
   await field.click();
@@ -306,7 +311,10 @@ test("keyboard shortcuts in a comment save their documented Markdown", async ({
   await page.keyboard.press("ArrowLeft");
   await page.keyboard.press("Shift+Enter");
   await page.keyboard.press("ControlOrMeta+Z");
+  await expect(field).toHaveText("");
   await page.keyboard.press("ControlOrMeta+Shift+Z");
+  await expect(field).toHaveText("text");
+  await expect(field.locator("br")).toHaveCount(1);
   await page.keyboard.press("ControlOrMeta+Enter");
   await expect
     .poll(() => commentBodies(api, task.identifier))
@@ -437,4 +445,221 @@ test("description checklist, code block, and quote respond to Enter shortcuts wh
   await expect
     .poll(() => commentBodies(api, task.identifier))
     .toEqual(["- [ ] item"]);
+});
+
+test("link entry in a comment keeps the draft without submitting it", async ({
+  page,
+}) => {
+  const api = await signedInApi(admin);
+  const task = await newTask(api, "Comment link draft");
+  await signIn(page, admin);
+  await page.goto(`/tasks/${task.identifier}`);
+  const field = page.getByRole("textbox", { name: "Comment" });
+  await field.fill("draft");
+  await field.press("ControlOrMeta+A");
+  await field.press("ControlOrMeta+K");
+  const input = page.getByLabel("Link", { exact: true });
+  await input.fill("javascript:alert(1)");
+  await input.press("Enter");
+  await expect(input).toHaveAttribute("aria-invalid", "true");
+  await expect(page.getByRole("alert")).toBeVisible();
+  expect(await input.getAttribute("aria-describedby")).toBe(
+    await page.getByRole("alert").getAttribute("id"),
+  );
+  await input.fill("example.test");
+  await input.press("Enter");
+  await expect(field.locator("a")).toHaveAttribute(
+    "href",
+    "https://example.test",
+  );
+  expect(await commentBodies(api, task.identifier)).toEqual([]);
+});
+
+test("toolbar keyboard navigation and placement follow selected text in lists and tables", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 700 });
+  const api = await signedInApi(admin);
+  const task = await newTask(
+    api,
+    "Toolbar navigation",
+    `${Array.from({ length: 25 }, (_, i) => `Paragraph ${i}`).join("\n\n")}\n\n- list text\n\n| heading |\n| --- |\n| cell text |\n\n${Array.from({ length: 25 }, (_, i) => `Ending ${i}`).join("\n\n")}`,
+  );
+  await signIn(page, admin);
+  await page.goto(`/tasks/${task.identifier}`);
+  const editor = page.getByRole("textbox", { name: "Description" });
+  const toolbar = page.getByRole("toolbar", { name: "Formatting" });
+  for (const text of ["list text", "cell text"]) {
+    const target = editor.getByText(text, { exact: true });
+    await target.scrollIntoViewIfNeeded();
+    await target.click();
+    await page.keyboard.press("Home");
+    await page.keyboard.press("Shift+End");
+    await expect(toolbar).toBeVisible();
+    const box = await toolbar.boundingBox();
+    if (box === null) throw new Error("Toolbar has no bounding box");
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.y).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(390);
+    expect(box.y + box.height).toBeLessThanOrEqual(700);
+    await page.keyboard.press("Alt+F10");
+    await expect(toolbar.getByRole("button", { name: "Bold" })).toBeFocused();
+    await page.keyboard.press("End");
+    await expect(toolbar.getByRole("button", { name: "Link" })).toBeFocused();
+    await page.keyboard.press("Home");
+    await expect(toolbar.getByRole("button", { name: "Bold" })).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(editor).toBeFocused();
+  }
+});
+
+test("Bold adds the mark to a partially bold selection", async ({ page }) => {
+  const api = await signedInApi(admin);
+  const task = await newTask(api, "Partial bold", "**bold** plain");
+  await signIn(page, admin);
+  await page.goto(`/tasks/${task.identifier}`);
+  const field = page.getByRole("textbox", { name: "Description" });
+  await field.click();
+  await field.press("ControlOrMeta+A");
+  const bold = page
+    .getByRole("toolbar", { name: "Formatting" })
+    .getByRole("button", { name: "Bold" });
+  await expect(bold).toHaveAttribute("aria-pressed", "false");
+  await bold.click();
+  await expect
+    .poll(() => descriptionOf(api, task.identifier))
+    .toBe("**bold plain**");
+});
+
+test("replacing a conflicting description closes the link editor", async ({
+  page,
+}) => {
+  const api = await signedInApi(admin);
+  const task = await newTask(api, "Replace description", "Original");
+  await signIn(page, admin);
+  await page.goto(`/tasks/${task.identifier}`);
+  const editor = page.getByRole("textbox", { name: "Description" });
+  await expect(editor).toHaveText("Original");
+  const current = await api.request(getTaskRoute, {
+    params: { ref: task.identifier },
+  });
+  await api.request(updateTaskRoute, {
+    params: { ref: task.identifier },
+    headers: { "if-match": `"${current.version}"` },
+    body: { description: "Newer" },
+  });
+  await editor.click();
+  await editor.press("End");
+  await page.keyboard.type(" draft");
+  const conflict = page
+    .getByRole("region", { name: "Description" })
+    .getByRole("alert");
+  await expect(conflict).toContainText("Newer");
+  await editor.press("ControlOrMeta+A");
+  await editor.press("ControlOrMeta+K");
+  const link = page.getByLabel("Link", { exact: true });
+  await expect(link).toBeVisible();
+  await conflict.getByRole("button", { name: "Use the newer version" }).click();
+  await expect(link).toBeHidden();
+  await expect(editor).toHaveText("Newer");
+  await expect(editor.locator("a")).toHaveCount(0);
+});
+
+test("editing a relative link keeps its destination and title", async ({
+  page,
+}) => {
+  const api = await signedInApi(admin);
+  const task = await newTask(
+    api,
+    "Relative link",
+    '[task](/tasks/ENG-12 "Title")',
+  );
+  await signIn(page, admin);
+  await page.goto(`/tasks/${task.identifier}`);
+  const field = page.getByRole("textbox", { name: "Description" });
+  await field.click();
+  await field.press("ControlOrMeta+A");
+  await field.press("ControlOrMeta+K");
+  const input = page.getByLabel("Link", { exact: true });
+  await expect(input).toHaveValue("/tasks/ENG-12");
+  await input.press("Enter");
+  await expect
+    .poll(() => descriptionOf(api, task.identifier))
+    .toBe('[task](/tasks/ENG-12 "Title")');
+  await field.press("ControlOrMeta+K");
+  await input.fill("/tasks/ENG-13");
+  await input.press("Enter");
+  await expect
+    .poll(() => descriptionOf(api, task.identifier))
+    .toBe('[task](/tasks/ENG-13 "Title")');
+});
+
+test("a link with special destination characters survives reload", async ({
+  page,
+}) => {
+  const api = await signedInApi(admin);
+  const task = await newTask(api, "Special link", "label");
+  await signIn(page, admin);
+  await page.goto(`/tasks/${task.identifier}`);
+  const field = page.getByRole("textbox", { name: "Description" });
+  await field.click();
+  await field.press("ControlOrMeta+A");
+  await field.press("ControlOrMeta+K");
+  const input = page.getByLabel("Link", { exact: true });
+  await input.fill("https://example.test/a b(<c>\\d)");
+  await input.press("Enter");
+  const href = "https://example.test/a%20b%28%3Cc%3E%5Cd%29";
+  await expect(field.locator("a")).toHaveAttribute("href", href);
+  await expect.poll(() => descriptionOf(api, task.identifier)).toContain("%20");
+  await page.reload();
+  await expect(field.locator("a")).toHaveAttribute("href", href);
+  await expect(field.locator("a")).toHaveText("label");
+});
+
+test("a mixed link selection starts a new link without expanding beyond it", async ({
+  page,
+}) => {
+  const api = await signedInApi(admin);
+  const task = await newTask(
+    api,
+    "Mixed links",
+    "[linked](https://example.test) plain",
+  );
+  await signIn(page, admin);
+  await page.goto(`/tasks/${task.identifier}`);
+  const field = page.getByRole("textbox", { name: "Description" });
+  await field.click();
+  await field.press("ControlOrMeta+A");
+  await field.press("ControlOrMeta+K");
+  const input = page.getByLabel("Link", { exact: true });
+  await expect(input).toHaveValue("");
+  await input.fill("https://other.test");
+  await input.press("Enter");
+  await expect
+    .poll(() => descriptionOf(api, task.identifier))
+    .toBe("[linked plain](https://other.test)");
+});
+
+test("a document transaction closes an open link editor before it can apply", async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  const api = await signedInApi(admin);
+  const task = await newTask(api, "Changed selection", "original text");
+  await signIn(page, admin);
+  await page.goto(`/tasks/${task.identifier}`);
+  const field = page.getByRole("textbox", { name: "Description" });
+  await field.click();
+  await field.press("ControlOrMeta+A");
+  await field.press("ControlOrMeta+K");
+  const input = page.getByLabel("Link", { exact: true });
+  await expect(input).toBeVisible();
+  await field.evaluate((element) => {
+    element.textContent = "replacement";
+  });
+  await expect(input).toBeHidden();
+  await expect(field).toHaveText("replacement");
+  await expect(field.locator("a")).toHaveCount(0);
+  expect(errors).toEqual([]);
 });

@@ -1,12 +1,6 @@
 import "prosemirror-view/style/prosemirror.css";
-import { toggleMark } from "prosemirror-commands";
 import type { MarkType, Node } from "prosemirror-model";
-import {
-  EditorState,
-  Plugin,
-  TextSelection,
-  type Transaction,
-} from "prosemirror-state";
+import { EditorState, Plugin, type Transaction } from "prosemirror-state";
 import {
   Decoration,
   DecorationSet,
@@ -16,6 +10,7 @@ import {
 import {
   type ReactNode,
   useEffect,
+  useId,
   useImperativeHandle,
   useLayoutEffect,
   useRef,
@@ -23,7 +18,8 @@ import {
 } from "react";
 import { editingPlugins } from "../markdown/editing.ts";
 import { parseMarkdown, serializeMarkdown } from "../markdown/format.ts";
-import { safeHref } from "../markdown/links.ts";
+import { linkSelection, linkTransaction } from "../markdown/link-selection.ts";
+import { linkDestination, safeHref } from "../markdown/links.ts";
 import { pasteText } from "../markdown/paste.ts";
 import { marks, nodes } from "../markdown/schema.ts";
 import {
@@ -43,6 +39,9 @@ type LinkEditor = {
   from: number;
   to: number;
   value: string;
+  original: string;
+  title: string | null;
+  doc: Node;
   error: string;
   top: number;
   left: number;
@@ -164,6 +163,7 @@ export function MarkdownEditor({
   const [link, setLink] = useState<LinkEditor | null>(null);
   const openLinkRef = useRef<(editor: EditorView) => boolean>(() => false);
   const linkInput = useRef<HTMLInputElement>(null);
+  const linkErrorId = useId();
   const [menu, setMenuState] = useState<Menu | null>(null);
   const initial = useRef({
     defaultValue,
@@ -184,6 +184,8 @@ export function MarkdownEditor({
     setMarkdown: (markdown) => {
       const current = view.current;
       if (current === null) return;
+      setLink(null);
+      setBar(null);
       current.updateState(
         EditorState.create({
           doc: parseMarkdown(markdown),
@@ -280,6 +282,14 @@ export function MarkdownEditor({
         setBar(null);
         return;
       }
+      let hasText = false;
+      doc.nodesBetween(selection.from, selection.to, (node) => {
+        if (node.isText) hasText = true;
+      });
+      if (!hasText) {
+        setBar(null);
+        return;
+      }
       const start = editor.coordsAtPos(selection.from);
       const end = editor.coordsAtPos(selection.to);
       const box = positioned.getBoundingClientRect();
@@ -297,15 +307,16 @@ export function MarkdownEditor({
           return all;
         })
         .map(([name]) => name);
+      const visibleTop = Math.max(0, Math.min(window.innerHeight, start.top));
+      const visibleBottom = Math.max(
+        0,
+        Math.min(window.innerHeight, end.bottom),
+      );
+      const top = visibleTop >= 44 ? visibleTop - 40 : visibleBottom + 4;
       setBar({
-        top: start.top >= 44 ? start.top - box.top - 40 : box.height + 4,
-        left: Math.max(
-          0,
-          Math.min(
-            (start.left + end.left) / 2 - box.left - 120,
-            box.width - 320,
-          ),
-        ),
+        top: Math.max(4, Math.min(window.innerHeight - 44, top)) - box.top,
+        left:
+          Math.max(4, Math.min(window.innerWidth - 324, start.left)) - box.left,
         active,
       });
     };
@@ -318,40 +329,9 @@ export function MarkdownEditor({
         doc.rangeHasMark(selection.from, selection.to, marks.code)
       )
         return false;
-      let from = selection.to;
-      let to = selection.from;
-      doc.nodesBetween(selection.from, selection.to, (node, pos) => {
-        if (!node.isText) return;
-        from = Math.min(from, Math.max(pos, selection.from));
-        to = Math.max(to, Math.min(pos + node.nodeSize, selection.to));
-      });
-      if (from >= to) return false;
-      const $start = doc.resolve(from);
-      const existing =
-        marks.link.isInSet($start.marks()) ??
-        marks.link.isInSet($start.nodeAfter?.marks ?? []);
-      if (existing) {
-        const $from = $start;
-        let index = $from.index();
-        let start = $from.pos - $from.textOffset;
-        while (
-          index > 0 &&
-          existing.isInSet($from.parent.child(index - 1).marks)
-        ) {
-          index--;
-          start -= $from.parent.child(index).nodeSize;
-        }
-        let end = start;
-        while (
-          index < $from.parent.childCount &&
-          existing.isInSet($from.parent.child(index).marks)
-        ) {
-          end += $from.parent.child(index).nodeSize;
-          index++;
-        }
-        from = Math.min(from, start);
-        to = Math.max(to, end);
-      }
+      const range = linkSelection(doc, selection.from, selection.to);
+      if (range === null) return false;
+      const { from, to, existing } = range;
       const rect = editor.coordsAtPos(selection.from);
       const box = positioned.getBoundingClientRect();
       setBar(null);
@@ -359,9 +339,20 @@ export function MarkdownEditor({
         from,
         to,
         value: existing?.attrs.href ?? "",
+        original: existing?.attrs.href ?? "",
+        title: existing?.attrs.title ?? null,
+        doc,
         error: "",
-        top: rect.bottom - box.top + 4,
-        left: Math.max(0, Math.min(rect.left - box.left, box.width - 280)),
+        top:
+          Math.max(
+            4,
+            Math.min(
+              window.innerHeight - 180,
+              rect.top >= 180 ? rect.top - 176 : rect.bottom + 4,
+            ),
+          ) - box.top,
+        left:
+          Math.max(4, Math.min(window.innerWidth - 292, rect.left)) - box.left,
       });
       return true;
     };
@@ -415,6 +406,16 @@ export function MarkdownEditor({
           return true;
         },
         handleKeyDown: (target, event) => {
+          if (event.altKey && event.key === "F10") {
+            const toolbar = positioned.querySelector<HTMLElement>(
+              '[role="toolbar"] button',
+            );
+            if (toolbar) {
+              toolbar.focus();
+              event.preventDefault();
+              return true;
+            }
+          }
           if (
             (event.metaKey || event.ctrlKey) &&
             !event.altKey &&
@@ -460,6 +461,10 @@ export function MarkdownEditor({
         dispatchTransaction: (tr) => {
           const state = editor.state.apply(tr);
           editor.updateState(state);
+          if (tr.docChanged) {
+            setLink(null);
+            setBar(null);
+          }
           if (tr.docChanged)
             latest.current.onChange?.(serializeMarkdown(state.doc));
           refreshMenu(editor);
@@ -474,6 +479,19 @@ export function MarkdownEditor({
       editor.destroy();
     };
   }, []);
+
+  useEffect(() => {
+    if (!linkOpen) return;
+    const dismissLink = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      setLink(null);
+      view.current?.focus();
+    };
+    window.addEventListener("keydown", dismissLink, true);
+    return () => window.removeEventListener("keydown", dismissLink, true);
+  }, [linkOpen]);
 
   const suggesting = menu !== null;
   useEffect(() => {
@@ -502,6 +520,36 @@ export function MarkdownEditor({
       });
   }, [suggesting]);
 
+  const applyLink = () => {
+    if (!link) return;
+    const editor = view.current;
+    if (!editor || editor.state.doc !== link.doc) {
+      setLink(null);
+      return;
+    }
+    const input = link.value.trim();
+    const url =
+      input === ""
+        ? ""
+        : input === link.original ||
+            /^[a-z][a-z0-9+.-]*:/i.test(input) ||
+            /^[/#?]/.test(input)
+          ? input
+          : `https://${input}`;
+    if (url !== "" && safeHref(url) === null) {
+      setLink({
+        ...link,
+        error: "Enter a valid link using http, https, or mailto.",
+      });
+      return;
+    }
+    const href = linkDestination(url, link.original);
+    const tr = linkTransaction(editor.state, link, href, link.title);
+    if (tr) editor.dispatch(tr);
+    setLink(null);
+    editor.focus();
+  };
+
   return (
     <div
       ref={frame}
@@ -520,17 +568,33 @@ export function MarkdownEditor({
           className="absolute z-40 flex max-w-full rounded-md border border-line bg-surface p-1 text-sm shadow-lg"
           style={{ top: bar.top, left: bar.left }}
           onKeyDown={(event) => {
-            if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
+            if (event.key === "Escape") {
+              event.preventDefault();
+              event.stopPropagation();
+              view.current?.focus();
+              return;
+            }
+            if (!["ArrowRight", "ArrowLeft", "Home", "End"].includes(event.key))
+              return;
             const buttons = Array.from(
               event.currentTarget.querySelectorAll("button"),
             );
             const index = buttons.indexOf(
               document.activeElement as HTMLButtonElement,
             );
-            buttons[
-              (index + (event.key === "ArrowRight" ? 1 : -1) + buttons.length) %
-                buttons.length
-            ]?.focus();
+            const next =
+              event.key === "Home"
+                ? 0
+                : event.key === "End"
+                  ? buttons.length - 1
+                  : (index +
+                      (event.key === "ArrowRight" ? 1 : -1) +
+                      buttons.length) %
+                    buttons.length;
+            buttons.forEach((button, i) => {
+              button.tabIndex = i === next ? 0 : -1;
+            });
+            buttons[next]?.focus();
             event.preventDefault();
           }}
         >
@@ -545,13 +609,18 @@ export function MarkdownEditor({
             <button
               key={name}
               type="button"
+              tabIndex={name === "Bold" ? 0 : -1}
               aria-pressed={bar.active.includes(name)}
               className="rounded px-2 py-1 hover:bg-hover aria-pressed:bg-hover"
               onMouseDown={(event) => event.preventDefault()}
               onClick={() => {
                 const editor = view.current;
                 if (editor) {
-                  toggleMark(mark)(editor.state, editor.dispatch);
+                  const { from, to } = editor.state.selection;
+                  const tr = bar.active.includes(name)
+                    ? editor.state.tr.removeMark(from, to, mark)
+                    : editor.state.tr.addMark(from, to, mark.create());
+                  editor.dispatch(tr);
                   editor.focus();
                 }
               }}
@@ -561,6 +630,7 @@ export function MarkdownEditor({
           ))}
           <button
             type="button"
+            tabIndex={-1}
             className="rounded px-2 py-1 hover:bg-hover"
             onMouseDown={(event) => event.preventDefault()}
             onClick={() => {
@@ -572,7 +642,7 @@ export function MarkdownEditor({
         </div>
       ) : null}
       {link === null ? null : (
-        <form
+        <fieldset
           className="absolute z-50 w-72 max-w-full rounded-md border border-line bg-surface p-2 text-sm shadow-lg"
           style={{ top: link.top, left: link.left }}
           onKeyDown={(event) => {
@@ -583,43 +653,19 @@ export function MarkdownEditor({
               view.current?.focus();
             }
           }}
-          onSubmit={(event) => {
+          onKeyDownCapture={(event) => {
+            if (event.key !== "Enter") return;
             event.preventDefault();
-            const editor = view.current;
-            if (!editor) return;
-            const input = link.value.trim();
-            const url =
-              input === ""
-                ? ""
-                : /^[a-z][a-z0-9+.-]*:/i.test(input)
-                  ? input
-                  : `https://${input}`;
-            if (url !== "" && safeHref(url) === null) {
-              setLink({
-                ...link,
-                error: "Enter a valid link using http, https, or mailto.",
-              });
-              return;
-            }
-            let tr = editor.state.tr.removeMark(link.from, link.to, marks.link);
-            if (url !== "")
-              tr = tr.addMark(
-                link.from,
-                link.to,
-                marks.link.create({ href: url }),
-              );
-            tr = tr.setSelection(
-              TextSelection.create(tr.doc, link.from, link.to),
-            );
-            editor.dispatch(tr);
-            setLink(null);
-            editor.focus();
+            event.stopPropagation();
+            applyLink();
           }}
         >
           <label className="grid gap-1">
             Link
             <input
               ref={linkInput}
+              aria-invalid={link.error ? true : undefined}
+              aria-describedby={link.error ? linkErrorId : undefined}
               value={link.value}
               onChange={(event) =>
                 setLink({ ...link, value: event.target.value, error: "" })
@@ -628,12 +674,16 @@ export function MarkdownEditor({
             />
           </label>
           {link.error ? (
-            <p role="alert" className="text-danger">
+            <p id={linkErrorId} role="alert" className="text-danger">
               {link.error}
             </p>
           ) : null}
           <div className="mt-2 flex gap-2">
-            <button type="submit" className="rounded px-2 py-1 hover:bg-hover">
+            <button
+              type="button"
+              onClick={applyLink}
+              className="rounded px-2 py-1 hover:bg-hover"
+            >
               Apply
             </button>
             <button
@@ -641,17 +691,12 @@ export function MarkdownEditor({
               className="rounded px-2 py-1 hover:bg-hover"
               onClick={() => {
                 const editor = view.current;
-                if (!editor) return;
-                const tr = editor.state.tr.removeMark(
-                  link.from,
-                  link.to,
-                  marks.link,
-                );
-                editor.dispatch(
-                  tr.setSelection(
-                    TextSelection.create(tr.doc, link.from, link.to),
-                  ),
-                );
+                if (!editor || editor.state.doc !== link.doc) {
+                  setLink(null);
+                  return;
+                }
+                const tr = linkTransaction(editor.state, link, "", null);
+                if (tr) editor.dispatch(tr);
                 setLink(null);
                 editor.focus();
               }}
@@ -659,7 +704,7 @@ export function MarkdownEditor({
               Remove link
             </button>
           </div>
-        </form>
+        </fieldset>
       )}
       {menu === null ? null : (
         <div

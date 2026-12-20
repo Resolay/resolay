@@ -13,6 +13,15 @@ export function safeHref(href: string): string | null {
   }
 }
 
+export function linkDestination(url: string, original: string): string {
+  return url === original
+    ? url
+    : url.replace(
+        /[ ()<>\\]/g,
+        (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`,
+      );
+}
+
 export function taskUrl(origin: string, identifier: string): string {
   return new URL(`/tasks/${identifier}`, origin).toString();
 }

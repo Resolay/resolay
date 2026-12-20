@@ -8,7 +8,9 @@ import type { EditorView } from "prosemirror-view";
 import { describe, expect, test } from "vitest";
 import { editingPlugins, markdownShortcuts } from "./editing.ts";
 import { parseMarkdown, serializeMarkdown } from "./format.ts";
-import { nodes, schema } from "./schema.ts";
+import { linkSelection, linkTransaction } from "./link-selection.ts";
+import { linkDestination } from "./links.ts";
+import { marks, nodes, schema } from "./schema.ts";
 
 function type(text: string): string {
   let state = EditorState.create({ schema, plugins: [markdownShortcuts] });
@@ -100,6 +102,9 @@ function editor(markdown: string, from: number, to = from) {
   };
   return {
     press,
+    type(text: string) {
+      state = state.apply(state.tr.insertText(text));
+    },
     get markdown() {
       return serializeMarkdown(state.doc);
     },
@@ -137,15 +142,33 @@ test.each([
   } else {
     instance.press("b", mod);
     instance.press("z", mod);
+    expect(instance.markdown).toBe("text");
     if (action === "redo") instance.press("z", shifted);
   }
   expect(instance.markdown).toBe(expected);
 });
 
-test("pressing Enter on an empty last quote paragraph leaves the quote", () => {
-  const instance = editor("> quote\n>\n> ", 9);
+test("Enter twice at the end of a quote places new text outside", () => {
+  const instance = editor("> quote", 7);
   instance.press("Enter");
-  expect(instance.state.doc.lastChild?.type).toBe(nodes.paragraph);
+  expect(instance.state.selection.$from.parent.type).toBe(nodes.paragraph);
+  expect(instance.state.selection.$from.parent.content.size).toBe(0);
+  expect(instance.state.selection.$from.node(-1).type).toBe(nodes.blockquote);
+  instance.press("Enter");
+  expect(instance.state.selection.$from.node(-1).type).toBe(nodes.doc);
+  instance.type("after");
+  expect(instance.markdown).toBe("> quote\n\nafter");
+});
+
+test("three Enters leave a list then its quote", () => {
+  const instance = editor("> - item", 8);
+  instance.press("Enter");
+  instance.press("Enter");
+  expect(instance.state.selection.$from.node(-1).type).toBe(nodes.blockquote);
+  instance.press("Enter");
+  expect(instance.state.selection.$from.node(-1).type).toBe(nodes.doc);
+  instance.type("after");
+  expect(instance.markdown).toBe("> - item\n\nafter");
 });
 
 test("pressing Ctrl+Enter toggles a checklist item and Shift includes nested items", () => {
@@ -205,26 +228,149 @@ test.each([
   "pressing Ctrl+Enter submits from %j when the editor has a submit action",
   (markdown, position) => {
     let submissions = 0;
-    const state = EditorState.create({
+    let state = EditorState.create({
       doc: parseMarkdown(markdown),
       plugins: editingPlugins(() => {
         submissions++;
         return true;
       }),
     });
-    const selected = state.apply(
+    state = state.apply(
       state.tr.setSelection(TextSelection.create(state.doc, position)),
     );
-    const view = { state: selected, dispatch() {} } as unknown as EditorView;
+    const view = {
+      get state() {
+        return state;
+      },
+      dispatch(tr: Transaction) {
+        state = state.apply(tr);
+      },
+    } as unknown as EditorView;
     const event = {
       key: "Enter",
       keyCode: 13,
       ctrlKey: true,
       preventDefault() {},
     } as KeyboardEvent;
-    for (const plugin of selected.plugins)
+    for (const plugin of state.plugins)
       if (plugin.props.handleKeyDown?.call(plugin, view, event)) break;
     expect(submissions).toBe(1);
-    expect(serializeMarkdown(selected.doc)).toBe(markdown);
+    expect(serializeMarkdown(state.doc)).toBe(markdown);
   },
 );
+
+test("Ctrl+Shift+7 wraps only the paragraph inside a list item", () => {
+  const instance = editor("- outer\n\n  paragraph\n\n- sibling", 12);
+  instance.press("7", shifted);
+  expect(instance.markdown).toContain("- [ ] paragraph");
+  expect(instance.markdown).not.toContain("[ ] outer");
+  expect(instance.markdown).not.toContain("[ ] sibling");
+});
+
+test("Ctrl+Enter exits code inside a checklist before toggling it", () => {
+  const instance = editor("- [ ] item\n\n  ```\n  code\n  ```", 12);
+  instance.press("Enter", mod);
+  expect(instance.markdown).toContain("- [ ] item");
+  expect(instance.state.selection.$from.parent.type).toBe(nodes.paragraph);
+});
+
+test.each([
+  ["b", mod, "i", mod],
+  ["b", mod, "x", shifted],
+  ["b", mod, "e", mod],
+  ["i", mod, "x", shifted],
+  ["i", mod, "e", mod],
+  ["x", shifted, "e", mod],
+])(
+  "mark shortcuts %s and %s round-trip",
+  (first, firstOptions, second, secondOptions) => {
+    const instance = editor("text", 1, 5);
+    instance.press(first, firstOptions);
+    instance.press(second, secondOptions);
+    expect(parseMarkdown(instance.markdown).eq(instance.state.doc)).toBe(true);
+  },
+);
+
+test.each([
+  "<https://example.test>",
+  "[https://example.test](https://other.test)",
+])("removed link %s remains plain text after reload", (markdown) => {
+  const doc = parseMarkdown(markdown);
+  const state = EditorState.create({ doc });
+  const plain = state.apply(
+    state.tr.removeMark(1, doc.content.size - 1, schema.marks.link),
+  );
+  const loaded = parseMarkdown(serializeMarkdown(plain.doc));
+  expect(loaded.eq(plain.doc)).toBe(true);
+});
+
+test.each([
+  "https://example.test/a b",
+  "https://example.test/a(b)",
+  "https://example.test/a(b",
+  "https://example.test/a<b>",
+  "https://example.test/a\\b",
+])(
+  "link destination %s retains its label and destination after reload",
+  (href) => {
+    const state = EditorState.create({ doc: parseMarkdown("label") });
+    const normalized = linkDestination(href, "");
+    const linked = state.apply(
+      state.tr.addMark(1, 6, marks.link.create({ href: normalized })),
+    );
+    const loaded = parseMarkdown(serializeMarkdown(linked.doc));
+    expect(loaded.textContent).toBe("label");
+    expect(loaded.firstChild?.firstChild?.marks[0]?.attrs.href).toBe(
+      normalized,
+    );
+  },
+);
+
+test.each([
+  ["b", mod],
+  ["i", mod],
+  ["x", shifted],
+  ["e", mod],
+])("link and %s marks round-trip", (key, options) => {
+  const instance = editor("[text](https://example.test)", 1, 5);
+  instance.press(key, options);
+  expect(parseMarkdown(instance.markdown).eq(instance.state.doc)).toBe(true);
+});
+
+test("Ctrl+Enter in a plain nested item does not toggle its checklist parent", () => {
+  const instance = editor("- [ ] parent\n  - child", 14);
+  expect(() => instance.press("Enter", mod)).toThrow("Unhandled key Enter");
+  expect(instance.markdown).toBe("- [ ] parent\n  - child");
+});
+
+test("a selection inside one link expands to that link and retains its attributes", () => {
+  const doc = parseMarkdown('[task](/tasks/ENG-12 "Title") rest');
+  const range = linkSelection(doc, 2, 4);
+  expect(range?.from).toBe(1);
+  expect(range?.to).toBe(5);
+  expect(range?.existing?.attrs).toEqual({
+    href: "/tasks/ENG-12",
+    title: "Title",
+  });
+});
+
+test("a selection spanning link and plain text does not expand or prefill", () => {
+  const doc = parseMarkdown('[task](/tasks/ENG-12 "Title") rest');
+  expect(linkSelection(doc, 2, 8)).toEqual({ from: 2, to: 8, existing: null });
+});
+
+test("a selection spanning a link and a mention keeps the entire selection", () => {
+  const doc = parseMarkdown("[task](/tasks/ENG-12) @ada");
+  const to = doc.content.size - 1;
+  expect(linkSelection(doc, 1, to)).toEqual({ from: 1, to, existing: null });
+});
+
+test("applying a link range from a replaced document changes nothing", () => {
+  const original = parseMarkdown("original text");
+  const range = { doc: original, from: 1, to: 9 };
+  const state = EditorState.create({ doc: parseMarkdown("replacement") });
+  expect(
+    linkTransaction(state, range, "https://example.test", null),
+  ).toBeNull();
+  expect(serializeMarkdown(state.doc)).toBe("replacement");
+});
