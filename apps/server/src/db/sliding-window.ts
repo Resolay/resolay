@@ -23,20 +23,26 @@ function windowLength(minutes: number): SQL {
   return sql`make_interval(mins => ${minutes})`;
 }
 
-export function withinWindow(at: PgColumn, minutes: number): SQL {
-  return gt(at, sql`now() - ${windowLength(minutes)}`);
+export function withinWindow(
+  at: PgColumn,
+  minutes: number,
+  clock = sql`(SELECT clock_timestamp())`,
+): SQL {
+  return gt(at, sql`${clock} - ${windowLength(minutes)}`);
 }
 
 export async function windowFullForSeconds(
   tx: Transaction,
   { table, at, counted, limit, minutes }: SlidingWindow,
 ): Promise<number | null> {
+  const clock = sql`window_clock.at`;
   const [oldestCounted] = await tx
     .select({
-      limitedFor: sql<number>`ceil(extract(epoch FROM ${at} + ${windowLength(minutes)} - now()))::int`,
+      limitedFor: sql<number>`ceil(extract(epoch FROM ${at} + ${windowLength(minutes)} - ${clock}))::int`,
     })
     .from(table)
-    .where(and(counted, withinWindow(at, minutes)))
+    .crossJoin(sql`(SELECT clock_timestamp() AS at) AS window_clock`)
+    .where(and(counted, withinWindow(at, minutes, clock)))
     .orderBy(desc(at))
     .offset(limit - 1)
     .limit(1);

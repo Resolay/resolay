@@ -104,7 +104,12 @@ export async function enforceFailureLimits(
     tx,
     sql`${`${attempt.action}:ip:`} || coalesce(${clientKey}::text, '')`,
   );
-  const sameAction = eq(authAudit.action, attempt.action);
+  const sameAction = and(
+    eq(authAudit.action, attempt.action),
+    attempt.action === "login"
+      ? sql`${authAudit.detail} ->> 'via' IS DISTINCT FROM 'sign-in-link'`
+      : undefined,
+  );
   const rowKey = failureLimitAddress(authAudit.ip);
   const sameIp =
     ip === null ? sql`${rowKey} IS NULL` : sql`${rowKey} = ${clientKey}`;
