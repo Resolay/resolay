@@ -138,7 +138,7 @@ function AuthorizedApplications() {
   const { data: grants } = useSuspenseQuery(oauthGrantsQuery);
   if (grants.length === 0) {
     return (
-      <p className="text-[13px] text-ink-faint">No authorized applications.</p>
+      <p className="text-[13px] text-ink-muted">No authorized applications.</p>
     );
   }
   return (
@@ -159,7 +159,7 @@ function AuthorizedApplications() {
               <span>
                 Last used{" "}
                 {grant.lastUsedAt === null ? (
-                  <span className="text-ink-faint">Not yet</span>
+                  <span className="text-ink-muted">Not yet</span>
                 ) : (
                   <When at={grant.lastUsedAt} />
                 )}
