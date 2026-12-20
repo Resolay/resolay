@@ -3,6 +3,10 @@ const timeFormat = new Intl.DateTimeFormat(undefined, {
   timeStyle: "short",
 });
 
+export function shownTime(at: string): string {
+  return timeFormat.format(new Date(at));
+}
+
 export function When({
   at,
   className = "text-ink-muted",
@@ -12,7 +16,7 @@ export function When({
 }) {
   return (
     <time dateTime={at} className={`text-xs ${className}`}>
-      {timeFormat.format(new Date(at))}
+      {shownTime(at)}
     </time>
   );
 }

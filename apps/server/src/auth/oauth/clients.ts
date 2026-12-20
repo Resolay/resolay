@@ -4,6 +4,7 @@ import {
   clientIdPattern,
   mcpClientGrantTypes,
   type OAuthClientRegistration,
+  type OAuthClientSummary,
   type OAuthRegisteredClient,
 } from "@resolay/schema";
 import { eq, sql } from "drizzle-orm";
@@ -61,6 +62,14 @@ export function clientRefOf(value: string): ClientRef | null {
     url.username === "" &&
     url.password === "";
   return document ? { kind: "document", url: value } : null;
+}
+
+export function clientSummaryOf({
+  id,
+  name,
+}: Pick<OAuthClient, "id" | "name">): OAuthClientSummary {
+  const host = clientRefOf(id)?.kind === "document" ? new URL(id).host : null;
+  return { id, name, host };
 }
 
 export function authenticates(

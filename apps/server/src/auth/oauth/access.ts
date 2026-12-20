@@ -1,4 +1,9 @@
-import type { McpEndpoint, OAuthAccess, Scope } from "@resolay/schema";
+import {
+  accessOf,
+  type McpEndpoint,
+  type OAuthAccess,
+  type Scope,
+} from "@resolay/schema";
 import type { OAuthGrantScopes } from "../../db/schema.ts";
 
 export type Access = OAuthAccess;
@@ -12,10 +17,6 @@ export const tokenScopesOf: Record<Access, Scope[]> = {
   full: ["read", "tasks:write", "comments:write"],
   read: ["read"],
 };
-
-export function accessOf(scopes: readonly string[]): Access {
-  return scopes.includes("write") ? "full" : "read";
-}
 
 export function scopeAnswerOf(access: Access): string {
   return grantScopesOf[access].join(" ");

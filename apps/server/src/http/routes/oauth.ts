@@ -4,6 +4,7 @@ import {
   authorizationServerMetadataRoute,
   clientIdPattern,
   getOAuthConsentRoute,
+  listOAuthGrantsRoute,
   mcpClientGrantTypes,
   mcpReadOnlyResourceMetadataRoute,
   mcpReadOnlyRoute,
@@ -26,6 +27,7 @@ import {
   oauthScopeMaxItems,
   oauthScopeMaxLength,
   oauthTokenRoute,
+  revokeOAuthGrantRoute,
   Scope,
   scopesHeldBy,
   signInReturnParameter,
@@ -56,6 +58,7 @@ import {
   type ClientPresentation,
   type ClientRef,
   clientRefOf,
+  clientSummaryOf,
   fetchClientDocument,
   findClient,
   type OAuthClient,
@@ -66,11 +69,13 @@ import {
   applyRefresh,
   endGrant,
   type Grant,
+  grantsOfPerson,
   type IssuedPair,
   issueCode,
   issuePair,
   lockGrantOfToken,
   lockRefresh,
+  revokeGrantOfPerson,
   spendCode,
 } from "../../auth/oauth/grants.ts";
 import {
@@ -832,11 +837,7 @@ export function registerOAuthConsentRoute(
     if (!client || !target) return problem(c, "not-found");
     return c.json(
       {
-        client: {
-          id: client.id,
-          name: client.name,
-          host: client.kind === "document" ? new URL(client.id).host : null,
-        },
+        client: clientSummaryOf(client),
         redirectHost: target.host,
         redirectAppScheme: target.appScheme,
         loopbackRedirect: target.loopback,
@@ -846,5 +847,26 @@ export function registerOAuthConsentRoute(
       } satisfies OAuthConsent,
       200,
     );
+  });
+}
+
+export function registerOAuthGrantRoutes(
+  app: OpenAPIHono<AppEnv>,
+  { db }: AppDependencies,
+): void {
+  app.openapi(listOAuthGrantsRoute, async (c) => {
+    const auth = authorizeSession(c, "read");
+    if ("denied" in auth) return auth.denied;
+    return c.json({ data: await grantsOfPerson(db, auth.user.id) }, 200);
+  });
+
+  app.openapi(revokeOAuthGrantRoute, async (c) => {
+    const auth = authorizeSession(c, "read");
+    if ("denied" in auth) return auth.denied;
+    const { id } = c.req.valid("param");
+    if (!(await revokeGrantOfPerson(db, auth.user.id, id, clientInfo(c)))) {
+      return problem(c, "not-found");
+    }
+    return c.body(null, 204);
   });
 }

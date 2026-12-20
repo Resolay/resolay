@@ -42,10 +42,10 @@ A successful `login` that used two-factor authentication includes `metadata.seco
 
 ## OAuth sign-in for MCP clients
 
-| Type             | Records                                                                                                                                |
-| ---------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| `oauthAuthorize` | A person approved an MCP client on the consent page, or the client signed in again without it because the person had approved as much. |
-| `oauthRevoke`    | An MCP client's access to a person's account ended because the client revoked one of its tokens.                                       |
+| Type             | Records                                                                                                                                                                   |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `oauthAuthorize` | A person approved an MCP client on the consent page, or the client signed in again without it because the person had approved as much.                                    |
+| `oauthRevoke`    | An MCP client's access to a person's account ended because the client revoked one of its tokens, or the person chose **Revoke access** under **Authorized applications**. |
 
 Both record `metadata.clientId`, the client's registered ID or the URL of its metadata document, and `metadata.scopes`, `["read"]` or `["read", "write"]`. The person is the entry's actor.
 

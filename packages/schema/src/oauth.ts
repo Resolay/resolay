@@ -114,7 +114,7 @@ export const oauthTokenRoute = createRoute({
               "refresh_token",
             ]),
             scope: FormValue.optional().openapi({
-              description: `Separated by spaces or commas, up to ${oauthScopeMaxItems} entries of ${oauthScopeMaxLength} characters each. With \`client_credentials\`, required: the scopes to grant. An agent holds at most \`read\`, \`tasks:write\`, and \`comments:write\`. A token for a different set of scopes revokes the agent's earlier tokens. With \`refresh_token\`, optional: \`read write\` when the grant has \`write\`, or \`read\`, which narrows the grant itself, so the new pair and every later refresh of it hold \`read\`; never wider than the grant.`,
+              description: `Separated by spaces or commas, up to ${oauthScopeMaxItems} entries of ${oauthScopeMaxLength} characters each. With \`client_credentials\`, required: the scopes to grant. An agent holds at most \`read\`, \`tasks:write\`, and \`comments:write\`. A token for a different set of scopes revokes the agent's earlier tokens. With \`refresh_token\`, optional: \`read write\` when the grant has \`write\`, or \`read\`, which narrows the grant itself, so the new pair and every later refresh of it hold \`read\`, and the grant's earlier access tokens that can write stop working; never wider than the grant.`,
               example: "read tasks:write comments:write",
             }),
             code: FormValue.optional().openapi({
@@ -146,7 +146,7 @@ export const oauthTokenRoute = createRoute({
   responses: {
     200: {
       description:
-        "For an agent's `client_credentials`, an access token, `rso_…`, valid for 30 days; an agent keeps at most 1,000 live tokens, and issuing one more revokes the least recently used. For a person's MCP client, an access token, `rso_…`, valid for 24 hours on the MCP endpoint of its grant only, and a refresh token. A refresh token works once; the earlier access token lives until it expires. A refresh whose answer was lost can be repeated with the same refresh token within 30 minutes of its first use, until the refresh token it issued is used, and the repeat replaces that pair. Presented by its client at any other time, a used refresh token ends the grant, with every code and token of it, and gets `invalid_grant`.",
+        "For an agent's `client_credentials`, an access token, `rso_…`, valid for 30 days; an agent keeps at most 1,000 live tokens, and issuing one more revokes the least recently used. For a person's MCP client, an access token, `rso_…`, valid for 24 hours on the MCP endpoint of its grant only, and a refresh token. A refresh token works once; the earlier access token lives until it expires, unless the refresh narrows the grant to `read`, which ends the grant's earlier access tokens that can write. A refresh whose answer was lost can be repeated with the same refresh token within 30 minutes of its first use, until the refresh token it issued is used, and the repeat replaces that pair. Presented by its client at any other time, a used refresh token ends the grant, with every code and token of it, and gets `invalid_grant`.",
       content: { "application/json": { schema: OAuthTokenResponse } },
     },
     400: oauthErrorResponse(
@@ -183,7 +183,7 @@ export const oauthRevokeRoute = createRoute({
   responses: {
     200: {
       description:
-        "For an agent, the token is revoked when it is a live access token of the authenticated agent; any other token, revoked, expired, unknown, or another agent's, changes nothing. For an MCP client, an access or refresh token of one of its grants that Resolay still stores ends the whole grant, with every code and token of it, also when that token itself has expired or been used. Resolay stores an access token as long as its grant lasts, and a refresh token until the hourly pruning after its 25 days, on a server with the `all` or `worker` role; a pair that a repeated refresh replaced is deleted at once. A token no longer stored, an unknown token, or another client's changes nothing. Every case gets the same answer.",
+        "For an agent, the token is revoked when it is a live access token of the authenticated agent; any other token, revoked, expired, unknown, or another agent's, changes nothing. For an MCP client, an access or refresh token of one of its grants that Resolay still stores ends the whole grant, with every code and token of it, also when that token itself has expired or been used. Resolay stores an access token as long as its grant lasts, and a refresh token until the hourly pruning after its 25 days, on a server with the `all` or `worker` role; a pair that a repeated refresh replaced is deleted at once, and so are the grant's earlier access tokens that can write once a refresh narrows the grant to `read`. A token no longer stored, an unknown token, or another client's changes nothing. Every case gets the same answer.",
     },
     400: oauthErrorResponse(
       "`invalid_request` for a body that is not a form, a form that exceeds its parameter count, name, or value limits, a repeated parameter, both ways of client authentication, or a missing `token`.",
@@ -197,6 +197,10 @@ const OAuthScopeName = z.enum(["read", "write"]);
 
 export const OAuthAccess = z.enum(["full", "read"]);
 export type OAuthAccess = z.infer<typeof OAuthAccess>;
+
+export function accessOf(scopes: readonly string[]): OAuthAccess {
+  return scopes.includes("write") ? "full" : "read";
+}
 
 export const ProtectedResourceMetadata = z
   .object({
@@ -490,16 +494,21 @@ export const oauthDecisionRoute = createRoute({
 
 export const oauthConsentPagePath = "/oauth/consent";
 
+export const OAuthClientSummary = z
+  .object({
+    id: z.string(),
+    name: z.string(),
+    host: z.string().nullable().openapi({
+      description:
+        "The host of the client's metadata document, or `null` for a registered client.",
+    }),
+  })
+  .openapi("OAuthClientSummary");
+export type OAuthClientSummary = z.infer<typeof OAuthClientSummary>;
+
 export const OAuthConsent = z
   .object({
-    client: z.object({
-      id: z.string(),
-      name: z.string(),
-      host: z.string().nullable().openapi({
-        description:
-          "The host of the client's metadata document, or `null` for a registered client.",
-      }),
-    }),
+    client: OAuthClientSummary,
     redirectHost: z.string().nullable().openapi({
       description:
         "The host, and port when given, of the redirect URI the approval is sent to, or `null` when it names none, as in `com.example.app:/callback`.",
@@ -548,5 +557,75 @@ export const getOAuthConsentRoute = createRoute({
     404: problemResponse(
       "The sealed request is malformed, expired, made in another sign-in or for another person, or its client is gone.",
     ),
+  },
+});
+
+export const OAuthGrantId = z
+  .uuid()
+  .brand<"OAuthGrantId">()
+  .openapi("OAuthGrantId");
+export type OAuthGrantId = z.infer<typeof OAuthGrantId>;
+
+export const OAuthGrant = z
+  .object({
+    id: OAuthGrantId,
+    client: OAuthClientSummary,
+    resource: z.enum(mcpEndpoints).openapi({
+      description: "The MCP endpoint the grant's tokens work on.",
+    }),
+    scopes: z.array(OAuthScopeName).openapi({
+      description:
+        "`read` for **Read only**, `read` and `write` for **Full access**. A refresh with `scope` `read` narrows a grant to `read` and deletes the grant's earlier access tokens that can write.",
+      example: ["read", "write"],
+    }),
+    createdAt: z.iso.datetime().openapi({
+      description: "When the person approved the client.",
+    }),
+    lastUsedAt: z.iso.datetime().nullable().openapi({
+      description:
+        "When an access token of the grant was last used, or `null` before the first use.",
+    }),
+  })
+  .openapi("OAuthGrant", {
+    description:
+      "An MCP client's access to the person's account, from one approval of OAuth sign-in.",
+  });
+export type OAuthGrant = z.infer<typeof OAuthGrant>;
+
+export const listOAuthGrantsRoute = createRoute({
+  method: "get",
+  path: "/api/v1/me/oauth-grants",
+  operationId: "listOAuthGrants",
+  security: sessionOnly,
+  responses: {
+    200: {
+      description:
+        "The caller's grants, newest first. A grant is listed while it holds an unexpired code or refresh token, so up to 25 days after its newest refresh token was issued. A grant whose code the client never exchanged leaves the list when the code expires, 10 minutes after it was issued.",
+      content: {
+        "application/json": {
+          schema: z.object({ data: z.array(OAuthGrant) }),
+        },
+      },
+    },
+    401: unauthenticatedResponse,
+    403: sessionOnlyResponse,
+  },
+});
+
+export const revokeOAuthGrantRoute = createRoute({
+  method: "delete",
+  path: "/api/v1/me/oauth-grants/{id}",
+  operationId: "revokeOAuthGrant",
+  security: sessionOnly,
+  request: { params: z.object({ id: OAuthGrantId }) },
+  responses: {
+    204: {
+      description:
+        "The grant is ended with every code and token of it, as when the client revokes one of its tokens, and `oauthRevoke` is recorded.",
+    },
+    400: validationResponse,
+    401: unauthenticatedResponse,
+    403: sessionOnlyResponse,
+    404: problemResponse("No such grant belongs to the caller."),
   },
 });

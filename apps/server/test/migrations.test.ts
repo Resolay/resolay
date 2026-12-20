@@ -1167,3 +1167,64 @@ test("the OAuth sign-in migration keeps every personal token and agent access to
   }
   expect(callers).toEqual([ada?.id, ada?.id, 401, coder?.id, 401]);
 });
+
+test("the grant last use migration gives each existing grant the latest use of its access tokens, and no last use to a grant whose tokens were never used", async () => {
+  const { pool } = await createDatabase("empty");
+  const db = drizzle({ client: pool });
+  await migrate(db, { migrationsFolder: migrationsUpTo("0030_oauth_sign_in") });
+  const {
+    rows: [ada],
+  } = await pool.query<{ id: string }>(
+    "INSERT INTO actor (kind, handle, display_name) VALUES ('human', 'ada', 'Ada') RETURNING id",
+  );
+  await pool.query(
+    "INSERT INTO app_user (actor_id, email, role) VALUES ($1, 'ada@example.test', 'member')",
+    [ada?.id],
+  );
+  await pool.query(
+    "INSERT INTO oauth_client (id, name, redirect_uris, auth_method) VALUES ($1, 'Test client', '{http://127.0.0.1/callback}', 'none')",
+    ["c".repeat(32)],
+  );
+  const grantOf = async () => {
+    const {
+      rows: [grant],
+    } = await pool.query<{ id: string }>(
+      "INSERT INTO oauth_grant (user_id, client_id, resource, scopes) VALUES ($1, $2, '/mcp', '{read}') RETURNING id",
+      [ada?.id, "c".repeat(32)],
+    );
+    return grant?.id;
+  };
+  const used = await grantOf();
+  const unused = await grantOf();
+  const latest = new Date("2026-12-02T10:00:00Z");
+  const tokens = [
+    { grant: used, lastUsedAt: new Date("2026-12-01T10:00:00Z") },
+    { grant: used, lastUsedAt: latest },
+    { grant: used, lastUsedAt: null },
+    { grant: unused, lastUsedAt: null },
+  ];
+  for (const [index, token] of tokens.entries()) {
+    const secret = `rso_${String(index).repeat(base62Length)}`;
+    await pool.query(
+      `INSERT INTO api_token (actor_id, kind, prefix, hash, scopes, expires_at, grant_id, last_used_at)
+       VALUES ($1, 'human', $2, $3, '{read}', now() + interval '1 day', $4, $5)`,
+      [
+        ada?.id,
+        secret.slice(0, 12),
+        sha256(secret),
+        token.grant,
+        token.lastUsedAt,
+      ],
+    );
+  }
+
+  await migrate(db, { migrationsFolder });
+
+  const { rows } = await pool.query(
+    "SELECT id, last_used_at FROM oauth_grant ORDER BY id",
+  );
+  expect(rows).toEqual([
+    { id: used, last_used_at: latest },
+    { id: unused, last_used_at: null },
+  ]);
+});

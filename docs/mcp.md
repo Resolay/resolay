@@ -69,7 +69,7 @@ Resolay offers OAuth sign-in when `RESOLAY_PUBLIC_URL` is `https`, or `http` on 
 - `POST /oauth/token` answers `authorization_code` and `refresh_token` with `400 unsupported_grant_type`.
 - The challenges of `/mcp` and `/mcp/readonly` name no protected resource metadata and no scope: `401` carries `WWW-Authenticate: Bearer realm="resolay"`, with `error="invalid_token"` added when the request sent a credential, and the `403` of a tool that writes carries `Bearer error="insufficient_scope"`.
 
-An agent's client credentials, the revocation of its tokens, and bearer tokens on `/mcp` and `/mcp/readonly` work the same either way.
+An agent's client credentials, the revocation of its tokens, and bearer tokens on `/mcp` and `/mcp/readonly` work the same either way. So do **Authorized applications** and `/api/v1/me/oauth-grants`, where a person sees and [revokes](#revoking) the grants made while the public URL offered OAuth sign-in.
 
 #### The consent page
 
@@ -103,15 +103,21 @@ A client's redirect URI is `https`, `http` on `127.0.0.1`, `[::1]`, or `localhos
 | Access token, `rso_…`  | 24 hours               |
 | Refresh token, `rsr_…` | 25 days from its issue |
 
-- **Rotation.** A refresh at `POST /oauth/token` with `grant_type=refresh_token` returns a new pair, and the used refresh token stops working. A refresh whose answer was lost can be repeated with the same refresh token within 30 minutes of its first use, until the client uses the new refresh token. A used refresh token that the client presents at any other time ends the grant: every token of the grant stops working, and the person signs in again. The earlier access token keeps working until it expires or the grant ends.
-- **Scope.** A refresh with `scope` `read` narrows the grant itself to `read`: the new pair and every later refresh of the grant hold `read`, and asking for `read write` again gets `invalid_scope`. Full access takes a new sign-in.
+- **Rotation.** A refresh at `POST /oauth/token` with `grant_type=refresh_token` returns a new pair, and the used refresh token stops working. A refresh whose answer was lost can be repeated with the same refresh token within 30 minutes of its first use, until the client uses the new refresh token. A used refresh token that the client presents at any other time ends the grant: every token of the grant stops working, and the person signs in again. The earlier access token keeps working until it expires or the grant ends, unless the refresh narrows the grant.
+- **Scope.** A refresh with `scope` `read` narrows the grant itself to `read`: the grant's earlier access tokens that can write stop working at once, the new pair and every later refresh of the grant hold `read`, and asking for `read write` again gets `invalid_scope`. Full access takes a new sign-in.
 - **Bound to its endpoint.** A token works only on the MCP endpoint of its grant. The other MCP endpoint and every `/api/v1` route answer it `401` with `error="invalid_token"`.
 - **Apart from API keys.** `GET /api/v1/me/tokens` does not list a person's OAuth tokens, and `DELETE /api/v1/me/tokens/{id}` does not revoke them.
 - **Rate limit.** Requests with a person's OAuth tokens count against an allowance of their own: 5,000 an hour per person, across all of the person's MCP clients. The person's personal access tokens keep their own 2,500 an hour. See [Rate limits](api.md#rate-limits).
 
 #### Revoking
 
-The client revokes a grant at `POST /oauth/revoke` with either of its tokens that Resolay still stores, also one that has expired or been used. Every token of the grant stops working. Resolay stores an access token as long as its grant lasts, and a refresh token until the hourly pruning after its 25 days, on a server with the `all` or `worker` role. A pair that a [repeated refresh](#tokens-of-a-grant) replaced is deleted at once. A token no longer stored, an unknown token, or another client's gets the same answer and changes nothing. Deactivating the person ends all of the person's grants.
+The person revokes a grant on **Settings > Security & access**. **Authorized applications** lists each grant with the client's name, the host of its [metadata document](#client-id-metadata-documents) or `registered`, the endpoint, **Full access** or **Read only**, and when it was authorized and last used. **Revoke access** asks for confirmation and ends the grant. A grant is listed until it ends: it is revoked, a used refresh token ends it as in [Rotation](#tokens-of-a-grant), or its newest refresh token expires, 25 days after it was issued. A grant whose code the client never exchanged leaves the list when the code expires, 10 minutes after it was issued. Everyone, a workspace admin included, sees and revokes only their own grants.
+
+From a signed-in browser session, `GET /api/v1/me/oauth-grants` lists the same grants, and `DELETE /api/v1/me/oauth-grants/{id}` revokes one. A token cannot call either route.
+
+The client revokes a grant at `POST /oauth/revoke` with either of its tokens that Resolay still stores, also one that has expired or been used. Resolay stores an access token as long as its grant lasts, and a refresh token until the hourly pruning after its 25 days, on a server with the `all` or `worker` role. A pair that a [repeated refresh](#tokens-of-a-grant) replaced is deleted at once, and so are the grant's earlier access tokens that can write once a refresh [narrows the grant](#tokens-of-a-grant) to `read`. A token no longer stored, an unknown token, or another client's gets the same answer and changes nothing.
+
+Either way, every token of the grant stops working at once, and the [audit log](operating/audit-log.md#oauth-sign-in-for-mcp-clients) records `oauthRevoke`. Revoking one grant leaves the person's other grants working, those of the same client on another device included. Deactivating the person ends all of the person's grants.
 
 #### Client ID metadata documents
 

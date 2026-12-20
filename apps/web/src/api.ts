@@ -29,6 +29,7 @@ import {
   listLabelsRoute,
   listMyChatIntegrationsRoute,
   listNotificationsRoute,
+  listOAuthGrantsRoute,
   listProjectChatIntegrationsRoute,
   listProjectMembersRoute,
   listProjectsRoute,
@@ -368,6 +369,12 @@ export const personalApiKeysQuery = queryOptions({
   queryKey: ["me", "tokens"],
   queryFn: ({ signal }) =>
     api.requestAll(listTokensRoute, { query: { limit: 200 }, signal }),
+});
+
+export const oauthGrantsQuery = queryOptions({
+  queryKey: ["me", "oauth-grants"],
+  queryFn: async ({ signal }) =>
+    (await api.request(listOAuthGrantsRoute, { signal })).data,
 });
 
 export function taskSubscribersQuery(identifier: string) {

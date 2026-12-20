@@ -29,9 +29,9 @@ const wcagAa = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"];
 
 let world: World;
 
-test.beforeAll(async () => {
+test.beforeAll(async ({ browser }) => {
   test.setTimeout(180_000);
-  world = await seedAcceptanceWorld();
+  world = await seedAcceptanceWorld(browser);
 });
 
 async function axeViolations(

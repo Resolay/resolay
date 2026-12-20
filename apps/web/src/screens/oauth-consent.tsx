@@ -4,23 +4,13 @@ import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useId } from "react";
 import { oauthConsentQuery } from "../api.ts";
+import { accessChoices } from "../oauth-access.ts";
 import { approvalDestination } from "../oauth-consent.ts";
 import { AuthCard } from "../ui/auth-card.tsx";
 import { Button } from "../ui/button.tsx";
 import { ErrorAlert } from "../ui/form-alert.tsx";
 
 type Access = OAuthConsent["access"];
-
-const accessChoices: Record<Access, { label: string; hint: string }> = {
-  full: {
-    label: "Full access",
-    hint: "Read what your account can see; create and update tasks and task labels; create, edit, and delete comments; and mark notifications.",
-  },
-  read: {
-    label: "Read only",
-    hint: "Read what your account can see, and change nothing.",
-  },
-};
 
 const offeredChoices: Record<Access, readonly Access[]> = {
   full: ["full", "read"],

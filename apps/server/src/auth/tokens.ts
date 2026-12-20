@@ -1,5 +1,6 @@
 import {
   AgentToken,
+  accessOf,
   type McpEndpoint,
   PersonalAccessToken,
   type Scope,
@@ -18,10 +19,12 @@ import {
   not,
   or,
   type SQL,
+  type SQLWrapper,
   sql,
 } from "drizzle-orm";
 import { one, type Queryable, type Transaction } from "../db/client.ts";
 import { actor, apiToken, oauthGrant } from "../db/schema.ts";
+import { tokenScopesOf } from "./oauth/access.ts";
 import { base62Length, randomBase62, sha256 } from "./secrets.ts";
 
 export const personalTokenPrefix = "rsp_";
@@ -284,6 +287,13 @@ function presentedAs(
   }
 }
 
+function notUsedLately(lastUsedAt: SQLWrapper): SQL | undefined {
+  return or(
+    isNull(lastUsedAt),
+    sql`${lastUsedAt} < now() - make_interval(mins => ${lastUsedResolutionMinutes})`,
+  );
+}
+
 export async function bearerOfToken(
   db: Queryable,
   { family, secret }: PresentedToken,
@@ -294,7 +304,11 @@ export async function bearerOfToken(
       id: apiToken.id,
       actorId: apiToken.actorId,
       scopes: apiToken.scopes,
-      grant: { id: oauthGrant.id, endpoint: oauthGrant.resource },
+      grant: {
+        id: oauthGrant.id,
+        endpoint: oauthGrant.resource,
+        scopes: oauthGrant.scopes,
+      },
     })
     .from(apiToken)
     .innerJoin(actor, eq(actor.id, apiToken.actorId))
@@ -308,26 +322,34 @@ export async function bearerOfToken(
       ),
     );
   if (!row) return null;
+  if (row.grant) {
+    await db
+      .update(oauthGrant)
+      .set({ lastUsedAt: sql`now()` })
+      .where(
+        and(
+          eq(oauthGrant.id, row.grant.id),
+          notUsedLately(oauthGrant.lastUsedAt),
+        ),
+      );
+  }
   await db
     .update(apiToken)
     .set({ lastUsedAt: sql`now()` })
-    .where(
-      and(
-        eq(apiToken.id, row.id),
-        or(
-          isNull(apiToken.lastUsedAt),
-          sql`${apiToken.lastUsedAt} < now() - make_interval(mins => ${lastUsedResolutionMinutes})`,
-        ),
-      ),
-    );
-  const held = { actorId: row.actorId, scopes: row.scopes };
+    .where(and(eq(apiToken.id, row.id), notUsedLately(apiToken.lastUsedAt)));
   if (row.grant) {
+    const granted = tokenScopesOf[accessOf(row.grant.scopes)];
     return {
-      ...held,
+      actorId: row.actorId,
+      scopes: row.scopes.filter((scope) => granted.includes(scope)),
       kind: "oauth",
       grantId: row.grant.id,
       endpoint: row.grant.endpoint,
     };
   }
-  return { ...held, kind: family === "personal" ? "personal" : "agent" };
+  return {
+    actorId: row.actorId,
+    scopes: row.scopes,
+    kind: family === "personal" ? "personal" : "agent",
+  };
 }

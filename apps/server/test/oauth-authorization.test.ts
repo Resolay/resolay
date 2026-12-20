@@ -1,4 +1,3 @@
-import { createHash, randomBytes } from "node:crypto";
 import { UnauthorizedError } from "@modelcontextprotocol/sdk/client/auth.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -13,9 +12,7 @@ import {
   OAuthConsent,
   type OAuthError,
   OAuthRegisteredClient,
-  OAuthTokenResponse,
   oauthAuthorizationRequestMaxLength,
-  sessionCookieName,
 } from "@resolay/schema";
 import { describe, expect, onTestFinished, test } from "vitest";
 import {
@@ -38,8 +35,6 @@ import { parseEgressAllow } from "../src/events/egress.ts";
 import {
   appFor,
   type Credentials,
-  publicUrl,
-  type Sent,
   send,
   sendForm,
   session,
@@ -60,10 +55,26 @@ import {
 } from "./fixtures.ts";
 import { trustLoopbackCertificate } from "./loopback-tls.ts";
 import { postMcp, toolCall, whoamiOver } from "./mcp-client.ts";
+import {
+  approvedCode,
+  authorize,
+  authorizeQuery,
+  consentRequest,
+  cookieOf,
+  decide,
+  exchange,
+  issued,
+  locationOf,
+  pkce,
+  redirectUri,
+  refresh,
+  register,
+  registered,
+  signedIn,
+} from "./oauth-flow.ts";
 import { startReceiver } from "./receiver.ts";
 import { person } from "./task-fixtures.ts";
 
-const redirectUri = "http://127.0.0.1:33418/callback";
 const issuer = "https://resolay.test";
 const frameAncestors = "frame-ancestors 'none'";
 const responseParameters = [
@@ -86,172 +97,6 @@ async function team() {
   await setMember(workspace, "ENG", coder.id);
   const app = appFor(workspace, { oauthClientRegistration: true });
   return { workspace, app, mia, coder, project };
-}
-
-function cookieOf(as: Credentials): Record<string, string> {
-  return as.kind === "session"
-    ? { cookie: `${sessionCookieName}=${as.sessionId}` }
-    : {};
-}
-
-function register(app: TestApp, fields: Record<string, unknown> = {}) {
-  return send(app, "POST", "/oauth/register", {
-    body: {
-      client_name: "Test client",
-      redirect_uris: [redirectUri],
-      ...fields,
-    },
-  });
-}
-
-async function registered(
-  app: TestApp,
-  method: "none" | "client_secret_basic" | "client_secret_post" = "none",
-  fields: Record<string, unknown> = {},
-): Promise<Registered> {
-  const sent = await register(app, {
-    token_endpoint_auth_method: method,
-    ...fields,
-  });
-  expect(sent.status, JSON.stringify(sent.body)).toBe(201);
-  return OAuthRegisteredClient.parse(sent.body);
-}
-
-function pkce() {
-  const verifier = randomBytes(32).toString("base64url");
-  const challenge = createHash("sha256").update(verifier).digest("base64url");
-  return { verifier, challenge };
-}
-
-function authorizeQuery(
-  clientId: string,
-  challenge: string,
-  fields: Record<string, string | null> = {},
-): string {
-  const query = new URLSearchParams();
-  for (const [name, value] of Object.entries({
-    response_type: "code",
-    client_id: clientId,
-    redirect_uri: redirectUri,
-    code_challenge: challenge,
-    code_challenge_method: "S256",
-    state: "state-1",
-    ...fields,
-  })) {
-    if (value !== null) query.set(name, value);
-  }
-  return query.toString();
-}
-
-function authorize(app: TestApp, as: Credentials, query: string) {
-  return app.request(`/oauth/authorize?${query}`, { headers: cookieOf(as) });
-}
-
-function locationOf(response: Response): URL {
-  expect(response.status).toBe(302);
-  return new URL(response.headers.get("location") ?? "", publicUrl);
-}
-
-function decide(
-  app: TestApp,
-  as: Credentials,
-  fields: Record<string, string>,
-  origin: string | null = publicUrl.origin,
-) {
-  return app.request("/oauth/authorize", {
-    method: "POST",
-    headers: {
-      "content-type": "application/x-www-form-urlencoded",
-      ...cookieOf(as),
-      ...(origin === null ? {} : { origin }),
-    },
-    body: new URLSearchParams(fields).toString(),
-  });
-}
-
-async function consentRequest(
-  app: TestApp,
-  as: Credentials,
-  clientId: string,
-  fields: Record<string, string | null> = {},
-) {
-  const { verifier, challenge } = pkce();
-  const consent = locationOf(
-    await authorize(app, as, authorizeQuery(clientId, challenge, fields)),
-  );
-  expect(consent.pathname).toBe("/oauth/consent");
-  return { request: consent.searchParams.get("request") ?? "", verifier };
-}
-
-async function approvedCode(
-  app: TestApp,
-  as: Credentials,
-  clientId: string,
-  fields: Record<string, string | null> = {},
-  access: "full" | "read" = "full",
-) {
-  const { request, verifier } = await consentRequest(app, as, clientId, {
-    prompt: "consent",
-    ...fields,
-  });
-  const back = locationOf(
-    await decide(app, as, { request, decision: "approve", access }),
-  );
-  return { code: back.searchParams.get("code") ?? "", verifier, back };
-}
-
-function exchange(
-  app: TestApp,
-  clientId: string,
-  code: string,
-  verifier: string,
-  fields: Record<string, string> = {},
-) {
-  return sendForm(app, "/oauth/token", {
-    grant_type: "authorization_code",
-    code,
-    redirect_uri: redirectUri,
-    code_verifier: verifier,
-    client_id: clientId,
-    ...fields,
-  });
-}
-
-function refresh(
-  app: TestApp,
-  clientId: string,
-  refreshToken: string,
-  fields: Record<string, string> = {},
-) {
-  return sendForm(app, "/oauth/token", {
-    grant_type: "refresh_token",
-    refresh_token: refreshToken,
-    client_id: clientId,
-    ...fields,
-  });
-}
-
-function issued(sent: Sent) {
-  expect(sent.status, JSON.stringify(sent.body)).toBe(200);
-  const answer = OAuthTokenResponse.parse(sent.body);
-  return { ...answer, refresh_token: answer.refresh_token ?? "" };
-}
-
-async function signedIn(
-  app: TestApp,
-  as: Credentials,
-  clientId: string,
-  fields: Record<string, string | null> = {},
-  access: "full" | "read" = "full",
-) {
-  const { code, verifier } = await approvedCode(
-    app,
-    as,
-    clientId,
-    fields,
-    access,
-  );
-  return issued(await exchange(app, clientId, code, verifier));
 }
 
 function whoami(app: TestApp, endpoint: McpEndpoint, secret: string) {

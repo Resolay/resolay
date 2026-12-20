@@ -260,6 +260,8 @@ for (const width of [390, 720, 800, 1280]) {
     );
     await page.keyboard.press("Enter");
     const dialog = page.getByRole("dialog", { name: "Revoke API key" });
+    await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
+    await page.keyboard.press("Tab");
     await expect(dialog.getByRole("button", { name: "Revoke" })).toBeFocused();
     await page.keyboard.press("Enter");
     await expect(dialog).toBeHidden();

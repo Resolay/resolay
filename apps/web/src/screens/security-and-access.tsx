@@ -1,12 +1,15 @@
 import {
+  accessOf,
   type CreatePersonalAccessToken,
   createTokenRoute,
   disableTotpRoute,
   type IdentityLinkResult,
   type LinkedIdentity,
   linkIdentityRoute,
+  type OAuthGrant,
   type PersonalAccessToken,
   regenerateRecoveryCodesRoute,
+  revokeOAuthGrantRoute,
   revokeTokenRoute,
   type SsoProviderSummary,
   scopesHeldBy,
@@ -33,10 +36,12 @@ import {
   instanceQuery,
   linkedIdentitiesQuery,
   meQuery,
+  oauthGrantsQuery,
   personalApiKeysQuery,
   totpQuery,
 } from "../api.ts";
 import { fieldErrors, textOf } from "../forms.ts";
+import { accessChoices } from "../oauth-access.ts";
 import {
   type Access,
   createKeyBody,
@@ -57,7 +62,12 @@ import {
 } from "../two-factor.ts";
 import { Button } from "../ui/button.tsx";
 import { CopyButton } from "../ui/copy-button.tsx";
-import { Dialog, DialogContent, DialogTrigger } from "../ui/dialog.tsx";
+import {
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogTrigger,
+} from "../ui/dialog.tsx";
 import { SelectField } from "../ui/fields.tsx";
 import { ErrorAlert, FormAlert } from "../ui/form-alert.tsx";
 import { KeyActionCell, KeyCell, KeyRow, KeyTable } from "../ui/key-table.tsx";
@@ -74,7 +84,7 @@ import {
   useTwoFactorHold,
 } from "../ui/two-factor.tsx";
 import { useInvalidatingWrite } from "../ui/use-invalidating-write.ts";
-import { When } from "../ui/when.tsx";
+import { shownTime, When } from "../ui/when.tsx";
 
 export type LinkResultSearch = { link?: string; result?: IdentityLinkResult };
 
@@ -85,6 +95,7 @@ export function loadSecurityAndAccess(queryClient: QueryClient) {
     queryClient.ensureQueryData(hasPasswordQuery),
     queryClient.ensureQueryData(linkedIdentitiesQuery),
     queryClient.ensureQueryData(totpQuery),
+    queryClient.ensureQueryData(oauthGrantsQuery),
   ]);
 }
 
@@ -118,7 +129,170 @@ export function SecurityAndAccessScreen({
         <NewKey />
         <Keys />
       </Section>
+      <AuthorizedApplications />
     </div>
+  );
+}
+
+function AuthorizedApplications() {
+  const { data: grants } = useSuspenseQuery(oauthGrantsQuery);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const list = useRef<HTMLUListElement>(null);
+  const revoked = useRef<{ id: string; index: number } | null>(null);
+  useLayoutEffect(() => {
+    const gone = revoked.current;
+    if (gone === null || grants.some((grant) => grant.id === gone.id)) return;
+    revoked.current = null;
+    if (document.activeElement !== document.body) return;
+    const remaining = list.current?.children;
+    const next = remaining?.[gone.index] ?? remaining?.[gone.index - 1];
+    (next?.querySelector("button") ?? heading.current)?.focus();
+  }, [grants]);
+  return (
+    <Section title="Authorized applications" headingRef={heading}>
+      <p className="-mt-2 text-[13px] text-ink-muted">
+        MCP clients you approved to use your account.
+      </p>
+      {grants.length === 0 ? (
+        <p className="text-[13px] text-ink-muted">
+          No authorized applications.
+        </p>
+      ) : (
+        <ul ref={list} className={rows} aria-label="Authorized applications">
+          {grants.map((grant, index) => (
+            <li key={grant.id} className={`${row} flex-wrap`}>
+              <div className="grid min-w-0 flex-1 basis-56 gap-0.5">
+                <span className="wrap-anywhere font-medium">
+                  {grant.client.name}
+                </span>
+                <span className="flex flex-wrap gap-x-3 text-xs text-ink-muted">
+                  <span className="break-all">
+                    {grant.client.host ?? "registered"}
+                  </span>
+                  <code className="font-mono">{grant.resource}</code>
+                  <span>{accessChoices[accessOf(grant.scopes)].label}</span>
+                  <span>
+                    Authorized <When at={grant.createdAt} />
+                  </span>
+                  <span>
+                    Last used{" "}
+                    {grant.lastUsedAt === null ? (
+                      <span className="text-ink-muted">Not yet</span>
+                    ) : (
+                      <When at={grant.lastUsedAt} />
+                    )}
+                  </span>
+                </span>
+              </div>
+              <RevokeGrant
+                grant={grant}
+                onRevoked={() => {
+                  revoked.current = { id: grant.id, index };
+                }}
+              />
+            </li>
+          ))}
+        </ul>
+      )}
+    </Section>
+  );
+}
+
+function RevokeGrant({
+  grant,
+  onRevoked,
+}: {
+  grant: OAuthGrant;
+  onRevoked: () => void;
+}) {
+  const queryClient = useQueryClient();
+  const [confirming, setConfirming] = useState(false);
+  const name = grant.client.name;
+  const authorized = shownTime(grant.createdAt);
+  const revoke = useMutation({
+    mutationFn: () =>
+      api
+        .request(revokeOAuthGrantRoute, { params: { id: grant.id } })
+        .catch((error: unknown) => {
+          if (!isProblem(error, "not-found")) throw error;
+        }),
+    onSuccess: () => {
+      onRevoked();
+      queryClient.setQueryData(oauthGrantsQuery.queryKey, (listed) =>
+        listed?.filter(({ id }) => id !== grant.id),
+      );
+      return queryClient.invalidateQueries({
+        queryKey: oauthGrantsQuery.queryKey,
+        exact: true,
+      });
+    },
+  });
+  return (
+    <ConfirmRevoke
+      confirming={confirming}
+      setConfirming={setConfirming}
+      revoke={revoke}
+      onRevoke={() => revoke.mutate()}
+      action="Revoke access"
+      actionLabel={`Revoke access for ${name} on ${grant.resource}, authorized ${authorized}`}
+      title="Revoke access"
+      description={`${name} loses its connection to ${grant.resource} at once, and its tokens stop working. You authorized this connection on ${authorized}.`}
+    />
+  );
+}
+
+function ConfirmRevoke({
+  confirming,
+  setConfirming,
+  revoke,
+  onRevoke,
+  action,
+  actionLabel,
+  title,
+  description,
+}: {
+  confirming: boolean;
+  setConfirming: (confirming: boolean) => void;
+  revoke: { error: Error | null; isPending: boolean; reset: () => void };
+  onRevoke: () => void;
+  action: string;
+  actionLabel: string;
+  title: string;
+  description: string;
+}) {
+  return (
+    <Dialog
+      open={confirming}
+      onOpenChange={(open) => {
+        setConfirming(open);
+        if (!open) revoke.reset();
+      }}
+    >
+      <DialogTrigger asChild>
+        <Button variant="ghost" aria-label={actionLabel}>
+          {action}
+        </Button>
+      </DialogTrigger>
+      {confirming ? (
+        <DialogContent title={title} description={description}>
+          <div className="grid gap-4">
+            <ErrorAlert error={revoke.error} />
+            <div className="flex justify-end gap-2">
+              <DialogClose asChild>
+                <Button variant="ghost">Cancel</Button>
+              </DialogClose>
+              <Button
+                variant="primary"
+                disabled={revoke.isPending}
+                onClick={onRevoke}
+              >
+                {action}
+              </Button>
+            </div>
+          </div>
+        </DialogContent>
+      ) : null}
+    </Dialog>
   );
 }
 
@@ -189,10 +363,11 @@ function NewKey() {
                 checked={access === "full"}
                 onChange={() => setAccess("full")}
                 aria-describedby={fullAccessHint}
+                className="m-0 size-6 shrink-0"
               />
               Full access
             </label>
-            <p id={fullAccessHint} className="pl-5 text-xs text-ink-muted">
+            <p id={fullAccessHint} className="pl-8 text-xs text-ink-muted">
               Access to all the data your account can access.
             </p>
           </div>
@@ -203,10 +378,11 @@ function NewKey() {
               value="restricted"
               checked={access === "restricted"}
               onChange={() => setAccess("restricted")}
+              className="m-0 size-6 shrink-0"
             />
             Only selected permissions
           </label>
-          <div className="grid gap-1.5 pl-5">
+          <div className="grid gap-1.5 pl-8">
             {offered.map((scope) => (
               <label
                 key={scope}
@@ -342,36 +518,16 @@ function RevokeKey({ apiKey }: { apiKey: PersonalAccessToken }) {
     },
   });
   return (
-    <Dialog
-      open={confirming}
-      onOpenChange={(open) => {
-        setConfirming(open);
-        if (!open) revoke.reset();
-      }}
-    >
-      <DialogTrigger asChild>
-        <Button variant="ghost" aria-label={`Revoke ${apiKey.name}`}>
-          Revoke
-        </Button>
-      </DialogTrigger>
-      {confirming ? (
-        <DialogContent
-          title="Revoke API key"
-          description={`${apiKey.name} stops working at once.`}
-        >
-          <div className="grid gap-4">
-            <ErrorAlert error={revoke.error} />
-            <Button
-              variant="primary"
-              disabled={revoke.isPending}
-              onClick={() => revoke.mutate()}
-            >
-              Revoke
-            </Button>
-          </div>
-        </DialogContent>
-      ) : null}
-    </Dialog>
+    <ConfirmRevoke
+      confirming={confirming}
+      setConfirming={setConfirming}
+      revoke={revoke}
+      onRevoke={() => revoke.mutate()}
+      action="Revoke"
+      actionLabel={`Revoke ${apiKey.name}`}
+      title="Revoke API key"
+      description={`${apiKey.name} stops working at once.`}
+    />
   );
 }
 

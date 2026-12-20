@@ -1,7 +1,9 @@
-import type { McpEndpoint } from "@resolay/schema";
+import { accessOf, type McpEndpoint, OAuthGrant } from "@resolay/schema";
 import {
   and,
+  arrayContained,
   asc,
+  desc,
   eq,
   inArray,
   isNotNull,
@@ -13,7 +15,12 @@ import {
   type SQL,
   sql,
 } from "drizzle-orm";
-import { one, type Queryable, type Transaction } from "../../db/client.ts";
+import {
+  type Database,
+  one,
+  type Queryable,
+  type Transaction,
+} from "../../db/client.ts";
 import { lockUserAccount } from "../../db/locks.ts";
 import {
   actor,
@@ -32,17 +39,12 @@ import {
   type RefreshToken,
   type TokenSecret,
 } from "../tokens.ts";
-import {
-  type Access,
-  accessOf,
-  grantScopesOf,
-  tokenScopesOf,
-  within,
-} from "./access.ts";
+import { type Access, grantScopesOf, tokenScopesOf, within } from "./access.ts";
 import {
   consentLifetimeMinutes,
   type PendingAuthorization,
 } from "./authorization.ts";
+import { clientSummaryOf } from "./clients.ts";
 import {
   type PresentedRefresh,
   type RefreshTransition,
@@ -336,6 +338,14 @@ export async function applyRefresh(
       .update(oauthGrant)
       .set({ scopes: grantScopesOf[access] })
       .where(eq(oauthGrant.id, locked.grant.id));
+    await tx
+      .delete(apiToken)
+      .where(
+        and(
+          eq(apiToken.grantId, locked.grant.id),
+          not(arrayContained(apiToken.scopes, tokenScopesOf[access])),
+        ),
+      );
   }
   const { refreshHash, ...pair } = await issuePair(tx, locked.grant, access);
   await tx
@@ -346,6 +356,53 @@ export async function applyRefresh(
     })
     .where(eq(oauthRefreshToken.hash, locked.hash));
   return pair;
+}
+
+export async function grantsOfPerson(
+  db: Queryable,
+  userId: string,
+): Promise<OAuthGrant[]> {
+  const rows = await db
+    .select({
+      id: oauthGrant.id,
+      client: { id: oauthClient.id, name: oauthClient.name },
+      resource: oauthGrant.resource,
+      scopes: oauthGrant.scopes,
+      createdAt: oauthGrant.createdAt,
+      lastUsedAt: oauthGrant.lastUsedAt,
+    })
+    .from(oauthGrant)
+    .innerJoin(oauthClient, eq(oauthClient.id, oauthGrant.clientId))
+    .where(and(eq(oauthGrant.userId, userId), liveGrant))
+    .orderBy(desc(oauthGrant.createdAt), desc(oauthGrant.id));
+  return rows.map((row) =>
+    OAuthGrant.parse({
+      ...row,
+      client: clientSummaryOf(row.client),
+      createdAt: row.createdAt.toISOString(),
+      lastUsedAt: row.lastUsedAt?.toISOString() ?? null,
+    }),
+  );
+}
+
+export function revokeGrantOfPerson(
+  db: Database,
+  userId: string,
+  id: string,
+  from: ClientInfo,
+): Promise<boolean> {
+  return db.transaction(async (tx) => {
+    const [found] = await tx
+      .select({ id: oauthGrant.id })
+      .from(oauthGrant)
+      .where(
+        and(eq(oauthGrant.id, id), eq(oauthGrant.userId, userId), liveGrant),
+      );
+    const held = found && (await lockGrant(tx, found.id));
+    if (!held) return false;
+    await endGrant(tx, held.grant, from);
+    return true;
+  });
 }
 
 export async function lockGrantOfToken(
