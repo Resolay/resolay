@@ -15,6 +15,8 @@ import {
   type TaskDetail,
   TaskWriteResult,
   updateTaskRoute,
+  withGraphTeamIds,
+  withTeamId,
 } from "@resolay/schema";
 import { linkTasks, unlinkTasks } from "../../db/dependencies.ts";
 import { graphAround } from "../../db/graph.ts";
@@ -41,6 +43,7 @@ import {
   unanswered,
 } from "../idempotency.ts";
 import { problem } from "../problem.ts";
+import { withTeamBody, withTeamQuery } from "../team-input.ts";
 
 const etag = (version: number) => `"${version}"`;
 
@@ -57,15 +60,11 @@ function answerHeaders(version: number, replayed: boolean) {
   return { ETag: etag(version), ...replayHeaders(replayed) };
 }
 
-function withTeamId<Snapshot extends Task>(task: Snapshot) {
-  return { ...task, teamId: task.projectId };
-}
-
 export function registerTaskRoutes(
   app: OpenAPIHono<AppEnv>,
   { db }: AppDependencies,
 ): void {
-  app.openapi(listTasksRoute, async (c) => {
+  app.openapi(withTeamQuery(listTasksRoute), async (c) => {
     const auth = authorize(c, "read");
     if ("denied" in auth) return auth.denied;
     const page = await listTasks(db, auth.caller.actor, c.req.valid("query"));
@@ -91,11 +90,13 @@ export function registerTaskRoutes(
         : {}),
       ...(include.has("graph")
         ? {
-            graph: await graphAround(db, actor, found.id, {
-              direction: "both",
-              depth: 1,
-              edges: GraphEdgeKind.options,
-            }),
+            graph: withGraphTeamIds(
+              await graphAround(db, actor, found.id, {
+                direction: "both",
+                depth: 1,
+                edges: GraphEdgeKind.options,
+              }),
+            ),
           }
         : {}),
       ...(include.has("comments")
@@ -120,7 +121,8 @@ export function registerTaskRoutes(
     return c.json({ data }, 200);
   });
 
-  app.openapi(createTaskRoute, async (c) => {
+  const createWithTeam = withTeamBody(createTaskRoute, "projectId", "teamId");
+  app.openapi(createWithTeam, async (c) => {
     const auth = authorize(c, "tasks:write");
     if ("denied" in auth) return auth.denied;
     const { actor } = auth.caller;
@@ -145,7 +147,8 @@ export function registerTaskRoutes(
     return c.json(body, 201, answerHeaders(body.task.version, run.replayed));
   });
 
-  app.openapi(updateTaskRoute, async (c) => {
+  const updateWithTeam = withTeamBody(updateTaskRoute, "projectId", "teamId");
+  app.openapi(updateWithTeam, async (c) => {
     const auth = authorize(c, "tasks:write");
     if ("denied" in auth) return auth.denied;
     const { actor } = auth.caller;
@@ -202,7 +205,9 @@ export function registerTaskRoutes(
     const root = await locateTask(db, actor, c.req.valid("param").ref);
     if (!root) return problem(c, "not-found");
     return c.json(
-      await graphAround(db, actor, root.id, c.req.valid("query")),
+      withGraphTeamIds(
+        await graphAround(db, actor, root.id, c.req.valid("query")),
+      ),
       200,
     );
   });

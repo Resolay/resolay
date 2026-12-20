@@ -74,7 +74,7 @@ function shortenDescriptions(bundle: ContextBundle): void {
   cutTo(low);
 }
 
-export function capContext(bundle: ContextBundle): ContextBundle {
+function withinCap(bundle: ContextBundle): ContextBundle {
   if (fits(bundle)) return bundle;
   bundle.truncated = true;
   for (const type of ["agent_progress", "comment"] as const) {
@@ -130,8 +130,8 @@ export async function contextBundle(
       .from(workspace)
       .innerJoin(project, eq(project.id, current.projectId)),
   );
-  return capContext({
-    task: { ...current, teamId: current.projectId },
+  return withinCap({
+    task: current,
     relayTrail: await changeItemsOf(tx, taskId, true),
     graph: {
       parent: (current.parentId && neighbors.get(current.parentId)) ?? null,

@@ -11,6 +11,7 @@ import {
   listTeamChatIntegrationsRoute,
   pingChatIntegrationRoute,
   updateChatIntegrationRoute,
+  withTeamId,
 } from "@resolay/schema";
 import { and, asc, eq, gt, type SQL } from "drizzle-orm";
 import { one, type Queryable } from "../../db/client.ts";
@@ -38,7 +39,7 @@ import { urlAllowed } from "./webhooks.ts";
 type IntegrationRow = typeof chatIntegration.$inferSelect;
 
 function toChatIntegration(row: IntegrationRow): ChatIntegration {
-  return ChatIntegration.parse({
+  const integration = ChatIntegration.parse({
     id: row.id,
     target: row.target,
     url: row.urlHint,
@@ -48,12 +49,15 @@ function toChatIntegration(row: IntegrationRow): ChatIntegration {
         : {
             kind: "project",
             projectId: row.projectId,
-            teamId: row.projectId,
             types: row.types,
           },
     createdById: row.createdById,
     disabledReason: row.disabledReason,
   });
+  const { scope } = integration;
+  return scope.kind === "project"
+    ? { ...integration, scope: withTeamId(scope) }
+    : integration;
 }
 
 function sealedUrl(secretKey: SecretKey, url: string) {

@@ -58,8 +58,8 @@ import { createTaskRoute, getTeamRoute, listTeamsRoute } from "@resolay/schema";
 const teams = await resolay.requestAll(listTeamsRoute);
 const team = await resolay.request(getTeamRoute, { params: { key: "ENG" } });
 await resolay.request(createTaskRoute, {
-  body: { teamId: team.id, title: "Prepare the release notes" },
+  body: { projectId: team.id, title: "Prepare the release notes" },
 });
 ```
 
-Use the same [Team input rules](api.md#teams) as in REST. When reading from a server that predates Team names, read `projectId`, `projectIds`, or `projects` if its Team field is absent.
+The existing SDK route definitions use `projectId`, `project`, and `projectIds` for Team inputs. See the [Teams API](api.md#teams) for the aliases available over REST.

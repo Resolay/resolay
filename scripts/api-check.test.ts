@@ -1053,47 +1053,6 @@ describe("a request schema, compared beyond what oasdiff reports", () => {
   );
 
   test(
-    "passes when a oneOf branch accepts another field and each branch requires a distinct tag",
-    startingOasdiff,
-    () => {
-      const allTasks = {
-        type: "object",
-        properties: {
-          viewType: { const: "allTasks" },
-          project: { type: "string" },
-        },
-        required: ["viewType", "project"],
-        additionalProperties: false,
-      } satisfies Schema;
-      const myTasks = {
-        type: "object",
-        properties: { viewType: { const: "myTasks" } },
-        required: ["viewType"],
-        additionalProperties: false,
-      } satisfies Schema;
-      const withTeam = {
-        ...allTasks,
-        properties: { ...allTasks.properties, team: { type: "string" } },
-        required: ["viewType"],
-      } satisfies Schema;
-      const before = creatingProjectFrom({ oneOf: [allTasks, myTasks] });
-      expect(
-        ids(before, creatingProjectFrom({ oneOf: [withTeam, myTasks] })),
-      ).toEqual([]);
-
-      const optionalTags = creatingProjectFrom({
-        oneOf: [
-          { ...withTeam, required: [] },
-          { ...myTasks, required: [] },
-        ],
-      });
-      expect(ids(before, optionalTags)).toContain(
-        "request-input-one-of-alternative-added",
-      );
-    },
-  );
-
-  test(
     "fails when a request body becomes a oneOf of itself and an alternative that overlaps it",
     startingOasdiff,
     () => {

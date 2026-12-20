@@ -175,7 +175,7 @@ const manageWebhooks = { ...read, scope: "webhooks:manage" } as const;
 const listChatIntegrationsAccess = {
   ...writeTasks,
   knownDeviation:
-    "The OpenAPI 403 description names tasks:write, but listing team chat integrations requires read.",
+    "The access contract lists tasks:write for team settings. Listing chat integrations accepts read credentials from team or workspace admins.",
   observedAccess: { scope: "read" },
 } as const satisfies Access;
 

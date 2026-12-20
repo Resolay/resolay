@@ -1,6 +1,9 @@
 import { randomUUID } from "node:crypto";
+import { AjvJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/ajv";
 import {
   ChatTarget,
+  type ContextBundle,
+  contextCapBytes,
   contractRoutes,
   openApiDocument,
   Project,
@@ -20,7 +23,13 @@ import {
   setUpWorkspace,
 } from "./fixtures.ts";
 import { startReceiver } from "./receiver.ts";
-import { act, newTask, person, statusIdOf } from "./task-fixtures.ts";
+import {
+  act,
+  commentOn,
+  newTask,
+  person,
+  statusIdOf,
+} from "./task-fixtures.ts";
 
 test("every project operation has a Team twin with an independent operation ID", () => {
   const operations = (prefix: string) =>
@@ -30,7 +39,8 @@ test("every project operation has a Team twin with an independent operation ID",
       .sort();
 
   expect(operations("/api/v1/teams")).toEqual(operations("/api/v1/projects"));
-  const paths = Object.values(openApiDocument().paths ?? {});
+  const document = openApiDocument();
+  const paths = Object.values(document.paths ?? {});
   const ids = paths.flatMap((path) =>
     Object.values(path).flatMap((operation) =>
       typeof operation?.operationId === "string" ? [operation.operationId] : [],
@@ -54,6 +64,28 @@ test("every project operation has a Team twin with an independent operation ID",
     "setTeamMember",
     "updateTeam",
   ]);
+  const teamChat = document.paths?.["/api/v1/teams/{key}/chat-integrations"];
+  expect(teamChat?.get?.responses?.[403]).toMatchObject({
+    description: expect.stringContaining("`read` scope"),
+  });
+  const query = document.paths?.["/api/v1/view-preferences"]?.get?.parameters;
+  expect(query).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        name: "project",
+        required: false,
+        description: expect.stringContaining("either project or team"),
+      }),
+      expect.objectContaining({ name: "team", required: false }),
+    ]),
+  );
+  expect(document.components?.schemas?.CreateTask).toMatchObject({
+    required: expect.arrayContaining(["projectId"]),
+  });
+  expect(document.components?.schemas?.CreateViewPreferences).toHaveProperty(
+    "oneOf.0.required",
+    expect.arrayContaining(["project"]),
+  );
 });
 
 test("Team routes and legacy project routes return the same bytes and status", async () => {
@@ -349,7 +381,7 @@ test("Team fields are returned for legacy and Team inputs, with one idempotency 
   expect([created.status, replayed.status]).toEqual([201, 201]);
   expect(replayed.body).toEqual(created.body);
   const { task } = TaskWriteResult.parse(created.body);
-  expect(task.teamId).toBe(eng.id);
+  expect(created.body).toMatchObject({ task: { teamId: eng.id } });
 
   const moved = await send(app, "PATCH", `/api/v1/tasks/${task.id}`, {
     as: admin,
@@ -366,6 +398,18 @@ test("Team fields are returned for legacy and Team inputs, with one idempotency 
     TaskWriteResult.parse(moved.body).change?.change.changes,
   ).not.toHaveProperty("teamId");
 
+  const opsOnly = await newTask(workspace, admin, {
+    teamId: ops.id,
+    title: "Matches the filter",
+  });
+  await act(workspace, admin, "POST", "/api/v1/tasks", {
+    projectId: eng.id,
+    title: "Outside the filter",
+  });
+  const expectedIds: Record<string, string[]> = {
+    "/tasks": [task.id, opsOnly.id],
+  };
+
   for (const [name, otherFields] of [
     ["label-groups", {}],
     ["labels", { color: "#6699cc" }],
@@ -376,12 +420,20 @@ test("Team fields are returned for legacy and Team inputs, with one idempotency 
     });
     expect(scoped.status).toBe(201);
     expect(scoped.body).toMatchObject({ projectId: ops.id, teamId: ops.id });
+    await act(workspace, admin, "POST", `/api/v1/${name}`, {
+      ...otherFields,
+      name: "Outside the filter",
+      teamId: eng.id,
+    });
     const global = await send(app, "POST", `/api/v1/${name}`, {
       as: admin,
       body: { ...otherFields, name: "Global", teamId: null },
     });
     expect(global.status).toBe(201);
     expect(global.body).toMatchObject({ projectId: null, teamId: null });
+    expectedIds[`/${name}`] = [scoped.body, global.body].map(
+      (entry) => (entry as { id: string }).id,
+    );
   }
   const prefs = await send(app, "POST", "/api/v1/view-preferences", {
     as: admin,
@@ -394,6 +446,7 @@ test("Team fields are returned for legacy and Team inputs, with one idempotency 
   });
   expect(prefs.status).toBe(201);
   expect(prefs.body).toMatchObject({ projectId: ops.id, teamId: ops.id });
+  expectedIds["/view-preferences"] = [(prefs.body as { id: string }).id];
   for (const path of [
     "/tasks",
     "/labels",
@@ -408,6 +461,8 @@ test("Team fields are returned for legacy and Team inputs, with one idempotency 
       as: admin,
     });
     expect([twin.status, twin.text]).toEqual([200, legacy.text]);
+    const rows = (twin.body as { data: { id: string }[] }).data;
+    expect(rows.map(({ id }) => id).sort()).toEqual(expectedIds[path]?.sort());
   }
   const graph = await send(app, "GET", `/api/v1/tasks/${task.id}/graph`, {
     as: admin,
@@ -435,9 +490,10 @@ test("Team filters match deliveries and task snapshots from earlier events gain 
   });
   expect(webhook.status).toBe(201);
   const hook = WebhookWithSecret.parse(webhook.body);
-  expect(hook.filter).toMatchObject({
-    teamIds: [eng.id],
+  expect(hook.filter).toEqual({
     projectIds: [eng.id],
+    types: ["task.created"],
+    involvesOwner: false,
   });
 
   const task = await newTask(workspace, admin, {
@@ -455,19 +511,125 @@ test("Team filters match deliveries and task snapshots from earlier events gain 
   expect(stored.rows[0]?.data.object).toMatchObject({ projectId: eng.id });
   expect(stored.rows[0]?.data.object).not.toHaveProperty("teamId");
   await dispatchOnce(dispatcherFor(workspace));
-  const [delivery] = await receiver.waitFor(1);
-  expect(JSON.parse(delivery?.body ?? "null")).toMatchObject({
-    type: "task.created",
-    projectId: eng.id,
-    teamId: eng.id,
-    data: { object: { id: task.id, projectId: eng.id, teamId: eng.id } },
-  });
+  expect(receiver.received.map(({ body }) => JSON.parse(body))).toMatchObject([
+    {
+      type: "task.created",
+      projectId: eng.id,
+      teamId: eng.id,
+      data: { object: { id: task.id, projectId: eng.id, teamId: eng.id } },
+    },
+  ]);
   const changed = await send(app, "PATCH", `/api/v1/webhooks/${hook.id}`, {
     as: admin,
     body: { filter: { teamIds: [ops.id] } },
   });
   expect(changed.status).toBe(200);
   expect(changed.body).toMatchObject({
-    filter: { teamIds: [ops.id], projectIds: [ops.id] },
+    filter: { projectIds: [ops.id], types: [], involvesOwner: false },
   });
+}, 30_000);
+
+test("generated OpenAPI validates workspace-wide labels, label groups and unscoped view preferences", async () => {
+  const { app, admin } = await setUpWorkspace();
+  const document = openApiDocument();
+  const validator = new AjvJsonSchemaValidator();
+  async function create(path: string, body: unknown) {
+    const result = await send(app, "POST", path, { as: admin, body });
+    expect(result.status).toBe(201);
+    expect(result.body).toMatchObject({ projectId: null, teamId: null });
+    const response = document.paths?.[path]?.post?.responses?.[201];
+    if (!response || !("content" in response)) {
+      throw new Error(`Missing generated response for ${path}`);
+    }
+    const schema = response.content?.["application/json"]?.schema;
+    expect(schema).toBeDefined();
+    const validate = validator.getValidator({
+      ...schema,
+      components: document.components,
+    });
+    expect(validate(result.body)).toMatchObject({
+      valid: true,
+      errorMessage: undefined,
+    });
+    expect(
+      validate({ ...(result.body as object), teamId: "invalid" }).valid,
+    ).toBe(false);
+    return result.body as { id: string };
+  }
+
+  const group = await create("/api/v1/label-groups", {
+    name: "Global",
+    teamId: null,
+  });
+  await create("/api/v1/labels", {
+    name: "Global",
+    color: "#6699cc",
+    groupId: group.id,
+    teamId: null,
+  });
+  await create("/api/v1/view-preferences", {
+    type: "user",
+    viewType: "myTasks",
+    preferences: {},
+  });
+}, 30_000);
+
+test("reading a stored context at the byte limit preserves its comments and description", async () => {
+  const workspace = await setUpWorkspace();
+  const { app, admin, pool } = workspace;
+  const project = await createProject(workspace, admin, "ENG");
+  const agent = await addAgent(workspace, "worker");
+  await setMember(workspace, project.key, agent.id);
+  const task = await newTask(workspace, admin, {
+    projectId: project.id,
+    title: "Context",
+  });
+  await commentOn(workspace, admin, task.id, "Keep this comment");
+  await act(workspace, admin, "PATCH", `/api/v1/tasks/${task.id}`, {
+    delegateId: agent.id,
+  });
+  const stored = await pool.query<{
+    seq: number;
+    data: { context: ContextBundle };
+  }>(
+    "SELECT seq, data FROM event WHERE task_id = $1 AND type = 'task.delegated'",
+    [task.id],
+  );
+  const row = stored.rows[0];
+  if (!row) throw new Error("No delegation event");
+  const { context } = row.data;
+  const [comment] = context.comments;
+  if (!comment) throw new Error("No comment in stored context");
+  context.comments = [
+    comment,
+    ...Array.from({ length: 9 }, () => ({
+      ...comment,
+      id: randomUUID() as typeof comment.id,
+      body: "a".repeat(18_000),
+    })),
+  ];
+  context.task.description = "";
+  const padding = contextCapBytes - Buffer.byteLength(JSON.stringify(context));
+  context.task.description = "b".repeat(padding);
+  expect(Buffer.byteLength(JSON.stringify(context))).toBe(contextCapBytes);
+  await pool.query("UPDATE event SET data = $1 WHERE seq = $2", [
+    JSON.stringify(row.data),
+    row.seq,
+  ]);
+
+  const answer = await send(
+    app,
+    "GET",
+    `/api/v1/events?after=${row.seq - 1}&types=task.delegated`,
+    { as: admin },
+  );
+  expect(answer.status).toBe(200);
+  const events = (answer.body as { data: { data: { context: unknown } }[] })
+    .data;
+  expect(events).toHaveLength(1);
+  expect(events[0]).toMatchObject({
+    teamId: project.id,
+    data: { object: { teamId: project.id } },
+  });
+  expect(events[0]?.data.context).toEqual(context);
 }, 30_000);

@@ -1,13 +1,15 @@
 import {
   ActorId,
   type ActorKind,
+  type ContextBundle,
+  contextCapBytes,
   Event,
   type EventType,
-  type GraphNode,
   type ProjectId,
-  type ResolvedOrHiddenTask,
   type SubjectType,
   type TaskId,
+  withTeamId,
+  withVisibleTeamId,
 } from "@resolay/schema";
 import { eq, inArray, sql } from "drizzle-orm";
 import type { z } from "zod";
@@ -17,7 +19,7 @@ import {
   type Queryable,
   type Transaction,
 } from "../db/client.ts";
-import { capContext, withContexts } from "../db/context.ts";
+import { withContexts } from "../db/context.ts";
 import {
   actor,
   event,
@@ -51,11 +53,29 @@ export type NewEvent = DistributiveOmit<
 
 export type EventRow = typeof event.$inferSelect;
 
-function addTaskTeam(task: GraphNode | ResolvedOrHiddenTask): void {
-  if ("projectId" in task) task.teamId = task.projectId;
+function addTeamId(value: { projectId: ProjectId | null }): void {
+  Object.assign(value, { teamId: value.projectId });
 }
 
-export function toEvent(row: EventRow): Event {
+function contextWithTeamIds(context: ContextBundle): ContextBundle {
+  const { task, graph } = context;
+  const enriched = {
+    ...context,
+    task: withTeamId(task),
+    graph: {
+      ...graph,
+      parent: graph.parent && withVisibleTeamId(graph.parent),
+      children: graph.children.map(withVisibleTeamId),
+      blockers: graph.blockers.map(withVisibleTeamId),
+      blocking: graph.blocking.map(withVisibleTeamId),
+    },
+  };
+  return Buffer.byteLength(JSON.stringify(enriched)) <= contextCapBytes
+    ? enriched
+    : context;
+}
+
+export function toEvent(row: EventRow) {
   const answer = Event.parse({
     id: row.id,
     seq: row.seq,
@@ -65,33 +85,32 @@ export function toEvent(row: EventRow): Event {
     subject: { type: row.subjectType, id: row.subjectId },
     taskId: row.taskId,
     projectId: row.projectId,
-    teamId: row.projectId,
     schemaVersion: row.schemaVersion,
     data: row.data,
   });
   const { data } = answer;
   if ("object" in data && "projectId" in data.object) {
-    data.object.teamId = data.object.projectId;
+    addTeamId(data.object);
   }
-  if ("previous" in data && "projectId" in data.previous) {
-    data.previous.teamId = data.previous.projectId;
-  }
-  if ("blockers" in data) data.blockers.forEach(addTaskTeam);
-  if ("children" in data) data.children.forEach(addTaskTeam);
   if (
-    "context" in data &&
-    data.context &&
-    data.context.task.teamId === undefined
+    "previous" in data &&
+    "projectId" in data.previous &&
+    data.previous.projectId !== undefined
   ) {
-    const { task, graph } = data.context;
-    task.teamId = task.projectId;
-    if (graph.parent) addTaskTeam(graph.parent);
-    for (const nodes of [graph.children, graph.blockers, graph.blocking]) {
-      nodes.forEach(addTaskTeam);
-    }
-    capContext(data.context);
+    Object.assign(data.previous, { teamId: data.previous.projectId });
   }
-  return answer;
+  if ("blockers" in data)
+    data.blockers = data.blockers.map((node) =>
+      "projectId" in node ? withTeamId(node) : node,
+    );
+  if ("children" in data)
+    data.children = data.children.map((node) =>
+      "projectId" in node ? withTeamId(node) : node,
+    );
+  if ("context" in data && data.context) {
+    data.context = contextWithTeamIds(data.context);
+  }
+  return withTeamId(answer);
 }
 
 async function taskHolders(

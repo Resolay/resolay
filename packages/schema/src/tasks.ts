@@ -10,7 +10,7 @@ import { PageQuery, page } from "./pagination.ts";
 import { problemResponse, validationResponse } from "./problem.ts";
 import { ProjectId, ProjectKey } from "./projects.ts";
 import { StatusId, StatusType } from "./statuses.ts";
-import { teamInput } from "./team-input.ts";
+import { teamAlias } from "./team-input.ts";
 
 export const TaskId = z.uuid().brand<"TaskId">().openapi("TaskId");
 export type TaskId = z.infer<typeof TaskId>;
@@ -120,7 +120,6 @@ export const Task = z
     id: TaskId,
     identifier: TaskIdentifier,
     projectId: ProjectId,
-    teamId: ProjectId.optional(),
     number: z.int().min(1),
     ...taskFields,
     holderId: z.nullable(ActorId).openapi({
@@ -163,7 +162,6 @@ export const ResolvedTask = z
     id: TaskId,
     identifier: TaskIdentifier,
     projectId: ProjectId,
-    teamId: ProjectId.optional(),
     statusType: ResolvedStatusType,
   })
   .openapi("ResolvedTask", {
@@ -417,48 +415,8 @@ export const CreateTask = z
   });
 export type CreateTask = z.infer<typeof CreateTask>;
 
-export const CreateTaskInput = z.strictObject({
-  ...CreateTask.shape,
-  projectId: ProjectId.optional(),
-  teamId: ProjectId.optional(),
-});
-
-export const CreateTaskRequest = teamInput(
-  CreateTaskInput.transform(({ projectId, teamId, ...fields }, context) => {
-    const id = teamId ?? projectId;
-    if (id === undefined) {
-      context.addIssue({
-        code: "custom",
-        path: ["projectId"],
-        message: "Provide teamId or projectId.",
-      });
-      return z.NEVER;
-    }
-    return { projectId: id, ...fields };
-  }).openapi("CreateTask", {
-    description:
-      "Provide either teamId or projectId. Without statusId, the task gets the team's first triage status, or its first backlog status when it has no triage.",
-  }),
-  "projectId",
-  "teamId",
-);
-
-export const UpdateTaskInput = z.strictObject({
-  ...UpdateTask.shape,
-  teamId: ProjectId.optional(),
-});
-
-export const UpdateTaskRequest = teamInput(
-  UpdateTaskInput.transform(({ projectId, teamId, ...fields }) => ({
-    projectId: teamId ?? projectId,
-    ...fields,
-  })).openapi("UpdateTask", {
-    description:
-      "The fields to change. Use teamId or projectId to move the task to another team.",
-  }),
-  "projectId",
-  "teamId",
-);
+export const CreateTaskRequest = teamAlias(CreateTask, "projectId", "teamId");
+export const UpdateTaskRequest = teamAlias(UpdateTask, "projectId", "teamId");
 
 export const TaskWriteResult = z
   .object({
@@ -565,15 +523,6 @@ export const TaskListInput = TaskListQuery.extend({
   team: ProjectKey.optional(),
 });
 
-const TaskListRequest = teamInput(
-  TaskListInput.overwrite(({ team, project, ...query }) => ({
-    ...query,
-    project: team ?? project,
-  })),
-  "project",
-  "team",
-);
-
 export const ListedTask = Task.extend({
   myActivityAt: z.iso.datetime().optional().openapi({
     description:
@@ -587,7 +536,6 @@ export const TaskSummary = z
     id: TaskId,
     identifier: TaskIdentifier,
     projectId: ProjectId,
-    teamId: ProjectId.optional(),
     title: z.string(),
     statusType: StatusType,
     assigneeId: z.nullable(ActorId),
@@ -778,7 +726,7 @@ export const listTasksRoute = createRoute({
   path: "/api/v1/tasks",
   operationId: "listTasks",
   security: authenticated,
-  request: { query: TaskListRequest },
+  request: { query: TaskListQuery },
   responses: {
     200: {
       description:
@@ -801,7 +749,7 @@ export const createTaskRoute = createRoute({
   security: authenticated,
   request: {
     headers: writeHeaders,
-    body: { required: true, ...json(CreateTaskRequest) },
+    body: { required: true, ...json(CreateTask) },
   },
   responses: {
     201: {
@@ -848,7 +796,7 @@ export const updateTaskRoute = createRoute({
   request: {
     params: taskParams,
     headers: writeHeaders.extend({ "if-match": IfMatch.optional() }),
-    body: { required: true, ...json(UpdateTaskRequest) },
+    body: { required: true, ...json(UpdateTask) },
   },
   responses: {
     200: {

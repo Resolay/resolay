@@ -317,7 +317,6 @@ describe("dependencies", () => {
         id: blocker.id,
         identifier: blocker.identifier,
         projectId: id,
-        teamId: id,
         statusType: "canceled",
       },
     ]);
@@ -350,7 +349,6 @@ describe("dependencies", () => {
         id: done.id,
         identifier: done.identifier,
         projectId: done.projectId,
-        teamId: done.projectId,
         statusType: "completed",
       },
     ]);

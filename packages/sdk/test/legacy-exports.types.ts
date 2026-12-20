@@ -5,6 +5,8 @@ import {
   archiveReadNotificationsRoute,
   archiveTaskRoute,
   authorizationServerMetadataRoute,
+  type CreateTask,
+  type CreateViewPreferences,
   createAgentRoute,
   createCommentRoute,
   createDependencyRoute,
@@ -55,6 +57,7 @@ import {
   getWorkspaceRoute,
   healthzRoute,
   instanceRoute,
+  type LabelScopeQuery,
   linkIdentityRoute,
   listActorsRoute,
   listAdminOAuthClientsRoute,
@@ -132,7 +135,10 @@ import {
   ssoStartRoute,
   startTotpEnrollmentRoute,
   subscribeToTaskRoute,
+  type TaskListQuery,
+  type TaskWriteResult,
   testPushSubscriptionsRoute,
+  type UpdateTask,
   unlinkIdentityRoute,
   unsubscribeFromEmailRoute,
   unsubscribeFromTaskRoute,
@@ -154,6 +160,8 @@ import {
   updateViewPreferencesRoute,
   updateWebhookRoute,
   updateWorkspaceRoute,
+  type ViewPreferencesQuery,
+  type WebhookFilterInput,
 } from "@resolay/schema";
 import {
   type Client,
@@ -357,3 +365,74 @@ export async function legacyProjectRequest(
   });
   return project.id;
 }
+
+type Equal<First, Second> =
+  (<Check>() => Check extends First ? 1 : 2) extends <
+    Check,
+  >() => Check extends Second ? 1 : 2
+    ? true
+    : false;
+type Assert<Check extends true> = Check;
+
+export function legacyTaskProjectId(
+  body: RequestOptions<typeof createTaskRoute>["body"],
+): string {
+  return body.projectId;
+}
+
+export const legacyRequestFields = [
+  listTasksRoute.request.query.shape.project,
+  listLabelsRoute.request.query.shape.project,
+  listLabelGroupsRoute.request.query.shape.project,
+  listViewPreferencesRoute.request.query.shape.project,
+  createTaskRoute.request.body.content["application/json"].schema.shape
+    .projectId,
+  updateTaskRoute.request.body.content["application/json"].schema.shape
+    .projectId,
+  createWebhookRoute.request.body.content[
+    "application/json"
+  ].schema.shape.filter.unwrap().shape.projectIds,
+  updateWebhookRoute.request.body.content[
+    "application/json"
+  ].schema.shape.filter.unwrap().shape.projectIds,
+] as const;
+
+export type LegacyRequestAndResponseShapes = [
+  Assert<Equal<typeof listTasksRoute.request.query, typeof TaskListQuery>>,
+  Assert<Equal<typeof listLabelsRoute.request.query, typeof LabelScopeQuery>>,
+  Assert<
+    Equal<typeof listLabelGroupsRoute.request.query, typeof LabelScopeQuery>
+  >,
+  Assert<
+    Equal<
+      typeof listViewPreferencesRoute.request.query,
+      typeof ViewPreferencesQuery
+    >
+  >,
+  Assert<
+    Equal<
+      (typeof createTaskRoute.request.body.content)["application/json"]["schema"],
+      typeof CreateTask
+    >
+  >,
+  Assert<
+    Equal<
+      (typeof updateTaskRoute.request.body.content)["application/json"]["schema"],
+      typeof UpdateTask
+    >
+  >,
+  Assert<
+    Equal<
+      (typeof createViewPreferencesRoute.request.body.content)["application/json"]["schema"],
+      typeof CreateViewPreferences
+    >
+  >,
+  Assert<
+    Equal<
+      ReturnType<(typeof legacyRequestFields)[6]["unwrap"]>,
+      ReturnType<(typeof WebhookFilterInput.shape.projectIds)["unwrap"]>
+    >
+  >,
+  Assert<Equal<ResponseBody<typeof createTaskRoute>, TaskWriteResult>>,
+  Assert<Equal<Extract<"teamId", keyof TaskWriteResult["task"]>, never>>,
+];

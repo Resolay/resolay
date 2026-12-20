@@ -148,7 +148,6 @@ describe("the context of a hand-off", () => {
       id: parent.id,
       identifier: parent.identifier,
       projectId,
-      teamId: projectId,
       title: "Parent",
       statusType: "backlog",
       assigneeId: null,

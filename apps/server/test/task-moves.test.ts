@@ -667,7 +667,6 @@ describe("moving a task to another project", () => {
         id: blocker.id,
         identifier: "OPS-1",
         projectId: ops.id,
-        teamId: ops.id,
         statusType: "completed",
       },
     ]);

@@ -6,7 +6,6 @@ import {
 } from "./auth.ts";
 import { problemResponse, validationResponse } from "./problem.ts";
 import { ProjectId, ProjectKey, projectNotFoundResponse } from "./projects.ts";
-import { teamInput } from "./team-input.ts";
 
 export const ViewPreferencesId = z
   .uuid()
@@ -130,7 +129,6 @@ export const ViewPreferences = z
       description:
         "The project of an `allTasks` view. Null for the other view types.",
     }),
-    teamId: z.nullable(ProjectId).optional(),
     preferences: ViewPreferencesValues,
     createdAt: z.iso.datetime(),
     updatedAt: z.iso.datetime(),
@@ -165,38 +163,6 @@ export const CreateViewPreferences = z
   });
 export type CreateViewPreferences = z.infer<typeof CreateViewPreferences>;
 
-const [allTasksView, ...otherViews] = CreateViewPreferences.options;
-
-const CreateViewPreferencesRequest = teamInput(
-  z
-    .discriminatedUnion("viewType", [
-      allTasksView
-        .partial({ project: true })
-        .extend({ team: ProjectKey.optional() }),
-      ...otherViews,
-    ])
-    .transform((data, context): CreateViewPreferences => {
-      if (data.viewType !== "allTasks") return data;
-      const { team, project, ...fields } = data;
-      const key = team ?? project;
-      if (key === undefined) {
-        context.addIssue({
-          code: "custom",
-          path: ["project"],
-          message: "Provide team or project for an allTasks view.",
-        });
-        return z.NEVER;
-      }
-      return { ...fields, project: key };
-    })
-    .openapi("CreateViewPreferences", {
-      description:
-        "Each view type takes only its own keys and values. An allTasks view requires either team or project.",
-    }),
-  "project",
-  "team",
-);
-
 export const UpdateViewPreferences = z
   .strictObject({
     preferences: z.strictObject(preferenceValues).partial().openapi({
@@ -225,33 +191,6 @@ export const ViewPreferencesQuery = z
   );
 export type ViewPreferencesQuery = z.infer<typeof ViewPreferencesQuery>;
 
-const ViewPreferencesRequest = teamInput(
-  z
-    .object({
-      ...ViewPreferencesQuery.shape,
-      team: ProjectKey.optional(),
-    })
-    .superRefine(({ viewType, project, team }, context) => {
-      if (
-        (viewType === "allTasks") ===
-        (project !== undefined || team !== undefined)
-      )
-        return;
-      context.addIssue({
-        code: "custom",
-        path: [team === undefined ? "project" : "team"],
-        message:
-          "A team's task view needs a team, and only a team's task view takes one.",
-      });
-    })
-    .overwrite(({ team, project, ...query }) => ({
-      ...query,
-      project: team ?? project,
-    })),
-  "project",
-  "team",
-);
-
 const json = <Schema extends z.ZodType>(schema: Schema) => ({
   content: { "application/json": { schema } },
 });
@@ -266,7 +205,7 @@ export const listViewPreferencesRoute = createRoute({
   path: "/api/v1/view-preferences",
   operationId: "listViewPreferences",
   security: authenticated,
-  request: { query: ViewPreferencesRequest },
+  request: { query: ViewPreferencesQuery },
   responses: {
     200: {
       description:
@@ -287,7 +226,7 @@ export const createViewPreferencesRoute = createRoute({
   description:
     "Saves a view's preferences: the caller's own with `user`, or the view's shared default with `workspace`. A record of the same type, view type, and project is replaced, so a retry converges.",
   security: authenticated,
-  request: { body: { required: true, ...json(CreateViewPreferencesRequest) } },
+  request: { body: { required: true, ...json(CreateViewPreferences) } },
   responses: {
     201: { description: "The saved record.", ...json(ViewPreferences) },
     400: validationResponse,

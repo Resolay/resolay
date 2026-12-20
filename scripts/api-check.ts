@@ -273,13 +273,6 @@ function isOpenObjectWithProperties(
   );
 }
 
-function withoutAdditionalProperties({
-  additionalProperties: _additionalProperties,
-  ...fields
-}: JsonObject): JsonObject {
-  return fields;
-}
-
 function withObjectExtensionsInline(document: Json): Json {
   if (!isObject(document) || !isObject(document.components)) return document;
   const schemas = componentSchemasOf(document);
@@ -297,7 +290,8 @@ function withObjectExtensionsInline(document: Json): Json {
     if (
       !isObject(reference) ||
       typeof reference.$ref !== "string" ||
-      Object.keys(reference).length !== 1
+      Object.keys(reference).length !== 1 ||
+      !isOpenObjectWithProperties(extension)
     ) {
       return schema;
     }
@@ -314,37 +308,22 @@ function withObjectExtensionsInline(document: Json): Json {
       return schema;
     }
     const parent = inline(parentSchema, [...ancestors, name]);
-    const subscriptionFilterExtension =
-      ancestors[0] === "SubscriptionFilter" &&
-      ancestors.length === 1 &&
-      name === "WebhookFilter" &&
-      isObject(parent) &&
-      parent.additionalProperties === false &&
-      isObject(extension) &&
-      extension.additionalProperties === false;
-    const baseObject = subscriptionFilterExtension
-      ? withoutAdditionalProperties(parent)
-      : parent;
-    const extra = subscriptionFilterExtension
-      ? withoutAdditionalProperties(extension)
-      : extension;
     if (
-      !isOpenObjectWithProperties(baseObject) ||
-      !isOpenObjectWithProperties(extra) ||
-      Object.keys(extra.properties).some((key) =>
-        Object.hasOwn(baseObject.properties, key),
+      !isOpenObjectWithProperties(parent) ||
+      Object.keys(extension.properties).some((key) =>
+        Object.hasOwn(parent.properties, key),
       )
     ) {
       return schema;
     }
     const required = [
-      ...new Set([...(baseObject.required ?? []), ...(extra.required ?? [])]),
+      ...new Set([...(parent.required ?? []), ...(extension.required ?? [])]),
     ];
     return {
-      ...baseObject,
-      ...extra,
+      ...parent,
+      ...extension,
       ...annotations,
-      properties: { ...baseObject.properties, ...extra.properties },
+      properties: { ...parent.properties, ...extension.properties },
       ...(required.length > 0 ? { required } : {}),
     };
   }
@@ -715,6 +694,99 @@ function holdsUnion(schema: Json | undefined): boolean {
   );
 }
 
+function responsePropertiesOf(schema: Json): JsonObject {
+  return Object.assign(
+    {},
+    ...conjunctionOf(schema).map((part) =>
+      isObject(part.properties) ? part.properties : {},
+    ),
+  );
+}
+
+function closedResponseAdditions(
+  base: Json | undefined,
+  head: Json | undefined,
+  path: string,
+): string[] {
+  if (!isObject(base) || !isObject(head) || same(base, head)) return [];
+  const oldProperties = responsePropertiesOf(base);
+  const newProperties = responsePropertiesOf(head);
+  const added = conjunctionOf(base).some(
+    (part) => part.additionalProperties === false,
+  )
+    ? Object.keys(newProperties)
+        .filter(
+          (name) =>
+            !Object.hasOwn(oldProperties, name) &&
+            !(
+              isObject(newProperties[name]) &&
+              newProperties[name].writeOnly === true
+            ),
+        )
+        .map((name) => `${path}/${name}`)
+    : [];
+  for (const [name, property] of Object.entries(oldProperties)) {
+    added.push(
+      ...closedResponseAdditions(
+        property,
+        newProperties[name],
+        `${path}/${name}`,
+      ),
+    );
+  }
+  added.push(
+    ...closedResponseAdditions(base.items, head.items, `${path}/items`),
+  );
+  for (const keyword of ["oneOf", "anyOf"] as const) {
+    const variants = base[keyword];
+    const next = head[keyword];
+    if (!Array.isArray(variants) || !Array.isArray(next)) continue;
+    const matched = matchByResponseTag(variants, next, base.discriminator);
+    for (const [index, prior] of variants.entries()) {
+      added.push(
+        ...closedResponseAdditions(
+          prior,
+          next[matched?.indices[index] ?? index],
+          path,
+        ),
+      );
+    }
+  }
+  return added;
+}
+
+function addedClosedResponseFields(
+  baseOperations: Map<string, JsonObject>,
+  headOperations: Map<string, JsonObject>,
+): Finding[] {
+  return [...baseOperations].flatMap(([at, base]) => {
+    const head = headOperations.get(at);
+    if (!isObject(base.responses) || !isObject(head?.responses)) return [];
+    return Object.entries(base.responses).flatMap(([status, before]) => {
+      const after = (head.responses as JsonObject)[status];
+      if (
+        !isObject(before) ||
+        !isObject(after) ||
+        !isObject(before.content) ||
+        !isObject(after.content)
+      )
+        return [];
+      return Object.entries(before.content).flatMap(([media, oldBody]) => {
+        const newBody = (after.content as JsonObject)[media];
+        if (!isObject(oldBody) || !isObject(newBody)) return [];
+        return closedResponseAdditions(oldBody.schema, newBody.schema, "").map(
+          (path) => ({
+            file: openApiFile,
+            id: "response-closed-object-property-added",
+            at,
+            text: `the closed ${status} ${media} response gained \`${path}\` [${digestOf(base, head)}]`,
+          }),
+        );
+      });
+    });
+  });
+}
+
 function distinct(findings: Finding[]): Finding[] {
   return findings.filter(
     (finding, index) =>
@@ -849,6 +921,7 @@ export function openApiBreakingChanges(
           return !compatible;
         }),
       ...refusedInputs,
+      ...addedClosedResponseFields(baseOperations, headOperations),
     ]);
   } finally {
     rmSync(work, { recursive: true, force: true });
@@ -1029,26 +1102,6 @@ function acceptNoCommonInput(a: Json, b: Json): boolean {
   const typesOfA = typesOf(a);
   const typesOfB = typesOf(b);
   if (typesOfA === undefined || typesOfB === undefined) return false;
-  const { properties: propertiesOfA } = a;
-  const { properties: propertiesOfB } = b;
-  if (
-    same(typesOfA, ["object"]) &&
-    same(typesOfB, ["object"]) &&
-    isObject(propertiesOfA) &&
-    isObject(propertiesOfB)
-  ) {
-    const requiredByB = new Set(namesIn(b.required));
-    return namesIn(a.required).some(
-      (name) =>
-        requiredByB.has(name) &&
-        Object.hasOwn(propertiesOfA, name) &&
-        Object.hasOwn(propertiesOfB, name) &&
-        acceptNoCommonInput(
-          propertiesOfA[name] ?? true,
-          propertiesOfB[name] ?? true,
-        ),
-    );
-  }
   const numeric = (types: Json[]) =>
     types.includes("integer") || types.includes("number");
   return (

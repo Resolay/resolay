@@ -8,7 +8,7 @@ import {
   CreateComment,
   CreateLabel,
   CreateLabelRequest,
-  CreateTaskInput,
+  CreateTask,
   CreateTaskRequest,
   createCommentRoute,
   createLabelRoute,
@@ -32,16 +32,18 @@ import {
   type Scope,
   StatusId,
   TaskListInput,
-  teamInput,
+  teamAlias,
   UpdateComment,
   UpdateLabel,
   UpdateNotification,
-  UpdateTaskInput,
+  UpdateTask,
   UpdateTaskRequest,
   updateCommentRoute,
   updateLabelRoute,
   updateNotificationRoute,
   updateTaskRoute,
+  withGraphTeamIds,
+  withTeamId,
 } from "@resolay/schema";
 import { type Client, ProblemError } from "@resolay/sdk";
 import { z } from "zod";
@@ -158,12 +160,16 @@ export function createMcpServer(
       }),
     },
     ({ id, include }) =>
-      answer(() =>
-        client.request(getTaskRoute, {
+      answer(async () => {
+        const task = await client.request(getTaskRoute, {
           params: { ref: id },
           query: { include: include.join(",") },
-        }),
-      ),
+        });
+        return {
+          ...withTeamId(task),
+          ...(task.graph ? { graph: withGraphTeamIds(task.graph) } : {}),
+        };
+      }),
   );
 
   register(
@@ -173,16 +179,17 @@ export function createMcpServer(
       inputSchema: TaskListInput,
     },
     ({ open, blocked, archived, ...query }) =>
-      answer(() =>
-        client.request(listTasksRoute, {
+      answer(async () => {
+        const page = await client.request(listTasksRoute, {
           query: {
             ...query,
             open: flag(open),
             blocked: flag(blocked),
             archived: flag(archived),
           },
-        }),
-      ),
+        });
+        return { ...page, data: page.data.map(withTeamId) };
+      }),
   );
 
   register(
@@ -192,8 +199,9 @@ export function createMcpServer(
       inputSchema: z
         .strictObject({
           id: updateTaskRoute.request.params.shape.ref,
-          ...CreateTaskInput.shape,
-          ...UpdateTaskInput.shape,
+          ...CreateTask.shape,
+          teamId: CreateTask.shape.projectId,
+          ...UpdateTask.shape,
         })
         .partial(),
     },
@@ -201,18 +209,22 @@ export function createMcpServer(
       if (id === undefined) {
         const body = CreateTaskRequest.safeParse(fields);
         if (!body.success) return invalid(body.error);
-        return answer(() =>
-          client.request(createTaskRoute, { body: body.data }),
-        );
+        return answer(async () => {
+          const result = await client.request(createTaskRoute, {
+            body: body.data,
+          });
+          return { ...result, task: withTeamId(result.task) };
+        });
       }
       const body = UpdateTaskRequest.safeParse(fields);
       if (!body.success) return invalid(body.error);
-      return answer(() =>
-        client.request(updateTaskRoute, {
+      return answer(async () => {
+        const result = await client.request(updateTaskRoute, {
           params: { ref: id },
           body: body.data,
-        }),
-      );
+        });
+        return { ...result, task: withTeamId(result.task) };
+      });
     },
   );
 
@@ -320,17 +332,8 @@ export function createMcpServer(
     project: teamKey.optional(),
     team: teamKey.optional(),
   });
-  const StatusScope = teamInput(
-    StatusScopeInput.transform(({ project, team }, context) => {
-      const key = team ?? project;
-      if (key !== undefined) return key;
-      context.addIssue({
-        code: "custom",
-        path: ["project"],
-        message: "Provide team or project.",
-      });
-      return z.NEVER;
-    }),
+  const StatusScope = teamAlias(
+    z.object({ project: teamKey }),
     "project",
     "team",
   );
@@ -344,9 +347,12 @@ export function createMcpServer(
     (scope) => {
       const key = StatusScope.safeParse(scope);
       if (!key.success) return invalid(key.error);
-      return answer(() =>
-        client.request(listStatusesRoute, { params: { key: key.data } }),
-      );
+      return answer(async () => {
+        const page = await client.request(listStatusesRoute, {
+          params: { key: key.data.project },
+        });
+        return { ...page, data: page.data.map(withTeamId) };
+      });
     },
   );
 
@@ -364,12 +370,14 @@ export function createMcpServer(
       if (!key.success) return invalid(key.error);
       try {
         const { data } = await client.request(listStatusesRoute, {
-          params: { key: key.data },
+          params: { key: key.data.project },
         });
         const status = data.find(
           (each) => each.id === id || each.name === name,
         );
-        return status === undefined ? noMatchingStatus : resultOf(status);
+        return status === undefined
+          ? noMatchingStatus
+          : resultOf(withTeamId(status));
       } catch (error) {
         return refused(error);
       }
@@ -383,7 +391,11 @@ export function createMcpServer(
         "List workspace-wide labels, and a team's labels when `team` or `project` is set.",
       inputSchema: LabelScopeInput,
     },
-    (query) => answer(() => client.request(listLabelsRoute, { query })),
+    (query) =>
+      answer(async () => {
+        const page = await client.request(listLabelsRoute, { query });
+        return { ...page, data: page.data.map(withTeamId) };
+      }),
   );
 
   register(
@@ -404,13 +416,17 @@ export function createMcpServer(
         const body = CreateLabelRequest.safeParse(fields);
         if (!body.success) return invalid(body.error);
         return answer(() =>
-          client.request(createLabelRoute, { body: body.data }),
+          client
+            .request(createLabelRoute, { body: body.data })
+            .then(withTeamId),
         );
       }
       const body = UpdateLabel.safeParse(fields);
       if (!body.success) return invalid(body.error);
       return answer(() =>
-        client.request(updateLabelRoute, { params: { id }, body: body.data }),
+        client
+          .request(updateLabelRoute, { params: { id }, body: body.data })
+          .then(withTeamId),
       );
     },
   );
@@ -435,7 +451,10 @@ export function createMcpServer(
   );
 
   register("whoami", { description: "Get the calling person or agent." }, () =>
-    answer(() => client.request(meRoute)),
+    answer(async () => {
+      const caller = await client.request(meRoute);
+      return { ...caller, teams: caller.projects };
+    }),
   );
 
   register("get_workspace", { description: "Get the workspace." }, () =>
@@ -454,11 +473,18 @@ export function createMcpServer(
       }),
     },
     ({ unreadOnly, ...query }) =>
-      answer(() =>
-        client.request(listNotificationsRoute, {
+      answer(async () => {
+        const page = await client.request(listNotificationsRoute, {
           query: { ...query, unreadOnly: flag(unreadOnly) },
-        }),
-      ),
+        });
+        return {
+          ...page,
+          data: page.data.map((notice) => ({
+            ...notice,
+            task: withTeamId(notice.task),
+          })),
+        };
+      }),
   );
 
   register(
@@ -472,9 +498,13 @@ export function createMcpServer(
       }),
     },
     ({ id, ...body }) =>
-      answer(() =>
-        client.request(updateNotificationRoute, { params: { id }, body }),
-      ),
+      answer(async () => {
+        const notice = await client.request(updateNotificationRoute, {
+          params: { id },
+          body,
+        });
+        return { ...notice, task: withTeamId(notice.task) };
+      }),
   );
 
   return server;

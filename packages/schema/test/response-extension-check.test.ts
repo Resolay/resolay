@@ -98,44 +98,28 @@ test(
 );
 
 test(
-  "the legacy subscription filter keeps its required fields when its generated extension is flattened",
+  "fails when a nested closed response object gains an optional field",
   comparingGeneratedResponses,
   () => {
-    const filter = z
-      .strictObject({ projectIds: z.array(z.string()) })
-      .openapi("WebhookFilter");
-    const owner = { involvesOwner: z.boolean() };
-    const legacy = filter.extend(owner).openapi("SubscriptionFilter");
-    const current = z
-      .strictObject({
-        ...filter.shape,
-        ...owner,
-        teamIds: z.array(z.string()).optional(),
-      })
-      .openapi("SubscriptionFilter");
-    const before = document(legacy);
-    expect(before.components?.schemas?.SubscriptionFilter).toMatchObject({
-      allOf: [
-        { $ref: "#/components/schemas/WebhookFilter" },
-        { additionalProperties: false },
-      ],
+    const released = z.strictObject({
+      projectIds: z.array(z.string()),
+      involvesOwner: z.boolean(),
     });
+    const updated = released.extend({
+      teamIds: z.array(z.string()).optional(),
+    });
+    const withFilter = (filter: typeof released | typeof updated) =>
+      document(z.object({ filter }));
     expect(
       openApiBreakingChanges(
-        before as never,
-        document(current) as never,
+        withFilter(released) as never,
+        withFilter(updated) as never,
         oasdiff,
       ),
-    ).toEqual([]);
-    const withoutOwner = document(
-      current.omit({ involvesOwner: true }).openapi("SubscriptionFilter"),
-    );
-    expect(
-      openApiBreakingChanges(before as never, withoutOwner as never, oasdiff),
     ).toContainEqual(
       expect.objectContaining({
-        id: "response-required-property-removed",
-        text: expect.stringContaining("involvesOwner"),
+        id: "response-closed-object-property-added",
+        text: expect.stringContaining("/data/items/filter/teamIds"),
       }),
     );
   },

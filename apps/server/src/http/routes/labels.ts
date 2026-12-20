@@ -14,6 +14,7 @@ import {
   TaskIdentifier,
   updateLabelGroupRoute,
   updateLabelRoute,
+  withTeamId,
 } from "@resolay/schema";
 import {
   and,
@@ -51,6 +52,7 @@ import {
   uniqueConstraint,
 } from "../../db/schema.ts";
 import { replaceLabelOnTasks } from "../../db/tasks.ts";
+import { withTeamBody, withTeamQuery } from "../team-input.ts";
 
 const groupMate = alias(taskLabel, "group_mate");
 
@@ -69,11 +71,11 @@ type LabelGroupRow = typeof labelGroup.$inferSelect;
 type LabelRow = typeof label.$inferSelect;
 
 function toLabelGroup(row: LabelGroupRow): LabelGroup {
-  return LabelGroup.parse({ ...row, teamId: row.projectId });
+  return withTeamId(LabelGroup.parse(row));
 }
 
 function toLabel(row: LabelRow): Label {
-  return Label.parse({ ...row, teamId: row.projectId });
+  return withTeamId(Label.parse(row));
 }
 
 async function refusalFor(
@@ -227,7 +229,7 @@ export function registerLabelRoutes(
   app: OpenAPIHono<AppEnv>,
   { db }: AppDependencies,
 ): void {
-  app.openapi(listLabelGroupsRoute, async (c) => {
+  app.openapi(withTeamQuery(listLabelGroupsRoute), async (c) => {
     const auth = authorize(c, "read");
     if ("denied" in auth) return auth.denied;
     const { limit, cursor, project: key } = c.req.valid("query");
@@ -254,7 +256,12 @@ export function registerLabelRoutes(
     return c.json(pageOf(rows, limit, toLabelGroup), 200);
   });
 
-  app.openapi(createLabelGroupRoute, async (c) => {
+  const createGroupWithTeam = withTeamBody(
+    createLabelGroupRoute,
+    "projectId",
+    "teamId",
+  );
+  app.openapi(createGroupWithTeam, async (c) => {
     const auth = authorize(c, "tasks:write");
     if ("denied" in auth) return auth.denied;
     const { actor } = auth.caller;
@@ -352,7 +359,7 @@ export function registerLabelRoutes(
     }
   });
 
-  app.openapi(listLabelsRoute, async (c) => {
+  app.openapi(withTeamQuery(listLabelsRoute), async (c) => {
     const auth = authorize(c, "read");
     if ("denied" in auth) return auth.denied;
     const { limit, cursor, project: key } = c.req.valid("query");
@@ -376,7 +383,12 @@ export function registerLabelRoutes(
     return c.json(pageOf(rows, limit, toLabel), 200);
   });
 
-  app.openapi(createLabelRoute, async (c) => {
+  const createLabelWithTeam = withTeamBody(
+    createLabelRoute,
+    "projectId",
+    "teamId",
+  );
+  app.openapi(createLabelWithTeam, async (c) => {
     const auth = authorize(c, "tasks:write");
     if ("denied" in auth) return auth.denied;
     const { actor } = auth.caller;
@@ -410,7 +422,10 @@ export function registerLabelRoutes(
             .for("key share");
           if (!group) return { result: { problem: "not-found" }, events: [] };
           if (group.projectId !== request.projectId) {
-            return { result: { problem: "label-scope-mismatch" }, events: [] };
+            return {
+              result: { problem: "label-scope-mismatch" },
+              events: [],
+            };
           }
           if (namesakes.length > 0) {
             const crowded = await tasksCrowdingGroup(

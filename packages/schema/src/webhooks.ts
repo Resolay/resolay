@@ -14,7 +14,6 @@ import {
 import { PageQuery, page } from "./pagination.ts";
 import { problemResponse, validationResponse } from "./problem.ts";
 import { ProjectId } from "./projects.ts";
-import { teamInput } from "./team-input.ts";
 
 const eventTypesDescription =
   "Event types or globs to send. Empty sends every type.";
@@ -50,16 +49,12 @@ export const WebhookFilterInput = webhookFilter(
   z.array(ProjectId).max(100),
 ).openapi("WebhookFilterInput");
 
-export const SubscriptionFilter = z
-  .strictObject({
-    ...WebhookFilter.shape,
-    teamIds: z.array(ProjectId).optional(),
-    involvesOwner: z.boolean().openapi({
-      description:
-        "True on an agent's webhook, set with `PUT /api/v1/agents/{id}/webhook`. It sends only the events that involve the agent.",
-    }),
-  })
-  .openapi("SubscriptionFilter");
+export const SubscriptionFilter = WebhookFilter.extend({
+  involvesOwner: z.boolean().openapi({
+    description:
+      "True on an agent's webhook, set with `PUT /api/v1/agents/{id}/webhook`. It sends only the events that involve the agent.",
+  }),
+}).openapi("SubscriptionFilter");
 export type SubscriptionFilter = z.infer<typeof SubscriptionFilter>;
 
 export const WebhookSubscription = z
@@ -102,35 +97,6 @@ export const UpdateWebhook = z
   .partial()
   .openapi("UpdateWebhook");
 export type UpdateWebhook = z.infer<typeof UpdateWebhook>;
-
-export const WebhookFilterRequest = teamInput(
-  z
-    .strictObject({
-      ...WebhookFilterInput.shape,
-      teamIds: z.array(ProjectId).max(100).optional(),
-    })
-    .transform(({ projectIds, teamIds, ...filter }) => ({
-      ...filter,
-      projectIds: teamIds ?? projectIds,
-    }))
-    .openapi("WebhookFilterInput"),
-  "projectIds",
-  "teamIds",
-);
-
-const CreateWebhookRequest = z
-  .object({
-    ...CreateWebhook.shape,
-    filter: WebhookFilterRequest.default({ types: [], projectIds: [] }),
-  })
-  .openapi("CreateWebhook");
-
-const UpdateWebhookRequest = z
-  .object({
-    ...UpdateWebhook.shape,
-    filter: WebhookFilterRequest.optional(),
-  })
-  .openapi("UpdateWebhook");
 
 export const WebhookSecret = z
   .string()
@@ -212,7 +178,7 @@ export const createWebhookRoute = createRoute({
   path: "/api/v1/webhooks",
   operationId: "createWebhook",
   security: authenticated,
-  request: { body: { required: true, ...json(CreateWebhookRequest) } },
+  request: { body: { required: true, ...json(CreateWebhook) } },
   responses: {
     201: {
       description: "The subscription. It receives events appended from now on.",
@@ -247,7 +213,7 @@ export const updateWebhookRoute = createRoute({
   security: authenticated,
   request: {
     params: webhookParams,
-    body: { required: true, ...json(UpdateWebhookRequest) },
+    body: { required: true, ...json(UpdateWebhook) },
   },
   responses: {
     200: {

@@ -45,17 +45,14 @@ import type { AppDependencies } from "../app.ts";
 import { type AppEnv, authorize, type Caller } from "../caller.ts";
 import { decodeCursor, pageOf } from "../pagination.ts";
 import { problem } from "../problem.ts";
+import { withTeamBody } from "../team-input.ts";
 
 type SubscriptionRow = typeof webhookSubscription.$inferSelect;
 
 export function toSubscription(row: SubscriptionRow): WebhookSubscription {
   return WebhookSubscription.parse({
     ...row,
-    filter: {
-      ...row.filter,
-      teamIds: row.filter.projectIds,
-      involvesOwner: row.ownerKind === "agent",
-    },
+    filter: { ...row.filter, involvesOwner: row.ownerKind === "agent" },
     createdAt: row.createdAt.toISOString(),
   });
 }
@@ -135,7 +132,13 @@ export function registerWebhookRoutes(
     return c.json(pageOf(rows, limit, toSubscription), 200);
   });
 
-  app.openapi(createWebhookRoute, async (c) => {
+  const createWithTeam = withTeamBody(
+    createWebhookRoute,
+    "projectIds",
+    "teamIds",
+    "filter",
+  );
+  app.openapi(createWithTeam, async (c) => {
     const auth = authorize(c, "webhooks:manage");
     if ("denied" in auth) return auth.denied;
     const request = c.req.valid("json");
@@ -161,7 +164,13 @@ export function registerWebhookRoutes(
     return c.json(toSubscription(row), 200);
   });
 
-  app.openapi(updateWebhookRoute, async (c) => {
+  const updateWithTeam = withTeamBody(
+    updateWebhookRoute,
+    "projectIds",
+    "teamIds",
+    "filter",
+  );
+  app.openapi(updateWithTeam, async (c) => {
     const auth = authorize(c, "webhooks:manage");
     if ("denied" in auth) return auth.denied;
     const { id } = c.req.valid("param");

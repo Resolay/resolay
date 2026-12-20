@@ -217,37 +217,6 @@
         ],
         "description": "Create a member account on first sign-in for a person with no account and no invite."
       },
-      "WebhookFilter": {
-        "type": "object",
-        "properties": {
-          "types": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/EventTypePattern"
-            },
-            "default": [],
-            "description": "Event types or globs to send. Empty sends every type."
-          },
-          "projectIds": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/ProjectId"
-            },
-            "default": [],
-            "description": "Projects whose events to send. Empty sends events of every project the owner can see, and events outside projects."
-          }
-        },
-        "additionalProperties": false
-      },
-      "EventTypePattern": {
-        "type": "string",
-        "pattern": "^(\\*|[a-z_]+\\.(\\*|[a-z_]+))$",
-        "example": "actor.*"
-      },
-      "ProjectId": {
-        "type": "string",
-        "format": "uuid"
-      },
       "WebhookFilterInput": {
         "type": "object",
         "properties": {
@@ -274,7 +243,8 @@
             "items": {
               "$ref": "#/components/schemas/ProjectId"
             },
-            "maxItems": 100
+            "maxItems": 100,
+            "description": "Alias for projectIds. Use one name per request."
           }
         },
         "additionalProperties": false
@@ -284,6 +254,10 @@
         "maxLength": 128,
         "pattern": "^(\\*|[a-z_]+\\.(\\*|[a-z_]+))$",
         "example": "actor.*"
+      },
+      "ProjectId": {
+        "type": "string",
+        "format": "uuid"
       },
       "Liveness": {
         "type": "object",
@@ -766,13 +740,6 @@
                     },
                     "description": "The scopes this request's credentials hold."
                   },
-                  "teams": {
-                    "type": "array",
-                    "items": {
-                      "$ref": "#/components/schemas/JoinedProject"
-                    },
-                    "description": "The teams the caller has joined."
-                  },
                   "projects": {
                     "type": "array",
                     "items": {
@@ -783,6 +750,13 @@
                   "hasPassword": {
                     "type": "boolean",
                     "description": "Whether the person has a password. It signs them in only while the workspace allows password sign-in."
+                  },
+                  "teams": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/JoinedProject"
+                    },
+                    "description": "The teams the caller has joined."
                   }
                 },
                 "required": [
@@ -808,19 +782,19 @@
                     },
                     "description": "The scopes this request's credentials hold."
                   },
-                  "teams": {
-                    "type": "array",
-                    "items": {
-                      "$ref": "#/components/schemas/JoinedProject"
-                    },
-                    "description": "The teams the caller has joined."
-                  },
                   "projects": {
                     "type": "array",
                     "items": {
                       "$ref": "#/components/schemas/JoinedProject"
                     },
                     "description": "The projects the caller has joined."
+                  },
+                  "teams": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/JoinedProject"
+                    },
+                    "description": "The teams the caller has joined."
                   }
                 },
                 "required": [
@@ -2235,6 +2209,31 @@
         "format": "uuid"
       },
       "SubscriptionFilter": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/WebhookFilter"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "involvesOwner": {
+                "type": "boolean",
+                "description": "True on an agent's webhook, set with `PUT /api/v1/agents/{id}/webhook`. It sends only the events that involve the agent."
+              }
+            },
+            "required": [
+              "involvesOwner"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "EventTypePattern": {
+        "type": "string",
+        "pattern": "^(\\*|[a-z_]+\\.(\\*|[a-z_]+))$",
+        "example": "actor.*"
+      },
+      "WebhookFilter": {
         "type": "object",
         "properties": {
           "types": {
@@ -2252,21 +2251,8 @@
             },
             "default": [],
             "description": "Projects whose events to send. Empty sends events of every project the owner can see, and events outside projects."
-          },
-          "teamIds": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/ProjectId"
-            }
-          },
-          "involvesOwner": {
-            "type": "boolean",
-            "description": "True on an agent's webhook, set with `PUT /api/v1/agents/{id}/webhook`. It sends only the events that involve the agent."
           }
         },
-        "required": [
-          "involvesOwner"
-        ],
         "additionalProperties": false
       },
       "WebhookWithSecret": {
@@ -2440,9 +2426,6 @@
           "projectId": {
             "$ref": "#/components/schemas/ProjectId"
           },
-          "teamId": {
-            "$ref": "#/components/schemas/ProjectId"
-          },
           "name": {
             "type": "string"
           },
@@ -2455,6 +2438,9 @@
           "position": {
             "type": "integer",
             "minimum": 0
+          },
+          "teamId": {
+            "$ref": "#/components/schemas/ProjectId"
           }
         },
         "required": [
@@ -2546,21 +2532,18 @@
             "format": "uuid",
             "description": "The project it belongs to. Null means workspace-wide, visible in every project."
           },
+          "name": {
+            "type": "string"
+          },
           "teamId": {
-            "allOf": [
+            "anyOf": [
               {
                 "$ref": "#/components/schemas/ProjectId"
               },
               {
-                "type": [
-                  "string",
-                  "null"
-                ]
+                "type": "null"
               }
             ]
-          },
-          "name": {
-            "type": "string"
           }
         },
         "required": [
@@ -2592,17 +2575,15 @@
             "description": "The project it belongs to. Null or absent makes it workspace-wide, which needs a workspace admin."
           },
           "teamId": {
-            "allOf": [
+            "anyOf": [
               {
                 "$ref": "#/components/schemas/ProjectId"
               },
               {
-                "type": [
-                  "string",
-                  "null"
-                ]
+                "type": "null"
               }
-            ]
+            ],
+            "description": "Alias for projectId. Use one name per request."
           }
         },
         "required": [
@@ -2650,24 +2631,21 @@
             "format": "uuid",
             "description": "The project it belongs to. Null means workspace-wide, visible in every project."
           },
-          "teamId": {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/ProjectId"
-              },
-              {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              }
-            ]
-          },
           "name": {
             "type": "string"
           },
           "color": {
             "$ref": "#/components/schemas/Color"
+          },
+          "teamId": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -2717,17 +2695,15 @@
             "description": "For a workspace-wide label: true converts the project labels that hold its name into it. Every task that carries one of them gets the new label instead, with a history entry and `task.updated`, and the project labels are deleted. Without it, those project labels answer `409 name-taken`. Ignored for a project label."
           },
           "teamId": {
-            "allOf": [
+            "anyOf": [
               {
                 "$ref": "#/components/schemas/ProjectId"
               },
               {
-                "type": [
-                  "string",
-                  "null"
-                ]
+                "type": "null"
               }
-            ]
+            ],
+            "description": "Alias for projectId. Use one name per request."
           }
         },
         "required": [
@@ -2821,9 +2797,6 @@
             "$ref": "#/components/schemas/TaskIdentifier"
           },
           "projectId": {
-            "$ref": "#/components/schemas/ProjectId"
-          },
-          "teamId": {
             "$ref": "#/components/schemas/ProjectId"
           },
           "number": {
@@ -2937,6 +2910,9 @@
               "null"
             ],
             "format": "date-time"
+          },
+          "teamId": {
+            "$ref": "#/components/schemas/ProjectId"
           }
         },
         "required": [
@@ -3590,16 +3566,14 @@
             },
             "maxItems": 50,
             "description": "Tasks that block this task, by UUID or identifier, in any project the caller can read. Append-only: existing dependencies are never removed."
-          },
-          "teamId": {
-            "$ref": "#/components/schemas/ProjectId"
           }
         },
         "required": [
+          "projectId",
           "title"
         ],
         "additionalProperties": false,
-        "description": "Provide either teamId or projectId. Without statusId, the task gets the team's first triage status, or its first backlog status when it has no triage."
+        "description": "Without `statusId`, the task gets the project's first `triage` status, or its first `backlog` status when it has no triage."
       },
       "TaskDetail": {
         "allOf": [
@@ -3769,9 +3743,6 @@
           "projectId": {
             "$ref": "#/components/schemas/ProjectId"
           },
-          "teamId": {
-            "$ref": "#/components/schemas/ProjectId"
-          },
           "title": {
             "type": "string"
           },
@@ -3832,6 +3803,9 @@
                 ]
               }
             ]
+          },
+          "teamId": {
+            "$ref": "#/components/schemas/ProjectId"
           }
         },
         "required": [
@@ -4175,11 +4149,12 @@
             "description": "Tasks that block this task, by UUID or identifier, in any project the caller can read. Append-only: existing dependencies are never removed."
           },
           "teamId": {
-            "$ref": "#/components/schemas/ProjectId"
+            "$ref": "#/components/schemas/ProjectId",
+            "description": "Alias for projectId. Use one name per request."
           }
         },
         "additionalProperties": false,
-        "description": "The fields to change. Use teamId or projectId to move the task to another team."
+        "description": "The fields to change."
       },
       "Dependency": {
         "type": "object",
@@ -4928,19 +4903,6 @@
             "format": "uuid",
             "description": "The project of an `allTasks` view. Null for the other view types."
           },
-          "teamId": {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/ProjectId"
-              },
-              {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              }
-            ]
-          },
           "preferences": {
             "$ref": "#/components/schemas/ViewPreferencesValues"
           },
@@ -4951,6 +4913,16 @@
           "updatedAt": {
             "type": "string",
             "format": "date-time"
+          },
+          "teamId": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -5103,15 +5075,13 @@
                     "description": "A project key, or a key the project used before."
                   }
                 ]
-              },
-              "team": {
-                "$ref": "#/components/schemas/ProjectKey"
               }
             },
             "required": [
               "type",
               "viewType",
-              "preferences"
+              "preferences",
+              "project"
             ],
             "additionalProperties": false
           },
@@ -5366,7 +5336,7 @@
             "additionalProperties": false
           }
         ],
-        "description": "Each view type takes only its own keys and values. An allTasks view requires either team or project."
+        "description": "Each view type takes only its own keys and values. `allTasks` needs `project`, and the other view types take none."
       },
       "UpdateViewPreferences": {
         "type": "object",
@@ -5656,19 +5626,6 @@
               }
             ]
           },
-          "teamId": {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/ProjectId"
-              },
-              {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              }
-            ]
-          },
           "schemaVersion": {
             "type": "number",
             "enum": [
@@ -5690,6 +5647,16 @@
             },
             "required": [
               "object"
+            ]
+          },
+          "teamId": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": "null"
+              }
             ]
           }
         },
@@ -5823,19 +5790,6 @@
               }
             ]
           },
-          "teamId": {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/ProjectId"
-              },
-              {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              }
-            ]
-          },
           "schemaVersion": {
             "type": "number",
             "enum": [
@@ -5908,6 +5862,16 @@
             "required": [
               "object",
               "previous"
+            ]
+          },
+          "teamId": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": "null"
+              }
             ]
           }
         },
@@ -5994,19 +5958,6 @@
               }
             ]
           },
-          "teamId": {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/ProjectId"
-              },
-              {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              }
-            ]
-          },
           "schemaVersion": {
             "type": "number",
             "enum": [
@@ -6028,6 +5979,16 @@
             },
             "required": [
               "object"
+            ]
+          },
+          "teamId": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": "null"
+              }
             ]
           }
         },
@@ -6114,19 +6075,6 @@
               }
             ]
           },
-          "teamId": {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/ProjectId"
-              },
-              {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              }
-            ]
-          },
           "schemaVersion": {
             "type": "number",
             "enum": [
@@ -6158,6 +6106,16 @@
             "required": [
               "addedProjectIds",
               "removedProjectIds"
+            ]
+          },
+          "teamId": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": "null"
+              }
             ]
           }
         },
@@ -6245,19 +6203,6 @@
               }
             ]
           },
-          "teamId": {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/ProjectId"
-              },
-              {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              }
-            ]
-          },
           "schemaVersion": {
             "type": "number",
             "enum": [
@@ -6287,6 +6232,16 @@
             },
             "required": [
               "object"
+            ]
+          },
+          "teamId": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": "null"
+              }
             ]
           }
         },
@@ -6373,19 +6328,6 @@
               }
             ]
           },
-          "teamId": {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/ProjectId"
-              },
-              {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              }
-            ]
-          },
           "schemaVersion": {
             "type": "number",
             "enum": [
@@ -6423,6 +6365,16 @@
             },
             "required": [
               "object"
+            ]
+          },
+          "teamId": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": "null"
+              }
             ]
           }
         },
@@ -6517,19 +6469,6 @@
               }
             ]
           },
-          "teamId": {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/ProjectId"
-              },
-              {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              }
-            ]
-          },
           "schemaVersion": {
             "type": "number",
             "enum": [
@@ -6551,6 +6490,16 @@
             },
             "required": [
               "object"
+            ]
+          },
+          "teamId": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": "null"
+              }
             ]
           }
         },
@@ -6669,19 +6618,6 @@
               }
             ]
           },
-          "teamId": {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/ProjectId"
-              },
-              {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              }
-            ]
-          },
           "schemaVersion": {
             "type": "number",
             "enum": [
@@ -6728,6 +6664,16 @@
             "required": [
               "object",
               "previous"
+            ]
+          },
+          "teamId": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": "null"
+              }
             ]
           }
         },
@@ -6814,19 +6760,6 @@
               }
             ]
           },
-          "teamId": {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/ProjectId"
-              },
-              {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              }
-            ]
-          },
           "schemaVersion": {
             "type": "number",
             "enum": [
@@ -6848,6 +6781,16 @@
             },
             "required": [
               "object"
+            ]
+          },
+          "teamId": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": "null"
+              }
             ]
           }
         },
@@ -6934,19 +6877,6 @@
               }
             ]
           },
-          "teamId": {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/ProjectId"
-              },
-              {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              }
-            ]
-          },
           "schemaVersion": {
             "type": "number",
             "enum": [
@@ -6980,6 +6910,16 @@
             "required": [
               "object",
               "previous"
+            ]
+          },
+          "teamId": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": "null"
+              }
             ]
           }
         },
@@ -7066,19 +7006,6 @@
               }
             ]
           },
-          "teamId": {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/ProjectId"
-              },
-              {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              }
-            ]
-          },
           "schemaVersion": {
             "type": "number",
             "enum": [
@@ -7100,6 +7027,16 @@
             },
             "required": [
               "object"
+            ]
+          },
+          "teamId": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": "null"
+              }
             ]
           }
         },
@@ -7187,19 +7124,6 @@
               }
             ]
           },
-          "teamId": {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/ProjectId"
-              },
-              {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              }
-            ]
-          },
           "schemaVersion": {
             "type": "number",
             "enum": [
@@ -7221,6 +7145,16 @@
             },
             "required": [
               "object"
+            ]
+          },
+          "teamId": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": "null"
+              }
             ]
           }
         },
@@ -7307,19 +7241,6 @@
               }
             ]
           },
-          "teamId": {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/ProjectId"
-              },
-              {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              }
-            ]
-          },
           "schemaVersion": {
             "type": "number",
             "enum": [
@@ -7347,9 +7268,6 @@
                   "projectId": {
                     "$ref": "#/components/schemas/ProjectId"
                   },
-                  "teamId": {
-                    "$ref": "#/components/schemas/ProjectId"
-                  },
                   "name": {
                     "type": "string"
                   },
@@ -7362,6 +7280,9 @@
                   "position": {
                     "type": "integer",
                     "minimum": 0
+                  },
+                  "teamId": {
+                    "$ref": "#/components/schemas/ProjectId"
                   }
                 }
               }
@@ -7369,6 +7290,16 @@
             "required": [
               "object",
               "previous"
+            ]
+          },
+          "teamId": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": "null"
+              }
             ]
           }
         },
@@ -7455,19 +7386,6 @@
               }
             ]
           },
-          "teamId": {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/ProjectId"
-              },
-              {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              }
-            ]
-          },
           "schemaVersion": {
             "type": "number",
             "enum": [
@@ -7489,6 +7407,16 @@
             },
             "required": [
               "object"
+            ]
+          },
+          "teamId": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": "null"
+              }
             ]
           }
         },
@@ -7575,19 +7503,6 @@
               }
             ]
           },
-          "teamId": {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/ProjectId"
-              },
-              {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              }
-            ]
-          },
           "schemaVersion": {
             "type": "number",
             "enum": [
@@ -7609,6 +7524,16 @@
             },
             "required": [
               "object"
+            ]
+          },
+          "teamId": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": "null"
+              }
             ]
           }
         },
@@ -7695,19 +7620,6 @@
               }
             ]
           },
-          "teamId": {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/ProjectId"
-              },
-              {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              }
-            ]
-          },
           "schemaVersion": {
             "type": "number",
             "enum": [
@@ -7740,21 +7652,18 @@
                     "format": "uuid",
                     "description": "The project it belongs to. Null means workspace-wide, visible in every project."
                   },
+                  "name": {
+                    "type": "string"
+                  },
                   "teamId": {
-                    "allOf": [
+                    "anyOf": [
                       {
                         "$ref": "#/components/schemas/ProjectId"
                       },
                       {
-                        "type": [
-                          "string",
-                          "null"
-                        ]
+                        "type": "null"
                       }
                     ]
-                  },
-                  "name": {
-                    "type": "string"
                   }
                 }
               }
@@ -7762,6 +7671,16 @@
             "required": [
               "object",
               "previous"
+            ]
+          },
+          "teamId": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": "null"
+              }
             ]
           }
         },
@@ -7848,19 +7767,6 @@
               }
             ]
           },
-          "teamId": {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/ProjectId"
-              },
-              {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              }
-            ]
-          },
           "schemaVersion": {
             "type": "number",
             "enum": [
@@ -7882,6 +7788,16 @@
             },
             "required": [
               "object"
+            ]
+          },
+          "teamId": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": "null"
+              }
             ]
           }
         },
@@ -7968,19 +7884,6 @@
               }
             ]
           },
-          "teamId": {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/ProjectId"
-              },
-              {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              }
-            ]
-          },
           "schemaVersion": {
             "type": "number",
             "enum": [
@@ -8026,24 +7929,21 @@
                     "format": "uuid",
                     "description": "The project it belongs to. Null means workspace-wide, visible in every project."
                   },
-                  "teamId": {
-                    "allOf": [
-                      {
-                        "$ref": "#/components/schemas/ProjectId"
-                      },
-                      {
-                        "type": [
-                          "string",
-                          "null"
-                        ]
-                      }
-                    ]
-                  },
                   "name": {
                     "type": "string"
                   },
                   "color": {
                     "$ref": "#/components/schemas/Color"
+                  },
+                  "teamId": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/ProjectId"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   }
                 }
               }
@@ -8051,6 +7951,16 @@
             "required": [
               "object",
               "previous"
+            ]
+          },
+          "teamId": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": "null"
+              }
             ]
           }
         },
@@ -8137,19 +8047,6 @@
               }
             ]
           },
-          "teamId": {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/ProjectId"
-              },
-              {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              }
-            ]
-          },
           "schemaVersion": {
             "type": "number",
             "enum": [
@@ -8171,6 +8068,16 @@
             },
             "required": [
               "object"
+            ]
+          },
+          "teamId": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": "null"
+              }
             ]
           }
         },
@@ -8257,19 +8164,6 @@
               }
             ]
           },
-          "teamId": {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/ProjectId"
-              },
-              {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              }
-            ]
-          },
           "schemaVersion": {
             "type": "number",
             "enum": [
@@ -8298,6 +8192,16 @@
             },
             "required": [
               "object"
+            ]
+          },
+          "teamId": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": "null"
+              }
             ]
           }
         },
@@ -8384,19 +8288,6 @@
               }
             ]
           },
-          "teamId": {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/ProjectId"
-              },
-              {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              }
-            ]
-          },
           "schemaVersion": {
             "type": "number",
             "enum": [
@@ -8425,9 +8316,6 @@
                     "$ref": "#/components/schemas/TaskIdentifier"
                   },
                   "projectId": {
-                    "$ref": "#/components/schemas/ProjectId"
-                  },
-                  "teamId": {
                     "$ref": "#/components/schemas/ProjectId"
                   },
                   "number": {
@@ -8541,6 +8429,9 @@
                       "null"
                     ],
                     "format": "date-time"
+                  },
+                  "teamId": {
+                    "$ref": "#/components/schemas/ProjectId"
                   }
                 }
               },
@@ -8555,6 +8446,16 @@
             "required": [
               "object",
               "previous"
+            ]
+          },
+          "teamId": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": "null"
+              }
             ]
           }
         },
@@ -8641,19 +8542,6 @@
               }
             ]
           },
-          "teamId": {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/ProjectId"
-              },
-              {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              }
-            ]
-          },
           "schemaVersion": {
             "type": "number",
             "enum": [
@@ -8675,6 +8563,16 @@
             },
             "required": [
               "object"
+            ]
+          },
+          "teamId": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": "null"
+              }
             ]
           }
         },
@@ -8761,19 +8659,6 @@
               }
             ]
           },
-          "teamId": {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/ProjectId"
-              },
-              {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              }
-            ]
-          },
           "schemaVersion": {
             "type": "number",
             "enum": [
@@ -8795,6 +8680,16 @@
             },
             "required": [
               "object"
+            ]
+          },
+          "teamId": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": "null"
+              }
             ]
           }
         },
@@ -8881,19 +8776,6 @@
               }
             ]
           },
-          "teamId": {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/ProjectId"
-              },
-              {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              }
-            ]
-          },
           "schemaVersion": {
             "type": "number",
             "enum": [
@@ -8923,6 +8805,16 @@
             "required": [
               "object",
               "blockers"
+            ]
+          },
+          "teamId": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": "null"
+              }
             ]
           }
         },
@@ -8961,11 +8853,11 @@
           "projectId": {
             "$ref": "#/components/schemas/ProjectId"
           },
-          "teamId": {
-            "$ref": "#/components/schemas/ProjectId"
-          },
           "statusType": {
             "$ref": "#/components/schemas/ResolvedStatusType"
+          },
+          "teamId": {
+            "$ref": "#/components/schemas/ProjectId"
           }
         },
         "required": [
@@ -9053,19 +8945,6 @@
               }
             ]
           },
-          "teamId": {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/ProjectId"
-              },
-              {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              }
-            ]
-          },
           "schemaVersion": {
             "type": "number",
             "enum": [
@@ -9095,6 +8974,16 @@
             "required": [
               "object",
               "children"
+            ]
+          },
+          "teamId": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": "null"
+              }
             ]
           }
         },
@@ -9181,19 +9070,6 @@
               }
             ]
           },
-          "teamId": {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/ProjectId"
-              },
-              {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              }
-            ]
-          },
           "schemaVersion": {
             "type": "number",
             "enum": [
@@ -9215,6 +9091,16 @@
             },
             "required": [
               "object"
+            ]
+          },
+          "teamId": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": "null"
+              }
             ]
           }
         },
@@ -9301,19 +9187,6 @@
               }
             ]
           },
-          "teamId": {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/ProjectId"
-              },
-              {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              }
-            ]
-          },
           "schemaVersion": {
             "type": "number",
             "enum": [
@@ -9335,6 +9208,16 @@
             },
             "required": [
               "object"
+            ]
+          },
+          "teamId": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": "null"
+              }
             ]
           }
         },
@@ -9421,19 +9304,6 @@
               }
             ]
           },
-          "teamId": {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/ProjectId"
-              },
-              {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              }
-            ]
-          },
           "schemaVersion": {
             "type": "number",
             "enum": [
@@ -9494,6 +9364,16 @@
               "handoff",
               "assignee",
               "delegate"
+            ]
+          },
+          "teamId": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": "null"
+              }
             ]
           }
         },
@@ -9709,19 +9589,6 @@
               }
             ]
           },
-          "teamId": {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/ProjectId"
-              },
-              {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              }
-            ]
-          },
           "schemaVersion": {
             "type": "number",
             "enum": [
@@ -9782,6 +9649,16 @@
               "handoff",
               "delegate",
               "assignee"
+            ]
+          },
+          "teamId": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": "null"
+              }
             ]
           }
         },
@@ -9868,19 +9745,6 @@
               }
             ]
           },
-          "teamId": {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/ProjectId"
-              },
-              {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              }
-            ]
-          },
           "schemaVersion": {
             "type": "number",
             "enum": [
@@ -9920,6 +9784,16 @@
             "required": [
               "object",
               "mentions"
+            ]
+          },
+          "teamId": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": "null"
+              }
             ]
           }
         },
@@ -10006,19 +9880,6 @@
               }
             ]
           },
-          "teamId": {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/ProjectId"
-              },
-              {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              }
-            ]
-          },
           "schemaVersion": {
             "type": "number",
             "enum": [
@@ -10068,6 +9929,16 @@
               "object",
               "previous",
               "mentions"
+            ]
+          },
+          "teamId": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": "null"
+              }
             ]
           }
         },
@@ -10154,19 +10025,6 @@
               }
             ]
           },
-          "teamId": {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/ProjectId"
-              },
-              {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              }
-            ]
-          },
           "schemaVersion": {
             "type": "number",
             "enum": [
@@ -10196,6 +10054,16 @@
             "required": [
               "object",
               "mentions"
+            ]
+          },
+          "teamId": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProjectId"
+              },
+              {
+                "type": "null"
+              }
             ]
           }
         },
@@ -10402,15 +10270,15 @@
               "projectId": {
                 "$ref": "#/components/schemas/ProjectId"
               },
-              "teamId": {
-                "$ref": "#/components/schemas/ProjectId"
-              },
               "types": {
                 "type": "array",
                 "items": {
                   "$ref": "#/components/schemas/ChatEventType"
                 },
                 "description": "The event types to post. Empty posts the default set: `task.created`, `task.assigned`, `task.delegated`, `task.unblocked`, `task.children_resolved`, `task.updated`."
+              },
+              "teamId": {
+                "$ref": "#/components/schemas/ProjectId"
               }
             },
             "required": [
@@ -17959,9 +17827,17 @@
           },
           {
             "schema": {
-              "$ref": "#/components/schemas/ProjectKey"
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/ProjectKey"
+                },
+                {
+                  "description": "A project key. The list then holds that project's entries as well as the workspace-wide ones."
+                }
+              ]
             },
             "required": false,
+            "description": "Alias for project. A project key. The list then holds that project's entries as well as the workspace-wide ones.",
             "name": "team",
             "in": "query"
           }
@@ -18295,9 +18171,17 @@
           },
           {
             "schema": {
-              "$ref": "#/components/schemas/ProjectKey"
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/ProjectKey"
+                },
+                {
+                  "description": "A project key. The list then holds that project's entries as well as the workspace-wide ones."
+                }
+              ]
             },
             "required": false,
+            "description": "Alias for project. A project key. The list then holds that project's entries as well as the workspace-wide ones.",
             "name": "team",
             "in": "query"
           }
@@ -18997,7 +18881,8 @@
             },
             "required": false,
             "name": "team",
-            "in": "query"
+            "in": "query",
+            "description": "Alias for project. Use one name per request."
           }
         ],
         "responses": {
@@ -22010,17 +21895,10 @@
           },
           {
             "schema": {
-              "allOf": [
-                {
-                  "$ref": "#/components/schemas/ProjectKey"
-                },
-                {
-                  "description": "A project key, or a key the project used before. Required for `allTasks`, and refused for the other view types."
-                }
-              ]
+              "$ref": "#/components/schemas/ProjectKey"
             },
             "required": false,
-            "description": "A project key, or a key the project used before. Required for `allTasks`, and refused for the other view types.",
+            "description": "For allTasks, provide either project or team. Other views take neither.",
             "name": "project",
             "in": "query"
           },
@@ -22029,6 +21907,7 @@
               "$ref": "#/components/schemas/ProjectKey"
             },
             "required": false,
+            "description": "Alias for project. For allTasks, provide either project or team. Other views take neither.",
             "name": "team",
             "in": "query"
           }
@@ -23378,7 +23257,7 @@
             }
           },
           "403": {
-            "description": "The caller is a member but not an admin of the project, is not a workspace admin, lacks the `tasks:write` scope, or the origin does not match.",
+            "description": "`forbidden`: the credentials lack the `read` scope or the caller cannot manage the team's settings.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -25754,7 +25633,7 @@
             }
           },
           "403": {
-            "description": "The caller is a member but not an admin of the project, is not a workspace admin, lacks the `tasks:write` scope, or the origin does not match.",
+            "description": "`forbidden`: the credentials lack the `read` scope or the caller cannot manage the team's settings.",
             "content": {
               "application/problem+json": {
                 "schema": {

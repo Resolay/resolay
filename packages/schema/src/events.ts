@@ -58,7 +58,6 @@ const envelopeFields = {
   subject: z.object({ type: SubjectType, id: z.uuid() }),
   taskId: z.nullable(TaskId),
   projectId: z.nullable(ProjectId),
-  teamId: z.nullable(ProjectId).optional(),
   schemaVersion: z.literal(1),
 };
 

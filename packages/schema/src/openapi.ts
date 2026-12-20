@@ -154,6 +154,7 @@ import {
   restoreTaskRoute,
   updateTaskRoute,
 } from "./tasks.ts";
+import { documentTeamAliases } from "./team-openapi.ts";
 import {
   disableTotpRoute,
   enableTotpRoute,
@@ -189,8 +190,7 @@ import {
   replayWebhookRoute,
   rotateWebhookSecretRoute,
   updateWebhookRoute,
-  WebhookFilter,
-  WebhookFilterRequest,
+  WebhookFilterInput,
 } from "./webhooks.ts";
 import { getWorkspaceRoute, updateWorkspaceRoute } from "./workspace.ts";
 
@@ -509,8 +509,7 @@ export function openApiDocument(): ReturnType<
   }
   registry.register("OidcScopesInput", OidcScopesInput);
   registry.register("JitProvisioningInput", JitProvisioningInput);
-  registry.register("WebhookFilter", WebhookFilter);
-  registry.register("WebhookFilterInput", WebhookFilterRequest);
+  registry.register("WebhookFilterInput", WebhookFilterInput);
   for (const route of [
     ...contractRoutes,
     oauthTokenRoute,
@@ -539,7 +538,9 @@ export function openApiDocument(): ReturnType<
   ]) {
     registry.registerPath(route);
   }
-  return new OpenApiGeneratorV31(registry.definitions).generateDocument(
-    openApiDocumentConfig,
+  return documentTeamAliases(
+    new OpenApiGeneratorV31(registry.definitions).generateDocument(
+      openApiDocumentConfig,
+    ),
   );
 }
