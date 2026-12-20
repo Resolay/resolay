@@ -77,7 +77,7 @@ async function recordBlock(
         withinWindow(authAudit.at, failureWindowMinutes),
       ),
     )
-    .orderBy(desc(authAudit.at))
+    .orderBy(desc(authAudit.at), desc(authAudit.id))
     .limit(1);
   if (latest?.reason === blockReason) return;
   await audit(tx, {

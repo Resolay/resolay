@@ -6,14 +6,14 @@ import {
   page,
   User,
 } from "@resolay/schema";
-import { describe, expect, test, vi } from "vitest";
+import { describe, expect, onTestFinished, test, vi } from "vitest";
 import * as secrets from "../src/auth/secrets.ts";
 import { prepareSetup } from "../src/auth/setup.ts";
 import { failureLimits, failureWindowMinutes } from "../src/auth/throttle.ts";
 import { database } from "../src/db/client.ts";
 import { defaultProjectKey } from "../src/db/projects.ts";
 import { appFor, send, session } from "./client.ts";
-import { createDatabase } from "./database.ts";
+import { closePool, createDatabase } from "./database.ts";
 import { adminPassword } from "./fixtures.ts";
 
 const setupBody = (token: string) => ({
@@ -29,6 +29,7 @@ const setupBody = (token: string) => ({
 
 async function freshInstance() {
   const testDatabase = await createDatabase();
+  onTestFinished(() => closePool(testDatabase.pool));
   return {
     ...testDatabase,
     db: database(testDatabase.pool),
@@ -204,6 +205,84 @@ describe("first-run setup", () => {
     );
     expect((await setup(token, peer)).status).toBe(201);
   });
+
+  test.each([
+    { client: "an IPv4 client", peer: "198.51.100.7" },
+    { client: "a request with no client address", peer: undefined },
+  ])(
+    "$client gets 429 and one block record per setup window even when requests wait for the setup lock",
+    async ({ peer }) => {
+      const { app, db, pool } = await freshInstance();
+      const token = (await prepareSetup(db, null)) as string;
+      const setup = (submitted: string, address = peer) =>
+        send(app, "POST", "/api/v1/setup", {
+          body: setupBody(submitted),
+          ...(address === undefined ? {} : { peer: address }),
+        });
+      const failures = () =>
+        pool.query(
+          "SELECT count(*)::int AS count FROM auth_audit WHERE action = 'setup' AND outcome = 'failure' AND ip IS NOT DISTINCT FROM $1::inet",
+          [peer ?? null],
+        );
+      const blocks = () =>
+        pool.query(
+          "SELECT host(ip) AS ip, detail FROM auth_audit WHERE action = 'setup' AND outcome = 'denied'",
+        );
+      const block = {
+        ip: peer ?? null,
+        detail: { reason: "too-many-attempts", limit: "ip" },
+      };
+      const lock = await pool.connect();
+      const requests: ReturnType<typeof send>[] = [];
+      using hash = vi.spyOn(secrets, "hashPassword");
+      try {
+        await lock.query("BEGIN");
+        await lock.query("SELECT id FROM setup_token FOR UPDATE");
+        requests.push(setup("wrong-token"), setup(token));
+        await vi.waitFor(
+          async () => {
+            const { rows } = await pool.query(
+              "SELECT count(*)::int AS count FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE '%setup_token%for update%'",
+            );
+            expect(rows[0].count).toBe(2);
+          },
+          { timeout: 2000 },
+        );
+        await lock.query(
+          "INSERT INTO auth_audit (action, outcome, ip, at) SELECT 'setup', 'failure', $1, statement_timestamp() FROM generate_series(1, $2::int)",
+          [peer ?? null, failureLimits.ip],
+        );
+        await lock.query("COMMIT");
+      } finally {
+        await lock.query("ROLLBACK");
+        lock.release();
+        await Promise.all(requests);
+      }
+      for (const sent of await Promise.all(requests)) {
+        expect(sent.status).toBe(429);
+        expect(sent.headers.get("retry-after")).toMatch(/^[1-9][0-9]*$/);
+        expect(sent.body).toMatchObject({
+          type: "urn:resolay:problem:too-many-attempts",
+        });
+      }
+      expect(hash).not.toHaveBeenCalled();
+      expect((await failures()).rows).toEqual([{ count: failureLimits.ip }]);
+      expect((await blocks()).rows).toEqual([block]);
+      expect((await setup("wrong-token", "198.51.100.8")).status).toBe(403);
+
+      await pool.query(
+        "UPDATE auth_audit SET at = now() - make_interval(mins => $1) WHERE action = 'setup' AND outcome = 'failure'",
+        [failureWindowMinutes + 1],
+      );
+      expect((await setup("wrong-token")).status).toBe(403);
+      await pool.query(
+        "INSERT INTO auth_audit (action, outcome, ip) SELECT 'setup', 'failure', $1 FROM generate_series(1, $2::int)",
+        [peer ?? null, failureLimits.ip - 1],
+      );
+      expect((await setup(token)).status).toBe(429);
+      expect((await blocks()).rows).toEqual([block, block]);
+    },
+  );
 
   test("a wrong setup token is recorded in the auth audit without the token", async () => {
     const { app, db, pool } = await freshInstance();
