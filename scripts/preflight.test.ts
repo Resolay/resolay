@@ -275,7 +275,7 @@ function runStepsOf(workflow: string): string[] {
 
 const registeredCommands = [
   ...checkOrder.flatMap((id) => checks[id].ciCommands),
-  ...Object.keys(ciCommandsPreflightLeavesToCi),
+  ...ciCommandsPreflightLeavesToCi,
 ];
 
 test("every run step of ci.yml, formal.yml, and docs.yml is a check's command or named as left to CI", () => {

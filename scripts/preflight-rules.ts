@@ -159,23 +159,33 @@ export const checks: Record<CheckId, Check> = {
   },
 };
 
-export const ciCommandsPreflightLeavesToCi: Record<string, string> = {
-  "npm install --global pnpm@12.26.0": "prepares the CI runner",
-  "pnpm install --frozen-lockfile": "prepares the CI runner",
-  "pnpm --filter @resolay/web exec playwright install --with-deps chromium":
-    "installs browsers on the CI runner",
-  'scripts/install-browsers-without-root.sh "$RUNNER_TEMP/browser-libraries" chromium':
-    "installs browsers on the CI runner",
-  "pnpm --filter @resolay/web exec playwright install --with-deps chromium ${{ matrix.browser }}":
-    "installs browsers on the CI runner",
-  'scripts/install-browsers-without-root.sh "$RUNNER_TEMP/browser-libraries" chromium ${{ matrix.browser }}':
-    "installs browsers on the CI runner",
-  "if [ -d apps/web/test-results ]; then find apps/web/test-results -name error-context.md -delete; fi":
-    "screens failure files before CI uploads them",
-  "pnpm exec wrangler deploy --dry-run --config docs/wrangler.jsonc":
-    "bundles the documentation deploy; the docs check builds the same site",
-  "bash scripts/deploy-docs.sh": "deploys the documentation site",
-};
+const runnerSetup = [
+  "npm install --global pnpm@12.26.0",
+  "pnpm install --frozen-lockfile",
+];
+
+const browserInstalls = [
+  "pnpm --filter @resolay/web exec playwright install --with-deps chromium",
+  'scripts/install-browsers-without-root.sh "$RUNNER_TEMP/browser-libraries" chromium',
+  `pnpm --filter @resolay/web exec playwright install --with-deps chromium \${{ matrix.browser }}`,
+  `scripts/install-browsers-without-root.sh "$RUNNER_TEMP/browser-libraries" chromium \${{ matrix.browser }}`,
+];
+
+const failureUploadScreening = [
+  "if [ -d apps/web/test-results ]; then find apps/web/test-results -name error-context.md -delete; fi",
+];
+
+const documentationDeploy = [
+  "pnpm exec wrangler deploy --dry-run --config docs/wrangler.jsonc",
+  "bash scripts/deploy-docs.sh",
+];
+
+export const ciCommandsPreflightLeavesToCi: readonly string[] = [
+  ...runnerSetup,
+  ...browserInstalls,
+  ...failureUploadScreening,
+  ...documentationDeploy,
+];
 
 export type Project =
   | "scripts"
