@@ -22,6 +22,7 @@ import {
   oauthTokenRoute,
   Scope,
   scopesHeldBy,
+  signInReturnParameter,
 } from "@resolay/schema";
 import { eq } from "drizzle-orm";
 import type { Context } from "hono";
@@ -602,7 +603,10 @@ export function registerOAuthRoutes(
     const userId = signedInUser(c);
     if (userId === null) {
       const signIn = new URL("/sign-in", publicUrl);
-      signIn.searchParams.set("redirect", `${url.pathname}${url.search}`);
+      signIn.searchParams.set(
+        signInReturnParameter,
+        `${url.pathname}${url.search}`,
+      );
       return c.redirect(signIn.href, 302);
     }
     const client = await resolveClient(request.client);
