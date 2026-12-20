@@ -1,7 +1,7 @@
 import { type McpEndpoint, mcpEndpoints, OAuthAccess } from "@resolay/schema";
 import { z } from "zod";
 import { open, type SecretKey, seal } from "../../secret-box.ts";
-import { sha256 } from "../secrets.ts";
+import { sameHash, sha256 } from "../secrets.ts";
 import { type Access, accessOn, parseScope } from "./access.ts";
 import { type ClientRef, clientRefOf } from "./clients.ts";
 import { resourceOf } from "./metadata.ts";
@@ -117,7 +117,10 @@ export function verifiesChallenge(
 ): boolean {
   return (
     codeVerifierPattern.test(verifier) &&
-    sha256(verifier).toString("base64url") === challenge
+    sameHash(
+      Buffer.from(sha256(verifier).toString("base64url")),
+      Buffer.from(challenge),
+    )
   );
 }
 

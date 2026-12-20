@@ -1,5 +1,9 @@
+import { createHash } from "node:crypto";
 import { describe, expect, test } from "vitest";
-import { parseAuthorizationRequest } from "../src/auth/oauth/authorization.ts";
+import {
+  parseAuthorizationRequest,
+  verifiesChallenge,
+} from "../src/auth/oauth/authorization.ts";
 import { clientRefOf } from "../src/auth/oauth/clients.ts";
 import { redirectTargetOf } from "../src/auth/oauth/redirect-uri.ts";
 import {
@@ -106,6 +110,42 @@ describe("the refresh chain", () => {
   ])("$state: $answer.kind", ({ presented, answer }) => {
     expect(refreshTransition(presented, clientId, at)).toEqual(answer);
   });
+});
+
+describe("the PKCE check", () => {
+  const verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+  const challenge = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
+
+  test("a verifier matches the S256 challenge it hashes to", () => {
+    expect(verifiesChallenge(verifier, challenge)).toBe(true);
+  });
+
+  test("a challenge is compared as sent: one that differs in its last character but decodes to the same hash is refused", () => {
+    const sameBytes = `${challenge.slice(0, -1)}N`;
+    expect(Buffer.from(sameBytes, "base64url")).toEqual(
+      Buffer.from(challenge, "base64url"),
+    );
+    expect(verifiesChallenge(verifier, sameBytes)).toBe(false);
+  });
+
+  test.each([challenge.slice(0, -1), `${challenge}A`, ""])(
+    "a stored challenge of another length, %j, is refused without an error",
+    (stored) => {
+      expect(verifiesChallenge(verifier, stored)).toBe(false);
+    },
+  );
+
+  test.each(["s".repeat(42), "s".repeat(129), `${"s".repeat(42)}+`])(
+    "a verifier outside 43 to 128 unreserved characters, %j, is refused even with its own challenge",
+    (outside) => {
+      expect(
+        verifiesChallenge(
+          outside,
+          createHash("sha256").update(outside).digest("base64url"),
+        ),
+      ).toBe(false);
+    },
+  );
 });
 
 describe("redirect URIs", () => {
