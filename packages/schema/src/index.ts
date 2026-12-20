@@ -15,6 +15,7 @@ export * from "./me.ts";
 export * from "./notifications.ts";
 export * from "./oauth.ts";
 export * from "./openapi.ts";
+export * from "./outcomes.ts";
 export * from "./pagination.ts";
 export * from "./problem.ts";
 export * from "./projects.ts";
