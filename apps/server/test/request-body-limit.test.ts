@@ -301,7 +301,6 @@ test.each([
   "an oversized form to POST $path gets 413 with Cache-Control no-store and Pragma no-cache",
   async ({ path, field }) => {
     const db = await createDatabase();
-    onTestFinished(() => closePool(db.pool));
     const app = appFor(db);
     const sent = await sendForm(app, path, {
       [field]: "a".repeat(oauthFormBodyMaxBytes),
