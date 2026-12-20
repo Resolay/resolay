@@ -1,0 +1,852 @@
+import {
+  AuthorizationServerMetadata,
+  Me,
+  OAuthClientApproval,
+  OAuthClientDocumentPreview,
+  OAuthClientPolicy,
+  OAuthError,
+  OAuthGrant,
+  OAuthTokenResponse,
+  Problem,
+  page,
+} from "@resolay/schema";
+import { expect, test } from "vitest";
+import { openConsent } from "../src/auth/oauth/authorization.ts";
+import { issueCode, pruneOAuthSignIn } from "../src/auth/oauth/grants.ts";
+import {
+  clientAllowed,
+  nextOAuthClientPolicy,
+} from "../src/auth/oauth/policy.ts";
+import { sha256 } from "../src/auth/secrets.ts";
+import { database } from "../src/db/client.ts";
+import {
+  appFor,
+  type Credentials,
+  type Sent,
+  secretKey,
+  send,
+  type TestApp,
+} from "./client.ts";
+import { requestDuringChange } from "./during-lock.ts";
+import {
+  addAgent,
+  addUser,
+  agentToken,
+  personalToken,
+  setUpWorkspace,
+  type Workspace,
+} from "./fixtures.ts";
+import { trustLoopbackCertificate } from "./loopback-tls.ts";
+import { whoamiOver } from "./mcp-client.ts";
+import {
+  approvedCode,
+  authorize,
+  authorizeQuery,
+  consentRequest,
+  decide,
+  exchange,
+  oauthPolicyPath,
+  pkce,
+  redirectUri,
+  refresh,
+  register,
+  registered,
+  setDynamicRegistration,
+} from "./oauth-flow.ts";
+import { startReceiver } from "./receiver.ts";
+
+const approvals = "/api/v1/admin/oauth-client-approvals";
+const cb1 = redirectUri;
+const cb2 = "https://client.example.test/other";
+const loopback = "http://127.0.0.1/callback";
+const blocked = "A workspace admin has not allowed this client.";
+
+function policy(workspace: Workspace, registeredClientsOnly: boolean) {
+  return send(workspace.app, "PATCH", oauthPolicyPath, {
+    as: workspace.admin,
+    body: { registeredClientsOnly },
+  });
+}
+
+async function document(workspace: Workspace, name = "Metadata client") {
+  const receiver = await startReceiver(trustLoopbackCertificate());
+  const clientId = new URL("/client.json", receiver.url).href;
+  return {
+    receiver,
+    clientId,
+    name,
+    serve(uris: string[], id = clientId) {
+      receiver.respondWith([
+        {
+          status: 200,
+          headers: { "cache-control": "max-age=3600" },
+          body: JSON.stringify({
+            client_id: id,
+            client_name: name,
+            redirect_uris: uris,
+          }),
+        },
+      ]);
+    },
+    async change(uris: string[]) {
+      await workspace.pool.query(
+        "UPDATE oauth_client SET metadata_expires_at = now() WHERE id = $1",
+        [clientId],
+      );
+      this.serve(uris);
+    },
+  };
+}
+
+function preview(workspace: Workspace, clientId: string, as = workspace.admin) {
+  return send(workspace.app, "POST", `${approvals}/preview`, {
+    as,
+    body: { clientId },
+  });
+}
+
+function confirm(workspace: Workspace, preview: string, as = workspace.admin) {
+  return send(workspace.app, "POST", approvals, { as, body: { preview } });
+}
+
+async function fetched(workspace: Workspace, clientId: string) {
+  const result = await preview(workspace, clientId);
+  expect(result.status).toBe(200);
+  return OAuthClientDocumentPreview.parse(result.body);
+}
+
+async function approve(workspace: Workspace, clientId: string, status = 201) {
+  const shown = await fetched(workspace, clientId);
+  const result = await confirm(workspace, shown.preview);
+  expect(result.status).toBe(status);
+  return OAuthClientApproval.parse(result.body);
+}
+
+function disable(workspace: Workspace, id: string) {
+  return send(workspace.app, "PATCH", `${approvals}/${id}`, {
+    as: workspace.admin,
+    body: { disabled: true },
+  });
+}
+
+async function connect(
+  app: TestApp,
+  as: Credentials,
+  clientId: string,
+  redirect_uri = cb1,
+) {
+  const { code, verifier } = await approvedCode(app, as, clientId, {
+    redirect_uri,
+  });
+  const result = await exchange(app, clientId, code, verifier, {
+    redirect_uri,
+  });
+  expect(result.status).toBe(200);
+  const tokens = OAuthTokenResponse.parse(result.body);
+  if (!tokens.refresh_token) throw new Error("Expected a refresh token");
+  return { access: tokens.access_token, refresh: tokens.refresh_token };
+}
+
+async function authorizationRefused(
+  app: TestApp,
+  as: Credentials,
+  id: string,
+  uri = cb1,
+  status = 403,
+) {
+  const response = await authorize(
+    app,
+    as,
+    authorizeQuery(id, pkce().challenge, { redirect_uri: uri }),
+  );
+  expect(response.status).toBe(status);
+  expect(response.headers.has("location")).toBe(false);
+  if (status === 403)
+    expect(await response.text()).toContain("This app cannot connect");
+}
+
+function expectInvalidGrant(sent: Sent, policyRefusal = false) {
+  expect(sent.status).toBe(400);
+  expect(OAuthError.parse(sent.body)).toEqual({
+    error: "invalid_grant",
+    ...(policyRefusal ? { error_description: blocked } : {}),
+  });
+}
+
+async function use(app: TestApp, token: string) {
+  return whoamiOver(app, "/mcp", { kind: "token", secret: token });
+}
+
+function view(workspace: Workspace, id: string) {
+  return send(workspace.app, "GET", `${approvals}/${id}`, {
+    as: workspace.admin,
+  });
+}
+
+test("clientAllowed requires an enabled client and scopes document approvals to matching redirect URIs", () => {
+  for (const policy of [
+    "any",
+    "anyWithRegistration",
+    "registeredOnly",
+  ] as const) {
+    for (const registration of ["dynamic", "admin", "document"] as const) {
+      for (const disabled of [false, true]) {
+        const approvals = [
+          { value: null, lists: false },
+          {
+            value: { disabledAt: new Date(), redirectUris: [loopback] },
+            lists: false,
+          },
+          { value: { disabledAt: null, redirectUris: [cb2] }, lists: false },
+          {
+            value: { disabledAt: null, redirectUris: [loopback] },
+            lists: true,
+          },
+        ];
+        for (const { value, lists } of approvals) {
+          expect(
+            clientAllowed({ registration, disabled }, cb1, policy, value),
+          ).toBe(
+            !disabled &&
+              (policy !== "registeredOnly" ||
+                registration === "admin" ||
+                (registration === "document" && lists)),
+          );
+        }
+      }
+    }
+  }
+});
+
+test("every pair of settings changes maps to a single policy or a conflict", () => {
+  const conflict = "registered-clients-only";
+  const cases = [
+    [
+      "any",
+      [
+        "any",
+        "any",
+        "anyWithRegistration",
+        "any",
+        "any",
+        "anyWithRegistration",
+        "registeredOnly",
+        "registeredOnly",
+        conflict,
+      ],
+    ],
+    [
+      "anyWithRegistration",
+      [
+        "anyWithRegistration",
+        "any",
+        "anyWithRegistration",
+        "anyWithRegistration",
+        "any",
+        "anyWithRegistration",
+        "registeredOnly",
+        "registeredOnly",
+        conflict,
+      ],
+    ],
+    [
+      "registeredOnly",
+      [
+        "registeredOnly",
+        "registeredOnly",
+        conflict,
+        "any",
+        "any",
+        "anyWithRegistration",
+        "registeredOnly",
+        "registeredOnly",
+        conflict,
+      ],
+    ],
+  ] as const;
+  for (const [current, expected] of cases) {
+    const actual = [undefined, false, true].flatMap((mode) =>
+      [undefined, false, true].map((dcr) =>
+        nextOAuthClientPolicy(current, {
+          registeredClientsOnly: mode,
+          dynamicRegistration: dcr,
+        }),
+      ),
+    );
+    expect(actual).toEqual(expected);
+  }
+});
+
+test("two-settings: the mode turns registration off on every instance and leaving the mode keeps it off", async () => {
+  const workspace = await setUpWorkspace();
+  const { app, admin, pool } = workspace;
+  const second = appFor(workspace);
+  const metadata = async (instance: TestApp) =>
+    AuthorizationServerMetadata.parse(
+      (await send(instance, "GET", "/.well-known/oauth-authorization-server"))
+        .body,
+    );
+  await setDynamicRegistration(app, admin, true);
+  expect((await metadata(second)).registration_endpoint).toBeDefined();
+  expect(
+    OAuthClientPolicy.parse((await policy(workspace, true)).body),
+  ).toMatchObject({
+    dynamicRegistration: false,
+    registeredClientsOnly: true,
+    allowList: { registeredClients: 0, approvedDocuments: 0 },
+  });
+  const conflict = await send(app, "PATCH", oauthPolicyPath, {
+    as: admin,
+    body: { dynamicRegistration: true },
+  });
+  expect(conflict.status).toBe(409);
+  expect(Problem.parse(conflict.body).type).toBe(
+    "urn:resolay:problem:registered-clients-only",
+  );
+  const changes = await pool.query(
+    "SELECT detail FROM auth_audit WHERE action = 'oauthClientPolicyChange' ORDER BY id",
+  );
+  expect(changes.rows).toHaveLength(2);
+  expect(changes.rows[1]?.detail).toEqual({
+    dynamicRegistration: { from: true, to: false },
+    registeredClientsOnly: { from: false, to: true },
+  });
+  for (const instance of [app, second]) {
+    expect((await register(instance)).status).toBe(404);
+    const answer = await metadata(instance);
+    expect(answer.registration_endpoint).toBeUndefined();
+    expect(answer.client_id_metadata_document_supported).toBe(true);
+  }
+  const doc = await document(workspace);
+  doc.serve([cb1]);
+  await approve(workspace, doc.clientId);
+  expect((await metadata(second)).client_id_metadata_document_supported).toBe(
+    true,
+  );
+  expect((await policy(workspace, false)).status).toBe(200);
+  expect((await metadata(second)).registration_endpoint).toBeUndefined();
+  expect((await register(second)).status).toBe(404);
+  await policy(workspace, true);
+  const explicit = await send(second, "PATCH", oauthPolicyPath, {
+    as: admin,
+    body: { registeredClientsOnly: false, dynamicRegistration: true },
+  });
+  expect(OAuthClientPolicy.parse(explicit.body)).toMatchObject({
+    registeredClientsOnly: false,
+    dynamicRegistration: true,
+  });
+  expect((await register(second)).status).toBe(201);
+});
+
+test("fetch-first: unknown, differently spelled and disabled metadata document URLs send no outbound request", async () => {
+  const workspace = await setUpWorkspace();
+  const { app, admin } = workspace;
+  const doc = await document(workspace);
+  await policy(workspace, true);
+  doc.serve([cb1]);
+  await authorizationRefused(app, admin, doc.clientId);
+  expect(doc.receiver.received).toHaveLength(0);
+  const allowed = await approve(workspace, doc.clientId);
+  expect(doc.receiver.received).toHaveLength(1);
+  for (const variant of [
+    `${doc.clientId}/`,
+    doc.clientId.replace("/client", "/Client"),
+  ]) {
+    doc.serve([cb1], variant);
+    await authorizationRefused(app, admin, variant);
+  }
+  for (const suffix of ["?x=1", "#a"]) {
+    const variant = doc.clientId + suffix;
+    doc.serve([cb1], variant);
+    await authorizationRefused(app, admin, variant, cb1, 400);
+    expect(await preview(workspace, variant)).toMatchObject({
+      status: 400,
+      body: { errors: [{ pointer: "/clientId" }] },
+    });
+  }
+  expect((await disable(workspace, allowed.id)).status).toBe(200);
+  doc.serve([cb1]);
+  await authorizationRefused(app, admin, doc.clientId);
+  expect(doc.receiver.received).toHaveLength(1);
+});
+
+test("no-redirect-scope: a redirect added by the document waits for approval and a removed redirect stops new sign-ins", async () => {
+  const workspace = await setUpWorkspace();
+  const { app, admin } = workspace;
+  const doc = await document(workspace);
+  doc.serve([cb1]);
+  const approval = await approve(workspace, doc.clientId);
+  doc.serve([cb1, cb2]);
+  const prior = await approvedCode(app, admin, doc.clientId, {
+    redirect_uri: cb2,
+  });
+  await policy(workspace, true);
+  await authorizationRefused(app, admin, doc.clientId, cb2);
+  expectInvalidGrant(
+    await exchange(app, doc.clientId, prior.code, prior.verifier, {
+      redirect_uri: cb2,
+    }),
+    true,
+  );
+  expect(
+    OAuthClientApproval.parse((await view(workspace, approval.id)).body)
+      .documentNow?.notApproved,
+  ).toEqual([cb2]);
+  const first = await connect(app, admin, doc.clientId);
+  doc.serve([cb1, cb2]);
+  const expanded = await fetched(workspace, doc.clientId);
+  expect(expanded.added).toEqual([cb2]);
+  expect((await confirm(workspace, expanded.preview)).status).toBe(200);
+  const second = await connect(app, admin, doc.clientId, cb2);
+  await doc.change([cb2]);
+  await authorizationRefused(app, admin, doc.clientId, cb1, 400);
+  const old = OAuthTokenResponse.parse(
+    (await refresh(app, doc.clientId, first.refresh)).body,
+  );
+  doc.serve([cb2]);
+  const narrowed = await fetched(workspace, doc.clientId);
+  expect(narrowed.dropped).toEqual([cb1]);
+  expect(narrowed.grantsEnding).toEqual({ grants: 1, people: 1 });
+  expect((await confirm(workspace, narrowed.preview)).status).toBe(200);
+  expectInvalidGrant(await refresh(app, doc.clientId, old.refresh_token ?? ""));
+  expect((await use(app, second.access)).status).toBe(200);
+});
+
+test.each([true, false])(
+  "approval-keeps-grants: disabling while the mode is %s ends grants and approving again never revives them",
+  async (mode) => {
+    const workspace = await setUpWorkspace();
+    const { app, admin, pool } = workspace;
+    const second = await addUser(
+      workspace,
+      "second",
+      "member",
+      "second@example.test",
+    );
+    const doc = await document(workspace);
+    doc.serve([cb1]);
+    const approval = await approve(workspace, doc.clientId);
+    const { id: adminId } = Me.parse(
+      (await send(app, "GET", "/api/v1/me", { as: admin })).body,
+    );
+    await policy(workspace, mode);
+    doc.serve([cb1]);
+    const first = await connect(app, admin, doc.clientId);
+    const other = await connect(app, second.credentials, doc.clientId);
+    const disabled = await disable(workspace, approval.id);
+    expect(disabled.status).toBe(200);
+    expect(OAuthClientApproval.parse(disabled.body).connections).toEqual({
+      grants: 0,
+      people: 0,
+    });
+    expect((await disable(workspace, approval.id)).status).toBe(200);
+    for (const tokens of [first, other]) {
+      expect((await use(app, tokens.access)).status).toBe(401);
+      const refused = await refresh(app, doc.clientId, tokens.refresh);
+      expect(refused.status).toBe(400);
+      expect(OAuthError.parse(refused.body).error).toBe("invalid_grant");
+    }
+    doc.serve([cb1]);
+    await approve(workspace, doc.clientId, 200);
+    expectInvalidGrant(await refresh(app, doc.clientId, first.refresh));
+    expect(
+      (await use(app, (await connect(app, admin, doc.clientId)).access)).status,
+    ).toBe(200);
+    const journal = await pool.query(
+      "SELECT action, actor_id, detail FROM auth_audit WHERE action IN ('oauthClientDocumentApprove', 'oauthClientDocumentDisable') ORDER BY id",
+    );
+    const identity = {
+      approvalId: approval.id,
+      clientId: doc.clientId,
+      name: doc.name,
+    };
+    expect(journal.rows).toEqual([
+      {
+        actor_id: adminId,
+        action: "oauthClientDocumentApprove",
+        detail: {
+          ...identity,
+          redirectUris: [cb1],
+          previousRedirectUris: null,
+          wasDisabled: false,
+          grantsEnded: 0,
+          people: 0,
+        },
+      },
+      {
+        actor_id: adminId,
+        action: "oauthClientDocumentDisable",
+        detail: { ...identity, grantsEnded: 2, people: 2 },
+      },
+      {
+        actor_id: adminId,
+        action: "oauthClientDocumentApprove",
+        detail: {
+          ...identity,
+          redirectUris: [cb1],
+          previousRedirectUris: [cb1],
+          wasDisabled: true,
+          grantsEnded: 0,
+          people: 0,
+        },
+      },
+    ]);
+    const outstanding = await approvedCode(app, admin, doc.clientId);
+    await disable(workspace, approval.id);
+    const refused = await exchange(
+      app,
+      doc.clientId,
+      outstanding.code,
+      outstanding.verifier,
+    );
+    expect(refused.status).toBe(400);
+    expect(OAuthError.parse(refused.body).error).toBe("invalid_grant");
+  },
+);
+
+test("a disable waits for code issuance and deletes the code and grant issued by that transaction", async () => {
+  const workspace = await setUpWorkspace();
+  const { app, admin, pool } = workspace;
+  const doc = await document(workspace);
+  doc.serve([cb1]);
+  const approval = await approve(workspace, doc.clientId);
+  await policy(workspace, true);
+  doc.serve([cb1]);
+  const { request, verifier } = await consentRequest(app, admin, doc.clientId);
+  const pending = openConsent(secretKey, request, new Date());
+  if (!pending) throw new Error("Expected a valid consent request");
+  let code = "";
+  const response = await requestDuringChange(workspace, {
+    lock: async (tx) => {
+      const issued = await issueCode(tx, pending, "full", "approved", {
+        ip: null,
+        userAgent: null,
+      });
+      if (issued.outcome !== "issued")
+        throw new Error("Expected code issuance");
+      code = issued.code;
+    },
+    request: () => disable(workspace, approval.id),
+  });
+  expect(response.status).toBe(200);
+  expect(
+    (
+      await pool.query("SELECT id FROM oauth_grant WHERE client_id = $1", [
+        doc.clientId,
+      ])
+    ).rowCount,
+  ).toBe(0);
+  const refused = await exchange(app, doc.clientId, code, verifier);
+  expect(refused.status).toBe(400);
+  expect(OAuthError.parse(refused.body).error).toBe("invalid_grant");
+});
+
+test("approving ends grants outside the list and retains loopback grants on a different port", async () => {
+  const workspace = await setUpWorkspace();
+  const { app, admin } = workspace;
+  const doc = await document(workspace);
+  doc.serve([loopback, cb2]);
+  const kept = await connect(app, admin, doc.clientId);
+  const dropped = await connect(app, admin, doc.clientId, cb2);
+  doc.serve([loopback]);
+  const first = await fetched(workspace, doc.clientId);
+  expect(first.grantsEnding).toEqual({ grants: 1, people: 1 });
+  expect((await confirm(workspace, first.preview)).status).toBe(201);
+  expect((await use(app, kept.access)).status).toBe(200);
+  expect((await use(app, dropped.access)).status).toBe(401);
+  doc.serve([loopback, "https://client.example.test/another"]);
+  const second = await fetched(workspace, doc.clientId);
+  expect(second.grantsEnding).toEqual({ grants: 0, people: 0 });
+  expect((await confirm(workspace, second.preview)).status).toBe(200);
+  await policy(workspace, true);
+  expect((await refresh(app, doc.clientId, kept.refresh)).status).toBe(200);
+});
+
+test("approval previews are credential-bound, expire, reject tampering and stale state, and replay without a new audit entry", async () => {
+  const workspace = await setUpWorkspace();
+  const { app, admin, pool } = workspace;
+  const other = await addUser(
+    workspace,
+    "other",
+    "admin",
+    "other@example.test",
+  );
+  const doc = await document(workspace);
+  doc.serve([cb1]);
+  const first = await fetched(workspace, doc.clientId);
+  const changed =
+    (first.preview.startsWith("A") ? "B" : "A") + first.preview.slice(1);
+  expect((await confirm(workspace, changed)).status).toBe(400);
+  expect(
+    (await confirm(workspace, first.preview, other.credentials)).status,
+  ).toBe(400);
+  const future = appFor(workspace, {
+    now: () => new Date(Date.now() + 11 * 60_000),
+  });
+  expect(
+    (await confirm({ ...workspace, app: future }, first.preview)).status,
+  ).toBe(400);
+  expect(
+    (await pool.query("SELECT id FROM oauth_client_approval")).rowCount,
+  ).toBe(0);
+  const created = await confirm(workspace, first.preview);
+  expect(created.status).toBe(201);
+  const approval = OAuthClientApproval.parse(created.body);
+  expect((await confirm(workspace, first.preview)).status).toBe(200);
+  expect(
+    (
+      await pool.query(
+        "SELECT id FROM auth_audit WHERE action = 'oauthClientDocumentApprove'",
+      )
+    ).rowCount,
+  ).toBe(1);
+
+  doc.serve([cb1, cb2]);
+  const beforeDisable = await fetched(workspace, doc.clientId);
+  await disable(workspace, approval.id);
+  const stale = await confirm(workspace, beforeDisable.preview);
+  expect(stale).toMatchObject({
+    status: 400,
+    body: {
+      errors: [
+        {
+          pointer: "/preview",
+          detail:
+            "The approval changed after the document was fetched. Fetch it again.",
+        },
+      ],
+    },
+  });
+  expect(
+    OAuthClientApproval.parse((await view(workspace, approval.id)).body)
+      .disabled,
+  ).toBe(true);
+  doc.serve([cb2]);
+  const beforeOther = await fetched(workspace, doc.clientId);
+  doc.serve([cb1, cb2]);
+  const next = await preview(workspace, doc.clientId, other.credentials);
+  const otherPreview = OAuthClientDocumentPreview.parse(next.body);
+  expect(
+    (await confirm(workspace, otherPreview.preview, other.credentials)).status,
+  ).toBe(200);
+  expect((await confirm(workspace, beforeOther.preview)).status).toBe(400);
+  expect(
+    OAuthClientApproval.parse((await view(workspace, approval.id)).body)
+      .redirectUris,
+  ).toEqual([cb1, cb2]);
+  expect(
+    (
+      await send(app, "PATCH", `${approvals}/${approval.id}`, {
+        as: admin,
+        body: { disabled: false },
+      })
+    ).status,
+  ).toBe(400);
+});
+
+test.each(["dynamic", "document"] as const)(
+  "no-exchange-check, no-refresh-check, no-use-check: an existing %s client is refused at every checkpoint in the mode",
+  async (kind) => {
+    const workspace = await setUpWorkspace();
+    const { app, admin, pool } = workspace;
+    await setDynamicRegistration(app, admin, true);
+    const doc = kind === "document" ? await document(workspace) : null;
+    doc?.serve([cb1]);
+    const id = doc?.clientId ?? (await registered(app)).client_id;
+    const tokens = await connect(app, admin, id);
+    const unspent = await approvedCode(app, admin, id);
+    const pending = await consentRequest(app, admin, id, { prompt: "consent" });
+    await policy(workspace, true);
+    await authorizationRefused(app, admin, id);
+    const consent = await send(
+      app,
+      "GET",
+      `/api/v1/oauth/consent?request=${encodeURIComponent(pending.request)}`,
+      { as: admin },
+    );
+    expect(consent).toMatchObject({
+      status: 403,
+      body: { type: "urn:resolay:problem:client-not-allowed" },
+    });
+    for (const decision of ["approve", "cancel"]) {
+      const response = await decide(app, admin, {
+        request: pending.request,
+        decision,
+        access: "full",
+      });
+      expect(response.status).toBe(403);
+      expect(response.headers.has("location")).toBe(false);
+    }
+    expectInvalidGrant(
+      await exchange(app, id, unspent.code, unspent.verifier),
+      true,
+    );
+    expectInvalidGrant(await refresh(app, id, tokens.refresh), true);
+    const useRefused = await use(app, tokens.access);
+    expect(useRefused.status).toBe(401);
+    expect(useRefused.challenge).toContain('error="invalid_token"');
+    const { rows } = await pool.query(
+      "SELECT used_at FROM oauth_refresh_token WHERE hash = $1",
+      [sha256(tokens.refresh)],
+    );
+    expect(rows).toEqual([{ used_at: null }]);
+    const grants = (
+      await send(app, "GET", "/api/v1/me/oauth-grants", { as: admin })
+    ).body as { data: unknown[] };
+    expect(
+      grants.data.map((grant) => OAuthGrant.parse(grant).clientAllowed),
+    ).toEqual([false]);
+    await policy(workspace, false);
+    expectInvalidGrant(await exchange(app, id, unspent.code, unspent.verifier));
+    expect((await use(app, tokens.access)).status).toBe(200);
+    expect((await refresh(app, id, tokens.refresh)).status).toBe(200);
+  },
+);
+
+async function adminClient(workspace: Workspace, name: string) {
+  const result = await send(
+    workspace.app,
+    "POST",
+    "/api/v1/admin/oauth-clients",
+    {
+      as: workspace.admin,
+      body: {
+        name,
+        redirectUris: [cb1],
+        tokenEndpointAuthMethod: "none",
+      },
+    },
+  );
+  expect(result.status).toBe(201);
+  return (result.body as { id: string }).id;
+}
+
+test("allowed admin registrations and approved documents connect in the mode while names confer no access", async () => {
+  const workspace = await setUpWorkspace();
+  const { app, admin, pool } = workspace;
+  const name = "Shared client name";
+  const id = await adminClient(workspace, name);
+  await setDynamicRegistration(app, admin, true);
+  const dynamic = await registered(app, "none", { client_name: name });
+  const doc = await document(workspace, name);
+  const another = await document(workspace, name);
+  doc.serve([cb1]);
+  const accepted = await approve(workspace, doc.clientId);
+  const count = await policy(workspace, true);
+  expect(OAuthClientPolicy.parse(count.body).allowList).toEqual({
+    registeredClients: 1,
+    approvedDocuments: 1,
+  });
+  expect((await use(app, (await connect(app, admin, id)).access)).status).toBe(
+    200,
+  );
+  doc.serve([cb1]);
+  const tokens = await connect(app, admin, doc.clientId);
+  expect((await use(app, tokens.access)).status).toBe(200);
+  another.serve([cb1]);
+  await authorizationRefused(app, admin, another.clientId);
+  await authorizationRefused(app, admin, dynamic.client_id);
+  expect(another.receiver.received).toHaveLength(0);
+  await pool.query(
+    "UPDATE oauth_grant SET redirect_uri = NULL WHERE client_id = $1",
+    [doc.clientId],
+  );
+  expectInvalidGrant(await refresh(app, doc.clientId, tokens.refresh), true);
+  expect((await use(app, tokens.access)).status).toBe(401);
+  await policy(workspace, false);
+  expect((await refresh(app, doc.clientId, tokens.refresh)).status).toBe(200);
+  await disable(workspace, accepted.id);
+  await pool.query(
+    "UPDATE oauth_client SET metadata_expires_at = now() - interval '11 minutes' WHERE id = $1",
+    [doc.clientId],
+  );
+  await pruneOAuthSignIn(database(pool));
+  expect(
+    (
+      await pool.query("SELECT id FROM oauth_client WHERE id = $1", [
+        doc.clientId,
+      ])
+    ).rowCount,
+  ).toBe(0);
+  expect(
+    OAuthClientApproval.parse((await view(workspace, accepted.id)).body)
+      .disabled,
+  ).toBe(true);
+});
+
+test("an empty allow list refuses OAuth grants while agent client credentials and personal API keys still work", async () => {
+  const workspace = await setUpWorkspace();
+  const { app, admin } = workspace;
+  const agent = await addAgent(workspace, "agent");
+  const existing = await agentToken(workspace, agent, ["read"]);
+  const personal = await personalToken(workspace, admin, ["read"]);
+  await setDynamicRegistration(app, admin, true);
+  const dynamic = await registered(app);
+  const oauth = await connect(app, admin, dynamic.client_id);
+  await setDynamicRegistration(app, admin, false);
+  expect((await use(app, oauth.access)).status).toBe(200);
+  const enabled = OAuthClientPolicy.parse((await policy(workspace, true)).body);
+  expect(enabled.allowList).toEqual({
+    registeredClients: 0,
+    approvedDocuments: 0,
+  });
+  expect(enabled.refusedInMode).toEqual({ grants: 1, people: 1 });
+  expect((await use(app, oauth.access)).status).toBe(401);
+  const newAgent = await agentToken(workspace, agent, ["read"]);
+  expect((await whoamiOver(app, "/mcp", existing)).status).toBe(200);
+  expect((await whoamiOver(app, "/mcp", newAgent)).status).toBe(200);
+  expect((await whoamiOver(app, "/mcp", personal)).status).toBe(200);
+});
+
+test("policy counts live disallowed grants and distinct people across all client sources", async () => {
+  const workspace = await setUpWorkspace();
+  const { app, admin, pool } = workspace;
+  const other = await addUser(
+    workspace,
+    "other",
+    "member",
+    "other@example.test",
+  );
+  await setDynamicRegistration(app, admin, true);
+  const dynamic = await registered(app);
+  const configured = await adminClient(workspace, "Configured");
+  const unknown = await document(workspace);
+  const approved = await document(workspace);
+  await connect(app, admin, dynamic.client_id);
+  const expired = await connect(app, other.credentials, dynamic.client_id);
+  await pool.query(
+    "UPDATE oauth_refresh_token SET expires_at = now() WHERE hash = $1",
+    [sha256(expired.refresh)],
+  );
+  unknown.serve([cb1]);
+  await connect(app, admin, unknown.clientId);
+  approved.serve([cb1]);
+  const allowed = await approve(workspace, approved.clientId);
+  approved.serve([cb1, cb2]);
+  await connect(app, other.credentials, approved.clientId, cb2);
+  await connect(app, admin, approved.clientId);
+  await connect(app, other.credentials, configured);
+  const { body } = await send(app, "GET", oauthPolicyPath, { as: admin });
+  expect(OAuthClientPolicy.parse(body).refusedInMode).toEqual({
+    grants: 3,
+    people: 2,
+  });
+  unknown.serve([cb1]);
+  const newer = await approve(workspace, unknown.clientId);
+  const first = page(OAuthClientApproval).parse(
+    (await send(app, "GET", `${approvals}?limit=1`, { as: admin })).body,
+  );
+  expect(first.data.map(({ id }) => id)).toEqual([newer.id]);
+  const next = page(OAuthClientApproval).parse(
+    (
+      await send(
+        app,
+        "GET",
+        `${approvals}?limit=1&cursor=${first.nextCursor}`,
+        { as: admin },
+      )
+    ).body,
+  );
+  expect(next.data.map(({ id }) => id)).toEqual([allowed.id]);
+  expect(next.nextCursor).toBeNull();
+});

@@ -232,6 +232,13 @@
       "when": 1797770049650,
       "tag": "0032_oauth_client_policy",
       "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1797772088369,
+      "tag": "0033_oauth_client_approvals",
+      "breakpoints": true
     }
   ]
 }

@@ -57,6 +57,7 @@ import {
   authenticates,
   type ClientPresentation,
   type ClientRef,
+  clientListsRedirect,
   clientRefOf,
   clientSummaryOf,
   fetchClientDocument,
@@ -85,11 +86,11 @@ import {
   protectedResourceMetadata,
 } from "../../auth/oauth/metadata.ts";
 import {
-  clientAllowed,
+  clientAllowedInTransaction,
+  readApproval,
   readOAuthClientPolicy,
 } from "../../auth/oauth/policy.ts";
 import {
-  isRegisteredRedirectUri,
   redirectTargetOf,
   redirectWith,
 } from "../../auth/oauth/redirect-uri.ts";
@@ -466,8 +467,17 @@ function registerTokenAndRevokeRoutes(
       });
     }
     const spent = await spendCode(tx, code, held);
-    const policy = await readOAuthClientPolicy(tx, { lock: "share" });
-    if (!clientAllowed(client, policy)) return refuse(c, blockedGrant);
+    if (!spent && client.registration === "document")
+      return refuse(c, invalidGrant);
+    if (
+      !(await clientAllowedInTransaction(
+        tx,
+        client,
+        spent?.redirectUri ?? null,
+      ))
+    ) {
+      return refuse(c, blockedGrant);
+    }
     if (
       !spent?.live ||
       !spent.personActive ||
@@ -498,14 +508,23 @@ function registerTokenAndRevokeRoutes(
         description: "refresh_token is missing.",
       });
     }
+    if (!locked && client.registration === "document")
+      return refuse(c, invalidGrant);
     const transition =
       locked && refreshTransition(locked.presented, client.id, locked.at);
     if (locked && transition?.kind === "end-grant") {
       await endGrant(tx, locked.grant, clientInfo(c), "refresh-reuse");
       return refuse(c, invalidGrant);
     }
-    const policy = await readOAuthClientPolicy(tx, { lock: "share" });
-    if (!clientAllowed(client, policy)) return refuse(c, blockedGrant);
+    if (
+      !(await clientAllowedInTransaction(
+        tx,
+        client,
+        locked?.grant.redirectUri ?? null,
+      ))
+    ) {
+      return refuse(c, blockedGrant);
+    }
     if (
       !locked ||
       !transition ||
@@ -644,13 +663,21 @@ function registerTokenAndRevokeRoutes(
   });
 }
 
-function registerSignInRoutes(
-  app: OpenAPIHono<AppEnv>,
-  { db, publicUrl, secretKey, egressAllow, now }: AppDependencies,
-): void {
-  const issuer = issuerOf(publicUrl);
-
-  const resolveClient = async (ref: ClientRef): Promise<OAuthClient | null> => {
+function authorizationClients({ db, egressAllow }: AppDependencies) {
+  const resolveClient = async (
+    ref: ClientRef,
+  ): Promise<OAuthClient | "client-not-allowed" | null> => {
+    if (ref.kind === "document") {
+      const permitted = await db.transaction(async (tx) => {
+        const policy = await readOAuthClientPolicy(tx, { lock: "share" });
+        return (
+          policy !== "registeredOnly" ||
+          (await readApproval(tx, ref.url, { lock: "share" }))?.disabledAt ===
+            null
+        );
+      });
+      if (!permitted) return "client-not-allowed";
+    }
     const known = await findClient(
       db,
       ref.kind === "registered" ? ref.id : ref.url,
@@ -672,19 +699,26 @@ function registerSignInRoutes(
   > => {
     const resolved = ref && (await resolveClient(ref));
     if (!resolved) return "unknown-client";
+    if (typeof resolved === "string") return resolved;
     return db.transaction(async (tx) => {
       const client = await findClient(tx, resolved.id, "share");
       if (!client) return "unknown-client";
-      const registered =
-        client.registration === "admin"
-          ? client.redirectUris.includes(redirectUri)
-          : isRegisteredRedirectUri(client.redirectUris, redirectUri);
-      if (!registered || redirectTargetOf(redirectUri) === null)
-        return "redirect-uri";
-      const policy = await readOAuthClientPolicy(tx, { lock: "share" });
-      return clientAllowed(client, policy) ? client : "client-not-allowed";
+      if (!clientListsRedirect(client, redirectUri)) return "redirect-uri";
+      return (await clientAllowedInTransaction(tx, client, redirectUri))
+        ? client
+        : "client-not-allowed";
     });
   };
+  return clientSendingTo;
+}
+
+function registerSignInRoutes(
+  app: OpenAPIHono<AppEnv>,
+  dependencies: AppDependencies,
+): void {
+  const { db, publicUrl, secretKey, now } = dependencies;
+  const issuer = issuerOf(publicUrl);
+  const clientSendingTo = authorizationClients(dependencies);
 
   const backToClient = (
     c: Context<AppEnv>,
@@ -881,8 +915,10 @@ export function registerOAuthRoutes(
 
 export function registerOAuthConsentRoute(
   app: OpenAPIHono<AppEnv>,
-  { db, secretKey, now }: AppDependencies,
+  dependencies: AppDependencies,
 ): void {
+  const { secretKey, now } = dependencies;
+  const clientSendingTo = authorizationClients(dependencies);
   app.openapi(getOAuthConsentRoute, async (c) => {
     const auth = authorizeSession(c, "read");
     if ("denied" in auth) return auth.denied;
@@ -894,31 +930,25 @@ export function registerOAuthConsentRoute(
     ) {
       return problem(c, "not-found");
     }
-    return db.transaction(async (tx) => {
-      const client = await findClient(tx, pending.clientId, "share");
-      const target = redirectTargetOf(pending.redirectUri);
-      if (!client || !target) return problem(c, "not-found");
-      if (
-        !clientAllowed(
-          client,
-          await readOAuthClientPolicy(tx, { lock: "share" }),
-        )
-      ) {
-        return problem(c, "client-not-allowed");
-      }
-      return c.json(
-        {
-          client: clientSummaryOf(client),
-          redirectHost: target.host,
-          redirectAppScheme: target.appScheme,
-          loopbackRedirect: target.loopback,
-          account: { name: auth.user.displayName, email: auth.user.email },
-          resource: pending.endpoint,
-          access: pending.access,
-        } satisfies OAuthConsent,
-        200,
-      );
-    });
+    const client = await clientSendingTo(
+      clientRefOf(pending.clientId),
+      pending.redirectUri,
+    );
+    if (client === "client-not-allowed") return problem(c, client);
+    const target = redirectTargetOf(pending.redirectUri);
+    if (typeof client === "string" || !target) return problem(c, "not-found");
+    return c.json(
+      {
+        client: clientSummaryOf(client),
+        redirectHost: target.host,
+        redirectAppScheme: target.appScheme,
+        loopbackRedirect: target.loopback,
+        account: { name: auth.user.displayName, email: auth.user.email },
+        resource: pending.endpoint,
+        access: pending.access,
+      } satisfies OAuthConsent,
+      200,
+    );
   });
 }
 

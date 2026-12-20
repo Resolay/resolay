@@ -25,6 +25,7 @@ import {
   actor,
   apiToken,
   oauthClient,
+  oauthClientApproval,
   oauthCode,
   oauthGrant,
   oauthRefreshToken,
@@ -44,12 +45,17 @@ import {
   type PendingAuthorization,
 } from "./authorization.ts";
 import {
+  clientListsRedirect,
   clientSummaryOf,
   findClient,
   liveGrant,
   lockClientGrantCreation,
 } from "./clients.ts";
-import { clientAllowed, readOAuthClientPolicy } from "./policy.ts";
+import {
+  clientAllowed,
+  readApproval,
+  readOAuthClientPolicy,
+} from "./policy.ts";
 import {
   type PresentedRefresh,
   type RefreshTransition,
@@ -64,6 +70,7 @@ export type Grant = {
   userId: string;
   clientId: string;
   endpoint: McpEndpoint;
+  redirectUri: string | null;
   access: Access;
 };
 
@@ -94,6 +101,7 @@ const grantFields = {
   userId: oauthGrant.userId,
   clientId: oauthGrant.clientId,
   endpoint: oauthGrant.resource,
+  redirectUri: oauthGrant.redirectUri,
   scopes: oauthGrant.scopes,
 };
 
@@ -131,9 +139,9 @@ async function heldAccess(
     clientId,
     endpoint,
   }: Pick<Grant, "userId" | "clientId" | "endpoint">,
-): Promise<Access | null> {
-  const held = await tx
-    .select({ scopes: oauthGrant.scopes })
+) {
+  return tx
+    .select({ scopes: oauthGrant.scopes, redirectUri: oauthGrant.redirectUri })
     .from(oauthGrant)
     .where(
       and(
@@ -145,10 +153,6 @@ async function heldAccess(
     )
     .orderBy(asc(oauthGrant.id))
     .for("share", { of: oauthGrant });
-  if (held.length === 0) return null;
-  return held.some(({ scopes }) => accessOf(scopes) === "full")
-    ? "full"
-    : "read";
 }
 
 type Issuance =
@@ -167,13 +171,28 @@ export async function issueCode(
     return { outcome: "signed-out" };
   }
   await lockClientGrantCreation(tx, pending.clientId);
-  const held = consent === "held" ? await heldAccess(tx, pending) : null;
+  const held = consent === "held" ? await heldAccess(tx, pending) : [];
   const client = await findClient(tx, pending.clientId, "share");
   const policy = await readOAuthClientPolicy(tx, { lock: "share" });
-  if (!client || !clientAllowed(client, policy)) {
+  const approval =
+    client?.registration === "document"
+      ? await readApproval(tx, client.id, { lock: "share" })
+      : null;
+  if (
+    !client ||
+    !clientListsRedirect(client, pending.redirectUri) ||
+    !clientAllowed(client, pending.redirectUri, policy, approval)
+  ) {
     return { outcome: "client-not-allowed" };
   }
-  if (consent === "held" && (held === null || !within(access, held))) {
+  if (
+    consent === "held" &&
+    !held.some(
+      ({ scopes, redirectUri }) =>
+        within(access, accessOf(scopes)) &&
+        clientAllowed(client, redirectUri, policy, approval),
+    )
+  ) {
     return { outcome: "consent-needed" };
   }
   const code = await grantWithCode(tx, pending, access, from);
@@ -193,6 +212,7 @@ async function grantWithCode(
         userId: pending.userId,
         clientId: pending.clientId,
         resource: pending.endpoint,
+        redirectUri: pending.redirectUri,
         scopes: grantScopesOf[access],
       })
       .returning({ id: oauthGrant.id }),
@@ -381,13 +401,21 @@ export async function grantsOfPerson(
   db: Queryable,
   userId: string,
 ): Promise<OAuthGrant[]> {
+  const policy = await readOAuthClientPolicy(db);
   const rows = await db
     .select({
       id: oauthGrant.id,
+      redirectUri: oauthGrant.redirectUri,
+      approval: {
+        id: oauthClientApproval.id,
+        disabledAt: oauthClientApproval.disabledAt,
+        redirectUris: oauthClientApproval.redirectUris,
+      },
       client: {
         id: oauthClient.id,
         name: oauthClient.name,
         registration: oauthClient.registration,
+        disabled: sql<boolean>`${oauthClient.disabledAt} IS NOT NULL`,
       },
       resource: oauthGrant.resource,
       scopes: oauthGrant.scopes,
@@ -396,12 +424,22 @@ export async function grantsOfPerson(
     })
     .from(oauthGrant)
     .innerJoin(oauthClient, eq(oauthClient.id, oauthGrant.clientId))
+    .leftJoin(
+      oauthClientApproval,
+      eq(oauthClientApproval.clientId, oauthClient.id),
+    )
     .where(and(eq(oauthGrant.userId, userId), liveGrant))
     .orderBy(desc(oauthGrant.createdAt), desc(oauthGrant.id));
   return rows.map((row) =>
     OAuthGrant.parse({
       ...row,
       client: clientSummaryOf(row.client),
+      clientAllowed: clientAllowed(
+        row.client,
+        row.redirectUri,
+        policy,
+        row.approval,
+      ),
       createdAt: row.createdAt.toISOString(),
       lastUsedAt: row.lastUsedAt?.toISOString() ?? null,
     }),

@@ -1260,3 +1260,56 @@ test("the OAuth client migration preserves dynamic and metadata document registr
     },
   ]);
 });
+
+test("the approval migration backfills redirect URIs from unspent codes and preserves older grants", async () => {
+  const { pool } = await createDatabase("empty");
+  const db = drizzle({ client: pool });
+  await migrate(db, {
+    migrationsFolder: migrationsUpTo("0032_oauth_client_policy"),
+  });
+  const {
+    rows: [person],
+  } = await pool.query<{ id: string }>(
+    "INSERT INTO actor (kind, handle, display_name) VALUES ('human', 'ada', 'Ada') RETURNING id",
+  );
+  await pool.query(
+    "INSERT INTO app_user (actor_id, email, role) VALUES ($1, 'ada@example.test', 'admin')",
+    [person?.id],
+  );
+  const client = "https://client.example.test/client.json";
+  const uri = "https://client.example.test/return";
+  await pool.query(
+    "INSERT INTO oauth_client (id, name, redirect_uris, auth_method, registration, metadata_expires_at) VALUES ($1, 'Document', ARRAY[$2]::text[], 'none', 'document', now())",
+    [client, uri],
+  );
+  const {
+    rows: [withCode, spent],
+  } = await pool.query<{ id: string }>(
+    "INSERT INTO oauth_grant (user_id, client_id, resource, scopes) VALUES ($1, $2, '/mcp', '{read}'), ($1, $2, '/mcp', '{read}') RETURNING id",
+    [person?.id, client],
+  );
+  await pool.query(
+    "INSERT INTO oauth_code (code_hash, grant_id, redirect_uri, code_challenge, expires_at) VALUES ($1, $2, $3, $4, now() + interval '1 minute')",
+    [sha256("unspent"), withCode?.id, uri, "a".repeat(43)],
+  );
+
+  await migrate(db, { migrationsFolder });
+
+  expect(
+    (await pool.query("SELECT id, redirect_uri FROM oauth_grant ORDER BY id"))
+      .rows,
+  ).toEqual([
+    { id: withCode?.id, redirect_uri: uri },
+    { id: spent?.id, redirect_uri: null },
+  ]);
+  expect(
+    (
+      await pool.query("SELECT fetched_at FROM oauth_client WHERE id = $1", [
+        client,
+      ])
+    ).rows,
+  ).toEqual([{ fetched_at: null }]);
+  expect(
+    (await pool.query("SELECT id FROM oauth_client_approval")).rowCount,
+  ).toBe(0);
+});

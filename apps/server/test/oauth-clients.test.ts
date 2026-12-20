@@ -569,7 +569,10 @@ test("client administration audits the admin and the changed fields without reco
   expect(leaked[0]?.count).toBe(0);
   const identity = { clientId: client.id, name: client.name };
   expect(rows.map(({ detail }) => detail)).toEqual([
-    { dynamicRegistration: { from: false, to: true } },
+    {
+      dynamicRegistration: { from: false, to: true },
+      registeredClientsOnly: { from: false, to: false },
+    },
     {
       ...identity,
       redirectUris: input.redirectUris,

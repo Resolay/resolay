@@ -44,6 +44,14 @@ export const problemCatalog = {
   },
   "humans-only": { status: 403, title: "Only a person can do this" },
   "sso-denied": { status: 403, title: "Single sign-on refused" },
+  "registered-clients-only": {
+    status: 409,
+    title: "Only OAuth clients allowed by an admin may sign in",
+  },
+  "client-document-invalid": {
+    status: 422,
+    title: "The client's metadata document cannot be used",
+  },
   "oauth-client-public": {
     status: 409,
     title: "A public client has no secret",

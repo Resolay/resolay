@@ -66,7 +66,12 @@ export type TokenBearer = { id: string; actorId: string; scopes: Scope[] } & (
       kind: "oauth";
       grantId: string;
       endpoint: McpEndpoint;
-      client: { registration: OAuthClientSource; disabled: boolean };
+      redirectUri: string | null;
+      client: {
+        id: string;
+        registration: OAuthClientSource;
+        disabled: boolean;
+      };
     }
 );
 
@@ -318,6 +323,7 @@ export async function bearerOfToken(
           id: oauthGrant.id,
           endpoint: oauthGrant.resource,
           clientId: oauthGrant.clientId,
+          redirectUri: oauthGrant.redirectUri,
         },
       })
       .from(apiToken)
@@ -344,6 +350,7 @@ export async function bearerOfToken(
   if (!held) return null;
   const [client] = await db
     .select({
+      id: oauthClient.id,
       registration: oauthClient.registration,
       disabled: sql<boolean>`${oauthClient.disabledAt} IS NOT NULL`,
     })
@@ -359,6 +366,7 @@ export async function bearerOfToken(
         kind: "oauth",
         grantId: grant.id,
         endpoint: grant.endpoint,
+        redirectUri: current.grant?.redirectUri ?? null,
         client,
       }
     : null;
