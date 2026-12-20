@@ -12,8 +12,11 @@ import {
   type ViewType,
 } from "@resolay/schema";
 import type { Client } from "@resolay/sdk";
+import { contrast } from "../src/color-contrast.ts";
+import { reflowFaults } from "./acceptance/zoom.ts";
 import { serverUrl } from "./instance.ts";
-import { newReader, type Reader, workspace } from "./people.ts";
+import { passphrases } from "./passphrases.ts";
+import { joinByInvite, newReader, type Reader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, type Locator, type Page, test } from "./test.ts";
 
@@ -50,7 +53,13 @@ async function newTask(
   api: Client,
   project: Project,
   title: string,
-  body: { priority?: Priority; statusId?: string; assigneeId?: string } = {},
+  body: {
+    priority?: Priority;
+    statusId?: string;
+    assigneeId?: string;
+    delegateId?: string;
+    blockedBy?: string[];
+  } = {},
 ): Promise<Task> {
   const { task } = await api.request(createTaskRoute, {
     body: { projectId: project.id, title, ...body } as never,
@@ -120,6 +129,221 @@ async function identifiersOf(scope: Locator): Promise<string[]> {
     )
   ).map((href) => href.replace("/tasks/", ""));
 }
+
+function textBox(element: Element) {
+  const text = document.createRange();
+  text.selectNodeContents(element);
+  const { left, top, bottom } = text.getBoundingClientRect();
+  return { left, top, bottom };
+}
+
+async function expectHolderBelowTitle(page: Page, task: Task, holder: string) {
+  const item = taskItem(page, task);
+  const titleText = item.getByText(task.title, { exact: true });
+  const holderText = item.getByText(holder, { exact: true });
+  await expect(async () => {
+    const [title, holder] = await Promise.all([
+      titleText.evaluate(textBox),
+      holderText.evaluate(textBox),
+    ]);
+    expect(holder.top).toBeGreaterThanOrEqual(title.bottom);
+    expect(Math.abs(holder.left - title.left)).toBeLessThanOrEqual(1);
+  }).toPass();
+}
+
+test("at 390 and 720 pixels holder names and roles start directly below their task titles even on blocked rows", async ({
+  page,
+}) => {
+  const { api } = await workspace();
+  const project = await newProject(api, "Orchard");
+  const reader = await newReader(api, project);
+  const tag = suffix();
+  const short = await joinByInvite(api, {
+    displayName: "Bo",
+    handle: `orchard-${tag}`,
+    email: `orchard-${tag}@example.test`,
+    password: passphrases.reader,
+    role: "member",
+  });
+  await api.request(setProjectMemberRoute, {
+    params: { key: project.key, actorId: short.id },
+    body: { role: "member" },
+  });
+  const first = await newTask(api, project, "Thin the apple trees", {
+    assigneeId: short.id,
+  });
+  const second = await newTask(api, project, "Check the pears", {
+    assigneeId: reader.user.id,
+  });
+  const third = await newTask(api, project, "Water the seedlings");
+  const fourth = await newTask(api, project, "Stake the new trees", {
+    assigneeId: short.id,
+    delegateId: reader.user.id,
+    blockedBy: [third.identifier],
+  });
+  await signIn(page, reader.credentials);
+  const blocked = taskItem(page, fourth).getByText("Blocked", { exact: true });
+  for (const width of [390, 720]) {
+    await test.step(`at ${width} pixels`, async () => {
+      await page.setViewportSize({ width, height: 844 });
+      await page.goto(`/projects/${project.key}`);
+      await expect(rows(main(page))).toHaveCount(4);
+      await expect(blocked).toBeVisible();
+      await expectHolderBelowTitle(page, first, short.displayName);
+      await expectHolderBelowTitle(page, second, reader.user.displayName);
+      await expectHolderBelowTitle(page, third, "Unassigned");
+      await expectHolderBelowTitle(page, fourth, reader.user.displayName);
+
+      await page.goto("/my-tasks/assigned");
+      await expect(rows(main(page))).toHaveCount(2);
+      await expect(blocked).toBeVisible();
+      await expectHolderBelowTitle(page, second, "Assignee");
+      await expectHolderBelowTitle(page, fourth, "Delegate");
+    });
+  }
+});
+
+function boardCue(region: Locator, edge: "start" | "end") {
+  return region.locator("..").locator(`[data-board-cue="${edge}"]`);
+}
+
+async function expectBoardCues(
+  region: Locator,
+  overflow: "" | "start" | "end" | "start end",
+) {
+  await expect(region).toHaveAttribute("data-overflow", overflow);
+  for (const edge of ["start", "end"] as const) {
+    const cue = boardCue(region, edge);
+    if (overflow.includes(edge)) {
+      await expect(cue).toBeVisible();
+      await expect(cue).toBeInViewport();
+      await expect
+        .poll(async () => {
+          const box = await cue.boundingBox();
+          return box !== null && box.width > 0 && box.height > 0;
+        })
+        .toBe(true);
+      await expect(cue).toHaveCSS("pointer-events", "none");
+      await expect(cue).toHaveCSS("box-shadow", /inset/);
+    } else {
+      await expect(cue).toHaveCount(0);
+    }
+  }
+}
+
+test("a tall board shows an overflow cue in the viewport at each edge with hidden lanes and clears the cues when the lanes fit", async ({
+  page,
+}) => {
+  const { api } = await workspace();
+  const project = await newProject(api, "Workshop");
+  const reader = await newReader(api, project);
+  const status = await statusesOf(api, project);
+  for (let number = 1; number <= 14; number += 1) {
+    await newTask(api, project, `Check tool ${number}`, {
+      statusId: status("Todo"),
+    });
+  }
+  await signIn(page, reader.credentials);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`/projects/${project.key}?view=board`);
+  const region = board(page);
+  await expect
+    .poll(() =>
+      region
+        .getByRole("region", { name: "Todo", exact: true })
+        .evaluate((lane) => lane.clientHeight - window.innerHeight),
+    )
+    .toBeGreaterThan(0);
+  await expectBoardCues(region, "end");
+  await region.evaluate((element) => {
+    element.scrollLeft = (element.scrollWidth - element.clientWidth) / 2;
+  });
+  await expectBoardCues(region, "start end");
+  await expect
+    .poll(async () => {
+      const faults = await page.evaluate(reflowFaults);
+      return faults["sideways overflow stays inside a region that scrolls"];
+    })
+    .toEqual([]);
+  await region.evaluate((element) => {
+    element.scrollLeft = element.scrollWidth;
+  });
+  await expectBoardCues(region, "start");
+
+  await page.setViewportSize({ width: 1920, height: 844 });
+  await expectBoardCues(region, "");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expectBoardCues(region, "end");
+
+  await region.evaluate((element) => {
+    window.scrollBy(0, element.getBoundingClientRect().top + 100);
+  });
+  await expect
+    .poll(() =>
+      region.evaluate((element) => element.getBoundingClientRect().top),
+    )
+    .toBeLessThan(0);
+  await expectBoardCues(region, "end");
+  await expect
+    .poll(() =>
+      boardCue(region, "end").evaluate((cue) =>
+        Math.abs(cue.getBoundingClientRect().top),
+      ),
+    )
+    .toBeLessThanOrEqual(1);
+});
+
+test("board card borders reach 3:1 against their lane in light and dark themes", async ({
+  page,
+}) => {
+  const { api } = await workspace();
+  const project = await newProject(api, "Glasshouse");
+  const reader = await newReader(api, project);
+  const task = await newTask(api, project, "Open the roof vent");
+  await signIn(page, reader.credentials);
+  await page.goto(`/projects/${project.key}?view=board`);
+  const card = taskItem(page, task);
+  await expect(card).toBeVisible();
+
+  for (const colorScheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme });
+    const colors = await card.evaluate((element) => {
+      const surface = document.createElement("canvas");
+      surface.width = 1;
+      surface.height = 1;
+      const context = surface.getContext("2d");
+      if (context === null) throw new Error("No canvas context");
+      const layers = [];
+      for (let lane = element.parentElement; lane; lane = lane.parentElement) {
+        layers.unshift(getComputedStyle(lane).backgroundColor);
+      }
+      for (const color of layers) {
+        context.fillStyle = color;
+        context.fillRect(0, 0, 1, 1);
+      }
+      const hexColor = () =>
+        `#${Array.from(
+          context.getImageData(0, 0, 1, 1).data.slice(0, 3),
+          (channel) => channel.toString(16).padStart(2, "0"),
+        ).join("")}`;
+      const lane = hexColor();
+      const border = getComputedStyle(element);
+      if (border.borderTopStyle === "none" || border.borderTopWidth === "0px") {
+        throw new Error("The board card has no visible border");
+      }
+      context.fillStyle = border.borderTopColor;
+      context.fillRect(0, 0, 1, 1);
+      return [
+        ["--lane", lane],
+        ["--card-border", hexColor()],
+      ] as const;
+    });
+    expect(
+      contrast(new Map(colors), "--card-border", "--lane"),
+      colorScheme,
+    ).toBeGreaterThanOrEqual(3);
+  }
+});
 
 test("the Display menu switches layout, grouping, ordering and the priority and assignee properties; the list leaves out empty groups and the board keeps every status; the options come back after a reload and in another browser", async ({
   page,
@@ -550,7 +774,7 @@ test("a Display change made offline applies to the open page only, and the menu 
   await expect(page.getByRole("region", { name: "Backlog" })).toBeVisible();
 });
 
-test("an empty project says so, an empty board column keeps its heading, and a failed load shows an error with Try again instead of an empty list", async ({
+test("an empty project opens New task with the project selected, an empty board column keeps its heading, and a failed load shows an error with Try again instead of an empty list", async ({
   page,
 }) => {
   const { api } = await workspace();
@@ -562,6 +786,15 @@ test("an empty project says so, an empty board column keeps its heading, and a f
   await expect(
     page.getByRole("button", { name: "New task", exact: true }),
   ).toBeVisible();
+  const create = page.getByRole("button", { name: "Create task", exact: true });
+  await expect(create).toBeVisible();
+  await create.click();
+  const dialog = page.getByRole("dialog", { name: "New task", exact: true });
+  await expect(dialog.getByLabel("Project", { exact: true })).toHaveValue(
+    empty.id,
+  );
+  await page.keyboard.press("Escape");
+  await expect(create).toBeFocused();
 
   const project = await newProject(api, "Pantry");
   await join(api, project, reader);
@@ -595,6 +828,7 @@ test("an empty project says so, an empty board column keeps its heading, and a f
     timeout: 15_000,
   });
   await expect(page.getByText("No tasks yet")).toHaveCount(0);
+  await expect(create).toHaveCount(0);
   await page.unrouteAll({ behavior: "ignoreErrors" });
   await page.getByRole("button", { name: "Try again" }).click();
   await expect(page.getByRole("link", { name: jar.identifier })).toBeVisible();
