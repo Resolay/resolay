@@ -49,6 +49,16 @@ const validBodies: Record<string, unknown> = {
   resetUserTotp: undefined,
   getAuthPolicy: undefined,
   updateAuthPolicy: { passwordSignIn: true },
+  getOAuthClientPolicy: undefined,
+  listAdminOAuthClients: undefined,
+  registerAdminOAuthClient: {
+    name: "Test client",
+    redirectUris: ["https://client.example.test/callback"],
+    tokenEndpointAuthMethod: "none",
+  },
+  getAdminOAuthClient: undefined,
+  updateAdminOAuthClient: { disabled: true },
+  rotateAdminOAuthClientSecret: undefined,
   updateWorkspace: { name: "Renamed" },
   listWebhooks: undefined,
   createWebhook: { url: "https://services.example.test/resolay" },
@@ -224,6 +234,15 @@ test("REST enforces each admin and webhook route's scope, and session-only route
   });
   expect(pending.status).toBe(201);
   const inviteId = CreatedInvite.parse(pending.body).id;
+  const oauthClient = await send(app, "POST", "/api/v1/admin/oauth-clients", {
+    as: admin,
+    body: {
+      ...(validBodies.registerAdminOAuthClient as object),
+      tokenEndpointAuthMethod: "client_secret_basic",
+    },
+  });
+  expect(oauthClient.status).toBe(201);
+  const oauthClientId = (oauthClient.body as { id: string }).id;
 
   const routes = adminRoutes.toSorted(
     (a, b) => Number(a.method === "delete") - Number(b.method === "delete"),
@@ -235,10 +254,14 @@ test("REST enforces each admin and webhook route's scope, and session-only route
     agents: coder.id,
     webhooks: webhookId,
   };
+  const resourceIdOf = (path: string) =>
+    path.startsWith("/api/v1/admin/oauth-clients/")
+      ? oauthClientId
+      : (resourceIds[path.split("/")[3] ?? ""] ?? "");
   for (const { method, path, operationId } of routes) {
     const webhookRoute = path.startsWith("/api/v1/webhooks");
     const target = path
-      .replace("{id}", resourceIds[path.split("/")[3] ?? ""] ?? "")
+      .replace("{id}", resourceIdOf(path))
       .replace("{tokenId}", randomUUID());
     const body = validBodies[operationId];
     const denied = await send(app, method.toUpperCase(), target, {
@@ -1129,7 +1152,7 @@ test("forwarded MCP project labels support create, update, and delete, and proje
   });
 }, 30_000);
 
-test("member sessions, member keys, and agents get route-specific refusals on administrative routes", async () => {
+test("member sessions, member keys, admin keys without admin, and agents get route-specific refusals on administrative routes", async () => {
   const workspace = await setUpWorkspace();
   const mia = await addUser(workspace, "mia");
   const coder = await addAgent(workspace, "coder");
@@ -1138,6 +1161,11 @@ test("member sessions, member keys, and agents get route-specific refusals on ad
     "member token": await personalToken(workspace, mia.credentials, [
       ...scopesHeldBy("member"),
     ]),
+    "admin token without admin scope": await personalToken(
+      workspace,
+      workspace.admin,
+      ["read"],
+    ),
     "agent token": await agentToken(workspace, coder, [
       ...scopesHeldBy("agent"),
     ]),

@@ -7,7 +7,6 @@ import {
   eq,
   inArray,
   isNotNull,
-  isNull,
   lt,
   lte,
   not,
@@ -44,7 +43,13 @@ import {
   consentLifetimeMinutes,
   type PendingAuthorization,
 } from "./authorization.ts";
-import { clientSummaryOf } from "./clients.ts";
+import {
+  clientSummaryOf,
+  findClient,
+  liveGrant,
+  lockClientGrantCreation,
+} from "./clients.ts";
+import { clientAllowed } from "./policy.ts";
 import {
   type PresentedRefresh,
   type RefreshTransition,
@@ -101,9 +106,6 @@ function grantOf({
   return { ...held, access: accessOf(scopes) };
 }
 
-const liveGrant = sql`(EXISTS (SELECT 1 FROM ${oauthCode} WHERE ${oauthCode.grantId} = ${oauthGrant.id} AND ${oauthCode.expiresAt} > now())
-  OR EXISTS (SELECT 1 FROM ${oauthRefreshToken} WHERE ${oauthRefreshToken.grantId} = ${oauthGrant.id} AND ${oauthRefreshToken.expiresAt} > now()))`;
-
 export async function lockGrant(
   tx: Transaction,
   grantId: string,
@@ -151,7 +153,7 @@ async function heldAccess(
 
 type Issuance =
   | { outcome: "issued"; code: string }
-  | { outcome: "signed-out" | "consent-needed" };
+  | { outcome: "signed-out" | "consent-needed" | "client-not-allowed" };
 
 export async function issueCode(
   tx: Transaction,
@@ -164,11 +166,14 @@ export async function issueCode(
   if ((await holdSessionOf(tx, pending.sessionHash, pending.userId)) === null) {
     return { outcome: "signed-out" };
   }
-  if (consent === "held") {
-    const held = await heldAccess(tx, pending);
-    if (held === null || !within(access, held)) {
-      return { outcome: "consent-needed" };
-    }
+  await lockClientGrantCreation(tx, pending.clientId);
+  const held = consent === "held" ? await heldAccess(tx, pending) : null;
+  const client = await findClient(tx, pending.clientId, "share");
+  if (!client || !clientAllowed(client)) {
+    return { outcome: "client-not-allowed" };
+  }
+  if (consent === "held" && (held === null || !within(access, held))) {
+    return { outcome: "consent-needed" };
   }
   const code = await grantWithCode(tx, pending, access, from);
   return { outcome: "issued", code };
@@ -202,7 +207,12 @@ async function grantWithCode(
   await tx
     .update(oauthClient)
     .set({ lastGrantedAt: sql`now()` })
-    .where(eq(oauthClient.id, pending.clientId));
+    .where(
+      and(
+        eq(oauthClient.id, pending.clientId),
+        eq(oauthClient.registration, "dynamic"),
+      ),
+    );
   await audit(tx, {
     action: "oauthAuthorize",
     outcome: "success",
@@ -214,17 +224,25 @@ async function grantWithCode(
   return code;
 }
 
-export async function spendCode(
+export async function lockCodeGrant(
   tx: Transaction,
   code: string,
-): Promise<SpentCode | null> {
-  const codeHash = sha256(code);
+): Promise<HeldGrant | null> {
   const [found] = await tx
     .select({ grantId: oauthCode.grantId })
     .from(oauthCode)
-    .where(eq(oauthCode.codeHash, codeHash));
-  const held = found && (await lockGrant(tx, found.grantId));
+    .where(eq(oauthCode.codeHash, sha256(code)));
+  return found ? lockGrant(tx, found.grantId) : null;
+}
+
+export async function spendCode(
+  tx: Transaction,
+  code: string,
+  held?: HeldGrant | null,
+): Promise<SpentCode | null> {
+  held = held === undefined ? await lockCodeGrant(tx, code) : held;
   if (!held) return null;
+  const codeHash = sha256(code);
   const [spent] = await tx
     .delete(oauthCode)
     .where(eq(oauthCode.codeHash, codeHash))
@@ -365,7 +383,11 @@ export async function grantsOfPerson(
   const rows = await db
     .select({
       id: oauthGrant.id,
-      client: { id: oauthClient.id, name: oauthClient.name },
+      client: {
+        id: oauthClient.id,
+        name: oauthClient.name,
+        registration: oauthClient.registration,
+      },
       resource: oauthGrant.resource,
       scopes: oauthGrant.scopes,
       createdAt: oauthGrant.createdAt,
@@ -460,15 +482,18 @@ export async function pruneOAuthSignIn(db: Queryable): Promise<void> {
         sql`NOT EXISTS (SELECT 1 FROM ${oauthGrant} WHERE ${oauthGrant.clientId} = ${oauthClient.id})`,
         or(
           and(
-            isNull(oauthClient.metadataExpiresAt),
+            eq(oauthClient.registration, "dynamic"),
             lt(
               sql`coalesce(${oauthClient.lastGrantedAt}, ${oauthClient.createdAt})`,
               sql`now() - make_interval(days => ${unusedRegisteredClientDays})`,
             ),
           ),
-          lt(
-            oauthClient.metadataExpiresAt,
-            sql`now() - make_interval(mins => ${consentLifetimeMinutes})`,
+          and(
+            eq(oauthClient.registration, "document"),
+            lt(
+              oauthClient.metadataExpiresAt,
+              sql`now() - make_interval(mins => ${consentLifetimeMinutes})`,
+            ),
           ),
         ),
       ),

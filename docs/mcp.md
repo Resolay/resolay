@@ -102,7 +102,7 @@ The page is skipped when the person already holds a grant of the same client on 
 
 #### Redirect URIs
 
-A client's redirect URI is `https`, `http` on `127.0.0.1`, `[::1]`, or `localhost` with any port, or a private-use scheme with a dot, such as `com.example.app:/callback`. It never has a fragment, and its query never names `code`, `state`, `iss`, `error`, `error_description`, or `error_uri`: Resolay adds those to the redirect URI's own query, which it keeps as the client encoded it. Registration refuses such a redirect URI with `400 invalid_redirect_uri`, and a metadata document that lists one shows an error page. The authorization request must name one of the client's redirect URIs exactly, except that the port of an `http` redirect URI on `127.0.0.1`, `[::1]`, or `localhost` is not compared, as RFC 8252 asks for loopback redirects: a client registered with `http://127.0.0.1/callback` or `http://127.0.0.1:80/callback` can ask for `http://127.0.0.1:53111/callback`. The rest is compared as written, so `http://localhost:53111/callback` does not match either. The token request must then name the redirect URI the authorization request named, port included. Until the client and the redirect URI check out, an error shows a page in the browser and never redirects.
+A client's redirect URI is `https`, `http` on `127.0.0.1`, `[::1]`, or `localhost` with any port, or a private-use scheme with a dot, such as `com.example.app:/callback`. It never has a fragment, and its query never names `code`, `state`, `iss`, `error`, `error_description`, or `error_uri`: Resolay adds those to the redirect URI's own query, which it keeps as the client encoded it. Dynamic registration refuses such a redirect URI with `400 invalid_redirect_uri`. Admin registration reports a validation error on the redirect URI field. A metadata document that lists one shows an error page. The authorization request must name one of the client's redirect URIs exactly, except that for self-registered clients and metadata document clients the port of an `http` redirect URI on `127.0.0.1`, `[::1]`, or `localhost` is not compared, as RFC 8252 asks for loopback redirects: a client registered with `http://127.0.0.1/callback` or `http://127.0.0.1:80/callback` can ask for `http://127.0.0.1:53111/callback`. The rest is compared as written, so `http://localhost:53111/callback` does not match either. The token request must then name the redirect URI the authorization request named, port included. Until the client and the redirect URI check out, an error shows a page in the browser and never redirects.
 
 #### Tokens of a grant
 
@@ -135,11 +135,19 @@ The document's `client_id` must equal its URL, its `redirect_uris` must contain 
 
 #### Registration
 
-With `RESOLAY_OAUTH_CLIENT_REGISTRATION=on`, the server serves dynamic client registration at `POST /oauth/register` and names it in the authorization server metadata. The setting is `off` by default, and then the route answers `404`.
+Dynamic client registration is deprecated in the MCP authorization specification revision 2026-07-28. MCP clients of that revision use a client ID metadata document, which needs no registration. For older clients, the server serves dynamic client registration at `POST /oauth/register`, and names it in the authorization server metadata, while it runs with `RESOLAY_OAUTH_CLIENT_REGISTRATION=on`. The variable is `off` by default, and then the route answers `404`. To change it, set or remove the variable and restart the server. Settings > API > OAuth clients shows whether registration is on, and cannot change it.
 
 Registration takes no credential. Turning it on lets anyone who reaches the server register a client. A registered client still needs a person to sign in and approve it, and the consent page shows `registered` for it. A registered client with no grant is deleted 30 days after it registered or was last granted.
 
 A client registers without a secret, as a public client, or with `client_secret_basic` or `client_secret_post` and gets an `rss_…` secret once. Every registered client has the `authorization_code` and `refresh_token` grants and the `code` response type. A registration that sends `grant_types` or `response_types` must name exactly those, in any order, or it gets `400 invalid_client_metadata`. The answer names both grants and `code`.
+
+#### Clients registered by an admin
+
+In **Settings > API > OAuth clients**, choose **New OAuth client** and enter a name and the exact redirect URIs. Choose **Public** for a client on a person's device or in a browser, or **Confidential** for a client on a server that can store a secret. A confidential client uses the **Authorization header** (`client_secret_basic`) by default or the **Request body** (`client_secret_post`). Copy the client ID and, for a confidential client, the secret shown after registration. People sign in and approve the connection with PKCE. The consent page shows **registered by an admin**.
+
+A public client's ID is not a secret. Anyone can send it, so it does not prove which app is calling. The redirect URIs decide where an approval goes. HTTPS sends the approval to the named host. A loopback or app-scheme redirect URI reaches any app on the person's device that handles it. A confidential client authenticates with its secret at the token endpoint.
+
+**Disable client** ends all connections made with that client. Its authorization codes, access tokens, and refresh tokens stop working at once. **Enable client** lets people connect again. **Rotate secret** replaces a confidential client's secret immediately and keeps its existing connections. The client needs the new secret for its next refresh. Agent client credentials and personal API keys continue to work.
 
 ### Tokens
 

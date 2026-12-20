@@ -51,6 +51,11 @@ import {
 } from "./screens/my-tasks.tsx";
 import { NotFound } from "./screens/not-found.tsx";
 import { NotificationsScreen } from "./screens/notifications.tsx";
+import {
+  loadOAuthClient,
+  OAuthClientScreen,
+  OAuthClientSettings,
+} from "./screens/oauth-clients.tsx";
 import { OAuthConsentScreen } from "./screens/oauth-consent.tsx";
 import { loadProject, ProjectScreen } from "./screens/project.tsx";
 import {
@@ -390,8 +395,14 @@ const workspaceSecurityRoute = createRoute({
   component: WorkspaceSecurityScreen,
 });
 
-const apiSettingsRoute = createRoute({
+const apiSettingsLayout = createRoute({
   getParentRoute: () => settingsRoute,
+  id: "api-settings",
+  component: OAuthClientSettings,
+});
+
+const apiSettingsRoute = createRoute({
+  getParentRoute: () => apiSettingsLayout,
   path: "/settings/api",
   loader: ({ context: { queryClient } }) => loadApiSettings(queryClient),
   component: ApiSettingsScreen,
@@ -423,6 +434,16 @@ const auditLogRoute = createRoute({
     loadAuditLog(queryClient, deps.search),
   component: function AuditLogRoute() {
     return <AuditLogScreen search={auditLogRoute.useSearch()} />;
+  },
+});
+
+const oauthClientRoute = createRoute({
+  getParentRoute: () => apiSettingsLayout,
+  path: "/settings/api/oauth-clients/$id",
+  loader: ({ context: { queryClient }, params }) =>
+    loadOAuthClient(queryClient, params.id),
+  component: function OAuthClientRoute() {
+    return <OAuthClientScreen id={oauthClientRoute.useParams().id} />;
   },
 });
 
@@ -484,7 +505,7 @@ const routeTree = rootRoute.addChildren([
       workspaceSettingsRoute,
       membersRoute,
       workspaceSecurityRoute,
-      apiSettingsRoute,
+      apiSettingsLayout.addChildren([apiSettingsRoute, oauthClientRoute]),
       webhookRoute,
       applicationsRoute,
       agentRoute,

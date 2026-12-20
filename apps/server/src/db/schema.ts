@@ -230,6 +230,9 @@ export const oauthClientAuthMethods = [
 
 export type OAuthClientAuthMethod = (typeof oauthClientAuthMethods)[number];
 
+const oauthClientRegistrations = ["document", "dynamic", "admin"] as const;
+export type OAuthClientSource = (typeof oauthClientRegistrations)[number];
+
 export const oauthClient = pgTable(
   "oauth_client",
   {
@@ -239,6 +242,9 @@ export const oauthClient = pgTable(
     authMethod: text().notNull().$type<OAuthClientAuthMethod>(),
     secretHash: bytea().unique("oauth_client_secret_hash_unique"),
     metadataExpiresAt: instant(),
+    registration: text().notNull().$type<OAuthClientSource>(),
+    createdBy: uuid().references(() => actor.id),
+    disabledAt: instant(),
     createdAt: instant().notNull().defaultNow(),
     lastGrantedAt: instant(),
   },
@@ -250,6 +256,22 @@ export const oauthClient = pgTable(
     check(
       "oauth_client_secret_unless_public",
       sql`(${table.authMethod} = 'none') = (${table.secretHash} IS NULL)`,
+    ),
+    check(
+      "oauth_client_registration",
+      sql`${table.registration} IN (${literalList(oauthClientRegistrations)})`,
+    ),
+    check(
+      "oauth_client_document_expires",
+      sql`(${table.registration} = 'document') = (${table.metadataExpiresAt} IS NOT NULL)`,
+    ),
+    check(
+      "oauth_client_admin_creator",
+      sql`(${table.registration} = 'admin') = (${table.createdBy} IS NOT NULL)`,
+    ),
+    check(
+      "oauth_client_only_admin_disabled",
+      sql`${table.disabledAt} IS NULL OR ${table.registration} = 'admin'`,
     ),
     check(
       "oauth_client_metadata_document_is_public",

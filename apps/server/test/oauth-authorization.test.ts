@@ -329,7 +329,7 @@ describe("client registration", () => {
   );
 
   test("with registration off, POST /oauth/register answers 404 and stores no client", async () => {
-    const { workspace } = await team();
+    const workspace = await setUpWorkspace();
     const sent = await register(workspace.app);
     expect(sent.status).toBe(404);
     expect(await count(workspace, "oauth_client")).toBe(0);
@@ -715,7 +715,12 @@ describe("the consent page and the decision", () => {
       );
       expect(sent.status).toBe(200);
       expect(OAuthConsent.parse(sent.body)).toEqual({
-        client: { id: client.client_id, name: "Test client", host: null },
+        client: {
+          id: client.client_id,
+          name: "Test client",
+          host: null,
+          registeredByAdmin: false,
+        },
         redirectHost: "127.0.0.1:33418",
         redirectAppScheme: null,
         loopbackRedirect: true,
@@ -1132,6 +1137,7 @@ describe("an authorization end to end", () => {
       id: document.url,
       name: "Test client",
       host: new URL(document.url).host,
+      registeredByAdmin: false,
     });
     const tokens = await signedIn(app, mia.credentials, document.url);
     expect(await whoami(app, "/mcp", tokens.access_token)).toMatchObject({
@@ -2109,9 +2115,9 @@ describe("beside MCP clients", () => {
       [recent.client_id],
     );
     await workspace.pool.query(
-      `INSERT INTO oauth_client (id, name, redirect_uris, auth_method, metadata_expires_at) VALUES
-        ('https://old.example.test/client.json', 'Old', '{${redirectUri}}', 'none', now() - interval '11 minutes'),
-        ('https://new.example.test/client.json', 'New', '{${redirectUri}}', 'none', now() - interval '1 minute')`,
+      `INSERT INTO oauth_client (id, name, redirect_uris, auth_method, registration, metadata_expires_at) VALUES
+        ('https://old.example.test/client.json', 'Old', '{${redirectUri}}', 'none', 'document', now() - interval '11 minutes'),
+        ('https://new.example.test/client.json', 'New', '{${redirectUri}}', 'none', 'document', now() - interval '1 minute')`,
     );
     await pruneExpired(database(workspace.pool));
     expect(

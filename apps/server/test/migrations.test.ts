@@ -1228,3 +1228,35 @@ test("the grant last use migration gives each existing grant the latest use of i
     { id: unused, last_used_at: null },
   ]);
 });
+
+test("the OAuth client migration preserves dynamic and metadata document registrations", async () => {
+  const { pool } = await createDatabase("empty");
+  const db = drizzle({ client: pool });
+  await migrate(db, {
+    migrationsFolder: migrationsUpTo("0031_oauth_grant_last_used"),
+  });
+  await pool.query(`
+    INSERT INTO oauth_client (id, name, redirect_uris, auth_method, metadata_expires_at)
+    VALUES
+      ('00000000000000000000000000000001', 'Dynamic', '{https://client.example.test/callback}', 'none', NULL),
+      ('https://client.example.test/metadata', 'Document', '{https://client.example.test/callback}', 'none', now())
+  `);
+  await migrate(db, { migrationsFolder });
+  const { rows } = await pool.query(
+    "SELECT name, registration, created_by, disabled_at FROM oauth_client ORDER BY name",
+  );
+  expect(rows).toEqual([
+    {
+      name: "Document",
+      registration: "document",
+      created_by: null,
+      disabled_at: null,
+    },
+    {
+      name: "Dynamic",
+      registration: "dynamic",
+      created_by: null,
+      disabled_at: null,
+    },
+  ]);
+});
