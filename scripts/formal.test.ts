@@ -321,7 +321,9 @@ describe("formal witness arguments and state", () => {
       [
         "startDeliverySearch(3)",
         "claimDelivery(0)",
-        "renewDelivery(0)",
+        "beginRenewal(0)",
+        "renewDelivery(0,false)",
+        "checkBeforeSetup(0)",
         "checkSendBudget(0)",
         "sendDelivery(0)",
         'receiveResponse(0,"failed")',
@@ -329,9 +331,9 @@ describe("formal witness arguments and state", () => {
       ],
       [],
       [
-        '/\\ deliveries = <<[seq |-> 3, state |-> "pending", nextAttemptAt |-> 3, attempt |-> 0]>>',
+        '/\\ deliveries = <<[seq |-> 3, state |-> "pending", nextAttemptAt |-> 5, attempt |-> 0]>>',
         "/\\ deliverySearch = 3",
-        '/\\ claims = <<[token |-> 3, outcome |-> "failed"], Null>>',
+        '/\\ claims = <<[token |-> 5, outcome |-> "failed"], Null>>',
       ],
     );
     expect(

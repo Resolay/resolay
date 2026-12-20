@@ -47,7 +47,9 @@ export const inventory = {
       "startDeliverySearch",
       "replayDelivery",
       "claimDelivery",
+      "beginRenewal",
       "renewDelivery",
+      "checkBeforeSetup",
       "checkSendBudget",
       "sendDelivery",
       "receiveResponse",
@@ -66,6 +68,7 @@ export const inventory = {
       "noCommittedEventLost",
       "predecessorsMatchCommittedEvents",
       "failedRenewalPreventsSend",
+      "sendApprovalPreservesLeaseReserve",
       "staleOutcomePreservesCurrentClaim",
       "failedDeliveryReturnsToRetry",
       "acknowledgedDeliveryIsRecorded",
@@ -156,6 +159,7 @@ const eventLogWitnessSearch: Record<
   notRefusedRenewalReached: "first-replay",
   notSendAfterRenewalExpiryReached: "later-replay",
   notExpiredBudgetRefusedReached: "later-replay",
+  notRenewalBudgetRefusalRetriesReached: "first-replay",
   notStaleRecordReached: "first-replay",
   notExpiryDuringHttpReached: "first-replay",
   notRetryReached: "first-replay",
@@ -291,13 +295,16 @@ function arrivalRows(before: Step, last: Step) {
   };
 }
 
-const initialClaim = "startDeliverySearch(*) claimDelivery(0) renewDelivery(0)";
-const initialSend = `${initialClaim} checkSendBudget(0) sendDelivery(0)`;
-const nextSend =
-  "claimDelivery(1) renewDelivery(1) checkSendBudget(1) sendDelivery(1)";
+const firstClaim = "startDeliverySearch(*) claimDelivery(0) beginRenewal(0)";
+const initialSetup = `${firstClaim} renewDelivery(0,false) checkBeforeSetup(0)`;
+const firstWrite = "checkSendBudget(0) sendDelivery(0)";
+const initialSend = `${initialSetup} ${firstWrite}`;
+const nextSetup =
+  "claimDelivery(1) beginRenewal(1) renewDelivery(1,false) checkBeforeSetup(1)";
+const nextSend = `${nextSetup} checkSendBudget(1) sendDelivery(1)`;
 const staleInterleaving = `${initialSend} expireClaim(0) ${nextSend} recordDelivery(0)`;
 const expiredBeforeRenewal =
-  "startDeliverySearch(*) claimDelivery(0) expireClaim(0) renewDelivery(0)";
+  "startDeliverySearch(*) claimDelivery(0) expireClaim(0) renewDelivery(0,false)";
 const retry = `${initialSend} receiveResponse(0,"failed") recordDelivery(0) makeRetryDue ${nextSend}`;
 const expiredWorkerSendsSecond = [
   valueIs("sent", 1, 0, "worker"),
@@ -551,14 +558,14 @@ export const checks = {
   "formal/mutants/event-log-no-predecessor-header.tla.ts": mutant(
     "event-log",
     "predecessorsMatchCommittedEvents",
-    "startDeliverySearch(3) beginFanOut commitFanOut beginFanOut commitFanOut claimDelivery(0) renewDelivery(0) checkSendBudget(0) sendDelivery(0)",
+    `startDeliverySearch(3) beginFanOut commitFanOut beginFanOut commitFanOut claimDelivery(0) beginRenewal(0) renewDelivery(0,false) checkBeforeSetup(0) ${firstWrite}`,
     valueIs("claims", "1", 0, "prevSeq"),
     lastWire("prevSeq", null),
   ),
   "formal/mutants/event-log-replay-zero-predecessor.tla.ts": mutant(
     "event-log",
     "predecessorsMatchCommittedEvents",
-    "startDeliverySearch(*) replayDelivery claimDelivery(0) renewDelivery(0) checkSendBudget(0) sendDelivery(0)",
+    `startDeliverySearch(*) replayDelivery claimDelivery(0) beginRenewal(0) renewDelivery(0,false) checkBeforeSetup(0) ${firstWrite}`,
     valueIs("claims", null, 0, "prevSeq"),
     lastWire("prevSeq", "0"),
   ),
@@ -615,8 +622,29 @@ export const checks = {
   "formal/mutants/event-log-skip-send-budget-check.tla.ts": mutant(
     "event-log",
     "deliveredOnlyWithRetry",
-    `${initialClaim} expireClaim(0) claimDelivery(1) renewDelivery(1) sendDelivery(1) sendDelivery(0)`,
+    `${initialSetup} expireClaim(0) ${nextSetup} sendDelivery(1) sendDelivery(0)`,
     ...expiredWorkerSendsSecond,
+  ),
+  "formal/mutants/event-log-start-budget-after-renewal.tla.ts": mutant(
+    "event-log",
+    "sendApprovalPreservesLeaseReserve",
+    `${firstClaim} renewDelivery(0,true) checkBeforeSetup(0) spendSendBudget(0) checkSendBudget(0)`,
+    valueIs("claims", "budget-approved", 0, "phase"),
+    valueIs("liveOwner", 0),
+    valueIs("sent", []),
+    describes(
+      "a live claim is approved inside the lease reserve after the deadline shifted past the start of renewal",
+      (last, _before, steps) => {
+        const start = steps.find(({ name }) => name === "beginRenewal");
+        const claims = field(last, "claims");
+        return (
+          Number(at(field(start, "claims"), 0, "sendDeadline")) <
+            Number(field(last, "now")) &&
+          Number(at(claims, 0, "sendDeadline")) > Number(field(last, "now")) &&
+          Number(at(claims, 0, "token")) - Number(field(last, "now")) === 1
+        );
+      },
+    ),
   ),
 
   "formal/mutants/graph-no-advisory-lock.tla.ts": mutant(
@@ -819,7 +847,7 @@ export const checks = {
   "formal/coverage/event-log-first-send.tla.ts": cover(
     "event-log",
     "FirstSend",
-    "startDeliverySearch(1) beginFanOut commitFanOut claimDelivery(0) renewDelivery(0) checkSendBudget(0) sendDelivery(0)",
+    `startDeliverySearch(1) beginFanOut commitFanOut claimDelivery(0) beginRenewal(0) renewDelivery(0,false) checkBeforeSetup(0) ${firstWrite}`,
     lastWire("prevSeq", "0"),
     lastWire("id", "event-1"),
   ),
@@ -835,7 +863,7 @@ export const checks = {
     ...cover(
       "event-log",
       "SendAfterRenewalExpiry",
-      `${initialClaim} checkSendBudget(0) pauseBeyondMargin(0) sendDelivery(0)`,
+      `${initialSetup} checkSendBudget(0) pauseBeyondMargin(0) sendDelivery(0)`,
       lastWire("expiredAtSend", true),
       valueIs("renewed", true, 0),
       valueIs("liveOwner", null),
@@ -845,15 +873,50 @@ export const checks = {
   "formal/coverage/event-log-expired-budget-refused.tla.ts": cover(
     "event-log",
     "ExpiredBudgetRefused",
-    `${initialClaim} expireClaim(0) checkSendBudget(0) destroyUnwrittenRequest(0) handleSendRefusal(0) recordDelivery(0)`,
+    `${initialSetup} expireClaim(0) checkSendBudget(0) destroyUnwrittenRequest(0) handleSendRefusal(0) recordDelivery(0)`,
     valueIs("claims", "recorded", 0, "phase"),
     valueIs("claims", "failed", 0, "outcome"),
     valueIs("expired", true, 0),
     valueIs("renewed", true, 0),
+    valueIs("claims", true, 0, "setupStarted"),
     valueIs("sent", []),
     valueIs("liveOwner", null),
     claimed,
     unchangedClaim,
+  ),
+  "formal/coverage/event-log-renewal-budget-refusal-retries.tla.ts": cover(
+    "event-log",
+    "RenewalBudgetRefusalRetries",
+    `${firstClaim} renewDelivery(0,true) checkBeforeSetup(0) handleSendRefusal(0) recordDelivery(0)`,
+    valueIs("claims", "recorded", 0, "phase"),
+    valueIs("claims", "failed", 0, "outcome"),
+    valueIs("claims", false, 0, "setupStarted"),
+    valueIs("renewed", true, 0),
+    valueIs("liveOwner", null),
+    valueIs("sent", []),
+    describes(
+      "renewal consumes the fixed budget, and the live owner records attempt 1 with a future retry",
+      (last, before, steps) => {
+        const begin = steps.find(({ name }) => name === "beginRenewal");
+        const refusal = steps.find(({ name }) => name === "checkBeforeSetup");
+        const claims = field(refusal, "claims");
+        const deadline = at(claims, 0, "sendDeadline");
+        return (
+          deadline === at(field(begin, "claims"), 0, "sendDeadline") &&
+          Number(field(begin, "now")) < Number(deadline) &&
+          Number(deadline) <= Number(field(refusal, "now")) &&
+          Number(field(refusal, "now")) < Number(at(claims, 0, "token")) &&
+          at(claims, 0, "phase") === "setup-refused" &&
+          field(refusal, "liveOwner") === 0 &&
+          field(before, "liveOwner") === 0 &&
+          at(rowOf(before), "attempt") === 0 &&
+          at(rowOf(last), "state") === "pending" &&
+          at(rowOf(last), "attempt") === 1 &&
+          Number(at(rowOf(last), "nextAttemptAt")) >
+            Number(at(claims, 0, "token"))
+        );
+      },
+    ),
   ),
   "formal/coverage/event-log-stale-record.tla.ts": cover(
     "event-log",
@@ -900,7 +963,7 @@ export const checks = {
   "formal/coverage/event-log-replay-before-fanout.tla.ts": cover(
     "event-log",
     "ReplayBeforeFanOut",
-    "startDeliverySearch(*) replayDelivery beginFanOut commitFanOut claimDelivery(0) renewDelivery(0) checkSendBudget(0) sendDelivery(0)",
+    `startDeliverySearch(*) replayDelivery beginFanOut commitFanOut claimDelivery(0) beginRenewal(0) renewDelivery(0,false) checkBeforeSetup(0) ${firstWrite}`,
     lastWire("prevSeq", null),
     describes(
       "fan-out retained the replay row's null predecessor",
@@ -1040,7 +1103,7 @@ export const checks = {
       "counterexample",
       "event-log",
       "deliveredOnlyWithRetry",
-      `${initialClaim} checkSendBudget(0) pauseBeyondMargin(0) ${nextSend} sendDelivery(0)`,
+      `${initialSetup} checkSendBudget(0) pauseBeyondMargin(0) ${nextSend} sendDelivery(0)`,
       ...expiredWorkerSendsSecond,
     ),
     allowPauseBeyondMargin: true,
