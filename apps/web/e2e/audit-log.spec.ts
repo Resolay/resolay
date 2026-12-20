@@ -1,12 +1,18 @@
 import { randomUUID } from "node:crypto";
-import { expect, type Locator, type Page, test } from "@playwright/test";
 import { type Project, updateUserRoute } from "@resolay/schema";
 import type { Client } from "@resolay/sdk";
 import { signedInApi } from "./api.ts";
-import { admin } from "./instance.ts";
+import { admin, anAddressOfItsOwn } from "./instance.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, type Reader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
+import {
+  expect,
+  fetchFromItsOwnAddress,
+  type Locator,
+  type Page,
+  test,
+} from "./test.ts";
 import { openSettings } from "./workspace-menu.ts";
 
 async function newAdmin(api: Client, project: Project): Promise<Reader> {
@@ -86,7 +92,7 @@ test("an admin sees six fractional digits and a visible muted time alongside ent
   await expect(cellOf(roleChange, "Actor")).toContainText(
     changer.user.displayName,
   );
-  await expect(cellOf(roleChange, "IP")).toHaveText(/^(::ffff:)?127\.0\.0\.1$/);
+  await expect(cellOf(roleChange, "IP")).toHaveText(anAddressOfItsOwn);
   const changeMetadata = cellOf(roleChange, "Metadata");
   await expect(
     changeMetadata.getByText("Success", { exact: true }),
@@ -369,8 +375,8 @@ test("Load more retries a temporary error and focuses and announces rows added o
 async function mockFirstPageWithCursor(page: Page) {
   await page.route("**/api/v1/audit-entries**", async (route) => {
     const url = new URL(route.request().url());
-    if (url.searchParams.has("cursor")) return route.continue();
-    const response = await route.fetch();
+    if (url.searchParams.has("cursor")) return route.fallback();
+    const response = await fetchFromItsOwnAddress(route, page.context());
     const body = await response.json();
     await route.fulfill({
       response,
@@ -399,7 +405,7 @@ test("the last Load more page focuses the first added row and announces its coun
       });
       return;
     }
-    const response = await route.fetch();
+    const response = await fetchFromItsOwnAddress(route, page.context());
     const body = await response.json();
     firstEntry = body.data[0];
     await route.fulfill({
@@ -489,7 +495,7 @@ test("quick type toggles use the latest URL while requests are slow", async ({
   await openAuditLog(page);
   await page.route("**/api/v1/audit-entries**", async (route) => {
     await new Promise((resolve) => setTimeout(resolve, 1000));
-    await route.continue();
+    await route.fallback();
   });
   await page.getByRole("button", { name: /^Type / }).click();
   const menu = page.getByRole("menu", { name: "Type" });

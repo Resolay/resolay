@@ -1,12 +1,5 @@
 import { randomBytes } from "node:crypto";
 import {
-  type BrowserContext,
-  expect,
-  type Page,
-  type Route,
-  test,
-} from "@playwright/test";
-import {
   createCommentRoute,
   createProjectRoute,
   createTaskRoute,
@@ -20,6 +13,13 @@ import { signedInApi } from "./api.ts";
 import { admin, serverUrl } from "./instance.ts";
 import { newReader, type Reader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
+import {
+  type BrowserContext,
+  expect,
+  type Page,
+  type Route,
+  test,
+} from "./test.ts";
 import { openWorkspaceMenu } from "./workspace-menu.ts";
 
 const offlineMessage = "You're offline. Showing saved data.";
@@ -652,7 +652,7 @@ test.describe("when the worker's own requests fail", () => {
         writesThatLeftThePage.push(request.url());
       } else if (!savedByTheWorker) {
         await untilTheNetworkIsBack;
-        await route.continue();
+        await route.fallback();
         return;
       }
       await route.abort("internetdisconnected");

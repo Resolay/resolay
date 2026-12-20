@@ -1,7 +1,7 @@
 import { mkdir, rmdir } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { test } from "@playwright/test";
+import { test } from "./test.ts";
 
 function isHeldElsewhere(error: unknown): boolean {
   return (error as NodeJS.ErrnoException).code === "EEXIST";

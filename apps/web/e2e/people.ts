@@ -9,7 +9,7 @@ import {
 } from "@resolay/schema";
 import { type Client, createClient } from "@resolay/sdk";
 import { signedInApi } from "./api.ts";
-import { admin, serverUrl } from "./instance.ts";
+import { admin, forwardedFor, ownAddress, serverUrl } from "./instance.ts";
 
 export type Reader = {
   user: User;
@@ -17,14 +17,17 @@ export type Reader = {
   credentials: { email: string; password: string };
 };
 
-const fromTheApp = createClient({
-  baseUrl: serverUrl.origin,
-  fetch: (input, init) => {
-    const headers = new Headers(init?.headers);
-    headers.set("origin", serverUrl.origin);
-    return fetch(input, { ...init, headers });
-  },
-});
+function fromTheApp(address: string): Client {
+  return createClient({
+    baseUrl: serverUrl.origin,
+    fetch: (input, init) => {
+      const headers = new Headers(init?.headers);
+      headers.set("origin", serverUrl.origin);
+      headers.set(forwardedFor, address);
+      return fetch(input, { ...init, headers });
+    },
+  });
+}
 
 export async function workspace() {
   const api = await signedInApi(admin);
@@ -49,7 +52,8 @@ export async function newReader(
     "token",
   );
   if (token === null) throw new Error("An invite URL carries its token");
-  const user = await fromTheApp.request(acceptInviteRoute, {
+  const address = ownAddress();
+  const user = await fromTheApp(address).request(acceptInviteRoute, {
     params: { token },
     body: {
       handle: `reader-${suffix}`,
@@ -61,5 +65,5 @@ export async function newReader(
     params: { key: project.key, actorId: user.id },
     body: { role: "member" },
   });
-  return { user, api: await signedInApi(credentials), credentials };
+  return { user, api: await signedInApi(credentials, address), credentials };
 }

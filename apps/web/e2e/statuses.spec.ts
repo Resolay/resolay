@@ -1,5 +1,4 @@
 import { randomBytes } from "node:crypto";
-import { expect, type Page, test } from "@playwright/test";
 import {
   createProjectRoute,
   createTaskRoute,
@@ -11,6 +10,7 @@ import type { Client } from "@resolay/sdk";
 import { signedInApi } from "./api.ts";
 import { admin } from "./instance.ts";
 import { signIn } from "./sign-in.ts";
+import { expect, type Page, test } from "./test.ts";
 
 async function newProject(api: Client): Promise<Project> {
   const key = `S${randomBytes(3).toString("hex").toUpperCase()}`;

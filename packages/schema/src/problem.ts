@@ -161,6 +161,7 @@ export const problemCatalog = {
     status: 429,
     title: "Too many attempts in a short time",
   },
+  "rate-limited": { status: 429, title: "Too many requests" },
   internal: { status: 500, title: "Internal server error" },
   "sso-provider-unavailable": {
     status: 502,

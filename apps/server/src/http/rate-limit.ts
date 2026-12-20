@@ -1,0 +1,185 @@
+import { and, inArray, lte, type SQL, sql } from "drizzle-orm";
+import type { Context } from "hono";
+import { type Database, one, type Queryable } from "../db/client.ts";
+import { failureLimitAddress, rateLimitBucket } from "../db/schema.ts";
+import type { AppEnv, Caller } from "./caller.ts";
+
+export type Clock = () => Date;
+
+export const requestsPerHour = {
+  human: 2500,
+  agent: 5000,
+  unauthenticated: 600,
+} as const;
+
+export type Bucket = { key: string | SQL; requestsPerHour: number };
+
+const secondsPerHour = 3600;
+
+const roundingTolerance = 1e-6;
+
+export function addressBucket(ip: string | null): Bucket {
+  const address = failureLimitAddress(sql`${ip}::inet`);
+  return {
+    key: sql`'ip:' || coalesce(${address}::text, '')`,
+    requestsPerHour: requestsPerHour.unauthenticated,
+  };
+}
+
+export function bucketOf(
+  caller: Caller | null,
+  ip: string | null,
+): Bucket | null {
+  if (!caller) return addressBucket(ip);
+  switch (caller.credential.kind) {
+    case "session":
+      return null;
+    case "token":
+      return {
+        key: `actor:${caller.actor.id}`,
+        requestsPerHour: requestsPerHour[caller.actor.kind],
+      };
+  }
+}
+
+export type Spend = {
+  limit: number;
+  remaining: number;
+  resetAt: number;
+} & ({ allowed: true } | { allowed: false; retryAfterSeconds: number });
+
+export async function spendRequest(
+  db: Queryable,
+  bucket: Bucket,
+  now: Date,
+): Promise<Spend> {
+  const limit = bucket.requestsPerHour;
+  const at = sql`${now.toISOString()}::timestamptz`;
+  const drained = (row: "b" | "old") => {
+    const stored = sql.raw(row);
+    return sql`greatest(0, ${stored}.level - (greatest(0, extract(epoch FROM ${at} - ${stored}.updated_at)) * ${limit}::int / ${secondsPerHour}::int)::double precision)`;
+  };
+  const fits = (row: "b" | "old") =>
+    sql`${drained(row)} + 1 <= ${limit}::int + ${roundingTolerance}::double precision`;
+  const { rows } = await db.execute<{
+    level: number;
+    levelAt: number;
+    allowed: boolean;
+  }>(sql`
+    INSERT INTO ${rateLimitBucket} AS b (key, level, updated_at)
+    VALUES (${bucket.key}, 1, ${at})
+    ON CONFLICT (key) DO UPDATE
+      SET level = CASE WHEN ${fits("b")} THEN least(${limit}::int, ${drained("b")} + 1) ELSE ${drained("b")} END,
+          updated_at = greatest(b.updated_at, ${at})
+    RETURNING new.level AS level,
+      (extract(epoch FROM new.updated_at) * 1000)::double precision AS "levelAt",
+      (old.key IS NULL OR ${fits("old")}) AS allowed`);
+  const { level, levelAt, allowed } = one(rows);
+  const msPerRequest = (secondsPerHour * 1000) / limit;
+  const roundedUp = (value: number) => Math.ceil(value - roundingTolerance);
+  const resetAt = levelAt + roundedUp(level * msPerRequest);
+  if (allowed) {
+    const remaining = Math.floor(limit - level + roundingTolerance);
+    return { limit, remaining, resetAt, allowed };
+  }
+  const oneFitsAt = levelAt + (level + 1 - limit) * msPerRequest;
+  const retryAfterSeconds = Math.max(
+    1,
+    roundedUp((oneFitsAt - now.getTime()) / 1000),
+  );
+  return { limit, remaining: 0, resetAt, allowed, retryAfterSeconds };
+}
+
+export async function admitRequest(
+  c: Context<AppEnv>,
+  db: Queryable,
+  bucket: Bucket,
+  now: Date,
+): Promise<boolean> {
+  const spend = await spendRequest(db, bucket, now);
+  c.header("x-ratelimit-requests-limit", String(spend.limit));
+  c.header("x-ratelimit-requests-remaining", String(spend.remaining));
+  c.header("x-ratelimit-requests-reset", String(spend.resetAt));
+  if (!spend.allowed) {
+    c.header("retry-after", String(spend.retryAfterSeconds));
+  }
+  return spend.allowed;
+}
+
+export type CountedSurface = "api" | "tokenEndpoint";
+
+const tokenEndpoints = new Set(["/oauth/token", "/oauth/revoke"]);
+
+export function countedSurface(path: string): CountedSurface | null {
+  const normalized = path.toLowerCase().replace(/\/{2,}/g, "/");
+  if (tokenEndpoints.has(normalized)) return "tokenEndpoint";
+  const counted =
+    normalized === "/api/v1" ||
+    normalized.startsWith("/api/v1/") ||
+    normalized.startsWith("/oauth/");
+  return counted ? "api" : null;
+}
+
+const replicaClockMarginMinutes = 5;
+const idleBucketBatch = 20_000;
+const idleBucketPruneIntervalMs = 60_000;
+const fullBatchPauseMs = 1_000;
+
+export async function pruneIdleBuckets(
+  db: Database,
+  now: Date,
+  batch: number = idleBucketBatch,
+): Promise<number> {
+  const idle = lte(
+    rateLimitBucket.updatedAt,
+    sql`${now.toISOString()}::timestamptz - make_interval(hours => 1, mins => ${replicaClockMarginMinutes})`,
+  );
+  const pruned = await db
+    .delete(rateLimitBucket)
+    .where(
+      and(
+        inArray(
+          rateLimitBucket.key,
+          db
+            .select({ key: rateLimitBucket.key })
+            .from(rateLimitBucket)
+            .where(idle)
+            .limit(batch),
+        ),
+        idle,
+      ),
+    )
+    .returning({ key: rateLimitBucket.key });
+  return pruned.length;
+}
+
+export function startPruningIdleBuckets(
+  db: Database,
+  now: Clock,
+  pace: { intervalMs: number; batch: number } = {
+    intervalMs: idleBucketPruneIntervalMs,
+    batch: idleBucketBatch,
+  },
+): () => void {
+  let stopped = false;
+  let timer: NodeJS.Timeout;
+  const pass = async () => {
+    const pruned = await pruneIdleBuckets(db, now(), pace.batch).catch(
+      (error) => {
+        process.stderr.write(`rate limit pruning: ${String(error)}\n`);
+        return 0;
+      },
+    );
+    if (stopped) return;
+    const fullBatch = pruned === pace.batch;
+    timer = setTimeout(
+      pass,
+      fullBatch ? Math.min(fullBatchPauseMs, pace.intervalMs) : pace.intervalMs,
+    );
+  };
+  timer = setTimeout(pass, pace.intervalMs);
+  return () => {
+    stopped = true;
+    clearTimeout(timer);
+  };
+}

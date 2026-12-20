@@ -2,7 +2,6 @@ import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { createServer, type IncomingHttpHeaders } from "node:http";
 import type { AddressInfo } from "node:net";
-import { expect, type Page, test } from "@playwright/test";
 import {
   createAgentRoute,
   createWebhookRoute,
@@ -15,6 +14,7 @@ import { signedInApi } from "./api.ts";
 import { admin } from "./instance.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
+import { expect, type Page, test } from "./test.ts";
 import { openSettings } from "./workspace-menu.ts";
 
 test.use({ permissions: ["clipboard-read", "clipboard-write"] });

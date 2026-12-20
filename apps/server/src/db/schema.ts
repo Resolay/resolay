@@ -43,6 +43,7 @@ import {
   check,
   customType,
   date,
+  doublePrecision,
   foreignKey,
   index,
   inet,
@@ -1311,5 +1312,17 @@ export const pushTestRequest = pgTable(
   },
   (table) => [
     index("push_test_request_user").on(table.userId, table.requestedAt),
+  ],
+);
+
+export const rateLimitBucket = pgTable(
+  "rate_limit_bucket",
+  {
+    key: text().primaryKey(),
+    level: doublePrecision().notNull(),
+    updatedAt: instant().notNull(),
+  },
+  (table) => [
+    check("rate_limit_bucket_level_not_negative", sql`${table.level} >= 0`),
   ],
 );
