@@ -1148,6 +1148,9 @@
           "name": {
             "type": "string"
           },
+          "registeredByAdmin": {
+            "type": "boolean"
+          },
           "host": {
             "type": [
               "string",
@@ -1159,6 +1162,7 @@
         "required": [
           "id",
           "name",
+          "registeredByAdmin",
           "host"
         ]
       },
@@ -1506,6 +1510,192 @@
           "passwordSignIn"
         ]
       },
+      "OAuthClientPolicy": {
+        "type": "object",
+        "properties": {
+          "dynamicRegistration": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "dynamicRegistration"
+        ],
+        "additionalProperties": false
+      },
+      "AdminOAuthClient": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/RegisterAdminOAuthClient"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{32}$"
+              },
+              "disabled": {
+                "type": "boolean"
+              },
+              "createdAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "createdBy": {
+                "$ref": "#/components/schemas/ActorSummary"
+              },
+              "connections": {
+                "type": "object",
+                "properties": {
+                  "grants": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "people": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                },
+                "required": [
+                  "grants",
+                  "people"
+                ]
+              },
+              "lastUsedAt": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              }
+            },
+            "required": [
+              "id",
+              "disabled",
+              "createdAt",
+              "createdBy",
+              "connections",
+              "lastUsedAt"
+            ]
+          }
+        ]
+      },
+      "ActorSummary": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/ActorId"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "human",
+              "agent"
+            ]
+          },
+          "handle": {
+            "$ref": "#/components/schemas/Handle"
+          },
+          "displayName": {
+            "type": "string"
+          },
+          "ownerId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The person who created an agent. Null for a person."
+          },
+          "deactivatedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "handle",
+          "displayName",
+          "ownerId",
+          "deactivatedAt"
+        ]
+      },
+      "RegisterAdminOAuthClient": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "The name the consent page shows.",
+            "example": "Test client"
+          },
+          "redirectUris": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "maxItems": 20,
+            "description": "Exact redirect URIs: HTTPS, HTTP on a loopback host, or a private-use scheme."
+          },
+          "tokenEndpointAuthMethod": {
+            "type": "string",
+            "enum": [
+              "none",
+              "client_secret_basic",
+              "client_secret_post"
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "redirectUris",
+          "tokenEndpointAuthMethod"
+        ]
+      },
+      "CreatedAdminOAuthClient": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/AdminOAuthClient"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "clientSecret": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The confidential client's secret, shown once. A public client has no secret."
+              }
+            },
+            "required": [
+              "clientSecret"
+            ]
+          }
+        ]
+      },
+      "RotatedOAuthClientSecret": {
+        "type": "object",
+        "properties": {
+          "clientId": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{32}$"
+          },
+          "clientSecret": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "clientId",
+          "clientSecret"
+        ]
+      },
       "Workspace": {
         "type": "object",
         "properties": {
@@ -1820,50 +2010,6 @@
           "url"
         ],
         "additionalProperties": false
-      },
-      "ActorSummary": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "$ref": "#/components/schemas/ActorId"
-          },
-          "kind": {
-            "type": "string",
-            "enum": [
-              "human",
-              "agent"
-            ]
-          },
-          "handle": {
-            "$ref": "#/components/schemas/Handle"
-          },
-          "displayName": {
-            "type": "string"
-          },
-          "ownerId": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "uuid",
-            "description": "The person who created an agent. Null for a person."
-          },
-          "deactivatedAt": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "date-time"
-          }
-        },
-        "required": [
-          "id",
-          "kind",
-          "handle",
-          "displayName",
-          "ownerId",
-          "deactivatedAt"
-        ]
       },
       "Project": {
         "type": "object",
@@ -10441,6 +10587,11 @@
           "totpReset",
           "recoveryCodesRegenerate",
           "oauthAuthorize",
+          "oauthClientPolicyChange",
+          "oauthClientRegister",
+          "oauthClientDisable",
+          "oauthClientEnable",
+          "oauthClientSecretRotate",
           "oauthRevoke"
         ]
       },
@@ -10735,7 +10886,7 @@
           "registration_endpoint": {
             "type": "string",
             "format": "uri",
-            "description": "Present only when `RESOLAY_OAUTH_CLIENT_REGISTRATION` is `on`."
+            "description": "Present only while an admin has turned on dynamic client registration."
           },
           "scopes_supported": {
             "type": "array",
@@ -12212,7 +12363,7 @@
             }
           },
           "403": {
-            "description": "The caller is an agent or used a token instead of a session, or the origin does not match.",
+            "description": "The caller has no session or the client is disabled.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -13541,6 +13692,554 @@
               "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/BodyTooLargeProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/oauth-client-policy": {
+      "get": {
+        "operationId": "getOAuthClientPolicy",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The workspace's OAuth client policy.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthClientPolicy"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is not a workspace admin, lacks the `admin` scope, or the origin does not match.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      },
+      "patch": {
+        "operationId": "updateOAuthClientPolicy",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OAuthClientPolicy"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The workspace's OAuth client policy.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthClientPolicy"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is not a workspace admin, lacks the `admin` scope, or the origin does not match.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is larger than the server reads.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BodyTooLargeProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/oauth-clients": {
+      "get": {
+        "operationId": "listAdminOAuthClients",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": false,
+            "name": "cursor",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OAuth clients registered by an admin, newest first.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/AdminOAuthClient"
+                      }
+                    },
+                    "nextCursor": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "data",
+                    "nextCursor"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is not a workspace admin, lacks the `admin` scope, or the origin does not match.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      },
+      "post": {
+        "operationId": "registerAdminOAuthClient",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RegisterAdminOAuthClient"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The registered OAuth client with its one-time secret for a confidential client.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreatedAdminOAuthClient"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is not a workspace admin, lacks the `admin` scope, or the origin does not match.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is larger than the server reads.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BodyTooLargeProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/oauth-clients/{id}": {
+      "get": {
+        "operationId": "getAdminOAuthClient",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The OAuth client registered by an admin.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminOAuthClient"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is not a workspace admin, lacks the `admin` scope, or the origin does not match.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such OAuth client registered by an admin.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      },
+      "patch": {
+        "operationId": "updateAdminOAuthClient",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "disabled": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "disabled"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The OAuth client registered by an admin.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminOAuthClient"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is not a workspace admin, lacks the `admin` scope, or the origin does not match.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such OAuth client registered by an admin.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is larger than the server reads.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BodyTooLargeProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/oauth-clients/{id}/rotate-secret": {
+      "post": {
+        "operationId": "rotateAdminOAuthClientSecret",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The new secret, shown once. The old secret stops working at once and grants stay.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RotatedOAuthClientSecret"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is not a workspace admin, lacks the `admin` scope, or the origin does not match.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such OAuth client registered by an admin.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A public client has no secret.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
                 }
               }
             }
@@ -22892,7 +23591,7 @@
     },
     "/oauth/register": {
       "post": {
-        "description": "Dynamic client registration (RFC 7591) for MCP clients, served only while `RESOLAY_OAUTH_CLIENT_REGISTRATION` is `on`. It takes no credential. Other client metadata is ignored, and a client that needs other settings registers again. A registered client with no grant is deleted 30 days after it registered or was last granted.",
+        "description": "Dynamic client registration (RFC 7591) for MCP clients. Served only while an admin has turned on dynamic client registration in the workspace settings. It takes no credential. Other client metadata is ignored, and a client that needs other settings registers again. A registered client with no grant is deleted 30 days after it registered or was last granted.",
         "requestBody": {
           "required": true,
           "content": {
@@ -22978,10 +23677,10 @@
           {
             "schema": {
               "type": "string",
-              "description": "One of the client's redirect URIs, compared exactly, except that the port of an `http` redirect URI on `127.0.0.1`, `[::1]`, or `localhost` may differ from the registered one (RFC 8252)."
+              "description": "One of the client's redirect URIs, compared exactly, except that for self-registered clients and metadata document clients the port of an `http` redirect URI on `127.0.0.1`, `[::1]`, or `localhost` may differ from the registered one (RFC 8252)."
             },
             "required": true,
-            "description": "One of the client's redirect URIs, compared exactly, except that the port of an `http` redirect URI on `127.0.0.1`, `[::1]`, or `localhost` may differ from the registered one (RFC 8252).",
+            "description": "One of the client's redirect URIs, compared exactly, except that for self-registered clients and metadata document clients the port of an `http` redirect URI on `127.0.0.1`, `[::1]`, or `localhost` may differ from the registered one (RFC 8252).",
             "name": "redirect_uri",
             "in": "query"
           },
@@ -23067,6 +23766,16 @@
               }
             }
           },
+          "403": {
+            "description": "A page with a fixed explanation: the client is disabled.",
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
           "429": {
             "$ref": "#/components/responses/RateLimited"
           }
@@ -23143,7 +23852,7 @@
             }
           },
           "403": {
-            "description": "A page with a fixed explanation: the `Origin` header is missing or not the public URL's.",
+            "description": "A page with a fixed explanation: the `Origin` header is missing or not the public URL's, or the client is disabled.",
             "content": {
               "text/html": {
                 "schema": {

@@ -22,7 +22,13 @@ import {
   sql,
 } from "drizzle-orm";
 import { one, type Queryable, type Transaction } from "../db/client.ts";
-import { actor, apiToken, oauthGrant } from "../db/schema.ts";
+import {
+  actor,
+  apiToken,
+  type OAuthClientSource,
+  oauthClient,
+  oauthGrant,
+} from "../db/schema.ts";
 import { base62Length, randomBase62, sha256 } from "./secrets.ts";
 
 export const personalTokenPrefix = "rsp_";
@@ -53,10 +59,15 @@ export type ClientSecret = string & { readonly __brand: "ClientSecret" };
 
 export type RefreshToken = string & { readonly __brand: "RefreshToken" };
 
-export type TokenBearer = { actorId: string; scopes: Scope[] } & (
+export type TokenBearer = { id: string; actorId: string; scopes: Scope[] } & (
   | { kind: "personal" }
   | { kind: "agent" }
-  | { kind: "oauth"; grantId: string; endpoint: McpEndpoint }
+  | {
+      kind: "oauth";
+      grantId: string;
+      endpoint: McpEndpoint;
+      client: { registration: OAuthClientSource; disabled: boolean };
+    }
 );
 
 export function parseTokenSecret(value: string): PresentedToken | null {
@@ -297,32 +308,73 @@ export async function bearerOfToken(
   { family, secret }: PresentedToken,
   via: McpEndpoint | null,
 ): Promise<TokenBearer | null> {
-  const [row] = await db
-    .select({
-      id: apiToken.id,
-      actorId: apiToken.actorId,
-      scopes: apiToken.scopes,
-      grant: { id: oauthGrant.id, endpoint: oauthGrant.resource },
-    })
-    .from(apiToken)
-    .innerJoin(actor, eq(actor.id, apiToken.actorId))
-    .leftJoin(oauthGrant, eq(oauthGrant.id, apiToken.grantId))
-    .where(
-      and(
-        eq(apiToken.hash, sha256(secret)),
-        presentedAs(family, via),
-        activeToken,
-        isNull(actor.deactivatedAt),
-      ),
-    );
+  const token = () =>
+    db
+      .select({
+        id: apiToken.id,
+        actorId: apiToken.actorId,
+        scopes: apiToken.scopes,
+        grant: {
+          id: oauthGrant.id,
+          endpoint: oauthGrant.resource,
+          clientId: oauthGrant.clientId,
+        },
+      })
+      .from(apiToken)
+      .innerJoin(actor, eq(actor.id, apiToken.actorId))
+      .leftJoin(oauthGrant, eq(oauthGrant.id, apiToken.grantId))
+      .where(
+        and(
+          eq(apiToken.hash, sha256(secret)),
+          presentedAs(family, via),
+          activeToken,
+          isNull(actor.deactivatedAt),
+        ),
+      );
+  const [row] = await token();
   if (!row) return null;
-  if (row.grant) {
+  const { grant, ...bearer } = row;
+  if (!grant)
+    return { ...bearer, kind: family === "personal" ? "personal" : "agent" };
+  const [held] = await db
+    .select({ id: oauthGrant.id })
+    .from(oauthGrant)
+    .where(eq(oauthGrant.id, grant.id))
+    .for("update");
+  if (!held) return null;
+  const [client] = await db
+    .select({
+      registration: oauthClient.registration,
+      disabled: sql<boolean>`${oauthClient.disabledAt} IS NOT NULL`,
+    })
+    .from(oauthClient)
+    .where(eq(oauthClient.id, grant.clientId))
+    .for("share");
+  const [current] = await token();
+  return client && current
+    ? {
+        id: current.id,
+        actorId: current.actorId,
+        scopes: current.scopes,
+        kind: "oauth",
+        grantId: grant.id,
+        endpoint: grant.endpoint,
+        client,
+      }
+    : null;
+}
+
+export async function markBearerUsed(
+  db: Queryable,
+  bearer: TokenBearer,
+): Promise<void> {
+  if (bearer.kind === "oauth") {
     await db
       .update(oauthGrant)
       .set({ lastUsedAt: sql`now()` })
       .where(
         and(
-          eq(oauthGrant.id, row.grant.id),
+          eq(oauthGrant.id, bearer.grantId),
           notUsedLately(oauthGrant.lastUsedAt),
         ),
       );
@@ -330,15 +382,5 @@ export async function bearerOfToken(
   await db
     .update(apiToken)
     .set({ lastUsedAt: sql`now()` })
-    .where(and(eq(apiToken.id, row.id), notUsedLately(apiToken.lastUsedAt)));
-  const held = { actorId: row.actorId, scopes: row.scopes };
-  if (row.grant) {
-    return {
-      ...held,
-      kind: "oauth",
-      grantId: row.grant.id,
-      endpoint: row.grant.endpoint,
-    };
-  }
-  return { ...held, kind: family === "personal" ? "personal" : "agent" };
+    .where(and(eq(apiToken.id, bearer.id), notUsedLately(apiToken.lastUsedAt)));
 }

@@ -73,7 +73,10 @@ import {
 } from "./notifications.ts";
 import {
   authorizationServerMetadataRoute,
+  getAdminOAuthClientRoute,
+  getOAuthClientPolicyRoute,
   getOAuthConsentRoute,
+  listAdminOAuthClientsRoute,
   listOAuthGrantsRoute,
   mcpReadOnlyResourceMetadataRoute,
   mcpResourceMetadataRoute,
@@ -82,7 +85,11 @@ import {
   oauthRegisterRoute,
   oauthRevokeRoute,
   oauthTokenRoute,
+  registerAdminOAuthClientRoute,
   revokeOAuthGrantRoute,
+  rotateAdminOAuthClientSecretRoute,
+  updateAdminOAuthClientRoute,
+  updateOAuthClientPolicyRoute,
 } from "./oauth.ts";
 import {
   bodyTooLargeResponse,
@@ -239,6 +246,13 @@ export const contractRoutes = [
   resetUserTotpRoute,
   getAuthPolicyRoute,
   updateAuthPolicyRoute,
+  getOAuthClientPolicyRoute,
+  updateOAuthClientPolicyRoute,
+  listAdminOAuthClientsRoute,
+  registerAdminOAuthClientRoute,
+  getAdminOAuthClientRoute,
+  updateAdminOAuthClientRoute,
+  rotateAdminOAuthClientSecretRoute,
   getWorkspaceRoute,
   updateWorkspaceRoute,
   listAgentsRoute,

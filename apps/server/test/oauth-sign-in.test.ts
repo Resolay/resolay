@@ -19,6 +19,7 @@ import {
   setUpWorkspace,
 } from "./fixtures.ts";
 import { postMcp, toolCall, whoamiOver } from "./mcp-client.ts";
+import { setDynamicRegistration } from "./oauth-flow.ts";
 import { person, refused } from "./task-fixtures.ts";
 
 async function team() {
@@ -220,9 +221,8 @@ describe("the OAuth metadata documents", () => {
   ])(
     "with client registration $setting, the authorization server metadata names the public URL as issuer, its endpoints, S256 only, metadata document clients, and $says",
     async ({ registration, named }) => {
-      const app = appFor(await createDatabase(), {
-        oauthClientRegistration: registration,
-      });
+      const { app, admin } = await setUpWorkspace();
+      if (registration) await setDynamicRegistration(app, admin, true);
       const response = await app.request(
         "/.well-known/oauth-authorization-server",
       );
@@ -269,10 +269,10 @@ describe("a public URL that is http", () => {
   test("on a host other than 127.0.0.1, [::1], or localhost, offers no OAuth sign-in for people: where an https public URL serves them, the three metadata documents, the authorization request and decision, the consent API, and registration answer 404, and the token endpoint refuses authorization_code and refresh_token with unsupported_grant_type", async () => {
     const { workspace, mia } = await team();
     const { clientId } = await oauthToken(workspace, mia.id);
-    const offered = appFor(workspace, { oauthClientRegistration: true });
+    const offered = workspace.app;
+    await setDynamicRegistration(offered, workspace.admin, true);
     const plain = appFor(workspace, {
       publicUrl: plainHttp,
-      oauthClientRegistration: true,
     });
     const cookie =
       mia.credentials.kind === "session"

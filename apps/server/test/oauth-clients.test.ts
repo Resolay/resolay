@@ -1,0 +1,668 @@
+import { randomBytes } from "node:crypto";
+import {
+  AdminOAuthClient,
+  AuthorizationServerMetadata,
+  CreatedAdminOAuthClient,
+  Me,
+  OAuthClientPolicy,
+  OAuthConsent,
+  OAuthError,
+  OAuthTokenResponse,
+  Problem,
+  page,
+  RotatedOAuthClientSecret,
+} from "@resolay/schema";
+import { afterAll, beforeAll, expect, test, vi } from "vitest";
+import { pruneOAuthSignIn } from "../src/auth/oauth/grants.ts";
+import { readOAuthClientPolicy } from "../src/auth/oauth/policy.ts";
+import { parseConfig, retiredVariableWarnings } from "../src/config.ts";
+import { database } from "../src/db/client.ts";
+import {
+  appFor,
+  publicUrl,
+  type Sent,
+  send,
+  sendForm,
+  type TestApp,
+} from "./client.ts";
+import { waitersOnLocks } from "./during-lock.ts";
+import {
+  addAgent,
+  agentToken,
+  basicAuthorization,
+  personalToken,
+  setUpWorkspace,
+  type Workspace,
+} from "./fixtures.ts";
+import { whoamiOver } from "./mcp-client.ts";
+import {
+  approvedCode,
+  authorize,
+  authorizeQuery,
+  consentRequest,
+  decide,
+  exchange,
+  oauthPolicyPath,
+  pkce,
+  redirectUri,
+  refresh,
+  register,
+  registered,
+  setDynamicRegistration,
+  signedIn,
+} from "./oauth-flow.ts";
+import { person } from "./task-fixtures.ts";
+
+const clientsPath = "/api/v1/admin/oauth-clients";
+const metadataPath = "/.well-known/oauth-authorization-server";
+const input = {
+  name: "Test client",
+  redirectUris: [redirectUri],
+  tokenEndpointAuthMethod: "none",
+} as const;
+const blockedGrant = {
+  error: "invalid_grant",
+  error_description: "A workspace admin has not allowed this client.",
+};
+const stderr: string[] = [];
+let restoreStderr: () => void;
+
+beforeAll(() => {
+  const capture = vi
+    .spyOn(process.stderr, "write")
+    .mockImplementation((chunk) => {
+      stderr.push(String(chunk));
+      return true;
+    });
+  restoreStderr = () => capture.mockRestore();
+});
+
+afterAll(() => {
+  restoreStderr();
+  expect(stderr.join("").includes("rss_")).toBe(false);
+});
+
+async function createClient(
+  { app, admin }: Workspace,
+  tokenEndpointAuthMethod: AdminOAuthClient["tokenEndpointAuthMethod"] = "none",
+  name: string = input.name,
+) {
+  const sent = await send(app, "POST", clientsPath, {
+    as: admin,
+    body: { ...input, name, tokenEndpointAuthMethod },
+  });
+  expect(sent.status).toBe(201);
+  return CreatedAdminOAuthClient.parse(sent.body);
+}
+
+function setDisabled({ app, admin }: Workspace, id: string, disabled: boolean) {
+  return send(app, "PATCH", `${clientsPath}/${id}`, {
+    as: admin,
+    body: { disabled },
+  });
+}
+
+function rotateSecret({ app, admin }: Workspace, id: string) {
+  return send(app, "POST", `${clientsPath}/${id}/rotate-secret`, { as: admin });
+}
+
+async function metadata(app: TestApp) {
+  const response = await app.request(metadataPath);
+  expect(response.status).toBe(200);
+  return AuthorizationServerMetadata.parse(await response.json());
+}
+
+function authenticatedTokenRequest(
+  app: TestApp,
+  clientId: string,
+  secret: string,
+  fields: Record<string, string>,
+  method: "basic" | "post",
+) {
+  return method === "basic"
+    ? sendForm(app, "/oauth/token", fields, {
+        authorization: basicAuthorization({ clientId, clientSecret: secret }),
+      })
+    : sendForm(app, "/oauth/token", {
+        ...fields,
+        client_id: clientId,
+        client_secret: secret,
+      });
+}
+
+function secretOf(client: CreatedAdminOAuthClient): string {
+  if (client.clientSecret === null)
+    throw new Error("Confidential clients receive a secret");
+  return client.clientSecret;
+}
+
+async function tableLock({ pool }: Workspace, statement: string) {
+  const connection = await pool.connect();
+  try {
+    await connection.query("BEGIN");
+    await connection.query(statement);
+  } catch (error) {
+    connection.release(true);
+    throw error;
+  }
+  return async () => {
+    try {
+      await connection.query("ROLLBACK");
+    } finally {
+      connection.release();
+    }
+  };
+}
+
+test("every instance reads the registration setting on each request and existing connections survive turning it off", async () => {
+  const workspace = await setUpWorkspace();
+  const { app, admin } = workspace;
+  const second = appFor(workspace);
+  expect((await metadata(app)).registration_endpoint).toBeUndefined();
+  expect((await register(second)).status).toBe(404);
+  await setDynamicRegistration(app, admin, true);
+  expect((await metadata(second)).registration_endpoint).toMatch(
+    /\/oauth\/register$/,
+  );
+  const client = await registered(second);
+  const tokens = await signedIn(app, admin, client.client_id);
+
+  await setDynamicRegistration(second, admin, false);
+  expect((await metadata(app)).registration_endpoint).toBeUndefined();
+  expect((await register(app)).status).toBe(404);
+  expect(
+    (await refresh(app, client.client_id, tokens.refresh_token)).status,
+  ).toBe(200);
+  const policy = await send(app, "GET", oauthPolicyPath, { as: admin });
+  expect(OAuthClientPolicy.parse(policy.body).dynamicRegistration).toBe(false);
+  expect(
+    (
+      await send(app, "PATCH", oauthPolicyPath, {
+        as: admin,
+        body: { dynamicRegistration: true, extra: true },
+      })
+    ).status,
+  ).toBe(400);
+});
+
+test("turning registration off waits for an in-flight registration before refusing new registrations", async () => {
+  const workspace = await setUpWorkspace();
+  const { app, pool, admin } = workspace;
+  await setDynamicRegistration(app, admin, true);
+  const release = await tableLock(
+    workspace,
+    "LOCK TABLE oauth_client IN SHARE MODE",
+  );
+  let registering: Promise<Sent> | undefined;
+  let turningOff: Promise<void> | undefined;
+  try {
+    registering = register(app);
+    await waitersOnLocks(pool, 1);
+    turningOff = setDynamicRegistration(appFor(workspace), admin, false);
+    await waitersOnLocks(pool, 2);
+  } finally {
+    await release();
+    await Promise.allSettled([registering, turningOff]);
+  }
+  expect((await registering)?.status).toBe(201);
+  await turningOff;
+  expect((await register(app)).status).toBe(404);
+});
+
+test("the retired environment variable warns once even when empty or invalid and leaves the workspace policy at its default", async () => {
+  const workspace = await setUpWorkspace();
+  const unset = {
+    DATABASE_URL: workspace.url,
+    RESOLAY_PUBLIC_URL: "https://server.example.test",
+    RESOLAY_SECRET_KEY: randomBytes(32).toString("base64"),
+  };
+  expect(retiredVariableWarnings(unset)).toEqual([]);
+  for (const value of ["on", "", "ignored"]) {
+    const environment = { ...unset, RESOLAY_OAUTH_CLIENT_REGISTRATION: value };
+    expect(parseConfig(environment).oauthSignIn).toBe(true);
+    expect(retiredVariableWarnings(environment)).toEqual([
+      "RESOLAY_OAUTH_CLIENT_REGISTRATION is no longer read. Dynamic client registration is a workspace setting: Settings > API > OAuth clients.",
+    ]);
+  }
+  expect(await readOAuthClientPolicy(database(workspace.pool))).toBe("any");
+});
+
+test("an admin registers and pages clients and sees validation errors for refused redirect URIs", async () => {
+  const workspace = await setUpWorkspace();
+  const { app, admin } = workspace;
+  const first = await createClient(workspace, "none", "  Public client  ");
+  expect(first.id).toMatch(/^[0-9a-f]{32}$/);
+  expect(first.clientSecret === null).toBe(true);
+  expect(first.name).toBe("Public client");
+  const second = await createClient(workspace, "none", "Newer client");
+  const clientsPage = page(AdminOAuthClient);
+  const list = clientsPage.parse(
+    (await send(app, "GET", `${clientsPath}?limit=1`, { as: admin })).body,
+  );
+  expect(list.data.map((client) => client.id)).toEqual([second.id]);
+  const next = clientsPage.parse(
+    (
+      await send(
+        app,
+        "GET",
+        `${clientsPath}?limit=1&cursor=${list.nextCursor}`,
+        { as: admin },
+      )
+    ).body,
+  );
+  expect(next.data.map((client) => client.id)).toEqual([first.id]);
+  expect(next.nextCursor).toBeNull();
+  const refused = await send(app, "POST", clientsPath, {
+    as: admin,
+    body: { ...input, redirectUris: ["http://client.example.test/callback"] },
+  });
+  expect([refused.status, refused.body]).toMatchObject([
+    400,
+    {
+      type: "urn:resolay:problem:validation",
+      errors: [{ pointer: "/redirectUris/0" }],
+    },
+  ]);
+  for (const response of [
+    await send(app, "GET", `${clientsPath}/missing`, { as: admin }),
+    await setDisabled(workspace, "missing", true),
+    await rotateSecret(workspace, "missing"),
+  ])
+    expect(response.status).toBe(404);
+});
+
+test.each(["basic", "post"] as const)(
+  "a confidential client authenticates with its configured %s method and GET omits the secret",
+  async (method) => {
+    const workspace = await setUpWorkspace();
+    const { app, admin } = workspace;
+    const client = await createClient(
+      workspace,
+      method === "basic" ? "client_secret_basic" : "client_secret_post",
+    );
+    const secret = secretOf(client);
+    expect(secret.startsWith("rss_")).toBe(true);
+    const fetched = await send(app, "GET", `${clientsPath}/${client.id}`, {
+      as: admin,
+    });
+    expect(fetched.status).toBe(200);
+    expect(
+      typeof fetched.body === "object" &&
+        fetched.body !== null &&
+        Object.hasOwn(fetched.body, "clientSecret"),
+    ).toBe(false);
+    const { code, verifier } = await approvedCode(app, admin, client.id);
+    const fields = {
+      grant_type: "authorization_code",
+      code,
+      redirect_uri: redirectUri,
+      code_verifier: verifier,
+    };
+    const wrong = await authenticatedTokenRequest(
+      app,
+      client.id,
+      secret,
+      fields,
+      method === "basic" ? "post" : "basic",
+    );
+    expect([wrong.status, OAuthError.parse(wrong.body).error]).toEqual([
+      401,
+      "invalid_client",
+    ]);
+    const answer = await authenticatedTokenRequest(
+      app,
+      client.id,
+      secret,
+      fields,
+      method,
+    );
+    expect(answer.status).toBe(200);
+  },
+);
+
+test("disable ends two people's connections and enable never restores either connection", async () => {
+  const workspace = await setUpWorkspace();
+  const { app, admin, pool } = workspace;
+  const member = await person(workspace, "member");
+  const client = await createClient(workspace);
+  const first = await signedIn(app, admin, client.id);
+  const second = await signedIn(app, member.credentials, client.id);
+  const readClient = async () =>
+    AdminOAuthClient.parse(
+      (await send(app, "GET", `${clientsPath}/${client.id}`, { as: admin }))
+        .body,
+    );
+  expect((await readClient()).connections).toEqual({
+    grants: 2,
+    people: 2,
+  });
+  expect((await readClient()).lastUsedAt).toBeNull();
+  for (const tokens of [first, second]) {
+    expect(
+      (
+        await whoamiOver(app, "/mcp", {
+          kind: "token",
+          secret: tokens.access_token,
+        })
+      ).status,
+    ).toBe(200);
+  }
+  expect((await readClient()).lastUsedAt).toEqual(expect.any(String));
+
+  const disabled = await setDisabled(workspace, client.id, true);
+  expect([disabled.status, disabled.body]).toMatchObject([
+    200,
+    { disabled: true, connections: { grants: 0, people: 0 }, lastUsedAt: null },
+  ]);
+  for (const tokens of [first, second]) {
+    const mcp = await whoamiOver(app, "/mcp", {
+      kind: "token",
+      secret: tokens.access_token,
+    });
+    expect(mcp.status).toBe(401);
+    expect(mcp.challenge).toMatch(/error="invalid_token"/);
+    const refreshed = await refresh(app, client.id, tokens.refresh_token);
+    expect([refreshed.status, refreshed.body]).toEqual([400, blockedGrant]);
+  }
+  const { rows } = await pool.query(
+    "SELECT detail FROM auth_audit WHERE action = 'oauthClientDisable'",
+  );
+  expect(rows).toEqual([
+    {
+      detail: {
+        clientId: client.id,
+        name: client.name,
+        grantsEnded: 2,
+        people: 2,
+      },
+    },
+  ]);
+  expect((await setDisabled(workspace, client.id, false)).status).toBe(200);
+  for (const tokens of [first, second]) {
+    const refreshed = await refresh(app, client.id, tokens.refresh_token);
+    expect([refreshed.status, refreshed.body]).toEqual([
+      400,
+      { error: "invalid_grant" },
+    ]);
+  }
+  await signedIn(app, member.credentials, client.id);
+});
+
+test("disabled clients cannot use outstanding codes, authorize, or redirect either answer to a sealed request", async () => {
+  const workspace = await setUpWorkspace();
+  const { app, admin } = workspace;
+  const client = await createClient(workspace);
+  const { request } = await consentRequest(app, admin, client.id);
+  const { code, verifier } = await approvedCode(app, admin, client.id);
+  const consent = await send(
+    app,
+    "GET",
+    `/api/v1/oauth/consent?request=${encodeURIComponent(request)}`,
+    { as: admin },
+  );
+  expect(OAuthConsent.parse(consent.body).client.registeredByAdmin).toBe(true);
+  await setDisabled(workspace, client.id, true);
+  const exchanged = await exchange(app, client.id, code, verifier);
+  expect([exchanged.status, exchanged.body]).toEqual([400, blockedGrant]);
+  const refusedConsent = await send(
+    app,
+    "GET",
+    `/api/v1/oauth/consent?request=${encodeURIComponent(request)}`,
+    { as: admin },
+  );
+  expect([
+    refusedConsent.status,
+    Problem.parse(refusedConsent.body).type,
+  ]).toEqual([403, "urn:resolay:problem:client-not-allowed"]);
+  for (const response of [
+    await authorize(app, admin, authorizeQuery(client.id, pkce().challenge)),
+    await decide(app, admin, { request, decision: "approve" }),
+    await decide(app, admin, { request, decision: "cancel" }),
+  ]) {
+    expect(response.status).toBe(403);
+    expect(response.headers.get("location")).toBeNull();
+    expect(await response.text()).toContain("This app cannot connect");
+  }
+});
+
+test("disable waits for an approval that is issuing its code, then ends the new grant", async () => {
+  const workspace = await setUpWorkspace();
+  const { app, admin, pool } = workspace;
+  const client = await createClient(workspace);
+  const { request, verifier } = await consentRequest(app, admin, client.id);
+  const release = await tableLock(
+    workspace,
+    "LOCK TABLE oauth_code IN SHARE MODE",
+  );
+  let deciding: Promise<Response> | undefined;
+  let disabling: Promise<Sent> | undefined;
+  try {
+    deciding = Promise.resolve(
+      decide(app, admin, { request, decision: "approve" }),
+    );
+    await waitersOnLocks(pool, 1);
+    await expect(
+      pool.query(
+        "SELECT id FROM oauth_client WHERE id = $1 FOR NO KEY UPDATE NOWAIT",
+        [client.id],
+      ),
+    ).rejects.toMatchObject({ code: "55P03" });
+    disabling = setDisabled(workspace, client.id, true);
+    await waitersOnLocks(pool, 2);
+  } finally {
+    await release();
+    await Promise.allSettled([deciding, disabling]);
+  }
+  const approval = await deciding;
+  expect(approval?.status).toBe(302);
+  expect((await disabling)?.status).toBe(200);
+  const code =
+    new URL(approval?.headers.get("location") ?? "").searchParams.get("code") ??
+    "";
+  const exchanged = await exchange(app, client.id, code, verifier);
+  expect([exchanged.status, exchanged.body]).toEqual([400, blockedGrant]);
+  const { rows } = await pool.query(
+    "SELECT detail FROM auth_audit WHERE action = 'oauthClientDisable'",
+  );
+  expect(rows[0]?.detail).toMatchObject({ grantsEnded: 1, people: 1 });
+});
+
+test("rotation invalidates the old secret immediately and keeps the confidential client's grant", async () => {
+  const workspace = await setUpWorkspace();
+  const { app, admin } = workspace;
+  const client = await createClient(workspace, "client_secret_basic");
+  const { code, verifier } = await approvedCode(app, admin, client.id);
+  const secret = secretOf(client);
+  const issued = await authenticatedTokenRequest(
+    app,
+    client.id,
+    secret,
+    {
+      grant_type: "authorization_code",
+      code,
+      redirect_uri: redirectUri,
+      code_verifier: verifier,
+    },
+    "basic",
+  );
+  expect(issued.status).toBe(200);
+  const rotated = await rotateSecret(workspace, client.id);
+  expect(rotated.status).toBe(200);
+  const next = RotatedOAuthClientSecret.parse(rotated.body);
+  expect(next.clientSecret !== secret).toBe(true);
+  const fields = {
+    grant_type: "refresh_token",
+    refresh_token: OAuthTokenResponse.parse(issued.body).refresh_token ?? "",
+  };
+  const stale = await authenticatedTokenRequest(
+    app,
+    client.id,
+    secret,
+    fields,
+    "basic",
+  );
+  expect([stale.status, OAuthError.parse(stale.body).error]).toEqual([
+    401,
+    "invalid_client",
+  ]);
+  expect(
+    (
+      await authenticatedTokenRequest(
+        app,
+        client.id,
+        next.clientSecret,
+        fields,
+        "basic",
+      )
+    ).status,
+  ).toBe(200);
+  const publicClient = await createClient(workspace);
+  const refused = await rotateSecret(workspace, publicClient.id);
+  expect([refused.status, Problem.parse(refused.body).type]).toEqual([
+    409,
+    "urn:resolay:problem:oauth-client-public",
+  ]);
+});
+
+test("pruning removes unused dynamic clients after 30 days and keeps admin registrations", async () => {
+  const workspace = await setUpWorkspace();
+  const { app, admin, pool } = workspace;
+  await setDynamicRegistration(app, admin, true);
+  const dynamic = await registered(app);
+  const configured = await createClient(workspace);
+  await pool.query(
+    "UPDATE oauth_client SET created_at = now() - interval '31 days'",
+  );
+  await pruneOAuthSignIn(database(pool));
+  const { rows } = await pool.query("SELECT id FROM oauth_client");
+  expect(rows).toEqual([{ id: configured.id }]);
+  expect((await setDisabled(workspace, dynamic.client_id, true)).status).toBe(
+    404,
+  );
+});
+
+test("client administration audits the admin and the changed fields without recording secrets", async () => {
+  const workspace = await setUpWorkspace();
+  const { app, admin, pool } = workspace;
+  const { body } = await send(app, "GET", "/api/v1/me", { as: admin });
+  await setDynamicRegistration(app, admin, true);
+  const client = await createClient(workspace, "client_secret_post");
+  expect((await rotateSecret(workspace, client.id)).status).toBe(200);
+  expect((await setDisabled(workspace, client.id, true)).status).toBe(200);
+  expect((await setDisabled(workspace, client.id, false)).status).toBe(200);
+  const { rows } = await pool.query(
+    "SELECT action, actor_id, detail FROM auth_audit WHERE action LIKE 'oauthClient%' ORDER BY at",
+  );
+  expect(rows.every(({ actor_id }) => actor_id === Me.parse(body).id)).toBe(
+    true,
+  );
+  expect(rows.map(({ action }) => action)).toEqual([
+    "oauthClientPolicyChange",
+    "oauthClientRegister",
+    "oauthClientSecretRotate",
+    "oauthClientDisable",
+    "oauthClientEnable",
+  ]);
+  const { rows: leaked } = await pool.query(
+    "SELECT count(*)::int AS count FROM auth_audit WHERE strpos(detail::text, 'rss_') > 0",
+  );
+  expect(leaked[0]?.count).toBe(0);
+  const identity = { clientId: client.id, name: client.name };
+  expect(rows.map(({ detail }) => detail)).toEqual([
+    { dynamicRegistration: { from: false, to: true } },
+    {
+      ...identity,
+      redirectUris: input.redirectUris,
+      tokenEndpointAuthMethod: "client_secret_post",
+    },
+    identity,
+    { ...identity, grantsEnded: 0, people: 0 },
+    identity,
+  ]);
+});
+
+test("client credentials for agents and personal MCP tokens work when an OAuth client is disabled", async () => {
+  const workspace = await setUpWorkspace();
+  const { app, admin } = workspace;
+  const client = await createClient(workspace, "client_secret_post");
+  await setDisabled(workspace, client.id, true);
+  const agent = await addAgent(workspace, "agent");
+  const agentBearer = await agentToken(workspace, agent, ["read"]);
+  expect(await whoamiOver(app, "/mcp", agentBearer)).toMatchObject({
+    status: 200,
+    id: agent.id,
+  });
+  const personal = await personalToken(workspace, admin, ["read"]);
+  expect((await whoamiOver(app, "/mcp", personal)).status).toBe(200);
+  const refused = await authenticatedTokenRequest(
+    app,
+    client.id,
+    secretOf(client),
+    {
+      grant_type: "client_credentials",
+      scope: "read",
+    },
+    "post",
+  );
+  expect([refused.status, OAuthError.parse(refused.body).error]).toEqual([
+    400,
+    "unsupported_grant_type",
+  ]);
+});
+
+test("the policy also refuses a disabled client whose grant rows are still present", async () => {
+  const workspace = await setUpWorkspace();
+  const { app, admin, pool } = workspace;
+  const client = await createClient(workspace);
+  const readonlyResource = `${publicUrl.origin}/mcp/readonly`;
+  const tokens = await signedIn(
+    app,
+    admin,
+    client.id,
+    { resource: readonlyResource },
+    "read",
+  );
+  const { code, verifier } = await approvedCode(app, admin, client.id);
+  await pool.query(
+    "UPDATE oauth_client SET disabled_at = now() WHERE id = $1",
+    [client.id],
+  );
+
+  const use = await whoamiOver(app, "/mcp/readonly", {
+    kind: "token",
+    secret: tokens.access_token,
+  });
+  expect(use.status).toBe(401);
+  expect(use.challenge).toMatch(/error="invalid_token"/);
+  for (const answer of [
+    await exchange(app, client.id, code, verifier),
+    await refresh(app, client.id, tokens.refresh_token),
+  ]) {
+    expect([answer.status, answer.body]).toEqual([400, blockedGrant]);
+  }
+
+  await pool.query("UPDATE oauth_client SET disabled_at = NULL WHERE id = $1", [
+    client.id,
+  ]);
+  const spent = await exchange(app, client.id, code, verifier);
+  expect([spent.status, spent.body]).toEqual([400, { error: "invalid_grant" }]);
+  expect((await refresh(app, client.id, tokens.refresh_token)).status).toBe(
+    200,
+  );
+});
+
+test("an admin registration binds the exact loopback redirect URI", async () => {
+  const workspace = await setUpWorkspace();
+  const client = await createClient(workspace);
+  const changedPort = new URL(redirectUri);
+  changedPort.port = "33419";
+  const answer = await authorize(
+    workspace.app,
+    workspace.admin,
+    authorizeQuery(client.id, pkce().challenge, {
+      redirect_uri: changedPort.href,
+    }),
+  );
+  expect(answer.status).toBe(400);
+  expect(answer.headers.get("location")).toBeNull();
+});

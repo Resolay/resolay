@@ -33,6 +33,7 @@ import {
   redirectUri,
   refresh,
   registered,
+  setDynamicRegistration,
   signedIn,
 } from "./oauth-flow.ts";
 import { startReceiver } from "./receiver.ts";
@@ -44,7 +45,8 @@ async function team() {
   const workspace = await setUpWorkspace();
   const mia = await person(workspace, "mia");
   const coder = await addAgentCreatedBy(workspace, mia, "coder");
-  const app = appFor(workspace, { oauthClientRegistration: true });
+  const { app } = workspace;
+  await setDynamicRegistration(app, workspace.admin, true);
   return { workspace, app, mia, coder };
 }
 
@@ -295,6 +297,7 @@ describe("a person's authorized applications", () => {
             id: document.url,
             name: "Test client",
             host: new URL(document.url).host,
+            registeredByAdmin: false,
           },
           resource: "/mcp/readonly",
           scopes: ["read"],
@@ -307,6 +310,7 @@ describe("a person's authorized applications", () => {
             id: confidential.client_id,
             name: "Test client",
             host: null,
+            registeredByAdmin: false,
           },
           resource: "/mcp",
           scopes: ["read", "write"],

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { parseConfig } from "../config.ts";
+import { parseConfig, retiredVariableWarnings } from "../config.ts";
 import { serve } from "../serve.ts";
 import { serverVersion } from "../version.ts";
 import { adminCommands, runAdmin, UsageError } from "./admin.ts";
@@ -12,6 +12,11 @@ const commands = [
 
 async function main(argv: readonly string[]): Promise<void> {
   const [command, ...rest] = argv;
+  if (command === "serve" || command === "admin") {
+    for (const warning of retiredVariableWarnings(process.env)) {
+      process.stderr.write(`${warning}\n`);
+    }
+  }
   switch (command) {
     case "serve":
       process.stdout.write(`Resolay ${serverVersion()}\n`);

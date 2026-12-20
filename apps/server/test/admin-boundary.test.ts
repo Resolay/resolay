@@ -28,6 +28,17 @@ const validBodies: Record<string, unknown> = {
   resetUserTotp: undefined,
   getAuthPolicy: undefined,
   updateAuthPolicy: { passwordSignIn: true },
+  getOAuthClientPolicy: undefined,
+  updateOAuthClientPolicy: { dynamicRegistration: true },
+  listAdminOAuthClients: undefined,
+  registerAdminOAuthClient: {
+    name: "Test client",
+    redirectUris: ["https://client.example.test/callback"],
+    tokenEndpointAuthMethod: "none",
+  },
+  getAdminOAuthClient: undefined,
+  updateAdminOAuthClient: { disabled: true },
+  rotateAdminOAuthClientSecret: undefined,
   updateWorkspace: { name: "Renamed" },
   listWebhooks: undefined,
   createWebhook: { url: "https://hooks.example.test/resolay" },
@@ -73,7 +84,7 @@ test("every admin route has a valid request in this boundary test", () => {
   );
 });
 
-test("a member session, a member token and an agent token get 403 from every invites, users, admin, webhooks, agents and audit route and from PATCH /workspace", async () => {
+test("a member session, a member token, an admin token without admin scope, and an agent token get 403 from every invites, users, admin, webhooks, agents and audit route and from PATCH /workspace", async () => {
   const workspace = await setUpWorkspace();
   const mia = await addUser(workspace, "mia");
   const coder = await addAgent(workspace, "coder");
@@ -82,6 +93,11 @@ test("a member session, a member token and an agent token get 403 from every inv
     "member token": await personalToken(workspace, mia.credentials, [
       ...scopesHeldBy("member"),
     ]),
+    "admin token without admin scope": await personalToken(
+      workspace,
+      workspace.admin,
+      ["read"],
+    ),
     "agent token": await agentToken(workspace, coder, [
       ...scopesHeldBy("agent"),
     ]),
