@@ -10,7 +10,7 @@ import { ErrorAlert } from "../ui/form-alert.tsx";
 
 type Access = OAuthConsent["access"];
 
-const accessChoices: Record<Access, { label: string; hint: string }> = {
+export const accessChoices: Record<Access, { label: string; hint: string }> = {
   full: {
     label: "Full access",
     hint: "Read what your account can see, create and update tasks, and create comments.",

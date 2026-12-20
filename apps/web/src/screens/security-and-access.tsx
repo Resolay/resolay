@@ -5,8 +5,10 @@ import {
   type IdentityLinkResult,
   type LinkedIdentity,
   linkIdentityRoute,
+  type OAuthGrant,
   type PersonalAccessToken,
   regenerateRecoveryCodesRoute,
+  revokeOAuthGrantRoute,
   revokeTokenRoute,
   type SsoProviderSummary,
   scopesHeldBy,
@@ -33,6 +35,7 @@ import {
   instanceQuery,
   linkedIdentitiesQuery,
   meQuery,
+  oauthGrantsQuery,
   personalApiKeysQuery,
   totpQuery,
 } from "../api.ts";
@@ -74,6 +77,7 @@ import {
 } from "../ui/two-factor.tsx";
 import { useInvalidatingWrite } from "../ui/use-invalidating-write.ts";
 import { When } from "../ui/when.tsx";
+import { accessChoices } from "./oauth-consent.tsx";
 
 export type LinkResultSearch = { link?: string; result?: IdentityLinkResult };
 
@@ -84,6 +88,7 @@ export function loadSecurityAndAccess(queryClient: QueryClient) {
     queryClient.ensureQueryData(hasPasswordQuery),
     queryClient.ensureQueryData(linkedIdentitiesQuery),
     queryClient.ensureQueryData(totpQuery),
+    queryClient.ensureQueryData(oauthGrantsQuery),
   ]);
 }
 
@@ -117,7 +122,100 @@ export function SecurityAndAccessScreen({
         <NewKey />
         <Keys />
       </Section>
+      <Section title="Authorized applications">
+        <p className="-mt-2 text-[13px] text-ink-muted">
+          MCP clients you approved to use your account.
+        </p>
+        <AuthorizedApplications />
+      </Section>
     </div>
+  );
+}
+
+function accessLabelOf({ scopes }: OAuthGrant): string {
+  return accessChoices[scopes.includes("write") ? "full" : "read"].label;
+}
+
+function AuthorizedApplications() {
+  const { data: grants } = useSuspenseQuery(oauthGrantsQuery);
+  if (grants.length === 0) {
+    return (
+      <p className="text-[13px] text-ink-faint">No authorized applications.</p>
+    );
+  }
+  return (
+    <ul className={rows} aria-label="Authorized applications">
+      {grants.map((grant) => (
+        <li key={grant.id} className={`${row} flex-wrap`}>
+          <div className="grid min-w-0 flex-1 basis-56 gap-0.5">
+            <span className="break-words font-medium">{grant.client.name}</span>
+            <span className="flex flex-wrap gap-x-3 text-xs text-ink-muted">
+              <span className="break-all">
+                {grant.client.host ?? "registered"}
+              </span>
+              <code className="font-mono">{grant.resource}</code>
+              <span>{accessLabelOf(grant)}</span>
+              <span>
+                Authorized <When at={grant.createdAt} />
+              </span>
+              <span>
+                Last used{" "}
+                {grant.lastUsedAt === null ? (
+                  <span className="text-ink-faint">Not yet</span>
+                ) : (
+                  <When at={grant.lastUsedAt} />
+                )}
+              </span>
+            </span>
+          </div>
+          <RevokeGrant grant={grant} />
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function RevokeGrant({ grant }: { grant: OAuthGrant }) {
+  const [confirming, setConfirming] = useState(false);
+  const name = grant.client.name;
+  const revoke = useInvalidatingWrite([oauthGrantsQuery.queryKey], () =>
+    api.request(revokeOAuthGrantRoute, { params: { id: grant.id } }),
+  );
+  return (
+    <Dialog
+      open={confirming}
+      onOpenChange={(open) => {
+        setConfirming(open);
+        if (!open) revoke.reset();
+      }}
+    >
+      <DialogTrigger asChild>
+        <Button variant="ghost" aria-label={`Revoke access for ${name}`}>
+          Revoke access
+        </Button>
+      </DialogTrigger>
+      {confirming ? (
+        <DialogContent
+          title="Revoke access"
+          description={`${name} loses this connection at once, and its tokens stop working.`}
+        >
+          <div className="grid gap-4">
+            <ErrorAlert error={revoke.error} />
+            <Button
+              variant="primary"
+              disabled={revoke.isPending}
+              onClick={() =>
+                revoke.mutate(undefined, {
+                  onSuccess: () => setConfirming(false),
+                })
+              }
+            >
+              Revoke access
+            </Button>
+          </div>
+        </DialogContent>
+      ) : null}
+    </Dialog>
   );
 }
 
