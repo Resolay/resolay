@@ -60,7 +60,7 @@ const samlAcsPath = new RegExp(
   `^${samlAcsRoute.path.replace("{slug}", "[^/]+")}$`,
 );
 
-function postedByAnIdentityProvider(c: Context<AppEnv>): boolean {
+export function isSamlAcsPost(c: Context): boolean {
   return c.req.method === "POST" && samlAcsPath.test(c.req.path);
 }
 
@@ -69,7 +69,7 @@ export function originCheck(publicUrl: URL): MiddlewareHandler<AppEnv> {
     if (
       !unsafeMethods.has(c.req.method) ||
       c.req.header("authorization") ||
-      postedByAnIdentityProvider(c)
+      isSamlAcsPost(c)
     ) {
       return next();
     }
