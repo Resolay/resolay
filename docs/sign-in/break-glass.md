@@ -6,7 +6,7 @@ When no admin can sign in, an operator with shell access to the server prints a 
    - Compose: `docker compose exec resolay resolay-server admin break-glass --email you@example.com`
    - Kubernetes: `kubectl exec deploy/<deployment> -- resolay-server admin break-glass --email you@example.com`
 2. Open the printed link in a browser within 5 minutes. The page names the admin it signs in as. Press **Sign in as …** to sign in.
-3. Fix what is broken, such as the identity provider or the password sign-in switch under **Settings > Security**.
+3. Fix what is broken, such as the identity provider or the password sign-in switch under **Settings > Administration > Security**.
 
 A link signs in only an active admin, checked both when it is printed and when it is used, and it works while password sign-in is off and whether or not the admin has a password. It works once. Opening the page does not use it, only the button does, so a chat or mail preview cannot spend it. A new link for the same admin replaces the previous one. The server stores only a hash of it. An unknown, used, or expired link shows one message.
 

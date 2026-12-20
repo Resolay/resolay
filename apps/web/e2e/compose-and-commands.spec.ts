@@ -135,7 +135,7 @@ test("the command menu opens from its button by pointer and by keyboard and with
   await expect(page).toHaveURL(new RegExp(`/teams/${project.key}$`));
   await trigger.click();
   await pressInTheMenu(page, "settings", "Go to Settings");
-  await expect(page).toHaveURL(/\/settings\/notifications$/);
+  await expect(page).toHaveURL(/\/settings\/account\/notifications$/);
 });
 
 test("C and Ctrl+K are left to fields, editors, input methods, key repeats and open menus, and Escape closes an editor's suggestions before the dialog", async ({

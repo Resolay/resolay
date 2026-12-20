@@ -77,10 +77,10 @@ test("an admin creates a webhook to a local receiver and sees its signing secret
     const url = `${receiver.origin}/hooks/${suffix}`;
     await signIn(page, admin);
     const nav = await openSettings(page);
-    await nav.getByRole("link", { name: "API", exact: true }).click();
-    await expect(page).toHaveURL("/settings/api");
+    await nav.getByRole("link", { name: "Webhooks", exact: true }).click();
+    await expect(page).toHaveURL("/settings/admin/webhooks");
     await expect(
-      page.getByRole("heading", { name: "API", level: 1 }),
+      page.getByRole("heading", { name: "Webhooks", level: 1 }),
     ).toBeVisible();
 
     const webhooks = page.getByRole("region", { name: "Webhooks" });
@@ -114,12 +114,12 @@ test("an admin creates a webhook to a local receiver and sees its signing secret
     await expect(listed).toContainText("Enabled");
 
     await webhooks.getByRole("link", { name: `Open ${label}` }).click();
-    await expect(page).toHaveURL(/\/settings\/api\/webhooks\/[0-9a-f-]{36}$/);
+    await expect(page).toHaveURL(/\/settings\/admin\/webhooks\/[0-9a-f-]{36}$/);
     await expect(
       page.getByRole("heading", { name: label, level: 1 }),
     ).toBeVisible();
     await expect(
-      nav.getByRole("link", { name: "API", exact: true }),
+      nav.getByRole("link", { name: "Webhooks", exact: true }),
     ).toHaveAttribute("aria-current", "page");
     await expect(page.getByText(firstSecret)).toHaveCount(0);
 
@@ -187,7 +187,7 @@ test("an admin creates a webhook to a local receiver and sees its signing secret
     await page.getByRole("button", { name: "Delete", exact: true }).click();
     const confirm = page.getByRole("dialog", { name: "Delete webhook" });
     await confirm.getByRole("button", { name: "Delete" }).click();
-    await expect(page).toHaveURL("/settings/api");
+    await expect(page).toHaveURL("/settings/admin/webhooks");
     await expect(
       page.getByRole("listitem").filter({ hasText: label }),
     ).toHaveCount(0);
@@ -218,7 +218,7 @@ test("replaying from an event retention already removed offers to start from the
     }),
   );
   await signIn(page, admin);
-  await page.goto(`/settings/api/webhooks/${webhook.id}`);
+  await page.goto(`/settings/admin/webhooks/${webhook.id}`);
   await page.getByRole("button", { name: "Replay…" }).click();
   const replay = page.getByRole("dialog", { name: "Replay deliveries" });
   await replay.getByLabel("From event").fill("1");
@@ -231,7 +231,7 @@ test("replaying from an event retention already removed offers to start from the
   await expect(replay.getByRole("alert")).toHaveCount(0);
 });
 
-test("an agent's webhook is listed with its agent as owner, links to the agent, and is edited only on the Applications page", async ({
+test("an agent's webhook is listed with its agent as owner, links to the agent, and is edited only on the Agents page", async ({
   page,
 }) => {
   const suffix = randomBytes(3).toString("hex");
@@ -249,20 +249,20 @@ test("an agent's webhook is listed with its agent as owner, links to the agent, 
     body: { disabledReason: "paused" },
   });
   await signIn(page, admin);
-  await page.goto("/settings/api");
+  await page.goto("/settings/admin/webhooks");
   const listed = page.getByRole("listitem").filter({ hasText: url });
   await expect(listed).toContainText(`Relay ${suffix}`);
 
   await listed.getByRole("link", { name: url }).click();
   await expect(page.getByRole("form", { name: "Edit webhook" })).toHaveCount(0);
   await expect(page.getByRole("region", { name: "Details" })).toContainText(
-    "its URL is set on the Applications page",
+    "its URL is set on the Agents page",
   );
   await page
     .getByRole("region", { name: "Details" })
     .getByRole("link", { name: new RegExp(`^Relay ${suffix}`) })
     .click();
-  await expect(page).toHaveURL(`/settings/applications/${agent.id}`);
+  await expect(page).toHaveURL(`/settings/admin/agents/${agent.id}`);
   await expect(
     page.getByRole("heading", { name: `Relay ${suffix}`, level: 1 }),
   ).toBeVisible();
@@ -271,7 +271,7 @@ test("an agent's webhook is listed with its agent as owner, links to the agent, 
   ).toHaveValue(url);
 });
 
-test("a member's settings have no API item, and the API pages show Not found inside the settings without asking for webhooks", async ({
+test("a member's settings have no Webhooks item, and the webhook pages show Not found inside the settings without asking for webhooks", async ({
   page,
 }) => {
   const { api, project } = await workspace();
@@ -286,12 +286,12 @@ test("a member's settings have no API item, and the API pages show Not found ins
   });
   await signIn(page, reader.credentials);
   const nav = await openSettings(page);
-  await expect(nav.getByRole("link", { name: "API", exact: true })).toHaveCount(
-    0,
-  );
+  await expect(
+    nav.getByRole("link", { name: "Webhooks", exact: true }),
+  ).toHaveCount(0);
   for (const refused of [
-    "/settings/api",
-    `/settings/api/webhooks/${webhook.id}`,
+    "/settings/admin/webhooks",
+    `/settings/admin/webhooks/${webhook.id}`,
   ]) {
     await page.goto(refused);
     await expect(
