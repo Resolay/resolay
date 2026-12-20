@@ -188,6 +188,7 @@ test("a person turns on two-factor authentication with a code from the shown set
     "Sign-in methods",
     "Two-factor authentication",
     "Personal API keys",
+    "Authorized applications",
   ]);
   await expect(section).toContainText(
     "Add a code from an authenticator app to your password sign-in.",
