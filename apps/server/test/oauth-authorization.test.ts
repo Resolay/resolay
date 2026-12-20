@@ -40,6 +40,7 @@ import {
   type Workspace,
 } from "./fixtures.ts";
 import { trustLoopbackCertificate } from "./loopback-tls.ts";
+import { whoamiOver } from "./mcp-client.ts";
 import { startReceiver } from "./receiver.ts";
 import { person } from "./task-fixtures.ts";
 
@@ -222,29 +223,8 @@ async function signedIn(
   return issued(await exchange(app, clientId, code, verifier));
 }
 
-async function whoami(
-  app: TestApp,
-  endpoint: McpEndpoint,
-  secret: string,
-): Promise<{ status: number; id: unknown }> {
-  const response = await app.request(endpoint, {
-    method: "POST",
-    headers: {
-      accept: "application/json, text/event-stream",
-      "content-type": "application/json",
-      authorization: `Bearer ${secret}`,
-    },
-    body: JSON.stringify({
-      jsonrpc: "2.0",
-      id: 1,
-      method: "tools/call",
-      params: { name: "whoami", arguments: {} },
-    }),
-  });
-  const body = (await response.json()) as {
-    result?: { structuredContent?: { id?: unknown } };
-  };
-  return { status: response.status, id: body.result?.structuredContent?.id };
+function whoami(app: TestApp, endpoint: McpEndpoint, secret: string) {
+  return whoamiOver(app, endpoint, { kind: "token", secret });
 }
 
 async function rows<Row>(
@@ -836,7 +816,7 @@ describe("an authorization end to end", () => {
       host: new URL(document.url).host,
     });
     const tokens = await signedIn(app, mia.credentials, document.url);
-    expect(await whoami(app, "/mcp", tokens.access_token)).toEqual({
+    expect(await whoami(app, "/mcp", tokens.access_token)).toMatchObject({
       status: 200,
       id: mia.id,
     });
@@ -1092,7 +1072,7 @@ describe("the refresh chain", () => {
     });
     expect(second.refresh_token).not.toBe(first.refresh_token);
     for (const token of [first.access_token, second.access_token]) {
-      expect(await whoami(app, "/mcp", token)).toEqual({
+      expect(await whoami(app, "/mcp", token)).toMatchObject({
         status: 200,
         id: mia.id,
       });
@@ -1266,7 +1246,9 @@ describe("the refresh chain", () => {
       "read",
     );
     expect(tokens.scope).toBe("read");
-    expect(await whoami(app, "/mcp/readonly", tokens.access_token)).toEqual({
+    expect(
+      await whoami(app, "/mcp/readonly", tokens.access_token),
+    ).toMatchObject({
       status: 200,
       id: mia.id,
     });

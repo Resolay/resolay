@@ -1,7 +1,7 @@
 import { type McpEndpoint, PersonalAccessToken, page } from "@resolay/schema";
 import { describe, expect, test } from "vitest";
 import { sha256 } from "../src/auth/secrets.ts";
-import { appFor, type Credentials, send, type TestApp } from "./client.ts";
+import { appFor, send } from "./client.ts";
 import { createDatabase } from "./database.ts";
 import {
   addAgentCreatedBy,
@@ -12,6 +12,7 @@ import {
   setMember,
   setUpWorkspace,
 } from "./fixtures.ts";
+import { postMcp, toolCall, whoamiOver } from "./mcp-client.ts";
 import { person, refused } from "./task-fixtures.ts";
 
 async function team() {
@@ -25,48 +26,6 @@ async function team() {
 }
 
 type Team = Awaited<ReturnType<typeof team>>;
-
-function toolCall(name: string, args: Record<string, unknown> = {}) {
-  return {
-    jsonrpc: "2.0",
-    id: 1,
-    method: "tools/call",
-    params: { name, arguments: args },
-  };
-}
-
-async function postMcp(
-  app: TestApp,
-  endpoint: McpEndpoint,
-  as: Credentials,
-  message: object = toolCall("whoami"),
-): Promise<Response> {
-  return await app.request(endpoint, {
-    method: "POST",
-    headers: {
-      accept: "application/json, text/event-stream",
-      "content-type": "application/json",
-      ...(as.kind === "token" ? { authorization: `Bearer ${as.secret}` } : {}),
-    },
-    body: JSON.stringify(message),
-  });
-}
-
-async function whoamiOver(
-  app: TestApp,
-  endpoint: McpEndpoint,
-  as: Credentials,
-): Promise<{ status: number; id: unknown; challenge: string | null }> {
-  const response = await postMcp(app, endpoint, as);
-  const body = (await response.json()) as {
-    result?: { structuredContent?: { id?: unknown } };
-  };
-  return {
-    status: response.status,
-    id: body.result?.structuredContent?.id,
-    challenge: response.headers.get("www-authenticate"),
-  };
-}
 
 const otherEndpoint: Record<McpEndpoint, McpEndpoint> = {
   "/mcp": "/mcp/readonly",
