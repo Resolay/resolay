@@ -312,10 +312,11 @@ function NewKey() {
                 checked={access === "full"}
                 onChange={() => setAccess("full")}
                 aria-describedby={fullAccessHint}
+                className="m-0 size-6 shrink-0"
               />
               Full access
             </label>
-            <p id={fullAccessHint} className="pl-5 text-xs text-ink-muted">
+            <p id={fullAccessHint} className="pl-8 text-xs text-ink-muted">
               Access to all the data your account can access.
             </p>
           </div>
@@ -326,10 +327,11 @@ function NewKey() {
               value="restricted"
               checked={access === "restricted"}
               onChange={() => setAccess("restricted")}
+              className="m-0 size-6 shrink-0"
             />
             Only selected permissions
           </label>
-          <div className="grid gap-1.5 pl-5">
+          <div className="grid gap-1.5 pl-8">
             {offered.map((scope) => (
               <label
                 key={scope}
