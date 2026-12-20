@@ -1,7 +1,9 @@
+import { randomBytes } from "node:crypto";
 import {
   CreateAgent,
   CreatedAgent,
   CreatedInvite,
+  type McpEndpoint,
   OAuthError,
   OAuthTokenResponse,
   Project,
@@ -9,10 +11,13 @@ import {
   User,
   type WorkspaceRole,
 } from "@resolay/schema";
+import { sql } from "drizzle-orm";
 import { expect } from "vitest";
 import { prepareSetup } from "../src/auth/setup.ts";
+import { freshToken } from "../src/auth/tokens.ts";
 import { createAgent } from "../src/db/agents.ts";
-import { database } from "../src/db/client.ts";
+import { database, one } from "../src/db/client.ts";
+import { apiToken, oauthClient, oauthGrant } from "../src/db/schema.ts";
 import {
   appFor,
   type Credentials,
@@ -247,6 +252,59 @@ export function oauthRefused(
     [sent.status, OAuthError.parse(sent.body).error],
     JSON.stringify(sent.body),
   ).toEqual([status, error]);
+}
+
+export type OAuthToken = Credentials & {
+  kind: "token";
+  grantId: string;
+  clientId: string;
+};
+
+export async function oauthToken(
+  { pool }: Pick<Workspace, "pool">,
+  userId: string,
+  {
+    resource = "/mcp",
+    access = resource === "/mcp" ? "full" : "read",
+    clientId = randomBytes(16).toString("hex"),
+  }: {
+    resource?: McpEndpoint;
+    access?: "full" | "read";
+    clientId?: string;
+  } = {},
+): Promise<OAuthToken> {
+  const db = database(pool);
+  await db
+    .insert(oauthClient)
+    .values({
+      id: clientId,
+      name: "Test client",
+      redirectUris: ["http://127.0.0.1/callback"],
+      authMethod: "none",
+    })
+    .onConflictDoNothing();
+  const grant = one(
+    await db
+      .insert(oauthGrant)
+      .values({
+        userId,
+        clientId,
+        resource,
+        scopes: access === "full" ? ["read", "write"] : ["read"],
+      })
+      .returning({ id: oauthGrant.id }),
+  );
+  const { secret, stored } = freshToken("access");
+  await db.insert(apiToken).values({
+    ...stored,
+    kind: "human",
+    actorId: userId,
+    grantId: grant.id,
+    scopes:
+      access === "full" ? ["read", "tasks:write", "comments:write"] : ["read"],
+    expiresAt: sql`now() + interval '24 hours'`,
+  });
+  return { kind: "token", secret, grantId: grant.id, clientId };
 }
 
 export async function personalToken(

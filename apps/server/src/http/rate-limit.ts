@@ -9,6 +9,7 @@ export type Clock = () => Date;
 export const requestsPerHour = {
   human: 2500,
   agent: 5000,
+  oauth: 5000,
   unauthenticated: 600,
 } as const;
 
@@ -38,6 +39,11 @@ export function bucketOf(
       return {
         key: `actor:${caller.actor.id}`,
         requestsPerHour: requestsPerHour[caller.actor.kind],
+      };
+    case "oauth":
+      return {
+        key: `oauth:${caller.actor.id}`,
+        requestsPerHour: requestsPerHour.oauth,
       };
   }
 }

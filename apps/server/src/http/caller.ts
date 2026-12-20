@@ -1,6 +1,7 @@
 import type { HttpBindings } from "@hono/node-server";
 import {
   type Actor,
+  type McpEndpoint,
   type OAuthError,
   type Scope,
   samlAcsRoute,
@@ -17,9 +18,9 @@ import {
   userOfSession,
 } from "../auth/sessions.ts";
 import {
-  actorOfToken,
+  bearerOfToken,
   parseTokenSecret,
-  type TokenKind,
+  type TokenBearer,
 } from "../auth/tokens.ts";
 import { findAgent } from "../db/agents.ts";
 import type { Database, Queryable } from "../db/client.ts";
@@ -37,16 +38,25 @@ import {
 export type Caller = {
   actor: Actor;
   scopes: ReadonlySet<Scope>;
-  credential: { kind: "session"; sessionId: string } | { kind: "token" };
+  credential:
+    | { kind: "session"; sessionId: string }
+    | { kind: "token" }
+    | { kind: "oauth"; grantId: string; endpoint: McpEndpoint };
 };
 
-const findActorOfKind: Record<
-  TokenKind,
+const findActorOf: Record<
+  TokenBearer["kind"],
   (db: Queryable, id: string) => Promise<Actor | null>
-> = { human: findUser, agent: findAgent };
+> = { personal: findUser, agent: findAgent, oauth: findUser };
+
+function credentialOf(bearer: TokenBearer): Caller["credential"] {
+  return bearer.kind === "oauth"
+    ? { kind: "oauth", grantId: bearer.grantId, endpoint: bearer.endpoint }
+    : { kind: "token" };
+}
 
 export type AppEnv = {
-  Bindings: Partial<HttpBindings>;
+  Bindings: Partial<HttpBindings> & { mcpEndpoint?: McpEndpoint };
   Variables: {
     caller: Caller | null;
     credentialsRefused: boolean;
@@ -104,7 +114,8 @@ async function presentedCaller(
 ): Promise<Caller | "refused" | null> {
   const authorization = c.req.header("authorization");
   if (authorization !== undefined) {
-    return (await callerOfBearer(db, authorization)) ?? "refused";
+    const via = c.env?.mcpEndpoint ?? null;
+    return (await callerOfBearer(db, authorization, via)) ?? "refused";
   }
   const sessionId = getCookie(c, sessionCookieName);
   return sessionId ? callerOfSession(db, sessionId) : null;
@@ -164,18 +175,22 @@ export function renewSession(
 export async function callerOfBearer(
   db: Database,
   authorization: string,
+  via: McpEndpoint | null,
 ): Promise<Caller | null> {
   const [, credential = ""] = /^Bearer (\S+)$/.exec(authorization) ?? [];
   const presented = parseTokenSecret(credential);
-  const token = presented ? await actorOfToken(db, presented) : null;
-  const actor =
-    presented && token
-      ? await findActorOfKind[presented.kind](db, token.actorId)
-      : null;
-  if (!token || !actor) return null;
+  const bearer = presented ? await bearerOfToken(db, presented, via) : null;
+  const actor = bearer
+    ? await findActorOf[bearer.kind](db, bearer.actorId)
+    : null;
+  if (!bearer || !actor) return null;
   const held = scopesHeldBy(holderOf(actor));
-  const scopes = token.scopes.filter((scope) => held.has(scope));
-  return { actor, scopes: new Set(scopes), credential: { kind: "token" } };
+  const scopes = bearer.scopes.filter((scope) => held.has(scope));
+  return {
+    actor,
+    scopes: new Set(scopes),
+    credential: credentialOf(bearer),
+  };
 }
 
 async function callerOfSession(

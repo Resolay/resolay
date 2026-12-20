@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { sessionCookieName } from "@resolay/schema";
+import { problemType, sessionCookieName } from "@resolay/schema";
 import { describe, expect, onTestFinished, test } from "vitest";
 import { database } from "../src/db/client.ts";
 import { parseTrustedProxies } from "../src/http/client-address.ts";
@@ -28,6 +28,7 @@ import {
   addUser,
   agentToken,
   basicAuthorization,
+  oauthToken,
   personalToken,
   requestToken,
   setUpWorkspace,
@@ -68,6 +69,11 @@ const actorBucket = (
 ): Bucket => ({
   key: `actor:${actorId}`,
   requestsPerHour: requestsPerHour[kind],
+});
+
+const oauthBucket = (userId: string): Bucket => ({
+  key: `oauth:${userId}`,
+  requestsPerHour: requestsPerHour.oauth,
 });
 
 const connectionsToFillWith = 3;
@@ -204,6 +210,61 @@ describe("request rate limits", () => {
       refused(await me(workspace.app, bot.token), "rate-limited");
       workspace.advance(1);
       expect((await me(workspace.app, bot.token)).status).toBe(200);
+    },
+  );
+
+  test(
+    "a person's 5,001st request in an hour with OAuth tokens from two MCP clients answers 429 rate-limited with Retry-After and the three headers, and one request fits again after 0.72 seconds and not before, leaving the person's personal token bucket untouched",
+    slow,
+    async () => {
+      const workspace = await limitedWorkspace();
+      const ada = await personWithTwoTokens(workspace, "ada");
+      const first = await oauthToken(workspace, ada.id);
+      const second = await oauthToken(workspace, ada.id);
+      const meOverMcp = (as: Credentials) =>
+        send(workspace.app, "GET", "/api/v1/me", { as, mcpEndpoint: "/mcp" });
+      await spendRequests(workspace, oauthBucket(ada.id), 4998);
+      expect((await meOverMcp(first)).status).toBe(200);
+      const last = await meOverMcp(second);
+      expect([last.status, requestHeaders(last).remaining]).toEqual([200, "0"]);
+
+      const over = await meOverMcp(first);
+      refused(over, "rate-limited");
+      expect(over.headers.get("retry-after")).toBe("1");
+      expect(requestHeaders(over)).toEqual({
+        limit: "5000",
+        remaining: "0",
+        reset: String(startOfTheHour + hourMs),
+      });
+      const toolCall = await workspace.app.request("/mcp", {
+        method: "POST",
+        headers: {
+          accept: "application/json, text/event-stream",
+          "content-type": "application/json",
+          authorization: `Bearer ${second.secret}`,
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name: "whoami", arguments: {} },
+        }),
+      });
+      expect(await toolCall.json()).toMatchObject({
+        result: {
+          isError: true,
+          structuredContent: { type: problemType("rate-limited") },
+        },
+      });
+
+      workspace.advance(719);
+      refused(await meOverMcp(second), "rate-limited");
+      workspace.advance(1);
+      expect((await meOverMcp(second)).status).toBe(200);
+      expect(requestHeaders(await me(workspace.app, ada.first))).toMatchObject({
+        limit: "2500",
+        remaining: "2499",
+      });
     },
   );
 

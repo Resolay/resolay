@@ -104,7 +104,7 @@ export function registerMcpRoutes(
       if (authorization === undefined) {
         return unauthenticated(c, challenge);
       }
-      if (!(await callerOfBearer(db, authorization))) {
+      if (!(await callerOfBearer(db, authorization, endpoint.path))) {
         return unauthenticated(c, invalidTokenChallenge);
       }
       const body = await oneMessageOf(c);
@@ -112,7 +112,10 @@ export function registerMcpRoutes(
       const client = createClient({
         baseUrl: publicUrl.origin,
         fetch: async (input, init) =>
-          app.fetch(new Request(input, init), c.env),
+          app.fetch(new Request(input, init), {
+            ...c.env,
+            mcpEndpoint: endpoint.path,
+          }),
         headers: { ...forwarded(c), authorization },
       });
       const server = createMcpServer(client, { readOnly: endpoint.readOnly });

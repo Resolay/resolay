@@ -1,7 +1,7 @@
 import { once } from "node:events";
 import type { AddressInfo } from "node:net";
 import { serve } from "@hono/node-server";
-import { sessionCookieName } from "@resolay/schema";
+import { type McpEndpoint, sessionCookieName } from "@resolay/schema";
 import { onTestFinished } from "vitest";
 import { database } from "../src/db/client.ts";
 import type { EmailDelivery } from "../src/email/digest.ts";
@@ -104,6 +104,7 @@ export async function send(
     origin?: string | null;
     headers?: Record<string, string>;
     peer?: string;
+    mcpEndpoint?: McpEndpoint;
   } = {},
 ): Promise<Sent> {
   const as = options.as ?? { kind: "anonymous" };
@@ -126,7 +127,7 @@ export async function send(
         ? {}
         : { body: JSON.stringify(options.body) }),
     },
-    fromPeer(options.peer),
+    { ...fromPeer(options.peer), mcpEndpoint: options.mcpEndpoint },
   );
   const text = await response.text();
   const cookie = new RegExp(`${sessionCookieName}=([^;]*)`).exec(

@@ -1,0 +1,173 @@
+import { type McpEndpoint, PersonalAccessToken, page } from "@resolay/schema";
+import { describe, expect, test } from "vitest";
+import { sha256 } from "../src/auth/secrets.ts";
+import { type Credentials, send, type TestApp } from "./client.ts";
+import {
+  addAgentCreatedBy,
+  agentToken,
+  createProject,
+  oauthToken,
+  personalToken,
+  setMember,
+  setUpWorkspace,
+} from "./fixtures.ts";
+import { person, refused } from "./task-fixtures.ts";
+
+async function team() {
+  const workspace = await setUpWorkspace();
+  const mia = await person(workspace, "mia");
+  const coder = await addAgentCreatedBy(workspace, mia, "coder");
+  const project = await createProject(workspace, workspace.admin, "ENG");
+  await setMember(workspace, "ENG", mia.id);
+  await setMember(workspace, "ENG", coder.id);
+  return { workspace, mia, coder, project };
+}
+
+function toolCall(name: string, args: Record<string, unknown> = {}) {
+  return {
+    jsonrpc: "2.0",
+    id: 1,
+    method: "tools/call",
+    params: { name, arguments: args },
+  };
+}
+
+async function postMcp(
+  app: TestApp,
+  endpoint: McpEndpoint,
+  as: Credentials,
+  message: object = toolCall("whoami"),
+): Promise<Response> {
+  return await app.request(endpoint, {
+    method: "POST",
+    headers: {
+      accept: "application/json, text/event-stream",
+      "content-type": "application/json",
+      ...(as.kind === "token" ? { authorization: `Bearer ${as.secret}` } : {}),
+    },
+    body: JSON.stringify(message),
+  });
+}
+
+async function whoamiOver(
+  app: TestApp,
+  endpoint: McpEndpoint,
+  as: Credentials,
+): Promise<{ status: number; id: unknown; challenge: string | null }> {
+  const response = await postMcp(app, endpoint, as);
+  const body = (await response.json()) as {
+    result?: { structuredContent?: { id?: unknown } };
+  };
+  return {
+    status: response.status,
+    id: body.result?.structuredContent?.id,
+    challenge: response.headers.get("www-authenticate"),
+  };
+}
+
+const otherEndpoint: Record<McpEndpoint, McpEndpoint> = {
+  "/mcp": "/mcp/readonly",
+  "/mcp/readonly": "/mcp",
+};
+
+describe("a person's OAuth access token", () => {
+  test.each<McpEndpoint>(["/mcp", "/mcp/readonly"])(
+    'from a grant on %s calls tools there as the person, and the other MCP endpoint answers it 401 with error="invalid_token"',
+    async (endpoint) => {
+      const { workspace, mia } = await team();
+      const token = await oauthToken(workspace, mia.id, { resource: endpoint });
+      expect(await whoamiOver(workspace.app, endpoint, token)).toMatchObject({
+        status: 200,
+        id: mia.id,
+      });
+      const elsewhere = await whoamiOver(
+        workspace.app,
+        otherEndpoint[endpoint],
+        token,
+      );
+      expect(elsewhere.status).toBe(401);
+      expect(elsewhere.challenge).toMatch(/, error="invalid_token"$/);
+    },
+  );
+
+  test("gets 401 from every /api/v1 route called directly, reads and writes alike", async () => {
+    const { workspace, mia, project } = await team();
+    const token = await oauthToken(workspace, mia.id);
+    for (const [method, path, body] of [
+      ["GET", "/api/v1/me", undefined],
+      ["GET", "/api/v1/tasks", undefined],
+      ["POST", "/api/v1/tasks", { projectId: project.id, title: "Direct" }],
+    ] as const) {
+      refused(
+        await send(workspace.app, method, path, { as: token, body }),
+        "unauthenticated",
+      );
+    }
+  });
+
+  test("is not listed by GET /me/tokens, and DELETE /me/tokens/{id} answers 404 for it and leaves it working", async () => {
+    const { workspace, mia } = await team();
+    const personal = await personalToken(workspace, mia.credentials, ["read"]);
+    const token = await oauthToken(workspace, mia.id);
+    const listed = await send(workspace.app, "GET", "/api/v1/me/tokens", {
+      as: mia.credentials,
+    });
+    expect(listed.status).toBe(200);
+    const { data } = page(PersonalAccessToken).parse(listed.body);
+    expect(data.map((row) => row.prefix)).toEqual([
+      personal.secret.slice(0, 12),
+    ]);
+    const { rows } = await workspace.pool.query<{ id: string }>(
+      "SELECT id FROM api_token WHERE hash = $1",
+      [sha256(token.secret)],
+    );
+    refused(
+      await send(workspace.app, "DELETE", `/api/v1/me/tokens/${rows[0]?.id}`, {
+        as: mia.credentials,
+      }),
+      "not-found",
+    );
+    expect(await whoamiOver(workspace.app, "/mcp", token)).toMatchObject({
+      status: 200,
+      id: mia.id,
+    });
+  });
+
+  test('of a deactivated person gets 401 with error="invalid_token" on its endpoint', async () => {
+    const { workspace, mia } = await team();
+    const token = await oauthToken(workspace, mia.id);
+    const deactivated = await send(
+      workspace.app,
+      "PATCH",
+      `/api/v1/users/${mia.id}`,
+      { as: workspace.admin, body: { deactivated: true } },
+    );
+    expect(deactivated.status).toBe(200);
+    const answer = await whoamiOver(workspace.app, "/mcp", token);
+    expect(answer.status).toBe(401);
+    expect(answer.challenge).toMatch(/, error="invalid_token"$/);
+  });
+});
+
+describe("an agent's access token beside OAuth sign-in", () => {
+  test("still calls tools on /mcp and /mcp/readonly and every /api/v1 route as the agent", async () => {
+    const { workspace, coder, project } = await team();
+    const token = await agentToken(workspace, coder);
+    for (const endpoint of ["/mcp", "/mcp/readonly"] as const) {
+      expect(await whoamiOver(workspace.app, endpoint, token)).toMatchObject({
+        status: 200,
+        id: coder.id,
+      });
+    }
+    const me = await send(workspace.app, "GET", "/api/v1/me", { as: token });
+    expect([me.status, (me.body as { id: string }).id]).toEqual([
+      200,
+      coder.id,
+    ]);
+    const created = await send(workspace.app, "POST", "/api/v1/tasks", {
+      as: token,
+      body: { projectId: project.id, title: "Direct" },
+    });
+    expect(created.status).toBe(201);
+  });
+});
