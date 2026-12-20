@@ -5,7 +5,9 @@ import {
   api,
   auditEntriesQuery,
   auditEntryTypesQuery,
+  identityProvidersQuery,
   meQuery,
+  usersQuery,
 } from "./api.ts";
 import {
   auditAccessDeniedKey,
@@ -157,26 +159,45 @@ for (const resource of ["users", "identity-providers"]) {
   });
 }
 
-test("a different user can load entry types after the previous user was denied", async () => {
+test("a different user clears failed supporting queries after an audit denial", async () => {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
   client.setQueryData(auditAccessDeniedKey, { userId: "first" });
-  await expect(
-    client.fetchQuery({
-      queryKey: auditEntryTypesQuery.queryKey,
-      queryFn: () => {
-        throw new Error("Forbidden");
-      },
-    }),
-  ).rejects.toThrow();
+  const deniedQueryKeys = [
+    auditEntryTypesQuery.queryKey,
+    usersQuery.queryKey,
+    identityProvidersQuery.queryKey,
+  ];
+  for (const queryKey of deniedQueryKeys)
+    await expect(
+      client.fetchQuery({
+        queryKey,
+        queryFn: () => {
+          throw new ProblemError({
+            type: "about:blank",
+            title: "Forbidden",
+            status: 403,
+            code: "forbidden",
+          });
+        },
+      }),
+    ).rejects.toThrow();
   forgetAuditDenialForOtherUser(client, "second");
-  expect(client.getQueryState(auditEntryTypesQuery.queryKey)).toBeUndefined();
+  for (const queryKey of deniedQueryKeys)
+    expect(client.getQueryState(queryKey)).toBeUndefined();
   await expect(
     client.fetchQuery({
       queryKey: auditEntryTypesQuery.queryKey,
       queryFn: () => ["allowed"],
     }),
   ).resolves.toEqual(["allowed"]);
+
+  client.setQueryData(auditAccessDeniedKey, { userId: "first" });
+  client.setQueryData(usersQuery.queryKey, []);
+  client.setQueryData(identityProvidersQuery.queryKey, []);
+  forgetAuditDenialForOtherUser(client, "second");
+  expect(client.getQueryData(usersQuery.queryKey)).toEqual([]);
+  expect(client.getQueryData(identityProvidersQuery.queryKey)).toEqual([]);
   client.clear();
 });

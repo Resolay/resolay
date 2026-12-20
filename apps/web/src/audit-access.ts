@@ -1,6 +1,6 @@
 import { isProblem } from "@resolay/sdk";
 import type { QueryClient } from "@tanstack/react-query";
-import { meQuery } from "./api.ts";
+import { identityProvidersQuery, meQuery, usersQuery } from "./api.ts";
 
 export const auditAccessDeniedKey = ["admin", "audit-access-denied"] as const;
 
@@ -42,6 +42,15 @@ export function forgetAuditDenialForOtherUser(
           query.queryKey[1] === "audit-entry-types") &&
         query.state.status === "error",
     });
+    for (const queryKey of [
+      usersQuery.queryKey,
+      identityProvidersQuery.queryKey,
+    ])
+      client.removeQueries({
+        queryKey,
+        exact: true,
+        predicate: (query) => query.state.status === "error",
+      });
     client.setQueryData(auditAccessDeniedKey, null);
   }
 }
