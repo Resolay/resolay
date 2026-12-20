@@ -1,19 +1,25 @@
-import { mkdirSync, readdirSync, rmSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { capturesDir } from "./acceptance/index-page.ts";
+import { claimCapturesFolder } from "../scripts/capture-folder.ts";
+import { capturePath, capturesDir } from "./acceptance/index-page.ts";
+import { appliesTo, screens, variants } from "./acceptance/screens.ts";
 import { expect, test as setup } from "./test.ts";
 
-function earlierCaptures(): string[] {
-  return readdirSync(capturesDir, { recursive: true, encoding: "utf8" }).filter(
-    (path) => path === "index.html" || path.endsWith(".png"),
-  );
-}
+const thisRun = [
+  "index.html",
+  ...variants.flatMap((variant) =>
+    screens
+      .filter((screen) => appliesTo(screen, variant))
+      .map((screen) => capturePath(screen, variant)),
+  ),
+];
 
 setup(
-  "the captures folder holds no index or screenshot from an earlier run",
+  "the captures folder is new, empty or an earlier capture's, and holds no index or screenshot from an earlier run",
   () => {
-    mkdirSync(capturesDir, { recursive: true });
-    for (const path of earlierCaptures()) rmSync(join(capturesDir, path));
-    expect(earlierCaptures()).toEqual([]);
+    claimCapturesFolder(capturesDir, thisRun);
+    expect(
+      thisRun.filter((path) => existsSync(join(capturesDir, path))),
+    ).toEqual([]);
   },
 );
