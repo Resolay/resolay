@@ -95,7 +95,14 @@ test("an admin creates a webhook to a local receiver and sees its signing secret
     await form.getByRole("textbox", { name: "Label" }).fill(label);
     await form.getByRole("textbox", { name: "URL" }).fill(url);
     await form.getByRole("checkbox", { name: /^Tasks / }).check();
+    await form.getByRole("checkbox", { name: /^Teams / }).check();
+    const creation = page.waitForRequest(
+      (request) =>
+        request.method() === "POST" &&
+        new URL(request.url()).pathname === "/api/v1/webhooks",
+    );
     await form.getByRole("button", { name: "Create webhook" }).click();
+    expect((await creation).postDataJSON().filter.types).toContain("project.*");
     const firstSecret = await copiedSecret(page);
 
     const listed = webhooks

@@ -9,6 +9,7 @@ import type {
 } from "@resolay/schema";
 import { isProblem } from "@resolay/sdk";
 import { errorAt, fieldErrors } from "./forms.ts";
+import { problemMessage } from "./problem-message.ts";
 
 export type ComposeDraft = {
   projectId: ProjectId | null;
@@ -118,7 +119,7 @@ export function refusedFields(error: unknown): ComposeProblems {
     if (detail !== undefined) problems[field] = detail;
   }
   for (const [slug, field] of fieldOfRefusal) {
-    if (isProblem(error, slug)) problems[field] = error.message;
+    if (isProblem(error, slug)) problems[field] = problemMessage(error);
   }
   return problems;
 }
