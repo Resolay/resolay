@@ -23,6 +23,10 @@ import { pushPayloadJson } from "../src/push/send.ts";
 import { newVapidKeys } from "../src/push/vapid.ts";
 import { parseSecretKey, type SecretKey } from "../src/secret-box.ts";
 import { dispatcherFor, publicUrl } from "./client.ts";
+import {
+  expectLostClaimBeforeSend,
+  expectLostClaimDuringSend,
+} from "./delivery-claims.ts";
 import { createProject, setMember } from "./fixtures.ts";
 import { verifiedVapidClaims } from "./push-browser.ts";
 import {
@@ -128,6 +132,43 @@ async function makePushesDue(workspace: PushWorkspace): Promise<void> {
 }
 
 describe("the push service's answer", () => {
+  async function onePush(table: "push_delivery" | "push_test") {
+    const team = await pushTeam();
+    if (table === "push_delivery") {
+      await assignToBob(team);
+    } else {
+      await act(
+        team.workspace,
+        team.bob.credentials,
+        "POST",
+        "/api/v1/me/push-subscriptions/test",
+      );
+    }
+    return team;
+  }
+
+  test.each(["push_delivery", "push_test"] as const)(
+    "%s does not send after losing its claim before the request",
+    async (table) => {
+      const { workspace } = await onePush(table);
+      await expectLostClaimBeforeSend(workspace, table, workspace.pushService);
+    },
+  );
+
+  test.each(["push_delivery", "push_test"] as const)(
+    "a stale %s reply cannot change the new claim or delete its subscription",
+    async (table) => {
+      const { workspace, bob } = await onePush(table);
+      await expectLostClaimDuringSend(
+        workspace,
+        table,
+        workspace.pushService,
+        410,
+      );
+      expect(await subscriptionsOf(workspace, bob.credentials)).toHaveLength(1);
+    },
+  );
+
   test("201 delivers the push, encrypted for the browser and signed with the instance's VAPID key for the push service's origin", async () => {
     const team = await pushTeam();
     const { workspace, laptop, deps } = team;

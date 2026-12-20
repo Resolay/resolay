@@ -22,6 +22,10 @@ import {
   transactWithEvents,
 } from "../src/events/log.ts";
 import { appFor, dispatcherFor, send } from "./client.ts";
+import {
+  expectLostClaimBeforeSend,
+  expectLostClaimDuringSend,
+} from "./delivery-claims.ts";
 import { addUser, setUpWorkspace, type Workspace } from "./fixtures.ts";
 import { type Received, startReceiver } from "./receiver.ts";
 
@@ -93,6 +97,33 @@ async function subscription(workspace: Workspace, id: string) {
 }
 
 describe("webhook delivery", () => {
+  test("a webhook claim lost before sending makes no request", async () => {
+    const workspace = await setUpWorkspace();
+    const receiver = await startReceiver();
+    await subscribe(workspace, receiver.url);
+    await addUser(workspace, "mia");
+    await expectLostClaimBeforeSend(workspace, "webhook_delivery", receiver);
+  });
+
+  test.each([200, 500, 410])(
+    "a stale webhook reply of %i cannot change the new claim or disable its receiver",
+    async (status) => {
+      const workspace = await setUpWorkspace();
+      const receiver = await startReceiver();
+      const hook = await subscribe(workspace, receiver.url);
+      await addUser(workspace, "mia");
+      await expectLostClaimDuringSend(
+        workspace,
+        "webhook_delivery",
+        receiver,
+        status,
+      );
+      expect(
+        (await subscription(workspace, hook.id)).disabledReason,
+      ).toBeNull();
+    },
+  );
+
   test("deliveries verify with the standardwebhooks package and carry the Resolay headers", async () => {
     const workspace = await setUpWorkspace();
     const receiver = await startReceiver();

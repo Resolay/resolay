@@ -1,7 +1,7 @@
 import { ActorId, CommentId, TaskId } from "@resolay/schema";
 import { asc, gt, inArray, max, sql } from "drizzle-orm";
 import type { Database, Transaction } from "../db/client.ts";
-import { archivedNow } from "../db/notifications.ts";
+import { archivedNow, updateInIdOrder } from "../db/notifications.ts";
 import { event, notification, notificationFanout } from "../db/schema.ts";
 import { type NewNotification, queuePushDeliveries } from "../push/fan-out.ts";
 import { type Viewer, visibleColumns, visibleTo } from "./matching.ts";
@@ -27,34 +27,20 @@ export async function fanOutNotifications(db: Database): Promise<number> {
       .from(notificationFanout)
       .for("update", { skipLocked: true });
     if (!cursor) return 0;
-    const fannedOut = await fanOutEventsAfter(
-      tx,
-      cursor.fanoutSeq,
-      fanOutBatch,
-    );
-    return fannedOut?.notifications ?? 0;
+    return (await fanOutEventsAfter(tx, cursor.fanoutSeq)) ?? 0;
   });
 }
 
-export async function fanOutEveryEventAfter(
-  tx: Transaction,
-  lockedFanoutSeq: number,
-  batchSize: number = fanOutBatch,
-): Promise<void> {
-  let fanoutSeq = lockedFanoutSeq;
+export async function newestEventSeq(tx: Transaction): Promise<number> {
   const [newest] = await tx.select({ seq: max(event.seq) }).from(event);
-  while (fanoutSeq < (newest?.seq ?? 0)) {
-    const fannedOut = await fanOutEventsAfter(tx, fanoutSeq, batchSize);
-    if (!fannedOut) return;
-    fanoutSeq = fannedOut.lastSeq;
-  }
+  return newest?.seq ?? 0;
 }
 
-async function fanOutEventsAfter(
+export async function fanOutEventsAfter(
   tx: Transaction,
   fanoutSeq: number,
-  batchSize: number,
-): Promise<{ notifications: number; lastSeq: number } | null> {
+  batchSize: number = fanOutBatch,
+): Promise<number | null> {
   const events = await tx
     .select(inboxColumns)
     .from(event)
@@ -109,24 +95,23 @@ async function fanOutEventsAfter(
   }
   await queuePushDeliveries(tx, inserted);
   await tx.update(notificationFanout).set({ fanoutSeq: lastRead.seq });
-  return { notifications: rows.length, lastSeq: lastRead.seq };
+  return rows.length;
 }
 
 async function archivePastCap(
   tx: Transaction,
   userIds: readonly string[],
 ): Promise<void> {
-  await tx
-    .update(notification)
-    .set(archivedNow)
-    .where(
-      inArray(
-        notification.id,
-        sql`(SELECT id FROM (
+  await updateInIdOrder(
+    tx,
+    inArray(
+      notification.id,
+      sql`(SELECT id FROM (
           SELECT n.id, row_number() OVER (PARTITION BY n.user_id ORDER BY n.event_seq DESC) AS newer
           FROM ${notification} n
           WHERE n.user_id IN ${userIds} AND n.archived_at IS NULL
         ) ranked WHERE ranked.newer > ${inboxCap})`,
-      ),
-    );
+    ),
+    archivedNow,
+  );
 }

@@ -27,11 +27,14 @@ import {
 } from "nodemailer";
 import type { EmailConfig } from "../config.ts";
 import {
+  type Connection,
   type Database,
   isTransactionConflict,
+  onWatchedConnection,
   type Queryable,
 } from "../db/client.ts";
 import {
+  duringEmailStartup,
   holdEmailConfiguration,
   lockEmailConfiguration,
   lockNotificationFanOut,
@@ -40,6 +43,7 @@ import {
   awake,
   neverEmailedNorSkipped,
   skipEmailNotYetSent,
+  updateInIdOrder,
 } from "../db/notifications.ts";
 import {
   actor,
@@ -54,7 +58,7 @@ import {
 import { visibleTo } from "../db/tasks.ts";
 import { findUser } from "../db/users.ts";
 import type { DispatcherDependencies, Outcome } from "../events/dispatcher.ts";
-import { fanOutEveryEventAfter } from "../events/inbox.ts";
+import { fanOutEventsAfter, newestEventSeq } from "../events/inbox.ts";
 import { notificationRenderer } from "../events/notification-content.ts";
 import { type DigestGroup, digestMessage } from "./digest-message.ts";
 import { emailUnsubscribeToken } from "./unsubscribe-token.ts";
@@ -90,41 +94,56 @@ export async function prepareEmailAtStart(
   configured: boolean,
   fanOutBatchSize?: number,
 ): Promise<void> {
-  for (let attempt = 1; ; attempt += 1) {
-    try {
-      await fanOutAndRecordEmailConfigured(db, configured, fanOutBatchSize);
-      return;
-    } catch (error) {
-      if (attempt === startAttempts || !isTransactionConflict(error)) {
-        throw error;
+  await onWatchedConnection(db, (connection) =>
+    duringEmailStartup(connection, async () => {
+      for (let attempt = 1; ; attempt += 1) {
+        try {
+          await fanOutAndRecordEmailConfigured(
+            connection,
+            configured,
+            fanOutBatchSize,
+          );
+          return;
+        } catch (error) {
+          if (attempt === startAttempts || !isTransactionConflict(error)) {
+            throw error;
+          }
+          await sleep(startRetryDelayMs * attempt);
+        }
       }
-      await sleep(startRetryDelayMs * attempt);
-    }
-  }
+    }),
+  );
 }
 
 async function fanOutAndRecordEmailConfigured(
-  db: Database,
+  db: Connection,
   configured: boolean,
   fanOutBatchSize: number | undefined,
 ): Promise<void> {
-  await db.transaction(async (tx) => {
-    const fanoutSeq = await lockNotificationFanOut(tx);
-    await lockEmailConfiguration(tx);
-    if (fanoutSeq !== null) {
-      await fanOutEveryEventAfter(tx, fanoutSeq, fanOutBatchSize);
-    }
-    await tx
-      .insert(instanceEmail)
-      .values({ configured: hasQueuedAnEmailDigest })
-      .onConflictDoNothing();
-    const changed = await tx
-      .update(instanceEmail)
-      .set({ configured })
-      .where(ne(instanceEmail.configured, configured))
-      .returning({ id: instanceEmail.id });
-    if (configured && changed.length > 0) await skipEmailNotYetSent(tx);
-  });
+  let through: number | undefined;
+  for (;;) {
+    const finished = await db.transaction(async (tx) => {
+      const fanoutSeq = await lockNotificationFanOut(tx);
+      await lockEmailConfiguration(tx);
+      through ??= await newestEventSeq(tx);
+      if (fanoutSeq !== null && fanoutSeq < through) {
+        const batch = await fanOutEventsAfter(tx, fanoutSeq, fanOutBatchSize);
+        if (batch !== null) return false;
+      }
+      await tx
+        .insert(instanceEmail)
+        .values({ configured: hasQueuedAnEmailDigest })
+        .onConflictDoNothing();
+      const changed = await tx
+        .update(instanceEmail)
+        .set({ configured })
+        .where(ne(instanceEmail.configured, configured))
+        .returning({ id: instanceEmail.id });
+      if (configured && changed.length > 0) await skipEmailNotYetSent(tx);
+      return true;
+    });
+    if (finished) return;
+  }
 }
 
 const categoryOfType = JSON.stringify(notificationCategoryOf);
@@ -206,18 +225,16 @@ async function queueDigestOf(
       .where(and(eq(actor.id, userId), isNull(actor.deactivatedAt)))
       .for("no key update", { skipLocked: true });
     if (!activeAndUnclaimedByOthers) return 0;
-    const claimed = await tx
-      .update(notification)
-      .set({ emailedAt: sql`now()` })
-      .where(
-        and(
-          eq(notification.userId, userId),
-          neverEmailedNorSkipped,
-          emailable,
-          oldestUnemailedPastDelay(tx, sql`${userId}`, digestDelaySeconds),
-        ),
-      )
-      .returning({ id: notification.id });
+    const claimed = await updateInIdOrder(
+      tx,
+      and(
+        eq(notification.userId, userId),
+        neverEmailedNorSkipped,
+        emailable,
+        oldestUnemailedPastDelay(tx, sql`${userId}`, digestDelaySeconds),
+      ),
+      { emailedAt: sql`now()` },
+    ).returning({ id: notification.id });
     if (claimed.length === 0) return 0;
     await tx
       .insert(notificationEmail)

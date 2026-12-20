@@ -16,6 +16,10 @@ import {
   send,
 } from "./client.ts";
 import {
+  expectLostClaimBeforeSend,
+  expectLostClaimDuringSend,
+} from "./delivery-claims.ts";
+import {
   addAgent,
   agentToken,
   createProject,
@@ -848,6 +852,38 @@ describe("chat delivery", () => {
     });
     return { team, receiver, channel };
   }
+
+  async function oneChatDelivery(table: "chat_delivery" | "chat_ping") {
+    const { workspace, project, ada } = await teamWithProject();
+    const receiver = await startReceiver();
+    const channel = await connectProjectChannel(workspace, "ENG", receiver.url);
+    if (table === "chat_ping") {
+      expect((await ping(workspace, channel.id)).status).toBe(202);
+    } else {
+      await newTask(workspace, ada.credentials, {
+        projectId: project.id,
+        title: "Export",
+      });
+    }
+    return { workspace, receiver, channel };
+  }
+
+  test.each(["chat_delivery", "chat_ping"] as const)(
+    "%s does not send after losing its claim before the request",
+    async (table) => {
+      const { workspace, receiver } = await oneChatDelivery(table);
+      await expectLostClaimBeforeSend(workspace, table, receiver);
+    },
+  );
+
+  test.each(["chat_delivery", "chat_ping"] as const)(
+    "a stale %s reply cannot change the new claim or disable its channel",
+    async (table) => {
+      const { workspace, receiver, channel } = await oneChatDelivery(table);
+      await expectLostClaimDuringSend(workspace, table, receiver, 410);
+      expect(await reasonOf(workspace, "ENG", channel.id)).toBeNull();
+    },
+  );
 
   test("a Discord 404 disables the integration as gone after one attempt", async () => {
     const { team, receiver, channel } = await channelWithOneEvent();

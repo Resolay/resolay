@@ -77,11 +77,11 @@ function inADigestNotYetSent(userId: ActorId | undefined): SQL {
   );
 }
 
-async function updateInIdOrder(
+export function updateInIdOrder(
   db: Queryable,
   where: SQL | undefined,
   change: PgUpdateSetSource<typeof notification>,
-): Promise<void> {
+) {
   const locked = db
     .$with("locked")
     .as(
@@ -92,7 +92,7 @@ async function updateInIdOrder(
         .orderBy(asc(notification.id))
         .for("update"),
     );
-  await db
+  return db
     .with(locked)
     .update(notification)
     .set(change)
