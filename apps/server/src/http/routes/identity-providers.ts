@@ -142,9 +142,21 @@ export function registerIdentityProviderRoutes(
 
   const samlMetadataFrom = async (
     input: string,
-  ): Promise<Read<SamlMetadata>> => {
+    pointer: string,
+  ): Promise<{ value: SamlMetadata } | Refused> => {
     const source = metadataSourceOf(input);
-    return source.ok ? readSamlMetadata(source.value) : source;
+    if (!source.ok) {
+      return { refused: "saml-metadata-invalid", detail: source.detail };
+    }
+    const read = await readSamlMetadata(source.value);
+    if (read.ok) return { value: read.value };
+    if ("xml" in source.value && read.limitsExceeded) {
+      return {
+        refused: "validation",
+        errors: [{ in: "body", pointer, detail: read.detail }],
+      };
+    }
+    return { refused: "saml-metadata-invalid", detail: read.detail };
   };
 
   const oidcConfigOf = (
@@ -201,10 +213,11 @@ export function registerIdentityProviderRoutes(
       ...plainHttpIssue(request.enabled),
     ];
     if (errors.length > 0) return { refused: "validation", errors };
-    const metadata = await samlMetadataFrom(preset.toConfig(values).metadata);
-    if (!metadata.ok) {
-      return { refused: "saml-metadata-invalid", detail: metadata.detail };
-    }
+    const metadata = await samlMetadataFrom(
+      preset.toConfig(values).metadata,
+      "/fields/metadata",
+    );
+    if ("refused" in metadata) return metadata;
     return {
       emailTrust: request.emailTrust ?? preset.defaults.emailTrust,
       config: {
@@ -448,10 +461,12 @@ export function registerIdentityProviderRoutes(
     const metadataInput = change.config?.metadata;
     const metadata =
       before?.protocol === "saml" && metadataInput !== undefined
-        ? await samlMetadataFrom(metadataInput)
+        ? await samlMetadataFrom(metadataInput, "/config/metadata")
         : null;
-    if (metadata && !metadata.ok) {
-      return problem(c, "saml-metadata-invalid", { detail: metadata.detail });
+    if (metadata && "refused" in metadata) {
+      return metadata.refused === "validation"
+        ? problem(c, "validation", { errors: metadata.errors })
+        : problem(c, "saml-metadata-invalid", { detail: metadata.detail });
     }
     const newIssuer = change.config?.issuer;
     if (
@@ -469,7 +484,7 @@ export function registerIdentityProviderRoutes(
         .where(eq(identityProvider.id, id))
         .for("update");
       if (!row) return "not-found" as const;
-      if (metadata?.ok && row.metadataRevision !== before?.metadataRevision) {
+      if (metadata && row.metadataRevision !== before?.metadataRevision) {
         return "metadata-changed" as const;
       }
       const current = parseProviderRow(row);
@@ -491,7 +506,7 @@ export function registerIdentityProviderRoutes(
             emailTrust: change.emailTrust ?? current.emailTrust,
             jit: change.jit ?? current.jit,
             config,
-            metadataRevision: metadata?.ok ? nextMetadataRevision : undefined,
+            metadataRevision: metadata ? nextMetadataRevision : undefined,
           })
           .where(eq(identityProvider.id, id))
           .returning(),

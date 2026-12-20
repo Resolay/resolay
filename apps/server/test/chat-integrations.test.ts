@@ -1,12 +1,16 @@
 import { randomUUID } from "node:crypto";
-import { ChatIntegration, type ChatTarget } from "@resolay/schema";
-import { describe, expect, test } from "vitest";
+import { once } from "node:events";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { ChatIntegration, type ChatTarget, Project } from "@resolay/schema";
+import { describe, expect, onTestFinished, test, vi } from "vitest";
 import {
   chatMaxAttempts,
   dispatchOnce,
   pruneExpired,
 } from "../src/events/dispatcher.ts";
 import { parseEgressAllow } from "../src/events/egress.ts";
+import { readResponseBytes } from "../src/events/http-post.ts";
 import { open } from "../src/secret-box.ts";
 import {
   appFor,
@@ -15,6 +19,7 @@ import {
   secretKey,
   send,
 } from "./client.ts";
+import { closePool } from "./database.ts";
 import {
   expectExpiredClaimIgnored,
   expectLeaseExpiresWhileBlocked,
@@ -843,6 +848,67 @@ describe("what a personal channel posts", () => {
 });
 
 describe("chat delivery", () => {
+  test("a chat delivery reads a bounded preview, records the retry, and closes the connection", async () => {
+    const workspace = await setUpWorkspace();
+    onTestFinished(() => closePool(workspace.pool));
+    const project = Project.parse(
+      (
+        await send(workspace.app, "GET", "/api/v1/projects/ACM", {
+          as: workspace.admin,
+        })
+      ).body,
+    );
+    let closed = false;
+    const preview = JSON.stringify({ retry_after: 900 }).padEnd(
+      readResponseBytes,
+    );
+    const receiver = createServer((request, response) => {
+      request.resume();
+      request.once("end", () => {
+        request.socket.once("close", () => {
+          closed = true;
+        });
+        response.writeHead(429, { "content-type": "application/json" });
+        response.write(`${preview}x`);
+      });
+    });
+    receiver.listen(0, "127.0.0.1");
+    await once(receiver, "listening");
+    onTestFinished(() => {
+      receiver.close();
+      receiver.closeAllConnections();
+    });
+    const { port } = receiver.address() as AddressInfo;
+    const channel = await connectProjectChannel(
+      workspace,
+      "ACM",
+      `http://127.0.0.1:${port}`,
+      {
+        target: "discord",
+        types: ["task.created"],
+      },
+    );
+    await newTask(workspace, workspace.admin, {
+      projectId: project.id,
+      title: "Send one notice",
+    });
+    const delivery = dispatchOnce(dispatcherFor(workspace));
+    try {
+      await vi.waitFor(() => expect(closed).toBe(true), { timeout: 2000 });
+    } finally {
+      receiver.closeAllConnections();
+      await delivery;
+    }
+    const [recorded] = await deliveriesOf(workspace, channel.id);
+    expect(recorded).toMatchObject({
+      state: "pending",
+      attempt: 1,
+      lastStatus: 429,
+      lastError: null,
+    });
+    expect(recorded?.waitsSeconds).toBeGreaterThan(800);
+  });
+
   async function channelWithOneEvent(
     target: ChatTarget = "discord",
   ): Promise<{ team: Team; receiver: Receiver; channel: ChatIntegration }> {

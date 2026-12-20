@@ -4,9 +4,12 @@ import {
   ClientSecret,
   type EmailTrust,
   type IdentityProviderPreset,
-  IssuerUrl,
+  type IssuerUrl,
+  IssuerUrlInput,
+  OidcClientId,
   type OidcScopes,
   type PresetId,
+  providerUrlMaxLength,
   type SamlAttributeMapping,
   type SamlEmailTrust,
   SamlMetadataInput,
@@ -28,12 +31,23 @@ function isUrlHostname(hostname: string): boolean {
   );
 }
 
+const applicationSlugMaxLength = 100;
+const applicationIssuerPath = "/application/o/";
+const applicationIssuerSuffix = "/";
+const applicationBaseUrlMaxLength =
+  providerUrlMaxLength -
+  applicationIssuerPath.length -
+  applicationSlugMaxLength -
+  applicationIssuerSuffix.length;
+
 const fieldKinds = {
-  url: IssuerUrl,
+  url: IssuerUrlInput,
+  applicationBaseUrl: IssuerUrlInput.max(applicationBaseUrlMaxLength),
   slug: z
     .string()
     .trim()
-    .regex(/^[a-z0-9][a-z0-9_-]{0,99}$/, {
+    .max(applicationSlugMaxLength)
+    .regex(/^[a-z0-9][a-z0-9_-]*$/, {
       error: "Use lowercase letters, digits, hyphens, or underscores.",
     }),
   hostname: z
@@ -57,7 +71,7 @@ const fieldKinds = {
     .regex(/^[A-Za-z0-9]{1,100}$/, {
       error: "Use up to 100 letters and digits.",
     }),
-  text: z.string().trim().min(1).max(500),
+  text: OidcClientId,
   secret: ClientSecret,
   samlMetadata: SamlMetadataInput,
 } as const;
@@ -151,7 +165,7 @@ export const presets: Record<PresetId, Preset> = {
         name: "baseUrl",
         label: "Authentik URL",
         help: "The address Authentik answers on, such as https://auth.example.com.",
-        kind: "url",
+        kind: "applicationBaseUrl",
       },
       {
         name: "applicationSlug",
@@ -162,8 +176,8 @@ export const presets: Record<PresetId, Preset> = {
       ...clientFields,
     ],
     toConfig: ({ baseUrl, applicationSlug, clientId, clientSecret }) => ({
-      issuer: IssuerUrl.parse(
-        `${baseUrl.replace(/\/+$/, "")}/application/o/${applicationSlug}/`,
+      issuer: IssuerUrlInput.parse(
+        `${baseUrl.replace(/\/+$/, "")}${applicationIssuerPath}${applicationSlug}${applicationIssuerSuffix}`,
       ),
       clientId,
       clientSecret,
@@ -198,7 +212,7 @@ export const presets: Record<PresetId, Preset> = {
       ...clientFields,
     ],
     toConfig: ({ domain, authorizationServerId, clientId, clientSecret }) => ({
-      issuer: IssuerUrl.parse(
+      issuer: IssuerUrlInput.parse(
         authorizationServerId === ""
           ? `https://${domain}`
           : `https://${domain}/oauth2/${authorizationServerId}`,
@@ -229,7 +243,7 @@ export const presets: Record<PresetId, Preset> = {
       ...clientFields,
     ],
     toConfig: ({ issuer, clientId, clientSecret }) => ({
-      issuer: IssuerUrl.parse(issuer),
+      issuer: IssuerUrlInput.parse(issuer),
       clientId,
       clientSecret,
     }),

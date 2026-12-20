@@ -294,7 +294,9 @@ test.each([
 ])(
   "an oversized form to POST $path gets 413 with Cache-Control no-store and Pragma no-cache",
   async ({ path, field }) => {
-    const app = appFor(await createDatabase());
+    const db = await createDatabase();
+    onTestFinished(() => closePool(db.pool));
+    const app = appFor(db);
     const sent = await sendForm(app, path, {
       [field]: "a".repeat(oauthFormBodyMaxBytes),
     });
@@ -303,6 +305,7 @@ test.each([
     expect(sent.headers.get("connection")).toBe("close");
     expect(sent.headers.get("cache-control")).toBe("no-store");
     expect(sent.headers.get("pragma")).toBe("no-cache");
+    expect(sent.headers.has("x-ratelimit-requests-limit")).toBe(true);
     expect(sent.body).toEqual(bodyTooLarge(oauthFormBodyMaxBytes));
   },
 );

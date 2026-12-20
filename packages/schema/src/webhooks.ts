@@ -15,18 +15,39 @@ import { PageQuery, page } from "./pagination.ts";
 import { problemResponse, validationResponse } from "./problem.ts";
 import { ProjectId } from "./projects.ts";
 
-export const WebhookFilter = z
-  .strictObject({
-    types: z.array(EventTypePattern).default([]).openapi({
-      description: "Event types or globs to send. Empty sends every type.",
+const eventTypesDescription =
+  "Event types or globs to send. Empty sends every type.";
+const projectIdsDescription =
+  "Projects whose events to send. Empty sends events of every project the owner can see, and events outside projects.";
+
+const webhookFilter = (
+  types: z.ZodArray<typeof EventTypePattern>,
+  projectIds: z.ZodArray<typeof ProjectId>,
+) =>
+  z.strictObject({
+    types: types.default([]).openapi({ description: eventTypesDescription }),
+    projectIds: projectIds.default([]).openapi({
+      description: projectIdsDescription,
     }),
-    projectIds: z.array(ProjectId).default([]).openapi({
-      description:
-        "Projects whose events to send. Empty sends events of every project the owner can see, and events outside projects.",
-    }),
-  })
-  .openapi("WebhookFilter");
+  });
+
+export const WebhookFilter = webhookFilter(
+  z.array(EventTypePattern),
+  z.array(ProjectId),
+).openapi("WebhookFilter");
 export type WebhookFilter = z.infer<typeof WebhookFilter>;
+
+const webhookEventPatternMaxLength = 128;
+const WebhookEventTypePattern = EventTypePattern.max(
+  webhookEventPatternMaxLength,
+).openapi("WebhookEventTypePattern", {
+  maxLength: webhookEventPatternMaxLength,
+});
+
+export const WebhookFilterInput = webhookFilter(
+  z.array(WebhookEventTypePattern).max(100),
+  z.array(ProjectId).max(100),
+).openapi("WebhookFilterInput");
 
 export const SubscriptionFilter = WebhookFilter.extend({
   involvesOwner: z.boolean().openapi({
@@ -58,7 +79,7 @@ export const CreateWebhook = z
   .object({
     url: WebhookUrl,
     description: z.string().max(500).default(""),
-    filter: WebhookFilter.default({ types: [], projectIds: [] }),
+    filter: WebhookFilterInput.default({ types: [], projectIds: [] }),
   })
   .openapi("CreateWebhook");
 export type CreateWebhook = z.infer<typeof CreateWebhook>;
@@ -67,7 +88,7 @@ export const UpdateWebhook = z
   .object({
     url: WebhookUrl,
     description: z.string().max(500),
-    filter: WebhookFilter,
+    filter: WebhookFilterInput,
     disabledReason: z.enum(["paused"]).nullable().openapi({
       description:
         "`paused` stops sending. `null` resumes from where fan-out stopped.",
