@@ -112,10 +112,17 @@ class KeyboardOnly {
 
   async expectTabOrder(scope: TabScope): Promise<void> {
     const within = scope.kind === "page" ? "body" : '[role="dialog"]';
+    const where = scope.kind === "page" ? null : scope.name;
+    const ending: Walk["ended"] =
+      scope.kind === "page" ? "left the page" : "came back to where it started";
+    const endsRight = (key: "Tab" | "Shift+Tab") =>
+      scope.kind === "page"
+        ? `${key} moves out of the page past its ${key === "Tab" ? "last" : "first"} control`
+        : `${key} cycles inside ${where}`;
     const controls = await this.#page.evaluate(tabbableControls, within);
     const limit = 2 * controls.length + 4;
     const forward = await this.#walk("Tab", limit);
-    const where = scope.kind === "page" ? null : scope.name;
+    expect(forward.ended, endsRight("Tab")).toBe(ending);
     expect(
       forward.stops
         .filter(({ dialog }) => dialog !== where)
@@ -124,11 +131,6 @@ class KeyboardOnly {
         ? "stops inside a dialog"
         : `stops outside ${where}`,
     ).toEqual([]);
-    if (scope.kind === "dialog") {
-      expect(forward.ended, `Tab cycles inside ${where}`).toBe(
-        "came back to where it started",
-      );
-    }
     expect(
       (await this.#page.evaluate(tabbableControls, within))
         .filter(({ visited }) => !visited)
@@ -140,18 +142,16 @@ class KeyboardOnly {
       "focus stops without a visible focus indicator",
     ).toEqual([]);
     const backward = await this.#walk("Shift+Tab", limit);
+    expect(backward.ended, endsRight("Shift+Tab")).toBe(ending);
     const [start, ...rest] = forward.stops;
     const reversed =
-      forward.ended === "left the page"
+      scope.kind === "page"
         ? [...forward.stops].reverse()
         : [...(start === undefined ? [] : [start]), ...rest.reverse()];
     expect(
       path(backward.stops),
       "Shift+Tab visits the same stops in reverse",
     ).toEqual(path(reversed));
-    expect(backward.ended, "Shift+Tab ends the way Tab did").toBe(
-      forward.ended,
-    );
   }
 
   async #walk(key: "Tab" | "Shift+Tab", limit: number): Promise<Walk> {
@@ -754,3 +754,44 @@ for (const id of [
     await keys.expectTabOrder({ kind: "page" });
   });
 }
+
+function pageTrapping(key: "Tab" | "Shift+Tab" | "nothing"): string {
+  return `
+    <title>Three buttons</title>
+    <button>One</button><button>Two</button><button>Three</button>
+    <script>
+      addEventListener("keydown", (event) => {
+        if (event.key !== "Tab") return;
+        if ((event.shiftKey ? "Shift+Tab" : "Tab") !== ${JSON.stringify(key)}) return;
+        event.preventDefault();
+        const buttons = [...document.querySelectorAll("button")];
+        const at = buttons.indexOf(document.activeElement);
+        const last = buttons.length - 1;
+        const next = event.shiftKey
+          ? (at <= 0 ? last : at - 1)
+          : (at === last ? 0 : at + 1);
+        buttons[next].focus();
+      });
+    </script>
+  `;
+}
+
+test("the page Tab walk passes a page that Tab and Shift+Tab move out of, and fails a page that traps Tab or Shift+Tab, naming the key", async ({
+  page,
+}) => {
+  const keys = new KeyboardOnly(page);
+  const show = async (trapped: Parameters<typeof pageTrapping>[0]) => {
+    await page.goto("about:blank");
+    await page.setContent(pageTrapping(trapped));
+  };
+  await show("nothing");
+  await keys.expectTabOrder({ kind: "page" });
+  await show("Tab");
+  await expect(keys.expectTabOrder({ kind: "page" })).rejects.toThrow(
+    "Tab moves out of the page past its last control",
+  );
+  await show("Shift+Tab");
+  await expect(keys.expectTabOrder({ kind: "page" })).rejects.toThrow(
+    "Shift+Tab moves out of the page past its first control",
+  );
+});
