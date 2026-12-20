@@ -631,8 +631,12 @@ export function registerOAuthRoutes(
       );
       return backToClient(c, pending, { code });
     }
+    const sealed = sealConsent(secretKey, pending, now());
+    if (sealed.length > oauthFormFieldValueMaxLength) {
+      return backToClient(c, pending, { error: "invalid_request" });
+    }
     const consent = new URL(oauthConsentPagePath, publicUrl);
-    consent.searchParams.set("request", sealConsent(secretKey, pending, now()));
+    consent.searchParams.set("request", sealed);
     return c.redirect(consent.href, 302);
   });
 

@@ -447,6 +447,38 @@ describe("the authorization request", () => {
     expect(await count(workspace, "oauth_grant")).toBe(0);
   });
 
+  test("a request whose sealed consent would not fit in one form value redirects with invalid_request before the consent page, and a long state that fits reaches it", async () => {
+    const { workspace, app, mia } = await team();
+    const client = await registered(app);
+    const { challenge } = pkce();
+    const tooLong = locationOf(
+      await authorize(
+        app,
+        mia.credentials,
+        authorizeQuery(client.client_id, challenge, {
+          state: "é".repeat(2048),
+        }),
+      ),
+    );
+    expect(`${tooLong.origin}${tooLong.pathname}`).toBe(redirectUri);
+    expect([...tooLong.searchParams]).toEqual([
+      ["error", "invalid_request"],
+      ["state", "é".repeat(2048)],
+      ["iss", issuer],
+    ]);
+    const fits = locationOf(
+      await authorize(
+        app,
+        mia.credentials,
+        authorizeQuery(client.client_id, challenge, {
+          state: "s".repeat(1024),
+        }),
+      ),
+    );
+    expect(fits.pathname).toBe("/oauth/consent");
+    expect(await count(workspace, "oauth_grant")).toBe(0);
+  });
+
   test("every redirect to the client carries iss: a code after approval, a code when consent is skipped, access_denied on cancel, and an error", async () => {
     const { app, mia } = await team();
     const client = await registered(app);
