@@ -7,7 +7,14 @@ import {
 import { isProblem } from "@resolay/sdk";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { type RefObject, useEffect, useId, useRef, useState } from "react";
+import {
+  type CSSProperties,
+  type RefObject,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from "react";
 import { api } from "../api.ts";
 import type { Display } from "../display-options.ts";
 import { useActorNames } from "../names.ts";
@@ -17,6 +24,7 @@ import type {
   TaskGroup,
   TaskRowData,
 } from "../task-list.ts";
+import { identifierWidth } from "../task-list.ts";
 import { FormAlert } from "./form-alert.tsx";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "./menu.tsx";
 import { PriorityIcon, priorities, priorityOf } from "./priority.tsx";
@@ -300,7 +308,7 @@ function TaskRow({ row, presentation, write, onOpen }: ItemProps) {
       ) : null}
       <span
         id={ids.identifier}
-        className="shrink-0 font-mono text-xs text-ink-muted sm:w-16"
+        className="w-(--identifier-width) shrink-0 whitespace-nowrap font-mono text-xs text-ink-muted"
       >
         {task.identifier}
       </span>
@@ -339,7 +347,7 @@ function TaskCard({ row, presentation, write, onOpen }: ItemProps) {
       <div className="flex items-center gap-2">
         <span
           id={ids.identifier}
-          className="min-w-0 flex-1 font-mono text-xs text-ink-muted"
+          className="min-w-0 flex-1 truncate font-mono text-xs text-ink-muted"
         >
           {task.identifier}
         </span>
@@ -451,7 +459,15 @@ export function TaskList({ groups, presentation }: ViewProps) {
     </ul>
   );
   return (
-    <div ref={listRef} className="mt-4 grid grid-cols-1 gap-6">
+    <div
+      ref={listRef}
+      className="mt-4 grid grid-cols-1 gap-6"
+      style={
+        {
+          "--identifier-width": `${identifierWidth(groups)}ch`,
+        } as CSSProperties
+      }
+    >
       <WriteProblem write={write} />
       {groups.map((group) =>
         group.heading === null ? (

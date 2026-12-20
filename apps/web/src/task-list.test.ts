@@ -10,6 +10,7 @@ import { expect, test } from "vitest";
 import {
   groupRows,
   holdingRole,
+  identifierWidth,
   mergeInSortOrder,
   type TaskGroup,
   taskRows,
@@ -109,6 +110,18 @@ function rowsOf(tasks: ListedTask[], known = statuses) {
 }
 
 const handedOn = { assigneeId: me, delegateId: teammate };
+
+test("identifier width uses the longest rendered identifier across groups, or zero for an empty list", () => {
+  const row = (identifier: string) => ({ task: { identifier } });
+  expect(identifierWidth([])).toBe(0);
+  expect(identifierWidth([{ rows: [row("AB-1"), row("AB-12")] }])).toBe(5);
+  expect(
+    identifierWidth([
+      { rows: [row("ABCDEFGHIJ-123456789")] },
+      { rows: [row("AB-1")] },
+    ]),
+  ).toBe(20);
+});
 
 test.each([
   ["assignee", "the viewer is the assignee", mine],
