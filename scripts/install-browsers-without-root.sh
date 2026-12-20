@@ -2,7 +2,7 @@
 set -euo pipefail
 
 if [ $# -lt 2 ]; then
-  echo "usage: $0 <directory for the system libraries> <browser>..." >&2
+  echo "usage: $0 <directory for the browsers and their system libraries> <browser>..." >&2
   exit 2
 fi
 
@@ -11,7 +11,7 @@ libs=$(cd "$1" && pwd)
 shift
 browsers=("$@")
 playwright=(pnpm --filter @resolay/web exec playwright)
-browser_cache=${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}
+export PLAYWRIGHT_BROWSERS_PATH=$libs/browsers
 
 "${playwright[@]}" install "${browsers[@]}"
 
@@ -30,34 +30,53 @@ shopt -s nullglob
 for deb in "$libs"/cache/archives/*.deb; do dpkg-deb --extract "$deb" "$libs/root"; done
 
 arch=$(uname -m)-linux-gnu
-export LD_LIBRARY_PATH=$libs/root/usr/lib/$arch:$libs/root/lib/$arch
+unpacked_libraries=$libs/root/usr/lib/$arch:$libs/root/lib/$arch
+keeps_the_callers_libraries='${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"'
 
-for webkit_launcher in "$browser_cache"/webkit-*/minibrowser-*/MiniBrowser; do
-  if ! grep -q ':\$LD_LIBRARY_PATH"$' "$webkit_launcher"; then
-    sed -i 's|^export LD_LIBRARY_PATH="\(.*\)"$|export LD_LIBRARY_PATH="\1:$LD_LIBRARY_PATH"|' "$webkit_launcher"
-  fi
-  if ! grep -q ':\$LD_LIBRARY_PATH"$' "$webkit_launcher"; then
-    echo "$webkit_launcher sets LD_LIBRARY_PATH in a way this script does not know, so WebKit would not find the libraries in $libs/root." >&2
+failed=0
+for browser in "${browsers[@]}"; do
+  installations=("$PLAYWRIGHT_BROWSERS_PATH/$browser"-* "$PLAYWRIGHT_BROWSERS_PATH/${browser}_"*)
+  if [ ${#installations[@]} -eq 0 ]; then
+    echo "playwright install left no $browser in $PLAYWRIGHT_BROWSERS_PATH." >&2
     exit 1
   fi
-done
-
-unresolved=0
-for browser in "${browsers[@]}"; do
-  for installed in "$browser_cache/$browser"-* "$browser_cache/${browser}_"*; do
+  for installed in "${installations[@]}"; do
+    if [ "$browser" = webkit ]; then
+      launchers=("$installed"/minibrowser-*/MiniBrowser)
+      if [ ${#launchers[@]} -eq 0 ]; then
+        echo "$installed has no minibrowser-*/MiniBrowser launcher to point at $libs/root." >&2
+        exit 1
+      fi
+      for launcher in "${launchers[@]}"; do
+        if ! grep -qF "$keeps_the_callers_libraries" "$launcher"; then
+          sed -i 's|^export LD_LIBRARY_PATH="\(.*\)"$|export LD_LIBRARY_PATH="\1${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"|' "$launcher"
+        fi
+        if ! grep -qF "$keeps_the_callers_libraries" "$launcher"; then
+          echo "$launcher sets LD_LIBRARY_PATH in a way this script does not know, so WebKit would not find the libraries in $libs/root." >&2
+          exit 1
+        fi
+      done
+    fi
+    bundled=$(find "$installed" -type f -name '*.so*' -printf '%h\n' | sort -u | paste -sd:)
     while IFS= read -r -d '' file; do
       head -c 4 "$file" | grep -q ELF || continue
-      bundled=$(find "$installed" -type f -name '*.so*' -printf '%h\n' | sort -u | paste -sd:)
-      if missing=$(LD_LIBRARY_PATH=$bundled:$LD_LIBRARY_PATH ldd "$file" 2>/dev/null | grep 'not found'); then
-        echo "$file:"
-        echo "$missing"
-        unresolved=1
+      if ! linked=$(LD_LIBRARY_PATH=${bundled:+$bundled:}$unpacked_libraries ldd "$file" 2>&1); then
+        if ! grep -qE 'not a dynamic executable|statically linked' <<<"$linked"; then
+          echo "ldd failed on $file:" >&2
+          echo "$linked" >&2
+          failed=1
+        fi
+        continue
+      fi
+      if missing=$(grep 'not found' <<<"$linked"); then
+        echo "$file misses libraries that are neither in $libs/root nor in the browser's own folders:" >&2
+        echo "$missing" >&2
+        failed=1
       fi
     done < <(find "$installed" -type f \( -perm -u+x -o -name '*.so*' \) -print0)
   done
 done
-if [ "$unresolved" -ne 0 ]; then
-  echo "The libraries above are not in $libs/root or in the browser's own folders." >&2
+if [ "$failed" -ne 0 ]; then
   exit 1
 fi
 
@@ -72,9 +91,10 @@ unpacked_data=(
   "GST_PLUGIN_SCANNER=usr/lib/$arch/gstreamer1.0/gstreamer-1.0/gst-plugin-scanner"
 )
 {
-  echo "LD_LIBRARY_PATH=$LD_LIBRARY_PATH"
-  echo "FONTCONFIG_FILE=$libs/fonts.conf"
+  echo "PLAYWRIGHT_BROWSERS_PATH=$PLAYWRIGHT_BROWSERS_PATH"
   echo "PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS=1"
+  echo "LD_LIBRARY_PATH=$unpacked_libraries"
+  echo "FONTCONFIG_FILE=$libs/fonts.conf"
   echo "XDG_DATA_DIRS=$libs/root/usr/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
   for variable in "${unpacked_data[@]}"; do
     if [ -e "$libs/root/${variable#*=}" ]; then
