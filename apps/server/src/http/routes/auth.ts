@@ -31,6 +31,7 @@ import {
 import { passwordSignInOf } from "../../auth/sign-in-paths.ts";
 import {
   type Attempt,
+  accountFailureTime,
   enforceAccountFailureLimit,
   enforceFailureLimits,
   lockAccountFailureLimit,
@@ -38,11 +39,11 @@ import {
 import {
   anySecondFactor,
   lockEnrolledTotp,
-  lockTotpAccount,
   type SecondFactor,
   spendSecondFactor,
 } from "../../auth/totp.ts";
 import type { Transaction } from "../../db/client.ts";
+import { lockUserAccount } from "../../db/locks.ts";
 import { joinedProjects } from "../../db/projects.ts";
 import { actor, appUser, identityProvider } from "../../db/schema.ts";
 import { toUser, type UserRow, userColumns } from "../../db/users.ts";
@@ -117,7 +118,7 @@ async function withSecondFactor(
 ): Promise<LoginVerdict> {
   if (initialVerdict.outcome !== "success") return initialVerdict;
   const userId = initialVerdict.account.id;
-  await lockTotpAccount(tx, userId);
+  await lockUserAccount(tx, userId);
   const enrolled = await lockEnrolledTotp(tx, userId);
   if (enrolled && code !== undefined) {
     await lockAccountFailureLimit(tx, userId);
@@ -227,8 +228,10 @@ export function registerAuthRoutes(
         c.header("retry-after", String(result.blockedFor));
         return problem(c, "too-many-attempts");
       case "complete": {
-        const sessionId = await startSession(db, result.user.id, client);
-        setSessionCookie(c, sessionId, publicUrl);
+        if (result.sessionId === null) {
+          throw new Error("Web setup must create a session");
+        }
+        setSessionCookie(c, result.sessionId, publicUrl);
         return c.json(result.user, 201);
       }
     }
@@ -259,6 +262,10 @@ export function registerAuthRoutes(
         await audit(tx, {
           action: "login",
           ...audited,
+          at:
+            verdict.outcome === "failure" && verdict.reason === "totp"
+              ? accountFailureTime
+              : undefined,
           userId: account?.id ?? null,
           client,
           detail: { ...throttled.detail, ...audited.detail },

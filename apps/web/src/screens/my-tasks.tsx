@@ -48,6 +48,7 @@ import { LoadError } from "../ui/load-error.tsx";
 import { LoadingRows } from "../ui/loading-rows.tsx";
 import { TaskList } from "../ui/task-views.tsx";
 import { useDisplayOptions } from "../ui/use-display-options.ts";
+import { useOnline } from "../ui/use-online.ts";
 import { NotFound } from "./not-found.tsx";
 
 export async function loadMyTasks(
@@ -149,7 +150,8 @@ function HolderIsMe() {
 
 export function MyTasksError({ error }: ErrorComponentProps) {
   const router = useRouter();
-  if (!navigator.onLine) {
+  const online = useOnline();
+  if (!online) {
     return (
       <div className="grid justify-items-center">
         <EmptyState title="Not available offline">

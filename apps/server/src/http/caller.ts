@@ -165,7 +165,7 @@ export async function callerOfBearer(
   db: Database,
   authorization: string,
 ): Promise<Caller | null> {
-  const [, credential = ""] = /^Bearer (\S+)$/.exec(authorization) ?? [];
+  const [, credential = ""] = /^Bearer +(\S+)$/i.exec(authorization) ?? [];
   const presented = parseTokenSecret(credential);
   const token = presented ? await actorOfToken(db, presented) : null;
   const actor =

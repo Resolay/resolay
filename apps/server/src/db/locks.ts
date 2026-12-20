@@ -1,12 +1,13 @@
 import { asc, eq, sql } from "drizzle-orm";
-import type { Transaction } from "./client.ts";
-import { actor, notificationFanout, projectMember } from "./schema.ts";
+import type { Connection, Transaction } from "./client.ts";
+import { actor, appUser, notificationFanout, projectMember } from "./schema.ts";
 
 const lockSpace = {
   taskGraph: 1,
   labelNames: 2,
   pushEndpoints: 3,
   emailConfiguration: 4,
+  emailStartup: 5,
 } as const;
 
 export async function lockTaskGraph(tx: Transaction): Promise<void> {
@@ -36,6 +37,17 @@ export async function lockMembershipsOf(
     .where(eq(projectMember.actorId, actorId))
     .orderBy(asc(projectMember.projectId))
     .for("update");
+}
+
+export async function lockUserAccount(
+  tx: Transaction,
+  userId: string,
+): Promise<void> {
+  await tx
+    .select({ id: appUser.actorId })
+    .from(appUser)
+    .where(eq(appUser.actorId, userId))
+    .for("no key update");
 }
 
 export async function lockPushEndpoint(
@@ -68,7 +80,30 @@ export async function lockNotificationFanOut(
   return cursor?.fanoutSeq ?? null;
 }
 
+export async function duringEmailStartup(
+  connection: Connection,
+  work: () => Promise<void>,
+): Promise<void> {
+  await connection.execute(
+    sql`SELECT pg_advisory_lock(${lockSpace.emailStartup}::integer, 0)`,
+  );
+  try {
+    await work();
+  } finally {
+    await connection.execute(
+      sql`SELECT pg_advisory_unlock(${lockSpace.emailStartup}::integer, 0)`,
+    );
+  }
+}
+
+export async function holdEmailStartup(tx: Transaction): Promise<void> {
+  await tx.execute(
+    sql`SELECT pg_advisory_xact_lock_shared(${lockSpace.emailStartup}::integer, 0)`,
+  );
+}
+
 export async function holdEmailConfiguration(tx: Transaction): Promise<void> {
+  await holdEmailStartup(tx);
   await tx.execute(
     sql`SELECT pg_advisory_xact_lock_shared(${lockSpace.emailConfiguration}::integer, 0)`,
   );

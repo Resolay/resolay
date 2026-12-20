@@ -8,6 +8,7 @@ export type SlidingWindow = {
   counted: SQL | undefined;
   limit: number;
   minutes: number;
+  asOf?: SQL;
 };
 
 export async function lockWindowKey(
@@ -26,14 +27,14 @@ function windowLength(minutes: number): SQL {
 export function withinWindow(
   at: PgColumn,
   minutes: number,
-  clock = sql`(SELECT clock_timestamp())`,
+  asOf: SQL = sql`(SELECT clock_timestamp())`,
 ): SQL {
-  return gt(at, sql`${clock} - ${windowLength(minutes)}`);
+  return gt(at, sql`${asOf} - ${windowLength(minutes)}`);
 }
 
 export async function windowFullForSeconds(
   tx: Transaction,
-  { table, at, counted, limit, minutes }: SlidingWindow,
+  { table, at, counted, limit, minutes, asOf }: SlidingWindow,
 ): Promise<number | null> {
   const clock = sql`window_clock.at`;
   const [oldestCounted] = await tx
@@ -41,7 +42,9 @@ export async function windowFullForSeconds(
       limitedFor: sql<number>`ceil(extract(epoch FROM ${at} + ${windowLength(minutes)} - ${clock}))::int`,
     })
     .from(table)
-    .crossJoin(sql`(SELECT clock_timestamp() AS at) AS window_clock`)
+    .crossJoin(
+      sql`(SELECT ${asOf ?? sql`clock_timestamp()`} AS at) AS window_clock`,
+    )
     .where(and(counted, withinWindow(at, minutes, clock)))
     .orderBy(desc(at))
     .offset(limit - 1)
