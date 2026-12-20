@@ -59,6 +59,39 @@ export function mergedSettings(
   };
 }
 
+function categoriesWithEmailOn(
+  settings: NotificationSettings,
+): NotificationCategory[] {
+  return NotificationCategory.options.filter(
+    (category) =>
+      settings.notificationChannelPreferences.email &&
+      settings.notificationCategoryPreferences[category].email,
+  );
+}
+
+export function asksForEmail(change: UpdateNotificationSettings): boolean {
+  return (
+    change.notificationChannelPreferences?.email === true ||
+    Object.values(change.notificationCategoryPreferences ?? {}).some(
+      (category) => category?.email === true,
+    )
+  );
+}
+
+export function categoriesGainingEmail(
+  before: NotificationSettings,
+  after: NotificationSettings,
+): NotificationCategory[] {
+  const switchTurnedOn =
+    !before.notificationChannelPreferences.email &&
+    after.notificationChannelPreferences.email;
+  if (switchTurnedOn) return [...NotificationCategory.options];
+  const emailedBefore = new Set(categoriesWithEmailOn(before));
+  return categoriesWithEmailOn(after).filter(
+    (category) => !emailedBefore.has(category),
+  );
+}
+
 export type ChannelSupport = { emailConfigured: boolean };
 
 export function effectiveSettings(

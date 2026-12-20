@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from "node:timers/promises";
 import {
   ActorId,
   type NotificationId,
@@ -13,6 +14,7 @@ import {
   inArray,
   isNull,
   lte,
+  ne,
   type SQL,
   type SQLWrapper,
   sql,
@@ -24,11 +26,26 @@ import {
   type Transporter,
 } from "nodemailer";
 import type { EmailConfig } from "../config.ts";
-import type { Database, Queryable } from "../db/client.ts";
-import { awake } from "../db/notifications.ts";
 import {
+  type Database,
+  isTransactionConflict,
+  type Queryable,
+} from "../db/client.ts";
+import {
+  holdEmailConfiguration,
+  lockEmailConfiguration,
+  lockNotificationFanOut,
+} from "../db/locks.ts";
+import {
+  awake,
+  neverEmailedNorSkipped,
+  skipEmailNotYetSent,
+} from "../db/notifications.ts";
+import {
+  actor,
   appUser,
   comment,
+  instanceEmail,
   notification,
   notificationEmail,
   notificationSettings,
@@ -37,6 +54,7 @@ import {
 import { visibleTo } from "../db/tasks.ts";
 import { findUser } from "../db/users.ts";
 import type { DispatcherDependencies, Outcome } from "../events/dispatcher.ts";
+import { fanOutEveryEventAfter } from "../events/inbox.ts";
 import { notificationRenderer } from "../events/notification-content.ts";
 import { type DigestGroup, digestMessage } from "./digest-message.ts";
 import { emailUnsubscribeToken } from "./unsubscribe-token.ts";
@@ -58,6 +76,55 @@ export function emailDelivery(
     transport: createTransport({ url: smtpUrl.href }),
     digestDelaySeconds,
   };
+}
+
+const hasQueuedAnEmailDigest = sql<boolean>`(
+  EXISTS (SELECT 1 FROM ${notificationEmail})
+  OR EXISTS (SELECT 1 FROM ${notification} WHERE ${notification.emailedAt} IS NOT NULL))`;
+
+const startAttempts = 3;
+const startRetryDelayMs = 200;
+
+export async function prepareEmailAtStart(
+  db: Database,
+  configured: boolean,
+  fanOutBatchSize?: number,
+): Promise<void> {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      await fanOutAndRecordEmailConfigured(db, configured, fanOutBatchSize);
+      return;
+    } catch (error) {
+      if (attempt === startAttempts || !isTransactionConflict(error)) {
+        throw error;
+      }
+      await sleep(startRetryDelayMs * attempt);
+    }
+  }
+}
+
+async function fanOutAndRecordEmailConfigured(
+  db: Database,
+  configured: boolean,
+  fanOutBatchSize: number | undefined,
+): Promise<void> {
+  await db.transaction(async (tx) => {
+    const fanoutSeq = await lockNotificationFanOut(tx);
+    await lockEmailConfiguration(tx);
+    if (fanoutSeq !== null) {
+      await fanOutEveryEventAfter(tx, fanoutSeq, fanOutBatchSize);
+    }
+    await tx
+      .insert(instanceEmail)
+      .values({ configured: hasQueuedAnEmailDigest })
+      .onConflictDoNothing();
+    const changed = await tx
+      .update(instanceEmail)
+      .set({ configured })
+      .where(ne(instanceEmail.configured, configured))
+      .returning({ id: instanceEmail.id });
+    if (configured && changed.length > 0) await skipEmailNotYetSent(tx);
+  });
 }
 
 const categoryOfType = JSON.stringify(notificationCategoryOf);
@@ -85,7 +152,7 @@ function oldestUnemailedPastDelay(
       .where(
         and(
           eq(notification.userId, userId),
-          isNull(notification.emailedAt),
+          neverEmailedNorSkipped,
           emailable,
           lte(
             notification.createdAt,
@@ -103,12 +170,14 @@ export async function queueEmailDigests(
   const due = await db
     .select({ userId: appUser.actorId })
     .from(appUser)
+    .innerJoin(actor, eq(actor.id, appUser.actorId))
     .leftJoin(
       notificationSettings,
       eq(notificationSettings.userId, appUser.actorId),
     )
     .where(
       and(
+        isNull(actor.deactivatedAt),
         sql`coalesce((${notificationSettings.channelPreferences} ->> 'email')::boolean, true)`,
         oldestUnemailedPastDelay(db, appUser.actorId, digestDelaySeconds),
       ),
@@ -130,19 +199,20 @@ async function queueDigestOf(
   digestDelaySeconds: number,
 ): Promise<number> {
   return db.transaction(async (tx) => {
-    const [unclaimedByOthers] = await tx
-      .select({ id: appUser.actorId })
-      .from(appUser)
-      .where(eq(appUser.actorId, userId))
+    await holdEmailConfiguration(tx);
+    const [activeAndUnclaimedByOthers] = await tx
+      .select({ id: actor.id })
+      .from(actor)
+      .where(and(eq(actor.id, userId), isNull(actor.deactivatedAt)))
       .for("no key update", { skipLocked: true });
-    if (!unclaimedByOthers) return 0;
+    if (!activeAndUnclaimedByOthers) return 0;
     const claimed = await tx
       .update(notification)
       .set({ emailedAt: sql`now()` })
       .where(
         and(
           eq(notification.userId, userId),
-          isNull(notification.emailedAt),
+          neverEmailedNorSkipped,
           emailable,
           oldestUnemailedPastDelay(tx, sql`${userId}`, digestDelaySeconds),
         ),
@@ -156,7 +226,7 @@ async function queueDigestOf(
   });
 }
 
-type Digest = { userId: ActorId; notificationIds: NotificationId[] };
+export type Digest = { userId: ActorId; notificationIds: NotificationId[] };
 
 export async function digestsOf(
   db: Database,
@@ -173,8 +243,13 @@ export async function digestsOf(
   return new Map(rows.map(({ id, ...digest }) => [id, digest]));
 }
 
+export type DigestSend = Pick<
+  DispatcherDependencies,
+  "publicUrl" | "secretKey"
+> & { db: Queryable };
+
 async function unreadGroups(
-  { db, publicUrl }: DispatcherDependencies,
+  { db, publicUrl }: DigestSend,
   user: User,
   notificationIds: readonly NotificationId[],
 ): Promise<DigestGroup[]> {
@@ -193,6 +268,7 @@ async function unreadGroups(
       and(
         inArray(notification.id, [...notificationIds]),
         eq(notification.userId, user.id),
+        isNull(notification.emailSkippedAt),
         emailable,
         visibleTo(user),
       ),
@@ -234,10 +310,10 @@ function smtpFailureOutcome(error: unknown): Outcome {
 }
 
 export async function sendDigest(
-  deps: DispatcherDependencies,
+  deps: DigestSend,
   email: EmailDelivery,
   digest: Digest,
-  timeoutMs: number,
+  stop: AbortSignal,
 ): Promise<Outcome> {
   const user = await findUser(deps.db, digest.userId);
   if (!user || user.deactivatedAt !== null) {
@@ -266,7 +342,7 @@ export async function sendDigest(
       from: email.from,
       to: user.email,
       ...message,
-      signal: AbortSignal.timeout(timeoutMs),
+      signal: stop,
     });
     return { kind: "succeeded", status: replyCodeOf(sent.response) ?? 250 };
   } catch (error) {

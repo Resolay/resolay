@@ -1096,6 +1096,7 @@ export const notification = pgTable(
     snoozedUntilAt: instant(),
     archivedAt: instant(),
     emailedAt: instant(),
+    emailSkippedAt: instant(),
   },
   (table) => [
     unique("notification_user_event").on(table.userId, table.eventSeq),
@@ -1109,7 +1110,7 @@ export const notification = pgTable(
     index("notification_unemailed")
       .on(table.userId, table.createdAt)
       .where(
-        sql`${table.readAt} IS NULL AND ${table.emailedAt} IS NULL AND ${table.archivedAt} IS NULL`,
+        sql`${table.readAt} IS NULL AND ${table.emailedAt} IS NULL AND ${table.emailSkippedAt} IS NULL AND ${table.archivedAt} IS NULL`,
       ),
   ],
 );
@@ -1200,6 +1201,15 @@ export const notificationEmail = pgTable(
       .on(table.nextAttemptAt)
       .where(sql`${table.state} = 'pending'`),
   ],
+);
+
+export const instanceEmail = pgTable(
+  "instance_email",
+  {
+    id: boolean().primaryKey().default(true),
+    configured: boolean().notNull(),
+  },
+  (table) => [check("instance_email_singleton", sql`${table.id}`)],
 );
 
 export const pushVapid = pgTable(

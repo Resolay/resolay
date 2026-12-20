@@ -5,7 +5,11 @@ import type { Config } from "./config.ts";
 import { database } from "./db/client.ts";
 import { migrateUnderLock } from "./db/migrations.ts";
 import { connectWithRetry } from "./db/startup-connection.ts";
-import { emailDelivery, emailDigestDelaySeconds } from "./email/digest.ts";
+import {
+  emailDelivery,
+  emailDigestDelaySeconds,
+  prepareEmailAtStart,
+} from "./email/digest.ts";
 import { startDispatcher } from "./events/dispatcher.ts";
 import { createApp } from "./http/app.ts";
 import { startPruningIdleBuckets } from "./http/rate-limit.ts";
@@ -43,6 +47,9 @@ export async function serve(config: Config): Promise<void> {
     process.stdout.write("Web app not built, serving the API only\n");
   }
 
+  if (config.role !== "api") {
+    await prepareEmailAtStart(db, config.email !== null);
+  }
   const now = () => new Date();
   const stopDispatcher =
     config.role === "api"
