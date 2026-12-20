@@ -10,8 +10,6 @@ const acceptance = /(accessibility|acceptance-layout|keyboard-only)\.spec\.ts$/;
 
 const captures = /captures\.spec\.ts$/;
 
-const capturesOutput = /captures\.setup\.ts$/;
-
 const workspaceSetup = /workspace\.setup\.ts$/;
 
 export default defineConfig({
@@ -44,14 +42,9 @@ export default defineConfig({
       use: unrecorded,
     },
     {
-      name: "captures output",
-      testMatch: capturesOutput,
-      default: false,
-    },
-    {
       name: "captures",
       testMatch: captures,
-      dependencies: ["workspace setup", "captures output"],
+      dependencies: ["workspace setup"],
       default: false,
       use: { channel: "chromium", ...unrecorded },
     },

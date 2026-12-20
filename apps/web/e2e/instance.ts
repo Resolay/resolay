@@ -27,6 +27,8 @@ export const secretKeyVariable = "RESOLAY_E2E_SECRET_KEY";
 
 export const databaseUrlVariable = "RESOLAY_E2E_DATABASE_URL";
 
+export const runVariable = "RESOLAY_E2E_RUN";
+
 export const workspaceName = "Acme";
 
 export const workspaceSetupLock = "the workspace setup";

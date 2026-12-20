@@ -1,7 +1,9 @@
+import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import {
   databaseUrlVariable,
+  runVariable,
   secretKeyVariable,
   serverEntry,
   serverUrl,
@@ -29,5 +31,6 @@ export default async function globalSetup() {
   });
   process.env[secretKeyVariable] = instance.secretKey;
   process.env[databaseUrlVariable] = instance.databaseUrl;
+  process.env[runVariable] = randomUUID();
   return instance.stop;
 }

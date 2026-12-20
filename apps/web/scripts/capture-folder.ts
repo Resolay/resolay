@@ -56,24 +56,27 @@ function captureFiles(files: unknown, source: string): string[] {
   return files;
 }
 
-function manifestIn(root: string): string[] | null {
+type Manifest = { run: unknown; files: string[] };
+
+function manifestIn(root: string): Manifest | null {
   if (!onDisk(root, manifestName)) return null;
   const manifest = join(root, manifestName);
-  let parsed: unknown;
+  let parsed: { run?: unknown; files?: unknown } | null;
   try {
     parsed = JSON.parse(readFileSync(manifest, "utf8"));
   } catch {
     throw new Error(`${manifest} is not a manifest an earlier capture wrote.`);
   }
-  return captureFiles(
-    (parsed as { files?: unknown } | null)?.files,
-    `The files of ${manifest}`,
-  );
+  return {
+    run: parsed?.run,
+    files: captureFiles(parsed?.files, `The files of ${manifest}`),
+  };
 }
 
 export function claimCapturesFolder(
   folder: string,
   files: readonly string[],
+  run: string,
 ): void {
   const wanted = captureFiles([...files], "The capture run");
   mkdirSync(folder, { recursive: true });
@@ -84,7 +87,8 @@ export function claimCapturesFolder(
       `${root} is neither empty nor a folder an earlier capture wrote, since it holds no ${manifestName}. Set RESOLAY_CAPTURES_DIR to a new or empty folder.`,
     );
   }
-  const listed = new Set(earlier);
+  if (earlier?.run === run) return;
+  const listed = new Set(earlier?.files);
   const present = [...new Set([...listed, ...wanted])].filter((file) =>
     onDisk(root, file),
   );
@@ -97,6 +101,18 @@ export function claimCapturesFolder(
   for (const file of present) rmSync(join(root, file));
   writeFileSync(
     join(root, manifestName),
-    `${JSON.stringify({ files: wanted }, null, 2)}\n`,
+    `${JSON.stringify({ run, files: wanted }, null, 2)}\n`,
   );
+}
+
+export function claimedPath(folder: string, file: string, run: string): string {
+  const root = realpathSync(folder);
+  const manifest = manifestIn(root);
+  if (manifest?.run !== run || !manifest.files.includes(file)) {
+    throw new Error(
+      `This capture run did not claim ${file} in ${root}, so it writes nothing there.`,
+    );
+  }
+  onDisk(root, file);
+  return join(root, file);
 }
