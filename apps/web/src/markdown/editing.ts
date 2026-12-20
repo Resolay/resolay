@@ -52,17 +52,44 @@ function enclosingListItem(
 }
 
 function markListAsChecklist(tr: Transaction): Transaction {
-  const { $from } = tr.selection;
-  for (let depth = $from.depth; depth > 0; depth--) {
-    if ($from.node(depth).type !== nodes.bulletList) continue;
-    const listPos = $from.before(depth);
-    $from.node(depth).forEach((item, offset) => {
-      if (item.attrs.checked === null) {
-        tr.setNodeMarkup(listPos + 1 + offset, undefined, { checked: false });
+  let anchor: ResolvedPos | null = null;
+  const nearestList = ($pos: ResolvedPos) => {
+    for (let depth = $pos.depth; depth > 0; depth--) {
+      if ($pos.node(depth).type === nodes.bulletList) return depth;
+    }
+    return 0;
+  };
+  if (nearestList(tr.selection.$from) > 0) anchor = tr.selection.$from;
+  if (anchor === null) {
+    tr.doc.nodesBetween(tr.selection.from, tr.selection.to, (node, pos) => {
+      if (anchor === null && node.isTextblock) {
+        const candidate = tr.doc.resolve(pos + 1);
+        if (nearestList(candidate) > 0) anchor = candidate;
       }
     });
-    break;
   }
+  if (anchor === null) return tr;
+  const depth = nearestList(anchor);
+  const listPos = anchor.before(depth);
+  const positions: number[] = [];
+  anchor.node(depth).forEach((item, offset) => {
+    const pos = listPos + 1 + offset;
+    if (
+      item.attrs.checked === null &&
+      pos < tr.selection.to &&
+      pos + item.nodeSize > tr.selection.from
+    )
+      positions.push(pos);
+    else if (
+      item.attrs.checked === null &&
+      tr.selection.empty &&
+      pos < tr.selection.from &&
+      pos + item.nodeSize > tr.selection.from
+    )
+      positions.push(pos);
+  });
+  for (const pos of positions)
+    tr.setNodeMarkup(pos, undefined, { checked: false });
   return tr;
 }
 
@@ -230,12 +257,73 @@ const addRowFromLastCell: Command = (state, dispatch, view) => {
   return true;
 };
 
-export function editingPlugins(onSubmit: Command | null): Plugin[] {
+const toggleChecklist =
+  (nested: boolean): Command =>
+  (state, dispatch) => {
+    const { $from } = state.selection;
+    for (let depth = $from.depth; depth > 0; depth--) {
+      const item = $from.node(depth);
+      if (item.type !== nodes.listItem) continue;
+      if (item.attrs.checked === null) return false;
+      const pos = $from.before(depth);
+      const checked = !item.attrs.checked;
+      if (dispatch) {
+        const tr = state.tr.setNodeMarkup(pos, undefined, { checked });
+        if (nested)
+          item.descendants((node, offset) => {
+            if (node.type === nodes.listItem && node.attrs.checked !== null)
+              tr.setNodeMarkup(pos + 1 + offset, undefined, { checked });
+          });
+        dispatch(tr);
+      }
+      return true;
+    }
+    return false;
+  };
+
+const leaveCodeBlock: Command = (state, dispatch) => {
+  const { $from } = state.selection;
+  if ($from.parent.type !== nodes.codeBlock) return false;
+  const pos = $from.after();
+  const paragraph = nodes.paragraph.create();
+  if (
+    !$from
+      .node(-1)
+      .canReplaceWith(
+        $from.indexAfter(-1),
+        $from.indexAfter(-1),
+        nodes.paragraph,
+      )
+  )
+    return false;
+  if (dispatch) {
+    const tr = state.tr.insert(pos, paragraph);
+    dispatch(
+      tr.setSelection(Selection.near(tr.doc.resolve(pos + 1))).scrollIntoView(),
+    );
+  }
+  return true;
+};
+
+export function editingPlugins(
+  onSubmit: Command | null,
+  taskEnter = false,
+): Plugin[] {
   return [
     markdownShortcuts,
     history(),
     keymap({
-      ...(onSubmit === null ? {} : { "Mod-Enter": onSubmit }),
+      ...(onSubmit !== null
+        ? { "Mod-Enter": onSubmit }
+        : taskEnter
+          ? {
+              "Mod-Enter": chainCommands(
+                leaveCodeBlock,
+                toggleChecklist(false),
+              ),
+              "Mod-Shift-Enter": toggleChecklist(true),
+            }
+          : { "Mod-Enter": () => true }),
       "Mod-z": undo,
       "Shift-Mod-z": redo,
       "Mod-y": redo,
