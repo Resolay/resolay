@@ -470,7 +470,35 @@ test("below 768 pixels the navigation drawer opens from the keyboard, Tab and Sh
   await expect(trigger).not.toBeFocused();
 });
 
-test("below 1024 pixels Tab reaches a task's Properties toggle, Enter opens the section, Tab reaches its Status picker, and Space on the toggle closes it", async ({
+test("Tab reaches Task actions, Enter opens the menu, ArrowDown reaches Move to project, Enter opens the dialog, and Escape returns focus to Task actions", async ({
+  openByKeyboard,
+}) => {
+  const identifier = world.tasks.imagePipeline;
+  const keys = await openByKeyboard({
+    size: "narrow",
+    at: `/tasks/${identifier}`,
+  });
+  const trigger = keys.screen.getByRole("button", { name: "Task actions" });
+  await keys.tabTo(trigger);
+  await keys.press("Enter");
+  const menu = keys.screen.getByRole("menu", { name: "Task actions" });
+  await expect(menu).toBeVisible();
+  await keys.press("ArrowDown");
+  await keys.expectFocusOn(
+    menu.getByRole("menuitem", { name: "Move to project…" }),
+  );
+  await keys.press("Enter");
+  const dialog = keys.screen.getByRole("dialog", {
+    name: `Move ${identifier}`,
+  });
+  await expect(dialog).toBeVisible();
+  await keys.expectFocusOn(dialog.getByRole("combobox", { name: "Project" }));
+  await keys.press("Escape");
+  await expect(dialog).toBeHidden();
+  await keys.expectFocusOn(trigger);
+});
+
+test("below 1024 pixels Tab reaches the Properties and Relay trail toggles, Enter opens each section, and Space closes it", async ({
   openByKeyboard,
 }) => {
   const keys = await openByKeyboard({
@@ -495,6 +523,28 @@ test("below 1024 pixels Tab reaches a task's Properties toggle, Enter opens the 
     keys.screen.getByRole("region", { name: "Properties" }),
   ).toBeHidden();
   await keys.expectFocusOn(toggle);
+
+  const trailToggle = keys.screen.getByRole("button", { name: "Relay trail" });
+  const trail = keys.screen.getByRole("region", {
+    name: "Relay trail",
+    includeHidden: true,
+  });
+  const entry = trail.getByRole("listitem", { includeHidden: true }).first();
+  await expect(trailToggle).toHaveAttribute("aria-expanded", "false");
+  await expect
+    .poll(() => trail.getAttribute("id"))
+    .toBe(await trailToggle.getAttribute("aria-controls"));
+  await expect(entry).toBeAttached();
+  await expect(entry).toBeHidden();
+  await keys.tabThrough([trailToggle]);
+  await keys.press("Enter");
+  await expect(trailToggle).toHaveAttribute("aria-expanded", "true");
+  await expect(entry).toBeVisible();
+  await keys.expectFocusOn(trailToggle);
+  await keys.press("Space");
+  await expect(trailToggle).toHaveAttribute("aria-expanded", "false");
+  await expect(entry).toBeHidden();
+  await keys.expectFocusOn(trailToggle);
 });
 
 test("C on a focused row opens New task with the title focused, Tab moves through Description, Status, Priority, Assignee, Discard, Cancel and Create task, and Enter on Create task creates the task, opens it and focuses its title", async ({

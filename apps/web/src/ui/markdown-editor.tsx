@@ -162,6 +162,7 @@ export function MarkdownEditor({
   onBlur,
   onSubmit,
   taskEnter = false,
+  footer,
   ref,
 }: MarkdownEditorProps) {
   const frame = useRef<HTMLDivElement>(null);
@@ -175,12 +176,18 @@ export function MarkdownEditor({
   const linkInput = useRef<HTMLInputElement>(null);
   const linkErrorId = useId();
   const [menu, setMenuState] = useState<Menu | null>(null);
+  const fieldFocus = footer
+    ? "static! focus-visible:outline-none focus-visible:after:pointer-events-none focus-visible:after:absolute focus-visible:after:-inset-px focus-visible:after:rounded-md focus-visible:after:outline-2 focus-visible:after:outline-offset-2 focus-visible:after:outline-focus"
+    : "outline-offset-3";
   const initial = useRef({
     defaultValue,
     label,
-    variant,
     submits: onSubmit !== undefined,
     taskEnter,
+    className:
+      variant === "field"
+        ? `markdown md-editor min-h-20 rounded-md px-2.5 py-2 ${fieldFocus}`
+        : "markdown md-editor",
   });
 
   const linkOpen = link !== null;
@@ -395,10 +402,7 @@ export function MarkdownEditor({
           ...initial.current.label,
           role: "textbox",
           "aria-multiline": "true",
-          class:
-            initial.current.variant === "field"
-              ? "markdown md-editor min-h-20 rounded-md px-2.5 py-2 outline-offset-3"
-              : "markdown md-editor",
+          class: initial.current.className,
         },
         nodeViews: {
           list_item: checklistItem,
@@ -831,6 +835,7 @@ export function MarkdownEditor({
           ))}
         </div>
       )}
+      {footer}
     </div>
   );
 }
