@@ -1,6 +1,7 @@
 import {
   EventsPage,
   OidcIdentityProvider,
+  signInReturnParameter,
   ssoFlowCookieName,
 } from "@resolay/schema";
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
@@ -218,6 +219,25 @@ test("a generic provider patched to client_secret_basic sends the secret with HT
     expect(provider.discoveryRequests).toBe(2);
   } finally {
     await provider.close();
+  }
+});
+
+test("an OIDC sign-in started with a return path to /oauth/authorize ends there, and an absolute, protocol-relative, or backslash return path is ignored for the app's start page", async () => {
+  const workspace = await workspaceWithGenericProvider(idp);
+  const returnTo = "/oauth/authorize?response_type=code&client_id=abc";
+  for (const [redirect, location] of [
+    [returnTo, `${publicUrl.origin}${returnTo}`],
+    ["https://attacker.example.test/", `${publicUrl.origin}/`],
+    ["//attacker.example.test/", `${publicUrl.origin}/`],
+    ["/\\attacker.example.test/", `${publicUrl.origin}/`],
+    ["/\t/attacker.example.test/", `${publicUrl.origin}/`],
+  ] as const) {
+    idp.signInAs(nora);
+    const attempt = await ssoRoundTrip(workspace.app, {
+      startQuery: `?${new URLSearchParams({ [signInReturnParameter]: redirect })}`,
+    });
+    expect([redirect, attempt.location]).toEqual([redirect, location]);
+    expect((await signedInUser(workspace.app, attempt)).email).toBe(nora.email);
   }
 });
 

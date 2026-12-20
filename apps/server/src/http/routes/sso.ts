@@ -45,7 +45,12 @@ import {
 } from "../caller.ts";
 import { decodeCursor, pageOf } from "../pagination.ts";
 import { problem } from "../problem.ts";
-import { type SsoAttempt, ssoCompletion } from "../sso-completion.ts";
+import {
+  type ReturnPath,
+  returnPathOf,
+  type SsoAttempt,
+  ssoCompletion,
+} from "../sso-completion.ts";
 import { samlFlow } from "./saml.ts";
 
 const flowLifetimeSeconds = 10 * 60;
@@ -53,6 +58,7 @@ const flowLifetimeSeconds = 10 * 60;
 const FlowCookie = OidcFlow.extend({
   slug: z.string(),
   linkUserId: ActorId.nullable(),
+  returnTo: z.string().nullable().default(null),
   expiresAt: z.number(),
 });
 type FlowCookie = z.infer<typeof FlowCookie>;
@@ -157,6 +163,7 @@ export function registerSsoRoutes(
     c: Context<AppEnv>,
     provider: OidcProvider,
     intent: FlowIntent,
+    returnTo: ReturnPath | null = null,
   ): Promise<URL | null> => {
     const discovered = await discover(
       provider,
@@ -178,6 +185,7 @@ export function registerSsoRoutes(
       ...flow,
       slug: provider.slug,
       linkUserId: intent.kind === "link" ? intent.userId : null,
+      returnTo,
       expiresAt: Date.now() + flowLifetimeSeconds * 1000,
     };
     setCookie(c, ssoFlowCookieName, sealFlowCookie(secretKey, cookie), {
@@ -192,9 +200,15 @@ export function registerSsoRoutes(
 
   app.openapi(ssoStartRoute, async (c) => {
     const { slug } = c.req.valid("param");
+    const { redirect } = c.req.valid("query");
     const provider = enabledWith(await findProvider(db, slug), "oidc");
     if (!provider) return problem(c, "not-found");
-    const url = await startFlow(c, provider, { kind: "sign-in" });
+    const url = await startFlow(
+      c,
+      provider,
+      { kind: "sign-in" },
+      returnPathOf(publicUrl, redirect),
+    );
     if (!url) return problem(c, "sso-provider-unavailable");
     return c.redirect(url.href, 302);
   });
@@ -245,7 +259,11 @@ export function registerSsoRoutes(
           session:
             c.get("caller")?.actor.id === flow.linkUserId ? "held" : "changed",
         }
-      : { kind: "sign-in", slug };
+      : {
+          kind: "sign-in",
+          slug,
+          returnTo: returnPathOf(publicUrl, flow.returnTo ?? undefined),
+        };
     const found = await findProvider(db, slug);
     const provider = enabledWith(found, "oidc");
     const refuseAttempt = (reason: SsoDenyReason) =>

@@ -16,8 +16,19 @@ import {
 import type { AppDependencies } from "./app.ts";
 import { type AppEnv, clientInfo, setSessionCookie } from "./caller.ts";
 
+export type ReturnPath = string & { readonly __brand: "ReturnPath" };
+
+export function returnPathOf(
+  publicUrl: URL,
+  value: string | undefined,
+): ReturnPath | null {
+  if (value === undefined || !/^\/(?![/\\])/.test(value)) return null;
+  const target = new URL(value, publicUrl);
+  return target.origin === publicUrl.origin ? (value as ReturnPath) : null;
+}
+
 export type SsoAttempt =
-  | { kind: "sign-in"; slug: ProviderSlug }
+  | { kind: "sign-in"; slug: ProviderSlug; returnTo: ReturnPath | null }
   | {
       kind: "link";
       slug: ProviderSlug;
@@ -99,7 +110,12 @@ export function ssoCompletion({
         return showLinkResult(c, attempt.slug, "linked");
       case "signed-in":
         setSessionCookie(c, result.sessionId, publicUrl);
-        return c.redirect(appUrl("/"), 302);
+        return c.redirect(
+          attempt.kind === "sign-in" && attempt.returnTo !== null
+            ? new URL(attempt.returnTo, publicUrl).href
+            : appUrl("/"),
+          302,
+        );
     }
   };
 

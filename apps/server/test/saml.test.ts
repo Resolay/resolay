@@ -11,6 +11,7 @@ import {
   samlFlowCookieName,
   samlLinkCookieName,
   sessionCookieName,
+  signInReturnParameter,
   User,
   ValidationProblem,
 } from "@resolay/schema";
@@ -100,8 +101,8 @@ function cookieOf(setCookie: string, name: string): string | null {
   return value ? `${name}=${value}` : null;
 }
 
-async function startSignIn(app: TestApp) {
-  const response = await app.request(`/api/v1/auth/saml/${slug}/start`);
+async function startSignIn(app: TestApp, query = "") {
+  const response = await app.request(`/api/v1/auth/saml/${slug}/start${query}`);
   expect(response.status).toBe(302);
   const setCookie = response.headers.get("set-cookie") ?? "";
   const redirect = new URL(response.headers.get("location") ?? "");
@@ -202,6 +203,33 @@ async function signInThroughStart(
 }
 
 describe("SAML sign-in started from Resolay", () => {
+  test("a SAML sign-in started with a return path to /oauth/authorize ends there, and an absolute or protocol-relative return path is ignored for the app's start page", async () => {
+    const workspace = await workspaceWithSaml();
+    const returnTo = "/oauth/authorize?response_type=code&client_id=abc";
+    for (const [redirect, location] of [
+      [returnTo, `${publicUrl.origin}${returnTo}`],
+      ["https://attacker.example.test/", `${publicUrl.origin}/`],
+      ["//attacker.example.test/", `${publicUrl.origin}/`],
+      ["/\\attacker.example.test/", `${publicUrl.origin}/`],
+    ] as const) {
+      const flow = await startSignIn(
+        workspace.app,
+        `?${new URLSearchParams({ [signInReturnParameter]: redirect })}`,
+      );
+      const posted = await postResponse(
+        workspace.app,
+        workspace.idp.response({ ...nora, inResponseTo: flow.requestId }),
+        [flow.flowCookie],
+      );
+      expect([redirect, posted.status, posted.location]).toEqual([
+        redirect,
+        302,
+        location,
+      ]);
+      expect(posted.sessionId).not.toBeNull();
+    }
+  });
+
   test("the start route sends an unsigned request to the provider's redirect endpoint and sets a sealed flow cookie scoped to the ACS", async () => {
     const workspace = await workspaceWithSaml();
     const flow = await startSignIn(workspace.app);
@@ -528,8 +556,8 @@ describe("a SAML response belongs to the browser that started it", () => {
       ...nora,
       inResponseTo: flow.requestId,
     });
-    const tampered = flow.flowCookie.replace(/.$/, (last) =>
-      last === "A" ? "B" : "A",
+    const tampered = flow.flowCookie.replace(/=./, (first) =>
+      first === "=A" ? "=B" : "=A",
     );
     expectDenied(
       await postResponse(workspace.app, response, [tampered]),

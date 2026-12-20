@@ -11031,6 +11031,17 @@
             "required": true,
             "name": "slug",
             "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "A path on this server to return to after the sign-in instead of the app's start page, such as `/oauth/authorize?…`. It must start with one `/`; anything else is ignored.",
+              "example": "/oauth/authorize?response_type=code"
+            },
+            "required": false,
+            "description": "A path on this server to return to after the sign-in instead of the app's start page, such as `/oauth/authorize?…`. It must start with one `/`; anything else is ignored.",
+            "name": "redirect",
+            "in": "query"
           }
         ],
         "responses": {
@@ -11195,6 +11206,17 @@
             "required": true,
             "name": "slug",
             "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "A path on this server to return to after the sign-in instead of the app's start page, such as `/oauth/authorize?…`. It must start with one `/`; anything else is ignored.",
+              "example": "/oauth/authorize?response_type=code"
+            },
+            "required": false,
+            "description": "A path on this server to return to after the sign-in instead of the app's start page, such as `/oauth/authorize?…`. It must start with one `/`; anything else is ignored.",
+            "name": "redirect",
+            "in": "query"
           }
         ],
         "responses": {

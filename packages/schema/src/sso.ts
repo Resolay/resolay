@@ -40,11 +40,21 @@ const providerUnavailableResponse = problemResponse(
 const flowCookieNote =
   "sets a 10-minute cookie that ties the callback to this browser";
 
+export const signInReturnParameter = "redirect";
+
+const signInReturnQuery = z.object({
+  [signInReturnParameter]: z.string().optional().openapi({
+    description:
+      "A path on this server to return to after the sign-in instead of the app's start page, such as `/oauth/authorize?…`. It must start with one `/`; anything else is ignored.",
+    example: "/oauth/authorize?response_type=code",
+  }),
+});
+
 export const ssoStartRoute = createRoute({
   method: "get",
   path: "/api/v1/auth/sso/{slug}/start",
   operationId: "startSingleSignOn",
-  request: { params: providerParams },
+  request: { params: providerParams, query: signInReturnQuery },
   responses: {
     302: redirectResponse(
       `Redirects to the identity provider and ${flowCookieNote}.`,
@@ -275,7 +285,7 @@ export const samlStartRoute = createRoute({
   method: "get",
   path: "/api/v1/auth/saml/{slug}/start",
   operationId: "startSamlSignOn",
-  request: { params: providerParams },
+  request: { params: providerParams, query: signInReturnQuery },
   responses: {
     302: redirectResponse(
       `Redirects to the identity provider with an authentication request and ${flowCookieNote}.`,
@@ -341,11 +351,17 @@ const startRoutePath: Record<SsoProtocol, string> = {
   saml: samlStartRoute.path,
 };
 
-export function ssoStartPath(provider: SsoProviderSummary): string {
-  return startRoutePath[provider.protocol].replace(
+export function ssoStartPath(
+  provider: SsoProviderSummary,
+  returnTo: string | null = null,
+): string {
+  const path = startRoutePath[provider.protocol].replace(
     "{slug}",
     encodeURIComponent(provider.slug),
   );
+  return returnTo === null
+    ? path
+    : `${path}?${new URLSearchParams({ [signInReturnParameter]: returnTo })}`;
 }
 
 export const samlMetadataRoute = createRoute({

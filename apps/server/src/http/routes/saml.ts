@@ -32,7 +32,12 @@ import { open, type SecretKey, seal } from "../../secret-box.ts";
 import type { AppDependencies } from "../app.ts";
 import type { AppEnv } from "../caller.ts";
 import { problem } from "../problem.ts";
-import { type SsoAttempt, ssoCompletion } from "../sso-completion.ts";
+import {
+  type ReturnPath,
+  returnPathOf,
+  type SsoAttempt,
+  ssoCompletion,
+} from "../sso-completion.ts";
 
 const acsBodyMaxBytes = 256 * 1024;
 
@@ -42,12 +47,13 @@ const SamlFlowCookie = z.object({
   requestId: z.string(),
   slug: ProviderSlug,
   link: SessionLink.nullable(),
+  returnTo: z.string().nullable().default(null),
   expiresAt: z.number(),
 });
 type SamlFlowCookie = z.infer<typeof SamlFlowCookie>;
 
 export type SamlFlowStart =
-  | { kind: "sign-in" }
+  | { kind: "sign-in"; returnTo: ReturnPath | null }
   | { kind: "link"; userId: ActorId; sessionId: string };
 
 const linkHandoffSeconds = 60;
@@ -111,6 +117,7 @@ export function samlFlow({
               sessionHash: sessionHashOf(intent.sessionId),
             }
           : null,
+      returnTo: intent.kind === "sign-in" ? intent.returnTo : null,
       expiresAt: Date.now() + samlFlowLifetimeSeconds * 1000,
     };
     setCookie(
@@ -159,9 +166,13 @@ export function registerSamlRoutes(
 
   app.openapi(samlStartRoute, async (c) => {
     const { slug } = c.req.valid("param");
+    const { redirect } = c.req.valid("query");
     const provider = enabledWith(await findProvider(db, slug), "saml");
     if (!provider) return problem(c, "not-found");
-    const url = await flows.start(c, provider, { kind: "sign-in" });
+    const url = await flows.start(c, provider, {
+      kind: "sign-in",
+      returnTo: returnPathOf(publicUrl, redirect),
+    });
     return c.redirect(url.href, 302);
   });
 
@@ -186,7 +197,7 @@ export function registerSamlRoutes(
     const { slug } = c.req.valid("param");
     const { SAMLResponse } = c.req.valid("form");
     const flow = flows.take(c, slug);
-    const signIn: SsoAttempt = { kind: "sign-in", slug };
+    const signIn: SsoAttempt = { kind: "sign-in", slug, returnTo: null };
     const started: SsoAttempt = flow?.link
       ? {
           kind: "link",
@@ -224,7 +235,8 @@ export function registerSamlRoutes(
       return refuse(c, started, provider.id, "state-mismatch");
     }
     if (!flow.link || started.kind !== "link") {
-      return complete(c, signIn, provider, answer.claims);
+      const returnTo = returnPathOf(publicUrl, flow.returnTo ?? undefined);
+      return complete(c, { ...signIn, returnTo }, provider, answer.claims);
     }
     if (started.session === "changed") {
       return refuse(c, started, provider.id, "session-changed");
