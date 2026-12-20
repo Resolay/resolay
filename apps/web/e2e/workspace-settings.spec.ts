@@ -114,3 +114,16 @@ test("event retention of 0 days is refused with a visible error and nothing chan
     });
   });
 });
+
+test("guidance does not toggle a checklist with Control or Command Enter", async ({
+  page,
+}) => {
+  await openWorkspaceSettings(page);
+  const editor = page.getByRole("textbox", { name: "Guidance" });
+  await editor.click();
+  await page.keyboard.type("[] item");
+  await editor.press("ControlOrMeta+Enter");
+  await expect(
+    editor.getByRole("checkbox", { name: "Done" }),
+  ).not.toBeChecked();
+});
