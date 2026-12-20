@@ -40,6 +40,9 @@ jobs:
           pnpm --filter @resolay/mcp tools
           git diff --exit-code packages/mcp/tools.json
           test -z "$(git status --porcelain -- packages/mcp/tools.json)"
+      - name: Tag the parent commit as a release for this sample (not pushed)
+        if: github.event_name == 'pull_request'
+        run: git tag v0.4.1 "${{ github.event.pull_request.head.sha }}~1"
       - name: No breaking API or MCP tool change since the previous release, except removing what it marked deprecated
         run: pnpm api:check
       - name: Migrations match the database schema

@@ -289,16 +289,7 @@
       },
       "OpenApiDocument": {
         "type": "object",
-        "properties": {
-          "openapi": {
-            "type": "string",
-            "deprecated": true,
-            "description": "Deprecated: use `none` instead."
-          }
-        },
-        "required": [
-          "openapi"
-        ],
+        "properties": {},
         "additionalProperties": {}
       },
       "Instance": {
