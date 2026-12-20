@@ -460,7 +460,7 @@ export const oauthDecisionRoute = createRoute({
           schema: z.object({
             request: FormValue.openapi({
               description:
-                "The sealed request from the consent page's URL, valid for 10 minutes and only for the person it was made for.",
+                "The sealed request from the consent page's URL, valid for 10 minutes and only in the sign-in it was made in.",
             }),
             decision: z.enum(["approve", "cancel"]),
             access: OAuthAccess.optional().openapi({
@@ -544,7 +544,7 @@ export const getOAuthConsentRoute = createRoute({
     401: unauthenticatedResponse,
     403: sessionOnlyResponse,
     404: problemResponse(
-      "The sealed request is malformed, expired, made for another person, or its client is gone.",
+      "The sealed request is malformed, expired, made in another sign-in or for another person, or its client is gone.",
     ),
   },
 });

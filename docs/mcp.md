@@ -78,7 +78,7 @@ The person chooses the access:
 
 The client asks with `scope`: `read`, or `read write`, the default. When it asks for `read write` on `/mcp`, the page offers both choices with **Full access** selected. When it asks only for `read`, or connects to `/mcp/readonly`, the page offers **Read only** alone. An OAuth token never holds `webhooks:manage` or `admin`.
 
-**Approve** sends the browser to the client with a code. **Cancel** sends it with `error=access_denied`. Both first check the redirect URI against the client's redirect URIs again, and show an error page instead when the client is gone or no longer has it. The request on the page lasts 10 minutes and works only for the person it was made for.
+**Approve** sends the browser to the client with a code. **Cancel** sends it with `error=access_denied`. Both first check the redirect URI against the client's redirect URIs again, and show an error page instead when the client is gone or no longer has it. The request on the page lasts 10 minutes and works only in the sign-in it was made in. A code is issued only while that sign-in lasts and the person is active: a deactivation or a password reset that ends the sign-in first wins, and the browser shows a page saying the person is signed out.
 
 The page is skipped when the person already holds a grant of the same client on the same endpoint with as much access, unless the request carries `prompt=consent`. Every answer under `/oauth/`, the consent page included, carries `Content-Security-Policy: frame-ancestors 'none'`, so another site cannot show the page in a frame.
 

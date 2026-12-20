@@ -1,6 +1,7 @@
 import type { McpEndpoint } from "@resolay/schema";
 import { and, eq, isNull, lt, lte, not, or, sql } from "drizzle-orm";
 import { one, type Queryable, type Transaction } from "../../db/client.ts";
+import { lockUserAccount } from "../../db/locks.ts";
 import {
   actor,
   apiToken,
@@ -11,7 +12,7 @@ import {
 } from "../../db/schema.ts";
 import { audit } from "../audit.ts";
 import { randomBase62, sha256 } from "../secrets.ts";
-import type { ClientInfo } from "../sessions.ts";
+import { type ClientInfo, sessionIsHeldBy } from "../sessions.ts";
 import {
   freshToken,
   newRefreshToken,
@@ -23,6 +24,7 @@ import {
   accessOf,
   grantScopesOf,
   tokenScopesOf,
+  within,
 } from "./access.ts";
 import {
   consentLifetimeMinutes,
@@ -85,15 +87,15 @@ function grantOf({
 const liveGrant = sql`(EXISTS (SELECT 1 FROM ${oauthCode} WHERE ${oauthCode.grantId} = ${oauthGrant.id} AND ${oauthCode.expiresAt} > now())
   OR EXISTS (SELECT 1 FROM ${oauthRefreshToken} WHERE ${oauthRefreshToken.grantId} = ${oauthGrant.id} AND ${oauthRefreshToken.expiresAt} > now()))`;
 
-export async function heldAccess(
-  db: Queryable,
+async function heldAccess(
+  tx: Transaction,
   {
     userId,
     clientId,
     endpoint,
   }: Pick<Grant, "userId" | "clientId" | "endpoint">,
 ): Promise<Access | null> {
-  const held = await db
+  const held = await tx
     .select({ scopes: oauthGrant.scopes })
     .from(oauthGrant)
     .where(
@@ -110,7 +112,32 @@ export async function heldAccess(
     : "read";
 }
 
-export async function grantWithCode(
+type Issuance =
+  | { outcome: "issued"; code: string }
+  | { outcome: "signed-out" | "consent-needed" };
+
+export async function issueCode(
+  tx: Transaction,
+  pending: PendingAuthorization,
+  access: Access,
+  consent: "approved" | "held",
+  from: ClientInfo,
+): Promise<Issuance> {
+  await lockUserAccount(tx, pending.userId);
+  if (!(await sessionIsHeldBy(tx, pending.sessionHash, pending.userId))) {
+    return { outcome: "signed-out" };
+  }
+  if (consent === "held") {
+    const held = await heldAccess(tx, pending);
+    if (held === null || !within(access, held)) {
+      return { outcome: "consent-needed" };
+    }
+  }
+  const code = await grantWithCode(tx, pending, access, from);
+  return { outcome: "issued", code };
+}
+
+async function grantWithCode(
   tx: Transaction,
   pending: PendingAuthorization,
   access: Access,

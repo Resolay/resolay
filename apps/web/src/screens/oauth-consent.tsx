@@ -149,7 +149,7 @@ function UnusableRequest() {
   return (
     <AuthCard
       title="This sign-in request does not work"
-      description="It expired, was made for another account, or is incomplete. Start connecting again from the app."
+      description="It expired, was made in another sign-in or for another account, or is incomplete. Start connecting again from the app."
     >
       <Link to="/" className="font-medium text-ink underline">
         Go to Resolay

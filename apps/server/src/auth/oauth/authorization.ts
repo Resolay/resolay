@@ -20,6 +20,7 @@ type GrantRequest = { endpoint: McpEndpoint; access: Access };
 
 const PendingAuthorization = z.object({
   userId: z.string(),
+  sessionHash: z.string(),
   clientId: z.string(),
   redirectUri: z.string(),
   codeChallenge: z.string(),
@@ -29,6 +30,18 @@ const PendingAuthorization = z.object({
 });
 
 export type PendingAuthorization = z.infer<typeof PendingAuthorization>;
+
+export type SignedIn = Pick<PendingAuthorization, "userId" | "sessionHash">;
+
+export function madeIn(
+  pending: PendingAuthorization,
+  session: SignedIn,
+): boolean {
+  return (
+    pending.userId === session.userId &&
+    pending.sessionHash === session.sessionHash
+  );
+}
 
 const SealedConsent = PendingAuthorization.extend({ expiresAt: z.number() });
 

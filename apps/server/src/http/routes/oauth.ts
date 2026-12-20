@@ -41,9 +41,11 @@ import {
 import {
   endpointOfResource,
   grantRequestOf,
+  madeIn,
   openConsent,
   type PendingAuthorization,
   parseAuthorizationRequest,
+  type SignedIn,
   sealConsent,
   verifiesChallenge,
 } from "../../auth/oauth/authorization.ts";
@@ -63,9 +65,8 @@ import {
   endGrant,
   type Grant,
   grantOfToken,
-  grantWithCode,
-  heldAccess,
   type IssuedPair,
+  issueCode,
   issuePair,
   lockRefresh,
   spendCode,
@@ -83,7 +84,7 @@ import {
 import { refreshTransition } from "../../auth/oauth/refresh.ts";
 import { grantScopes } from "../../auth/scopes.ts";
 import { sameHash, sha256 } from "../../auth/secrets.ts";
-import type { ClientInfo } from "../../auth/sessions.ts";
+import { type ClientInfo, sessionHashOf } from "../../auth/sessions.ts";
 import { type Attempt, enforceFailureLimits } from "../../auth/throttle.ts";
 import { issueAccessToken, revokeAccessToken } from "../../auth/tokens.ts";
 import type { Database, Transaction } from "../../db/client.ts";
@@ -396,7 +397,7 @@ const pageTexts = {
     "This answer did not come from a Resolay page, so it was not accepted.",
   "signed-out": "You are signed out. Start connecting again from the app.",
   expired:
-    "This request expired or was made for another account. Start connecting again from the app.",
+    "This request expired, or was made in another sign-in or for another account. Start connecting again from the app.",
   "access-exceeded": "The app did not ask for full access.",
 } as const;
 
@@ -549,9 +550,46 @@ export function registerOAuthRoutes(
       302,
     );
 
-  const signedInUser = (c: Context<AppEnv>): string | null => {
+  const signedIn = (c: Context<AppEnv>): SignedIn | null => {
     const caller = c.get("caller");
-    return caller?.credential.kind === "session" ? caller.actor.id : null;
+    return caller?.credential.kind === "session"
+      ? {
+          userId: caller.actor.id,
+          sessionHash: sessionHashOf(caller.credential.sessionId),
+        }
+      : null;
+  };
+
+  const toConsentPage = (
+    c: Context<AppEnv>,
+    pending: PendingAuthorization,
+  ): Response => {
+    const sealed = sealConsent(secretKey, pending, now());
+    if (sealed.length > oauthFormFieldValueMaxLength) {
+      return backToClient(c, pending, { error: "invalid_request" });
+    }
+    const consent = new URL(oauthConsentPagePath, publicUrl);
+    consent.searchParams.set("request", sealed);
+    return c.redirect(consent.href, 302);
+  };
+
+  const issue = async (
+    c: Context<AppEnv>,
+    pending: PendingAuthorization,
+    access: Access,
+    consent: "approved" | "held",
+  ): Promise<Response> => {
+    const issuance = await db.transaction((tx) =>
+      issueCode(tx, pending, access, consent, clientInfo(c)),
+    );
+    switch (issuance.outcome) {
+      case "issued":
+        return backToClient(c, pending, { code: issuance.code });
+      case "signed-out":
+        return refusalPage(c, "signed-out", 401);
+      case "consent-needed":
+        return toConsentPage(c, pending);
+    }
   };
 
   for (const [route, endpoint] of [
@@ -613,8 +651,8 @@ export function registerOAuthRoutes(
     const url = new URL(c.req.url);
     const request = parseAuthorizationRequest(url.searchParams);
     if (!request) return refusalPage(c, "malformed");
-    const userId = signedInUser(c);
-    if (userId === null) {
+    const session = signedIn(c);
+    if (session === null) {
       const signIn = new URL("/sign-in", publicUrl);
       signIn.searchParams.set(
         signInReturnParameter,
@@ -629,35 +667,24 @@ export function registerOAuthRoutes(
       return backToClient(c, request, { error: asked });
     }
     const pending: PendingAuthorization = {
-      userId,
+      ...session,
       clientId: client.id,
       redirectUri: request.redirectUri,
       codeChallenge: request.codeChallenge,
       state: request.state,
       ...asked,
     };
-    const held = request.promptConsent ? null : await heldAccess(db, pending);
-    if (held !== null && within(asked.access, held)) {
-      const code = await db.transaction((tx) =>
-        grantWithCode(tx, pending, asked.access, clientInfo(c)),
-      );
-      return backToClient(c, pending, { code });
-    }
-    const sealed = sealConsent(secretKey, pending, now());
-    if (sealed.length > oauthFormFieldValueMaxLength) {
-      return backToClient(c, pending, { error: "invalid_request" });
-    }
-    const consent = new URL(oauthConsentPagePath, publicUrl);
-    consent.searchParams.set("request", sealed);
-    return c.redirect(consent.href, 302);
+    return request.promptConsent
+      ? toConsentPage(c, pending)
+      : issue(c, pending, asked.access, "held");
   });
 
   app.post(oauthDecisionRoute.path, async (c) => {
     if (c.req.header("origin") !== publicUrl.origin) {
       return refusalPage(c, "foreign-origin", 403);
     }
-    const userId = signedInUser(c);
-    if (userId === null) return refusalPage(c, "signed-out", 401);
+    const session = signedIn(c);
+    if (session === null) return refusalPage(c, "signed-out", 401);
     const form = await formOf(c);
     if ("error" in form) return refusalPage(c, "malformed");
     const sealed = form.get("request");
@@ -671,7 +698,7 @@ export function registerOAuthRoutes(
       return refusalPage(c, "malformed");
     }
     const pending = openConsent(secretKey, sealed, now());
-    if (!pending || pending.userId !== userId) {
+    if (!pending || !madeIn(pending, session)) {
       return refusalPage(c, "expired");
     }
     const client = await clientSendingTo(
@@ -685,10 +712,7 @@ export function registerOAuthRoutes(
     if (!within(access.data, pending.access)) {
       return refusalPage(c, "access-exceeded");
     }
-    const code = await db.transaction((tx) =>
-      grantWithCode(tx, pending, access.data, clientInfo(c)),
-    );
-    return backToClient(c, pending, { code });
+    return issue(c, pending, access.data, "approved");
   });
 
   app.post(oauthTokenRoute.path, async (c) => {
@@ -781,9 +805,13 @@ export function registerOAuthConsentRoute(
     if ("denied" in auth) return auth.denied;
     const { request } = c.req.valid("query");
     const pending = openConsent(secretKey, request, now());
+    const session = {
+      userId: auth.user.id,
+      sessionHash: sessionHashOf(auth.sessionId),
+    };
     const client = pending && (await findClient(db, pending.clientId));
     const target = pending && redirectTargetOf(pending.redirectUri);
-    if (!pending || pending.userId !== auth.user.id || !client || !target) {
+    if (!pending || !madeIn(pending, session) || !client || !target) {
       return problem(c, "not-found");
     }
     return c.json(

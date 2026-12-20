@@ -7,6 +7,8 @@ import type {
   OAuthTokens,
 } from "@modelcontextprotocol/sdk/shared/auth.js";
 import {
+  ActorId,
+  Handle,
   type McpEndpoint,
   OAuthConsent,
   type OAuthError,
@@ -15,8 +17,11 @@ import {
   sessionCookieName,
 } from "@resolay/schema";
 import { describe, expect, onTestFinished, test } from "vitest";
+import { endAccessOf } from "../src/auth/sessions.ts";
 import { accessTokenPrefix } from "../src/auth/tokens.ts";
-import { database } from "../src/db/client.ts";
+import { database, type Transaction } from "../src/db/client.ts";
+import { deactivateActor } from "../src/db/deactivation.ts";
+import { lockUserAccount } from "../src/db/locks.ts";
 import { pruneExpired } from "../src/events/dispatcher.ts";
 import { parseEgressAllow } from "../src/events/egress.ts";
 import {
@@ -26,13 +31,16 @@ import {
   type Sent,
   send,
   sendForm,
+  session,
   type TestApp,
 } from "./client.ts";
+import { requestDuringChange } from "./during-lock.ts";
 import {
   addAgentCreatedBy,
   agentToken,
   basicAuthorization,
   createProject,
+  memberPassword,
   oauthRefused,
   requestToken,
   setMember,
@@ -806,6 +814,119 @@ describe("the consent page and the decision", () => {
       await decide(app, workspace.admin, { request, decision: "approve" }),
     );
     expect(await count(workspace, "oauth_grant")).toBe(0);
+  });
+
+  test("a sealed request made in another sign-in of the same person is refused: the consent API answers 404, Approve and Cancel show the error page, and nothing is granted", async () => {
+    const { workspace, app, mia } = await team();
+    const client = await registered(app);
+    const { request } = await consentRequest(
+      app,
+      mia.credentials,
+      client.client_id,
+    );
+    const otherSignIn = session(
+      await send(app, "POST", "/api/v1/auth/login", {
+        body: { email: "mia@example.test", password: memberPassword },
+      }),
+    );
+    const consentFor = (as: Credentials) =>
+      send(
+        app,
+        "GET",
+        `/api/v1/oauth/consent?request=${encodeURIComponent(request)}`,
+        { as },
+      );
+    expect((await consentFor(otherSignIn)).status).toBe(404);
+    for (const decision of ["approve", "cancel"]) {
+      refusalPage(
+        await decide(app, otherSignIn, { request, decision, access: "full" }),
+      );
+    }
+    expect(await count(workspace, "oauth_grant")).toBe(0);
+    expect((await consentFor(mia.credentials)).status).toBe(200);
+  });
+
+  const accountChanges = [
+    {
+      change: "a deactivation",
+      apply: (tx: Transaction, userId: string) =>
+        deactivateActor(tx, {
+          id: ActorId.parse(userId),
+          kind: "human",
+          handle: Handle.parse("mia"),
+        }),
+    },
+    {
+      change: "a password reset that ends the person's sessions",
+      apply: (tx: Transaction, userId: string) => endAccessOf(tx, userId),
+    },
+  ];
+
+  const issuances = [
+    {
+      path: "Approve",
+      prepare: async (app: TestApp, as: Credentials, clientId: string) => {
+        const { request } = await consentRequest(app, as, clientId);
+        return async () =>
+          decide(app, as, { request, decision: "approve", access: "full" });
+      },
+    },
+    {
+      path: "an authorization request that skips the consent page",
+      prepare: async (app: TestApp, as: Credentials, clientId: string) => {
+        await signedIn(app, as, clientId);
+        const { challenge } = pkce();
+        return async () =>
+          authorize(app, as, authorizeQuery(clientId, challenge));
+      },
+    },
+  ];
+
+  test.each(
+    accountChanges.flatMap((change) =>
+      issuances.map((issuance) => ({ ...change, ...issuance })),
+    ),
+  )(
+    "$change that commits while $path waits for the account lock wins: it shows the signed-out page and leaves no grant and no code",
+    async ({ apply, prepare }) => {
+      const { workspace, app, mia } = await team();
+      const client = await registered(app);
+      const request = await prepare(app, mia.credentials, client.client_id);
+      const response = await requestDuringChange(workspace, {
+        lock: (tx) => lockUserAccount(tx, mia.id),
+        request,
+        beforeCommit: (tx) => apply(tx, mia.id),
+      });
+      refusalPage(response, 401);
+      expect(await count(workspace, "oauth_grant")).toBe(0);
+      expect(await count(workspace, "oauth_code")).toBe(0);
+    },
+  );
+
+  test("an authorization request that would skip the consent page sends the person to it instead, issuing no code, when the grant it relied on is revoked while it waits for the account lock", async () => {
+    const { workspace, app, mia } = await team();
+    const client = await registered(app);
+    const tokens = await signedIn(app, mia.credentials, client.client_id);
+    const { challenge } = pkce();
+    const response = await requestDuringChange(workspace, {
+      lock: (tx) => lockUserAccount(tx, mia.id),
+      request: async () =>
+        authorize(
+          app,
+          mia.credentials,
+          authorizeQuery(client.client_id, challenge),
+        ),
+      beforeCommit: async () => {
+        const revoked = await sendForm(app, "/oauth/revoke", {
+          token: tokens.refresh_token,
+          client_id: client.client_id,
+        });
+        expect(revoked.status).toBe(200);
+      },
+    });
+    expect(locationOf(response).pathname).toBe("/oauth/consent");
+    expect(await count(workspace, "oauth_grant")).toBe(0);
+    expect(await count(workspace, "oauth_code")).toBe(0);
   });
 
   test("POST /oauth/authorize with a foreign or missing Origin answers 403 with the error page and grants nothing", async () => {

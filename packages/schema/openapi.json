@@ -12159,7 +12159,7 @@
             }
           },
           "404": {
-            "description": "The sealed request is malformed, expired, made for another person, or its client is gone.",
+            "description": "The sealed request is malformed, expired, made in another sign-in or for another person, or its client is gone.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -22897,7 +22897,7 @@
                   "request": {
                     "type": "string",
                     "maxLength": 4096,
-                    "description": "The sealed request from the consent page's URL, valid for 10 minutes and only for the person it was made for."
+                    "description": "The sealed request from the consent page's URL, valid for 10 minutes and only in the sign-in it was made in."
                   },
                   "decision": {
                     "type": "string",
