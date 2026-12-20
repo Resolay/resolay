@@ -29,6 +29,7 @@ import {
   adminOAuthClientsQuery,
   api,
   meQuery,
+  oauthClientApprovalsQuery,
   oauthClientPolicyQuery,
   oauthGrantsQuery,
 } from "../api.ts";
@@ -43,7 +44,6 @@ import {
 import { SelectField } from "../ui/fields.tsx";
 import { ErrorAlert } from "../ui/form-alert.tsx";
 import { KeyCell, KeyRow, KeyTable } from "../ui/key-table.tsx";
-import { Section } from "../ui/section.tsx";
 import { ShownOnce } from "../ui/shown-once.tsx";
 import { TextField } from "../ui/text-field.tsx";
 import { useInvalidatingWrite } from "../ui/use-invalidating-write.ts";
@@ -86,15 +86,34 @@ export function OAuthClientSettings() {
   );
 }
 
-export function OAuthClientsSection() {
+export async function loadOAuthClients(queryClient: QueryClient) {
+  const me = await queryClient.ensureQueryData(meQuery);
+  if (me.role !== "admin") return;
+  await Promise.all([
+    queryClient.ensureQueryData(adminOAuthClientsQuery),
+    queryClient.ensureQueryData(oauthClientPolicyQuery),
+    queryClient.ensureQueryData(oauthClientApprovalsQuery),
+  ]);
+}
+
+export function OAuthClientsScreen() {
+  const { data: me } = useSuspenseQuery(meQuery);
+  return me.role === "admin" ? <OAuthClients /> : <NotFound />;
+}
+
+function OAuthClients() {
   const { data: clients } = useSuspenseQuery(adminOAuthClientsQuery);
   return (
-    <Section title="OAuth clients">
-      <p className="text-[13px] text-ink-muted">
-        MCP clients that people connect to Resolay with OAuth sign-in. Agents
-        are under Applications, and personal API keys under each person's
-        Security &amp; access.
-      </p>
+    <section
+      aria-label="OAuth clients"
+      className="mx-auto grid max-w-3xl grid-cols-1 gap-3 px-6 py-8"
+    >
+      <header>
+        <h1 className="text-xl font-semibold tracking-tight">OAuth clients</h1>
+        <p className="mt-1 text-[13px] text-ink-muted">
+          Manage the MCP clients that people connect with OAuth sign-in.
+        </p>
+      </header>
       <DynamicRegistrationStatus />
       <AllowedClientsMode />
       {clients.length === 0 ? (
@@ -118,7 +137,7 @@ export function OAuthClientsSection() {
             <KeyRow key={client.id}>
               <KeyCell column="Name" wrap="anywhere">
                 <Link
-                  to="/settings/api/oauth-clients/$id"
+                  to="/settings/admin/oauth-clients/$id"
                   params={{ id: client.id }}
                   className="font-medium hover:underline"
                 >
@@ -147,7 +166,7 @@ export function OAuthClientsSection() {
       )}
       <NewOAuthClient />
       <ApprovedMetadataDocuments />
-    </Section>
+    </section>
   );
 }
 
@@ -365,7 +384,7 @@ function RegistrationForm({ onRegistered }: { onRegistered: () => void }) {
       });
       onRegistered();
       await navigate({
-        to: "/settings/api/oauth-clients/$id",
+        to: "/settings/admin/oauth-clients/$id",
         params: { id: client.id },
       });
     },
@@ -527,10 +546,10 @@ function OAuthClientDetail({ client }: { client: AdminOAuthClient }) {
       <header className="grid gap-3">
         <nav aria-label="Breadcrumb">
           <Link
-            to="/settings/api"
+            to="/settings/admin/oauth-clients"
             className="text-[13px] text-ink-muted hover:underline"
           >
-            API
+            OAuth clients
           </Link>
         </nav>
         <h1 className="break-words text-xl font-semibold tracking-tight">

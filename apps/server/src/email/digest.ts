@@ -352,7 +352,7 @@ export async function sendDigest(
     url.searchParams.set("token", token);
   }
   const message = digestMessage(groups, {
-    settings: new URL("/settings/notifications", deps.publicUrl),
+    settings: new URL("/settings/account/notifications", deps.publicUrl),
     unsubscribePage,
     oneClickUnsubscribe,
   });
