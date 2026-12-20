@@ -1,0 +1,333 @@
+import { randomUUID } from "node:crypto";
+import { expect, test } from "vitest";
+import { appFor, send } from "./client.ts";
+import { createProject, setMember, setUpWorkspace } from "./fixtures.ts";
+import {
+  heldTransaction,
+  settledBeforeTeardown,
+  untilWaitingOnALock,
+} from "./held-locks.ts";
+import { listed, outcomes, result } from "./outcome-fixtures.ts";
+import {
+  newTask,
+  noChildren,
+  person,
+  refused,
+  statusIdOf,
+  taskAction,
+} from "./task-fixtures.ts";
+
+async function setup() {
+  const workspace = await setUpWorkspace();
+  const { admin } = workspace;
+  const lead = await createProject(workspace, admin, "ENG");
+  const other = await createProject(workspace, admin, "OPS");
+  const api = outcomes(workspace, admin);
+  const input = { name: "Delivery", leadTeamId: lead.id };
+  return { workspace, api, lead, other, input };
+}
+
+test("creating a project includes the lead team exactly once and permits repeated names", async () => {
+  const { workspace, api, lead, other, input } = await setup();
+  const first = result(
+    await api.create({ ...input, teamIds: [other.id, other.id] }),
+    201,
+  );
+  expect(first).toMatchObject({
+    ...input,
+    description: "",
+    state: "backlog",
+    leadId: null,
+    startOn: null,
+    targetOn: null,
+    archivedAt: null,
+    version: 1,
+    taskCounts: noChildren,
+    progress: null,
+  });
+  expect(first.teams).toEqual(
+    [lead, other].map(({ id, key, name }) => ({
+      id,
+      key,
+      name,
+      taskCounts: noChildren,
+      progress: null,
+    })),
+  );
+  expect(result(await api.get(first.id))).toEqual(first);
+  const second = result(
+    await api.create({ ...input, teamIds: [lead.id] }),
+    201,
+  );
+  expect(second.id).not.toBe(first.id);
+  expect(second.teams).toHaveLength(1);
+  refused(await api.create({ ...input, name: "  " }), "validation");
+  refused(await api.create({ ...input, name: "x".repeat(256) }), "validation");
+  refused(
+    await api.create({ ...input, leadTeamId: randomUUID() }),
+    "not-found",
+  );
+  const orphaned = await workspace.pool.query(
+    "SELECT outcome_id FROM outcome_team LEFT JOIN outcome ON outcome.id = outcome_id WHERE outcome.id IS NULL",
+  );
+  expect(orphaned.rows).toEqual([]);
+});
+
+test("entering started fills a missing UTC start date and validates the resulting date range", async () => {
+  const { workspace, input } = await setup();
+  const api = outcomes(
+    {
+      ...workspace,
+      app: appFor(workspace, {
+        now: () => new Date("2027-04-02T00:15:00+03:00"),
+      }),
+    },
+    workspace.admin,
+  );
+  expect(
+    result(await api.create({ ...input, state: "started" }), 201).startOn,
+  ).toBe("2027-04-01");
+  refused(
+    await api.create({ ...input, state: "started", targetOn: "2027-03-31" }),
+    "validation",
+  );
+  const { id } = result(await api.create(input), 201);
+  const started = result(
+    await api.edit(id, {
+      state: "started",
+      description: "**Ready**",
+      targetOn: "2027-04-01",
+    }),
+  );
+  expect(started).toMatchObject({
+    startOn: "2027-04-01",
+    description: "**Ready**",
+    version: 2,
+  });
+  expect(
+    refused(await api.edit(id, { startOn: "2027-04-02" }), "validation").errors,
+  ).toMatchObject([{ pointer: "/targetOn" }]);
+  expect(result(await api.get(id))).toEqual(started);
+  for (const state of [
+    "completed",
+    "paused",
+    "backlog",
+    "canceled",
+    "planned",
+    "started",
+  ]) {
+    expect(
+      result(await api.edit(id, { state, startOn: "2027-03-01" })),
+    ).toMatchObject({ state, startOn: "2027-03-01" });
+  }
+  expect(
+    result(await api.edit(id, { startOn: null, targetOn: null })),
+  ).toMatchObject({ startOn: null, targetOn: null });
+});
+
+test("visible team replacements preserve hidden teams and leave the version, timestamp and ETag unchanged", async () => {
+  const { workspace, input, lead, other, api } = await setup();
+  const third = await createProject(workspace, workspace.admin, "UX");
+  const sam = await person(workspace, "sam");
+  for (const team of [lead, third])
+    await setMember(workspace, team.key, sam.id);
+  const member = outcomes(workspace, sam.credentials);
+  const item = result(await api.create({ ...input, teamIds: [other.id] }), 201);
+  const before = result(await member.get(item.id));
+  for (const teamIds of [[lead.id, third.id], [lead.id, third.id], [lead.id]]) {
+    const after = result(await member.edit(item.id, { teamIds }, '"1"'));
+    expect(after.teams.map((t) => t.id)).toEqual(teamIds);
+    expect(after.version).toBe(before.version);
+    expect(after.updatedAt).toBe(before.updatedAt);
+    expect(result(await api.get(item.id)).teams.map((t) => t.id)).toContain(
+      other.id,
+    );
+  }
+  expect(result(await api.get(item.id))).toEqual(item);
+  refused(
+    await member.edit(item.id, { teamIds: [third.id] }),
+    "lead-team-required",
+  );
+  refused(
+    await member.edit(item.id, { leadTeamId: third.id }),
+    "lead-team-required",
+  );
+  const changed = result(
+    await member.edit(item.id, { leadTeamId: third.id, teamIds: [third.id] }),
+  );
+  expect(changed).toMatchObject({ leadTeamId: third.id, version: 2 });
+  expect(result(await api.get(item.id)).teams.map((t) => t.id)).toEqual([
+    other.id,
+    third.id,
+  ]);
+});
+
+test("concurrent edits honor If-Match and creation replays only the same request", async () => {
+  const { api, input } = await setup();
+  const created = result(await api.create(input, "once"), 201);
+  const again = await api.create(input, "once");
+  expect(again.headers.get("Idempotency-Replayed")).toBe("true");
+  expect(result(again, 201)).toEqual(created);
+  refused(
+    await api.create({ ...input, name: "Different" }, "once"),
+    "idempotency-key-reused",
+  );
+  expect(listed(await api.list()).data).toEqual([created]);
+  const pair = await Promise.all(
+    ["First", "Second"].map((name) => api.edit(created.id, { name }, '"1"')),
+  );
+  expect(pair.map((item) => item.status).sort()).toEqual([200, 412]);
+  expect(pair.find((item) => item.status === 412)?.body).toMatchObject({
+    version: 2,
+  });
+  refused(await api.edit(created.id, {}, "1"), "validation");
+  expect(
+    result(await api.edit(created.id, { name: "Last" }, "*")).version,
+  ).toBe(3);
+  expect(result(await api.edit(created.id, { name: "Last" })).version).toBe(3);
+});
+
+test("the list pages newest first, resolves old team keys and accepts repeated state filters", async () => {
+  const { api, input, workspace, other } = await setup();
+  const first = result(await api.create(input), 201);
+  const second = result(
+    await api.create({ ...input, state: "planned", teamIds: [other.id] }),
+    201,
+  );
+  const third = result(await api.create({ ...input, state: "paused" }), 201);
+  const page = listed(await api.list("?limit=2"));
+  expect(page.data).toEqual([third, second]);
+  expect(listed(await api.list(`?limit=2&cursor=${page.nextCursor}`))).toEqual({
+    data: [first],
+    nextCursor: null,
+  });
+  expect(listed(await api.list("?state=paused&state=backlog")).data).toEqual([
+    third,
+    first,
+  ]);
+  expect(listed(await api.list("?state=planned")).data).toEqual([second]);
+  refused(await api.list("?cursor=bad"), "validation");
+  refused(await api.list("?state=invalid"), "validation");
+  expect(
+    (
+      await send(workspace.app, "PATCH", "/api/v1/projects/OPS", {
+        as: workspace.admin,
+        body: { key: "SUP" },
+      })
+    ).status,
+  ).toBe(200);
+  for (const team of ["OPS", "SUP"]) {
+    const { data } = listed(await api.list(`?team=${team}`));
+    expect(data.map((item) => item.id)).toEqual([second.id]);
+    expect(data[0]?.teams.map((team) => team.key)).toEqual(["ENG", "SUP"]);
+  }
+});
+
+test("archive hides a project, preserves its links and refuses edits until restore", async () => {
+  const { api, workspace, input, other, lead } = await setup();
+  const item = result(await api.create({ ...input, teamIds: [other.id] }), 201);
+  const done = await newTask(workspace, workspace.admin, {
+    title: "Done",
+    projectId: other.id,
+    statusId: await statusIdOf(workspace, other.key, "completed"),
+  });
+  const archived = await newTask(workspace, workspace.admin, {
+    title: "Archived",
+    projectId: other.id,
+  });
+  await taskAction(workspace, workspace.admin, archived.id, "archive");
+  await workspace.pool.query(
+    "UPDATE task SET outcome_id = $1 WHERE id = ANY($2::uuid[])",
+    [item.id, [done.id, archived.id]],
+  );
+  const closed = result(await api.archive(item.id));
+  expect(closed).toMatchObject({
+    version: 2,
+    archivedAt: expect.any(String),
+    progress: 1,
+  });
+  expect(result(await api.archive(item.id))).toEqual(closed);
+  expect(listed(await api.list()).data).toEqual([]);
+  expect(listed(await api.list("?archived=true")).data).toEqual([closed]);
+  expect(result(await api.get(item.id))).toEqual(closed);
+  refused(await api.edit(item.id, { name: "Edited" }), "outcome-archived");
+  const restored = result(await api.restore(item.id));
+  expect(restored).toMatchObject({ version: 3, archivedAt: null, progress: 1 });
+  expect(listed(await api.list()).data).toEqual([restored]);
+  expect(
+    refused(
+      await api.edit(item.id, { teamIds: [lead.id] }),
+      "outcome-team-has-tasks",
+    ),
+  ).toMatchObject({ teamId: other.id, count: 2 });
+  await workspace.pool.query(
+    "UPDATE task SET outcome_id = NULL WHERE id = $1",
+    [done.id],
+  );
+  expect(
+    refused(
+      await api.edit(item.id, { teamIds: [lead.id] }),
+      "outcome-team-has-tasks",
+    ),
+  ).toMatchObject({ count: 1 });
+  await expect(
+    workspace.pool.query(
+      "DELETE FROM outcome_team WHERE outcome_id = $1 AND team_id = $2",
+      [item.id, other.id],
+    ),
+  ).rejects.toMatchObject({ constraint: "task_outcome_team" });
+  await expect(
+    workspace.pool.query(
+      "DELETE FROM outcome_team WHERE outcome_id = $1 AND team_id = $2",
+      [item.id, lead.id],
+    ),
+  ).rejects.toMatchObject({ constraint: "outcome_lead_team_takes_part" });
+});
+
+test("concurrent team replacements apply each caller's additions and removals once", async () => {
+  const { workspace, lead, other, api, input } = await setup();
+  const third = await createProject(workspace, workspace.admin, "UX");
+  const item = result(await api.create({ ...input, teamIds: [other.id] }), 201);
+  const gate = await heldTransaction(workspace);
+  await gate.query("SELECT id FROM outcome WHERE id = $1 FOR UPDATE", [
+    item.id,
+  ]);
+  const edits = [[lead.id], [lead.id, other.id, third.id]].map((teamIds) =>
+    api.edit(item.id, { teamIds }, '"1"'),
+  );
+  for (const edit of edits) settledBeforeTeardown(edit);
+  await untilWaitingOnALock(workspace, { waiters: edits, atLeast: 2 });
+  await gate.end("COMMIT");
+  for (const response of await Promise.all(edits))
+    expect(result(response).version).toBe(1);
+  expect(result(await api.get(item.id)).teams.map((team) => team.id)).toEqual([
+    lead.id,
+    third.id,
+  ]);
+}, 30000);
+
+test("team removal waits for a pending task link and reports its count", async () => {
+  const { workspace, lead, other, api, input } = await setup();
+  const item = result(await api.create({ ...input, teamIds: [other.id] }), 201);
+  const task = await newTask(workspace, workspace.admin, {
+    title: "Pending",
+    projectId: other.id,
+  });
+  const link = await heldTransaction(workspace);
+  await link.query("UPDATE task SET outcome_id = $1 WHERE id = $2", [
+    item.id,
+    task.id,
+  ]);
+  const edit = api.edit(item.id, { teamIds: [lead.id], name: "Refused" });
+  settledBeforeTeardown(edit);
+  await untilWaitingOnALock(workspace, {
+    waiters: [edit],
+    blockedBy: link.pid,
+  });
+  await link.end("COMMIT");
+  expect(refused(await edit, "outcome-team-has-tasks")).toMatchObject({
+    teamId: other.id,
+    count: 1,
+  });
+  expect(result(await api.get(item.id)).name).toBe(input.name);
+}, 30000);

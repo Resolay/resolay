@@ -17,6 +17,7 @@ import {
   OAuthClientDocumentPreview,
   OAuthGrant,
   OidcIdentityProvider,
+  Outcome,
   type oauthAuthorizeRoute,
   type oauthDecisionRoute,
   type oauthRegisterRoute,
@@ -351,6 +352,12 @@ export const accessContract = defineAccessContract({
   createLabel: operation("post /api/v1/labels", writeTasks),
   updateLabel: operation("patch /api/v1/labels/{id}", writeTasks),
   deleteLabel: operation("delete /api/v1/labels/{id}", writeTasks),
+  listOutcomes: operation("get /api/v1/outcomes", read),
+  getOutcome: operation("get /api/v1/outcomes/{id}", read),
+  createOutcome: operation("post /api/v1/outcomes", writeTasks),
+  updateOutcome: operation("patch /api/v1/outcomes/{id}", writeTasks),
+  archiveOutcome: operation("post /api/v1/outcomes/{id}/archive", writeTasks),
+  restoreOutcome: operation("post /api/v1/outcomes/{id}/restore", writeTasks),
   listTasks: operation("get /api/v1/tasks", read),
   createTask: operation("post /api/v1/tasks", writeTasks),
   getTask: operation("get /api/v1/tasks/{ref}", read),
@@ -764,6 +771,27 @@ async function seedAccessResources(
     await setMember(workspace, project.key, recipient.id);
   }
   await setMember(workspace, project.key, agent.id, "admin");
+  const outcome = await create(
+    "/api/v1/outcomes",
+    { name: "Access", leadTeamId: project.id },
+    Outcome,
+  );
+  const outcomeToArchive = await create(
+    "/api/v1/outcomes",
+    { name: "Archive", leadTeamId: project.id },
+    Outcome,
+  );
+  const archivedOutcome = await create(
+    "/api/v1/outcomes",
+    { name: "Restore", leadTeamId: project.id },
+    Outcome,
+  );
+  await act(
+    workspace,
+    admin,
+    "POST",
+    `/api/v1/outcomes/${archivedOutcome.id}/archive`,
+  );
   const task = await newTask(workspace, admin, {
     projectId: project.id,
     title: "Access task",
@@ -1064,6 +1092,9 @@ async function seedAccessResources(
     agentCredential,
     managedToken,
     project,
+    outcome,
+    outcomeToArchive,
+    archivedOutcome,
     task,
     taskToArchive,
     taskToUnsubscribe,
@@ -1441,6 +1472,19 @@ function requestFixtures(
       body: { name: "Renamed label" },
     },
     deleteLabel: { params: { id: r.labelToDelete.id } },
+    listOutcomes: { query: {} },
+    getOutcome: { params: { id: r.outcome.id } },
+    createOutcome: {
+      headers: {},
+      body: { name: "Probe", leadTeamId: projectId },
+    },
+    updateOutcome: {
+      params: { id: r.outcome.id },
+      headers: {},
+      body: { name: "Updated" },
+    },
+    archiveOutcome: { params: { id: r.outcomeToArchive.id } },
+    restoreOutcome: { params: { id: r.archivedOutcome.id } },
     listTasks: { query: {} },
     createTask: { headers: {}, body: { title: "Probe task", projectId } },
     getTask: { params: { ref }, query: {} },
@@ -1550,8 +1594,7 @@ export type ProbeKind =
   | "agent"
   | "MCP"
   | "allowed";
-type Outcome = { status: number; type?: string };
-export type Observation = Outcome & { caller: ProbeKind };
+export type Observation = { status: number; type?: string; caller: ProbeKind };
 
 export function accessViolations(
   access: Access,

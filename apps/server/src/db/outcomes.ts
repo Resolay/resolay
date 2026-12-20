@@ -1,0 +1,497 @@
+import {
+  type ActorId,
+  type CreateOutcome,
+  Outcome,
+  OutcomeId,
+  type OutcomeListQuery,
+  type OutcomeTeam,
+  type ProjectId,
+  ProjectKey,
+  StatusType,
+  type TaskCounts,
+  type UpdateOutcome,
+  type ValidationIssue,
+} from "@resolay/schema";
+import {
+  and,
+  asc,
+  count,
+  desc,
+  eq,
+  inArray,
+  isNotNull,
+  isNull,
+  lt,
+  sql,
+} from "drizzle-orm";
+import { canManageWorkspace, isWorkspaceAdmin } from "../auth/scopes.ts";
+import type { Refusable } from "../events/log.ts";
+import type { Caller } from "../http/caller.ts";
+import { decodeCursor, pageOf } from "../http/pagination.ts";
+import { one, type Queryable, type Transaction } from "./client.ts";
+import { projectFor, projectKeyIs } from "./projects.ts";
+import {
+  actor,
+  outcome,
+  outcomeTeam,
+  project,
+  projectMember,
+  status,
+  task,
+} from "./schema.ts";
+
+type Row = typeof outcome.$inferSelect;
+type AccessRefusal = { problem: "forbidden" | "not-found" };
+type InputError = { problem: "validation"; errors: ValidationIssue[] };
+type CreateRefusal = InputError | { problem: "not-found" | "actor-not-member" };
+type EditRefusal =
+  | AccessRefusal
+  | CreateRefusal
+  | { problem: "lead-team-required" | "outcome-archived" }
+  | { problem: "precondition-failed"; version: number }
+  | { problem: "outcome-team-has-tasks"; teamId: ProjectId; count: number };
+
+const zero: TaskCounts = {
+  triage: 0,
+  backlog: 0,
+  unstarted: 0,
+  started: 0,
+  completed: 0,
+  canceled: 0,
+};
+
+function progress({ backlog, unstarted, started, completed }: TaskCounts) {
+  const total = backlog + unstarted + started + completed;
+  return total === 0 ? null : (completed + started / 4) / total;
+}
+
+function visibleTeams(
+  db: Queryable,
+  caller: Caller,
+  column: typeof outcomeTeam.teamId | typeof project.id,
+) {
+  if (canManageWorkspace(caller)) return undefined;
+  return inArray(
+    column,
+    db
+      .select({ id: projectMember.projectId })
+      .from(projectMember)
+      .where(eq(projectMember.actorId, caller.actor.id)),
+  );
+}
+
+async function withTotals(
+  db: Queryable,
+  caller: Caller,
+  rows: Row[],
+): Promise<Outcome[]> {
+  if (!rows.length) return [];
+  const grouped = await db
+    .select({
+      outcomeId: outcomeTeam.outcomeId,
+      id: project.id,
+      key: project.key,
+      name: project.name,
+      type: status.type,
+      total: count(task.id),
+    })
+    .from(outcomeTeam)
+    .innerJoin(project, eq(project.id, outcomeTeam.teamId))
+    .leftJoin(
+      task,
+      and(
+        eq(task.outcomeId, outcomeTeam.outcomeId),
+        eq(task.projectId, outcomeTeam.teamId),
+        isNull(task.archivedAt),
+      ),
+    )
+    .leftJoin(status, eq(status.id, task.statusId))
+    .where(
+      and(
+        inArray(
+          outcomeTeam.outcomeId,
+          rows.map((row) => row.id),
+        ),
+        visibleTeams(db, caller, outcomeTeam.teamId),
+      ),
+    )
+    .groupBy(outcomeTeam.outcomeId, project.id, status.type)
+    .orderBy(asc(project.id));
+
+  const teamsByOutcome = new Map<OutcomeId, Map<ProjectId, OutcomeTeam>>();
+  for (const { outcomeId, id, key, name, type, total } of grouped) {
+    const teams =
+      teamsByOutcome.get(outcomeId) ?? new Map<ProjectId, OutcomeTeam>();
+    const team = teams.get(id) ?? {
+      id,
+      key: ProjectKey.parse(key),
+      name,
+      taskCounts: { ...zero },
+      progress: null,
+    };
+    if (type) team.taskCounts[type] = total;
+    teams.set(id, team);
+    teamsByOutcome.set(outcomeId, teams);
+  }
+  return rows.map((row) => {
+    const visible = teamsByOutcome.get(row.id);
+    const teams = Array.from(visible?.values() ?? []);
+    const taskCounts = { ...zero };
+    for (const team of teams) {
+      team.progress = progress(team.taskCounts);
+      for (const type of StatusType.options)
+        taskCounts[type] += team.taskCounts[type];
+    }
+    return Outcome.parse({
+      ...row,
+      leadTeamId: visible?.has(row.leadTeamId) ? row.leadTeamId : null,
+      teams,
+      taskCounts,
+      progress: progress(taskCounts),
+      createdAt: row.createdAt.toISOString(),
+      updatedAt: row.updatedAt.toISOString(),
+      archivedAt: row.archivedAt?.toISOString() ?? null,
+    });
+  });
+}
+
+export async function findOutcome(
+  db: Queryable,
+  caller: Caller,
+  id: OutcomeId,
+) {
+  const rows = await db.select().from(outcome).where(eq(outcome.id, id));
+  const [result] = await withTotals(db, caller, rows);
+  return result?.teams.length ? result : null;
+}
+
+export async function listOutcomes(
+  db: Queryable,
+  caller: Caller,
+  query: OutcomeListQuery,
+) {
+  const start = decodeCursor(query.cursor);
+  if (!start.valid)
+    return { problem: "validation", errors: start.errors } as const;
+  let teamId: ProjectId | undefined;
+  if (query.team) {
+    const lookup = await projectFor(
+      db,
+      caller.actor,
+      projectKeyIs(query.team),
+      "read",
+    );
+    if (
+      "problem" in lookup ||
+      (!lookup.found.myRole && !canManageWorkspace(caller))
+    )
+      return { problem: "not-found" } as const;
+    teamId = lookup.found.row.id;
+  }
+  const participating = db
+    .select({ id: outcomeTeam.outcomeId })
+    .from(outcomeTeam)
+    .where(
+      and(
+        visibleTeams(db, caller, outcomeTeam.teamId),
+        teamId && eq(outcomeTeam.teamId, teamId),
+      ),
+    );
+  const rows = await db
+    .select()
+    .from(outcome)
+    .where(
+      and(
+        inArray(outcome.id, participating),
+        query.archived
+          ? isNotNull(outcome.archivedAt)
+          : isNull(outcome.archivedAt),
+        query.state && inArray(outcome.state, query.state),
+        start.after ? lt(outcome.id, OutcomeId.parse(start.after)) : undefined,
+      ),
+    )
+    .orderBy(desc(outcome.id))
+    .limit(query.limit + 1);
+  const page = pageOf(rows, query.limit, (row) => row);
+  const data = await withTotals(db, caller, page.data);
+  return {
+    data: data.filter((item) => item.teams.length),
+    nextCursor: page.nextCursor,
+  };
+}
+
+async function canNameTeams(
+  tx: Queryable,
+  caller: Caller,
+  ids: Set<ProjectId>,
+) {
+  const rows = await tx
+    .select({ id: project.id })
+    .from(project)
+    .where(
+      and(inArray(project.id, [...ids]), visibleTeams(tx, caller, project.id)),
+    );
+  return rows.length === ids.size;
+}
+
+async function eligibleLead(
+  tx: Transaction,
+  id: ActorId,
+  teams: Set<ProjectId>,
+) {
+  const [member] = await tx
+    .select({ id: actor.id })
+    .from(actor)
+    .innerJoin(projectMember, eq(projectMember.actorId, actor.id))
+    .where(
+      and(
+        eq(actor.id, id),
+        isNull(actor.deactivatedAt),
+        inArray(projectMember.projectId, [...teams]),
+      ),
+    )
+    .limit(1)
+    .for("share");
+  return !!member;
+}
+
+function datesInvalid({
+  startOn,
+  targetOn,
+}: Pick<Row, "startOn" | "targetOn">): InputError | null {
+  if (!startOn || !targetOn || targetOn >= startOn) return null;
+  return {
+    problem: "validation",
+    errors: [
+      {
+        in: "body",
+        pointer: "/targetOn",
+        detail: "The target date cannot precede the start date.",
+      },
+    ],
+  };
+}
+
+async function addTeams(
+  tx: Transaction,
+  outcomeId: OutcomeId,
+  ids: Set<ProjectId>,
+) {
+  if (ids.size)
+    await tx
+      .insert(outcomeTeam)
+      .values([...ids].map((teamId) => ({ outcomeId, teamId })));
+}
+
+export async function createOutcome(
+  tx: Transaction,
+  caller: Caller,
+  request: CreateOutcome,
+  now: Date,
+): Promise<Refusable<Outcome, CreateRefusal>> {
+  const { teamIds, leadId, ...fields } = request;
+  const teams = new Set([request.leadTeamId, ...(teamIds ?? [])]);
+  if (!(await canNameTeams(tx, caller, teams)))
+    return { refusal: { problem: "not-found" } };
+  if (leadId && !(await eligibleLead(tx, leadId, teams)))
+    return { refusal: { problem: "actor-not-member" } };
+  const startOn =
+    request.startOn ??
+    (request.state === "started" ? now.toISOString().slice(0, 10) : null);
+  const targetOn = request.targetOn ?? null;
+  const refusal = datesInvalid({ startOn, targetOn });
+  if (refusal) return { refusal };
+  const { rows } = await tx.execute<{ id: string }>(sql`SELECT uuidv7() AS id`);
+  const id = OutcomeId.parse(one(rows).id);
+  await addTeams(tx, id, teams);
+  const created = await tx
+    .insert(outcome)
+    .values({ ...fields, id, leadId, startOn, targetOn })
+    .returning();
+  return { result: one(await withTotals(tx, caller, created)), events: [] };
+}
+
+async function participatingTeams(
+  tx: Queryable,
+  caller: Caller,
+  id: OutcomeId,
+) {
+  const rows = await tx
+    .select({ id: outcomeTeam.teamId })
+    .from(outcomeTeam)
+    .where(
+      and(
+        eq(outcomeTeam.outcomeId, id),
+        visibleTeams(tx, caller, outcomeTeam.teamId),
+      ),
+    );
+  return new Set(rows.map((row) => row.id));
+}
+
+export async function canReplayOutcome(
+  db: Queryable,
+  caller: Caller,
+  created: Outcome,
+) {
+  if (canManageWorkspace(caller)) return true;
+  const visible = await participatingTeams(db, caller, created.id);
+  if (!visible.size) return false;
+  return canNameTeams(
+    db,
+    caller,
+    new Set(created.teams.map((team) => team.id)),
+  );
+}
+
+async function removalConflict(
+  tx: Transaction,
+  id: OutcomeId,
+  removed: Set<ProjectId>,
+) {
+  const ids = [...removed];
+  await tx
+    .select({ id: outcomeTeam.teamId })
+    .from(outcomeTeam)
+    .where(and(eq(outcomeTeam.outcomeId, id), inArray(outcomeTeam.teamId, ids)))
+    .orderBy(outcomeTeam.teamId)
+    .for("update");
+  const [linked] = await tx
+    .select({ teamId: task.projectId, count: count() })
+    .from(task)
+    .where(and(eq(task.outcomeId, id), inArray(task.projectId, ids)))
+    .groupBy(task.projectId)
+    .orderBy(task.projectId)
+    .limit(1);
+  return linked;
+}
+
+async function lockOutcome(
+  tx: Transaction,
+  caller: Caller,
+  id: OutcomeId,
+): Promise<{ row: Row; current: Set<ProjectId> } | { refusal: AccessRefusal }> {
+  const [row] = await tx
+    .select()
+    .from(outcome)
+    .where(eq(outcome.id, id))
+    .for("update");
+  if (!row) return { refusal: { problem: "not-found" } };
+  const current = await participatingTeams(tx, caller, id);
+  if (!current.size)
+    return {
+      refusal: {
+        problem: isWorkspaceAdmin(caller.actor) ? "forbidden" : "not-found",
+      },
+    };
+  return { row, current };
+}
+
+export async function setOutcomeArchived(
+  tx: Transaction,
+  caller: Caller,
+  id: OutcomeId,
+  archived: boolean,
+  now: Date,
+): Promise<Refusable<Outcome, AccessRefusal>> {
+  const access = await lockOutcome(tx, caller, id);
+  if ("refusal" in access) return access;
+  const { row, current } = access;
+  if (!current.has(row.leadTeamId))
+    return { refusal: { problem: "forbidden" } };
+  const rows =
+    archived === !!row.archivedAt
+      ? [row]
+      : await tx
+          .update(outcome)
+          .set({
+            archivedAt: archived ? now : null,
+            version: row.version + 1,
+            updatedAt: now,
+          })
+          .where(eq(outcome.id, id))
+          .returning();
+  return { result: one(await withTotals(tx, caller, rows)), events: [] };
+}
+
+export async function updateOutcome(
+  tx: Transaction,
+  caller: Caller,
+  id: OutcomeId,
+  patch: UpdateOutcome,
+  expectedVersion: number | null,
+  now: Date,
+): Promise<Refusable<Outcome, EditRefusal>> {
+  const { teamIds, ...fields } = patch;
+  const requested = teamIds && new Set(teamIds);
+  const original = requested && (await participatingTeams(tx, caller, id));
+  const access = await lockOutcome(tx, caller, id);
+  if ("refusal" in access) return access;
+  const { row, current } = access;
+  if (expectedVersion !== null && expectedVersion !== row.version) {
+    return {
+      refusal: { problem: "precondition-failed", version: row.version },
+    };
+  }
+  if (row.archivedAt) return { refusal: { problem: "outcome-archived" } };
+  if (
+    fields.leadTeamId &&
+    (!current.has(row.leadTeamId) ||
+      !(await canNameTeams(tx, caller, new Set([fields.leadTeamId]))))
+  ) {
+    return { refusal: { problem: "forbidden" } };
+  }
+  if (requested && !(await canNameTeams(tx, caller, requested)))
+    return { refusal: { problem: "not-found" } };
+  const removed =
+    original && requested
+      ? original.difference(requested).intersection(current)
+      : new Set<ProjectId>();
+  const added =
+    requested && original
+      ? requested.difference(original).difference(current)
+      : new Set<ProjectId>();
+  const next = current.difference(removed).union(added);
+  if (
+    (fields.leadTeamId && !next.has(fields.leadTeamId)) ||
+    (!fields.leadTeamId && removed.has(row.leadTeamId))
+  ) {
+    return { refusal: { problem: "lead-team-required" } };
+  }
+  if (fields.leadId && !(await eligibleLead(tx, fields.leadId, next)))
+    return { refusal: { problem: "actor-not-member" } };
+  const startOn = fields.startOn === undefined ? row.startOn : fields.startOn;
+  if (fields.state === "started" && row.state !== "started" && !startOn) {
+    fields.startOn = now.toISOString().slice(0, 10);
+  }
+  const refusal = datesInvalid({
+    startOn: fields.startOn ?? startOn,
+    targetOn: fields.targetOn === undefined ? row.targetOn : fields.targetOn,
+  });
+  if (refusal) return { refusal };
+  if (removed.size) {
+    const conflict = await removalConflict(tx, id, removed);
+    if (conflict)
+      return { refusal: { problem: "outcome-team-has-tasks", ...conflict } };
+  }
+  await addTeams(tx, id, added);
+  const changed = Object.entries(fields).some(
+    ([key, value]) => row[key as keyof Row] !== value,
+  );
+  const rows = changed
+    ? await tx
+        .update(outcome)
+        .set({ ...fields, version: row.version + 1, updatedAt: now })
+        .where(eq(outcome.id, id))
+        .returning()
+    : [row];
+  if (removed.size)
+    await tx
+      .delete(outcomeTeam)
+      .where(
+        and(
+          eq(outcomeTeam.outcomeId, id),
+          inArray(outcomeTeam.teamId, [...removed]),
+        ),
+      );
+  return { result: one(await withTotals(tx, caller, rows)), events: [] };
+}
