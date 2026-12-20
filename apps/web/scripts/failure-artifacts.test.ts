@@ -134,7 +134,7 @@ describe("the failure artifact check", () => {
     for (const [index, [kind, text]] of samples.entries()) {
       const file = put(`sample-${index}/page.txt`, `before ${text} after`);
       const findings = keyMaterialIn([file]);
-      expect(findings, text).toEqual([{ file, kind }]);
+      expect(findings, `${kind}, sample ${index}`).toEqual([{ file, kind }]);
       expect(JSON.stringify(findings)).not.toContain(text);
     }
   });
