@@ -469,13 +469,13 @@ export function registerIdentityProviderRoutes(
         .where(eq(identityProvider.id, id))
         .for("update");
       if (!row) return "not-found" as const;
+      if (metadata?.ok && row.metadataRevision !== before?.metadataRevision) {
+        return "metadata-changed" as const;
+      }
       const current = parseProviderRow(row);
       const disables = current.enabled && change.enabled === false;
       if (disables && !(await membersCanSignIn(tx, passwordSignIn, id))) {
         return "sign-in-lockout" as const;
-      }
-      if (metadata?.ok && row.metadataRevision !== before?.metadataRevision) {
-        return "metadata-changed" as const;
       }
       const config =
         current.protocol === "saml"

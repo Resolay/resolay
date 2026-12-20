@@ -638,7 +638,7 @@ describe.each(presetsUnderTest)("single sign-on with $name", (subject) => {
     expect(await identitiesOf(workspace, ada.credentials)).toEqual([]);
   });
 
-  test("a link callback without the session that started it goes to sign-in with session-changed, is audited, and links nothing", async () => {
+  test("an OIDC link callback from an anonymous caller or a different account is denied with session-changed, is audited, and links nothing", async () => {
     const workspace = await workspaceWithSso();
     const ada = await addUser(workspace, "ada", "admin");
     const mia = await addUser(workspace, "mia");

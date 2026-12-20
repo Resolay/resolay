@@ -1,11 +1,12 @@
 import { sql } from "drizzle-orm";
 import { describe, expect, test, vi } from "vitest";
+import { audit } from "../src/auth/audit.ts";
 import {
   enforceFailureLimits,
   failureLimits,
   failureWindowMinutes,
 } from "../src/auth/throttle.ts";
-import { database } from "../src/db/client.ts";
+import { database, one } from "../src/db/client.ts";
 import { parseTrustedProxies } from "../src/http/client-address.ts";
 import { appFor, type Sent, send, type TestApp } from "./client.ts";
 import { closePool } from "./database.ts";
@@ -155,6 +156,48 @@ describe("password sign-in failure limits", () => {
         WHERE action = 'login' AND outcome = 'failure'
       `);
       expect(await enforceFailureLimits(tx, attempt, client)).toBeNull();
+    });
+  });
+
+  test("a failure recorded after its transaction starts counts in the next sign-in window", async ({
+    onTestFinished,
+  }) => {
+    const { pool } = await setUpWorkspace();
+    onTestFinished(() => closePool(pool));
+    const db = database(pool);
+    const attempt = { action: "login", detail: { email: rootEmail } } as const;
+    const client = { ip: "192.0.2.27", userAgent: null };
+    const nextCheckAt = await db.transaction(async (tx) => {
+      const { rows } = await tx.execute<{ at: string }>(sql`
+        SELECT (clock_timestamp() + make_interval(mins => ${failureWindowMinutes}))::text AS at
+      `);
+      await tx.execute(sql`
+        INSERT INTO auth_audit (at, action, outcome, ip, detail)
+        SELECT clock_timestamp(), 'login', 'failure', ${client.ip}::inet, ${JSON.stringify(attempt.detail)}::jsonb
+        FROM generate_series(1, ${failureLimits["account-ip"] - 1}::int)
+      `);
+      expect(await enforceFailureLimits(tx, attempt, client)).toBeNull();
+      await audit(tx, {
+        ...attempt,
+        outcome: "failure",
+        client,
+        detail: { ...attempt.detail, reason: "password" },
+      });
+      return one(rows).at;
+    });
+
+    await db.transaction(async (tx) => {
+      await tx.execute(sql`
+        CREATE FUNCTION public.clock_timestamp() RETURNS timestamptz
+        LANGUAGE sql AS $$ SELECT current_setting('test.failure_limit_clock')::timestamptz $$
+      `);
+      await tx.execute(sql`SET LOCAL search_path TO public, pg_catalog`);
+      await tx.execute(sql`
+        SELECT set_config('test.failure_limit_clock', ${nextCheckAt}, true)
+      `);
+      expect(await enforceFailureLimits(tx, attempt, client)).toBeGreaterThan(
+        0,
+      );
     });
   });
 

@@ -1797,76 +1797,128 @@ describe("a SAML provider's configuration", () => {
     expectDenied(old.posted, "response-refused");
   });
 
-  test.each(["refresh", "settings save"])(
-    "a stale SAML metadata %s cannot replace the certificates committed by a concurrent refresh",
-    async (staleWrite) => {
-      const workspace = await setUpWorkspace();
-      onTestFinished(() => closePool(workspace.pool));
-      const idp = fakeSamlIdp({ acsUrl, entityId: spEntityId });
-      const rotated = signingKey();
-      const staleFetchStarted = Promise.withResolvers<void>();
-      const releaseStaleFetch = Promise.withResolvers<void>();
-      let holdNextFetch = false;
-      let current = idp.key;
-      const port = await serveMetadata(async () => {
-        const snapshot = idp.metadata(current);
-        if (holdNextFetch) {
-          holdNextFetch = false;
-          staleFetchStarted.resolve();
-          await releaseStaleFetch.promise;
-        }
-        return snapshot;
-      });
-      const metadata = `http://127.0.0.1:${port}/metadata`;
-      const created = await create(workspace, { fields: { metadata } });
-      const { id } = SamlIdentityProvider.parse(created.body);
-      const providerPath = `/api/v1/admin/identity-providers/${id}`;
-      const as = workspace.admin;
-      const refresh = () =>
-        send(workspace.app, "POST", `${providerPath}/refresh-metadata`, { as });
-
-      holdNextFetch = true;
-      const stale =
-        staleWrite === "refresh"
-          ? refresh()
-          : send(workspace.app, "PATCH", providerPath, {
-              as,
-              body: { config: { metadata } },
-            });
-      try {
-        await Promise.race([
-          staleFetchStarted.promise,
-          stale.then(({ status }) => {
-            throw new Error(
-              `Metadata request ended before the fetch with ${status}`,
-            );
-          }),
-        ]);
-        current = rotated;
-        const newer = await refresh();
-        expect(newer.status).toBe(200);
-        expect(SamlIdentityProvider.parse(newer.body).config.idpCerts).toEqual([
-          rotated.certificate,
-        ]);
-      } finally {
-        releaseStaleFetch.resolve();
-        await stale;
-      }
-
-      const refused = await stale;
-      expect(refused.status).toBe(409);
-      expect(Problem.parse(refused.body)).toMatchObject({
-        type: "urn:resolay:problem:saml-metadata-changed",
-        detail: expect.stringMatching(/try again/i),
-      });
-      const { rows } = await workspace.pool.query(
-        "SELECT config->'idpCerts' AS certs FROM identity_provider WHERE id = $1",
-        [id],
-      );
-      expect(rows).toEqual([{ certs: [rotated.certificate] }]);
-      expect((await refresh()).status).toBe(200);
+  test.each([
+    {
+      name: "a stale SAML metadata refresh cannot replace the certificates committed by a concurrent refresh",
+      staleWrite: "refresh",
+      newerWrite: "refresh",
     },
-  );
+    {
+      name: "a stale SAML metadata settings save cannot replace the certificates committed by a concurrent refresh",
+      staleWrite: "save",
+      newerWrite: "refresh",
+    },
+    {
+      name: "a stale SAML settings save that disables the last provider reports saml-metadata-changed before sign-in-lockout",
+      staleWrite: "disable",
+      newerWrite: "refresh",
+    },
+    {
+      name: "a stale SAML metadata refresh is refused without writes or a success audit entry after a settings save",
+      staleWrite: "refresh",
+      newerWrite: "save",
+    },
+  ])("$name", async ({ staleWrite, newerWrite }) => {
+    const workspace = await setUpWorkspace();
+    onTestFinished(() => closePool(workspace.pool));
+    const idp = fakeSamlIdp({ acsUrl, entityId: spEntityId });
+    const rotated = signingKey();
+    const staleFetchStarted = Promise.withResolvers<void>();
+    const releaseStaleFetch = Promise.withResolvers<void>();
+    let holdNextFetch = false;
+    let current = idp.key;
+    const port = await serveMetadata(async () => {
+      const snapshot = idp.metadata(current);
+      if (holdNextFetch) {
+        holdNextFetch = false;
+        staleFetchStarted.resolve();
+        await releaseStaleFetch.promise;
+      }
+      return snapshot;
+    });
+    const metadata = `http://127.0.0.1:${port}/metadata`;
+    const created = await create(workspace, {
+      fields: { metadata },
+      ...(staleWrite === "disable" && {
+        enabled: true,
+        passwordSignIn: false,
+      }),
+    });
+    const { id } = SamlIdentityProvider.parse(created.body);
+    const providerPath = `/api/v1/admin/identity-providers/${id}`;
+    const as = workspace.admin;
+    const refresh = () =>
+      send(workspace.app, "POST", `${providerPath}/refresh-metadata`, { as });
+    const save = (change: Record<string, unknown> = {}) =>
+      send(workspace.app, "PATCH", providerPath, {
+        as,
+        body: { config: { metadata }, ...change },
+      });
+    const storedProvider = async () =>
+      (
+        await workspace.pool.query(
+          "SELECT * FROM identity_provider WHERE id = $1",
+          [id],
+        )
+      ).rows;
+    const auditEntries = async () =>
+      (
+        await workspace.pool.query(
+          "SELECT * FROM auth_audit WHERE provider_id = $1 ORDER BY id",
+          [id],
+        )
+      ).rows;
+
+    holdNextFetch = true;
+    const stale =
+      staleWrite === "refresh"
+        ? refresh()
+        : save(staleWrite === "disable" ? { enabled: false } : {});
+    let committedProvider: Awaited<ReturnType<typeof storedProvider>>;
+    let committedAudit: Awaited<ReturnType<typeof auditEntries>>;
+    try {
+      await Promise.race([
+        staleFetchStarted.promise,
+        stale.then(({ status }) => {
+          throw new Error(
+            `Metadata request ended before the fetch with ${status}`,
+          );
+        }),
+      ]);
+      current = rotated;
+      const newer = newerWrite === "refresh" ? await refresh() : await save();
+      expect(newer.status).toBe(200);
+      expect(SamlIdentityProvider.parse(newer.body).config.idpCerts).toEqual([
+        rotated.certificate,
+      ]);
+      committedProvider = await storedProvider();
+      committedAudit = await auditEntries();
+    } finally {
+      releaseStaleFetch.resolve();
+      await stale;
+    }
+
+    const refused = await stale;
+    expect(refused.status).toBe(409);
+    expect(Problem.parse(refused.body)).toMatchObject({
+      type: "urn:resolay:problem:saml-metadata-changed",
+      detail: expect.stringMatching(/try again/i),
+    });
+    const afterRefusal = await storedProvider();
+    expect(afterRefusal).toMatchObject([
+      { config: { idpCerts: [rotated.certificate] } },
+    ]);
+    expect(afterRefusal).toEqual(committedProvider);
+    expect(await auditEntries()).toEqual(committedAudit);
+    if (staleWrite === "disable") {
+      const lockout = await save({ enabled: false });
+      expect(lockout.status).toBe(409);
+      expect(Problem.parse(lockout.body).type).toBe(
+        "urn:resolay:problem:sign-in-lockout",
+      );
+    }
+    expect((await refresh()).status).toBe(200);
+  });
 
   test("a metadata refresh that now names another IdP entity ID is refused while identities are linked, and keeps the stored certificates", async () => {
     const workspace = await setUpWorkspace();
