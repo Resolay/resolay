@@ -17,7 +17,7 @@ import {
   oauthFormBodyMaxBytes,
 } from "../src/http/request-body-limit.ts";
 import { appFor, send, sendForm, type TestApp } from "./client.ts";
-import { createDatabase } from "./database.ts";
+import { closePool, createDatabase } from "./database.ts";
 import {
   adminId,
   createProject,
@@ -41,6 +41,12 @@ function chunk(bytes: number): string {
 async function unfinishedRequest(
   app: TestApp,
   framing: "content-length" | "chunked",
+  {
+    path = "/api/v1/auth/login",
+    contentType = "application/json",
+    maxBytes = defaultRequestBodyMaxBytes,
+    writeAfterResponse = true,
+  } = {},
 ) {
   const host = "127.0.0.1";
   const server = serve({ fetch: app.fetch, hostname: host, port: 0 });
@@ -63,6 +69,7 @@ async function unfinishedRequest(
     response += data;
     if (
       framing === "chunked" &&
+      writeAfterResponse &&
       !continuedWriting &&
       response.includes("\r\n\r\n")
     ) {
@@ -72,19 +79,18 @@ async function unfinishedRequest(
   });
   client.write(
     [
-      "POST /api/v1/auth/login HTTP/1.1",
+      `POST ${path} HTTP/1.1`,
       `Host: ${host}:${port}`,
       "Connection: keep-alive",
-      "Content-Type: application/json",
+      `Content-Type: ${contentType}`,
       framing === "content-length"
-        ? `Content-Length: ${defaultRequestBodyMaxBytes + 1}`
+        ? `Content-Length: ${maxBytes + 1}`
         : "Transfer-Encoding: chunked",
       "",
       "",
     ].join("\r\n"),
   );
-  if (framing === "chunked")
-    client.write(chunk(defaultRequestBodyMaxBytes + 1));
+  if (framing === "chunked") client.write(chunk(maxBytes + 1));
   await Promise.all([serverEnded, serverClosed]);
   const [head, body] = response.split("\r\n\r\n");
   assert(head !== undefined && body !== undefined);
@@ -120,6 +126,26 @@ test("an oversized chunked body gets 413 before it ends and the server closes th
   expect(body).toEqual(bodyTooLarge(defaultRequestBodyMaxBytes));
   expect(continuedWriting).toBe(true);
   expect(bytesServerRead).toBeLessThanOrEqual(2_228_224);
+});
+
+test("the SAML ACS closes an unfinished chunked POST just over 256 KiB with a 413 problem", async () => {
+  const database = await createDatabase();
+  onTestFinished(() => closePool(database.pool));
+  const maxBytes = 256 * 1024;
+  const { head, body, bytesServerRead } = await unfinishedRequest(
+    appFor(database),
+    "chunked",
+    {
+      path: "/api/v1/auth/saml/corp/acs",
+      contentType: "application/x-www-form-urlencoded",
+      maxBytes,
+      writeAfterResponse: false,
+    },
+  );
+  expect(head).toMatch(/^HTTP\/1\.1 413 /);
+  expect(head.toLowerCase().split("\r\n")).toContain("connection: close");
+  expect(body).toEqual(bodyTooLarge(maxBytes));
+  expect(bytesServerRead).toBeLessThanOrEqual(maxBytes + 1024);
 });
 
 test("a Content-Length over the limit is refused without reading the body", async () => {

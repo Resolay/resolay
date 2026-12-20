@@ -6,6 +6,7 @@ import {
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import * as secrets from "../src/auth/secrets.ts";
 import { type Credentials, publicUrl, send } from "./client.ts";
+import { closePool } from "./database.ts";
 import {
   type FakeOidcProvider,
   type FakeUser,
@@ -669,6 +670,27 @@ describe.each(presetsUnderTest)("single sign-on with $name", (subject) => {
     expect(await ssoAttempts(workspace)).toEqual([refusal, refusal]);
   });
 
+  test("an OIDC link started in a browser session can finish with a personal access token of that account", async ({
+    onTestFinished,
+  }) => {
+    const workspace = await workspaceWithSso();
+    onTestFinished(() => closePool(workspace.pool));
+    const ada = await addUser(workspace, "ada", "admin");
+    const token = await personalToken(workspace, ada.credentials, ["read"]);
+    idp.signInAs({ sub: "idp-ada", email: "ada@example.com" });
+    expectLinkResult(
+      await ssoRoundTrip(workspace.app, {
+        as: ada.credentials,
+        link: true,
+        callbackAs: token,
+      }),
+      "linked",
+    );
+    expect(await identitiesOf(workspace, ada.credentials)).toMatchObject([
+      { subject: "idp-ada" },
+    ]);
+  });
+
   test("a sign-in whose provider is disabled before the callback is refused with provider-disabled, audited, and creates nothing", async () => {
     const workspace = await workspaceWithSso(jitForAll);
     const before = await accountRowCounts(workspace);
@@ -775,8 +797,11 @@ describe.each(presetsUnderTest)("single sign-on with $name", (subject) => {
     ]);
   });
 
-  test("unlinking the counted identity at a provider makes the earliest identity kept from before the one-per-provider rule the counted one", async () => {
+  test("unlinking the counted identity at a provider makes the earliest identity kept from before the one-per-provider rule the counted one", async ({
+    onTestFinished,
+  }) => {
     const workspace = await workspaceWithSso();
+    onTestFinished(() => closePool(workspace.pool));
     const ada = await addUser(workspace, "ada", "admin");
     const adaSession = await passwordSession(
       workspace,
@@ -792,6 +817,12 @@ describe.each(presetsUnderTest)("single sign-on with $name", (subject) => {
          ($1, $2, 'idp-ada-kept', true)`,
       [ada.id, await providerIdOf(workspace, "corp")],
     );
+    idp.signInAs({ sub: "idp-ada-kept", email: "ada@example.com" });
+    const signedIn = await signedInUser(
+      workspace.app,
+      await ssoRoundTrip(workspace.app),
+    );
+    expect(signedIn.id).toBe(ada.id);
     const counted = (await identitiesOf(workspace, adaSession)).find(
       (identity) => identity.subject === "idp-ada",
     );
