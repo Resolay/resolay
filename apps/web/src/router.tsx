@@ -2,6 +2,7 @@ import {
   ActorId,
   accountSecurityPath,
   IdentityLinkResult,
+  oauthConsentPagePath,
   SsoDenyReason,
 } from "@resolay/schema";
 import type { QueryClient } from "@tanstack/react-query";
@@ -10,6 +11,7 @@ import {
   createRoute,
   createRouter,
   Outlet,
+  type ParsedLocation,
   redirect,
 } from "@tanstack/react-router";
 import {
@@ -49,6 +51,7 @@ import {
 } from "./screens/my-tasks.tsx";
 import { NotFound } from "./screens/not-found.tsx";
 import { NotificationsScreen } from "./screens/notifications.tsx";
+import { OAuthConsentScreen } from "./screens/oauth-consent.tsx";
 import { loadProject, ProjectScreen } from "./screens/project.tsx";
 import {
   loadProjectSettings,
@@ -164,19 +167,40 @@ const emailUnsubscribeRoute = createRoute({
   },
 });
 
+async function signInFirst({
+  context: { queryClient },
+  location,
+}: {
+  context: RouterContext;
+  location: ParsedLocation;
+}) {
+  const instance = await queryClient.ensureQueryData(instanceQuery);
+  if (!instance.setupComplete) throw redirect({ to: "/setup" });
+  if (!(await signedInUser(queryClient))) {
+    throw redirect({
+      to: "/sign-in",
+      search: location.href === "/" ? {} : { redirect: location.href },
+    });
+  }
+}
+
+const oauthConsentRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: oauthConsentPagePath,
+  validateSearch: (search: Record<string, unknown>): { request?: string } =>
+    typeof search.request === "string" ? { request: search.request } : {},
+  beforeLoad: signInFirst,
+  component: function OAuthConsentRoute() {
+    return (
+      <OAuthConsentScreen request={oauthConsentRoute.useSearch().request} />
+    );
+  },
+});
+
 const appRoute = createRoute({
   getParentRoute: () => rootRoute,
   id: "app",
-  beforeLoad: async ({ context: { queryClient }, location }) => {
-    const instance = await queryClient.ensureQueryData(instanceQuery);
-    if (!instance.setupComplete) throw redirect({ to: "/setup" });
-    if (!(await signedInUser(queryClient))) {
-      throw redirect({
-        to: "/sign-in",
-        search: location.href === "/" ? {} : { redirect: location.href },
-      });
-    }
-  },
+  beforeLoad: signInFirst,
   loader: ({ context: { queryClient } }) =>
     queryClient.ensureQueryData(projectsQuery),
   component: AppShell,
@@ -441,6 +465,7 @@ const routeTree = rootRoute.addChildren([
   signInLinkRoute,
   inviteRoute,
   emailUnsubscribeRoute,
+  oauthConsentRoute,
   appRoute.addChildren([
     homeRoute,
     myTasksRoute.addChildren([

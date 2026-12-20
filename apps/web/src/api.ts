@@ -6,6 +6,7 @@ import {
   getAuthPolicyRoute,
   getInviteRoute,
   getNotificationSettingsRoute,
+  getOAuthConsentRoute,
   getProjectRoute,
   getSignInLinkRoute,
   getTaskRoute,
@@ -570,6 +571,14 @@ export function inviteQuery(token: string) {
     queryKey: ["invite-tokens", token],
     queryFn: ({ signal }) =>
       api.request(getInviteRoute, { params: { token }, signal }),
+  });
+}
+
+export function oauthConsentQuery(request: string) {
+  return queryOptions({
+    queryKey: ["oauth-consent", request],
+    queryFn: ({ signal }) =>
+      api.request(getOAuthConsentRoute, { query: { request }, signal }),
   });
 }
 
