@@ -147,21 +147,34 @@ describe("rendering", () => {
     expect(html("<label>Done</label>")).toBe(
       "<div><p>&lt;label&gt;Done&lt;/label&gt;</p></div>",
     );
-    expect(html("- [ ] <label>Draft</label>")).toContain(
-      "<p>&lt;label&gt;Draft&lt;/label&gt;</p>",
+    expect(html("- [ ] <label>Draft</label>")).toMatch(
+      /<p id="[^"]+">&lt;label&gt;Draft&lt;\/label&gt;<\/p>/,
     );
   });
 
-  test("disabled checklist checkboxes reference their own item text and sit in labels", () => {
-    const markup = html("- [x] done\n- [ ] **open**");
-    const [doneId, openId] = [
+  test("disabled nested checklist checkboxes sit in labels and reference only their own first paragraph", () => {
+    const markup = html(
+      "- [x] done\n- [ ] **open**\n\n  More details\n\n  - [ ] child",
+    );
+    const [doneId, openId, childId] = [
       ...markup.matchAll(/aria-labelledby="([^"]+)"/g),
     ].map(([, id]) => id);
     expect(doneId).toBeTruthy();
     expect(openId).toBeTruthy();
-    expect(doneId).not.toBe(openId);
+    expect(childId).toBeTruthy();
+    expect(new Set([doneId, openId, childId]).size).toBe(3);
     expect(markup).toBe(
-      `<div><ul><li data-checked="true"><label><input type="checkbox" aria-labelledby="${doneId}" aria-label="Checklist item" disabled="" checked=""/></label><div id="${doneId}"><p>done</p></div></li><li data-checked="false"><label><input type="checkbox" aria-labelledby="${openId}" aria-label="Checklist item" disabled=""/></label><div id="${openId}"><p><strong>open</strong></p></div></li></ul></div>`,
+      [
+        '<div><ul><li data-checked="true">',
+        `<label><input type="checkbox" aria-labelledby="${doneId}" aria-label="Checklist item" disabled="" checked=""/></label>`,
+        `<div><p id="${doneId}">done</p></div></li>`,
+        '<li data-checked="false">',
+        `<label><input type="checkbox" aria-labelledby="${openId}" aria-label="Checklist item" disabled=""/></label>`,
+        `<div><p id="${openId}"><strong>open</strong></p><p>More details</p>`,
+        '<ul><li data-checked="false">',
+        `<label><input type="checkbox" aria-labelledby="${childId}" aria-label="Checklist item" disabled=""/></label>`,
+        `<div><p id="${childId}">child</p></div></li></ul></div></li></ul></div>`,
+      ].join(""),
     );
   });
 

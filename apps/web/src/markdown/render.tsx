@@ -68,9 +68,7 @@ function Block({ node, lookup }: { node: Node; lookup: MarkdownLookup }) {
       return node.attrs.checked === null ? (
         <li>{blocksOf(node, lookup)}</li>
       ) : (
-        <ChecklistItem checked={node.attrs.checked}>
-          {blocksOf(node, lookup)}
-        </ChecklistItem>
+        <ChecklistItem node={node} lookup={lookup} />
       );
     case "table":
       return <Table node={node} lookup={lookup} />;
@@ -80,25 +78,36 @@ function Block({ node, lookup }: { node: Node; lookup: MarkdownLookup }) {
 }
 
 function ChecklistItem({
-  checked,
-  children,
+  node,
+  lookup,
 }: {
-  checked: boolean;
-  children: ReactNode;
+  node: Node;
+  lookup: MarkdownLookup;
 }) {
-  const contentId = useId();
+  const paragraphId = useId();
+  const checked: boolean = node.attrs.checked;
   return (
     <li data-checked={String(checked)}>
       <label>
         <input
           type="checkbox"
-          aria-labelledby={contentId}
+          aria-labelledby={paragraphId}
           aria-label="Checklist item"
           checked={checked}
           disabled
         />
       </label>
-      <div id={contentId}>{children}</div>
+      <div>
+        {mapChildren(node, (child, offset) =>
+          offset === 0 ? (
+            <p key={offset} id={paragraphId}>
+              {inlineOf(child, lookup)}
+            </p>
+          ) : (
+            <Block key={offset} node={child} lookup={lookup} />
+          ),
+        )}
+      </div>
     </li>
   );
 }

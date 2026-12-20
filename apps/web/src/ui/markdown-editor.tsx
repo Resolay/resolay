@@ -5,7 +5,7 @@ import {
   Decoration,
   DecorationSet,
   EditorView,
-  type NodeViewConstructor,
+  type NodeView,
 } from "prosemirror-view";
 import {
   type ReactNode,
@@ -103,9 +103,12 @@ const placeholderPlugin = (placeholder: () => string | undefined) =>
     },
   });
 
-let nextChecklistItemId = 0;
-
-const checklistItem: NodeViewConstructor = (initial, view, getPos) => {
+function checklistItem(
+  initial: Node,
+  view: EditorView,
+  getPos: () => number | undefined,
+  mentionName: (handle: string) => string,
+): NodeView {
   const dom = document.createElement("li");
   if (initial.attrs.checked === null) {
     return {
@@ -119,13 +122,21 @@ const checklistItem: NodeViewConstructor = (initial, view, getPos) => {
   const target = document.createElement("label");
   target.contentEditable = "false";
   const content = document.createElement("div");
-  content.id = `editable-checklist-item-${++nextChecklistItemId}`;
   const box = document.createElement("input");
   box.type = "checkbox";
-  box.setAttribute("aria-labelledby", content.id);
-  box.setAttribute("aria-label", "Checklist item");
   target.append(box);
   const show = () => {
+    const paragraph = node.firstChild;
+    const name = paragraph
+      ?.textBetween(0, paragraph.content.size, "", (inline) => {
+        if (inline.type === nodes.mention)
+          return mentionName(inline.attrs.handle);
+        if (inline.type === nodes.image)
+          return inline.attrs.alt || inline.attrs.src;
+        return " ";
+      })
+      .trim();
+    box.setAttribute("aria-label", name || "Checklist item");
     box.checked = node.attrs.checked;
     dom.dataset.checked = String(node.attrs.checked);
   };
@@ -155,7 +166,7 @@ const checklistItem: NodeViewConstructor = (initial, view, getPos) => {
       mutation.target === box ||
       (mutation.type === "attributes" && mutation.target === dom),
   };
-};
+}
 
 export function MarkdownEditor({
   label,
@@ -378,6 +389,8 @@ export function MarkdownEditor({
       return true;
     };
     openLinkRef.current = openLink;
+    const mentionName = (handle: string) =>
+      latest.current.mentions.personName(handle) ?? `@${handle}`;
     const editor: EditorView = new EditorView(
       { mount: element },
       {
@@ -407,14 +420,13 @@ export function MarkdownEditor({
               : "markdown md-editor",
         },
         nodeViews: {
-          list_item: checklistItem,
+          list_item: (node, view, getPos) =>
+            checklistItem(node, view, getPos, mentionName),
           mention: (node) => {
             const dom = document.createElement("span");
             dom.className = "md-mention";
             dom.dataset.mention = node.attrs.handle;
-            dom.textContent =
-              latest.current.mentions.personName(node.attrs.handle) ??
-              `@${node.attrs.handle}`;
+            dom.textContent = mentionName(node.attrs.handle);
             return { dom };
           },
         },
