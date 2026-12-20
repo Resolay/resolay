@@ -101,15 +101,20 @@ export function updateInIdOrder(
 
 export async function skipEmailNotYetSent(
   db: Queryable,
-  of?: { userId: ActorId; types?: readonly NotificationType[] },
+  scope:
+    | { userId: ActorId; types?: readonly NotificationType[] }
+    | { through: number },
 ): Promise<void> {
+  const of = "userId" in scope ? scope : undefined;
   await updateInIdOrder(
     db,
     and(
       isNull(notification.archivedAt),
       isNull(notification.emailSkippedAt),
       or(isNull(notification.emailedAt), inADigestNotYetSent(of?.userId)),
-      of && eq(notification.userId, of.userId),
+      "through" in scope
+        ? lte(notification.eventSeq, scope.through)
+        : eq(notification.userId, scope.userId),
       of?.types && inArray(notification.type, [...of.types]),
     ),
     { emailSkippedAt: sql`now()` },

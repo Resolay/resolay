@@ -27,11 +27,11 @@ import {
 } from "nodemailer";
 import type { EmailConfig } from "../config.ts";
 import {
-  type Connection,
   type Database,
   isTransactionConflict,
   onWatchedConnection,
   type Queryable,
+  type Transaction,
 } from "../db/client.ts";
 import {
   duringEmailStartup,
@@ -96,53 +96,55 @@ export async function prepareEmailAtStart(
 ): Promise<void> {
   await onWatchedConnection(db, (connection) =>
     duringEmailStartup(connection, async () => {
-      for (let attempt = 1; ; attempt += 1) {
-        try {
-          await fanOutAndRecordEmailConfigured(
-            connection,
-            configured,
+      let through: number | undefined;
+      const prepareBatch = async (tx: Transaction) => {
+        const fanoutSeq = await lockNotificationFanOut(tx);
+        await lockEmailConfiguration(tx);
+        through ??= await newestEventSeq(tx);
+        if (fanoutSeq !== null && fanoutSeq < through) {
+          const batch = await fanOutEventsAfter(
+            tx,
+            fanoutSeq,
             fanOutBatchSize,
+            through,
           );
-          return;
+          if (batch !== null) return false;
+        }
+        await recordEmailConfigured(tx, configured, through);
+        return true;
+      };
+      let attempt = 1;
+      for (;;) {
+        try {
+          if (await connection.transaction(prepareBatch)) return;
         } catch (error) {
           if (attempt === startAttempts || !isTransactionConflict(error)) {
             throw error;
           }
           await sleep(startRetryDelayMs * attempt);
+          attempt += 1;
         }
       }
     }),
   );
 }
 
-async function fanOutAndRecordEmailConfigured(
-  db: Connection,
+async function recordEmailConfigured(
+  tx: Transaction,
   configured: boolean,
-  fanOutBatchSize: number | undefined,
+  through: number,
 ): Promise<void> {
-  let through: number | undefined;
-  for (;;) {
-    const finished = await db.transaction(async (tx) => {
-      const fanoutSeq = await lockNotificationFanOut(tx);
-      await lockEmailConfiguration(tx);
-      through ??= await newestEventSeq(tx);
-      if (fanoutSeq !== null && fanoutSeq < through) {
-        const batch = await fanOutEventsAfter(tx, fanoutSeq, fanOutBatchSize);
-        if (batch !== null) return false;
-      }
-      await tx
-        .insert(instanceEmail)
-        .values({ configured: hasQueuedAnEmailDigest })
-        .onConflictDoNothing();
-      const changed = await tx
-        .update(instanceEmail)
-        .set({ configured })
-        .where(ne(instanceEmail.configured, configured))
-        .returning({ id: instanceEmail.id });
-      if (configured && changed.length > 0) await skipEmailNotYetSent(tx);
-      return true;
-    });
-    if (finished) return;
+  await tx
+    .insert(instanceEmail)
+    .values({ configured: hasQueuedAnEmailDigest })
+    .onConflictDoNothing();
+  const changed = await tx
+    .update(instanceEmail)
+    .set({ configured })
+    .where(ne(instanceEmail.configured, configured))
+    .returning({ id: instanceEmail.id });
+  if (configured && changed.length > 0) {
+    await skipEmailNotYetSent(tx, { through });
   }
 }
 

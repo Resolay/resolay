@@ -16,8 +16,10 @@ import {
   send,
 } from "./client.ts";
 import {
+  expectExpiredClaimIgnored,
   expectLostClaimBeforeSend,
   expectLostClaimDuringSend,
+  expectReceiverLockedFirst,
 } from "./delivery-claims.ts";
 import {
   addAgent,
@@ -867,6 +869,23 @@ describe("chat delivery", () => {
     }
     return { workspace, receiver, channel };
   }
+
+  test.each(["chat_delivery", "chat_ping"] as const)(
+    "a 410 locks the receiver before %s so deletion can cascade",
+    async (table) => {
+      const { workspace, receiver } = await oneChatDelivery(table);
+      await expectReceiverLockedFirst(workspace, table, receiver);
+    },
+  );
+
+  test.each(["chat_delivery", "chat_ping"] as const)(
+    "an expired matching %s lease cannot record a reply or disable the channel",
+    async (table) => {
+      const { workspace, receiver, channel } = await oneChatDelivery(table);
+      await expectExpiredClaimIgnored(workspace, table, receiver, 410);
+      expect(await reasonOf(workspace, "ENG", channel.id)).toBeNull();
+    },
+  );
 
   test.each(["chat_delivery", "chat_ping"] as const)(
     "%s does not send after losing its claim before the request",

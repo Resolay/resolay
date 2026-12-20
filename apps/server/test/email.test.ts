@@ -14,7 +14,10 @@ import { SMTPServer } from "smtp-server";
 import { describe, expect, onTestFinished, test } from "vitest";
 import { parseConfig } from "../src/config.ts";
 import { database } from "../src/db/client.ts";
-import { lockEmailConfiguration } from "../src/db/locks.ts";
+import {
+  lockEmailConfiguration,
+  lockNotificationFanOut,
+} from "../src/db/locks.ts";
 import {
   defaultNotificationSettings,
   mergedSettings,
@@ -35,7 +38,7 @@ import {
   pruneExpired,
   sendDue,
 } from "../src/events/dispatcher.ts";
-import { inboxCap } from "../src/events/inbox.ts";
+import { fanOutEventsAfter, inboxCap } from "../src/events/inbox.ts";
 import { parseSecretKey, type SecretKey } from "../src/secret-box.ts";
 import {
   appFor,
@@ -55,6 +58,12 @@ import {
   setUpWorkspace,
   type Workspace,
 } from "./fixtures.ts";
+import {
+  heldTransaction,
+  raceOfThisTest,
+  settledBeforeTeardown,
+  untilWaitingOnALock,
+} from "./held-locks.ts";
 import {
   act,
   commentOn,
@@ -1362,6 +1371,56 @@ describe("notifications from before email was turned on are never emailed", () =
     },
   );
 
+  test.each(["startup", "regular"])(
+    "%s fan-out locks the cursor then takes task key shares in ascending ID order before inserting notifications",
+    async (mode) => {
+      const team = await emailTeam();
+      const { workspace, project, ada, bob } = team;
+      const db = database(workspace.pool);
+      const ids = [];
+      for (const title of ["One", "Two"]) {
+        const task = await newTask(workspace, ada.credentials, {
+          projectId: project.id,
+          title,
+        });
+        ids.push(task.id);
+      }
+      ids.sort();
+      for (const id of ids.toReversed()) {
+        written(
+          await patchTask(workspace, ada.credentials, id, {
+            assigneeId: bob.id,
+          }),
+        );
+      }
+      const holder = await heldTransaction(workspace);
+      await holder.query("SELECT id FROM task WHERE id = $1 FOR UPDATE", [
+        ids[0],
+      ]);
+      const writing =
+        mode === "startup" ? prepareEmailAtStart(db, true) : fanOut(db);
+      settledBeforeTeardown(writing);
+      await untilWaitingOnALock(workspace, {
+        waiters: [writing],
+        blockedBy: holder.pid,
+      });
+      const { rowCount } = await workspace.pool.query(
+        "SELECT id FROM task WHERE id = $1 FOR UPDATE NOWAIT",
+        [ids[1]],
+      );
+      expect(rowCount).toBe(1);
+      await holder.end("COMMIT");
+      await writing;
+      expect(
+        (
+          await workspace.pool.query(
+            "SELECT task_id FROM notification ORDER BY event_seq",
+          )
+        ).rows,
+      ).toEqual(ids.toReversed().map((task_id) => ({ task_id })));
+    },
+  );
+
   test("fan-out locks the cursor then archives notifications past the Inbox cap in ID order", async () => {
     const team = await emailTeam();
     const { workspace } = team;
@@ -1591,6 +1650,136 @@ describe("the instance gains email", () => {
     ]);
     await dispatchOnce(dispatcher());
     expect(receiver.received).toEqual([]);
+  });
+
+  test("a queued digest claim takes the shared startup lock before checking which deliveries are due", async () => {
+    const team = await emailTeam();
+    const { workspace, dispatcher, receiver } = team;
+    const deps = dispatcher();
+    await prepareEmailAtStart(deps.db, true);
+    await assignToBob(team, "Queued");
+    await fanOut(deps.db);
+    expect(await queueEmailDigests(deps.db, emailOf(deps))).toBe(1);
+    await assignToBob(team, "Blocking startup");
+    const holder = await heldTransaction(workspace);
+    await holder.query(
+      "SELECT id FROM task WHERE title = 'Blocking startup' FOR UPDATE",
+    );
+    const starting = prepareEmailAtStart(deps.db, true);
+    settledBeforeTeardown(starting);
+    await untilWaitingOnALock(workspace, {
+      waiters: [starting],
+      blockedBy: holder.pid,
+    });
+    const sending = sendDue(deps);
+    settledBeforeTeardown(sending);
+    await untilWaitingOnALock(workspace, {
+      waiters: [starting, sending],
+      atLeast: 2,
+    });
+    const { rows } = await workspace.pool.query(
+      "SELECT next_attempt_at <= now() AS due FROM notification_email FOR UPDATE NOWAIT",
+    );
+    expect(rows).toEqual([{ due: true }]);
+    await workspace.pool.query(
+      "UPDATE notification_email SET next_attempt_at = clock_timestamp()",
+    );
+    await holder.end("COMMIT");
+    await starting;
+    expect(await sending).toBe(1);
+    expect(receiver.dataAttempts()).toBe(1);
+  });
+
+  test.each([
+    ["when the last batch has room for newer events", false],
+    [
+      "when a later batch fails with 40001 and resumes from the committed cursor",
+      true,
+    ],
+  ] as const)("startup keeps the original cutoff %s", async (_, conflict) => {
+    const team = await emailTeam();
+    const { workspace, dispatcher, bob, receiver } = team;
+    const deps = dispatcher();
+    await prepareEmailAtStart(deps.db, false);
+    for (const title of ["One", "Two", "Three"]) {
+      await assignToBob(team, title);
+    }
+    await workspace.pool.query(`
+        CREATE SEQUENCE notification_writes;
+        CREATE FUNCTION count_batch_writes() RETURNS trigger LANGUAGE plpgsql AS $body$
+        DECLARE writes bigint := nextval('notification_writes');
+        BEGIN
+          IF writes = 3 AND ${conflict} THEN
+            RAISE EXCEPTION 'later batch failed' USING ERRCODE = '40001';
+          END IF;
+          RETURN NEW;
+        END $body$;
+        CREATE TRIGGER count_batch_writes BEFORE INSERT ON notification
+          FOR EACH ROW EXECUTE FUNCTION count_batch_writes();`);
+    const holder = await heldTransaction(workspace);
+    await holder.query("SELECT id FROM task WHERE title = 'One' FOR UPDATE");
+    const eventsPerBatch = 4;
+    const starting = prepareEmailAtStart(deps.db, true, eventsPerBatch);
+    settledBeforeTeardown(starting);
+    await untilWaitingOnALock(workspace, {
+      waiters: [starting],
+      blockedBy: holder.pid,
+    });
+    await assignToBob(team, "After cutoff");
+    await holder.end("COMMIT");
+    await starting;
+    expect(
+      (
+        await workspace.pool.query(
+          "SELECT last_value::int AS writes FROM notification_writes",
+        )
+      ).rows,
+    ).toEqual([{ writes: conflict ? 4 : 3 }]);
+    expect(await emailMarksOf(workspace, bob)).toEqual([
+      { emailed: false, skipped: true },
+      { emailed: false, skipped: true },
+      { emailed: false, skipped: true },
+    ]);
+    await dispatchOnce(deps);
+    expect(notificationLines(onlyMail(receiver))).toEqual([
+      "ada assigned ENG-4 After cutoff to you",
+    ]);
+  });
+
+  test("startup skips only through its cutoff when another fan-out locks the cursor between batches", async () => {
+    const team = await emailTeam();
+    const { workspace, dispatcher, bob } = team;
+    const { db } = dispatcher();
+    await prepareEmailAtStart(db, false);
+    await assignToBob(team, "Before cutoff");
+    const holder = await heldTransaction(workspace);
+    await holder.query(
+      "SELECT id FROM task WHERE title = 'Before cutoff' FOR UPDATE",
+    );
+    const starting = prepareEmailAtStart(db, true);
+    settledBeforeTeardown(starting);
+    await untilWaitingOnALock(workspace, {
+      waiters: [starting],
+      blockedBy: holder.pid,
+    });
+    await assignToBob(team, "After cutoff");
+    const concurrent = db.transaction(async (tx) => {
+      const cursor = await lockNotificationFanOut(tx);
+      if (cursor === null) throw new Error("Missing fan-out cursor");
+      return fanOutEventsAfter(tx, cursor);
+    });
+    settledBeforeTeardown(concurrent);
+    await untilWaitingOnALock(workspace, {
+      waiters: [starting, concurrent],
+      atLeast: 2,
+    });
+    await holder.end("COMMIT");
+    expect(await concurrent).toBe(1);
+    await starting;
+    expect(await emailMarksOf(workspace, bob)).toEqual([
+      { emailed: false, skipped: true },
+      { emailed: false, skipped: false },
+    ]);
   });
 
   test("startup locks the cursor then configuration per batch, releases earlier tasks and excludes claims until the final mark", async () => {
@@ -1949,74 +2138,6 @@ describe("a deactivated person", () => {
   });
 });
 
-type HeldTransaction = {
-  pid: number;
-  query: (text: string, values?: unknown[]) => Promise<unknown>;
-  end: (ending: "COMMIT" | "ROLLBACK") => Promise<void>;
-};
-
-async function heldTransaction(workspace: Workspace): Promise<HeldTransaction> {
-  const client = await workspace.pool.connect();
-  let open = true;
-  const end = async (ending: "COMMIT" | "ROLLBACK") => {
-    if (!open) return;
-    open = false;
-    let failure: Error | undefined;
-    try {
-      await client.query(ending);
-    } catch (error) {
-      failure = error as Error;
-      throw error;
-    } finally {
-      client.release(failure);
-    }
-  };
-  raceOfThisTest().barriers.push(() => end("ROLLBACK"));
-  try {
-    const {
-      rows: [backend],
-    } = await client.query<{ pid: number }>("SELECT pg_backend_pid() AS pid");
-    if (!backend) throw new Error("The held connection has no backend");
-    await client.query("BEGIN");
-    return {
-      pid: backend.pid,
-      query: (text, values) => client.query(text, values),
-      end,
-    };
-  } catch (error) {
-    open = false;
-    client.release(error as Error);
-    throw error;
-  }
-}
-
-type Race = {
-  barriers: (() => void | Promise<void>)[];
-  work: Promise<unknown>[];
-};
-
-let raceInProgress: Race | null = null;
-
-function raceOfThisTest(): Race {
-  if (raceInProgress) return raceInProgress;
-  const race: Race = { barriers: [], work: [] };
-  raceInProgress = race;
-  onTestFinished(async () => {
-    raceInProgress = null;
-    try {
-      await Promise.allSettled(race.barriers.map((lift) => lift()));
-    } finally {
-      await Promise.allSettled(race.work);
-    }
-  });
-  return race;
-}
-
-function settledBeforeTeardown(work: Promise<unknown>): void {
-  work.catch(() => undefined);
-  raceOfThisTest().work.push(work);
-}
-
 async function reachedSmtp(
   held: HeldMail,
   sending: Promise<unknown>,
@@ -2042,42 +2163,6 @@ async function dispatcherWithItsOwnReceiver({ workspace }: EmailTeam): Promise<{
       emailDelivery({ smtpUrl: receiver.url, from: sender }, 0),
     ),
   };
-}
-
-async function untilWaitingOnALock(
-  workspace: Workspace,
-  {
-    waiters,
-    atLeast = 1,
-    blockedBy = null,
-  }: {
-    waiters: Promise<unknown>[];
-    atLeast?: number;
-    blockedBy?: number | null;
-  },
-): Promise<void> {
-  let settled = false;
-  const markSettled = () => {
-    settled = true;
-  };
-  for (const waiter of waiters) waiter.then(markSettled, markSettled);
-  const deadline = Date.now() + 5000;
-  while (Date.now() < deadline) {
-    if (settled) {
-      throw new Error("The work finished without waiting on the held lock");
-    }
-    const {
-      rows: [found],
-    } = await workspace.pool.query<{ waiting: number }>(
-      `SELECT count(*)::int AS waiting FROM pg_stat_activity
-       WHERE datname = current_database() AND wait_event_type = 'Lock'
-         AND ($1::int IS NULL OR $1 = ANY(pg_blocking_pids(pid)))`,
-      [blockedBy],
-    );
-    if ((found?.waiting ?? 0) >= atLeast) return;
-    await sleep(5);
-  }
-  throw new Error("The work did not wait on the held lock within 5 seconds");
 }
 
 async function emailMarksOf(
@@ -2375,7 +2460,7 @@ describe("a send under the person's lock", () => {
     expect(receiver.dataAttempts()).toBe(1);
   });
 
-  test("a digest that SMTP accepted keeps its locks until it is recorded as sent, so a second dispatcher does not send it and turning the Email switch on does not skip it", async () => {
+  test("a competing scan skips the locked accepted digest despite its expired lease and claims the other person's due digest", async () => {
     const team = await emailTeam();
     const { workspace, ada, bob, receiver, dispatcher } = team;
     const app = appFor(workspace, { emailConfigured: true });
@@ -2386,6 +2471,14 @@ describe("a send under the person's lock", () => {
     expect(await queueEmailDigests(deps.db, emailOf(deps))).toBe(1);
     const laterSentWrites = 8500085;
     await workspace.pool.query(`
+      CREATE FUNCTION expire_first_digest_claim() RETURNS trigger LANGUAGE plpgsql AS $body$
+      BEGIN
+        NEW.next_attempt_at := now() - interval '1 minute';
+        RETURN NEW;
+      END $body$;
+      CREATE TRIGGER expire_first_digest_claim BEFORE UPDATE ON notification_email
+        FOR EACH ROW WHEN (NEW.state = 'pending' AND NEW.attempt = 0)
+        EXECUTE FUNCTION expire_first_digest_claim();
       CREATE SEQUENCE sent_digest_writes;
       CREATE FUNCTION fail_the_first_sent_digest_write_and_hold_the_next() RETURNS trigger LANGUAGE plpgsql AS $body$
       BEGIN
@@ -2416,13 +2509,17 @@ describe("a send under the person's lock", () => {
       atLeast: 2,
     });
     await workspace.pool.query(
-      `UPDATE notification_email SET next_attempt_at = now()
-       WHERE id IN (SELECT id FROM notification_email WHERE state = 'pending' FOR UPDATE SKIP LOCKED)`,
-    );
-    await workspace.pool.query(
-      "INSERT INTO notification_email (user_id, notification_ids) VALUES ($1, '{}')",
+      `INSERT INTO notification_email (user_id, notification_ids, next_attempt_at)
+       VALUES ($1, '{}', now() - interval '1 minute')`,
       [ada.id],
     );
+    expect(
+      (
+        await workspace.pool.query(
+          "SELECT id FROM notification_email WHERE state = 'pending' AND next_attempt_at < now()",
+        )
+      ).rowCount,
+    ).toBe(2);
     const competing = sendDue(other.deps);
     settledBeforeTeardown(competing);
     expect(await competing).toBe(1);

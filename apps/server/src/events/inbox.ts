@@ -1,8 +1,9 @@
 import { ActorId, CommentId, TaskId } from "@resolay/schema";
-import { asc, gt, inArray, max, sql } from "drizzle-orm";
+import { and, asc, gt, inArray, lte, max, sql } from "drizzle-orm";
 import type { Database, Transaction } from "../db/client.ts";
 import { archivedNow, updateInIdOrder } from "../db/notifications.ts";
 import { event, notification, notificationFanout } from "../db/schema.ts";
+import { lockTaskRows } from "../db/tasks.ts";
 import { type NewNotification, queuePushDeliveries } from "../push/fan-out.ts";
 import { type Viewer, visibleColumns, visibleTo } from "./matching.ts";
 import { viewerOf } from "./viewer.ts";
@@ -40,11 +41,17 @@ export async function fanOutEventsAfter(
   tx: Transaction,
   fanoutSeq: number,
   batchSize: number = fanOutBatch,
+  through?: number,
 ): Promise<number | null> {
   const events = await tx
     .select(inboxColumns)
     .from(event)
-    .where(gt(event.seq, fanoutSeq))
+    .where(
+      and(
+        gt(event.seq, fanoutSeq),
+        through === undefined ? undefined : lte(event.seq, through),
+      ),
+    )
     .orderBy(asc(event.seq))
     .limit(batchSize);
   const lastRead = events.at(-1);
@@ -74,6 +81,13 @@ export async function fanOutEventsAfter(
         createdAt: row.occurredAt,
       });
     }
+  }
+  if (rows.length > 0) {
+    await lockTaskRows(
+      tx,
+      [...new Set(rows.map((row) => row.taskId))],
+      "key share",
+    );
   }
   const inserted: NewNotification[] = [];
   for (let start = 0; start < rows.length; start += insertBatch) {

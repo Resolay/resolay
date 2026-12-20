@@ -24,8 +24,10 @@ import { newVapidKeys } from "../src/push/vapid.ts";
 import { parseSecretKey, type SecretKey } from "../src/secret-box.ts";
 import { dispatcherFor, publicUrl } from "./client.ts";
 import {
+  expectExpiredClaimIgnored,
   expectLostClaimBeforeSend,
   expectLostClaimDuringSend,
+  expectReceiverLockedFirst,
 } from "./delivery-claims.ts";
 import { createProject, setMember } from "./fixtures.ts";
 import { verifiedVapidClaims } from "./push-browser.ts";
@@ -146,6 +148,44 @@ describe("the push service's answer", () => {
     }
     return team;
   }
+
+  test.each(["push_delivery", "push_test"] as const)(
+    "gone replies lock the subscription before %s so deletion can cascade",
+    async (table) => {
+      const team = await onePush(table);
+      if (table === "push_delivery") await assignToBob(team, "Second");
+      await expectReceiverLockedFirst(
+        team.workspace,
+        table,
+        team.workspace.pushService,
+        table === "push_delivery" ? 2 : 1,
+      );
+    },
+  );
+
+  test.each(["push_delivery", "push_test"] as const)(
+    "an expired matching %s lease cannot record a reply or delete the subscription",
+    async (table) => {
+      const { workspace, bob } = await onePush(table);
+      await expectExpiredClaimIgnored(
+        workspace,
+        table,
+        workspace.pushService,
+        410,
+      );
+      expect(await subscriptionsOf(workspace, bob.credentials)).toHaveLength(1);
+    },
+  );
+
+  test("an expired matching push lease cannot record a drop without renewal", async () => {
+    const { workspace } = await onePush("push_delivery");
+    await expectExpiredClaimIgnored(
+      workspace,
+      "push_delivery",
+      workspace.pushService,
+      "drop",
+    );
+  });
 
   test.each(["push_delivery", "push_test"] as const)(
     "%s does not send after losing its claim before the request",

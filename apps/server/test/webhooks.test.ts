@@ -23,8 +23,10 @@ import {
 } from "../src/events/log.ts";
 import { appFor, dispatcherFor, send } from "./client.ts";
 import {
+  expectExpiredClaimIgnored,
   expectLostClaimBeforeSend,
   expectLostClaimDuringSend,
+  expectReceiverLockedFirst,
 } from "./delivery-claims.ts";
 import { addUser, setUpWorkspace, type Workspace } from "./fixtures.ts";
 import { type Received, startReceiver } from "./receiver.ts";
@@ -97,6 +99,33 @@ async function subscription(workspace: Workspace, id: string) {
 }
 
 describe("webhook delivery", () => {
+  test("a 410 locks the webhook receiver before the delivery so deletion can cascade", async () => {
+    const workspace = await setUpWorkspace();
+    const receiver = await startReceiver();
+    await subscribe(workspace, receiver.url);
+    await addUser(workspace, "mia");
+    await expectReceiverLockedFirst(workspace, "webhook_delivery", receiver);
+  });
+
+  test.each([204, 500, 410, "exception"] as const)(
+    "an expired matching webhook lease cannot record %s or disable the receiver",
+    async (outcome) => {
+      const workspace = await setUpWorkspace();
+      const receiver = await startReceiver();
+      const hook = await subscribe(workspace, receiver.url);
+      await addUser(workspace, "mia");
+      await expectExpiredClaimIgnored(
+        workspace,
+        "webhook_delivery",
+        receiver,
+        outcome,
+      );
+      expect(
+        (await subscription(workspace, hook.id)).disabledReason,
+      ).toBeNull();
+    },
+  );
+
   test("a webhook claim lost before sending makes no request", async () => {
     const workspace = await setUpWorkspace();
     const receiver = await startReceiver();

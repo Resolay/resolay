@@ -32,7 +32,11 @@ import {
   type Transaction,
   transactOnWatchedConnection,
 } from "../db/client.ts";
-import { holdEmailConfiguration, lockEmailOfPerson } from "../db/locks.ts";
+import {
+  holdEmailConfiguration,
+  holdEmailStartup,
+  lockEmailOfPerson,
+} from "../db/locks.ts";
 import {
   actor,
   authAudit,
@@ -166,15 +170,15 @@ type SendOne = (delivery: ClaimedDelivery) => Promise<void>;
 
 type ChatSender = { target: ChatTarget; sealedUrl: Buffer };
 
-type DisableReceiver<Reason extends DisabledReason = DisabledReason> = (
-  tx: Transaction,
-  ownerId: string,
-  reason: Reason,
-) => Promise<NewEvent[]>;
-
-type Receiver =
-  | { disabledColumn: "present"; disable: DisableReceiver }
-  | { disabledColumn: "absent"; disable: DisableReceiver<"gone"> };
+type Receiver = {
+  table: PgTable & { id: PgColumn };
+  disabledColumn: PgColumn | null;
+  disable(
+    tx: Transaction,
+    ownerId: string,
+    reason: DisabledReason,
+  ): Promise<NewEvent[]>;
+};
 
 type Queue<Pass extends DispatcherDependencies = DispatcherDependencies> = {
   deliveries: PgTable & { state: PgColumn; nextAttemptAt: PgColumn };
@@ -187,15 +191,13 @@ type Queue<Pass extends DispatcherDependencies = DispatcherDependencies> = {
   retryAfterCapSeconds: number;
   prepare(deps: DispatcherDependencies): Promise<Pass | null>;
   readBatch(pass: Pass, claimed: readonly ClaimedDelivery[]): Promise<SendOne>;
-  receiver: Receiver;
+  receiver: Receiver | null;
 };
 
 const everyPass = async (deps: DispatcherDependencies) => deps;
 
 type EventFedQueue = Queue & {
-  receivers: PgTable;
-  receiverIdColumn: PgColumn;
-  receiverDisabledColumn: PgColumn;
+  receiver: Receiver & { disabledColumn: PgColumn };
   fanOutOne: (db: Database, ownerId: string) => Promise<number>;
 };
 
@@ -215,9 +217,6 @@ const webhookQueue: EventFedQueue = {
   ownerIdColumn: webhookDelivery.subscriptionId,
   keyColumn: webhookDelivery.eventSeq,
   prevSeqColumn: sql`${webhookDelivery.prevSeq}`,
-  receivers: webhookSubscription,
-  receiverIdColumn: webhookSubscription.id,
-  receiverDisabledColumn: webhookSubscription.disabledReason,
   sendable: sql`EXISTS (
       SELECT 1 FROM ${webhookSubscription} s
       JOIN ${actor} owner ON owner.id = s.owner_id
@@ -234,7 +233,8 @@ const webhookQueue: EventFedQueue = {
       sendWebhook(deps, delivery, events.get(Number(delivery.key)));
   },
   receiver: {
-    disabledColumn: "present",
+    table: webhookSubscription,
+    disabledColumn: webhookSubscription.disabledReason,
     disable: async (tx, ownerId, reason) => {
       const [disabled] = await tx
         .update(webhookSubscription)
@@ -279,14 +279,12 @@ function sendableToChat(integrationId: PgColumn): SQL {
 
 const chatRules = {
   prevSeqColumn: sql.raw("NULL"),
-  receivers: chatIntegration,
-  receiverIdColumn: chatIntegration.id,
-  receiverDisabledColumn: chatIntegration.disabledReason,
   retryDelays: chatRetryDelaysSeconds,
   retryAfterCapSeconds: Math.max(...chatRetryDelaysSeconds),
   prepare: everyPass,
   receiver: {
-    disabledColumn: "present",
+    table: chatIntegration,
+    disabledColumn: chatIntegration.disabledReason,
     disable: async (tx, ownerId, reason) => {
       await tx
         .update(chatIntegration)
@@ -359,6 +357,9 @@ function stillClaimedBy(
     eq(queue.keyColumn, Number(delivery.key)),
     eq(queue.deliveries.state, "pending"),
     sql`${queue.deliveries.nextAttemptAt} = ${delivery.claimed_until}::timestamptz`,
+    queue === emailQueue
+      ? undefined
+      : gt(queue.deliveries.nextAttemptAt, sql`clock_timestamp()`),
   );
 }
 
@@ -372,12 +373,7 @@ async function renewClaimForSend(
     .set({
       nextAttemptAt: sql`clock_timestamp() + make_interval(secs => ${claimLeaseSeconds})`,
     })
-    .where(
-      and(
-        stillClaimedBy(queue, delivery),
-        gt(queue.deliveries.nextAttemptAt, sql`clock_timestamp()`),
-      ),
-    )
+    .where(stillClaimedBy(queue, delivery))
     .returning({ until: sql<string>`${queue.deliveries.nextAttemptAt}::text` });
   if (!renewed) return false;
   delivery.claimed_until = renewed.until;
@@ -527,7 +523,7 @@ const emailQueue: Queue<EmailPass> = {
       return sent;
     };
   },
-  receiver: { disabledColumn: "absent", disable: async () => [] },
+  receiver: null,
 };
 
 function sendableToPush(subscriptionId: PgColumn): SQL {
@@ -578,7 +574,8 @@ const pushRules = {
     return vapid && { ...deps, vapid };
   },
   receiver: {
-    disabledColumn: "absent",
+    table: pushSubscription,
+    disabledColumn: null,
     disable: async (tx, subscriptionId) => {
       await tx
         .delete(pushSubscription)
@@ -661,9 +658,9 @@ async function sendingOwnerIds(
   queue: EventFedQueue,
 ): Promise<string[]> {
   const rows = await db
-    .select({ id: queue.receiverIdColumn })
-    .from(queue.receivers)
-    .where(isNull(queue.receiverDisabledColumn));
+    .select({ id: queue.receiver.table.id })
+    .from(queue.receiver.table)
+    .where(isNull(queue.receiver.disabledColumn));
   return rows.map(({ id }) => String(id));
 }
 
@@ -837,13 +834,13 @@ async function claimDue(
   const owner = queue.ownerIdColumn;
   const key = queue.keyColumn;
   const state = queue.deliveries.state;
-  const result = await db.execute<ClaimedDelivery>(sql`
+  const claim = sql`
     WITH ranked AS (
       SELECT ${owner} AS owner_id, ${key} AS key, next_attempt_at,
         row_number() OVER (PARTITION BY ${owner} ORDER BY ${key}) AS rank
       FROM ${queue.deliveries}
       WHERE ${queue.sendable}
-        AND ${state} = 'pending' AND next_attempt_at <= now()
+        AND ${state} = 'pending' AND next_attempt_at <= statement_timestamp()
     ), chosen AS (
       SELECT ${owner} AS owner_id, ${key} AS key
       FROM ${queue.deliveries}
@@ -854,13 +851,20 @@ async function claimDue(
       FOR UPDATE OF ${queue.deliveries} SKIP LOCKED
     )
     UPDATE ${queue.deliveries}
-    SET next_attempt_at = now() + make_interval(secs => ${claimLeaseSeconds})
+    SET next_attempt_at = statement_timestamp() + make_interval(secs => ${claimLeaseSeconds})
     FROM chosen
     WHERE ${owner} = chosen.owner_id AND ${key} = chosen.key
-      AND ${state} = 'pending' AND next_attempt_at <= now()
+      AND ${state} = 'pending' AND next_attempt_at <= statement_timestamp()
     RETURNING ${owner} AS owner_id, ${key} AS key,
       ${queue.prevSeqColumn} AS prev_seq, attempt,
-      next_attempt_at::text AS claimed_until`);
+      next_attempt_at::text AS claimed_until`;
+  const result =
+    queue === emailQueue
+      ? await db.transaction(async (tx) => {
+          await holdEmailStartup(tx);
+          return tx.execute<ClaimedDelivery>(claim);
+        })
+      : await db.execute<ClaimedDelivery>(claim);
   return result.rows;
 }
 
@@ -1078,43 +1082,34 @@ async function record(
   }
   const reasonByOutcome: Record<typeof outcome.kind, DisabledReason | null> = {
     gone: "gone",
-    failed: "failing",
+    failed: queue.receiver?.disabledColumn ? "failing" : null,
     dropped: null,
     rejected: null,
   };
   const reason = reasonByOutcome[outcome.kind];
   await transactWithEvents(deps.db, async (tx) => {
-    const deliveryStillExists = await setDelivery(tx, queue, delivery, {
+    const receiver = queue.receiver;
+    if (reason && receiver) {
+      await tx
+        .select({ id: receiver.table.id })
+        .from(receiver.table)
+        .where(eq(receiver.table.id, delivery.owner_id))
+        .for("update");
+    }
+    const recorded = await setDelivery(tx, queue, delivery, {
       state: "dead",
       attempt,
       lastStatus: "status" in outcome ? outcome.status : null,
       lastError: "error" in outcome ? outcome.error : null,
     });
-    if (reason === null || !deliveryStillExists) {
-      return { result: undefined, events: [] };
-    }
     return {
       result: undefined,
-      events: await disableReceiver(
-        queue.receiver,
-        tx,
-        delivery.owner_id,
-        reason,
-      ),
+      events:
+        recorded && reason && receiver
+          ? await receiver.disable(tx, delivery.owner_id, reason)
+          : [],
     };
   });
-}
-
-async function disableReceiver(
-  receiver: Receiver,
-  tx: Transaction,
-  ownerId: string,
-  reason: DisabledReason,
-): Promise<NewEvent[]> {
-  if (receiver.disabledColumn === "present") {
-    return receiver.disable(tx, ownerId, reason);
-  }
-  return reason === "gone" ? receiver.disable(tx, ownerId, reason) : [];
 }
 
 export async function pruneExpired(db: Database): Promise<void> {

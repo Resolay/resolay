@@ -85,10 +85,14 @@ export async function duringEmailStartup(
   }
 }
 
-export async function holdEmailConfiguration(tx: Transaction): Promise<void> {
+export async function holdEmailStartup(tx: Transaction): Promise<void> {
   await tx.execute(
     sql`SELECT pg_advisory_xact_lock_shared(${lockSpace.emailStartup}::integer, 0)`,
   );
+}
+
+export async function holdEmailConfiguration(tx: Transaction): Promise<void> {
+  await holdEmailStartup(tx);
   await tx.execute(
     sql`SELECT pg_advisory_xact_lock_shared(${lockSpace.emailConfiguration}::integer, 0)`,
   );

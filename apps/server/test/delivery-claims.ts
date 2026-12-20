@@ -2,6 +2,11 @@ import { expect } from "vitest";
 import { fanOut, sendDue } from "../src/events/dispatcher.ts";
 import { dispatcherFor } from "./client.ts";
 import type { Workspace } from "./fixtures.ts";
+import {
+  heldTransaction,
+  settledBeforeTeardown,
+  untilWaitingOnALock,
+} from "./held-locks.ts";
 import type { Receiver } from "./receiver.ts";
 
 type DeliveryTable =
@@ -80,4 +85,82 @@ export async function expectLostClaimDuringSend(
     second.resolve();
     await Promise.allSettled([stale, current]);
   }
+}
+
+const receiverOf = {
+  webhook_delivery: "webhook_subscription",
+  chat_delivery: "chat_integration",
+  chat_ping: "chat_integration",
+  push_delivery: "push_subscription",
+  push_test: "push_subscription",
+};
+
+export async function expectReceiverLockedFirst(
+  workspace: Workspace,
+  table: DeliveryTable,
+  receiver: Receiver,
+  count = 1,
+): Promise<void> {
+  const deps = dispatcherFor(workspace);
+  await fanOut(deps.db);
+  const holder = await heldTransaction(workspace);
+  await holder.query(`SELECT id FROM ${receiverOf[table]} FOR UPDATE`);
+  receiver.respondWith(Array.from({ length: count }, () => ({ status: 410 })));
+  const sending = sendDue(deps);
+  settledBeforeTeardown(sending);
+  await untilWaitingOnALock(workspace, { waiters: [sending], atLeast: count });
+  expect(receiver.received).toHaveLength(count);
+  const { rowCount } = await workspace.pool.query(
+    `SELECT 1 FROM ${table} FOR UPDATE NOWAIT`,
+  );
+  expect(rowCount).toBe(count);
+  await holder.query(`DELETE FROM ${receiverOf[table]}`);
+  await holder.end("COMMIT");
+  expect(await sending).toBe(count);
+  expect((await workspace.pool.query(`SELECT 1 FROM ${table}`)).rows).toEqual(
+    [],
+  );
+}
+
+export async function expectExpiredClaimIgnored(
+  workspace: Workspace,
+  table: DeliveryTable,
+  receiver: Receiver,
+  outcome: number | "drop" | "exception",
+): Promise<void> {
+  const deps = dispatcherFor(workspace);
+  await fanOut(deps.db);
+  const reply = typeof outcome === "number";
+  if (reply) receiver.respondWith([{ status: outcome }]);
+  if (outcome === "drop") {
+    await workspace.pool.query("UPDATE notification SET read_at = now()");
+  }
+  if (outcome === "exception") {
+    await workspace.pool.query(
+      "UPDATE webhook_subscription SET signing_secret = ''",
+    );
+  }
+  await workspace.pool.query(`
+    CREATE FUNCTION expire_lease() RETURNS trigger LANGUAGE plpgsql AS $body$
+    BEGIN
+      NEW.next_attempt_at := clock_timestamp() - interval '1 minute';
+      RETURN NEW;
+    END $body$;
+    CREATE TRIGGER expire_lease BEFORE UPDATE ON ${table}
+      FOR EACH ROW WHEN (OLD.next_attempt_at ${reply ? ">" : "<="} now() AND NEW.attempt = OLD.attempt)
+      EXECUTE FUNCTION expire_lease();`);
+  expect(await sendDue(deps)).toBe(1);
+  expect(receiver.received).toHaveLength(reply ? 1 : 0);
+  const { rows } = await workspace.pool.query(
+    `SELECT state, attempt, last_status, last_error, next_attempt_at < now() AS expired FROM ${table}`,
+  );
+  expect(rows).toEqual([
+    {
+      state: "pending",
+      attempt: 0,
+      last_status: null,
+      last_error: null,
+      expired: true,
+    },
+  ]);
 }
