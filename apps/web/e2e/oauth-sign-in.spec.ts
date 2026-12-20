@@ -9,6 +9,7 @@ import {
   OAuthTokenResponse,
   ProtectedResourceMetadata,
 } from "@resolay/schema";
+import { answered } from "./api.ts";
 import { forwardedFor, ownAddress, serverUrl } from "./instance.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
@@ -144,9 +145,7 @@ test("a test client that knows only the /mcp URL registers, sends the person to 
     await expect(page).toHaveURL(/\/sign-in\?redirect=/);
     await page.getByLabel("Email").fill(reader.credentials.email);
     await page.getByLabel("Password").fill(reader.credentials.password);
-    const consentPage = page.waitForResponse(
-      (response) => new URL(response.url()).pathname === "/oauth/consent",
-    );
+    const consentPage = answered(page, "GET", /^\/oauth\/consent$/);
     await page.getByRole("button", { name: "Sign in" }).click();
 
     expect((await consentPage).headers()["content-security-policy"]).toContain(
