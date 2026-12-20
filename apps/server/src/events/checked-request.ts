@@ -36,7 +36,11 @@ export function checkedRequest(
     timeoutMs,
     maxResponseBytes,
     responseBody,
-  }: OutboundLimits & { responseBody: "preview" | "complete" },
+    canWrite,
+  }: OutboundLimits & {
+    responseBody: "preview" | "complete";
+    canWrite?: (() => boolean) | undefined;
+  },
 ): Promise<OutboundResult> {
   const host = hostOf(url);
   if (
@@ -108,7 +112,21 @@ export function checkedRequest(
             : error.message || String(error),
       }),
     );
-    request.end(body);
+    if (!canWrite) {
+      request.end(body);
+      return;
+    }
+    request.once("socket", (socket) => {
+      socket.once(transport === https ? "secureConnect" : "connect", () => {
+        if (request.destroyed) return;
+        if (canWrite()) {
+          request.end(body);
+        } else {
+          request.destroy();
+          settle({ kind: "failed", error: "delivery-send-budget-exhausted" });
+        }
+      });
+    });
   });
 }
 

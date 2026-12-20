@@ -220,6 +220,7 @@ export async function sendPush(
   target: PushTarget,
   payload: PushPayload,
   timeoutMs: number,
+  canWrite: () => boolean,
 ): Promise<Outcome> {
   const body = encryptPayload(
     Buffer.from(pushPayloadJson(payload)),
@@ -242,6 +243,7 @@ export async function sendPush(
     body,
     egressAllow,
     timeoutMs,
+    { canWrite },
   );
   return outcomeOf(result);
 }

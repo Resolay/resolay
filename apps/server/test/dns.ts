@@ -15,7 +15,7 @@ export function stubLookup(hostname: string, resolve: () => LookupAddress[]) {
     ]
   ) => {
     if (args[0] === hostname && args[1]?.all) {
-      args[2](null, resolve());
+      setImmediate(() => args[2](null, resolve()));
     } else {
       lookup(...args);
     }

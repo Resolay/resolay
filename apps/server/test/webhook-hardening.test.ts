@@ -24,7 +24,13 @@ import {
   parseSecretKey,
   seal,
 } from "../src/secret-box.ts";
-import { dispatcherFor, loopbackAllowed, secretKey, send } from "./client.ts";
+import {
+  appFor,
+  dispatcherFor,
+  loopbackAllowed,
+  secretKey,
+  send,
+} from "./client.ts";
 import { closePool } from "./database.ts";
 import { stubLookup } from "./dns.ts";
 import { addUser, setUpWorkspace, type Workspace } from "./fixtures.ts";
@@ -110,6 +116,63 @@ async function startEndlessResponder(
 }
 
 describe("webhook hardening", () => {
+  test("a webhook that spends its remaining send budget during DNS writes no headers or body and can retry", async () => {
+    const workspace = await setUpWorkspace();
+    const receiver = await startReceiver();
+    const url = new URL(receiver.url);
+    url.hostname = "receiver.example.test";
+    const egressAllow = parseEgressAllow(url.hostname);
+    const app = appFor(workspace, { egressAllow });
+    let now = 0;
+    let lookupMs = 0;
+    const resolve = vi.fn(() => {
+      now += lookupMs;
+      return [{ address: "127.0.0.1", family: 4 }];
+    });
+    stubLookup(url.hostname, resolve);
+    const hook = await subscribe({ ...workspace, app }, url.href);
+    await appendEvents(workspace, 1);
+    const deps = {
+      ...dispatcherFor(workspace, egressAllow),
+      monotonicNow: () => now,
+    };
+    await fanOut(deps.db);
+
+    lookupMs = 40_000;
+    expect(await sendDue(deps)).toBe(1);
+    expect(resolve).toHaveBeenCalledTimes(2);
+    expect(receiver.requestsStarted).toBe(0);
+    const { rows } = await workspace.pool.query(
+      "SELECT state, attempt, last_error FROM webhook_delivery WHERE subscription_id = $1",
+      [hook.id],
+    );
+    expect(rows).toEqual([
+      {
+        state: "pending",
+        attempt: 1,
+        last_error: "delivery-send-budget-exhausted",
+      },
+    ]);
+
+    await workspace.pool.query(
+      "UPDATE webhook_delivery SET next_attempt_at = now() WHERE subscription_id = $1",
+      [hook.id],
+    );
+    lookupMs = 0;
+    expect(await sendDue(deps)).toBe(1);
+    expect(receiver.received).toHaveLength(1);
+    expect(receiver.received[0]?.headers["resolay-delivery-attempt"]).toBe("2");
+  });
+
+  test("a webhook with time left in its lease can write over an established TLS connection", async () => {
+    const workspace = await setUpWorkspace();
+    const receiver = await startReceiver(trustLoopbackCertificate());
+    await subscribe(workspace, receiver.url);
+    await appendEvents(workspace, 1);
+    await dispatchOnce(dispatcherFor(workspace));
+    expect(receiver.received).toHaveLength(1);
+  });
+
   test("a webhook saved with a public DNS answer is refused at delivery when the next answer is private", async () => {
     const workspace = await setUpWorkspace();
     onTestFinished(() => closePool(workspace.pool));

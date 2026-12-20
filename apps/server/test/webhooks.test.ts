@@ -31,6 +31,8 @@ import {
   expectLostClaimBeforeSend,
   expectLostClaimDuringSend,
   expectReceiverLockedFirst,
+  expectRefusedSendsExhaustRetries,
+  expectStalledWorkerLeavesLaterDeliveryIntact,
 } from "./delivery-claims.ts";
 import { addUser, setUpWorkspace, type Workspace } from "./fixtures.ts";
 import {
@@ -207,6 +209,34 @@ describe("webhook delivery", () => {
     await subscribe(workspace, receiver.url);
     await addUser(workspace, "mia");
     await expectLostClaimBeforeSend(workspace, "webhook_delivery", receiver);
+  });
+
+  test("a webhook worker stalled past its renewed lease writes no request and preserves the later claim's success", async () => {
+    const workspace = await setUpWorkspace();
+    const receiver = await startReceiver();
+    await subscribe(workspace, receiver.url);
+    await addUser(workspace, "mia");
+    await expectStalledWorkerLeavesLaterDeliveryIntact(
+      workspace,
+      "webhook_delivery",
+      receiver,
+    );
+  });
+
+  test("webhook send budget refusals use retry backoff and disable the subscription at exhaustion", async () => {
+    const workspace = await setUpWorkspace();
+    const receiver = await startReceiver();
+    const hook = await subscribe(workspace, receiver.url);
+    await addUser(workspace, "mia");
+    await expectRefusedSendsExhaustRetries(
+      workspace,
+      "webhook_delivery",
+      receiver,
+      retryDelaysSeconds,
+    );
+    expect((await subscription(workspace, hook.id)).disabledReason).toBe(
+      "failing",
+    );
   });
 
   test.each([200, 500, 410])(
