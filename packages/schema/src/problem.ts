@@ -237,6 +237,19 @@ export const ValidationIssue = z
   .openapi("ValidationIssue");
 export type ValidationIssue = z.infer<typeof ValidationIssue>;
 
+export const retryAfterHeader = {
+  description: "Whole seconds to wait before retrying.",
+  required: true,
+  schema: { type: "integer" as const },
+};
+
+export function retryAfterProblemResponse(description: string) {
+  return {
+    ...problemResponse(description),
+    headers: { "Retry-After": retryAfterHeader },
+  };
+}
+
 export const ValidationProblem = problemFields("validation")
   .extend({ errors: z.array(ValidationIssue) })
   .openapi("ValidationProblem");

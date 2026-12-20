@@ -6,9 +6,10 @@ import {
   User,
   type WorkspaceRole,
 } from "@resolay/schema";
-import { describe, expect, test, vi } from "vitest";
+import { describe, expect, onTestFinished, test, vi } from "vitest";
 import * as secrets from "../src/auth/secrets.ts";
 import { send } from "./client.ts";
+import { closePool } from "./database.ts";
 import {
   addUser,
   invite,
@@ -137,6 +138,70 @@ describe("invites", () => {
       (await send(workspace.app, "POST", path, account("ada"))).status,
     ).toBe(201);
   });
+
+  test.each(["handle", "email"] as const)(
+    "two valid invites accepted concurrently with the same %s return 201 and 409 with one password hash",
+    async (field) => {
+      const workspace = await setUpWorkspace();
+      onTestFinished(() => closePool(workspace.pool));
+      const { app, pool } = workspace;
+      const winnerToken = await invite(workspace, "ada@example.com");
+      const loserToken = await invite(
+        workspace,
+        field === "email" ? "ada@example.com" : "other@example.com",
+      );
+      const accept = (token: string, handle: string) =>
+        send(
+          app,
+          "POST",
+          `/api/v1/invite-tokens/${token}/accept`,
+          account(handle),
+        );
+      const hashing = Promise.withResolvers<void>();
+      const proceed = Promise.withResolvers<void>();
+      const testHash = "invite-accept-test-hash";
+      using hashPassword = vi
+        .spyOn(secrets, "hashPassword")
+        .mockResolvedValue(testHash)
+        .mockImplementationOnce(async () => {
+          hashing.resolve();
+          await proceed.promise;
+          return testHash;
+        });
+      const winner = accept(winnerToken, "ada");
+      let loser: ReturnType<typeof accept> | undefined;
+      try {
+        await Promise.race([hashing.promise, winner]);
+        expect(hashPassword).toHaveBeenCalledOnce();
+        loser = accept(loserToken, field === "handle" ? "ada" : "other");
+        await vi.waitFor(
+          async () => {
+            const { rows } = await pool.query(
+              "SELECT count(*)::int AS count FROM pg_stat_activity WHERE datname = current_database() AND wait_event = 'advisory'",
+            );
+            expect(
+              rows[0].count + hashPassword.mock.calls.length,
+            ).toBeGreaterThanOrEqual(2);
+          },
+          { timeout: 2000 },
+        );
+      } finally {
+        proceed.resolve();
+        await Promise.all([winner, loser]);
+      }
+      expect((await winner).status).toBe(201);
+      const refused = await loser;
+      expect(refused?.status).toBe(409);
+      expect(refused?.body).toMatchObject({
+        type: `urn:resolay:problem:${field}-taken`,
+      });
+      expect(refused?.sessionId).toBeNull();
+      expect(hashPassword).toHaveBeenCalledOnce();
+      expect(
+        (await send(app, "GET", `/api/v1/invite-tokens/${loserToken}`)).status,
+      ).toBe(200);
+    },
+  );
 
   test("an invite that expires while its acceptance waits for the row lock is refused without hashing a password", async () => {
     const workspace = await setUpWorkspace();
@@ -377,6 +442,29 @@ describe("user administration", () => {
 });
 
 describe("personal access tokens", () => {
+  test("personal token creation accepts 32 scope entries and refuses 33 with 400", async () => {
+    const { app, admin, pool } = await setUpWorkspace();
+    onTestFinished(() => closePool(pool));
+    const issue = (count: number) =>
+      send(app, "POST", "/api/v1/me/tokens", {
+        as: admin,
+        body: {
+          name: "Scope boundary",
+          scopes: Array<string>(count).fill("read"),
+        },
+      });
+    const accepted = await issue(32);
+    expect(accepted.status).toBe(201);
+    expect(CreatedPersonalAccessToken.parse(accepted.body).scopes).toEqual([
+      "read",
+    ]);
+    const refused = await issue(33);
+    expect(refused.status).toBe(400);
+    expect(refused.body).toMatchObject({
+      type: "urn:resolay:problem:validation",
+      errors: [{ pointer: "/scopes" }],
+    });
+  });
   test("the secret appears once, and the list shows only its prefix", async () => {
     const workspace = await setUpWorkspace();
     const sent = await send(workspace.app, "POST", "/api/v1/me/tokens", {
