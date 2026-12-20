@@ -26,6 +26,25 @@ async function shortProject(api: Client) {
   throw new Error("Could not create short project");
 }
 
+async function resize(page: Page, width: number, selector: string) {
+  const container = page.locator(selector).first();
+  const previousWidth = await container.evaluate(
+    (element) => element.getBoundingClientRect().width,
+  );
+  const previousViewport = page.viewportSize()?.width;
+  await page.setViewportSize({ width, height: 844 });
+  await expect
+    .poll(() => page.evaluate(() => document.documentElement.clientWidth))
+    .toBe(width);
+  if (previousViewport !== width) {
+    await expect
+      .poll(() =>
+        container.evaluate((element) => element.getBoundingClientRect().width),
+      )
+      .not.toBe(previousWidth);
+  }
+}
+
 async function checkRows(page: Page, identifiers: string[], compact: boolean) {
   const rows = page
     .getByRole("main")
@@ -42,7 +61,8 @@ async function checkRows(page: Page, identifiers: string[], compact: boolean) {
         const status = row.querySelector<HTMLElement>(
           'button[aria-label^="Status:"]',
         );
-        if (!identifier || !title || !status) return null;
+        const holder = row.querySelector<HTMLElement>('[id$="holder"]');
+        if (!identifier || !title || !status || !holder || !link) return null;
         const range = document.createRange();
         range.selectNodeContents(identifier);
         const rect = identifier.getBoundingClientRect();
@@ -61,6 +81,29 @@ async function checkRows(page: Page, identifiers: string[], compact: boolean) {
           rowWidth: row.clientWidth,
           rowScroll: row.scrollWidth,
           rowHeight: row.getBoundingClientRect().height,
+          linkWidth: link.getBoundingClientRect().width,
+          innerWidth:
+            row.clientWidth -
+            parseFloat(getComputedStyle(row).paddingLeft) -
+            parseFloat(getComputedStyle(row).paddingRight),
+          expectedHeight:
+            Math.max(
+              identifier.getBoundingClientRect().height,
+              status.getBoundingClientRect().height,
+              row
+                .querySelector<HTMLElement>('button[aria-label^="Priority:"]')
+                ?.getBoundingClientRect().height ?? 0,
+            ) +
+            parseFloat(getComputedStyle(title).lineHeight) +
+            parseFloat(getComputedStyle(holder).lineHeight) +
+            parseFloat(getComputedStyle(holder).paddingTop) +
+            parseFloat(getComputedStyle(holder).paddingBottom) +
+            parseFloat(getComputedStyle(holder).borderTopWidth) +
+            parseFloat(getComputedStyle(holder).borderBottomWidth) +
+            parseFloat(getComputedStyle(row).paddingTop) +
+            parseFloat(getComputedStyle(row).paddingBottom) +
+            parseFloat(getComputedStyle(row).borderTopWidth) +
+            parseFloat(getComputedStyle(row).borderBottomWidth),
         };
       }),
     );
@@ -83,6 +126,12 @@ async function checkRows(page: Page, identifiers: string[], compact: boolean) {
       expect(item.rowScroll).toBeLessThanOrEqual(item.rowWidth);
       if ((page.viewportSize()?.width ?? 0) < 768) {
         expect(item.titleTop).toBeGreaterThanOrEqual(item.identifierBottom);
+        expect(
+          Math.abs(item.rowHeight - item.expectedHeight),
+        ).toBeLessThanOrEqual(0.5);
+        expect(Math.abs(item.linkWidth - item.innerWidth)).toBeLessThanOrEqual(
+          2,
+        );
       } else {
         expect(item.rowHeight).toBe(40);
         expect(item.titleWidth).toBeGreaterThanOrEqual(96);
@@ -96,20 +145,23 @@ async function checkRows(page: Page, identifiers: string[], compact: boolean) {
     )
     .toBe(true);
   await expect
-    .poll(() =>
-      rows.evaluateAll((elements) =>
-        elements.every((row) => {
-          const list = row.closest("ul");
-          return list !== null && list.scrollWidth <= list.clientWidth;
-        }),
-      ),
+    .poll(
+      () =>
+        rows.evaluateAll((elements) =>
+          elements.every((row) => {
+            const list = row.closest("ul");
+            return list !== null && list.scrollWidth <= list.clientWidth;
+          }),
+        ),
+      { timeout: 15_000 },
     )
     .toBe(true);
 }
 
-test("identifier columns fit the widest task across groups and stay compact for short keys", async ({
+test("task identifiers fit across list groups and board widths while narrow rows keep three lines and full-width titles", async ({
   page,
 }) => {
+  test.setTimeout(90_000);
   const { api } = await workspace();
   const short = await shortProject(api);
   const key = `Q${randomBytes(5).toString("hex").toUpperCase().slice(0, 9)}`;
@@ -167,50 +219,111 @@ test("identifier columns fit the widest task across groups and stay compact for 
   await signIn(page, reader.credentials);
   await expect(page.getByRole("link", { name: longIdentifier })).toBeVisible();
   for (const width of [1280, 768, 390, 320]) {
-    await page.setViewportSize({ width, height: 844 });
+    await resize(page, width, "main li:has([data-row])");
     await checkRows(page, [shortIdentifier, longIdentifier], false);
   }
   await page.goto(`/projects/${short.key}`);
   await expect(page.getByRole("link", { name: shortIdentifier })).toBeVisible();
   for (const width of [1280, 390, 320]) {
-    await page.setViewportSize({ width, height: 844 });
+    await resize(page, width, "main li:has([data-row])");
     await checkRows(page, [shortIdentifier], true);
   }
-  await page.setViewportSize({ width: 1280, height: 844 });
-  await expect.poll(() => page.evaluate(() => innerWidth)).toBe(1280);
-  await page.goto(`/projects/${long.key}?view=board`);
-  const card = page
+  await page.goto(`/projects/${long.key}`);
+  await expect(page.getByRole("link", { name: longIdentifier })).toBeVisible();
+  await resize(page, 768, "main li:has([data-row])");
+  await page.getByRole("button", { name: "Display" }).click();
+  await page
+    .getByRole("group", { name: "Grouping" })
+    .getByRole("menuitemradio", { name: "Priority" })
+    .click();
+  const projectRow = page
     .getByRole("listitem")
     .filter({ has: page.getByRole("link", { name: longIdentifier }) });
-  await expect(card).toBeVisible();
+  await expect(
+    projectRow.getByText("A very long synthetic status label for this task", {
+      exact: true,
+    }),
+  ).toBeVisible();
+  await expect(projectRow.getByText("Blocked", { exact: true })).toBeVisible();
+  await expect(
+    projectRow.getByText(reader.user.displayName, { exact: true }),
+  ).toBeVisible();
   await expect(async () => {
-    const result = await card.evaluate((element) => {
-      const link = element.querySelector<HTMLAnchorElement>("[data-row]");
+    const result = await projectRow.evaluate((row) => {
+      const link = row.querySelector<HTMLAnchorElement>("[data-row]");
       const ids = link?.getAttribute("aria-labelledby")?.split(" ") ?? [];
       const identifier = document.getElementById(ids[0] ?? "");
-      const holder = element.querySelector<HTMLElement>(`[id$="holder"]`);
-      const lane = element.closest("ul");
-      if (!identifier || !holder || !lane)
-        throw new Error("Missing card fields");
+      const holder = row.querySelector<HTMLElement>('[id$="holder"]');
+      const status = row.querySelector<HTMLElement>('[id$="summary"] span');
+      if (!identifier || !link || !holder || !status)
+        throw new Error("Missing project row fields");
       const range = document.createRange();
       range.selectNodeContents(identifier);
+      const bounds = row.getBoundingClientRect();
       return {
         lines: range.getClientRects().length,
         fits: identifier.scrollWidth <= identifier.clientWidth,
-        gap:
-          holder.getBoundingClientRect().left -
-          identifier.getBoundingClientRect().right,
-        cardRight: element.getBoundingClientRect().right,
-        laneRight: lane.getBoundingClientRect().right,
-        cardScroll: element.scrollWidth,
-        cardWidth: element.clientWidth,
+        titleWidth: link.getBoundingClientRect().width,
+        contained: [identifier, holder, status].every((element) => {
+          const rect = element.getBoundingClientRect();
+          return rect.left >= bounds.left && rect.right <= bounds.right;
+        }),
+        rowFits: row.scrollWidth <= row.clientWidth,
+        pageFits:
+          document.documentElement.scrollWidth <=
+          document.documentElement.clientWidth,
       };
     });
     expect(result.lines).toBe(1);
     expect(result.fits).toBe(true);
-    expect(result.gap).toBeGreaterThanOrEqual(0);
-    expect(result.cardRight).toBeLessThanOrEqual(result.laneRight);
-    expect(result.cardScroll).toBeLessThanOrEqual(result.cardWidth);
-    await expect(card.getByText(reader.user.displayName)).toBeVisible();
+    expect(result.titleWidth).toBeGreaterThanOrEqual(96);
+    expect(result.contained).toBe(true);
+    expect(result.rowFits).toBe(true);
+    expect(result.pageFits).toBe(true);
   }).toPass();
+  await page.goto(`/projects/${long.key}?view=board`);
+  const board = page.getByRole("region", { name: "Board" });
+  const card = board
+    .getByRole("listitem")
+    .filter({ has: page.getByRole("link", { name: longIdentifier }) });
+  await expect(card).toBeVisible({ timeout: 15_000 });
+  for (const width of [1280, 768, 390, 320]) {
+    await resize(page, width, '[aria-label="Board"]');
+    await expect(async () => {
+      const result = await card.evaluate((element) => {
+        const link = element.querySelector<HTMLAnchorElement>("[data-row]");
+        const ids = link?.getAttribute("aria-labelledby")?.split(" ") ?? [];
+        const identifier = document.getElementById(ids[0] ?? "");
+        const holder = element.querySelector<HTMLElement>(`[id$="holder"]`);
+        const lane = element.closest<HTMLElement>("[data-row-column]");
+        if (!identifier || !holder || !lane)
+          throw new Error("Missing card fields");
+        const range = document.createRange();
+        range.selectNodeContents(identifier);
+        return {
+          lines: range.getClientRects().length,
+          fits: identifier.scrollWidth <= identifier.clientWidth,
+          gap:
+            holder.getBoundingClientRect().left -
+            identifier.getBoundingClientRect().right,
+          cardLeft: element.getBoundingClientRect().left,
+          laneLeft: lane.getBoundingClientRect().left,
+          laneScroll: lane.scrollWidth,
+          laneWidth: lane.clientWidth,
+          cardRight: element.getBoundingClientRect().right,
+          laneRight: lane.getBoundingClientRect().right,
+          cardScroll: element.scrollWidth,
+          cardWidth: element.clientWidth,
+        };
+      });
+      expect(result.lines).toBe(1);
+      expect(result.fits).toBe(true);
+      expect(result.gap).toBeGreaterThanOrEqual(0);
+      expect(result.cardLeft).toBeGreaterThanOrEqual(result.laneLeft);
+      expect(result.cardRight).toBeLessThanOrEqual(result.laneRight);
+      expect(result.laneScroll).toBeLessThanOrEqual(result.laneWidth);
+      expect(result.cardScroll).toBeLessThanOrEqual(result.cardWidth);
+      await expect(card.getByText(reader.user.displayName)).toBeVisible();
+    }).toPass();
+  }
 });

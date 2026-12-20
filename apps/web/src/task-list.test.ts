@@ -117,8 +117,8 @@ test("identifier width uses the longest rendered identifier across groups, or ze
   expect(identifierWidth([{ rows: [row("AB-1"), row("AB-12")] }])).toBe(5);
   expect(
     identifierWidth([
-      { rows: [row("ABCDEFGHIJ-123456789")] },
       { rows: [row("AB-1")] },
+      { rows: [row("ABCDEFGHIJ-123456789")] },
     ]),
   ).toBe(20);
 });
