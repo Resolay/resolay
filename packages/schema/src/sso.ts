@@ -72,7 +72,7 @@ export const linkIdentityRoute = createRoute({
   request: { params: providerParams },
   responses: {
     200: {
-      description: `Starts linking an identity at this provider to the caller, and ${flowCookieNote}. SAML link completion requires the starting session. OpenID Connect accepts any session or bearer personal access token for the starting account.`,
+      description: `Starts linking an identity at this provider to the caller, and ${flowCookieNote}. Both protocols complete a link only in the browser session that started it.`,
       content: { "application/json": { schema: IdentityLinkStart } },
     },
     400: validationResponse,
@@ -101,10 +101,10 @@ export const ssoCallbackRoute = createRoute({
   },
   responses: {
     302: redirectResponse(
-      `A sign-in goes to the app and sets the session cookie, or, when refused, goes to \`/sign-in?denied={reason}\`. A link goes to \`${accountSecurityPath}?link={slug}&result={result}\`, where \`result\` is \`linked\`, \`failed\` when the provider refused or could not be reached, or the reason it was refused. A link callback requires a session or bearer personal access token for the account that started the link. A callback with no caller or a different caller goes to \`/sign-in?denied=session-changed\`. The reasons are ${SsoDenyReason.options.map((reason) => `\`${reason}\``).join(", ")}.`,
+      `A sign-in goes to the app and sets the session cookie, or, when refused, goes to \`/sign-in?denied={reason}\`. A link goes to \`${accountSecurityPath}?link={slug}&result={result}\`, where \`result\` is \`linked\`, \`failed\` when the provider refused or could not be reached, or the reason it was refused. A link callback requires the browser session that started the link. A callback with no caller, another session, or a bearer token goes to \`/sign-in?denied=session-changed\`. The reasons are ${SsoDenyReason.options.map((reason) => `\`${reason}\``).join(", ")}.`,
     ),
     400: problemResponse(
-      "sso-flow-missing: no sign-in or link is in progress in this browser, it expired, it was already completed, or the identity provider's issuer changed since it started. validation: the slug is malformed.",
+      "sso-flow-missing: no sign-in or link is in progress in this browser, it expired, it was already completed, or the identity provider's issuer changed after the code was checked. validation: the slug is malformed.",
     ),
     401: problemResponse(
       "For a sign-in, the identity provider refused or its tokens failed validation.",

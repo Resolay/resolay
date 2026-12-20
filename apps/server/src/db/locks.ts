@@ -53,6 +53,7 @@ export async function lockMembershipsOf(
 const accountLockStrength = {
   share: "share",
   change: "no key update",
+  "key-change": "update",
 } as const;
 
 export type AccountLock = keyof typeof accountLockStrength;
