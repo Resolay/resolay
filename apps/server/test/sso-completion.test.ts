@@ -1,4 +1,4 @@
-import { OidcIdentityProvider, Problem } from "@resolay/schema";
+import { Email, Handle, OidcIdentityProvider, Problem } from "@resolay/schema";
 import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import { endSession } from "../src/auth/sessions.ts";
@@ -6,6 +6,7 @@ import { database, one, type Transaction } from "../src/db/client.ts";
 import { deactivateActor } from "../src/db/deactivation.ts";
 import { lockIdentitySubject, lockUserAccount } from "../src/db/locks.ts";
 import { appUser, identityProvider, userIdentity } from "../src/db/schema.ts";
+import { createUser } from "../src/db/users.ts";
 import { type Credentials, type Sent, send } from "./client.ts";
 import { requestDuringChange, waitersOnLocks } from "./during-lock.ts";
 import {
@@ -494,6 +495,77 @@ describe("SSO completion refuses what changed while it waited", () => {
     });
     expectDenied(attempt, "email-in-use");
     expect(await storedRows(workspace)).toEqual(before);
+  });
+
+  test("an unlink and a new account for the asserted email that commit while a link of the same identity waits do not let the retry link it again", async () => {
+    const workspace = await workspaceWithOidc();
+    const mia = await addUser(workspace, "mia");
+    expectLinkResult(
+      await ssoRoundTrip(workspace.app, { as: mia.credentials, link: true }),
+      "linked",
+    );
+    const finish = await authorizedAtProvider(workspace.app, {
+      as: mia.credentials,
+      link: true,
+    });
+    const attempt = await requestDuringChange(workspace, {
+      lock: (tx) => lockUserAccount(tx, mia.id, "change"),
+      request: finish,
+      beforeCommit: async (tx) => {
+        await tx.delete(userIdentity).where(eq(userIdentity.userId, mia.id));
+        await createUser(tx, {
+          email: Email.parse(nora.email),
+          handle: Handle.parse("nora"),
+          displayName: "Nora",
+          role: "member",
+          passwordHash: null,
+          breakGlass: false,
+        });
+      },
+    });
+    expectLinkResult(attempt, "response-refused");
+    expect(await count(workspace, "user_identity")).toBe(0);
+  });
+
+  test("a flow that expires while JIT provisioning waits for a handle another transaction holds is refused, and creates nothing", async () => {
+    const workspace = await workspaceWithOidc();
+    const before = await storedRows(workspace);
+    const finish = await authorizedAtProvider(workspace.app);
+    const attempt = await requestDuringChange(workspace, {
+      lock: (tx) =>
+        tx.execute(
+          sql`INSERT INTO actor (kind, handle, display_name) VALUES ('human', 'nora', 'Placeholder')`,
+        ),
+      request: finish,
+      beforeCommit: (tx, waitingPid) =>
+        tx.execute(expireDuringWait("sso_flow", waitingPid)),
+    });
+    expectFlowRefused(attempt);
+    expect(await storedRows(workspace)).toEqual(before);
+  });
+
+  test("an invite that expires while the account it creates waits for a handle another transaction holds is not accepted", async () => {
+    const workspace = await workspaceWithOidc(false);
+    await invite(workspace, nora.email, "admin");
+    const before = await storedRows(workspace);
+    await workspace.pool.query(
+      "UPDATE invite SET expires_at = clock_timestamp() + interval '2 seconds'",
+    );
+    const finish = await authorizedAtProvider(workspace.app);
+    const attempt = await requestDuringChange(workspace, {
+      lock: (tx) =>
+        tx.execute(
+          sql`INSERT INTO actor (kind, handle, display_name) VALUES ('human', 'nora', 'Placeholder')`,
+        ),
+      request: finish,
+      beforeCommit: (tx) =>
+        tx.execute(
+          sql`SELECT pg_sleep(GREATEST(0, EXTRACT(EPOCH FROM (SELECT expires_at FROM invite) - clock_timestamp()) + 0.1))`,
+        ),
+    });
+    expectDenied(attempt, "invite-required");
+    expect(await storedRows(workspace)).toEqual(before);
+    expect(await count(workspace, "invite WHERE accepted_at IS NULL")).toBe(1);
   });
 
   test("an unlink that commits while a link of the same identity waits is not undone", async () => {

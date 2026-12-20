@@ -9,7 +9,6 @@ import {
 import { database, one } from "../src/db/client.ts";
 import { parseTrustedProxies } from "../src/http/client-address.ts";
 import { appFor, type Sent, send, type TestApp } from "./client.ts";
-import { closePool } from "./database.ts";
 import {
   addAgent,
   adminPassword,
@@ -133,11 +132,8 @@ function spread<T>(count: number, entry: (n: number) => T): T[] {
 }
 
 describe("password sign-in failure limits", () => {
-  test("a failure that expires inside an open transaction leaves the current window", async ({
-    onTestFinished,
-  }) => {
+  test("a failure that expires inside an open transaction leaves the current window", async () => {
     const { pool } = await setUpWorkspace();
-    onTestFinished(() => closePool(pool));
     const attempt = { action: "login", detail: { email: rootEmail } } as const;
     const client = { ip: null, userAgent: null };
     await database(pool).transaction(async (tx) => {
@@ -159,11 +155,8 @@ describe("password sign-in failure limits", () => {
     });
   });
 
-  test("a failure recorded after its transaction starts counts in the next sign-in window", async ({
-    onTestFinished,
-  }) => {
+  test("a failure recorded after its transaction starts counts in the next sign-in window", async () => {
     const { pool } = await setUpWorkspace();
-    onTestFinished(() => closePool(pool));
     const db = database(pool);
     const attempt = { action: "login", detail: { email: rootEmail } } as const;
     const client = { ip: "192.0.2.27", userAgent: null };
@@ -201,11 +194,8 @@ describe("password sign-in failure limits", () => {
     });
   });
 
-  test("a refused break-glass sign-in link stays audited without counting toward the password address limit", async ({
-    onTestFinished,
-  }) => {
+  test("a refused break-glass sign-in link stays audited without counting toward the password address limit", async () => {
     const { app, pool } = await setUpWorkspace();
-    onTestFinished(() => closePool(pool));
     const peer = "192.0.2.27";
     await pool.query(
       `INSERT INTO auth_audit (action, outcome, ip, detail)

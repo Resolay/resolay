@@ -202,33 +202,6 @@ async function createSsoUser(
   throw new Error(`No free handle for ${email}`);
 }
 
-class InviteExpiredDuringCreation extends Error {}
-
-async function createAccepting(
-  tx: Transaction,
-  claims: SsoClaims,
-  decision: Extract<Resolution, { kind: "accept-invite" | "provision" }>,
-  role: WorkspaceRole,
-): Promise<User | null | "invite-expired"> {
-  try {
-    return await tx.transaction(async (savepoint) => {
-      const user = await createSsoUser(savepoint, claims, decision.email, role);
-      if (!user || decision.kind !== "accept-invite") return user;
-      if (!(await inviteUnexpiredNow(savepoint, decision.inviteId))) {
-        throw new InviteExpiredDuringCreation();
-      }
-      await savepoint
-        .update(invite)
-        .set({ acceptedAt: sql`now()` })
-        .where(eq(invite.id, decision.inviteId));
-      return user;
-    });
-  } catch (error) {
-    if (error instanceof InviteExpiredDuringCreation) return "invite-expired";
-    throw error;
-  }
-}
-
 function recordAttempt(
   tx: Transaction,
   { intent, provider, claims, client }: SsoRequest,
@@ -337,12 +310,14 @@ async function apply(
     case "accept-invite":
     case "provision": {
       const role = decision.kind === "accept-invite" ? decision.role : "member";
-      const created = await createAccepting(tx, claims, decision, role);
-      if (created === "invite-expired") {
-        return noEvents(await denied("invite-required", null));
-      }
-      const user = created;
+      const user = await createSsoUser(tx, claims, decision.email, role);
       if (!user) return noEvents(await denied("email-in-use", null));
+      if (decision.kind === "accept-invite") {
+        await tx
+          .update(invite)
+          .set({ acceptedAt: sql`now()` })
+          .where(eq(invite.id, decision.inviteId));
+      }
       const refused = await link(user.id, true);
       if (refused) throw new Error(`A new account's identity was ${refused}`);
       return {
@@ -363,7 +338,23 @@ async function apply(
   }
 }
 
-class AccountsChangedBeforeLock extends Error {}
+class AccountsChangedBeforeLock extends Error {
+  readonly observed: ObservedIdentity | null;
+
+  constructor(observed: ObservedIdentity | null) {
+    super("An account involved in the completion changed before its lock");
+    this.observed = observed;
+  }
+}
+
+class DeadlinePassed extends Error {
+  readonly what: "flow" | "session" | "invite";
+
+  constructor(what: "flow" | "session" | "invite") {
+    super(`The ${what} expired before the completion wrote access`);
+    this.what = what;
+  }
+}
 
 const completionAttempts = 3;
 
@@ -440,38 +431,68 @@ function refusalFor(
 async function lockedDecision(
   tx: Transaction,
   first: Resolution,
-  before: ObservedRows,
-  after: ObservedRows,
   current: Resolution,
 ): Promise<Resolution> {
+  if (current.kind !== "deny") return current;
   const target = targetOf(first);
   const specific = target
     ? refusalFor(await accountById(tx, target), first)
     : null;
-  if (current.kind === "deny") {
-    return specific
-      ? { kind: "deny", reason: specific, userId: target }
-      : current;
-  }
-  const bindingGone =
-    before.identity !== null && before.identity.id !== after.identity?.id;
-  if (!bindingGone) return current;
-  return {
-    kind: "deny",
-    reason:
-      specific ?? (after.identity ? "identity-in-use" : "response-refused"),
-    userId: target ?? accountOf(current),
-  };
+  return specific
+    ? { kind: "deny", reason: specific, userId: target }
+    : current;
+}
+
+async function writeBeforeDeadlines(
+  tx: Transaction,
+  decision: Resolution,
+  request: SsoRequest,
+  sessionExpiry: Date | null,
+): Promise<WriteWithEvents<SsoOutcome>> {
+  return tx.transaction(async (savepoint) => {
+    const written = await apply(savepoint, decision, request);
+    if (
+      decision.kind === "accept-invite" &&
+      !(await inviteUnexpiredNow(savepoint, decision.inviteId))
+    ) {
+      throw new DeadlinePassed("invite");
+    }
+    if (sessionExpiry && !(await stillBefore(savepoint, sessionExpiry))) {
+      throw new DeadlinePassed("session");
+    }
+    if (
+      request.flowId !== null &&
+      !(await consumeFlow(savepoint, request.flowId, request.provider.id))
+    ) {
+      throw new DeadlinePassed("flow");
+    }
+    return written;
+  });
 }
 
 async function completeUnderLocks(
   tx: Transaction,
   request: SsoRequest,
+  carried: ObservedIdentity | null,
 ): Promise<WriteWithEvents<SsoOutcome>> {
   const { intent, claims } = request;
   const startedBy = intent.kind === "link" ? intent.userId : null;
+  const spendFlow = async () => {
+    if (request.flowId !== null) {
+      await consumeFlow(tx, request.flowId, request.provider.id);
+    }
+  };
+  const refuse = async (
+    reason: SsoDenyReason,
+    userId: ActorId | null,
+    providerId?: IdentityProviderId | null,
+  ) => {
+    await spendFlow();
+    return noEvents(await deny(tx, request, reason, userId, providerId));
+  };
   const seenProvider = await providerById(tx, request.provider.id);
   const before = await observedRows(tx, request);
+  const observed = carried ?? before.identity;
   const first = seenProvider
     ? decide(
         seenProvider,
@@ -483,14 +504,11 @@ async function completeUnderLocks(
   const decidedFor = (first && accountOf(first)) ?? startedBy;
   const provider = await holdProvider(tx, request.provider.id);
   if (!first || !provider) {
-    return noEvents(
-      await deny(tx, request, "provider-disabled", decidedFor, null),
-    );
+    return refuse("provider-disabled", decidedFor, null);
   }
-  if (!provider.enabled) {
-    return noEvents(await deny(tx, request, "provider-disabled", decidedFor));
-  }
+  if (!provider.enabled) return refuse("provider-disabled", decidedFor);
   if (bindingOf(provider).issuer !== request.provider.issuer) {
+    await spendFlow();
     await recordAttempt(tx, request, { outcome: "denied" }, decidedFor, {
       reason: "provider-changed",
     });
@@ -503,41 +521,51 @@ async function completeUnderLocks(
       ? await holdSessionOf(tx, intent.sessionHash, intent.userId)
       : null;
   if (intent.kind === "link" && sessionExpiry === null) {
-    return noEvents(await deny(tx, request, "session-changed", startedBy));
+    return refuse("session-changed", startedBy);
   }
   await lockIdentitySubject(tx, provider.id, claims.subject);
   const after = await observedRows(tx, request);
+  if (observed && after.identity?.id !== observed.id) {
+    return refuse(
+      after.identity ? "identity-in-use" : "response-refused",
+      startedBy ?? observed.owner.id,
+    );
+  }
   const unlocked = accountsIn(after).some(
     (account) => !locked.includes(account.id),
   );
-  if (unlocked) throw new AccountsChangedBeforeLock();
+  if (unlocked) throw new AccountsChangedBeforeLock(observed);
   const current = decide(
     provider,
     claims,
     after,
     await pendingInviteFor(tx, claims.email, { lock: true }),
   );
-  const decision = await lockedDecision(tx, first, before, after, current);
-  if (
-    request.flowId !== null &&
-    !(await consumeFlow(tx, request.flowId, provider.id))
-  ) {
-    return noEvents({ outcome: "flow-used" });
+  const decision = await lockedDecision(tx, first, current);
+  try {
+    return await writeBeforeDeadlines(tx, decision, request, sessionExpiry);
+  } catch (error) {
+    if (!(error instanceof DeadlinePassed)) throw error;
+    switch (error.what) {
+      case "flow":
+        return noEvents({ outcome: "flow-used" });
+      case "session":
+        return refuse("session-changed", startedBy);
+      case "invite":
+        return refuse("invite-required", null);
+    }
   }
-  if (sessionExpiry && !(await stillBefore(tx, sessionExpiry))) {
-    return noEvents(await deny(tx, request, "session-changed", startedBy));
-  }
-  return apply(tx, decision, request);
 }
 
 export async function completeSso(
   db: Database,
   request: SsoRequest,
 ): Promise<SsoOutcome> {
+  let observed: ObservedIdentity | null = null;
   for (let attempt = 1; ; attempt += 1) {
     try {
       const { result } = await transactWithEvents(db, (tx) =>
-        completeUnderLocks(tx, request),
+        completeUnderLocks(tx, request, observed),
       );
       return result;
     } catch (error) {
@@ -545,6 +573,7 @@ export async function completeSso(
         error instanceof AccountsChangedBeforeLock &&
         attempt < completionAttempts;
       if (!retry) throw error;
+      observed = error.observed;
     }
   }
 }
