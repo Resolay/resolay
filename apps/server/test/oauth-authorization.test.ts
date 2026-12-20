@@ -250,6 +250,47 @@ function refusalPage(response: Response, status = 400) {
   expect(response.headers.get("content-security-policy")).toBe(frameAncestors);
 }
 
+async function endedByReuse(
+  workspace: Workspace,
+  app: TestApp,
+  personId: string,
+  client: Registered,
+  pairs: { access_token: string; refresh_token: string }[],
+) {
+  for (const table of [
+    "oauth_grant",
+    "oauth_code",
+    "oauth_refresh_token",
+    "api_token WHERE grant_id IS NOT NULL",
+  ]) {
+    expect(await count(workspace, table), table).toBe(0);
+  }
+  for (const pair of pairs) {
+    expect((await whoami(app, "/mcp", pair.access_token)).status).toBe(401);
+    oauthRefused(
+      await refresh(app, client.client_id, pair.refresh_token),
+      400,
+      "invalid_grant",
+    );
+  }
+  expect(
+    await rows(
+      workspace,
+      "SELECT actor_id, user_id, detail FROM auth_audit WHERE action = 'oauthRevoke'",
+    ),
+  ).toEqual([
+    {
+      actor_id: personId,
+      user_id: personId,
+      detail: {
+        clientId: client.client_id,
+        scopes: ["read", "write"],
+        reason: "refresh-reuse",
+      },
+    },
+  ]);
+}
+
 describe("client registration", () => {
   test("with registration on, a public client registers with no secret and a client with a secret gets an rss_ secret once, stored only as its hash", async () => {
     const { workspace, app } = await team();
@@ -1140,7 +1181,7 @@ describe("the refresh chain", () => {
     issued(await refresh(app, client.client_id, retried.refresh_token));
   });
 
-  test("the used refresh token is refused more than 30 minutes after its first use, and nothing changes", async () => {
+  test("the used refresh token presented by its client more than 30 minutes after its first use ends the grant: invalid_grant, every pair of the grant stops working, and oauthRevoke records refresh-reuse", async () => {
     const { workspace, app, mia } = await team();
     const client = await registered(app);
     const first = await signedIn(app, mia.credentials, client.client_id);
@@ -1155,12 +1196,11 @@ describe("the refresh chain", () => {
       400,
       "invalid_grant",
     );
-    expect((await whoami(app, "/mcp", next.access_token)).status).toBe(200);
-    issued(await refresh(app, client.client_id, next.refresh_token));
+    await endedByReuse(workspace, app, mia.id, client, [first, next]);
   });
 
-  test("the used refresh token is refused once its successor has been used, and the newest pair keeps working", async () => {
-    const { app, mia } = await team();
+  test("the used refresh token presented by its client once its successor has been used ends the grant: invalid_grant, the newest pair stops working, and oauthRevoke records refresh-reuse", async () => {
+    const { workspace, app, mia } = await team();
     const client = await registered(app);
     const first = await signedIn(app, mia.credentials, client.client_id);
     const second = issued(
@@ -1174,8 +1214,38 @@ describe("the refresh chain", () => {
       400,
       "invalid_grant",
     );
+    await endedByReuse(workspace, app, mia.id, client, [first, second, third]);
+  });
+
+  test("a used refresh token presented by another client, or by its own once past its 25 days, gets invalid_grant and changes nothing", async () => {
+    const { workspace, app, mia } = await team();
+    const client = await registered(app);
+    const other = await registered(app);
+    const first = await signedIn(app, mia.credentials, client.client_id);
+    const second = issued(
+      await refresh(app, client.client_id, first.refresh_token),
+    );
+    const third = issued(
+      await refresh(app, client.client_id, second.refresh_token),
+    );
+    oauthRefused(
+      await refresh(app, other.client_id, first.refresh_token),
+      400,
+      "invalid_grant",
+    );
+    await workspace.pool.query(
+      "UPDATE oauth_refresh_token SET expires_at = now() - interval '1 second' WHERE used_at IS NOT NULL",
+    );
+    oauthRefused(
+      await refresh(app, client.client_id, first.refresh_token),
+      400,
+      "invalid_grant",
+    );
     expect((await whoami(app, "/mcp", third.access_token)).status).toBe(200);
     issued(await refresh(app, client.client_id, third.refresh_token));
+    expect(
+      await count(workspace, "auth_audit WHERE action = 'oauthRevoke'"),
+    ).toBe(0);
   });
 
   test("a refresh token unused for 25 days is refused", async () => {

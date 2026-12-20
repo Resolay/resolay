@@ -264,7 +264,10 @@ export async function lockRefresh(
 export async function applyRefresh(
   tx: Transaction,
   locked: LockedRefresh,
-  transition: Exclude<RefreshTransition, { kind: "refuse" }>,
+  transition: Extract<
+    RefreshTransition,
+    { kind: "rotate" | "replace-successor" }
+  >,
   access: Access,
 ): Promise<IssuedPair> {
   if (transition.kind === "replace-successor") {
@@ -336,6 +339,7 @@ export async function endGrant(
   tx: Transaction,
   grant: Grant,
   from: ClientInfo,
+  reason?: "refresh-reuse",
 ): Promise<void> {
   const ended = await tx
     .delete(oauthGrant)
@@ -348,6 +352,10 @@ export async function endGrant(
     actorId: grant.userId,
     userId: grant.userId,
     client: from,
-    detail: { clientId: grant.clientId, scopes: grantScopesOf[grant.access] },
+    detail: {
+      clientId: grant.clientId,
+      scopes: grantScopesOf[grant.access],
+      ...(reason && { reason }),
+    },
   });
 }

@@ -488,6 +488,10 @@ export function registerOAuthRoutes(
       locked.at,
     );
     if (transition.kind === "refuse") return refuse(c, invalidGrant);
+    if (transition.kind === "end-grant") {
+      await endGrant(tx, locked.grant, clientInfo(c), "refresh-reuse");
+      return refuse(c, invalidGrant);
+    }
     if (!isGrantResource(form, locked.grant)) {
       return refuse(c, { error: "invalid_target" });
     }

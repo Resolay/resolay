@@ -93,7 +93,7 @@ A client's redirect URI is `https`, `http` on `127.0.0.1`, `[::1]`, or `localhos
 | Access token, `rso_…`  | 24 hours               |
 | Refresh token, `rsr_…` | 25 days from its issue |
 
-- **Rotation.** A refresh at `POST /oauth/token` with `grant_type=refresh_token` returns a new pair, and the used refresh token stops working. A refresh whose answer was lost can be repeated with the same refresh token within 30 minutes of its first use, until the client uses the new refresh token. The earlier access token keeps working until it expires.
+- **Rotation.** A refresh at `POST /oauth/token` with `grant_type=refresh_token` returns a new pair, and the used refresh token stops working. A refresh whose answer was lost can be repeated with the same refresh token within 30 minutes of its first use, until the client uses the new refresh token. A used refresh token that the client presents at any other time ends the grant: every token of the grant stops working, and the person signs in again. The earlier access token keeps working until it expires or the grant ends.
 - **Scope.** A refresh can narrow the new pair to `read` with `scope`. It never widens the grant.
 - **Bound to its endpoint.** A token works only on the MCP endpoint of its grant. The other MCP endpoint and every `/api/v1` route answer it `401` with `error="invalid_token"`.
 - **Apart from API keys.** `GET /api/v1/me/tokens` does not list a person's OAuth tokens, and `DELETE /api/v1/me/tokens/{id}` does not revoke them.

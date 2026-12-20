@@ -59,7 +59,7 @@ describe("the refresh chain", () => {
         usedAt: minutes(-31),
         successor: { hash: successorHash, usedAt: null },
       }),
-      answer: { kind: "refuse" },
+      answer: { kind: "end-grant" },
     },
     {
       state: "a refresh token used a minute ago whose successor was used",
@@ -67,11 +67,40 @@ describe("the refresh chain", () => {
         usedAt: minutes(-1),
         successor: { hash: successorHash, usedAt: at },
       }),
-      answer: { kind: "refuse" },
+      answer: { kind: "end-grant" },
     },
     {
       state: "a refresh token used a minute ago whose successor is gone",
       presented: refresh({ usedAt: minutes(-1), successor: null }),
+      answer: { kind: "end-grant" },
+    },
+    {
+      state:
+        "another client's refresh token used a minute ago whose successor was used",
+      presented: refresh({
+        clientId: "b".repeat(32),
+        usedAt: minutes(-1),
+        successor: { hash: successorHash, usedAt: at },
+      }),
+      answer: { kind: "refuse" },
+    },
+    {
+      state: "a used refresh token at its expiry whose successor was used",
+      presented: refresh({
+        expiresAt: at,
+        usedAt: minutes(-31),
+        successor: { hash: successorHash, usedAt: at },
+      }),
+      answer: { kind: "refuse" },
+    },
+    {
+      state:
+        "a deactivated person's refresh token used 31 minutes ago whose successor is unused",
+      presented: refresh({
+        personActive: false,
+        usedAt: minutes(-31),
+        successor: { hash: successorHash, usedAt: null },
+      }),
       answer: { kind: "refuse" },
     },
   ])("$state: $answer.kind", ({ presented, answer }) => {
