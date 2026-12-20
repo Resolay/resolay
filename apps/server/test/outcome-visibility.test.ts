@@ -1,7 +1,9 @@
 import { randomUUID } from "node:crypto";
 import type { ListedTask, StatusType, TaskCounts } from "@resolay/schema";
+import { sql } from "drizzle-orm";
 import fc from "fast-check";
 import { expect, test } from "vitest";
+import { requestDuringChange } from "./during-lock.ts";
 import {
   addAgent,
   adminId,
@@ -21,6 +23,7 @@ import {
   person,
   projectStatuses,
   refused,
+  statusIdOf,
   written,
 } from "./task-fixtures.ts";
 
@@ -94,6 +97,75 @@ test("members see only their teams, outsiders get the same answer as for a missi
   refused(await mcp.archive(item.id), "not-found");
   refused(await mcp.restore(item.id), "not-found");
   expect(listed(await mcp.list()).data).toEqual([]);
+}, 30000);
+
+test("project detail cannot expose fields from before a membership grant", async () => {
+  const { workspace, full, editor, member, lead } = await setup();
+  const { id } = result(
+    await full.create({ name: "Private", leadTeamId: lead.id }),
+    201,
+  );
+  const read = await requestDuringChange(workspace, {
+    lock: (tx) => tx.execute(sql`LOCK TABLE task IN ACCESS EXCLUSIVE MODE`),
+    request: () => editor.get(id),
+    beforeCommit: async (tx) => {
+      await tx.execute(
+        sql`UPDATE outcome SET name = 'Shared' WHERE id = ${id}`,
+      );
+      await tx.execute(sql`INSERT INTO project_member (project_id, actor_id)
+        VALUES (${lead.id}, ${member.id})`);
+    },
+  });
+  refused(read, "not-found");
+  expect(result(await editor.get(id)).name).toBe("Shared");
+}, 30000);
+
+test("the project list reads fields, visible teams and task totals from one snapshot", async () => {
+  const { workspace, editor, member, lead, item } = await setup();
+  const before = result(await editor.get(item.id));
+  const done = await newTask(workspace, workspace.admin, {
+    title: "Done",
+    projectId: lead.id,
+    statusId: await statusIdOf(workspace, lead.key, "completed"),
+  });
+  const read = await requestDuringChange(workspace, {
+    lock: (tx) => tx.execute(sql`LOCK TABLE task IN ACCESS EXCLUSIVE MODE`),
+    request: () => editor.list(),
+    beforeCommit: async (tx) => {
+      await tx.execute(
+        sql`UPDATE outcome SET name = 'Updated' WHERE id = ${item.id}`,
+      );
+      await tx.execute(sql`INSERT INTO project_member (project_id, actor_id)
+        VALUES (${lead.id}, ${member.id})`);
+      await tx.execute(
+        sql`UPDATE task SET outcome_id = ${item.id} WHERE id = ${done.id}`,
+      );
+    },
+  });
+  expect(listed(read).data).toEqual([before]);
+  expect(listed(await editor.list()).data).toMatchObject([
+    { name: "Updated", leadTeamId: lead.id, taskCounts: { completed: 1 } },
+  ]);
+}, 30000);
+
+test("creation replay requires project visibility and access to cached teams in the same snapshot", async () => {
+  const { workspace, editor, full, member, lead, other } = await setup();
+  const input = { name: "Delivery", leadTeamId: other.id };
+  const { id } = result(await editor.create(input, "once"), 201);
+  result(await full.edit(id, { leadTeamId: lead.id, teamIds: [lead.id] }));
+  await workspace.pool.query(
+    "UPDATE project_member SET project_id = $1 WHERE actor_id = $2 AND project_id = $3",
+    [lead.id, member.id, other.id],
+  );
+  const replay = await requestDuringChange(workspace, {
+    lock: (tx) => tx.execute(sql`LOCK TABLE project IN ACCESS EXCLUSIVE MODE`),
+    request: () => editor.create(input, "once"),
+    beforeCommit: (tx) =>
+      tx.execute(sql`UPDATE project_member SET project_id = ${other.id}
+        WHERE actor_id = ${member.id} AND project_id = ${lead.id}`),
+  });
+  refused(replay, "not-found");
+  refused(await editor.get(id), "not-found");
 }, 30000);
 
 test("removing the last visible team saves the edit and returns no project", async () => {

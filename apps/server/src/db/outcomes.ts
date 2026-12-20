@@ -29,7 +29,7 @@ import { canManageWorkspace } from "../auth/scopes.ts";
 import type { Refusable } from "../events/log.ts";
 import type { Caller } from "../http/caller.ts";
 import { decodeCursor, pageOf } from "../http/pagination.ts";
-import { one, type Queryable, type Transaction } from "./client.ts";
+import { type Database, one, type Transaction } from "./client.ts";
 import { projectFor, projectKeyIs } from "./projects.ts";
 import {
   actor,
@@ -52,6 +52,11 @@ type EditRefusal =
   | { problem: "precondition-failed"; version: number }
   | { problem: "outcome-team-has-tasks"; teamId: ProjectId; count: number };
 
+const readSnapshot = {
+  isolationLevel: "repeatable read",
+  accessMode: "read only",
+} as const;
+
 const zero: TaskCounts = {
   triage: 0,
   backlog: 0,
@@ -67,7 +72,7 @@ function progress({ backlog, unstarted, started, completed }: TaskCounts) {
 }
 
 function visibleTeams(
-  db: Queryable,
+  db: Transaction,
   caller: Caller,
   column: typeof outcomeTeam.teamId | typeof project.id,
   mode: "read" | "lock" = "read",
@@ -86,7 +91,7 @@ function visibleTeams(
 }
 
 async function withTotals(
-  db: Queryable,
+  db: Transaction,
   caller: Caller,
   rows: Row[],
 ): Promise<Outcome[]> {
@@ -160,18 +165,24 @@ async function withTotals(
   });
 }
 
-export async function findOutcome(
-  db: Queryable,
-  caller: Caller,
-  id: OutcomeId,
-) {
-  const rows = await db.select().from(outcome).where(eq(outcome.id, id));
-  const [result] = await withTotals(db, caller, rows);
-  return result?.teams.length ? result : null;
+export function findOutcome(db: Database, caller: Caller, id: OutcomeId) {
+  return db.transaction(async (tx) => {
+    const rows = await tx.select().from(outcome).where(eq(outcome.id, id));
+    const [result] = await withTotals(tx, caller, rows);
+    return result?.teams.length ? result : null;
+  }, readSnapshot);
 }
 
-export async function listOutcomes(
-  db: Queryable,
+export function listOutcomes(
+  db: Database,
+  caller: Caller,
+  query: OutcomeListQuery,
+) {
+  return db.transaction((tx) => outcomePage(tx, caller, query), readSnapshot);
+}
+
+async function outcomePage(
+  db: Transaction,
   caller: Caller,
   query: OutcomeListQuery,
 ) {
@@ -226,7 +237,7 @@ export async function listOutcomes(
 }
 
 async function canNameTeams(
-  tx: Queryable,
+  tx: Transaction,
   caller: Caller,
   ids: Set<ProjectId>,
   mode: "read" | "lock",
@@ -321,7 +332,7 @@ export async function createOutcome(
 }
 
 async function participatingTeams(
-  tx: Queryable,
+  tx: Transaction,
   caller: Caller,
   id: OutcomeId,
   mode: "read" | "lock",
@@ -339,19 +350,21 @@ async function participatingTeams(
 }
 
 export async function canReplayOutcome(
-  db: Queryable,
+  db: Database,
   caller: Caller,
   created: Outcome,
 ) {
   if (canManageWorkspace(caller)) return true;
-  const visible = await participatingTeams(db, caller, created.id, "read");
-  if (!visible.size) return false;
-  return canNameTeams(
-    db,
-    caller,
-    new Set(created.teams.map((team) => team.id)),
-    "read",
-  );
+  return db.transaction(async (tx) => {
+    const visible = await participatingTeams(tx, caller, created.id, "read");
+    if (!visible.size) return false;
+    return canNameTeams(
+      tx,
+      caller,
+      new Set(created.teams.map((team) => team.id)),
+      "read",
+    );
+  }, readSnapshot);
 }
 
 async function removalConflict(
