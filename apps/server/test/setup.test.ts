@@ -10,7 +10,7 @@ import { describe, expect, onTestFinished, test, vi } from "vitest";
 import * as secrets from "../src/auth/secrets.ts";
 import { prepareSetup } from "../src/auth/setup.ts";
 import { failureLimits, failureWindowMinutes } from "../src/auth/throttle.ts";
-import { database } from "../src/db/client.ts";
+import { database, one } from "../src/db/client.ts";
 import { defaultProjectKey } from "../src/db/projects.ts";
 import { appFor, send, session } from "./client.ts";
 import { closePool, createDatabase } from "./database.ts";
@@ -283,6 +283,60 @@ describe("first-run setup", () => {
       expect((await blocks()).rows).toEqual([block, block]);
     },
   );
+
+  test("a setup request waiting for the setup lock can proceed when the oldest failure expires", async () => {
+    const { app, db, pool } = await freshInstance();
+    const token = (await prepareSetup(db, null)) as string;
+    const peer = "198.51.100.7";
+    await pool.query(
+      "INSERT INTO auth_audit (action, outcome, ip) SELECT 'setup', 'failure', $1 FROM generate_series(1, $2::int)",
+      [peer, failureLimits.ip - 1],
+    );
+    const lock = await pool.connect();
+    let request: ReturnType<typeof send> | undefined;
+    try {
+      await lock.query("BEGIN");
+      await lock.query("SELECT id FROM setup_token FOR UPDATE");
+      request = send(app, "POST", "/api/v1/setup", {
+        body: setupBody(token),
+        peer,
+      });
+      const { startedAt } = await vi.waitFor(
+        async () => {
+          const { rows } = await pool.query<{ startedAt: string }>(
+            `SELECT xact_start::text AS "startedAt" FROM pg_stat_activity
+           WHERE datname = current_database() AND wait_event_type = 'Lock'
+           AND query LIKE '%setup_token%for update%'`,
+          );
+          expect(rows).toHaveLength(1);
+          return one(rows);
+        },
+        { timeout: 2000 },
+      );
+      await lock.query(
+        `INSERT INTO auth_audit (action, outcome, ip, at)
+         VALUES ('setup', 'failure', $1, $2::timestamptz
+           + (statement_timestamp() - $2::timestamptz) / 2
+           - make_interval(mins => $3))`,
+        [peer, startedAt, failureWindowMinutes],
+      );
+      await lock.query("COMMIT");
+    } finally {
+      await lock.query("ROLLBACK");
+      lock.release();
+      await request;
+    }
+    const sent = await request;
+    expect(sent.status).toBe(201);
+    expect(sent.headers.get("retry-after")).toBeNull();
+    expect(
+      (
+        await pool.query(
+          "SELECT outcome FROM auth_audit WHERE action = 'setup' AND outcome <> 'failure'",
+        )
+      ).rows,
+    ).toEqual([{ outcome: "success" }]);
+  });
 
   test("a wrong setup token is recorded in the auth audit without the token", async () => {
     const { app, db, pool } = await freshInstance();
