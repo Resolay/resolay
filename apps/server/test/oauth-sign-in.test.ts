@@ -220,7 +220,7 @@ describe("the OAuth metadata documents", () => {
   ])(
     "with client registration $setting, the authorization server metadata names the public URL as issuer, its endpoints, S256 only, metadata document clients, and $says",
     async ({ registration, named }) => {
-      const app = appFor(await createDatabase(), {
+      const app = appFor(await setUpWorkspace(), {
         oauthClientRegistration: registration,
       });
       const response = await app.request(

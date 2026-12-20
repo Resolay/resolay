@@ -162,9 +162,11 @@ export function MarkdownEditor({
   onBlur,
   onSubmit,
   taskEnter = false,
+  footer,
   ref,
 }: MarkdownEditorProps) {
   const frame = useRef<HTMLDivElement>(null);
+  const editorScope = useRef<HTMLDivElement>(null);
   const mount = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
   const latest = useRef({ mentions, placeholder, onChange, onBlur, onSubmit });
@@ -175,12 +177,18 @@ export function MarkdownEditor({
   const linkInput = useRef<HTMLInputElement>(null);
   const linkErrorId = useId();
   const [menu, setMenuState] = useState<Menu | null>(null);
+  const fieldFocus = footer
+    ? "static! focus-visible:outline-none focus-visible:after:pointer-events-none focus-visible:after:absolute focus-visible:after:-inset-px focus-visible:after:rounded-md focus-visible:after:outline-2 focus-visible:after:outline-offset-2 focus-visible:after:outline-focus"
+    : "outline-offset-3";
   const initial = useRef({
     defaultValue,
     label,
-    variant,
     submits: onSubmit !== undefined,
     taskEnter,
+    className:
+      variant === "field"
+        ? `markdown md-editor min-h-20 rounded-md px-2.5 py-2 ${fieldFocus}`
+        : "markdown md-editor",
   });
 
   const linkOpen = link !== null;
@@ -210,14 +218,15 @@ export function MarkdownEditor({
   useEffect(() => {
     const element = mount.current;
     const positioned = frame.current;
-    if (element === null || positioned === null) return;
-    const hideBarOnFocusOut = (event: FocusEvent) => {
-      if (!positioned.contains(event.relatedTarget as globalThis.Node | null)) {
+    const scope = editorScope.current;
+    if (element === null || positioned === null || scope === null) return;
+    const dismissPopupsOnFocusOut = (event: FocusEvent) => {
+      if (!scope.contains(event.relatedTarget as globalThis.Node | null)) {
         setBar(null);
         setLink(null);
       }
     };
-    positioned.addEventListener("focusout", hideBarOnFocusOut);
+    scope.addEventListener("focusout", dismissPopupsOnFocusOut);
     const setMenu = (next: Menu | null) => {
       menuRef.current = next;
       setMenuState(next);
@@ -395,10 +404,7 @@ export function MarkdownEditor({
           ...initial.current.label,
           role: "textbox",
           "aria-multiline": "true",
-          class:
-            initial.current.variant === "field"
-              ? "markdown md-editor min-h-20 rounded-md px-2.5 py-2 outline-offset-3"
-              : "markdown md-editor",
+          class: initial.current.className,
         },
         nodeViews: {
           list_item: checklistItem,
@@ -426,7 +432,7 @@ export function MarkdownEditor({
         },
         handleKeyDown: (target, event) => {
           if (event.altKey && event.key === "F10") {
-            const toolbar = positioned.querySelector<HTMLElement>(
+            const toolbar = scope.querySelector<HTMLElement>(
               '[role="toolbar"] button',
             );
             if (toolbar) {
@@ -466,11 +472,7 @@ export function MarkdownEditor({
             return false;
           },
           blur: (_view, event) => {
-            if (
-              !positioned.contains(
-                event.relatedTarget as globalThis.Node | null,
-              )
-            )
+            if (!scope.contains(event.relatedTarget as globalThis.Node | null))
               setBar(null);
             setMenu(null);
             latest.current.onBlur?.();
@@ -494,7 +496,7 @@ export function MarkdownEditor({
     view.current = editor;
     return () => {
       view.current = null;
-      positioned.removeEventListener("focusout", hideBarOnFocusOut);
+      scope.removeEventListener("focusout", dismissPopupsOnFocusOut);
       editor.destroy();
     };
   }, []);
@@ -504,7 +506,7 @@ export function MarkdownEditor({
     const dismissLink = (event: KeyboardEvent) => {
       if (
         event.key !== "Escape" ||
-        !frame.current?.contains(document.activeElement)
+        !editorScope.current?.contains(document.activeElement)
       )
         return;
       event.preventDefault();
@@ -520,7 +522,7 @@ export function MarkdownEditor({
     const dismissToolbar = (event: KeyboardEvent) => {
       if (
         event.key !== "Escape" ||
-        !frame.current
+        !editorScope.current
           ?.querySelector('[role="toolbar"]')
           ?.contains(document.activeElement)
       )
@@ -632,16 +634,8 @@ export function MarkdownEditor({
     editor.focus();
   };
 
-  return (
-    <div
-      ref={frame}
-      data-invalid={invalid || undefined}
-      className={
-        variant === "field"
-          ? "relative rounded-md border border-field-boundary bg-surface text-sm focus-within:border-focus data-invalid:border-danger"
-          : "relative"
-      }
-    >
+  const editor = (
+    <div ref={editorScope}>
       <div ref={mount} />
       {bar !== null && link === null && menu === null ? (
         <div
@@ -831,6 +825,21 @@ export function MarkdownEditor({
           ))}
         </div>
       )}
+    </div>
+  );
+
+  return (
+    <div
+      ref={frame}
+      data-invalid={invalid || undefined}
+      className={
+        variant === "field"
+          ? "relative rounded-md border border-field-boundary bg-surface text-sm focus-within:border-focus data-invalid:border-danger"
+          : "relative"
+      }
+    >
+      {editor}
+      {footer}
     </div>
   );
 }

@@ -43,10 +43,7 @@ export function signedInAs(userId: string, sessionId: string): SignedIn {
   return { userId, sessionHash: sessionHashOf(sessionId) };
 }
 
-export function madeIn(
-  pending: PendingAuthorization,
-  session: SignedIn,
-): boolean {
+export function madeIn(pending: SignedIn, session: SignedIn): boolean {
   return (
     pending.userId === session.userId &&
     pending.sessionHash === session.sessionHash

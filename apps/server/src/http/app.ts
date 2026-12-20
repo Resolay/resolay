@@ -38,6 +38,7 @@ import {
   registerOAuthGrantRoutes,
   registerOAuthRoutes,
 } from "./routes/oauth.ts";
+import { registerOAuthClientRoutes } from "./routes/oauth-clients.ts";
 import { registerProjectRoutes } from "./routes/projects.ts";
 import { registerPushSubscriptionRoutes } from "./routes/push-subscriptions.ts";
 import { registerSamlRoutes } from "./routes/saml.ts";
@@ -119,6 +120,7 @@ export function createApp(dependencies: AppDependencies) {
   registerTotpRoutes(app, dependencies);
   if (dependencies.oauthSignIn) registerOAuthConsentRoute(app, dependencies);
   registerOAuthGrantRoutes(app, dependencies);
+  registerOAuthClientRoutes(app, dependencies);
   registerUserRoutes(app, dependencies);
   registerWorkspaceRoutes(app, dependencies);
   registerAgentRoutes(app, dependencies);

@@ -12,8 +12,9 @@ import { expectNoHorizontalScroll } from "./layout.ts";
 import { callMcp, json, loopbackCallback, pkce } from "./mcp-client.ts";
 import { newReader, workspace } from "./people.ts";
 import { expect, test } from "./test.ts";
+import { unrecorded } from "./unrecorded.ts";
 
-test.use({ viewport: { width: 390, height: 844 } });
+test.use({ ...unrecorded, viewport: { width: 390, height: 844 } });
 
 async function discover(mcpUrl: string) {
   const challenge = await callMcp(mcpUrl);

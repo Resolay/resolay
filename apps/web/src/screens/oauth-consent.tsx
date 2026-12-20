@@ -34,6 +34,18 @@ export function OAuthConsentScreen({
 function ConsentRequest({ request }: { request: string }) {
   const consent = useQuery(oauthConsentQuery(request));
   if (isProblem(consent.error, "not-found")) return <UnusableRequest />;
+  if (isProblem(consent.error, "client-not-allowed")) {
+    return (
+      <AuthCard
+        title="This app cannot connect"
+        description="A workspace admin decides which apps may connect to Resolay. Ask an admin to allow this one."
+      >
+        <Link to="/" className="font-medium text-ink underline">
+          Go to Resolay
+        </Link>
+      </AuthCard>
+    );
+  }
   if (consent.isError) {
     return (
       <AuthCard title={untitled}>
@@ -64,7 +76,10 @@ function Consent({
       <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-[13px]">
         <dt className="text-ink-muted">App</dt>
         <dd className="min-w-0 break-all">
-          {consent.client.host ?? "registered"}
+          {consent.client.host ??
+            (consent.client.registeredByAdmin
+              ? "registered by an admin"
+              : "registered")}
         </dd>
         <dt className="text-ink-muted">Approval goes to</dt>
         <dd className="min-w-0 break-all">{approvalDestination(consent)}</dd>

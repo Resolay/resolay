@@ -288,6 +288,7 @@ export async function oauthToken(
       name: "Test client",
       redirectUris: ["http://127.0.0.1/callback"],
       authMethod: "none",
+      registration: "dynamic",
     })
     .onConflictDoNothing();
   const grant = one(
@@ -325,6 +326,7 @@ export async function longestAuthorizationRequest({
       name: "Test client",
       redirectUris: [redirectUri],
       authMethod: "none",
+      registration: "dynamic",
     });
   const path = `/oauth/authorize?${new URLSearchParams({
     response_type: "code",
