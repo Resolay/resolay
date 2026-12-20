@@ -205,21 +205,34 @@ function RevokeGrant({
   grant: OAuthGrant;
   onRevoked: () => void;
 }) {
+  const queryClient = useQueryClient();
   const [confirming, setConfirming] = useState(false);
   const name = grant.client.name;
   const authorized = shownTime(grant.createdAt);
-  const revoke = useInvalidatingWrite([oauthGrantsQuery.queryKey], async () => {
-    await api.request(revokeOAuthGrantRoute, { params: { id: grant.id } });
-    onRevoked();
+  const revoke = useMutation({
+    mutationFn: () =>
+      api
+        .request(revokeOAuthGrantRoute, { params: { id: grant.id } })
+        .catch((error: unknown) => {
+          if (!isProblem(error, "not-found")) throw error;
+        }),
+    onSuccess: () => {
+      onRevoked();
+      queryClient.setQueryData(oauthGrantsQuery.queryKey, (listed) =>
+        listed?.filter(({ id }) => id !== grant.id),
+      );
+      return queryClient.invalidateQueries({
+        queryKey: oauthGrantsQuery.queryKey,
+        exact: true,
+      });
+    },
   });
   return (
     <ConfirmRevoke
       confirming={confirming}
       setConfirming={setConfirming}
       revoke={revoke}
-      onRevoke={() =>
-        revoke.mutate(undefined, { onSuccess: () => setConfirming(false) })
-      }
+      onRevoke={() => revoke.mutate()}
       action="Revoke access"
       actionLabel={`Revoke access for ${name} on ${grant.resource}, authorized ${authorized}`}
       title="Revoke access"

@@ -1,4 +1,8 @@
-import { listOAuthGrantsRoute, type OAuthGrant } from "@resolay/schema";
+import {
+  listOAuthGrantsRoute,
+  type OAuthGrant,
+  revokeOAuthGrantRoute,
+} from "@resolay/schema";
 import { expectFocusShown, moveFocusTo } from "./acceptance/keyboard.ts";
 import { serverUrl } from "./instance.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
@@ -213,6 +217,79 @@ for (const width of [1280, 390]) {
     expect(await grantsOf(reader)).toEqual([]);
   });
 }
+
+test("Revoke access confirmed on an open page for a grant already revoked through the API removes its row with no error shown, and focus moves as after any revoke: to the next grant's Revoke access, and to the section heading when none is left", async ({
+  page,
+}) => {
+  const reader = await signedInReader(page);
+  for (const name of ["First test client", "Second test client"]) {
+    await connect(page, name);
+  }
+  const grants = await grantsOf(reader);
+  await page.goto("/settings/account/security");
+  const section = authorizedApplications(page);
+  await expect(section.getByRole("listitem")).toHaveCount(2);
+  const dialog = page.getByRole("dialog", { name: "Revoke access" });
+  const revokeFor = (name: string) =>
+    section.getByRole("button", { name: `Revoke access for ${name} on` });
+  const revokedElsewhereThenOnThePage = async (name: string) => {
+    const grant = grants.find((listed) => listed.client.name === name);
+    if (grant === undefined) throw new Error(`${name} is listed`);
+    await reader.api.request(revokeOAuthGrantRoute, {
+      params: { id: grant.id },
+    });
+    await expectFocusShown(page, revokeFor(name));
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Tab");
+    await expectFocusShown(
+      page,
+      dialog.getByRole("button", { name: "Revoke access" }),
+    );
+    await page.keyboard.press("Enter");
+    await expect(dialog).toBeHidden();
+    await expect(revokeFor(name)).toHaveCount(0);
+    await expect(page.getByRole("alert")).toHaveCount(0);
+  };
+
+  await moveFocusTo(page, "Tab", revokeFor("Second test client"));
+  await revokedElsewhereThenOnThePage("Second test client");
+  await expectFocusShown(page, revokeFor("First test client"));
+
+  await revokedElsewhereThenOnThePage("First test client");
+  await expect(
+    section.getByText("No authorized applications.", { exact: true }),
+  ).toBeVisible();
+  await expectFocusShown(
+    page,
+    section.getByRole("heading", { name: "Authorized applications" }),
+  );
+});
+
+test("after Revoke access succeeds, the row leaves the list and focus moves to the section heading even when the list fails to load again", async ({
+  page,
+}) => {
+  await signedInReader(page);
+  await connect(page, "Test client");
+  await page.goto("/settings/account/security");
+  const section = authorizedApplications(page);
+  await expect(section.getByRole("listitem")).toHaveCount(1);
+  await page.route(`**${listOAuthGrantsRoute.path}`, (route) =>
+    route.fulfill({ status: 500 }),
+  );
+
+  const revoke = section.getByRole("button", { name: "Revoke access for" });
+  await moveFocusTo(page, "Tab", revoke);
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Enter");
+
+  await expect(page.getByRole("dialog")).toBeHidden();
+  await expect(section.getByRole("listitem")).toHaveCount(0);
+  await expectFocusShown(
+    page,
+    section.getByRole("heading", { name: "Authorized applications" }),
+  );
+});
 
 test("a client name of 200 characters without a break wraps inside its row and inside the Revoke access dialog, and neither scrolls sideways at 390 pixels", async ({
   page,
