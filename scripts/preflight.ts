@@ -507,7 +507,9 @@ function everythingLine(paths: readonly string[]): string {
   const causes = [
     ...(shared.length === 0
       ? []
-      : [`shared configuration changed (${shortList(shared, 3)})`]),
+      : [
+          `a shared configuration or test harness file changed (${shortList(shared, 3)})`,
+        ]),
     ...(unmatched.length === 0
       ? []
       : [`no rule matches ${shortList(unmatched, 3)}`]),

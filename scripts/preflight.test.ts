@@ -169,8 +169,30 @@ test("an empty change set selects nothing", () => {
   );
 });
 
-test("the lockfile and a shared server test helper select every check and run every test", () => {
-  for (const path of ["pnpm-lock.yaml", "apps/server/test/database.ts"]) {
+test("a server test helper runs the server tests that import it and the browser checks, not every check", () => {
+  const path = "apps/server/test/receiver.ts";
+  const selection = plan(modified(path), formalPaths);
+  expect(selection.everything).toEqual([]);
+  expect(selection.tests).toEqual({
+    all: false,
+    projects: [],
+    related: [path],
+  });
+  expect(selection.checks.has("e2e")).toBe(true);
+  expect(selection.checks.has("openapi")).toBe(false);
+  expect(plan([{ path, kind: "deleted" }], formalPaths).tests.projects).toEqual(
+    ["@resolay/server"],
+  );
+});
+
+test("the lockfile and the server's database test harness select every check and run every test", () => {
+  for (const path of [
+    "pnpm-lock.yaml",
+    "apps/server/test/database.ts",
+    "apps/server/test/postgres.global.ts",
+    "apps/server/test/database.setup.ts",
+    "apps/server/test/connection-budget.ts",
+  ]) {
     const selection = plan(modified(path), formalPaths);
     expect(selection.everything).toEqual([path]);
     expect(selection.tests.all).toBe(true);

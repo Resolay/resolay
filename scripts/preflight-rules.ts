@@ -155,10 +155,13 @@ export const crossCutting: Area = {
     "biome.json",
     "**/vitest.config.ts",
     ".nvmrc",
-    "apps/*/test/**",
-    "packages/*/test/**",
+    "test/**",
+    "**/test/*.setup.ts",
+    "**/test/*.global.ts",
+    "apps/server/test/database*.ts",
+    "apps/server/test/connection-*.ts",
   ],
-  except: ["**/*.test.ts", "**/*.test.tsx", "apps/server/test/golden/**"],
+  except: ["**/*.test.ts"],
   checks: [],
 };
 
@@ -204,6 +207,12 @@ export const areas: Area[] = [
     paths: ["apps/server/test/golden/**"],
     checks: ["tests"],
     tests: { projects: ["@resolay/server"] },
+  },
+  {
+    paths: ["apps/server/test/*.ts"],
+    except: ["**/*.test.ts"],
+    checks: ["tests", ...browserChecks],
+    tests: { projects: ["@resolay/server"], related: true },
   },
   {
     paths: ["apps/web/src/**", "apps/web/scripts/**"],
