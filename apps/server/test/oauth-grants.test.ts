@@ -1,12 +1,21 @@
 import { OAuthGrant } from "@resolay/schema";
 import { describe, expect, test } from "vitest";
 import {
+  applyRefresh,
+  endGrant,
+  type IssuedPair,
+  type LockedRefresh,
+  lockGrantOfToken,
+  lockRefresh,
+} from "../src/auth/oauth/grants.ts";
+import {
   appFor,
   type Credentials,
   publicUrl,
   send,
   type TestApp,
 } from "./client.ts";
+import { requestDuringChange } from "./during-lock.ts";
 import {
   addAgentCreatedBy,
   agentToken,
@@ -121,6 +130,60 @@ describe("a person's authorized applications", () => {
     expect(
       (await grantsOf(app, mia.credentials)).map((grant) => grant.id),
     ).toEqual([phoneGrant.id]);
+    expect(await oauthRevokes(workspace)).toHaveLength(1);
+  });
+
+  test("Revoke access that arrives while a refresh holds the grant waits for the refresh to commit, then answers 204 and ends the grant with the pair that refresh issued", async () => {
+    const { workspace, app, mia } = await team();
+    const client = await registered(app);
+    const tokens = await signedIn(app, mia.credentials, client.client_id);
+    const [grant] = await grantsOf(app, mia.credentials);
+    if (grant === undefined) throw new Error("The approval is listed");
+    let locked: LockedRefresh | null = null;
+    let pair: IssuedPair | undefined;
+
+    const revoked = await requestDuringChange(workspace, {
+      lock: async (tx) => {
+        locked = await lockRefresh(tx, tokens.refresh_token);
+      },
+      request: () => revoke(app, mia.credentials, grant.id),
+      beforeCommit: async (tx) => {
+        if (!locked) throw new Error("The refresh token is gone");
+        pair = await applyRefresh(tx, locked, { kind: "rotate" }, "full");
+      },
+    });
+
+    if (!pair) throw new Error("The refresh issued no pair");
+    expect(revoked.status).toBe(204);
+    const refreshed = { kind: "token", secret: pair.accessToken } as const;
+    expect((await whoamiOver(app, "/mcp", refreshed)).status).toBe(401);
+    oauthRefused(
+      await refresh(app, client.client_id, pair.refreshToken),
+      400,
+      "invalid_grant",
+    );
+    expect(await grantsOf(app, mia.credentials)).toEqual([]);
+    expect(await oauthRevokes(workspace)).toHaveLength(1);
+  });
+
+  test("Revoke access that arrives while the client's revoke holds the grant answers 404 once that revoke ends the grant, and oauthRevoke is recorded once", async () => {
+    const { workspace, app, mia } = await team();
+    const client = await registered(app);
+    const tokens = await signedIn(app, mia.credentials, client.client_id);
+    const [grant] = await grantsOf(app, mia.credentials);
+    if (grant === undefined) throw new Error("The approval is listed");
+
+    const revoked = await requestDuringChange(workspace, {
+      lock: async (tx) => {
+        const held = await lockGrantOfToken(tx, tokens.refresh_token);
+        if (!held) throw new Error("The grant is gone");
+        await endGrant(tx, held, { ip: null, userAgent: null });
+      },
+      request: () => revoke(app, mia.credentials, grant.id),
+    });
+
+    refused(revoked, "not-found");
+    expect(await grantsOf(app, mia.credentials)).toEqual([]);
     expect(await oauthRevokes(workspace)).toHaveLength(1);
   });
 
