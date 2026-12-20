@@ -461,7 +461,9 @@ describe("request rate limits", () => {
       "/assets/index-3f2a1b.js",
       "/healthz",
       "/readyz",
-      "/.well-known/oauth-protected-resource",
+      "/.well-known/oauth-protected-resource/mcp",
+      "/.well-known/oauth-protected-resource/mcp/readonly",
+      "/.well-known/oauth-authorization-server",
     ]) {
       const sent = await app.request(path);
       expect([path, sent.status]).toEqual([path, 200]);

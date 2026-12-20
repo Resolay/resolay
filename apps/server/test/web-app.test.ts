@@ -117,6 +117,29 @@ describe("the web app", () => {
     }
   });
 
+  test("no path under /.well-known/ gets the app's index.html: the OAuth metadata documents answer JSON and any other path a 404 problem", async () => {
+    for (const path of [
+      "/.well-known/oauth-protected-resource/mcp",
+      "/.well-known/oauth-protected-resource/mcp/readonly",
+      "/.well-known/oauth-authorization-server",
+    ]) {
+      const response = await app.request(path);
+      expect([path, response.status]).toEqual([path, 200]);
+      expect(response.headers.get("content-type")).toMatch(
+        /^application\/json/,
+      );
+    }
+    for (const path of [
+      "/.well-known/oauth-protected-resource",
+      "/.well-known/openid-configuration",
+      "/.well-known/",
+    ]) {
+      const response = await app.request(path);
+      expect([path, response.status]).toEqual([path, 404]);
+      expect(response.headers.get("content-type")).toBe(problemMediaType);
+    }
+  });
+
   test("health checks keep answering JSON", async () => {
     const response = await app.request("/healthz");
     expect(await response.json()).toEqual({ status: "ok" });

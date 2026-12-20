@@ -70,7 +70,13 @@ import {
   updateNotificationRoute,
   updateNotificationSettingsRoute,
 } from "./notifications.ts";
-import { oauthRevokeRoute, oauthTokenRoute } from "./oauth.ts";
+import {
+  authorizationServerMetadataRoute,
+  mcpReadOnlyResourceMetadataRoute,
+  mcpResourceMetadataRoute,
+  oauthRevokeRoute,
+  oauthTokenRoute,
+} from "./oauth.ts";
 import { bodyTooLargeResponse, problemMediaType } from "./problem.ts";
 import {
   createProjectRoute,
@@ -408,7 +414,13 @@ export function openApiDocument(): ReturnType<
       ),
     );
   }
-  for (const route of [mcpRoute, mcpReadOnlyRoute]) {
+  for (const route of [
+    mcpRoute,
+    mcpReadOnlyRoute,
+    mcpResourceMetadataRoute,
+    mcpReadOnlyResourceMetadataRoute,
+    authorizationServerMetadataRoute,
+  ]) {
     registry.registerPath(route);
   }
   return new OpenApiGeneratorV31(registry.definitions).generateDocument(

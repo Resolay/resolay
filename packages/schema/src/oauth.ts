@@ -1,4 +1,5 @@
 import { createRoute, z } from "@hono/zod-openapi";
+import { type McpEndpoint, mcpReadOnlyRoute, mcpRoute } from "./mcp.ts";
 
 const formMediaType = "application/x-www-form-urlencoded";
 
@@ -128,5 +129,90 @@ export const oauthRevokeRoute = createRoute({
     ),
     401: unauthenticatedClientResponse,
     429: throttledClientResponse,
+  },
+});
+
+const OAuthScopeName = z.enum(["read", "write"]);
+
+export const ProtectedResourceMetadata = z
+  .object({
+    resource: z.url().openapi({ example: "https://resolay.example.com/mcp" }),
+    authorization_servers: z.array(z.url()).openapi({
+      description:
+        "The public URL, the issuer of the tokens this endpoint accepts.",
+      example: ["https://resolay.example.com"],
+    }),
+    scopes_supported: z.array(OAuthScopeName),
+    bearer_methods_supported: z.array(z.literal("header")),
+  })
+  .openapi("ProtectedResourceMetadata");
+export type ProtectedResourceMetadata = z.infer<
+  typeof ProtectedResourceMetadata
+>;
+
+export const AuthorizationServerMetadata = z
+  .object({
+    issuer: z.url().openapi({ example: "https://resolay.example.com" }),
+    authorization_endpoint: z.url(),
+    token_endpoint: z.url(),
+    revocation_endpoint: z.url(),
+    registration_endpoint: z.url().optional().openapi({
+      description:
+        "Present only when `RESOLAY_OAUTH_CLIENT_REGISTRATION` is `on`.",
+    }),
+    scopes_supported: z.array(OAuthScopeName),
+    response_types_supported: z.array(z.literal("code")),
+    response_modes_supported: z.array(z.literal("query")),
+    grant_types_supported: z.array(
+      z.enum(["authorization_code", "refresh_token", "client_credentials"]),
+    ),
+    token_endpoint_auth_methods_supported: z.array(
+      z.enum(["client_secret_basic", "client_secret_post", "none"]),
+    ),
+    code_challenge_methods_supported: z.array(z.literal("S256")),
+    authorization_response_iss_parameter_supported: z.literal(true),
+    client_id_metadata_document_supported: z.literal(true),
+  })
+  .openapi("AuthorizationServerMetadata");
+export type AuthorizationServerMetadata = z.infer<
+  typeof AuthorizationServerMetadata
+>;
+
+function protectedResourceMetadataRoute(endpoint: McpEndpoint) {
+  return createRoute({
+    method: "get",
+    path: `/.well-known/oauth-protected-resource${endpoint}`,
+    description: `The protected resource metadata (RFC 9728) of \`${endpoint}\`. The \`401\` of \`${endpoint}\` names this document in \`resource_metadata\`, and an MCP client reads it to start OAuth sign-in. Not rate limited.`,
+    responses: {
+      200: {
+        description: `The metadata of \`<public url>${endpoint}\`.`,
+        content: {
+          "application/json": { schema: ProtectedResourceMetadata },
+        },
+      },
+    },
+  });
+}
+
+export const mcpResourceMetadataRoute = protectedResourceMetadataRoute(
+  mcpRoute.path,
+);
+
+export const mcpReadOnlyResourceMetadataRoute = protectedResourceMetadataRoute(
+  mcpReadOnlyRoute.path,
+);
+
+export const authorizationServerMetadataRoute = createRoute({
+  method: "get",
+  path: "/.well-known/oauth-authorization-server",
+  description:
+    "The authorization server metadata (RFC 8414) of OAuth sign-in for MCP clients. Not rate limited.",
+  responses: {
+    200: {
+      description: "The metadata, with the public URL as the issuer.",
+      content: {
+        "application/json": { schema: AuthorizationServerMetadata },
+      },
+    },
   },
 });

@@ -1,7 +1,12 @@
 import { randomBytes } from "node:crypto";
 import type { OpenAPIHono } from "@hono/zod-openapi";
 import {
+  authorizationServerMetadataRoute,
   clientIdPattern,
+  mcpReadOnlyResourceMetadataRoute,
+  mcpReadOnlyRoute,
+  mcpResourceMetadataRoute,
+  mcpRoute,
   type OAuthError,
   type OAuthTokenResponse,
   oauthRevokeRoute,
@@ -12,6 +17,10 @@ import {
 import { eq } from "drizzle-orm";
 import type { Context } from "hono";
 import { audit } from "../../auth/audit.ts";
+import {
+  authorizationServerMetadata,
+  protectedResourceMetadata,
+} from "../../auth/oauth/metadata.ts";
 import { grantScopes } from "../../auth/scopes.ts";
 import { sameHash, sha256 } from "../../auth/secrets.ts";
 import type { ClientInfo } from "../../auth/sessions.ts";
@@ -211,8 +220,25 @@ function requestedScopes(form: Form): Scope[] | Refusal {
 
 export function registerOAuthRoutes(
   app: OpenAPIHono<AppEnv>,
-  { db }: AppDependencies,
+  { db, publicUrl, oauthClientRegistration }: AppDependencies,
 ): void {
+  for (const [route, endpoint] of [
+    [mcpResourceMetadataRoute, mcpRoute.path],
+    [mcpReadOnlyResourceMetadataRoute, mcpReadOnlyRoute.path],
+  ] as const) {
+    app.openapi(route, (c) =>
+      c.json(protectedResourceMetadata(publicUrl, endpoint), 200),
+    );
+  }
+  app.openapi(authorizationServerMetadataRoute, (c) =>
+    c.json(
+      authorizationServerMetadata(publicUrl, {
+        clientRegistration: oauthClientRegistration,
+      }),
+      200,
+    ),
+  );
+
   app.post(oauthTokenRoute.path, (c) =>
     asClient(c, db, async (tx, agentId, form) => {
       const scopes = requestedScopes(form);

@@ -57,6 +57,7 @@ export type AppDependencies = {
   egressAllow: EgressAllowList;
   webApp: WebApp | null;
   emailConfigured: boolean;
+  oauthClientRegistration: boolean;
   now: Clock;
 };
 
@@ -129,6 +130,7 @@ export function createApp(dependencies: AppDependencies) {
   registerIdentityProviderRoutes(app, dependencies);
   registerAuditRoutes(app, dependencies);
   app.all("/api/*", (c) => problem(c, "not-found"));
+  app.all("/.well-known/*", (c) => problem(c, "not-found"));
 
   if (dependencies.webApp) serveWebApp(app, dependencies.webApp);
 

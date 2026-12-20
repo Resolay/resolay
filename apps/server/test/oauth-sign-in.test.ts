@@ -1,7 +1,8 @@
 import { type McpEndpoint, PersonalAccessToken, page } from "@resolay/schema";
 import { describe, expect, test } from "vitest";
 import { sha256 } from "../src/auth/secrets.ts";
-import { type Credentials, send, type TestApp } from "./client.ts";
+import { appFor, type Credentials, send, type TestApp } from "./client.ts";
+import { createDatabase } from "./database.ts";
 import {
   addAgentCreatedBy,
   agentToken,
@@ -147,6 +148,77 @@ describe("a person's OAuth access token", () => {
     expect(answer.status).toBe(401);
     expect(answer.challenge).toMatch(/, error="invalid_token"$/);
   });
+});
+
+describe("the OAuth metadata documents", () => {
+  test.each([
+    { endpoint: "/mcp", scopes: ["read", "write"] },
+    { endpoint: "/mcp/readonly", scopes: ["read"] },
+  ])(
+    "the protected resource metadata of $endpoint names it as the resource, the public URL as its authorization server, and the scopes it grants",
+    async ({ endpoint, scopes }) => {
+      const app = appFor(await createDatabase());
+      const response = await app.request(
+        `/.well-known/oauth-protected-resource${endpoint}`,
+      );
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({
+        resource: `https://resolay.test${endpoint}`,
+        authorization_servers: ["https://resolay.test"],
+        scopes_supported: scopes,
+        bearer_methods_supported: ["header"],
+      });
+    },
+  );
+
+  test.each([
+    {
+      setting: "off",
+      registration: false,
+      named: {},
+      says: "no registration endpoint",
+    },
+    {
+      setting: "on",
+      registration: true,
+      named: { registration_endpoint: "https://resolay.test/oauth/register" },
+      says: "the registration endpoint",
+    },
+  ])(
+    "with client registration $setting, the authorization server metadata names the public URL as issuer, its endpoints, S256 only, metadata document clients, and $says",
+    async ({ registration, named }) => {
+      const app = appFor(await createDatabase(), {
+        oauthClientRegistration: registration,
+      });
+      const response = await app.request(
+        "/.well-known/oauth-authorization-server",
+      );
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({
+        issuer: "https://resolay.test",
+        authorization_endpoint: "https://resolay.test/oauth/authorize",
+        token_endpoint: "https://resolay.test/oauth/token",
+        revocation_endpoint: "https://resolay.test/oauth/revoke",
+        ...named,
+        scopes_supported: ["read", "write"],
+        response_types_supported: ["code"],
+        response_modes_supported: ["query"],
+        grant_types_supported: [
+          "authorization_code",
+          "refresh_token",
+          "client_credentials",
+        ],
+        token_endpoint_auth_methods_supported: [
+          "client_secret_basic",
+          "client_secret_post",
+          "none",
+        ],
+        code_challenge_methods_supported: ["S256"],
+        authorization_response_iss_parameter_supported: true,
+        client_id_metadata_document_supported: true,
+      });
+    },
+  );
 });
 
 describe("an agent's access token beside OAuth sign-in", () => {

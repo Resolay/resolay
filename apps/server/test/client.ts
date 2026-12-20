@@ -31,6 +31,7 @@ export function appFor(
       | "egressAllow"
       | "webApp"
       | "emailConfigured"
+      | "oauthClientRegistration"
       | "trustedProxies"
       | "publicUrl"
       | "now"
@@ -46,6 +47,7 @@ export function appFor(
     egressAllow: loopbackAllowed,
     webApp: null,
     emailConfigured: false,
+    oauthClientRegistration: false,
     now: () => new Date(),
     ...overrides,
   });
