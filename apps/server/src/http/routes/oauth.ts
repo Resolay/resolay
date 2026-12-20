@@ -47,6 +47,7 @@ import {
   parseAuthorizationRequest,
   type SignedIn,
   sealConsent,
+  signedInAs,
   verifiesChallenge,
 } from "../../auth/oauth/authorization.ts";
 import {
@@ -84,7 +85,7 @@ import {
 import { refreshTransition } from "../../auth/oauth/refresh.ts";
 import { grantScopes } from "../../auth/scopes.ts";
 import { sameHash, sha256 } from "../../auth/secrets.ts";
-import { type ClientInfo, sessionHashOf } from "../../auth/sessions.ts";
+import type { ClientInfo } from "../../auth/sessions.ts";
 import { type Attempt, enforceFailureLimits } from "../../auth/throttle.ts";
 import { issueAccessToken, revokeAccessToken } from "../../auth/tokens.ts";
 import type { Database, Transaction } from "../../db/client.ts";
@@ -553,10 +554,7 @@ export function registerOAuthRoutes(
   const signedIn = (c: Context<AppEnv>): SignedIn | null => {
     const caller = c.get("caller");
     return caller?.credential.kind === "session"
-      ? {
-          userId: caller.actor.id,
-          sessionHash: sessionHashOf(caller.credential.sessionId),
-        }
+      ? signedInAs(caller.actor.id, caller.credential.sessionId)
       : null;
   };
 
@@ -801,15 +799,15 @@ export function registerOAuthConsentRoute(
     if ("denied" in auth) return auth.denied;
     const { request } = c.req.valid("query");
     const pending = openConsent(secretKey, request, now());
-    const session = {
-      userId: auth.user.id,
-      sessionHash: sessionHashOf(auth.sessionId),
-    };
-    const client = pending && (await findClient(db, pending.clientId));
-    const target = pending && redirectTargetOf(pending.redirectUri);
-    if (!pending || !madeIn(pending, session) || !client || !target) {
+    if (
+      !pending ||
+      !madeIn(pending, signedInAs(auth.user.id, auth.sessionId))
+    ) {
       return problem(c, "not-found");
     }
+    const client = await findClient(db, pending.clientId);
+    const target = redirectTargetOf(pending.redirectUri);
+    if (!client || !target) return problem(c, "not-found");
     return c.json(
       {
         client: {

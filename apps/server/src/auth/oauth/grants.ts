@@ -12,7 +12,7 @@ import {
 } from "../../db/schema.ts";
 import { audit } from "../audit.ts";
 import { randomBase62, sha256 } from "../secrets.ts";
-import { type ClientInfo, sessionIsHeldBy } from "../sessions.ts";
+import { type ClientInfo, holdSessionOf } from "../sessions.ts";
 import {
   freshToken,
   newRefreshToken,
@@ -125,7 +125,7 @@ export async function issueCode(
   from: ClientInfo,
 ): Promise<Issuance> {
   await lockUserAccount(tx, pending.userId, "share");
-  if (!(await sessionIsHeldBy(tx, pending.sessionHash, pending.userId))) {
+  if ((await holdSessionOf(tx, pending.sessionHash, pending.userId)) === null) {
     return { outcome: "signed-out" };
   }
   if (consent === "held") {

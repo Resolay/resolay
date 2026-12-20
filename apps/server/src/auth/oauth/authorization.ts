@@ -7,6 +7,7 @@ import {
 import { z } from "zod";
 import { open, type SecretKey, seal } from "../../secret-box.ts";
 import { sameHash, sha256 } from "../secrets.ts";
+import { sessionHashOf } from "../sessions.ts";
 import { type Access, accessOn, parseScope } from "./access.ts";
 import { type ClientRef, clientRefOf } from "./clients.ts";
 import { resourceOf } from "./metadata.ts";
@@ -37,6 +38,10 @@ const PendingAuthorization = z.object({
 export type PendingAuthorization = z.infer<typeof PendingAuthorization>;
 
 export type SignedIn = Pick<PendingAuthorization, "userId" | "sessionHash">;
+
+export function signedInAs(userId: string, sessionId: string): SignedIn {
+  return { userId, sessionHash: sessionHashOf(sessionId) };
+}
 
 export function madeIn(
   pending: PendingAuthorization,

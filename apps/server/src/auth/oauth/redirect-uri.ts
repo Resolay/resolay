@@ -22,13 +22,12 @@ export function redirectTargetOf(value: string): RedirectTarget | null {
   if (value.includes("#") || !URL.canParse(value)) return null;
   const url = new URL(value);
   const appScheme = appSchemeOf(url);
+  const loopback = isLoopback(url);
   const accepted =
     url.protocol === "https:" ||
-    (url.protocol === "http:" && isLoopback(url)) ||
+    (url.protocol === "http:" && loopback) ||
     appScheme !== null;
-  return accepted
-    ? { host: url.host || null, appScheme, loopback: isLoopback(url) }
-    : null;
+  return accepted ? { host: url.host || null, appScheme, loopback } : null;
 }
 
 function loopbackHttpWithoutPort(value: string): string | null {
