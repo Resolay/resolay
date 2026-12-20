@@ -1,6 +1,5 @@
 import type { OpenAPIHono } from "@hono/zod-openapi";
 import {
-  type Actor,
   createStatusRoute,
   deleteStatusRoute,
   listStatusesRoute,
@@ -29,7 +28,7 @@ import {
   transactWithEvents,
 } from "../../events/log.ts";
 import type { AppDependencies } from "../app.ts";
-import { type AppEnv, authorize } from "../caller.ts";
+import { type AppEnv, authorize, type Caller } from "../caller.ts";
 import { problem } from "../problem.ts";
 
 const typesThatMayRunOut: ReadonlySet<StatusType> = new Set(["triage"]);
@@ -104,7 +103,7 @@ async function moveOthers(
 
 async function lockedStatuses(
   tx: Transaction,
-  actor: Actor,
+  caller: Caller,
   id: string,
 ): Promise<ProjectRefusal | { target: StatusRow; all: StatusRow[] }> {
   const [found] = await tx
@@ -114,9 +113,9 @@ async function lockedStatuses(
   if (!found) return { problem: "not-found" };
   const lookup = await projectFor(
     tx,
-    actor,
+    caller.actor,
     eq(project.id, found.projectId),
-    "manage",
+    { manage: caller.authority },
     { lock: true },
   );
   if ("problem" in lookup) return lookup;
@@ -159,7 +158,7 @@ export function registerStatusRoutes(
             tx,
             actor,
             projectKeyIs(key),
-            "manage",
+            { manage: auth.caller.authority },
             { lock: true },
           );
           if ("problem" in lookup) return { result: lookup, events: [] };
@@ -199,7 +198,7 @@ export function registerStatusRoutes(
       const { result } = await transactWithEvents<ProjectRefusal | Status>(
         db,
         async (tx) => {
-          const found = await lockedStatuses(tx, actor, id);
+          const found = await lockedStatuses(tx, auth.caller, id);
           if ("problem" in found) return { result: found, events: [] };
           const { target, all } = found;
           const others = all.filter((row) => row.id !== id);
@@ -240,7 +239,7 @@ export function registerStatusRoutes(
       | null
     >(db, async (tx) => {
       await lockTaskGraph(tx);
-      const found = await lockedStatuses(tx, actor, id);
+      const found = await lockedStatuses(tx, auth.caller, id);
       if ("problem" in found) return { result: found, events: [] };
       const { target, all } = found;
       const others = all.filter((row) => row.id !== id);

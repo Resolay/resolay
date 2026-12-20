@@ -25,6 +25,7 @@ import {
   lockRefresh,
   spendCode,
 } from "../src/auth/oauth/grants.ts";
+import { sha256 } from "../src/auth/secrets.ts";
 import { endAccessOf } from "../src/auth/sessions.ts";
 import { accessTokenPrefix } from "../src/auth/tokens.ts";
 import { database, type Transaction } from "../src/db/client.ts";
@@ -625,6 +626,69 @@ describe("the authorization request", () => {
 });
 
 describe("the consent page and the decision", () => {
+  test.each([
+    {
+      endpoint: "/mcp",
+      scope: "read write",
+      access: "full",
+      tokenScopes: ["read", "tasks:write", "comments:write"],
+    },
+    {
+      endpoint: "/mcp/readonly",
+      scope: "read",
+      access: "read",
+      tokenScopes: ["read"],
+    },
+  ] as const)(
+    "an admin's $endpoint grant issues only $scope scopes after approval, skipped consent and refresh",
+    async ({ endpoint, scope, access, tokenScopes }) => {
+      const workspace = await setUpWorkspace();
+      const { admin } = workspace;
+      const app = appFor(workspace, { oauthClientRegistration: true });
+      const { client_id: clientId } = await registered(app);
+      const fields = { resource: `${issuer}${endpoint}`, scope };
+      const first = await signedIn(app, admin, clientId, fields, access);
+      const { verifier, challenge } = pkce();
+      const back = locationOf(
+        await authorize(
+          app,
+          admin,
+          authorizeQuery(clientId, challenge, fields),
+        ),
+      );
+      expect(back.pathname).toBe("/callback");
+      const skipped = issued(
+        await exchange(
+          app,
+          clientId,
+          back.searchParams.get("code") ?? "",
+          verifier,
+        ),
+      );
+      const refreshed = issued(
+        await refresh(app, clientId, skipped.refresh_token),
+      );
+      for (const issued of [first, skipped, refreshed]) {
+        expect(issued.scope).toBe(scope);
+        expect(
+          await rows(
+            workspace,
+            "SELECT scopes FROM api_token WHERE hash = $1",
+            [sha256(issued.access_token)],
+          ),
+        ).toEqual([{ scopes: tokenScopes }]);
+        const answer = await postMcp(app, endpoint, {
+          kind: "token",
+          secret: issued.access_token,
+        });
+        expect(answer.status).toBe(200);
+        expect(await answer.json()).toMatchObject({
+          result: { structuredContent: { role: "admin", scopes: tokenScopes } },
+        });
+      }
+    },
+  );
+
   test("the consent API describes the request to its person: the client, where the approval goes, the account, the resource, and the access asked", async () => {
     const { app, mia } = await team();
     const client = await registered(app);
