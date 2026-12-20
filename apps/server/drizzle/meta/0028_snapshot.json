@@ -1,5 +1,5 @@
 {
-  "id": "1bb73506-e617-4b2e-8c8a-2b5406bd463f",
+  "id": "65dc16c2-edb2-4e23-966e-11f8135e621d",
   "prevId": "7e7558a6-e3d4-483e-ac89-3abe0c6d1715",
   "version": "7",
   "dialect": "postgresql",
@@ -354,19 +354,6 @@
           "onDelete": "no action",
           "onUpdate": "no action"
         },
-        "api_token_grant_id_oauth_grant_id_fk": {
-          "name": "api_token_grant_id_oauth_grant_id_fk",
-          "tableFrom": "api_token",
-          "tableTo": "oauth_grant",
-          "columnsFrom": [
-            "grant_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
         "api_token_actor_kind": {
           "name": "api_token_actor_kind",
           "tableFrom": "api_token",
@@ -380,6 +367,21 @@
             "kind"
           ],
           "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "api_token_grant_held_by_actor": {
+          "name": "api_token_grant_held_by_actor",
+          "tableFrom": "api_token",
+          "tableTo": "oauth_grant",
+          "columnsFrom": [
+            "grant_id",
+            "actor_id"
+          ],
+          "columnsTo": [
+            "id",
+            "user_id"
+          ],
+          "onDelete": "cascade",
           "onUpdate": "no action"
         }
       },
@@ -2771,7 +2773,16 @@
         }
       },
       "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
+      "uniqueConstraints": {
+        "oauth_grant_id_user": {
+          "name": "oauth_grant_id_user",
+          "nullsNotDistinct": false,
+          "columns": [
+            "id",
+            "user_id"
+          ]
+        }
+      },
       "policies": {},
       "checkConstraints": {
         "oauth_grant_resource": {

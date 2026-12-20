@@ -287,6 +287,7 @@ export const oauthGrant = pgTable(
       "oauth_grant_read_only_endpoint_reads",
       sql`${table.resource} = '/mcp' OR ${table.scopes} = '{read}'`,
     ),
+    unique("oauth_grant_id_user").on(table.id, table.userId),
     index("oauth_grant_user").on(table.userId, table.clientId),
   ],
 );
@@ -321,7 +322,7 @@ export const apiToken = pgTable(
     expiresAt: instant(),
     lastUsedAt: instant(),
     revokedAt: instant(),
-    grantId: uuid().references(() => oauthGrant.id, { onDelete: "cascade" }),
+    grantId: uuid(),
   },
   (table) => {
     const personal = sql`${table.kind} = 'human' AND ${table.grantId} IS NULL`;
@@ -347,6 +348,11 @@ export const apiToken = pgTable(
         columns: [table.actorId, table.kind],
         foreignColumns: [actor.id, actor.kind],
       }),
+      foreignKey({
+        name: "api_token_grant_held_by_actor",
+        columns: [table.grantId, table.actorId],
+        foreignColumns: [oauthGrant.id, oauthGrant.userId],
+      }).onDelete("cascade"),
       index("api_token_actor").on(table.actorId),
       index("api_token_grant").on(table.grantId),
     ];

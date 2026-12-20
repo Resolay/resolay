@@ -188,6 +188,41 @@ describe("database constraints", () => {
     await insert(person, "human", null, true);
   });
 
+  test("a person's OAuth access token belongs to a grant of that same person, and deleting the grant deletes the token", async () => {
+    const workspace = await setUpWorkspace();
+    const { pool } = workspace;
+    const mia = await addUser(workspace, "mia");
+    const { rows } = await pool.query(
+      "SELECT actor_id FROM app_user WHERE actor_id <> $1",
+      [mia.id],
+    );
+    const admin = rows[0].actor_id;
+    await pool.query(
+      "INSERT INTO oauth_client (id, name, redirect_uris, auth_method) VALUES ('https://client.example.test/metadata.json', 'Test client', '{http://127.0.0.1/callback}', 'none')",
+    );
+    const {
+      rows: [grant],
+    } = await pool.query(
+      "INSERT INTO oauth_grant (user_id, client_id, resource, scopes) VALUES ($1, 'https://client.example.test/metadata.json', '/mcp', '{read}') RETURNING id",
+      [admin],
+    );
+    const insert = (actorId: string, hash: string) =>
+      pool.query(
+        `INSERT INTO api_token (actor_id, kind, prefix, hash, scopes, expires_at, grant_id)
+         VALUES ($1, 'human', 'x', $2::bytea, ARRAY['read'], now() + interval '1 day', $3)`,
+        [actorId, hash, grant.id],
+      );
+    await expect(insert(mia.id, "\\x01")).rejects.toThrow(
+      /api_token_grant_held_by_actor/,
+    );
+    await insert(admin, "\\x02");
+    await pool.query("DELETE FROM oauth_grant WHERE id = $1", [grant.id]);
+    const { rows: left } = await pool.query(
+      "SELECT 1 FROM api_token WHERE grant_id IS NOT NULL",
+    );
+    expect(left).toEqual([]);
+  });
+
   test("a grant on /mcp/readonly only reads, a grant's scopes are read or read and write, a public client has no secret and every other client has one, and a metadata document client is public", async () => {
     const { pool } = await setUpWorkspace();
     const { rows } = await pool.query("SELECT actor_id FROM app_user");
