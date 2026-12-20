@@ -402,40 +402,79 @@ describe("forgetting the person's saved answers", () => {
     expect(forgetEveryAnswer).not.toHaveBeenCalled();
   });
 
-  test("a push unsubscription that never finishes does not hold it", async () => {
-    await expect(
-      forgetSavedAnswers({
-        forgetThePersonsAnswers: done,
-        forgetEveryAnswer: done,
-        unsubscribeFromPush: () => new Promise<void>(() => {}),
-        openTheLiveCache: async () => "the live cache",
-      }),
-    ).resolves.toBe("the live cache");
-  });
-
-  test("when deleting the person's answers fails, deleting every saved answer starts at once, without waiting for the push unsubscription, and it is not over until that deletion is", async () => {
-    let finishDeletingEverything = () => {};
-    const forgetEveryAnswer = vi.fn(
-      () =>
-        new Promise<void>((resolve) => {
-          finishDeletingEverything = resolve;
-        }),
-    );
-    const forgotten = forgetSavedAnswers({
-      forgetThePersonsAnswers: refused("The cache cannot be read"),
-      forgetEveryAnswer,
-      unsubscribeFromPush: () => new Promise<void>(() => {}),
-      openTheLiveCache: done,
+  function held() {
+    let settle = () => {};
+    const work = new Promise<void>((resolve) => {
+      settle = resolve;
     });
+    return { start: vi.fn(() => work), settle };
+  }
+
+  async function isOver(step: Promise<unknown>): Promise<boolean> {
     let over = false;
-    void forgotten.then(() => {
+    void step.then(() => {
       over = true;
     });
     await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(forgetEveryAnswer).toHaveBeenCalledTimes(1);
-    expect(over).toBe(false);
-    finishDeletingEverything();
+    return over;
+  }
+
+  test("the step is not over until the push unsubscription has settled", async () => {
+    const push = held();
+    const forgotten = forgetSavedAnswers({
+      forgetThePersonsAnswers: done,
+      forgetEveryAnswer: done,
+      unsubscribeFromPush: push.start,
+      openTheLiveCache: async () => "the live cache",
+    });
+    expect(await isOver(forgotten)).toBe(false);
+    push.settle();
+    expect(await forgotten).toBe("the live cache");
+  });
+
+  test("the deletion and the push unsubscription start at the same time, neither waiting for the other", async () => {
+    const deletion = held();
+    const push = held();
+    const forgotten = forgetSavedAnswers({
+      forgetThePersonsAnswers: deletion.start,
+      forgetEveryAnswer: done,
+      unsubscribeFromPush: push.start,
+      openTheLiveCache: done,
+    });
+    await isOver(forgotten);
+    expect(deletion.start).toHaveBeenCalledTimes(1);
+    expect(push.start).toHaveBeenCalledTimes(1);
+    deletion.settle();
+    push.settle();
     await forgotten;
+  });
+
+  test("a failed per-person deletion starts the whole-cache deletion before the push unsubscription settles", async () => {
+    const everything = held();
+    const push = held();
+    const forgotten = forgetSavedAnswers({
+      forgetThePersonsAnswers: refused("The cache cannot be read"),
+      forgetEveryAnswer: everything.start,
+      unsubscribeFromPush: push.start,
+      openTheLiveCache: done,
+    });
+    expect(await isOver(forgotten)).toBe(false);
+    expect(everything.start).toHaveBeenCalledTimes(1);
+    push.settle();
+    expect(await isOver(forgotten)).toBe(false);
+    everything.settle();
+    await forgotten;
+  });
+
+  test("when the whole-cache deletion fails too, the step fails with that error, whatever the push unsubscription did", async () => {
+    await expect(
+      forgetSavedAnswers({
+        forgetThePersonsAnswers: refused("The cache cannot be read"),
+        forgetEveryAnswer: refused("The cache cannot be deleted"),
+        unsubscribeFromPush: refused("The push service is unreachable"),
+        openTheLiveCache: done,
+      }),
+    ).rejects.toThrow("The cache cannot be deleted");
   });
 
   test("it hands back a cache opened after the forgetting, so a save that follows lands in the live cache and not in a deleted one", async () => {
