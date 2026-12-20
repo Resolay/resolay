@@ -46,8 +46,9 @@ import {
 import { decodeCursor, pageOf } from "../pagination.ts";
 import { problem } from "../problem.ts";
 import {
-  type ReturnPath,
+  ReturnPath,
   returnPathOf,
+  type SignInIntent,
   type SsoAttempt,
   ssoCompletion,
 } from "../sso-completion.ts";
@@ -58,7 +59,7 @@ const flowLifetimeSeconds = 10 * 60;
 const FlowCookie = OidcFlow.extend({
   slug: z.string(),
   linkUserId: ActorId.nullable(),
-  returnTo: z.string().nullable().default(null),
+  returnTo: ReturnPath.nullable().default(null),
   expiresAt: z.number(),
 });
 type FlowCookie = z.infer<typeof FlowCookie>;
@@ -162,8 +163,7 @@ export function registerSsoRoutes(
   const startFlow = async (
     c: Context<AppEnv>,
     provider: OidcProvider,
-    intent: FlowIntent,
-    returnTo: ReturnPath | null = null,
+    intent: SignInIntent | Extract<FlowIntent, { kind: "link" }>,
   ): Promise<URL | null> => {
     const discovered = await discover(
       provider,
@@ -185,7 +185,7 @@ export function registerSsoRoutes(
       ...flow,
       slug: provider.slug,
       linkUserId: intent.kind === "link" ? intent.userId : null,
-      returnTo,
+      returnTo: intent.kind === "sign-in" ? intent.returnTo : null,
       expiresAt: Date.now() + flowLifetimeSeconds * 1000,
     };
     setCookie(c, ssoFlowCookieName, sealFlowCookie(secretKey, cookie), {
@@ -203,12 +203,10 @@ export function registerSsoRoutes(
     const { redirect } = c.req.valid("query");
     const provider = enabledWith(await findProvider(db, slug), "oidc");
     if (!provider) return problem(c, "not-found");
-    const url = await startFlow(
-      c,
-      provider,
-      { kind: "sign-in" },
-      returnPathOf(publicUrl, redirect),
-    );
+    const url = await startFlow(c, provider, {
+      kind: "sign-in",
+      returnTo: returnPathOf(publicUrl, redirect),
+    });
     if (!url) return problem(c, "sso-provider-unavailable");
     return c.redirect(url.href, 302);
   });
@@ -259,11 +257,7 @@ export function registerSsoRoutes(
           session:
             c.get("caller")?.actor.id === flow.linkUserId ? "held" : "changed",
         }
-      : {
-          kind: "sign-in",
-          slug,
-          returnTo: returnPathOf(publicUrl, flow.returnTo ?? undefined),
-        };
+      : { kind: "sign-in", slug, returnTo: flow.returnTo };
     const found = await findProvider(db, slug);
     const provider = enabledWith(found, "oidc");
     const refuseAttempt = (reason: SsoDenyReason) =>

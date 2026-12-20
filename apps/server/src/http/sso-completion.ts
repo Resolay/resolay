@@ -6,6 +6,7 @@ import {
   type SsoDenyReason,
 } from "@resolay/schema";
 import type { Context } from "hono";
+import { z } from "zod";
 import { audit } from "../auth/audit.ts";
 import type { SsoClaims } from "../auth/sso/resolve.ts";
 import {
@@ -16,7 +17,8 @@ import {
 import type { AppDependencies } from "./app.ts";
 import { type AppEnv, clientInfo, setSessionCookie } from "./caller.ts";
 
-export type ReturnPath = string & { readonly __brand: "ReturnPath" };
+export const ReturnPath = z.string().brand<"ReturnPath">();
+export type ReturnPath = z.infer<typeof ReturnPath>;
 
 export function returnPathOf(
   publicUrl: URL,
@@ -24,11 +26,13 @@ export function returnPathOf(
 ): ReturnPath | null {
   if (value === undefined || !/^\/(?![/\\])/.test(value)) return null;
   const target = new URL(value, publicUrl);
-  return target.origin === publicUrl.origin ? (value as ReturnPath) : null;
+  return target.origin === publicUrl.origin ? ReturnPath.parse(value) : null;
 }
 
+export type SignInIntent = { kind: "sign-in"; returnTo: ReturnPath | null };
+
 export type SsoAttempt =
-  | { kind: "sign-in"; slug: ProviderSlug; returnTo: ReturnPath | null }
+  | (SignInIntent & { slug: ProviderSlug })
   | {
       kind: "link";
       slug: ProviderSlug;

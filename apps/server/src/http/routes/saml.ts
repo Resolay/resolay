@@ -33,8 +33,9 @@ import type { AppDependencies } from "../app.ts";
 import type { AppEnv } from "../caller.ts";
 import { problem } from "../problem.ts";
 import {
-  type ReturnPath,
+  ReturnPath,
   returnPathOf,
+  type SignInIntent,
   type SsoAttempt,
   ssoCompletion,
 } from "../sso-completion.ts";
@@ -47,13 +48,13 @@ const SamlFlowCookie = z.object({
   requestId: z.string(),
   slug: ProviderSlug,
   link: SessionLink.nullable(),
-  returnTo: z.string().nullable().default(null),
+  returnTo: ReturnPath.nullable().default(null),
   expiresAt: z.number(),
 });
 type SamlFlowCookie = z.infer<typeof SamlFlowCookie>;
 
 export type SamlFlowStart =
-  | { kind: "sign-in"; returnTo: ReturnPath | null }
+  | SignInIntent
   | { kind: "link"; userId: ActorId; sessionId: string };
 
 const linkHandoffSeconds = 60;
@@ -235,8 +236,12 @@ export function registerSamlRoutes(
       return refuse(c, started, provider.id, "state-mismatch");
     }
     if (!flow.link || started.kind !== "link") {
-      const returnTo = returnPathOf(publicUrl, flow.returnTo ?? undefined);
-      return complete(c, { ...signIn, returnTo }, provider, answer.claims);
+      return complete(
+        c,
+        { ...signIn, returnTo: flow.returnTo },
+        provider,
+        answer.claims,
+      );
     }
     if (started.session === "changed") {
       return refuse(c, started, provider.id, "session-changed");
