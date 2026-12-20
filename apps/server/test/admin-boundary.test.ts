@@ -3,7 +3,6 @@ import {
   ChatTarget,
   CreatedInvite,
   CreatedPersonalAccessToken,
-  contractRoutes,
   Label,
   LabelGroup,
   problemType,
@@ -12,6 +11,7 @@ import {
   WebhookWithSecret,
 } from "@resolay/schema";
 import { expect, test } from "vitest";
+import { adminRoutes, validBodies } from "./access-contract.ts";
 import { type Credentials, publicUrl, type Sent, send } from "./client.ts";
 import { stubLookup } from "./dns.ts";
 import { fakeSamlIdp } from "./fake-saml-idp.ts";
@@ -30,81 +30,6 @@ import {
   setUpWorkspace,
   type Workspace,
 } from "./fixtures.ts";
-
-const adminPath =
-  /^\/api\/v1\/(invites|users|admin|webhooks|agents|audit-entries|audit-entry-types)(\/|$)/;
-
-const adminRoutes = contractRoutes.filter(
-  ({ method, path }) =>
-    adminPath.test(path) ||
-    (method === "patch" && path === "/api/v1/workspace"),
-);
-
-const validBodies: Record<string, unknown> = {
-  listInvites: undefined,
-  createInvite: { email: "new@example.test" },
-  deleteInvite: undefined,
-  listUsers: undefined,
-  updateUser: { role: "admin" },
-  resetUserTotp: undefined,
-  getAuthPolicy: undefined,
-  updateAuthPolicy: { passwordSignIn: true },
-  getOAuthClientPolicy: undefined,
-  updateOAuthClientPolicy: { registeredClientsOnly: true },
-  listAdminOAuthClients: undefined,
-  registerAdminOAuthClient: {
-    name: "Test client",
-    redirectUris: ["https://client.example.test/callback"],
-    tokenEndpointAuthMethod: "none",
-  },
-  getAdminOAuthClient: undefined,
-  updateAdminOAuthClient: { disabled: true },
-  rotateAdminOAuthClientSecret: undefined,
-  listOAuthClientApprovals: undefined,
-  getOAuthClientApproval: undefined,
-  disableOAuthClientApproval: { disabled: true },
-  previewOAuthClientApproval: {
-    clientId: "https://client.example.test/client.json",
-  },
-  approveOAuthClientDocument: { preview: "sealed-preview" },
-  updateWorkspace: { name: "Renamed" },
-  listWebhooks: undefined,
-  createWebhook: { url: "https://services.example.test/resolay" },
-  getWebhook: undefined,
-  updateWebhook: { description: "Renamed" },
-  deleteWebhook: undefined,
-  rotateWebhookSecret: undefined,
-  listWebhookDeliveries: undefined,
-  replayWebhook: { fromSeq: 1 },
-  pingWebhook: undefined,
-  listIdentityProviderPresets: undefined,
-  listIdentityProviders: undefined,
-  createIdentityProvider: {
-    preset: "generic-oidc",
-    slug: "generic",
-    displayName: "Generic",
-    fields: {
-      issuer: "https://services.example.test/sso/",
-      clientId: "resolay-client",
-      clientSecret: "client-secret-value",
-    },
-  },
-  updateIdentityProvider: { displayName: "Renamed" },
-  refreshIdentityProviderMetadata: undefined,
-  deleteIdentityProvider: undefined,
-  listAgents: undefined,
-  createAgent: { handle: "spawned", displayName: "Spawned" },
-  getAgent: undefined,
-  updateAgent: { displayName: "Renamed" },
-  listAgentTokens: undefined,
-  revokeAgentToken: undefined,
-  rotateAgentSecret: undefined,
-  getAgentWebhook: undefined,
-  setAgentWebhook: { url: "https://services.example.test/agent" },
-  deleteAgentWebhook: undefined,
-  listAuditEntries: undefined,
-  listAuditEntryTypes: undefined,
-};
 
 const adminSessionOperations = new Set([
   "resetUserTotp",

@@ -7,6 +7,10 @@ Two scripts use a Resolay server the way an agent does, through the API and a we
 
 CI runs both against the compose stack on one host, the outage test with a one-minute outage.
 
+## Access contract
+
+The server test suite keeps an access contract for every REST operation. Add an entry and a typed request fixture for each new operation. Type checking enforces coverage, and the test sends requests to verify credentials, scopes, actor restrictions, and administrative access through MCP. Run `pnpm --filter @resolay/server exec vitest run test/access-contract` from the repository root.
+
 ## Formal models
 
 Run `pnpm formal` from the repository root to check bounded models of task handoffs, event ordering, task graphs, and inbox updates. See [the model guide](formal/README.md) for setup, invariants, and counterexamples.

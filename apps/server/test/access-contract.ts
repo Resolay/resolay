@@ -1,0 +1,1339 @@
+import {
+  AgentToken,
+  type authorizationServerMetadataRoute,
+  ChatIntegration,
+  ChatTarget,
+  CreatedAdminOAuthClient,
+  CreatedInvite,
+  CreatedPersonalAccessToken,
+  contractRoutes,
+  Label,
+  LabelGroup,
+  type mcpReadOnlyResourceMetadataRoute,
+  type mcpReadOnlyRoute,
+  type mcpResourceMetadataRoute,
+  type mcpRoute,
+  OAuthClientApproval,
+  OAuthClientDocumentPreview,
+  OAuthGrant,
+  OidcIdentityProvider,
+  type oauthAuthorizeRoute,
+  type oauthDecisionRoute,
+  type oauthRegisterRoute,
+  type oauthRevokeRoute,
+  type oauthTokenRoute,
+  type ProblemSlug,
+  page,
+  problemType,
+  SamlIdentityProvider,
+  Scope,
+  User,
+  ViewPreferences,
+  WebhookWithSecret,
+} from "@resolay/schema";
+import { expect } from "vitest";
+import { z } from "zod";
+import { issueSignInLink } from "../src/auth/sign-in-link.ts";
+import { database, one } from "../src/db/client.ts";
+import { userIdentity } from "../src/db/schema.ts";
+import { emailUnsubscribeToken } from "../src/email/unsubscribe-token.ts";
+import { fanOut } from "../src/events/dispatcher.ts";
+import { preparePushKeys } from "../src/push/vapid.ts";
+import {
+  appFor,
+  type Credentials,
+  publicUrl,
+  secretKey,
+  send,
+  session,
+} from "./client.ts";
+import { stubLookup } from "./dns.ts";
+import type { FakeOidcProvider } from "./fake-oidc-provider.ts";
+import { fakeSamlIdp } from "./fake-saml-idp.ts";
+import {
+  addAgent,
+  addUser,
+  agentToken,
+  createProject,
+  invite,
+  memberPassword,
+  personalToken,
+  setMember,
+  setUpWorkspace,
+  type Workspace,
+} from "./fixtures.ts";
+import {
+  approvedCode,
+  consentRequest,
+  exchange,
+  issued,
+} from "./oauth-flow.ts";
+import {
+  deviceOf,
+  instanceKey,
+  registration,
+  subscribe,
+} from "./push-fixtures.ts";
+import type { Receiver } from "./receiver.ts";
+import {
+  act,
+  addStatus,
+  commentOn,
+  inboxOf,
+  newTask,
+  statusIdOf,
+} from "./task-fixtures.ts";
+import { codeAt, startEnrollment } from "./totp-fixtures.ts";
+
+type SchemaRoute = (typeof contractRoutes)[number];
+type OperationAddress<R> = R extends {
+  method: infer Method extends string;
+  path: infer Path extends string;
+}
+  ? `${Method} ${Path}`
+  : never;
+type RestAddress = OperationAddress<SchemaRoute>;
+type AccessEntry = Access & { operation: RestAddress };
+type DuplicateAddresses<T extends Record<string, AccessEntry>> = {
+  [K in keyof T]: T[K]["operation"] extends T[Exclude<keyof T, K>]["operation"]
+    ? K
+    : never;
+}[keyof T];
+
+export function defineAccessContract<
+  const T extends Record<string, AccessEntry>,
+>(
+  table: T &
+    Record<
+      Exclude<RestAddress, T[keyof T]["operation"]> | DuplicateAddresses<T>,
+      never
+    >,
+): T {
+  return table;
+}
+
+function operation<const Address extends RestAddress, A extends Access>(
+  address: Address,
+  access: A,
+) {
+  return { ...access, operation: address };
+}
+
+type AuthenticatedAccess = {
+  credentials: "any" | "session";
+  scope: Scope | null;
+  actor: "any" | "people";
+};
+
+type DocumentedAccess =
+  | { credentials: "none"; scope: null; actor: "any" }
+  | AuthenticatedAccess;
+
+export type Access =
+  | (DocumentedAccess & { knownDeviation?: never; observedAccess?: never })
+  | (AuthenticatedAccess & {
+      knownDeviation: string;
+      observedAccess: { credentials: "session" } | { scope: Scope };
+    });
+
+export function expectedRuntimeAccess(access: Access): DocumentedAccess {
+  return access.observedAccess
+    ? { ...access, ...access.observedAccess }
+    : access;
+}
+
+const publicAccess = {
+  credentials: "none",
+  scope: null,
+  actor: "any",
+} as const;
+const read = { credentials: "any", scope: "read", actor: "any" } as const;
+const peopleRead = { ...read, actor: "people" } as const;
+const writeTasks = { ...read, scope: "tasks:write" } as const;
+const peopleWriteTasks = { ...writeTasks, actor: "people" } as const;
+const writeComments = { ...read, scope: "comments:write" } as const;
+const sessionRead = { ...peopleRead, credentials: "session" } as const;
+const sessionWriteTasks = {
+  ...peopleWriteTasks,
+  credentials: "session",
+} as const;
+const admin = { ...read, scope: "admin" } as const;
+const sessionAdmin = { ...sessionRead, scope: "admin" } as const;
+const manageWebhooks = { ...read, scope: "webhooks:manage" } as const;
+
+export const accessContract = defineAccessContract({
+  getLiveness: operation("get /healthz", publicAccess),
+  getReadiness: operation("get /readyz", publicAccess),
+  getOpenApiDocument: operation("get /api/v1/openapi.json", publicAccess),
+  getInstance: operation("get /api/v1/instance", publicAccess),
+  completeSetup: operation("post /api/v1/setup", publicAccess),
+  logIn: operation("post /api/v1/auth/login", publicAccess),
+  logOut: operation("post /api/v1/auth/logout", publicAccess),
+  getSignInLink: operation("get /api/v1/sign-in-links/{token}", publicAccess),
+  signInWithLink: operation("post /api/v1/sign-in-links/{token}", publicAccess),
+  startSingleSignOn: operation(
+    "get /api/v1/auth/sso/{slug}/start",
+    publicAccess,
+  ),
+  finishSingleSignOn: operation(
+    "get /api/v1/auth/sso/{slug}/callback",
+    publicAccess,
+  ),
+  startSamlSignOn: operation(
+    "get /api/v1/auth/saml/{slug}/start",
+    publicAccess,
+  ),
+  finishSamlSignOn: operation(
+    "post /api/v1/auth/saml/{slug}/acs",
+    publicAccess,
+  ),
+  finishSamlIdentityLink: operation(
+    "get /api/v1/auth/saml/{slug}/link",
+    publicAccess,
+  ),
+  getSamlServiceProviderMetadata: operation(
+    "get /api/v1/auth/saml/{slug}/metadata",
+    publicAccess,
+  ),
+  getMe: operation("get /api/v1/me", read),
+  listPersonalAccessTokens: operation("get /api/v1/me/tokens", peopleRead),
+  createPersonalAccessToken: operation("post /api/v1/me/tokens", sessionRead),
+  revokePersonalAccessToken: operation(
+    "delete /api/v1/me/tokens/{id}",
+    sessionRead,
+  ),
+  listLinkedIdentities: operation("get /api/v1/me/identities", peopleRead),
+  startIdentityLink: operation("post /api/v1/me/identities/{slug}/link", {
+    ...peopleRead,
+    knownDeviation:
+      "OpenAPI advertises bearer access, but starting an identity link requires a session.",
+    observedAccess: { credentials: "session" },
+  }),
+  unlinkIdentity: operation("delete /api/v1/me/identities/{id}", {
+    ...peopleRead,
+    knownDeviation:
+      "OpenAPI advertises bearer access, but unlinking an identity requires a session.",
+    observedAccess: { credentials: "session" },
+  }),
+  getOAuthConsent: operation("get /api/v1/oauth/consent", sessionRead),
+  listOAuthGrants: operation("get /api/v1/me/oauth-grants", sessionRead),
+  revokeOAuthGrant: operation(
+    "delete /api/v1/me/oauth-grants/{id}",
+    sessionRead,
+  ),
+  getTotp: operation("get /api/v1/me/totp", peopleRead),
+  enableTotp: operation("put /api/v1/me/totp", sessionRead),
+  disableTotp: operation("delete /api/v1/me/totp", sessionRead),
+  startTotpEnrollment: operation(
+    "post /api/v1/me/totp/enrollment",
+    sessionRead,
+  ),
+  regenerateRecoveryCodes: operation(
+    "post /api/v1/me/totp/recovery-codes",
+    sessionRead,
+  ),
+  listInvites: operation("get /api/v1/invites", admin),
+  createInvite: operation("post /api/v1/invites", admin),
+  deleteInvite: operation("delete /api/v1/invites/{id}", admin),
+  getInvite: operation("get /api/v1/invite-tokens/{token}", publicAccess),
+  acceptInvite: operation(
+    "post /api/v1/invite-tokens/{token}/accept",
+    publicAccess,
+  ),
+  listUsers: operation("get /api/v1/users", admin),
+  updateUser: operation("patch /api/v1/users/{id}", admin),
+  resetUserTotp: operation("delete /api/v1/users/{id}/totp", sessionAdmin),
+  getAuthPolicy: operation("get /api/v1/admin/auth-policy", admin),
+  updateAuthPolicy: operation("patch /api/v1/admin/auth-policy", admin),
+  approveOAuthClientDocument: operation(
+    "post /api/v1/admin/oauth-client-approvals",
+    admin,
+  ),
+  listOAuthClientApprovals: operation(
+    "get /api/v1/admin/oauth-client-approvals",
+    admin,
+  ),
+  disableOAuthClientApproval: operation(
+    "patch /api/v1/admin/oauth-client-approvals/{id}",
+    admin,
+  ),
+  getOAuthClientApproval: operation(
+    "get /api/v1/admin/oauth-client-approvals/{id}",
+    admin,
+  ),
+  previewOAuthClientApproval: operation(
+    "post /api/v1/admin/oauth-client-approvals/preview",
+    admin,
+  ),
+  getOAuthClientPolicy: operation(
+    "get /api/v1/admin/oauth-client-policy",
+    admin,
+  ),
+  updateOAuthClientPolicy: operation(
+    "patch /api/v1/admin/oauth-client-policy",
+    admin,
+  ),
+  listAdminOAuthClients: operation("get /api/v1/admin/oauth-clients", admin),
+  registerAdminOAuthClient: operation(
+    "post /api/v1/admin/oauth-clients",
+    admin,
+  ),
+  getAdminOAuthClient: operation("get /api/v1/admin/oauth-clients/{id}", admin),
+  updateAdminOAuthClient: operation(
+    "patch /api/v1/admin/oauth-clients/{id}",
+    admin,
+  ),
+  rotateAdminOAuthClientSecret: operation(
+    "post /api/v1/admin/oauth-clients/{id}/rotate-secret",
+    admin,
+  ),
+  getWorkspace: operation("get /api/v1/workspace", read),
+  updateWorkspace: operation("patch /api/v1/workspace", admin),
+  listAgents: operation("get /api/v1/agents", admin),
+  createAgent: operation("post /api/v1/agents", admin),
+  getAgent: operation("get /api/v1/agents/{id}", admin),
+  updateAgent: operation("patch /api/v1/agents/{id}", admin),
+  rotateAgentSecret: operation(
+    "post /api/v1/agents/{id}/rotate-secret",
+    sessionAdmin,
+  ),
+  listAgentTokens: operation("get /api/v1/agents/{id}/tokens", admin),
+  revokeAgentToken: operation(
+    "delete /api/v1/agents/{id}/tokens/{tokenId}",
+    sessionAdmin,
+  ),
+  getAgentWebhook: operation("get /api/v1/agents/{id}/webhook", admin),
+  setAgentWebhook: operation("put /api/v1/agents/{id}/webhook", admin),
+  deleteAgentWebhook: operation("delete /api/v1/agents/{id}/webhook", admin),
+  listActors: operation("get /api/v1/actors", read),
+  getActor: operation("get /api/v1/actors/{id}", read),
+  listProjects: operation("get /api/v1/projects", read),
+  createProject: operation("post /api/v1/projects", peopleWriteTasks),
+  getProject: operation("get /api/v1/projects/{key}", read),
+  updateProject: operation("patch /api/v1/projects/{key}", writeTasks),
+  listProjectMembers: operation("get /api/v1/projects/{key}/members", read),
+  setProjectMember: operation(
+    "put /api/v1/projects/{key}/members/{actorId}",
+    writeTasks,
+  ),
+  removeProjectMember: operation(
+    "delete /api/v1/projects/{key}/members/{actorId}",
+    writeTasks,
+  ),
+  listStatuses: operation("get /api/v1/projects/{key}/statuses", read),
+  createStatus: operation("post /api/v1/projects/{key}/statuses", writeTasks),
+  updateStatus: operation("patch /api/v1/statuses/{id}", writeTasks),
+  deleteStatus: operation("delete /api/v1/statuses/{id}", writeTasks),
+  listLabelGroups: operation("get /api/v1/label-groups", read),
+  createLabelGroup: operation("post /api/v1/label-groups", writeTasks),
+  updateLabelGroup: operation("patch /api/v1/label-groups/{id}", writeTasks),
+  listLabels: operation("get /api/v1/labels", read),
+  createLabel: operation("post /api/v1/labels", writeTasks),
+  updateLabel: operation("patch /api/v1/labels/{id}", writeTasks),
+  deleteLabel: operation("delete /api/v1/labels/{id}", writeTasks),
+  listTasks: operation("get /api/v1/tasks", read),
+  createTask: operation("post /api/v1/tasks", writeTasks),
+  getTask: operation("get /api/v1/tasks/{ref}", read),
+  updateTask: operation("patch /api/v1/tasks/{ref}", writeTasks),
+  archiveTask: operation("post /api/v1/tasks/{ref}/archive", writeTasks),
+  restoreTask: operation("post /api/v1/tasks/{ref}/restore", writeTasks),
+  createDependency: operation(
+    "post /api/v1/tasks/{ref}/dependencies",
+    writeTasks,
+  ),
+  deleteDependency: operation(
+    "delete /api/v1/tasks/{ref}/dependencies/{blockerRef}",
+    writeTasks,
+  ),
+  getTaskTimeline: operation("get /api/v1/tasks/{ref}/timeline", read),
+  getTaskGraph: operation("get /api/v1/tasks/{ref}/graph", read),
+  listComments: operation("get /api/v1/tasks/{ref}/comments", read),
+  createComment: operation("post /api/v1/tasks/{ref}/comments", writeComments),
+  updateComment: operation("patch /api/v1/comments/{id}", writeComments),
+  deleteComment: operation("delete /api/v1/comments/{id}", writeComments),
+  listTaskSubscribers: operation("get /api/v1/tasks/{ref}/subscribers", read),
+  subscribeToTask: operation(
+    "put /api/v1/tasks/{ref}/subscribers/{userId}",
+    writeTasks,
+  ),
+  unsubscribeFromTask: operation(
+    "delete /api/v1/tasks/{ref}/subscribers/{userId}",
+    writeTasks,
+  ),
+  listNotifications: operation("get /api/v1/notifications", peopleRead),
+  updateNotification: operation(
+    "patch /api/v1/notifications/{id}",
+    peopleWriteTasks,
+  ),
+  archiveNotification: operation(
+    "post /api/v1/notifications/{id}/archive",
+    peopleWriteTasks,
+  ),
+  readAllNotifications: operation(
+    "post /api/v1/notifications/read-all",
+    peopleWriteTasks,
+  ),
+  archiveReadNotifications: operation(
+    "post /api/v1/notifications/archive-read",
+    peopleWriteTasks,
+  ),
+  getNotificationSettings: operation(
+    "get /api/v1/me/notification-settings",
+    peopleRead,
+  ),
+  updateNotificationSettings: operation(
+    "patch /api/v1/me/notification-settings",
+    peopleWriteTasks,
+  ),
+  unsubscribeFromEmail: operation(
+    "post /api/v1/email-unsubscribe",
+    publicAccess,
+  ),
+  listPushSubscriptions: operation(
+    "get /api/v1/me/push-subscriptions",
+    peopleRead,
+  ),
+  createPushSubscription: operation(
+    "post /api/v1/me/push-subscriptions",
+    sessionWriteTasks,
+  ),
+  deletePushSubscription: operation(
+    "delete /api/v1/me/push-subscriptions/{id}",
+    peopleWriteTasks,
+  ),
+  testPushSubscriptions: operation(
+    "post /api/v1/me/push-subscriptions/test",
+    sessionWriteTasks,
+  ),
+  listViewPreferences: operation("get /api/v1/view-preferences", peopleRead),
+  createViewPreferences: operation(
+    "post /api/v1/view-preferences",
+    peopleWriteTasks,
+  ),
+  updateViewPreferences: operation(
+    "patch /api/v1/view-preferences/{id}",
+    peopleWriteTasks,
+  ),
+  deleteViewPreferences: operation(
+    "delete /api/v1/view-preferences/{id}",
+    peopleWriteTasks,
+  ),
+  listEvents: operation("get /api/v1/events", read),
+  listWebhooks: operation("get /api/v1/webhooks", manageWebhooks),
+  createWebhook: operation("post /api/v1/webhooks", manageWebhooks),
+  getWebhook: operation("get /api/v1/webhooks/{id}", manageWebhooks),
+  updateWebhook: operation("patch /api/v1/webhooks/{id}", manageWebhooks),
+  deleteWebhook: operation("delete /api/v1/webhooks/{id}", manageWebhooks),
+  rotateWebhookSecret: operation(
+    "post /api/v1/webhooks/{id}/rotate-secret",
+    manageWebhooks,
+  ),
+  listWebhookDeliveries: operation(
+    "get /api/v1/webhooks/{id}/deliveries",
+    manageWebhooks,
+  ),
+  replayWebhook: operation("post /api/v1/webhooks/{id}/replay", manageWebhooks),
+  pingWebhook: operation("post /api/v1/webhooks/{id}/ping", manageWebhooks),
+  listProjectChatIntegrations: operation(
+    "get /api/v1/projects/{key}/chat-integrations",
+    {
+      ...writeTasks,
+      knownDeviation:
+        "The OpenAPI 403 description names tasks:write, but listing project chat integrations requires read.",
+      observedAccess: { scope: "read" },
+    },
+  ),
+  createProjectChatIntegration: operation(
+    "post /api/v1/projects/{key}/chat-integrations",
+    writeTasks,
+  ),
+  listMyChatIntegrations: operation(
+    "get /api/v1/me/chat-integrations",
+    peopleRead,
+  ),
+  createMyChatIntegration: operation(
+    "post /api/v1/me/chat-integrations",
+    peopleWriteTasks,
+  ),
+  updateChatIntegration: operation(
+    "patch /api/v1/chat-integrations/{id}",
+    writeTasks,
+  ),
+  deleteChatIntegration: operation(
+    "delete /api/v1/chat-integrations/{id}",
+    writeTasks,
+  ),
+  pingChatIntegration: operation(
+    "post /api/v1/chat-integrations/{id}/ping",
+    writeTasks,
+  ),
+  listIdentityProviderPresets: operation(
+    "get /api/v1/admin/identity-provider-presets",
+    admin,
+  ),
+  listIdentityProviders: operation(
+    "get /api/v1/admin/identity-providers",
+    admin,
+  ),
+  createIdentityProvider: operation(
+    "post /api/v1/admin/identity-providers",
+    admin,
+  ),
+  updateIdentityProvider: operation(
+    "patch /api/v1/admin/identity-providers/{id}",
+    admin,
+  ),
+  deleteIdentityProvider: operation(
+    "delete /api/v1/admin/identity-providers/{id}",
+    admin,
+  ),
+  refreshIdentityProviderMetadata: operation(
+    "post /api/v1/admin/identity-providers/{id}/refresh-metadata",
+    admin,
+  ),
+  listAuditEntries: operation("get /api/v1/audit-entries", admin),
+  listAuditEntryTypes: operation("get /api/v1/audit-entry-types", admin),
+});
+
+export type OperationId = keyof typeof accessContract;
+type RouteFor<K extends OperationId> = {
+  [R in SchemaRoute as OperationAddress<R>]: R;
+}[(typeof accessContract)[K]["operation"]] & { operationId: K };
+type ContractRoute = SchemaRoute & { operationId: OperationId };
+
+export const accessRoutes = contractRoutes.map((route): ContractRoute => {
+  const id = route.operationId;
+  if (!Object.hasOwn(accessContract, id))
+    throw new Error(`No access contract for ${id}`);
+  return { ...route, operationId: id as OperationId };
+});
+
+type Input<S> = S extends z.ZodType ? z.input<S> : never;
+type RequestOf<R> = R extends { request: infer Request } ? Request : object;
+type BodyOf<R, Media extends string> = R extends {
+  body: { content: { [K in Media]: { schema: infer Schema } } };
+}
+  ? Input<Schema>
+  : never;
+type Field<R, K extends PropertyKey> = K extends keyof R ? Input<R[K]> : never;
+type Part<K extends PropertyKey, Value> = [Value] extends [never]
+  ? { [P in K]?: never }
+  : { [P in K]: Value };
+type Fixture<R> = Part<"params", Field<R, "params">> &
+  Part<"query", Field<R, "query">> &
+  Part<"headers", Field<R, "headers">> &
+  Part<"body", BodyOf<R, "application/json">> &
+  Part<"form", BodyOf<R, "application/x-www-form-urlencoded">>;
+
+type RequestFixtures = {
+  [K in OperationId]: Fixture<RequestOf<RouteFor<K>>>;
+};
+
+type AdministrativeRoute = {
+  [K in OperationId]: (typeof accessContract)[K]["scope"] extends
+    | "admin"
+    | "webhooks:manage"
+    ? RouteFor<K>
+    : never;
+}[OperationId];
+
+export const adminRoutes = accessRoutes.filter(
+  (route): route is AdministrativeRoute => {
+    const { scope } = accessContract[route.operationId];
+    return scope === "admin" || scope === "webhooks:manage";
+  },
+);
+
+export const validBodies = {
+  listInvites: undefined,
+  createInvite: { email: "new@example.test" },
+  deleteInvite: undefined,
+  listUsers: undefined,
+  updateUser: { role: "admin" },
+  resetUserTotp: undefined,
+  getAuthPolicy: undefined,
+  updateAuthPolicy: { passwordSignIn: true },
+  getOAuthClientPolicy: undefined,
+  updateOAuthClientPolicy: { registeredClientsOnly: true },
+  listAdminOAuthClients: undefined,
+  registerAdminOAuthClient: {
+    name: "Test client",
+    redirectUris: ["https://client.example.test/callback"],
+    tokenEndpointAuthMethod: "none",
+  },
+  getAdminOAuthClient: undefined,
+  updateAdminOAuthClient: { disabled: true },
+  rotateAdminOAuthClientSecret: undefined,
+  listOAuthClientApprovals: undefined,
+  getOAuthClientApproval: undefined,
+  disableOAuthClientApproval: { disabled: true },
+  previewOAuthClientApproval: {
+    clientId: "https://client.example.test/client.json",
+  },
+  approveOAuthClientDocument: { preview: "sealed-preview" },
+  updateWorkspace: { name: "Renamed" },
+  listWebhooks: undefined,
+  createWebhook: { url: "https://services.example.test/resolay" },
+  getWebhook: undefined,
+  updateWebhook: { description: "Renamed" },
+  deleteWebhook: undefined,
+  rotateWebhookSecret: undefined,
+  listWebhookDeliveries: undefined,
+  replayWebhook: { fromSeq: 1 },
+  pingWebhook: undefined,
+  listIdentityProviderPresets: undefined,
+  listIdentityProviders: undefined,
+  createIdentityProvider: {
+    preset: "generic-oidc",
+    slug: "generic",
+    displayName: "Generic",
+    fields: {
+      issuer: "https://services.example.test/sso/",
+      clientId: "resolay-client",
+      clientSecret: "client-secret-value",
+    },
+  },
+  updateIdentityProvider: { displayName: "Renamed" },
+  refreshIdentityProviderMetadata: undefined,
+  deleteIdentityProvider: undefined,
+  listAgents: undefined,
+  createAgent: { handle: "spawned", displayName: "Spawned" },
+  getAgent: undefined,
+  updateAgent: { displayName: "Renamed" },
+  listAgentTokens: undefined,
+  revokeAgentToken: undefined,
+  rotateAgentSecret: undefined,
+  getAgentWebhook: undefined,
+  setAgentWebhook: { url: "https://services.example.test/agent" },
+  deleteAgentWebhook: undefined,
+  listAuditEntries: undefined,
+  listAuditEntryTypes: undefined,
+} satisfies {
+  [K in AdministrativeRoute["operationId"]]: RequestFixtures[K]["body"];
+};
+
+type ExcludedRoute =
+  | typeof oauthTokenRoute
+  | typeof oauthRevokeRoute
+  | typeof oauthRegisterRoute
+  | typeof oauthAuthorizeRoute
+  | typeof oauthDecisionRoute
+  | typeof mcpRoute
+  | typeof mcpReadOnlyRoute
+  | typeof mcpResourceMetadataRoute
+  | typeof mcpReadOnlyResourceMetadataRoute
+  | typeof authorizationServerMetadataRoute;
+
+export const excludedOperations = {
+  "post /oauth/token":
+    "OAuth grant exchange uses protocol credentials and errors.",
+  "post /oauth/revoke":
+    "OAuth revocation uses protocol credentials and errors.",
+  "post /oauth/register":
+    "Dynamic client registration uses OAuth policy and errors.",
+  "get /oauth/authorize": "OAuth authorization starts a browser redirect flow.",
+  "post /oauth/authorize":
+    "OAuth consent submits a browser form and redirects.",
+  "post /mcp":
+    "The MCP transport authenticates and dispatches JSON-RPC messages.",
+  "post /mcp/readonly":
+    "The read-only MCP transport applies JSON-RPC access rules.",
+  "get /.well-known/oauth-protected-resource/mcp":
+    "MCP discovery publishes protected resource metadata.",
+  "get /.well-known/oauth-protected-resource/mcp/readonly":
+    "Read-only MCP discovery publishes protected resource metadata.",
+  "get /.well-known/oauth-authorization-server":
+    "OAuth discovery publishes authorization server metadata.",
+} satisfies Record<OperationAddress<ExcludedRoute>, string>;
+
+const servicesHost = "services.example.test";
+const probeEmail = "operator@example.test";
+const projectBody = { name: "New project", key: "NEW" };
+const color = "#3273dc";
+
+export function stubAccessDns() {
+  stubLookup(servicesHost, () => [{ address: "203.0.113.10", family: 4 }]);
+}
+
+async function seedAccessResources(
+  workspace: Workspace,
+  oidc: FakeOidcProvider,
+  receiver: Receiver,
+) {
+  const { app, admin, pool } = workspace;
+  const { id: operatorId } = User.parse(
+    (await send(app, "GET", "/api/v1/me", { as: admin })).body,
+  );
+  async function create<S extends z.ZodType>(
+    path: string,
+    body: unknown,
+    schema: S,
+    as = admin,
+    method = "POST",
+    status = 201,
+  ): Promise<z.output<S>> {
+    const sent = await send(app, method, path, { as, body });
+    expect(sent.status, `${method} ${path}: ${JSON.stringify(sent.body)}`).toBe(
+      status,
+    );
+    return schema.parse(sent.body);
+  }
+
+  const member = await addUser(
+    workspace,
+    "member",
+    "member",
+    "member@example.test",
+  );
+  const agent = await addAgent(workspace, "probe-agent");
+  const managedAgent = await addAgent(workspace, "managed-agent");
+  const rotatingAgent = await addAgent(workspace, "rotating-agent");
+  const agentCredential = await agentToken(workspace, agent);
+  await agentToken(workspace, managedAgent, ["read"]);
+  const agentTokenList = await send(
+    app,
+    "GET",
+    `/api/v1/agents/${managedAgent.id}/tokens`,
+    { as: admin },
+  );
+  const [managedToken] = page(AgentToken).parse(agentTokenList.body).data;
+  if (!managedToken)
+    throw new Error("Expected a live token on the managed agent");
+
+  const project = await createProject(workspace, admin, "ACCESS");
+  await setMember(workspace, project.key, member.id);
+  await setMember(workspace, project.key, agent.id, "admin");
+  const task = await newTask(workspace, admin, {
+    projectId: project.id,
+    title: "Access task",
+  });
+  const blocker = await newTask(workspace, admin, {
+    projectId: project.id,
+    title: "Blocker",
+  });
+  const archived = await newTask(workspace, admin, {
+    projectId: project.id,
+    title: "Archived task",
+  });
+  await act(workspace, admin, "POST", `/api/v1/tasks/${archived.id}/archive`);
+  const existingBlocker = await newTask(workspace, admin, {
+    projectId: project.id,
+    title: "Existing blocker",
+  });
+  await act(workspace, admin, "POST", `/api/v1/tasks/${task.id}/dependencies`, {
+    blockerId: existingBlocker.id,
+  });
+  const comment = await commentOn(workspace, admin, task.id, "Fixture comment");
+  for (const title of ["Read", "Archive"]) {
+    await newTask(workspace, member.credentials, {
+      projectId: project.id,
+      title,
+      assigneeId: operatorId,
+    });
+  }
+  await fanOut(database(pool));
+  const [archive, inbox] = await inboxOf(workspace, admin);
+  if (!archive || !inbox)
+    throw new Error("Expected two assignment notifications");
+  const status = await addStatus(
+    workspace,
+    project.key,
+    "Access status",
+    "started",
+  );
+  const moveTo = await statusIdOf(workspace, project.key, "started");
+  const labelGroup = await create(
+    "/api/v1/label-groups",
+    { name: "Fixture group", projectId: project.id },
+    LabelGroup,
+  );
+  const label = await create(
+    "/api/v1/labels",
+    {
+      name: "Fixture label",
+      color,
+      projectId: project.id,
+      groupId: labelGroup.id,
+    },
+    Label,
+  );
+
+  const webhook = await create(
+    "/api/v1/webhooks",
+    { url: receiver.url },
+    WebhookWithSecret,
+  );
+  await create(
+    `/api/v1/agents/${managedAgent.id}/webhook`,
+    { url: receiver.url },
+    z.unknown(),
+    admin,
+    "PUT",
+  );
+  const chatBody = {
+    target: ChatTarget.parse(ChatTarget.options[0]),
+    url: receiver.url,
+  };
+  const chat = await create(
+    `/api/v1/projects/${project.key}/chat-integrations`,
+    chatBody,
+    ChatIntegration,
+  );
+
+  const pending = await create(
+    "/api/v1/invites",
+    { email: "pending@example.test" },
+    CreatedInvite,
+  );
+  const inviteToken = await invite(workspace, "accept@example.test");
+  const db = database(pool);
+  const signInToken = await issueSignInLink(db, operatorId);
+  const personalKey = await create(
+    "/api/v1/me/tokens",
+    {
+      name: "Revocable key",
+      scopes: ["read"],
+    },
+    CreatedPersonalAccessToken,
+  );
+  const callback = "https://client.example.test/callback";
+  const client = await create(
+    "/api/v1/admin/oauth-clients",
+    {
+      ...validBodies.registerAdminOAuthClient,
+      redirectUris: [callback],
+      tokenEndpointAuthMethod: "client_secret_post",
+    },
+    CreatedAdminOAuthClient,
+  );
+  const { request: consent } = await consentRequest(app, admin, client.id, {
+    redirect_uri: callback,
+  });
+  const { code, verifier } = await approvedCode(app, admin, client.id, {
+    redirect_uri: callback,
+  });
+  if (!client.clientSecret)
+    throw new Error("Expected a confidential client secret");
+  issued(
+    await exchange(app, client.id, code, verifier, {
+      redirect_uri: callback,
+      client_secret: client.clientSecret,
+    }),
+  );
+  const grants = await send(app, "GET", "/api/v1/me/oauth-grants", {
+    as: admin,
+  });
+  const [grant] = z
+    .object({ data: z.array(OAuthGrant) })
+    .parse(grants.body).data;
+  if (!grant) throw new Error("Expected a revocable OAuth grant");
+
+  const samlSlug = "saml";
+  const idp = fakeSamlIdp({
+    acsUrl: `${publicUrl.origin}/api/v1/auth/saml/${samlSlug}/acs`,
+    entityId: `${publicUrl.origin}/api/v1/auth/saml/${samlSlug}/metadata`,
+  });
+  const saml = await create(
+    "/api/v1/admin/identity-providers",
+    {
+      preset: "generic-saml",
+      slug: samlSlug,
+      displayName: "SAML provider",
+      fields: { metadata: idp.metadata() },
+    },
+    SamlIdentityProvider,
+  );
+  const oidcSlug = "oidc";
+  const oidcProvider = await create(
+    "/api/v1/admin/identity-providers",
+    {
+      preset: "generic-oidc",
+      slug: oidcSlug,
+      displayName: "OIDC provider",
+      fields: {
+        issuer: oidc.issuer,
+        clientId: oidc.clientId,
+        clientSecret: oidc.clientSecret,
+      },
+    },
+    OidcIdentityProvider,
+  );
+  const identity = one(
+    await db
+      .insert(userIdentity)
+      .values({
+        userId: operatorId,
+        providerId: oidcProvider.id,
+        subject: "access-contract-user",
+      })
+      .returning({ id: userIdentity.id }),
+  );
+
+  const view = await create(
+    "/api/v1/view-preferences",
+    {
+      type: "user",
+      viewType: "myTasks",
+      preferences: { taskGrouping: "priority" },
+    },
+    ViewPreferences,
+  );
+  await preparePushKeys(db, secretKey);
+  const vapidPublicKey = await instanceKey(workspace);
+  const otherBrowser = session(
+    await send(app, "POST", "/api/v1/auth/login", {
+      body: { email: probeEmail, password: memberPassword },
+    }),
+  );
+  const push = await subscribe(
+    workspace,
+    otherBrowser,
+    deviceOf(receiver, "seeded"),
+  );
+  const pushBody = registration(deviceOf(receiver, "probe"), vapidPublicKey);
+
+  return {
+    operatorId,
+    member,
+    managedAgent,
+    rotatingAgent,
+    agentCredential,
+    managedToken,
+    project,
+    task,
+    archived,
+    blocker,
+    existingBlocker,
+    comment,
+    inbox,
+    archive,
+    status,
+    moveTo,
+    labelGroup,
+    label,
+    webhook,
+    chat,
+    chatBody,
+    pending,
+    inviteToken,
+    signInToken,
+    personalKey,
+    grant,
+    client,
+    consent,
+    saml,
+    oidcProvider,
+    identity,
+    view,
+    push,
+    pushBody,
+  };
+}
+
+export async function accessWorkspace(
+  oidc: FakeOidcProvider,
+  receiver: Receiver,
+) {
+  const base = await setUpWorkspace();
+  const operator = await addUser(base, "operator", "admin", probeEmail);
+  const clock = { now: new Date() };
+  const workspace = {
+    ...base,
+    admin: operator.credentials,
+    app: appFor(base, { now: () => clock.now }),
+  };
+  const resources = await seedAccessResources(workspace, oidc, receiver);
+  const exact = new Map<Scope, Credentials>();
+  const missing = new Map<Scope, Credentials>();
+  for (const scope of Scope.options) {
+    exact.set(scope, await personalToken(workspace, workspace.admin, [scope]));
+    missing.set(
+      scope,
+      await personalToken(
+        workspace,
+        workspace.admin,
+        Scope.options.filter((candidate) => candidate !== scope),
+      ),
+    );
+  }
+  const approvalAdmin = exact.get("admin");
+  if (!approvalAdmin) throw new Error("Expected an admin key");
+  const clientId = new URL("/client.json", receiver.url).href;
+  const metadataReply = {
+    status: 200,
+    headers: { "cache-control": "max-age=3600" },
+    body: JSON.stringify({
+      client_id: clientId,
+      client_name: "Access contract client",
+      redirect_uris: ["https://client.example.test/callback"],
+    }),
+  };
+  receiver.respondWith([metadataReply, metadataReply]);
+  const preview = await send(
+    workspace.app,
+    "POST",
+    "/api/v1/admin/oauth-client-approvals/preview",
+    {
+      as: approvalAdmin,
+      body: { clientId },
+    },
+  );
+  expect(preview.status, JSON.stringify(preview.body)).toBe(200);
+  const document = OAuthClientDocumentPreview.parse(preview.body);
+  const approved = await send(
+    workspace.app,
+    "POST",
+    "/api/v1/admin/oauth-client-approvals",
+    {
+      as: approvalAdmin,
+      body: { preview: document.preview },
+    },
+  );
+  expect(approved.status, JSON.stringify(approved.body)).toBe(201);
+  const approval = OAuthClientApproval.parse(approved.body);
+  const enrollment = await startEnrollment(
+    workspace,
+    workspace.admin,
+    memberPassword,
+  );
+  const code = codeAt(enrollment.secret, clock.now);
+  const fixtures = requestFixtures(resources, {
+    approval,
+    document,
+    clientId,
+    enrollment,
+    code,
+  });
+  return {
+    app: workspace.app,
+    admin: workspace.admin,
+    agent: resources.agentCredential,
+    exact,
+    missing,
+    fixtures,
+    advanceTotpClock() {
+      clock.now = new Date(clock.now.getTime() + 30_000);
+      const code = codeAt(enrollment.secret, clock.now);
+      fixtures.regenerateRecoveryCodes.body.code = code;
+      fixtures.disableTotp.body.code = code;
+    },
+  };
+}
+
+function requestFixtures(
+  r: Awaited<ReturnType<typeof seedAccessResources>>,
+  {
+    approval,
+    document,
+    clientId,
+    enrollment,
+    code,
+  }: {
+    approval: OAuthClientApproval;
+    document: OAuthClientDocumentPreview;
+    clientId: string;
+    enrollment: Awaited<ReturnType<typeof startEnrollment>>;
+    code: string;
+  },
+) {
+  const key = r.project.key;
+  const ref = r.task.id;
+  const projectId = r.project.id;
+  const saml = { slug: r.saml.slug };
+  const oidc = { slug: r.oidcProvider.slug };
+  const webhook = { id: r.webhook.id };
+  const agent = { id: r.managedAgent.id };
+  const member = { id: r.member.id };
+  const chat = { id: r.chat.id };
+  const oauthClient = { id: r.client.id };
+  const invite = { token: r.inviteToken };
+  const signInLink = { token: r.signInToken };
+  const approvalParams = { id: approval.id };
+  const view = { id: r.view.id };
+
+  return {
+    getLiveness: {},
+    getReadiness: {},
+    getOpenApiDocument: {},
+    getInstance: {},
+    completeSetup: {
+      body: {
+        token: "setup-completed",
+        workspaceName: "Access",
+        admin: {
+          handle: "installer",
+          displayName: "Installer",
+          email: "installer@example.test",
+          password: memberPassword,
+        },
+      },
+    },
+    logIn: { body: { email: probeEmail, password: memberPassword } },
+    logOut: {},
+    getSignInLink: { params: signInLink },
+    signInWithLink: { params: signInLink },
+    startSingleSignOn: { params: oidc, query: {} },
+    finishSingleSignOn: { params: oidc, query: {} },
+    startSamlSignOn: { params: saml, query: {} },
+    finishSamlSignOn: { params: saml, form: { SAMLResponse: "c2FtbA==" } },
+    finishSamlIdentityLink: { params: saml },
+    getSamlServiceProviderMetadata: { params: saml },
+    getMe: {},
+    listPersonalAccessTokens: { query: {} },
+    createPersonalAccessToken: { body: { name: "New key", scopes: ["read"] } },
+    revokePersonalAccessToken: { params: { id: r.personalKey.id } },
+    listLinkedIdentities: { query: {} },
+    startIdentityLink: { params: saml },
+    unlinkIdentity: { params: { id: r.identity.id } },
+    getOAuthConsent: { query: { request: r.consent } },
+    listOAuthGrants: {},
+    revokeOAuthGrant: { params: { id: r.grant.id } },
+    getTotp: {},
+    startTotpEnrollment: { body: { password: memberPassword } },
+    enableTotp: { body: { enrollmentToken: enrollment.enrollmentToken, code } },
+    disableTotp: { body: { code } },
+    regenerateRecoveryCodes: { body: { code } },
+    listInvites: { query: {} },
+    createInvite: { body: validBodies.createInvite },
+    deleteInvite: { params: { id: r.pending.id } },
+    getInvite: { params: invite },
+    acceptInvite: {
+      params: invite,
+      body: {
+        handle: "invited",
+        displayName: "Invited",
+        password: memberPassword,
+      },
+    },
+    listUsers: { query: {} },
+    updateUser: { params: member, body: validBodies.updateUser },
+    resetUserTotp: { params: member },
+    getAuthPolicy: {},
+    updateAuthPolicy: { body: validBodies.updateAuthPolicy },
+    approveOAuthClientDocument: { body: { preview: document.preview } },
+    disableOAuthClientApproval: {
+      params: approvalParams,
+      body: validBodies.disableOAuthClientApproval,
+    },
+    getOAuthClientApproval: { params: approvalParams },
+    listOAuthClientApprovals: { query: {} },
+    previewOAuthClientApproval: { body: { clientId } },
+    getOAuthClientPolicy: {},
+    updateOAuthClientPolicy: { body: validBodies.updateOAuthClientPolicy },
+    listAdminOAuthClients: { query: {} },
+    registerAdminOAuthClient: { body: validBodies.registerAdminOAuthClient },
+    getAdminOAuthClient: { params: oauthClient },
+    updateAdminOAuthClient: {
+      params: oauthClient,
+      body: validBodies.updateAdminOAuthClient,
+    },
+    rotateAdminOAuthClientSecret: { params: oauthClient },
+    getWorkspace: {},
+    updateWorkspace: { body: validBodies.updateWorkspace },
+    listAgents: { query: {} },
+    createAgent: { body: validBodies.createAgent },
+    getAgent: { params: agent },
+    updateAgent: { params: agent, body: validBodies.updateAgent },
+    rotateAgentSecret: { params: { id: r.rotatingAgent.id } },
+    listAgentTokens: { params: agent, query: {} },
+    revokeAgentToken: { params: { ...agent, tokenId: r.managedToken.id } },
+    getAgentWebhook: { params: agent },
+    setAgentWebhook: { params: agent, body: validBodies.setAgentWebhook },
+    deleteAgentWebhook: { params: agent },
+    listActors: { query: {} },
+    getActor: { params: member },
+    listProjects: { query: {} },
+    createProject: { body: projectBody },
+    getProject: { params: { key } },
+    updateProject: {
+      params: { key },
+      body: { name: "Renamed access project" },
+    },
+    listProjectMembers: { params: { key }, query: {} },
+    setProjectMember: {
+      params: { key, actorId: r.member.id },
+      body: { role: "member" },
+    },
+    removeProjectMember: { params: { key, actorId: r.member.id } },
+    listStatuses: { params: { key } },
+    createStatus: {
+      params: { key },
+      body: { name: "Probe status", color, type: "started" },
+    },
+    updateStatus: {
+      params: { id: r.status.id },
+      body: { name: "Renamed status" },
+    },
+    deleteStatus: { params: { id: r.status.id }, query: { moveTo: r.moveTo } },
+    listLabelGroups: { query: {} },
+    createLabelGroup: { body: { name: "Probe group", projectId } },
+    updateLabelGroup: {
+      params: { id: r.labelGroup.id },
+      body: { name: "Renamed group" },
+    },
+    listLabels: { query: {} },
+    createLabel: { body: { name: "Probe label", projectId, color } },
+    updateLabel: {
+      params: { id: r.label.id },
+      body: { name: "Renamed label" },
+    },
+    deleteLabel: { params: { id: r.label.id } },
+    listTasks: { query: {} },
+    createTask: { headers: {}, body: { title: "Probe task", projectId } },
+    getTask: { params: { ref }, query: {} },
+    updateTask: {
+      params: { ref },
+      headers: {},
+      body: { title: "Renamed task" },
+    },
+    archiveTask: { params: { ref }, headers: {} },
+    restoreTask: { params: { ref: r.archived.id }, headers: {} },
+    createDependency: {
+      params: { ref },
+      headers: {},
+      body: { blockerId: r.blocker.id },
+    },
+    deleteDependency: {
+      params: { ref, blockerRef: r.existingBlocker.id },
+      headers: {},
+    },
+    getTaskTimeline: { params: { ref }, query: {} },
+    getTaskGraph: { params: { ref }, query: {} },
+    listComments: { params: { ref }, query: {} },
+    createComment: {
+      params: { ref },
+      headers: {},
+      body: { body: "Probe comment" },
+    },
+    updateComment: {
+      params: { id: r.comment.id },
+      body: { body: "Revised comment" },
+    },
+    deleteComment: { params: { id: r.comment.id } },
+    listTaskSubscribers: { params: { ref }, query: {} },
+    subscribeToTask: { params: { ref, userId: r.operatorId } },
+    unsubscribeFromTask: { params: { ref, userId: r.operatorId } },
+    listNotifications: { query: {} },
+    updateNotification: { params: { id: r.inbox.id }, body: { read: true } },
+    archiveNotification: { params: { id: r.archive.id } },
+    readAllNotifications: { body: { upToId: r.inbox.id } },
+    archiveReadNotifications: { body: { upToId: r.inbox.id } },
+    getNotificationSettings: {},
+    updateNotificationSettings: {
+      body: { notificationChannelPreferences: { email: true } },
+    },
+    unsubscribeFromEmail: {
+      query: { token: emailUnsubscribeToken(secretKey, r.operatorId) },
+    },
+    listPushSubscriptions: { query: {} },
+    createPushSubscription: { body: r.pushBody },
+    deletePushSubscription: { params: { id: r.push.id } },
+    testPushSubscriptions: {},
+    listViewPreferences: { query: { viewType: "myTasks" } },
+    createViewPreferences: {
+      body: {
+        type: "user",
+        viewType: "myTasksCreatedByMe",
+        preferences: { taskGrouping: "priority" },
+      },
+    },
+    updateViewPreferences: {
+      params: view,
+      body: { preferences: { taskGrouping: "none" } },
+    },
+    deleteViewPreferences: { params: view },
+    listEvents: { query: {} },
+    listWebhooks: { query: {} },
+    createWebhook: { body: validBodies.createWebhook },
+    getWebhook: { params: webhook },
+    updateWebhook: { params: webhook, body: validBodies.updateWebhook },
+    deleteWebhook: { params: webhook },
+    rotateWebhookSecret: { params: webhook },
+    listWebhookDeliveries: { params: webhook, query: {} },
+    replayWebhook: { params: webhook, body: validBodies.replayWebhook },
+    pingWebhook: { params: webhook },
+    listProjectChatIntegrations: { params: { key }, query: {} },
+    createProjectChatIntegration: { params: { key }, body: r.chatBody },
+    listMyChatIntegrations: { query: {} },
+    createMyChatIntegration: { body: { ...r.chatBody, mentions: true } },
+    updateChatIntegration: { params: chat, body: { types: ["task.assigned"] } },
+    deleteChatIntegration: { params: chat },
+    pingChatIntegration: { params: chat },
+    listIdentityProviderPresets: {},
+    listIdentityProviders: { query: {} },
+    createIdentityProvider: { body: validBodies.createIdentityProvider },
+    updateIdentityProvider: {
+      params: { id: r.saml.id },
+      body: validBodies.updateIdentityProvider,
+    },
+    refreshIdentityProviderMetadata: { params: { id: r.saml.id } },
+    deleteIdentityProvider: { params: { id: r.oidcProvider.id } },
+    listAuditEntries: { query: {} },
+    listAuditEntryTypes: {},
+  } satisfies RequestFixtures;
+}
+
+export type ProbeKind =
+  | "anonymous"
+  | "missing scope"
+  | "personal key"
+  | "agent"
+  | "MCP"
+  | "allowed";
+type Outcome = { status: number; type?: string };
+export type Observation = Outcome & { caller: ProbeKind };
+
+export function accessViolations(
+  access: Access,
+  observed: Observation,
+): string[] {
+  const { caller, status, type } = observed;
+  const sessionOnly = expectedRuntimeAccess(access).credentials === "session";
+  let requiredProblem: [number, ProblemSlug] | undefined;
+  switch (caller) {
+    case "anonymous":
+      if (access.credentials !== "none")
+        requiredProblem = [401, "unauthenticated"];
+      break;
+    case "missing scope":
+      requiredProblem = [403, sessionOnly ? "session-required" : "forbidden"];
+      break;
+    case "personal key":
+      requiredProblem = [403, "session-required"];
+      break;
+    case "agent":
+      requiredProblem = [403, sessionOnly ? "session-required" : "humans-only"];
+      break;
+    case "MCP":
+      requiredProblem = [403, "forbidden"];
+      break;
+    case "allowed":
+      break;
+  }
+
+  const received = `${caller}: got ${status}${type ? ` ${type}` : ""}`;
+  if (requiredProblem) {
+    const [expectedStatus, slug] = requiredProblem;
+    return status === expectedStatus && type === problemType(slug)
+      ? []
+      : [`${received}, expected ${expectedStatus} ${slug}`];
+  }
+  const authorizationProblems: readonly string[] = (
+    ["forbidden", "session-required", "humans-only"] as const
+  ).map(problemType);
+  if (
+    status === 401 ||
+    (status === 403 && authorizationProblems.includes(type ?? ""))
+  ) {
+    return [`${received}, expected access`];
+  }
+  if (
+    (caller === "allowed" && status >= 400) ||
+    status >= 500 ||
+    status === 429 ||
+    type === problemType("validation")
+  ) {
+    return [`${received}, expected a valid request to reach the operation`];
+  }
+  return [];
+}
