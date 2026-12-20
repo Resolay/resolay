@@ -13,6 +13,8 @@ import {
   type FocusStop,
   moveFocusTo,
   tabbableControls,
+  tabPressAfter,
+  tabPressesSeen,
 } from "./acceptance/keyboard.ts";
 import {
   openPageAs,
@@ -34,7 +36,11 @@ type TabScope = { kind: "page" } | { kind: "dialog"; name: string };
 
 type Walk = {
   stops: FocusStop[];
-  ended: "left the page" | "came back to where it started";
+  ended:
+    | "left the page"
+    | "came back to where it started"
+    | "left nothing focused after the page cancelled the key"
+    | "left nothing focused after a key the page hid from the check";
 };
 
 function path(stops: FocusStop[]): string[] {
@@ -160,9 +166,21 @@ class KeyboardOnly {
     const start = await this.#page.evaluate(activeFocusStop);
     const stops = start.id === null ? [] : [start];
     for (let press = 0; press < limit; press++) {
+      const seen = await this.#page.evaluate(tabPressesSeen);
       await this.press(key);
       const stop = await this.#page.evaluate(activeFocusStop);
-      if (stop.id === null) return { stops, ended: "left the page" };
+      if (stop.id === null) {
+        const boundary = await this.#page.evaluate(tabPressAfter, seen);
+        return {
+          stops,
+          ended:
+            boundary === "done"
+              ? "left the page"
+              : boundary === "cancelled"
+                ? "left nothing focused after the page cancelled the key"
+                : "left nothing focused after a key the page hid from the check",
+        };
+      }
       if (stop.id === stops[0]?.id) {
         return { stops, ended: "came back to where it started" };
       }
@@ -787,24 +805,53 @@ function pageTrapping(key: "Tab" | "Shift+Tab" | "nothing"): string {
   `;
 }
 
-test("the page Tab walk passes a page that Tab and Shift+Tab move out of, and fails a page that traps Tab or Shift+Tab, naming the key", async ({
+function pageBlurringAtItsEdge(key: "Tab" | "Shift+Tab"): string {
+  return `
+    <title>Three buttons</title>
+    <button>One</button><button>Two</button><button>Three</button>
+    <script>
+      addEventListener("keydown", (event) => {
+        if (event.key !== "Tab") return;
+        const buttons = [...document.querySelectorAll("button")];
+        if (document.activeElement === document.body) {
+          event.preventDefault();
+          buttons.at(event.shiftKey ? -1 : 0).focus();
+          return;
+        }
+        if ((event.shiftKey ? "Shift+Tab" : "Tab") !== ${JSON.stringify(key)}) return;
+        if (document.activeElement !== buttons.at(event.shiftKey ? 0 : -1)) return;
+        event.preventDefault();
+        document.activeElement.blur();
+      });
+    </script>
+  `;
+}
+
+test("the page Tab walk passes a page that Tab and Shift+Tab move out of, and fails a page that traps Tab or Shift+Tab, or that cancels either at its edge, leaves nothing focused and takes the next key back in, naming the key", async ({
   page,
 }) => {
   const keys = new KeyboardOnly(page);
-  const show = async (trapped: Parameters<typeof pageTrapping>[0]) => {
+  const show = async (content: string) => {
     await page.goto("about:blank");
-    await page.setContent(pageTrapping(trapped));
+    await page.setContent(content);
   };
-  await show("nothing");
+  await show(pageTrapping("nothing"));
   await keys.expectTabOrder({ kind: "page" });
-  await show("Tab");
-  await expect(keys.expectTabOrder({ kind: "page" })).rejects.toThrow(
-    "Tab moves out of the page past its last control",
-  );
-  await show("Shift+Tab");
-  await expect(keys.expectTabOrder({ kind: "page" })).rejects.toThrow(
-    "Shift+Tab moves out of the page past its first control",
-  );
+  for (const content of [pageTrapping("Tab"), pageBlurringAtItsEdge("Tab")]) {
+    await show(content);
+    await expect(keys.expectTabOrder({ kind: "page" })).rejects.toThrow(
+      "Tab moves out of the page past its last control",
+    );
+  }
+  for (const content of [
+    pageTrapping("Shift+Tab"),
+    pageBlurringAtItsEdge("Shift+Tab"),
+  ]) {
+    await show(content);
+    await expect(keys.expectTabOrder({ kind: "page" })).rejects.toThrow(
+      "Shift+Tab moves out of the page past its first control",
+    );
+  }
 });
 
 test("the page Tab walk fails a page whose controls show focus when Tab reaches them but not when Shift+Tab does", async ({
