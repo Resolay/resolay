@@ -18,7 +18,7 @@ export type ClientRef =
   | { kind: "registered"; id: string }
   | { kind: "document"; url: string };
 
-export type SecretMethod = "client_secret_basic" | "client_secret_post";
+type SecretMethod = "client_secret_basic" | "client_secret_post";
 
 export type OAuthClient = {
   id: string;
@@ -34,7 +34,7 @@ export type ClientPresentation =
   | { clientId: string; via: "basic"; secret: string }
   | { clientId: string; via: "post"; secret: string | null };
 
-export const documentFetchLimits = {
+const documentFetchLimits = {
   timeoutMs: 5000,
   maxResponseBytes: 64 * 1024,
 };
@@ -59,10 +59,6 @@ export function clientRefOf(value: string): ClientRef | null {
     url.username === "" &&
     url.password === "";
   return document ? { kind: "document", url: value } : null;
-}
-
-export function clientIdOf(ref: ClientRef): string {
-  return ref.kind === "registered" ? ref.id : ref.url;
 }
 
 export function authenticates(

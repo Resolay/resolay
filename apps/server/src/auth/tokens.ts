@@ -27,7 +27,7 @@ import { base62Length, randomBase62, sha256 } from "./secrets.ts";
 export const personalTokenPrefix = "rsp_";
 export const accessTokenPrefix = "rso_";
 export const clientSecretPrefix = "rss_";
-export const refreshTokenPrefix = "rsr_";
+const refreshTokenPrefix = "rsr_";
 
 export const accessTokenLifetimeDays = 30;
 export const liveTokensPerAgent = 1000;

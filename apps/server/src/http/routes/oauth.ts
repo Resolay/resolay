@@ -44,7 +44,6 @@ import {
   authenticates,
   type ClientPresentation,
   type ClientRef,
-  clientIdOf,
   fetchClientDocument,
   findClient,
   type OAuthClient,
@@ -508,7 +507,10 @@ export function registerOAuthRoutes(
   };
 
   const resolveClient = async (ref: ClientRef): Promise<OAuthClient | null> => {
-    const known = await findClient(db, clientIdOf(ref));
+    const known = await findClient(
+      db,
+      ref.kind === "registered" ? ref.id : ref.url,
+    );
     if (
       ref.kind === "registered" ||
       (known?.kind === "document" && known.fresh)

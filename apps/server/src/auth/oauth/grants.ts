@@ -34,7 +34,7 @@ import {
   refreshTokenLifetimeDays,
 } from "./refresh.ts";
 
-export const codeLifetimeMinutes = 10;
+const codeLifetimeMinutes = 10;
 export const accessTokenLifetimeSeconds = 24 * 60 * 60;
 
 export type Grant = {
@@ -50,7 +50,7 @@ export type IssuedPair = {
   refreshToken: RefreshToken;
 };
 
-export type SpentCode = {
+type SpentCode = {
   grant: Grant;
   redirectUri: string;
   codeChallenge: string;
@@ -58,7 +58,7 @@ export type SpentCode = {
   personActive: boolean;
 };
 
-export type LockedRefresh = {
+type LockedRefresh = {
   hash: Buffer;
   grant: Grant;
   presented: PresentedRefresh;
@@ -302,7 +302,7 @@ export async function grantOfToken(
   return row ? grantOf(row) : null;
 }
 
-export const unusedRegisteredClientDays = 30;
+const unusedRegisteredClientDays = 30;
 
 export async function pruneOAuthSignIn(db: Queryable): Promise<void> {
   await db.delete(oauthCode).where(lte(oauthCode.expiresAt, sql`now()`));

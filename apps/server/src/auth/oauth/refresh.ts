@@ -1,5 +1,5 @@
 export const refreshTokenLifetimeDays = 25;
-export const refreshRetryMinutes = 30;
+const refreshRetryMinutes = 30;
 
 export type PresentedRefresh = {
   clientId: string;

@@ -1,4 +1,4 @@
-export type RedirectUriKind = "https" | "loopback" | "private-use";
+type RedirectUriKind = "https" | "loopback" | "private-use";
 
 export type RedirectTarget = { kind: RedirectUriKind; host: string };
 
