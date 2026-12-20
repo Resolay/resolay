@@ -1,8 +1,13 @@
 import { randomBytes } from "node:crypto";
 import {
+  createCommentRoute,
   createProjectRoute,
   createStatusRoute,
   createTaskRoute,
+  listNotificationsRoute,
+  type Notification,
+  setProjectMemberRoute,
+  updateNotificationRoute,
 } from "@resolay/schema";
 import {
   openPageAs,
@@ -12,7 +17,9 @@ import {
   zoomedWindows,
 } from "./acceptance/screens.ts";
 import { seedAcceptanceWorld, type World } from "./acceptance/world.ts";
-import { newReader, workspace } from "./people.ts";
+import { signedInApi } from "./api.ts";
+import { passphrases } from "./passphrases.ts";
+import { joinByInvite, newReader, workspace } from "./people.ts";
 import { expect, type Locator, test } from "./test.ts";
 
 let world: World;
@@ -375,6 +382,181 @@ test("at 390 pixels an Inbox notification's link reads its title, activity, iden
     }).toPass();
   });
 });
+
+type TextBox = { label: string; node: number } & Box;
+
+type Box = { left: number; right: number; top: number; bottom: number };
+
+function shownTextBoxes(row: Element): { row: Box; texts: TextBox[] } {
+  const visibleOf = (box: Box, from: Element | null): Box => {
+    const visible = { ...box };
+    for (
+      let clipper = from;
+      clipper !== null && clipper !== row.parentElement;
+      clipper = clipper.parentElement
+    ) {
+      const style = getComputedStyle(clipper);
+      const clip = clipper.getBoundingClientRect();
+      if (style.overflowX !== "visible") {
+        visible.left = Math.max(visible.left, clip.left);
+        visible.right = Math.min(visible.right, clip.right);
+      }
+      if (style.overflowY !== "visible") {
+        visible.top = Math.max(visible.top, clip.top);
+        visible.bottom = Math.min(visible.bottom, clip.bottom);
+      }
+    }
+    return visible;
+  };
+  const texts: TextBox[] = [];
+  const walker = document.createTreeWalker(row, NodeFilter.SHOW_TEXT);
+  let index = 0;
+  for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+    const label = node.textContent?.trim() ?? "";
+    index++;
+    if (label === "") continue;
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    for (const line of range.getClientRects()) {
+      const shown = visibleOf(
+        {
+          left: line.left,
+          right: line.right,
+          top: line.top,
+          bottom: line.bottom,
+        },
+        node.parentElement,
+      );
+      if (shown.right - shown.left > 1 && shown.bottom - shown.top > 1) {
+        texts.push({ label, node: index, ...shown });
+      }
+    }
+  }
+  const { left, right, top, bottom } = row.getBoundingClientRect();
+  return { row: { left, right, top, bottom }, texts };
+}
+
+function overlapsAndSpills({ row, texts }: ReturnType<typeof shownTextBoxes>) {
+  const tolerance = 1;
+  const spills = texts
+    .filter(
+      (text) =>
+        text.left < row.left - tolerance ||
+        text.right > row.right + tolerance ||
+        text.top < row.top - tolerance ||
+        text.bottom > row.bottom + tolerance,
+    )
+    .map((text) => `${text.label} leaves the row`);
+  const overlaps = texts.flatMap((text, index) =>
+    texts
+      .slice(index + 1)
+      .filter(
+        (other) =>
+          other.node !== text.node &&
+          Math.min(text.right, other.right) - Math.max(text.left, other.left) >
+            tolerance &&
+          Math.min(text.bottom, other.bottom) - Math.max(text.top, other.top) >
+            tolerance,
+      )
+      .map((other) => `${text.label} overlaps ${other.label}`),
+  );
+  return [...spills, ...overlaps];
+}
+
+for (const width of [768, 1440, 390]) {
+  test(`at ${width} pixels wide with Show snoozed on, a snoozed Inbox notification of a long comment that mentions you shows its title, activity, snooze date, identifier and date without any text overlapping another or leaving the row`, async ({
+    browser,
+  }) => {
+    const { api, project } = await workspace();
+    const member = await newReader(api, project);
+    const suffix = randomBytes(3).toString("hex");
+    const commenter = {
+      displayName: `Maximiliana Fairweather-Montgomery ${suffix}`,
+      handle: `maximiliana-${suffix}`,
+      email: `maximiliana-${suffix}@example.test`,
+      password: passphrases.reader,
+      role: "member",
+    } as const;
+    const commenterId = (await joinByInvite(api, commenter)).id;
+    await api.request(setProjectMemberRoute, {
+      params: { key: project.key, actorId: commenterId },
+      body: { role: "member" },
+    });
+    const title = `Move every product image to the new CDN before the cutover ${suffix}`;
+    const { task } = await api.request(createTaskRoute, {
+      body: { projectId: project.id, title },
+    });
+    await (await signedInApi(commenter)).request(createCommentRoute, {
+      params: { ref: task.identifier },
+      body: {
+        body: `@${member.user.handle} could you check whether the hero images on the pricing, checkout and onboarding pages still load from the old bucket before the cutover on Friday morning?`,
+      },
+    });
+    let mention: Notification | undefined;
+    await expect
+      .poll(
+        async () => {
+          mention = (
+            await member.api.requestAll(listNotificationsRoute, {
+              query: { limit: 200 },
+            })
+          ).find((item) => item.task.identifier === task.identifier);
+          return mention?.comment?.excerpt ?? null;
+        },
+        { timeout: 15_000 },
+      )
+      .not.toBeNull();
+    if (mention === undefined) throw new Error("The mention is in the Inbox");
+    await member.api.request(updateNotificationRoute, {
+      params: { id: mention.id },
+      body: {
+        snoozedUntilAt: new Date(
+          Date.now() + 3 * 24 * 60 * 60 * 1000,
+        ).toISOString(),
+      },
+    });
+
+    const { context, page } = await openPageAs(
+      browser,
+      {
+        viewport: { width, height: 900 },
+        deviceScaleFactor: 1,
+        colorScheme: "light",
+      },
+      member.credentials,
+    );
+    try {
+      await page.goto("/inbox");
+      const list = page.getByRole("list", { name: "Notifications" });
+      const row = list.getByRole("link", { name: title });
+      await expect(
+        page.getByRole("heading", { name: "Inbox", level: 1 }),
+      ).toBeVisible();
+      await page.getByRole("checkbox", { name: "Show snoozed" }).check();
+      await expect(row).toBeVisible();
+      await expect(row).toContainText(commenter.displayName);
+      await expect(row).toContainText("Snoozed until");
+      await expect(row).toContainText(task.identifier);
+      await page.evaluate("document.fonts.ready.then(() => true)");
+      await expect(async () => {
+        const shown = await row.evaluate(shownTextBoxes);
+        expect(
+          shown.texts.map(({ label }) => label),
+          "the row shows its title, activity, snooze date, identifier and date",
+        ).toEqual(
+          expect.arrayContaining([
+            expect.stringContaining(commenter.displayName),
+            "Snoozed until",
+            task.identifier,
+          ]),
+        );
+        expect(overlapsAndSpills(shown)).toEqual([]);
+      }).toPass();
+    } finally {
+      await context.close();
+    }
+  });
+}
 
 function accentOf(element: Element) {
   const canvas = document.createElement("canvas");

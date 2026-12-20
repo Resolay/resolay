@@ -250,24 +250,24 @@ function InboxRow({
             </>
           ) : null}
         </span>
-        <span className="flex min-w-0 flex-1 flex-col gap-0.5 md:flex-row md:items-baseline md:gap-3">
-          <span className="grid min-w-0 flex-1 gap-0.5">
-            <span className={`min-w-0 truncate ${unread ? "font-medium" : ""}`}>
-              {item.task.title}
-            </span>
-            <span className="flex min-w-0 items-baseline gap-2 text-ink-muted">
-              <span className="shrink-0">{inboxSentence(item)}</span>
-              <span className="min-w-0 flex-1 truncate">
-                {item.comment?.excerpt}
-              </span>
-              {item.snoozedUntilAt === null ? null : (
-                <span className="shrink-0 text-xs">
-                  Snoozed until <When at={item.snoozedUntilAt} />
-                </span>
-              )}
-            </span>
+        <span className="flex min-w-0 flex-1 flex-col gap-0.5 md:grid md:grid-cols-[minmax(0,1fr)_auto] md:items-baseline md:gap-x-3">
+          <span className={`min-w-0 truncate ${unread ? "font-medium" : ""}`}>
+            {item.task.title}
           </span>
-          <span className="flex shrink-0 items-baseline gap-3">
+          <span className="flex min-w-0 flex-wrap items-baseline gap-x-2 text-ink-muted [overflow-wrap:anywhere] md:col-span-2 md:row-start-2">
+            <span>{inboxSentence(item)}</span>
+            {item.comment?.excerpt ? (
+              <span className="min-w-0 grow basis-32 truncate">
+                {item.comment.excerpt}
+              </span>
+            ) : null}
+            {item.snoozedUntilAt === null ? null : (
+              <span className="text-xs">
+                Snoozed until <When at={item.snoozedUntilAt} />
+              </span>
+            )}
+          </span>
+          <span className="flex shrink-0 items-baseline gap-3 md:col-start-2 md:row-start-1">
             <span className="font-mono text-xs text-ink-muted">
               {item.task.identifier}
             </span>
