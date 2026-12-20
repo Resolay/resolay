@@ -64,6 +64,8 @@ describe("shellKeyOf", () => {
     '[contenteditable="true"]',
     '[role="menu"]',
     '[role="dialog"]',
+    '[role="toolbar"]',
+    "[data-link-popover]",
   ])("keys typed inside %s belong to that control", (selector) => {
     const target = inside(selector);
     expect(shellKeyOf(press("c", { target }), on)).toBeNull();

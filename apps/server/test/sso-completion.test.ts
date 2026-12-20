@@ -1,7 +1,15 @@
-import { Email, Handle, OidcIdentityProvider, Problem } from "@resolay/schema";
+import {
+  ActorId,
+  Email,
+  Handle,
+  IdentityProviderId,
+  OidcIdentityProvider,
+  Problem,
+} from "@resolay/schema";
 import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
-import { endSession } from "../src/auth/sessions.ts";
+import { endSession, sessionHashOf } from "../src/auth/sessions.ts";
+import { completeSso, type SsoRequest } from "../src/auth/sso/sign-in.ts";
 import { database, one, type Transaction } from "../src/db/client.ts";
 import { deactivateActor } from "../src/db/deactivation.ts";
 import { lockIdentitySubject, lockUserAccount } from "../src/db/locks.ts";
@@ -123,6 +131,11 @@ const holdProviderRow = (workspace: OidcWorkspace) => (tx: Transaction) =>
     .from(identityProvider)
     .where(eq(identityProvider.id, workspace.providerId))
     .for("update");
+
+function sessionIdOf(credentials: Credentials): string {
+  if (credentials.kind !== "session") throw new Error("Not a session");
+  return credentials.sessionId;
+}
 
 function expireDuringWait(
   table: "invite" | "sso_flow" | "web_session",
@@ -544,28 +557,120 @@ describe("SSO completion refuses what changed while it waited", () => {
     expect(await storedRows(workspace)).toEqual(before);
   });
 
-  test("an invite that expires while the account it creates waits for a handle another transaction holds is not accepted", async () => {
+  test("an invite that expires while the new account's identity waits for another transaction's insert of that identity is not accepted", async () => {
     const workspace = await workspaceWithOidc(false);
+    const mia = await addUser(workspace, "mia");
     await invite(workspace, nora.email, "admin");
     const before = await storedRows(workspace);
     await workspace.pool.query(
-      "UPDATE invite SET expires_at = clock_timestamp() + interval '2 seconds'",
+      "UPDATE invite SET expires_at = clock_timestamp() + interval '2 seconds' WHERE email = $1",
+      [nora.email],
     );
     const finish = await authorizedAtProvider(workspace.app);
-    const attempt = await requestDuringChange(workspace, {
-      lock: (tx) =>
-        tx.execute(
-          sql`INSERT INTO actor (kind, handle, display_name) VALUES ('human', 'nora', 'Placeholder')`,
-        ),
-      request: finish,
-      beforeCommit: (tx) =>
-        tx.execute(
-          sql`SELECT pg_sleep(GREATEST(0, EXTRACT(EPOCH FROM (SELECT expires_at FROM invite) - clock_timestamp()) + 0.1))`,
-        ),
-    });
-    expectDenied(attempt, "invite-required");
+    const holder = await workspace.pool.connect();
+    const attempts: Promise<RoundTrip>[] = [];
+    try {
+      await holder.query("BEGIN");
+      await holder.query(
+        "INSERT INTO user_identity (user_id, provider_id, subject) VALUES ($1, $2, $3)",
+        [mia.id, workspace.providerId, nora.sub],
+      );
+      attempts.push(finish());
+      await waitersOnLocks(workspace.pool, 1);
+      await holder.query(
+        "SELECT pg_sleep(GREATEST(0, EXTRACT(EPOCH FROM (SELECT expires_at FROM invite WHERE email = $1) - clock_timestamp()) + 0.1))",
+        [nora.email],
+      );
+    } finally {
+      await holder.query("ROLLBACK");
+      holder.release();
+      await Promise.allSettled(attempts);
+    }
+    expectDenied(one(await Promise.all(attempts)), "invite-required");
     expect(await storedRows(workspace)).toEqual(before);
-    expect(await count(workspace, "invite WHERE accepted_at IS NULL")).toBe(1);
+    expect(
+      await count(
+        workspace,
+        `invite WHERE accepted_at IS NULL AND email = '${nora.email}'`,
+      ),
+    ).toBe(1);
+  });
+
+  test("an identity that first appears under the lock beside a new owner of the asserted email, and is unlinked before the retry, is not linked again by the retry", async () => {
+    const workspace = await workspaceWithOidc();
+    const mia = await addUser(workspace, "mia");
+    const { rows } = await workspace.pool.query<{ issuer: string }>(
+      "SELECT config->>'issuer' AS issuer FROM identity_provider WHERE id = $1",
+      [workspace.providerId],
+    );
+    const request: SsoRequest = {
+      provider: {
+        id: IdentityProviderId.parse(workspace.providerId),
+        issuer: one(rows).issuer,
+      },
+      flowId: null,
+      claims: {
+        subject: nora.sub,
+        email: Email.parse(nora.email),
+        emailVerified: true,
+        name: null,
+        username: null,
+        groups: [],
+      },
+      intent: {
+        kind: "link",
+        userId: ActorId.parse(mia.id),
+        sessionHash: sessionHashOf(sessionIdOf(mia.credentials)),
+      },
+      client: { ip: null, userAgent: null },
+    };
+    const outcome = await requestDuringChange(workspace, {
+      lock: (tx) => lockIdentitySubject(tx, workspace.providerId, nora.sub),
+      request: () =>
+        completeSso(database(workspace.pool), request, async () => {
+          await workspace.pool.query(
+            "DELETE FROM user_identity WHERE user_id = $1",
+            [mia.id],
+          );
+        }),
+      beforeCommit: async (tx) => {
+        await tx.insert(userIdentity).values({
+          userId: mia.id,
+          providerId: workspace.providerId,
+          subject: nora.sub,
+        });
+        await createUser(tx, {
+          email: Email.parse(nora.email),
+          handle: Handle.parse("nora"),
+          displayName: "Nora",
+          role: "member",
+          passwordHash: null,
+          breakGlass: false,
+        });
+      },
+    });
+    expect(outcome).toEqual({ outcome: "denied", reason: "response-refused" });
+    expect(await count(workspace, "user_identity")).toBe(0);
+  });
+
+  test("a callback refused because its provider is disabled cannot be replayed after the provider is enabled again", async () => {
+    const workspace = await workspaceWithOidc();
+    const before = await storedRows(workspace);
+    const setEnabled = async (enabled: boolean) => {
+      const sent = await send(
+        workspace.app,
+        "PATCH",
+        `/api/v1/admin/identity-providers/${workspace.providerId}`,
+        { as: workspace.admin, body: { enabled } },
+      );
+      expect(sent.status).toBe(200);
+    };
+    const finish = await authorizedAtProvider(workspace.app);
+    await setEnabled(false);
+    expectDenied(await finish(), "provider-disabled");
+    await setEnabled(true);
+    expectFlowRefused(await finish());
+    expect(await storedRows(workspace)).toEqual(before);
   });
 
   test("an unlink that commits while a link of the same identity waits is not undone", async () => {

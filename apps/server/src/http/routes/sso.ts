@@ -22,7 +22,7 @@ import {
   holdPasswordSignIn,
   lockSignInPaths,
 } from "../../auth/sign-in-paths.ts";
-import { recordFlow, SsoFlowId } from "../../auth/sso/flows.ts";
+import { discardFlow, recordFlow, SsoFlowId } from "../../auth/sso/flows.ts";
 import {
   authorizationRequest,
   claimsOfCallback,
@@ -281,7 +281,10 @@ export function registerSsoRoutes(
     if (attempt.kind === "link" && attempt.session === "changed") {
       return refuseAttempt("session-changed");
     }
-    if (!provider) return refuseAttempt("provider-disabled");
+    if (!provider) {
+      await discardFlow(db, flow.flowId);
+      return refuseAttempt("provider-disabled");
+    }
     const providerFailed = async (
       error: string,
       signInProblem: "sso-provider-unavailable" | "sso-failed",
