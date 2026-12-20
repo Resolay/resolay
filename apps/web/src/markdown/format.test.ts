@@ -38,6 +38,20 @@ describe("typed text that looks like Markdown syntax", () => {
 const loadAndSave = (markdown: string) =>
   serializeMarkdown(parseMarkdown(markdown));
 
+test.each([
+  ["<https://example.test/a_b_c>", "<https://example.test/a_b_c>"],
+  [
+    "see https://example.test/a_b_c now",
+    "see <https://example.test/a_b_c> now",
+  ],
+  [
+    "[https://example.test/x_y](https://example.test/x_y)",
+    "<https://example.test/x_y>",
+  ],
+])("%s", (markdown, expected) => {
+  expect(loadAndSave(markdown)).toBe(expected);
+});
+
 describe("every corpus file", () => {
   test.each(corpus)(
     "%s reaches a fixed point after one load and save",

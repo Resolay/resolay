@@ -154,14 +154,21 @@ const separator: Record<string, string> = {
 
 const entityOrAutolinkStart =
   /&(?=#?[0-9A-Za-z]+;)|<(?=[A-Za-z][\w+.-]*:|[^\s<>@]+@)/g;
+const defaultLink = defaultMarkdownSerializer.marks.link;
+const defaultText = defaultMarkdownSerializer.nodes.text;
+if (defaultLink === undefined || defaultText === undefined) {
+  throw new Error(
+    "Default Markdown serializer is missing link or text support.",
+  );
+}
 
 const serializer: MarkdownSerializer = new MarkdownSerializer(
   {
     ...defaultMarkdownSerializer.nodes,
-    text(state, node) {
+    text(state, node, parent, index) {
       const text = node.text ?? "";
       if (node.marks.some((mark) => mark.type.name === "link")) {
-        state.text(text);
+        defaultText(state, node, parent, index);
         return;
       }
       let start = 0;
@@ -224,8 +231,19 @@ const serializer: MarkdownSerializer = new MarkdownSerializer(
   {
     ...defaultMarkdownSerializer.marks,
     link: {
-      open: "[",
-      close(_state, mark) {
+      open(state, mark, parent, index) {
+        const open = defaultLink.open;
+        return typeof open === "function"
+          ? open(state, mark, parent, index)
+          : open;
+      },
+      close(state, mark, parent, index) {
+        const close = defaultLink.close;
+        const defaultClosing =
+          typeof close === "function"
+            ? close(state, mark, parent, index)
+            : close;
+        if (defaultClosing === ">") return defaultClosing;
         const href = String(mark.attrs.href).replace(/[ ()<>\\]/g, (char) =>
           char === "(" || char === ")" ? `\\${char}` : encodeURIComponent(char),
         );
