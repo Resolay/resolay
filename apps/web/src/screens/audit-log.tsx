@@ -7,6 +7,7 @@ import { isProblem } from "@resolay/sdk";
 import {
   type QueryClient,
   useInfiniteQuery,
+  useQuery,
   useQueryClient,
   useSuspenseQuery,
 } from "@tanstack/react-query";
@@ -58,6 +59,8 @@ import { TextField } from "../ui/text-field.tsx";
 import { When } from "../ui/when.tsx";
 import { NotFound } from "./not-found.tsx";
 
+const auditAccessDeniedKey = ["admin", "audit-access-denied"] as const;
+
 export async function loadAuditLog(
   queryClient: QueryClient,
   query: AuditEntriesQuery,
@@ -65,23 +68,35 @@ export async function loadAuditLog(
   const me = await queryClient.ensureQueryData(meQuery);
   if (me.role !== "admin") return;
   try {
-    await queryClient.ensureInfiniteQueryData(auditEntriesQuery(query));
+    if (queryClient.getQueryData(auditAccessDeniedKey)) {
+      await queryClient.fetchInfiniteQuery({
+        ...auditEntriesQuery(query),
+        staleTime: 0,
+      });
+      await queryClient.fetchQuery({ ...auditEntryTypesQuery, staleTime: 0 });
+      queryClient.setQueryData(auditAccessDeniedKey, false);
+    } else {
+      await queryClient.ensureInfiniteQueryData(auditEntriesQuery(query));
+      await queryClient.ensureQueryData(auditEntryTypesQuery);
+    }
   } catch (error) {
     if (!isProblem(error) || error.status !== 403) throw error;
+    queryClient.setQueryData(auditAccessDeniedKey, true);
+    queryClient.removeQueries({ queryKey: ["admin", "audit-entries"] });
     void queryClient.invalidateQueries({ queryKey: meQuery.queryKey });
     return;
   }
   await Promise.all([
-    queryClient.ensureQueryData(auditEntryTypesQuery),
     queryClient.ensureQueryData(usersQuery),
     queryClient.ensureQueryData(actorsQuery),
     queryClient.ensureQueryData(identityProvidersQuery),
   ]);
 }
 
-function useAuditEntries(search: AuditLogSearch) {
+function useAuditEntries(search: AuditLogSearch, enabled = true) {
   return useInfiniteQuery({
     ...auditEntriesQuery(auditEntriesQueryOf(search)),
+    enabled,
     retryOnMount: false,
   });
 }
@@ -97,11 +112,24 @@ export function AuditLogScreen({ search }: { search: AuditLogSearch }) {
 
 function AuthorizedAuditLog({ search }: { search: AuditLogSearch }) {
   const queryClient = useQueryClient();
-  const entries = useAuditEntries(search);
-  const forbidden = isProblem(entries.error) && entries.error.status === 403;
+  const { data: accessDenied } = useQuery({
+    queryKey: auditAccessDeniedKey,
+    queryFn: () => false,
+    enabled: false,
+  });
+  const entries = useAuditEntries(search, !accessDenied);
+  const types = useQuery({ ...auditEntryTypesQuery, enabled: !accessDenied });
+  const forbidden =
+    accessDenied ||
+    [entries.error, types.error].some(
+      (error) => isProblem(error) && error.status === 403,
+    );
   useEffect(() => {
-    if (forbidden)
+    if (forbidden) {
+      queryClient.setQueryData(auditAccessDeniedKey, true);
+      queryClient.removeQueries({ queryKey: ["admin", "audit-entries"] });
       void queryClient.invalidateQueries({ queryKey: meQuery.queryKey });
+    }
   }, [forbidden, queryClient]);
   if (forbidden) return <NotFound />;
   return <AuditLog search={search} entries={entries} />;
@@ -174,7 +202,11 @@ function AuditLog({
           <SwitchTrack on={search.hideSignIns === true} />
         </button>
       </fieldset>
-      <Entries search={search} entries={entries} />
+      <Entries
+        key={JSON.stringify(auditEntriesQueryOf(search))}
+        search={search}
+        entries={entries}
+      />
     </div>
   );
 }
@@ -330,13 +362,34 @@ function Entries({
     focus: boolean;
   } | null>(null);
   const tableRef = useRef<HTMLTableElement>(null);
+  const focusAfterLoad = useRef(false);
   useLayoutEffect(() => {
-    if (added?.focus && added.first) {
+    if (
+      added?.focus &&
+      added.first &&
+      (document.activeElement === document.body ||
+        document.activeElement === tableRef.current)
+    ) {
       tableRef.current
         ?.querySelector<HTMLElement>(`[data-entry-id="${added.first}"]`)
         ?.focus();
     }
-  }, [added]);
+    if (focusAfterLoad.current && !entries.isFetching) {
+      if (document.activeElement === document.body) {
+        const target = added?.first
+          ? tableRef.current?.querySelector<HTMLElement>(
+              `[data-entry-id="${added.first}"]`,
+            )
+          : null;
+        (
+          target ??
+          document.querySelector<HTMLButtonElement>("[data-audit-retry]") ??
+          tableRef.current
+        )?.focus();
+      }
+      focusAfterLoad.current = false;
+    }
+  }, [added, entries.isFetching]);
   const { data: types } = useSuspenseQuery(auditEntryTypesQuery);
   const descriptions = new Map(
     types.map(({ type, description }) => [type, description]),
@@ -345,6 +398,7 @@ function Entries({
   const shown = entries.data?.pages.flatMap((page) => page.data) ?? [];
   async function loadMore(button: HTMLButtonElement) {
     const hadFocus = document.activeElement === button;
+    focusAfterLoad.current = hadFocus;
     setAdded(null);
     const result = await entries.fetchNextPage({ cancelRefetch: false });
     if (result.isFetchNextPageError) return;
@@ -357,14 +411,15 @@ function Entries({
         !result.hasNextPage &&
         hadFocus &&
         (document.activeElement === button ||
-          document.activeElement === document.body),
+          document.activeElement === document.body ||
+          document.activeElement === tableRef.current),
     });
   }
 
   if (entries.isPending) return null;
   if (entries.isError && entries.data === undefined)
     return <FormAlert>{entries.error.message}</FormAlert>;
-  if (shown.length === 0) {
+  if (shown.length === 0 && !entries.isError) {
     return !hasAuditLogFilter(search) ? (
       <EmptyState title="No audit entries">
         Sign-ins and changes by admins appear here.
@@ -380,6 +435,7 @@ function Entries({
       <div className={`${rows} overflow-x-auto`}>
         <table
           ref={tableRef}
+          tabIndex={-1}
           aria-label="Audit log"
           className="w-full text-left text-[13px]"
         >
@@ -409,7 +465,7 @@ function Entries({
           ? ""
           : `${added.count} ${added.count === 1 ? "entry" : "entries"} added.`}
       </div>
-      {entries.isFetchNextPageError ? (
+      {entries.isError ? (
         <FormAlert>
           <span className="flex flex-wrap items-center gap-x-3 gap-y-2">
             {expired
@@ -417,6 +473,7 @@ function Entries({
               : entries.error?.message}
             {expired ? (
               <Button
+                data-audit-retry
                 onClick={() =>
                   void queryClient.resetQueries({
                     queryKey: options.queryKey,
@@ -428,8 +485,13 @@ function Entries({
               </Button>
             ) : (
               <Button
+                data-audit-retry
                 disabled={entries.isFetching}
-                onClick={(event) => void loadMore(event.currentTarget)}
+                onClick={(event) =>
+                  entries.isFetchNextPageError
+                    ? void loadMore(event.currentTarget)
+                    : void entries.refetch()
+                }
               >
                 Try again
               </Button>

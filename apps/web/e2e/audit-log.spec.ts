@@ -358,6 +358,7 @@ test("Load more retries a temporary error and focuses and announces rows added o
   const failed = page.getByRole("alert");
   const tryAgain = failed.getByRole("button", { name: "Try again" });
   await expect(tryAgain).toBeVisible({ timeout: 15_000 });
+  await expect(tryAgain).toBeFocused();
   await expect(entries).toHaveCount(50);
 
   await page.unroute(laterPage);
@@ -370,6 +371,97 @@ test("Load more retries a temporary error and focuses and announces rows added o
     "aria-live",
     "polite",
   );
+});
+
+test("an empty last page keeps focus on the list", async ({ page }) => {
+  await aRoleChange();
+  await signIn(page, admin);
+  await mockFirstPageWithCursor(page);
+  await page.route(/\/api\/v1\/audit-entries\?.*cursor=/, (route) =>
+    route.fulfill({ json: { data: [], nextCursor: null } }),
+  );
+  const table = await openAuditLog(page);
+  await page.getByRole("button", { name: "Load more" }).click();
+  await expect(table).toBeFocused();
+  await expect(page.getByText("0 entries added.")).toBeAttached();
+});
+
+test("a background refresh failure offers a retry while showing the previous rows", async ({
+  page,
+}) => {
+  await aRoleChange();
+  await signIn(page, admin);
+  const table = await openAuditLog(page);
+  await page.route("**/api/v1/audit-entries**", (route) =>
+    route.fulfill({ status: 503 }),
+  );
+  await page.clock.setFixedTime(Date.now() + 31_000);
+  await page.evaluate('window.dispatchEvent(new Event("visibilitychange"))');
+  await expect(
+    page.getByRole("alert").getByRole("button", { name: "Try again" }),
+  ).toBeVisible({ timeout: 15_000 });
+  await expect(entriesIn(table).first()).toBeVisible();
+});
+
+test("a late further page is not shown or announced for a different filter", async ({
+  page,
+}) => {
+  await aRoleChange();
+  await signIn(page, admin);
+  let firstEntry: Record<string, unknown> | undefined;
+  let release = () => {};
+  let started = () => {};
+  let finished = () => {};
+  const blocked = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const requested = new Promise<void>((resolve) => {
+    started = resolve;
+  });
+  const completed = new Promise<void>((resolve) => {
+    finished = resolve;
+  });
+  await page.route("**/api/v1/audit-entries**", async (route) => {
+    if (new URL(route.request().url()).searchParams.has("cursor")) {
+      started();
+      await blocked;
+      await route
+        .fulfill({
+          json: {
+            data: [
+              {
+                ...firstEntry,
+                id: randomUUID(),
+                metadata: { outcome: "success", marker: "late row" },
+              },
+            ],
+            nextCursor: null,
+          },
+        })
+        .catch(() => {});
+      finished();
+      return;
+    }
+    const response = await fetchFromItsOwnAddress(route, page.context());
+    const body = await response.json();
+    firstEntry = body.data[0];
+    await route.fulfill({
+      response,
+      json: { ...body, data: [firstEntry], nextCursor: "next" },
+    });
+  });
+  await openAuditLog(page);
+  await page.getByRole("button", { name: "Load more" }).click();
+  await requested;
+  try {
+    await page.getByRole("switch", { name: "Hide sign-ins" }).click();
+    await expect(page).toHaveURL(/hideSignIns=true/);
+  } finally {
+    release();
+  }
+  await completed;
+  await expect(page.getByText("late row")).toHaveCount(0);
+  await expect(page.getByText("1 entry added.")).toHaveCount(0);
 });
 
 async function mockFirstPageWithCursor(page: Page) {
@@ -391,6 +483,44 @@ const cursorProblem = {
   status: 400,
   errors: [{ in: "query", pointer: "/cursor", detail: "Unknown cursor." }],
 };
+
+test("an expired cursor during a background refresh offers a first-page reload", async ({
+  page,
+}) => {
+  await aRoleChange();
+  await signIn(page, admin);
+  let firstEntry: Record<string, unknown> | undefined;
+  let expired = false;
+  await page.route("**/api/v1/audit-entries**", async (route) => {
+    if (new URL(route.request().url()).searchParams.has("cursor")) {
+      if (expired)
+        return route.fulfill({
+          status: 400,
+          contentType: "application/problem+json",
+          json: cursorProblem,
+        });
+      return route.fulfill({
+        json: { data: [{ ...firstEntry, id: randomUUID() }], nextCursor: null },
+      });
+    }
+    const response = await fetchFromItsOwnAddress(route, page.context());
+    const body = await response.json();
+    firstEntry = body.data[0];
+    await route.fulfill({
+      response,
+      json: { ...body, data: [firstEntry], nextCursor: "next" },
+    });
+  });
+  await openAuditLog(page);
+  await page.getByRole("button", { name: "Load more" }).click();
+  await expect(page.getByText("1 entry added.")).toBeAttached();
+  expired = true;
+  await page.clock.setFixedTime(Date.now() + 31_000);
+  await page.evaluate('window.dispatchEvent(new Event("visibilitychange"))');
+  await expect(
+    page.getByRole("button", { name: "Reload from first page" }),
+  ).toBeVisible({ timeout: 15_000 });
+});
 
 test("the last Load more page focuses the first added row and announces its count", async ({
   page,
@@ -506,6 +636,13 @@ test("quick type toggles use the latest URL while requests are slow", async ({
     .getByRole("menuitemcheckbox", { name: "userUpdate", exact: true })
     .click();
   await expect(page).toHaveURL(/type=login%2CuserUpdate/);
+  await menu
+    .getByRole("menuitemcheckbox", { name: "login", exact: true })
+    .click();
+  await menu
+    .getByRole("menuitemcheckbox", { name: "login", exact: true })
+    .click();
+  await expect(page).toHaveURL(/type=login%2CuserUpdate/);
 });
 
 test("an uppercase actor UUID selects the matching person", async ({
@@ -564,6 +701,39 @@ for (const stage of ["initial load", "refresh", "Load more"] as const) {
     await expect
       .poll(() => permissionRequests)
       .toBeGreaterThan(requestsBeforeForbidden);
+  });
+}
+
+for (const resource of ["audit-entries", "audit-entry-types"] as const) {
+  test(`a 403 from ${resource} hides rows cached for every filter`, async ({
+    page,
+  }) => {
+    await aRoleChange();
+    await signIn(page, admin);
+    await openAuditLog(page);
+    await page.getByRole("switch", { name: "Hide sign-ins" }).click();
+    await expect(page).toHaveURL(/hideSignIns=true/);
+    await page.route(`**/api/v1/${resource}**`, (route) =>
+      route.fulfill({
+        status: 403,
+        contentType: "application/problem+json",
+        json: {
+          type: "urn:resolay:problem:forbidden",
+          title: "Not allowed",
+          status: 403,
+        },
+      }),
+    );
+    await page.clock.setFixedTime(Date.now() + 31_000);
+    await page.evaluate('window.dispatchEvent(new Event("visibilitychange"))');
+    await expect(page.getByRole("heading", { name: "Not found" })).toBeVisible({
+      timeout: 15_000,
+    });
+    await page.getByRole("link", { name: "Audit log", exact: true }).click();
+    await expect(page.getByRole("table", { name: "Audit log" })).toHaveCount(0);
+    await expect(
+      page.getByRole("heading", { name: "Not found" }),
+    ).toBeVisible();
   });
 }
 

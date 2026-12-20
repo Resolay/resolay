@@ -211,6 +211,19 @@ describe("the audit entries query of a search", () => {
     });
   });
 
+  test("a skipped calendar day keeps both filters and resolves to the next valid instant", () => {
+    inTimeZone("Pacific/Apia");
+    expect(
+      auditLogSearchOf({ from: "2011-12-30", to: "2011-12-30" }),
+    ).toMatchObject({ from: "2011-12-30", to: "2011-12-30" });
+    expect(
+      auditEntriesQueryOf({ from: "2011-12-30", to: "2011-12-30" }),
+    ).toEqual({
+      createdAfter: "2011-12-30T09:59:59.999999Z",
+      createdBefore: "2011-12-30T10:00:00.000Z",
+    });
+  });
+
   test("leaves out a bound that falls outside the years 0001 to 9999, which no entry lies beyond", () => {
     inTimeZone("UTC");
     expect(

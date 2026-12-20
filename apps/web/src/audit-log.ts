@@ -41,11 +41,12 @@ function calendarDayOf(text: unknown): CalendarDay | null {
     monthIndex: Number(match[2]) - 1,
     date: Number(match[3]),
   };
-  const midnight = localMidnight(day);
+  const midnight = new Date(0);
+  midnight.setUTCFullYear(day.year, day.monthIndex, day.date);
   return day.year >= 1 &&
-    midnight.getFullYear() === day.year &&
-    midnight.getMonth() === day.monthIndex &&
-    midnight.getDate() === day.date
+    midnight.getUTCFullYear() === day.year &&
+    midnight.getUTCMonth() === day.monthIndex &&
+    midnight.getUTCDate() === day.date
     ? day
     : null;
 }
