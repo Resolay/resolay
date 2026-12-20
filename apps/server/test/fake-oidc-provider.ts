@@ -96,6 +96,7 @@ export type FakeOidcProvider = {
   discoveryOverrides: Record<string, unknown>;
   userinfoRequests: number;
   discoveryRequests: number;
+  jwksRequests: number;
   accessHeaderRequests: number;
   unknownRequests: number;
   fetch: typeof fetch;
@@ -230,6 +231,7 @@ async function startFakeProvider(
     discoveryOverrides: {},
     userinfoRequests: 0,
     discoveryRequests: 0,
+    jwksRequests: 0,
     accessHeaderRequests: 0,
     unknownRequests: 0,
     fetch: (input, init) => {
@@ -379,7 +381,10 @@ async function startFakeProvider(
           ...provider.discoveryOverrides,
         });
       },
-      [`GET ${endpoints.jwks}`]: () => respond(response, 200, { keys: [jwk] }),
+      [`GET ${endpoints.jwks}`]: () => {
+        provider.jwksRequests += 1;
+        respond(response, 200, { keys: [jwk] });
+      },
       [`GET ${endpoints.authorize}`]: () => authorize(request, url, response),
       [`POST ${endpoints.token}`]: () => token(request, response),
       [`GET ${endpoints.userinfo}`]: () => userinfo(request, response),

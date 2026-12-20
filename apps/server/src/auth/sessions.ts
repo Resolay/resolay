@@ -69,14 +69,14 @@ export function sessionHashOf(sessionId: string): string {
 
 function sessionHeldBy(db: Queryable, sessionHash: string, userId: string) {
   return db
-    .select({ userId: webSession.userId })
+    .select({ expiresAt: webSession.expiresAt })
     .from(webSession)
     .innerJoin(actor, eq(actor.id, webSession.userId))
     .where(
       and(
         eq(webSession.idHash, Buffer.from(sessionHash, "base64url")),
         eq(webSession.userId, userId),
-        liveSession,
+        gt(webSession.expiresAt, sql`clock_timestamp()`),
         isNull(actor.deactivatedAt),
       ),
     );
@@ -95,11 +95,11 @@ export async function holdSessionOf(
   tx: Transaction,
   sessionHash: string,
   userId: string,
-): Promise<boolean> {
+): Promise<Date | null> {
   const [row] = await sessionHeldBy(tx, sessionHash, userId).for("share", {
     of: webSession,
   });
-  return row !== undefined;
+  return row?.expiresAt ?? null;
 }
 
 export async function holdSessionAndAccount(

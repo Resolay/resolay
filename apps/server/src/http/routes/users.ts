@@ -28,6 +28,7 @@ import { inviteUnexpiredNow } from "../../db/invites.ts";
 import { lockNotificationFanOut, lockUserAccount } from "../../db/locks.ts";
 import { skipEmailNotYetSent } from "../../db/notifications.ts";
 import { actor, appUser, invite, userTotp } from "../../db/schema.ts";
+import { lockWindowKey } from "../../db/sliding-window.ts";
 import { createUser, toUser, userColumns, usersQuery } from "../../db/users.ts";
 import { actorChanged, actorCreated } from "../../events/actor-events.ts";
 import { transactWithEvents } from "../../events/log.ts";
@@ -160,6 +161,8 @@ export function registerUserRoutes(
         const passwordSignIn = await holdPasswordSignIn(tx);
         const [row] = await pendingInviteByToken(tx, token).for("update");
         if (!row) return { result: { outcome: "not-found" }, events: [] };
+        await lockWindowKey(tx, `invite-accept:handle:${account.handle}`);
+        await lockWindowKey(tx, `invite-accept:email:${row.email}`);
         if (!(await inviteUnexpiredNow(tx, row.id))) {
           return { result: { outcome: "not-found" }, events: [] };
         }

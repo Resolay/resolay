@@ -8,7 +8,11 @@ import {
 } from "./auth.ts";
 import { NotificationChannel, NotificationId } from "./notifications.ts";
 import { PageQuery, page } from "./pagination.ts";
-import { problemResponse, validationResponse } from "./problem.ts";
+import {
+  problemResponse,
+  retryAfterProblemResponse,
+  validationResponse,
+} from "./problem.ts";
 
 export const PushSubscriptionId = z
   .uuid()
@@ -158,7 +162,7 @@ export const testPushSubscriptionsRoute = createRoute({
     },
     401: unauthenticatedResponse,
     403: sessionOnlyResponse,
-    429: problemResponse(
+    429: retryAfterProblemResponse(
       "Three test requests in the last minute. Retry after the `Retry-After` header.",
     ),
   },

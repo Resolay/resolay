@@ -1,24 +1,31 @@
 import { OidcIdentityProvider, Problem } from "@resolay/schema";
 import { eq, sql } from "drizzle-orm";
-import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import { endSession } from "../src/auth/sessions.ts";
-import { database, type Transaction } from "../src/db/client.ts";
+import { database, one, type Transaction } from "../src/db/client.ts";
 import { deactivateActor } from "../src/db/deactivation.ts";
-import { lockUserAccount } from "../src/db/locks.ts";
-import { appUser, identityProvider } from "../src/db/schema.ts";
-import { type Credentials, send } from "./client.ts";
+import { lockIdentitySubject, lockUserAccount } from "../src/db/locks.ts";
+import { appUser, identityProvider, userIdentity } from "../src/db/schema.ts";
+import { type Credentials, type Sent, send } from "./client.ts";
 import { requestDuringChange, waitersOnLocks } from "./during-lock.ts";
 import {
   type FakeOidcProvider,
   type FakeUser,
   startFakeOidcProvider,
 } from "./fake-oidc-provider.ts";
-import { addUser, invite, setUpWorkspace, type Workspace } from "./fixtures.ts";
+import {
+  addUser,
+  invite,
+  memberPassword,
+  setUpWorkspace,
+  type Workspace,
+} from "./fixtures.ts";
 import {
   authorizedAtProvider,
   expectDenied,
   expectLinkResult,
   identitiesOf,
+  passwordSession,
   type RoundTrip,
   signedInUser,
   ssoRoundTrip,
@@ -115,6 +122,17 @@ const holdProviderRow = (workspace: OidcWorkspace) => (tx: Transaction) =>
     .from(identityProvider)
     .where(eq(identityProvider.id, workspace.providerId))
     .for("update");
+
+function expireDuringWait(
+  table: "invite" | "sso_flow" | "web_session",
+  waitingPid: number,
+) {
+  return sql`
+    UPDATE ${sql.identifier(table)}
+    SET expires_at = waiting.xact_start + (clock_timestamp() - waiting.xact_start) / 2
+    FROM pg_stat_activity AS waiting
+    WHERE waiting.pid = ${waitingPid}`;
+}
 
 const changeIssuer = (workspace: OidcWorkspace) => (tx: Transaction) =>
   tx
@@ -271,30 +289,56 @@ describe("SSO completion acts on the account state that holds when it commits", 
     const workspace = await workspaceWithOidc();
     const person = await noraSignedIn(workspace);
     const finish = await authorizedAtProvider(workspace.app);
-    const attempt = await database(workspace.pool).transaction(async (tx) => {
-      await lockUserAccount(tx, person.id, "share");
-      return finish();
-    });
-    expect((await signedInUser(workspace.app, attempt)).id).toBe(person.id);
+    const attempts: Promise<RoundTrip>[] = [];
+    let answered = false;
+    try {
+      await database(workspace.pool).transaction(async (tx) => {
+        await lockUserAccount(tx, person.id, "share");
+        attempts.push(
+          finish().finally(() => {
+            answered = true;
+          }),
+        );
+        await vi.waitFor(() => expect(answered).toBe(true), {
+          timeout: 3000,
+        });
+      });
+    } finally {
+      await Promise.allSettled(attempts);
+    }
+    const signedIn = one(await Promise.all(attempts));
+    expect((await signedInUser(workspace.app, signedIn)).id).toBe(person.id);
   });
 
-  test("two sign-ins and a deactivation of one person running together all finish without a deadlock", async () => {
+  test("two sign-ins holding one person's account together and a deactivation queued behind them all finish without a deadlock", async () => {
     const workspace = await workspaceWithOidc();
     const person = await noraSignedIn(workspace);
     const finishes = [
       await authorizedAtProvider(workspace.app),
       await authorizedAtProvider(workspace.app),
     ];
-    const [first, second, deactivated] = await Promise.all([
-      ...finishes.map((finish) => finish()),
-      send(workspace.app, "PATCH", `/api/v1/users/${person.id}`, {
-        as: workspace.admin,
-        body: { deactivated: true },
-      }),
-    ]);
-    expect(deactivated?.status).toBe(200);
+    const requests: Promise<RoundTrip | Sent>[] = [];
+    try {
+      await database(workspace.pool).transaction(async (tx) => {
+        await lockIdentitySubject(tx, workspace.providerId, nora.sub);
+        requests.push(...finishes.map((finish) => finish()));
+        await waitersOnLocks(workspace.pool, 2);
+        requests.push(
+          send(workspace.app, "PATCH", `/api/v1/users/${person.id}`, {
+            as: workspace.admin,
+            body: { deactivated: true },
+          }),
+        );
+        await waitersOnLocks(workspace.pool, 3);
+      });
+    } finally {
+      await Promise.allSettled(requests);
+    }
+    const [first, second, deactivated] = await Promise.all(requests);
+    expect((deactivated as Sent).status).toBe(200);
     for (const attempt of [first, second] as RoundTrip[]) {
       expect(attempt.status).toBe(302);
+      expect(attempt.credentials).not.toBeNull();
     }
     expect(
       await count(workspace, `web_session WHERE user_id = '${person.id}'`),
@@ -334,30 +378,142 @@ describe("SSO completion acts on the account state that holds when it commits", 
   test("an invite that expires while the sign-in waits for its row lock is not accepted", async () => {
     const workspace = await workspaceWithOidc(false);
     await invite(workspace, nora.email, "admin");
-    await workspace.pool.query(
-      "UPDATE invite SET expires_at = clock_timestamp() + interval '3 seconds'",
-    );
     const finish = await authorizedAtProvider(workspace.app);
-    const lock = await workspace.pool.connect();
-    let pending: Promise<RoundTrip> | undefined;
-    try {
-      await lock.query("BEGIN");
-      await lock.query("SELECT id FROM invite FOR UPDATE");
-      pending = finish();
-      await waitersOnLocks(workspace.pool, 1);
-      const { rows } = await lock.query(
-        "SELECT expires_at > clock_timestamp() AS pending FROM invite",
-      );
-      expect(rows).toEqual([{ pending: true }]);
-      await lock.query(
-        "SELECT pg_sleep(GREATEST(0, EXTRACT(EPOCH FROM (SELECT expires_at FROM invite LIMIT 1) - clock_timestamp()) + 0.1))",
-      );
-    } finally {
-      await lock.query("ROLLBACK");
-      lock.release();
-    }
-    expectDenied(await (pending as Promise<RoundTrip>), "invite-required");
+    const attempt = await requestDuringChange(workspace, {
+      lock: (tx) => tx.execute(sql`SELECT id FROM invite FOR UPDATE`),
+      request: finish,
+      beforeCommit: (tx, waitingPid) =>
+        tx.execute(expireDuringWait("invite", waitingPid)),
+    });
+    expectDenied(attempt, "invite-required");
     expect(await count(workspace, "app_user")).toBe(1);
     expect(await count(workspace, "invite WHERE accepted_at IS NULL")).toBe(1);
+  });
+
+  test("a flow that expires while its link waits for the account is refused, and links nothing", async () => {
+    const workspace = await workspaceWithOidc();
+    const mia = await addUser(workspace, "mia");
+    const finish = await authorizedAtProvider(workspace.app, {
+      as: mia.credentials,
+      link: true,
+    });
+    const attempt = await requestDuringChange(workspace, {
+      lock: (tx) => lockUserAccount(tx, mia.id, "change"),
+      request: finish,
+      beforeCommit: (tx, waitingPid) =>
+        tx.execute(expireDuringWait("sso_flow", waitingPid)),
+    });
+    expectFlowRefused(attempt);
+    expect(await count(workspace, "user_identity")).toBe(0);
+  });
+
+  test("a starting session that expires while its link waits for the account is refused, and links nothing", async () => {
+    const workspace = await workspaceWithOidc();
+    const mia = await addUser(workspace, "mia");
+    const finish = await authorizedAtProvider(workspace.app, {
+      as: mia.credentials,
+      link: true,
+    });
+    const attempt = await requestDuringChange(workspace, {
+      lock: (tx) => lockUserAccount(tx, mia.id, "change"),
+      request: finish,
+      beforeCommit: (tx, waitingPid) =>
+        tx.execute(expireDuringWait("web_session", waitingPid)),
+    });
+    expectLinkResult(attempt, "session-changed");
+    expect(await count(workspace, "user_identity")).toBe(0);
+  });
+});
+
+describe("SSO completion refuses what changed while it waited", () => {
+  test("an OIDC link finished in a new session of the same person after the starting session logged out is refused, and links nothing", async () => {
+    const workspace = await workspaceWithOidc();
+    const mia = await addUser(workspace, "mia");
+    const replacement = await passwordSession(
+      workspace,
+      "mia@example.com",
+      memberPassword,
+    );
+    const finish = await authorizedAtProvider(workspace.app, {
+      as: mia.credentials,
+      link: true,
+      callbackAs: replacement,
+    });
+    const loggedOut = await send(workspace.app, "POST", "/api/v1/auth/logout", {
+      as: mia.credentials,
+    });
+    expect(loggedOut.status).toBe(204);
+    expectDenied(await finish(), "session-changed");
+    expect(await identitiesOf(workspace, replacement)).toEqual([]);
+  });
+
+  test("a provider deleted while a callback waits for it refuses the sign-in without a deadlock, and stores nothing", async () => {
+    const workspace = await workspaceWithOidc();
+    const before = await storedRows(workspace);
+    const finish = await authorizedAtProvider(workspace.app);
+    const attempt = await requestDuringChange(workspace, {
+      lock: holdProviderRow(workspace),
+      request: finish,
+      beforeCommit: (tx) =>
+        tx
+          .delete(identityProvider)
+          .where(eq(identityProvider.id, workspace.providerId)),
+    });
+    expectDenied(attempt, "provider-disabled");
+    expect(await storedRows(workspace)).toEqual(before);
+  });
+
+  test("a provider deleted while a start records its flow answers not found and records no flow", async () => {
+    const workspace = await workspaceWithOidc();
+    const started = await requestDuringChange(workspace, {
+      lock: holdProviderRow(workspace),
+      request: async () =>
+        await workspace.app.request("/api/v1/auth/sso/corp/start"),
+      beforeCommit: (tx) =>
+        tx
+          .delete(identityProvider)
+          .where(eq(identityProvider.id, workspace.providerId)),
+    });
+    expect(started.status).toBe(404);
+    expect(await count(workspace, "sso_flow")).toBe(0);
+  });
+
+  test("an email-trust change to never that commits while a sign-in waits for the provider refuses linking by email", async () => {
+    const workspace = await workspaceWithOidc();
+    await addUser(workspace, "nora");
+    const before = await storedRows(workspace);
+    const finish = await authorizedAtProvider(workspace.app);
+    const attempt = await requestDuringChange(workspace, {
+      lock: holdProviderRow(workspace),
+      request: finish,
+      beforeCommit: (tx) =>
+        tx
+          .update(identityProvider)
+          .set({ emailTrust: "never" })
+          .where(eq(identityProvider.id, workspace.providerId)),
+    });
+    expectDenied(attempt, "email-in-use");
+    expect(await storedRows(workspace)).toEqual(before);
+  });
+
+  test("an unlink that commits while a link of the same identity waits is not undone", async () => {
+    const workspace = await workspaceWithOidc();
+    const mia = await addUser(workspace, "mia");
+    expectLinkResult(
+      await ssoRoundTrip(workspace.app, { as: mia.credentials, link: true }),
+      "linked",
+    );
+    const finish = await authorizedAtProvider(workspace.app, {
+      as: mia.credentials,
+      link: true,
+    });
+    const attempt = await requestDuringChange(workspace, {
+      lock: (tx) => lockUserAccount(tx, mia.id, "change"),
+      request: finish,
+      beforeCommit: (tx) =>
+        tx.delete(userIdentity).where(eq(userIdentity.userId, mia.id)),
+    });
+    expectLinkResult(attempt, "response-refused");
+    expect(await identitiesOf(workspace, mia.credentials)).toEqual([]);
   });
 });

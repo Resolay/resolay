@@ -36,7 +36,10 @@ import type { AppEnv } from "../caller.ts";
 import { problem } from "../problem.ts";
 import { type SsoAttempt, ssoCompletion } from "../sso-completion.ts";
 
-const SessionLink = z.object({ userId: ActorId, sessionHash: z.string() });
+export const SessionLink = z.object({
+  userId: ActorId,
+  sessionHash: z.string(),
+});
 
 const SamlFlowCookie = z.object({
   requestId: z.string(),
@@ -46,7 +49,7 @@ const SamlFlowCookie = z.object({
 });
 type SamlFlowCookie = z.infer<typeof SamlFlowCookie>;
 
-export type SamlFlowStart =
+export type FlowStart =
   | { kind: "sign-in" }
   | { kind: "link"; userId: ActorId; sessionId: string };
 
@@ -100,7 +103,7 @@ export function samlFlow({
   const start = async (
     c: Context<AppEnv>,
     provider: SamlProvider,
-    intent: SamlFlowStart,
+    intent: FlowStart,
   ): Promise<URL> => {
     const { url, requestId } = await authnRequest(db, provider, publicUrl);
     const cookie: SamlFlowCookie = {
@@ -215,9 +218,11 @@ export function registerSamlRoutes(
     if (started.session === "changed") {
       return refuse(c, started, provider.id, "session-changed");
     }
+    const flowId = await recordFlow(db, provider.id, linkHandoffSeconds);
+    if (!flowId) return refuse(c, started, null, "provider-disabled");
     const handoff: SamlLinkHandoff = {
       slug,
-      flowId: await recordFlow(db, provider.id, linkHandoffSeconds),
+      flowId,
       provider: bindingOf(provider),
       link: flow.link,
       claims: answer.claims,

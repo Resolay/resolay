@@ -22,7 +22,7 @@ export type SsoAttempt =
       slug: ProviderSlug;
       userId: ActorId;
       session: "held" | "changed";
-      sessionHash: string | null;
+      sessionHash: string;
     };
 
 export function ssoCompletion({
