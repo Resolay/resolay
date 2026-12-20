@@ -22,13 +22,8 @@ import {
   sql,
 } from "drizzle-orm";
 import { one, type Queryable, type Transaction } from "../db/client.ts";
-import {
-  actor,
-  apiToken,
-  type OAuthClientSource,
-  oauthClient,
-  oauthGrant,
-} from "../db/schema.ts";
+import { actor, apiToken, oauthClient, oauthGrant } from "../db/schema.ts";
+import { clientAllowed, readOAuthClientPolicy } from "./oauth/policy.ts";
 import { base62Length, randomBase62, sha256 } from "./secrets.ts";
 
 export const personalTokenPrefix = "rsp_";
@@ -66,7 +61,6 @@ export type TokenBearer = { id: string; actorId: string; scopes: Scope[] } & (
       kind: "oauth";
       grantId: string;
       endpoint: McpEndpoint;
-      client: { registration: OAuthClientSource; disabled: boolean };
     }
 );
 
@@ -336,6 +330,7 @@ export async function bearerOfToken(
   const { grant, ...bearer } = row;
   if (!grant)
     return { ...bearer, kind: family === "personal" ? "personal" : "agent" };
+  const policy = await readOAuthClientPolicy(db, { lock: "share" });
   const [held] = await db
     .select({ id: oauthGrant.id })
     .from(oauthGrant)
@@ -350,8 +345,9 @@ export async function bearerOfToken(
     .from(oauthClient)
     .where(eq(oauthClient.id, grant.clientId))
     .for("share");
+  if (!client || !clientAllowed(client, policy)) return null;
   const [current] = await token();
-  return client && current
+  return current
     ? {
         id: current.id,
         actorId: current.actorId,
@@ -359,7 +355,6 @@ export async function bearerOfToken(
         kind: "oauth",
         grantId: grant.id,
         endpoint: grant.endpoint,
-        client,
       }
     : null;
 }

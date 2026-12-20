@@ -101,6 +101,7 @@ import { type Attempt, enforceFailureLimits } from "../../auth/throttle.ts";
 import { issueAccessToken, revokeAccessToken } from "../../auth/tokens.ts";
 import type { Database, Transaction } from "../../db/client.ts";
 import { actor, agent } from "../../db/schema.ts";
+import type { WorkspaceSettings } from "../../db/workspace.ts";
 import type { AppDependencies } from "../app.ts";
 import { type AppEnv, authorizeSession, clientInfo } from "../caller.ts";
 import { problem } from "../problem.ts";
@@ -455,6 +456,7 @@ function registerTokenAndRevokeRoutes(
     client: OAuthClient,
     form: Form,
     held: Awaited<ReturnType<typeof lockCodeGrant>>,
+    policy: WorkspaceSettings["oauthClientPolicy"],
   ): Promise<Response> => {
     const code = form.get("code");
     const redirectUri = form.get("redirect_uri");
@@ -466,7 +468,6 @@ function registerTokenAndRevokeRoutes(
       });
     }
     const spent = await spendCode(tx, code, held);
-    const policy = await readOAuthClientPolicy(tx, { lock: "share" });
     if (!clientAllowed(client, policy)) return refuse(c, blockedGrant);
     if (
       !spent?.live ||
@@ -490,6 +491,7 @@ function registerTokenAndRevokeRoutes(
     client: OAuthClient,
     form: Form,
     locked: Awaited<ReturnType<typeof lockRefresh>>,
+    policy: WorkspaceSettings["oauthClientPolicy"],
   ): Promise<Response> => {
     const presented = form.get("refresh_token");
     if (!presented) {
@@ -504,7 +506,6 @@ function registerTokenAndRevokeRoutes(
       await endGrant(tx, locked.grant, clientInfo(c), "refresh-reuse");
       return refuse(c, invalidGrant);
     }
-    const policy = await readOAuthClientPolicy(tx, { lock: "share" });
     if (!clientAllowed(client, policy)) return refuse(c, blockedGrant);
     if (
       !locked ||
@@ -552,8 +553,13 @@ function registerTokenAndRevokeRoutes(
             c,
             db,
             presented,
-            (tx) => (code ? lockCodeGrant(tx, code) : Promise.resolve(null)),
-            (tx, current, held) => exchangeCode(c, tx, current, form, held),
+            async (tx) => {
+              const policy = await readOAuthClientPolicy(tx, { lock: "share" });
+              const held = code ? await lockCodeGrant(tx, code) : null;
+              return { policy, held };
+            },
+            (tx, current, { policy, held }) =>
+              exchangeCode(c, tx, current, form, held, policy),
           );
         }
         case "refresh_token": {
@@ -562,9 +568,13 @@ function registerTokenAndRevokeRoutes(
             c,
             db,
             presented,
-            (tx) =>
-              refresh ? lockRefresh(tx, refresh) : Promise.resolve(null),
-            (tx, current, locked) => refreshPair(c, tx, current, form, locked),
+            async (tx) => {
+              const policy = await readOAuthClientPolicy(tx, { lock: "share" });
+              const locked = refresh ? await lockRefresh(tx, refresh) : null;
+              return { policy, locked };
+            },
+            (tx, current, { policy, locked }) =>
+              refreshPair(c, tx, current, form, locked, policy),
           );
         }
         default:
@@ -673,6 +683,7 @@ function registerSignInRoutes(
     const resolved = ref && (await resolveClient(ref));
     if (!resolved) return "unknown-client";
     return db.transaction(async (tx) => {
+      const policy = await readOAuthClientPolicy(tx, { lock: "share" });
       const client = await findClient(tx, resolved.id, "share");
       if (!client) return "unknown-client";
       const registered =
@@ -681,7 +692,6 @@ function registerSignInRoutes(
           : isRegisteredRedirectUri(client.redirectUris, redirectUri);
       if (!registered || redirectTargetOf(redirectUri) === null)
         return "redirect-uri";
-      const policy = await readOAuthClientPolicy(tx, { lock: "share" });
       return clientAllowed(client, policy) ? client : "client-not-allowed";
     });
   };
@@ -895,15 +905,11 @@ export function registerOAuthConsentRoute(
       return problem(c, "not-found");
     }
     return db.transaction(async (tx) => {
+      const policy = await readOAuthClientPolicy(tx, { lock: "share" });
       const client = await findClient(tx, pending.clientId, "share");
       const target = redirectTargetOf(pending.redirectUri);
       if (!client || !target) return problem(c, "not-found");
-      if (
-        !clientAllowed(
-          client,
-          await readOAuthClientPolicy(tx, { lock: "share" }),
-        )
-      ) {
+      if (!clientAllowed(client, policy)) {
         return problem(c, "client-not-allowed");
       }
       return c.json(

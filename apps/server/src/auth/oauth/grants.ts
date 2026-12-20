@@ -162,6 +162,7 @@ export async function issueCode(
   consent: "approved" | "held",
   from: ClientInfo,
 ): Promise<Issuance> {
+  const policy = await readOAuthClientPolicy(tx, { lock: "share" });
   await lockUserAccount(tx, pending.userId, "share");
   if ((await holdSessionOf(tx, pending.sessionHash, pending.userId)) === null) {
     return { outcome: "signed-out" };
@@ -169,7 +170,6 @@ export async function issueCode(
   await lockClientGrantCreation(tx, pending.clientId);
   const held = consent === "held" ? await heldAccess(tx, pending) : null;
   const client = await findClient(tx, pending.clientId, "share");
-  const policy = await readOAuthClientPolicy(tx, { lock: "share" });
   if (!client || !clientAllowed(client, policy)) {
     return { outcome: "client-not-allowed" };
   }

@@ -13,6 +13,7 @@ import {
   RotatedOAuthClientSecret,
 } from "@resolay/schema";
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
+import { lockClientGrantCreation } from "../src/auth/oauth/clients.ts";
 import { pruneOAuthSignIn } from "../src/auth/oauth/grants.ts";
 import { readOAuthClientPolicy } from "../src/auth/oauth/policy.ts";
 import { parseConfig, retiredVariableWarnings } from "../src/config.ts";
@@ -25,15 +26,17 @@ import {
   sendForm,
   type TestApp,
 } from "./client.ts";
-import { waitersOnLocks } from "./during-lock.ts";
+import { requestDuringChange, waitersOnLocks } from "./during-lock.ts";
 import {
   addAgent,
+  addIdentityProvider,
   agentToken,
   basicAuthorization,
   personalToken,
   setUpWorkspace,
   type Workspace,
 } from "./fixtures.ts";
+import { heldTransaction, settledBeforeTeardown } from "./held-locks.ts";
 import { whoamiOver } from "./mcp-client.ts";
 import {
   approvedCode,
@@ -388,6 +391,80 @@ test("disable ends two people's connections and enable never restores either con
   await signedIn(app, member.credentials, client.id);
 });
 
+test("disable audits only live connections and deletes expired grants too", async () => {
+  const workspace = await setUpWorkspace();
+  const { app, admin, pool } = workspace;
+  const member = await person(workspace, "member");
+  const client = await createClient(workspace);
+  await approvedCode(app, member.credentials, client.id);
+  await pool.query(
+    "UPDATE oauth_code SET expires_at = now() - interval '1 minute'",
+  );
+  await signedIn(app, admin, client.id);
+
+  const detail = await send(app, "GET", `${clientsPath}/${client.id}`, {
+    as: admin,
+  });
+  expect(AdminOAuthClient.parse(detail.body).connections).toEqual({
+    grants: 1,
+    people: 1,
+  });
+  expect((await setDisabled(workspace, client.id, true)).status).toBe(200);
+  const { rows } = await pool.query(
+    "SELECT detail FROM auth_audit WHERE action = 'oauthClientDisable'",
+  );
+  expect(rows).toEqual([
+    {
+      detail: {
+        clientId: client.id,
+        name: client.name,
+        grantsEnded: 1,
+        people: 1,
+      },
+    },
+  ]);
+  const remaining = await pool.query(
+    "SELECT id FROM oauth_grant WHERE client_id = $1",
+    [client.id],
+  );
+  expect(remaining.rowCount).toBe(0);
+});
+
+test("code issuance and deletion of the person's identity provider both complete", async () => {
+  const workspace = await setUpWorkspace();
+  const { app, admin, pool } = workspace;
+  const member = await person(workspace, "member");
+  const providerId = await addIdentityProvider(workspace);
+  await pool.query(
+    "INSERT INTO user_identity (user_id, provider_id, subject) VALUES ($1, $2, 'member')",
+    [member.id, providerId],
+  );
+  const client = await createClient(workspace);
+  const { request } = await consentRequest(app, member.credentials, client.id);
+
+  let deletion: Promise<Sent> | undefined;
+  const issuance = await requestDuringChange(workspace, {
+    lock: (tx) => lockClientGrantCreation(tx, client.id),
+    request: async () =>
+      decide(app, member.credentials, { request, decision: "approve" }),
+    beforeCommit: async () => {
+      deletion = send(
+        app,
+        "DELETE",
+        `/api/v1/admin/identity-providers/${providerId}`,
+        { as: admin },
+      );
+      settledBeforeTeardown(deletion);
+      await waitersOnLocks(pool, 2);
+    },
+  });
+
+  expect(issuance.status).toBe(302);
+  const location = new URL(issuance.headers.get("location") ?? "");
+  expect(location.searchParams.has("code")).toBe(true);
+  expect((await deletion)?.status).toBe(204);
+});
+
 test("disabled clients cannot use outstanding codes, authorize, or redirect either answer to a sealed request", async () => {
   const workspace = await setUpWorkspace();
   const { app, admin } = workspace;
@@ -581,19 +658,30 @@ test("client administration audits the admin and the changed fields without reco
   ]);
 });
 
-test("client credentials for agents and personal MCP tokens work when an OAuth client is disabled", async () => {
+test("agent client credentials and personal MCP tokens work while the OAuth client policy is locked", async () => {
   const workspace = await setUpWorkspace();
   const { app, admin } = workspace;
   const client = await createClient(workspace, "client_secret_post");
   await setDisabled(workspace, client.id, true);
   const agent = await addAgent(workspace, "agent");
-  const agentBearer = await agentToken(workspace, agent, ["read"]);
-  expect(await whoamiOver(app, "/mcp", agentBearer)).toMatchObject({
+  const personal = await personalToken(workspace, admin, ["read"]);
+  const policy = await heldTransaction(workspace);
+  await policy.query("SELECT id FROM workspace FOR UPDATE");
+  const agentRequest = agentToken(workspace, agent, ["read"]).then((bearer) =>
+    whoamiOver(app, "/mcp", bearer),
+  );
+  const requests = Promise.all([
+    agentRequest,
+    whoamiOver(app, "/mcp", personal),
+  ]);
+  settledBeforeTeardown(requests);
+  const [agentResult, personalResult] = await requests;
+  await policy.end("COMMIT");
+  expect(agentResult).toMatchObject({
     status: 200,
     id: agent.id,
   });
-  const personal = await personalToken(workspace, admin, ["read"]);
-  expect((await whoamiOver(app, "/mcp", personal)).status).toBe(200);
+  expect(personalResult.status).toBe(200);
   const refused = await authenticatedTokenRequest(
     app,
     client.id,
