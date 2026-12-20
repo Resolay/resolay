@@ -18,6 +18,7 @@ import {
   not,
   or,
   type SQL,
+  type SQLWrapper,
   sql,
 } from "drizzle-orm";
 import { one, type Queryable, type Transaction } from "../db/client.ts";
@@ -284,6 +285,13 @@ function presentedAs(
   }
 }
 
+function notUsedLately(lastUsedAt: SQLWrapper): SQL | undefined {
+  return or(
+    isNull(lastUsedAt),
+    sql`${lastUsedAt} < now() - make_interval(mins => ${lastUsedResolutionMinutes})`,
+  );
+}
+
 export async function bearerOfToken(
   db: Queryable,
   { family, secret }: PresentedToken,
@@ -308,18 +316,21 @@ export async function bearerOfToken(
       ),
     );
   if (!row) return null;
+  if (row.grant) {
+    await db
+      .update(oauthGrant)
+      .set({ lastUsedAt: sql`now()` })
+      .where(
+        and(
+          eq(oauthGrant.id, row.grant.id),
+          notUsedLately(oauthGrant.lastUsedAt),
+        ),
+      );
+  }
   await db
     .update(apiToken)
     .set({ lastUsedAt: sql`now()` })
-    .where(
-      and(
-        eq(apiToken.id, row.id),
-        or(
-          isNull(apiToken.lastUsedAt),
-          sql`${apiToken.lastUsedAt} < now() - make_interval(mins => ${lastUsedResolutionMinutes})`,
-        ),
-      ),
-    );
+    .where(and(eq(apiToken.id, row.id), notUsedLately(apiToken.lastUsedAt)));
   const held = { actorId: row.actorId, scopes: row.scopes };
   if (row.grant) {
     return {

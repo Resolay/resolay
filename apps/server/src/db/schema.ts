@@ -273,6 +273,7 @@ export const oauthGrant = pgTable(
     resource: text().notNull().$type<McpEndpoint>(),
     scopes: text().array().notNull().$type<OAuthGrantScopes>(),
     createdAt: instant().notNull().defaultNow(),
+    lastUsedAt: instant(),
   },
   (table) => [
     check(

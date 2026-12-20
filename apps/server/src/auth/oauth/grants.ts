@@ -10,7 +10,6 @@ import {
   isNull,
   lt,
   lte,
-  max,
   not,
   or,
   type SQL,
@@ -370,13 +369,11 @@ export async function grantsOfPerson(
       resource: oauthGrant.resource,
       scopes: oauthGrant.scopes,
       createdAt: oauthGrant.createdAt,
-      lastUsedAt: max(apiToken.lastUsedAt),
+      lastUsedAt: oauthGrant.lastUsedAt,
     })
     .from(oauthGrant)
     .innerJoin(oauthClient, eq(oauthClient.id, oauthGrant.clientId))
-    .leftJoin(apiToken, eq(apiToken.grantId, oauthGrant.id))
     .where(and(eq(oauthGrant.userId, userId), liveGrant))
-    .groupBy(oauthGrant.id, oauthClient.id)
     .orderBy(desc(oauthGrant.createdAt), desc(oauthGrant.id));
   return rows.map((row) =>
     OAuthGrant.parse({

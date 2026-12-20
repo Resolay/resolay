@@ -279,6 +279,29 @@ describe("a person's authorized applications", () => {
     });
   });
 
+  test("lastUsedAt never moves backward: a refresh repeated within 30 minutes deletes the successor pair whose access token was used, and the grant keeps that use as its lastUsedAt", async () => {
+    const { app, mia } = await team();
+    const client = await registered(app);
+    const first = await signedIn(app, mia.credentials, client.client_id);
+    const successor = issued(
+      await refresh(app, client.client_id, first.refresh_token),
+    );
+    expect((await whoamiOver(app, "/mcp", bearerOf(successor))).status).toBe(
+      200,
+    );
+    const [used] = await grantsOf(app, mia.credentials);
+    expect(used?.lastUsedAt).toEqual(expect.any(String));
+
+    issued(await refresh(app, client.client_id, first.refresh_token));
+
+    expect((await whoamiOver(app, "/mcp", bearerOf(successor))).status).toBe(
+      401,
+    );
+    expect(
+      (await grantsOf(app, mia.credentials)).map((grant) => grant.lastUsedAt),
+    ).toEqual([used?.lastUsedAt]);
+  });
+
   test("a grant with no unexpired code or refresh token, which pruning deletes, is not listed, and DELETE answers 404 for it", async () => {
     const { workspace, app, mia } = await team();
     const client = await registered(app);

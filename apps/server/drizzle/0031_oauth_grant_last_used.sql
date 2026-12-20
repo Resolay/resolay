@@ -1,0 +1,2 @@
+ALTER TABLE "oauth_grant" ADD COLUMN "last_used_at" timestamp with time zone;--> statement-breakpoint
+UPDATE "oauth_grant" SET "last_used_at" = (SELECT max("api_token"."last_used_at") FROM "api_token" WHERE "api_token"."grant_id" = "oauth_grant"."id");
