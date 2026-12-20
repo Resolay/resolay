@@ -29,8 +29,8 @@ import {
   meQuery,
   usersQuery,
 } from "../api.ts";
+import { auditAccessDeniedKey } from "../audit-access.ts";
 import {
-  type AuditEntriesQuery,
   type AuditLogSearch,
   type AuditOutcome,
   auditEntriesQueryOf,
@@ -59,32 +59,38 @@ import { TextField } from "../ui/text-field.tsx";
 import { When } from "../ui/when.tsx";
 import { NotFound } from "./not-found.tsx";
 
-const auditAccessDeniedKey = ["admin", "audit-access-denied"] as const;
-
 export async function loadAuditLog(
   queryClient: QueryClient,
-  query: AuditEntriesQuery,
+  search: AuditLogSearch,
 ): Promise<void> {
   const me = await queryClient.ensureQueryData(meQuery);
   if (me.role !== "admin") return;
   try {
-    if (queryClient.getQueryData(auditAccessDeniedKey)) {
+    const denial = queryClient.getQueryData(auditAccessDeniedKey);
+    if (denial) {
       await queryClient.fetchInfiniteQuery({
-        ...auditEntriesQuery(query),
+        ...auditEntriesQuery(auditEntriesQueryOf(search), search),
         staleTime: 0,
       });
       await queryClient.fetchQuery({ ...auditEntryTypesQuery, staleTime: 0 });
-      queryClient.setQueryData(auditAccessDeniedKey, false);
+      if (
+        queryClient.getQueryData(auditAccessDeniedKey) === denial &&
+        queryClient.getQueryData(meQuery.queryKey)?.id === me.id
+      )
+        queryClient.setQueryData(auditAccessDeniedKey, null);
     } else {
-      await queryClient.ensureInfiniteQueryData(auditEntriesQuery(query));
+      await queryClient.ensureInfiniteQueryData(
+        auditEntriesQuery(auditEntriesQueryOf(search), search),
+      );
       await queryClient.ensureQueryData(auditEntryTypesQuery);
     }
   } catch (error) {
-    if (!isProblem(error) || error.status !== 403) throw error;
-    queryClient.setQueryData(auditAccessDeniedKey, true);
-    queryClient.removeQueries({ queryKey: ["admin", "audit-entries"] });
-    void queryClient.invalidateQueries({ queryKey: meQuery.queryKey });
-    return;
+    if (
+      queryClient.getQueryData(auditAccessDeniedKey) ||
+      (isProblem(error) && error.status === 403)
+    )
+      return;
+    throw error;
   }
   await Promise.all([
     queryClient.ensureQueryData(usersQuery),
@@ -95,43 +101,100 @@ export async function loadAuditLog(
 
 function useAuditEntries(search: AuditLogSearch, enabled = true) {
   return useInfiniteQuery({
-    ...auditEntriesQuery(auditEntriesQueryOf(search)),
+    ...auditEntriesQuery(auditEntriesQueryOf(search), search),
     enabled,
     retryOnMount: false,
   });
 }
 
 export function AuditLogScreen({ search }: { search: AuditLogSearch }) {
+  const queryClient = useQueryClient();
   const { data: me } = useSuspenseQuery(meQuery);
+  const { data: deniedFor } = useQuery({
+    queryKey: auditAccessDeniedKey,
+    queryFn: (): { userId: string | undefined } | null => null,
+    enabled: false,
+  });
+  useEffect(() => {
+    if (
+      me.role === "admin" ||
+      !deniedFor ||
+      (deniedFor.userId !== me.id && deniedFor.userId !== undefined)
+    )
+      return;
+    const revalidate = () => {
+      void queryClient.refetchQueries({
+        queryKey: meQuery.queryKey,
+        exact: true,
+      });
+    };
+    window.addEventListener("focus", revalidate);
+    return () => window.removeEventListener("focus", revalidate);
+  }, [deniedFor, me.id, me.role, queryClient]);
   return me.role === "admin" ? (
     <AuthorizedAuditLog search={search} />
   ) : (
-    <NotFound />
+    <DeniedAuditLog />
+  );
+}
+
+function DeniedAuditLog() {
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (document.activeElement === document.body) ref.current?.focus();
+  }, []);
+  return (
+    <div ref={ref} tabIndex={-1}>
+      <NotFound />
+    </div>
   );
 }
 
 function AuthorizedAuditLog({ search }: { search: AuditLogSearch }) {
   const queryClient = useQueryClient();
-  const { data: accessDenied } = useQuery({
+  const { data: me, dataUpdatedAt } = useSuspenseQuery(meQuery);
+  const { data: deniedFor } = useQuery({
     queryKey: auditAccessDeniedKey,
-    queryFn: () => false,
+    queryFn: (): { userId: string | undefined } | null => null,
     enabled: false,
   });
+  const accessDenied =
+    deniedFor != null &&
+    (deniedFor.userId === me.id || deniedFor.userId === undefined);
   const entries = useAuditEntries(search, !accessDenied);
-  const types = useQuery({ ...auditEntryTypesQuery, enabled: !accessDenied });
-  const forbidden =
-    accessDenied ||
-    [entries.error, types.error].some(
-      (error) => isProblem(error) && error.status === 403,
-    );
+  useQuery({ ...auditEntryTypesQuery, enabled: !accessDenied });
+  const searchRef = useRef(search);
+  searchRef.current = search;
   useEffect(() => {
-    if (forbidden) {
-      queryClient.setQueryData(auditAccessDeniedKey, true);
-      queryClient.removeQueries({ queryKey: ["admin", "audit-entries"] });
-      void queryClient.invalidateQueries({ queryKey: meQuery.queryKey });
-    }
-  }, [forbidden, queryClient]);
-  if (forbidden) return <NotFound />;
+    if (!accessDenied || !dataUpdatedAt) return;
+    let active = true;
+    const revalidate = async () => {
+      try {
+        const current = searchRef.current;
+        const denial = queryClient.getQueryData(auditAccessDeniedKey);
+        await Promise.all([
+          queryClient.fetchInfiniteQuery({
+            ...auditEntriesQuery(auditEntriesQueryOf(current), current),
+            staleTime: 0,
+          }),
+          queryClient.fetchQuery({ ...auditEntryTypesQuery, staleTime: 0 }),
+        ]);
+        if (
+          active &&
+          queryClient.getQueryData(meQuery.queryKey)?.id === me.id &&
+          queryClient.getQueryData(auditAccessDeniedKey) === denial
+        )
+          queryClient.setQueryData(auditAccessDeniedKey, null);
+      } catch {}
+    };
+    void revalidate();
+    window.addEventListener("focus", revalidate);
+    return () => {
+      active = false;
+      window.removeEventListener("focus", revalidate);
+    };
+  }, [accessDenied, dataUpdatedAt, me.id, queryClient]);
+  if (accessDenied) return <DeniedAuditLog />;
   return <AuditLog search={search} entries={entries} />;
 }
 
@@ -202,11 +265,7 @@ function AuditLog({
           <SwitchTrack on={search.hideSignIns === true} />
         </button>
       </fieldset>
-      <Entries
-        key={JSON.stringify(auditEntriesQueryOf(search))}
-        search={search}
-        entries={entries}
-      />
+      <Entries key={JSON.stringify(search)} search={search} entries={entries} />
     </div>
   );
 }
@@ -347,7 +406,7 @@ function Entries({
   entries: ReturnType<typeof useAuditEntries>;
 }) {
   const queryClient = useQueryClient();
-  const options = auditEntriesQuery(auditEntriesQueryOf(search));
+  const options = auditEntriesQuery(auditEntriesQueryOf(search), search);
   const validation = isProblem(entries.error, "validation")
     ? ValidationProblem.safeParse(entries.error.problem)
     : null;
@@ -359,37 +418,38 @@ function Entries({
   const [added, setAdded] = useState<{
     count: number;
     first: string | undefined;
-    focus: boolean;
   } | null>(null);
   const tableRef = useRef<HTMLTableElement>(null);
-  const focusAfterLoad = useRef(false);
+  const fallbackRef = useRef<HTMLDivElement>(null);
+  const [focusResult, setFocusResult] = useState<{
+    control: HTMLButtonElement;
+    first?: string | undefined;
+  } | null>(null);
   useLayoutEffect(() => {
+    if (!focusResult || entries.isFetching || entries.isPending) return;
+    const { control, first } = focusResult;
     if (
-      added?.focus &&
-      added.first &&
-      (document.activeElement === document.body ||
-        document.activeElement === tableRef.current)
+      document.activeElement === control ||
+      document.activeElement === document.body
     ) {
-      tableRef.current
-        ?.querySelector<HTMLElement>(`[data-entry-id="${added.first}"]`)
-        ?.focus();
-    }
-    if (focusAfterLoad.current && !entries.isFetching) {
-      if (document.activeElement === document.body) {
-        const target = added?.first
-          ? tableRef.current?.querySelector<HTMLElement>(
-              `[data-entry-id="${added.first}"]`,
-            )
-          : null;
+      const target = first
+        ? tableRef.current?.querySelector<HTMLElement>(
+            `[data-entry-id="${first}"]`,
+          )
+        : null;
+      if (control.isConnected && !control.disabled) {
+        control.focus();
+      } else {
         (
           target ??
           document.querySelector<HTMLButtonElement>("[data-audit-retry]") ??
-          tableRef.current
+          tableRef.current ??
+          fallbackRef.current
         )?.focus();
       }
-      focusAfterLoad.current = false;
     }
-  }, [added, entries.isFetching]);
+    setFocusResult(null);
+  }, [focusResult, entries.isFetching, entries.isPending]);
   const { data: types } = useSuspenseQuery(auditEntryTypesQuery);
   const descriptions = new Map(
     types.map(({ type, description }) => [type, description]),
@@ -398,36 +458,52 @@ function Entries({
   const shown = entries.data?.pages.flatMap((page) => page.data) ?? [];
   async function loadMore(button: HTMLButtonElement) {
     const hadFocus = document.activeElement === button;
-    focusAfterLoad.current = hadFocus;
     setAdded(null);
     const result = await entries.fetchNextPage({ cancelRefetch: false });
-    if (result.isFetchNextPageError) return;
-    const newRows =
-      result.data?.pages.flatMap((page) => page.data).slice(shown.length) ?? [];
-    setAdded({
-      count: newRows.length,
-      first: newRows[0]?.id,
-      focus:
-        !result.hasNextPage &&
-        hadFocus &&
-        (document.activeElement === button ||
-          document.activeElement === document.body ||
-          document.activeElement === tableRef.current),
-    });
+    const newRows = result.isFetchNextPageError
+      ? []
+      : (result.data?.pages.flatMap((page) => page.data).slice(shown.length) ??
+        []);
+    if (!result.isFetchNextPageError)
+      setAdded({ count: newRows.length, first: newRows[0]?.id });
+    if (hadFocus)
+      setFocusResult({
+        control: button,
+        first: result.hasNextPage ? undefined : newRows[0]?.id,
+      });
+  }
+
+  async function retry(button: HTMLButtonElement, reload: boolean) {
+    const hadFocus = document.activeElement === button;
+    if (reload)
+      await queryClient.resetQueries({
+        queryKey: options.queryKey,
+        exact: true,
+      });
+    else await entries.refetch();
+    if (hadFocus) setFocusResult({ control: button });
   }
 
   if (entries.isPending) return null;
   if (entries.isError && entries.data === undefined)
-    return <FormAlert>{entries.error.message}</FormAlert>;
+    return (
+      <div ref={fallbackRef} tabIndex={-1}>
+        <FormAlert>{entries.error.message}</FormAlert>
+      </div>
+    );
   if (shown.length === 0 && !entries.isError) {
-    return !hasAuditLogFilter(search) ? (
-      <EmptyState title="No audit entries">
-        Sign-ins and changes by admins appear here.
-      </EmptyState>
-    ) : (
-      <EmptyState title="No audit entries match the filters">
-        Change or remove a filter to see more entries.
-      </EmptyState>
+    return (
+      <div ref={fallbackRef} tabIndex={-1}>
+        {!hasAuditLogFilter(search) ? (
+          <EmptyState title="No audit entries">
+            Sign-ins and changes by admins appear here.
+          </EmptyState>
+        ) : (
+          <EmptyState title="No audit entries match the filters">
+            Change or remove a filter to see more entries.
+          </EmptyState>
+        )}
+      </div>
     );
   }
   return (
@@ -474,12 +550,7 @@ function Entries({
             {expired ? (
               <Button
                 data-audit-retry
-                onClick={() =>
-                  void queryClient.resetQueries({
-                    queryKey: options.queryKey,
-                    exact: true,
-                  })
-                }
+                onClick={(event) => void retry(event.currentTarget, true)}
               >
                 Reload from first page
               </Button>
@@ -490,7 +561,7 @@ function Entries({
                 onClick={(event) =>
                   entries.isFetchNextPageError
                     ? void loadMore(event.currentTarget)
-                    : void entries.refetch()
+                    : void retry(event.currentTarget, false)
                 }
               >
                 Try again

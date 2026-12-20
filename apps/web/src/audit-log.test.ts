@@ -211,6 +211,26 @@ describe("the audit entries query of a search", () => {
     });
   });
 
+  test("a gap starting before midnight resolves to the first valid time of the day", () => {
+    inTimeZone("America/Toronto");
+    expect(auditEntriesQueryOf({ from: "1919-03-31" }).createdAfter).toBe(
+      "1919-03-31T04:29:59.999999Z",
+    );
+  });
+
+  test("different calendar filters keep different query identities when their bounds coincide", async () => {
+    inTimeZone("Pacific/Apia");
+    const { auditEntriesQuery } = await import("./api.ts");
+    const first = { from: "2011-12-30" };
+    const second = { from: "2011-12-31" };
+    expect(auditEntriesQueryOf(first)).toEqual(auditEntriesQueryOf(second));
+    expect(
+      auditEntriesQuery(auditEntriesQueryOf(first), first).queryKey,
+    ).not.toEqual(
+      auditEntriesQuery(auditEntriesQueryOf(second), second).queryKey,
+    );
+  });
+
   test("a skipped calendar day keeps both filters and resolves to the next valid instant", () => {
     inTimeZone("Pacific/Apia");
     expect(

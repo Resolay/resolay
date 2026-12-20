@@ -27,9 +27,28 @@ type CalendarDay = { year: number; monthIndex: number; date: number };
 const calendarDayText = /^(\d{4})-(\d{2})-(\d{2})$/;
 
 function localMidnight({ year, monthIndex, date }: CalendarDay): Date {
-  const midnight = new Date(2000, 0, 1);
-  midnight.setFullYear(year, monthIndex, date);
-  return midnight;
+  const target = new Date(0);
+  target.setUTCFullYear(year, monthIndex, date);
+  target.setUTCHours(0, 0, 0, 0);
+  const day = (instant: number) => {
+    const local = new Date(instant);
+    const value = new Date(0);
+    value.setUTCFullYear(
+      local.getFullYear(),
+      local.getMonth(),
+      local.getDate(),
+    );
+    value.setUTCHours(0, 0, 0, 0);
+    return value.getTime();
+  };
+  let low = target.getTime() - 2 * 86_400_000;
+  let high = target.getTime() + 2 * 86_400_000;
+  while (low + 1 < high) {
+    const middle = Math.floor((low + high) / 2);
+    if (day(middle) < target.getTime()) low = middle;
+    else high = middle;
+  }
+  return new Date(high);
 }
 
 function calendarDayOf(text: unknown): CalendarDay | null {

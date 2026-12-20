@@ -1,0 +1,39 @@
+import { isProblem } from "@resolay/sdk";
+import type { QueryClient } from "@tanstack/react-query";
+import { meQuery } from "./api.ts";
+
+export const auditAccessDeniedKey = ["admin", "audit-access-denied"] as const;
+
+export function handleAuditQueryError(
+  client: QueryClient,
+  error: unknown,
+  key: readonly unknown[],
+): void {
+  if (
+    key[0] !== "admin" ||
+    (key[1] !== "audit-entries" && key[1] !== "audit-entry-types") ||
+    !isProblem(error) ||
+    error.status !== 403
+  )
+    return;
+  const userId = client.getQueryData(meQuery.queryKey)?.id;
+  const previous = client.getQueryData<{ userId: string | undefined }>(
+    auditAccessDeniedKey,
+  );
+  const alreadyDenied = previous != null && previous.userId === userId;
+  client.setQueryData(auditAccessDeniedKey, { userId });
+  client.removeQueries({ queryKey: ["admin", "audit-entries"] });
+  if (!alreadyDenied)
+    void client.invalidateQueries({ queryKey: meQuery.queryKey });
+}
+
+export function forgetAuditDenialForOtherUser(
+  client: QueryClient,
+  userId: string,
+): void {
+  const denied = client.getQueryData<{ userId: string | undefined }>(
+    auditAccessDeniedKey,
+  );
+  if (denied && denied.userId !== userId)
+    client.setQueryData(auditAccessDeniedKey, null);
+}
