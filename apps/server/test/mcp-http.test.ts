@@ -283,45 +283,49 @@ describe("the MCP tools over Streamable HTTP", { timeout: 20_000 }, () => {
     },
   );
 
-  test.each([
-    {
-      credential: "an unknown token",
-      secret: async () => `rsp_${"0".repeat(base62Length)}`,
-    },
-    {
-      credential: "an expired token",
-      secret: async ({ workspace, asMia }: Team) => {
-        await workspace.pool.query(
-          "UPDATE api_token SET expires_at = now() - interval '1 second' WHERE hash = $1",
-          [sha256(asMia.secret)],
-        );
-        return asMia.secret;
-      },
-    },
-    {
-      credential: "a revoked token",
-      secret: async ({ workspace, coder, asCoder }: Team) => {
-        const revoked = await sendForm(
-          workspace.app,
-          "/oauth/revoke",
-          { token: asCoder.secret },
-          { authorization: basicAuthorization(coder) },
-        );
-        expect(revoked.status).toBe(200);
-        return asCoder.secret;
-      },
-    },
-    {
-      credential: "an agent's rss_ client secret",
-      secret: async ({ coder }: Team) => coder.clientSecret,
-    },
-  ])(
-    '$credential as the bearer gets 401 with error="invalid_token" in the challenge',
-    async ({ secret }) => {
+  test.each(
+    mcpEndpoints.flatMap((endpoint) =>
+      [
+        {
+          credential: "an unknown token",
+          secret: async () => `rsp_${"0".repeat(base62Length)}`,
+        },
+        {
+          credential: "an expired token",
+          secret: async ({ workspace, asMia }: Team) => {
+            await workspace.pool.query(
+              "UPDATE api_token SET expires_at = now() - interval '1 second' WHERE hash = $1",
+              [sha256(asMia.secret)],
+            );
+            return asMia.secret;
+          },
+        },
+        {
+          credential: "a revoked token",
+          secret: async ({ workspace, coder, asCoder }: Team) => {
+            const revoked = await sendForm(
+              workspace.app,
+              "/oauth/revoke",
+              { token: asCoder.secret },
+              { authorization: basicAuthorization(coder) },
+            );
+            expect(revoked.status).toBe(200);
+            return asCoder.secret;
+          },
+        },
+        {
+          credential: "an agent's rss_ client secret",
+          secret: async ({ coder }: Team) => coder.clientSecret,
+        },
+      ].map((credential) => ({ endpoint, ...credential })),
+    ),
+  )(
+    '$credential on $endpoint gets 401 with error="invalid_token" in the challenge',
+    async ({ endpoint, secret }) => {
       const crew = await team();
       const response = await post(
         crew.workspace.app,
-        "/mcp",
+        endpoint,
         bearer(await secret(crew)),
       );
       expect(response.status).toBe(401);
@@ -345,15 +349,22 @@ describe("the MCP tools over Streamable HTTP", { timeout: 20_000 }, () => {
     expect(response.headers.get("www-authenticate")).toBe(mcpChallenge);
   });
 
-  test.each(["bearer ", "BEARER ", "Bearer   "])(
-    "the Authorization prefix %j is accepted on /mcp and /api/v1",
-    async (prefix) => {
+  test.each(
+    mcpEndpoints.flatMap((endpoint) =>
+      ["bearer ", "BEARER ", "Bearer   "].map((prefix) => ({
+        endpoint,
+        prefix,
+      })),
+    ),
+  )(
+    "the Authorization prefix $prefix is accepted on $endpoint and /api/v1",
+    async ({ endpoint, prefix }) => {
       const { workspace, mia, asMia } = await team();
       const headers = { authorization: `${prefix}${asMia.secret}` };
       const api = await workspace.app.request("/api/v1/me", { headers });
       expect(api.status).toBe(200);
       const identity: unknown = await api.json();
-      const mcp = await post(workspace.app, "/mcp", headers, callWhoami);
+      const mcp = await post(workspace.app, endpoint, headers, callWhoami);
       expect(mcp.status).toBe(200);
       expect(identity).toMatchObject({ id: mia.id });
       expect(await mcp.json()).toMatchObject({
@@ -363,26 +374,33 @@ describe("the MCP tools over Streamable HTTP", { timeout: 20_000 }, () => {
     },
   );
 
-  test.each([
-    { reason: "no token", header: () => "Bearer" },
-    { reason: "another scheme", header: (secret: string) => `Basic ${secret}` },
-    {
-      reason: "a tab after the scheme",
-      header: (secret: string) => `Bearer\t${secret}`,
-    },
-    {
-      reason: "a tab inside the token",
-      header: (secret: string) =>
-        `Bearer ${secret.slice(0, 8)}\t${secret.slice(8)}`,
-    },
-  ])(
-    "Authorization with $reason gets 401 on /mcp and /api/v1",
-    async ({ header }) => {
+  test.each(
+    mcpEndpoints.flatMap((endpoint) =>
+      [
+        { reason: "no token", header: () => "Bearer" },
+        {
+          reason: "another scheme",
+          header: (secret: string) => `Basic ${secret}`,
+        },
+        {
+          reason: "a tab after the scheme",
+          header: (secret: string) => `Bearer\t${secret}`,
+        },
+        {
+          reason: "a tab inside the token",
+          header: (secret: string) =>
+            `Bearer ${secret.slice(0, 8)}\t${secret.slice(8)}`,
+        },
+      ].map((case_) => ({ endpoint, ...case_ })),
+    ),
+  )(
+    "Authorization with $reason gets 401 on $endpoint and /api/v1",
+    async ({ endpoint, header }) => {
       const { workspace, asMia } = await team();
       const headers = { authorization: header(asMia.secret) };
       const api = await workspace.app.request("/api/v1/me", { headers });
       expect(api.status).toBe(401);
-      const mcp = await post(workspace.app, "/mcp", headers);
+      const mcp = await post(workspace.app, endpoint, headers);
       expect(mcp.status).toBe(401);
       expect(mcp.headers.get("www-authenticate")).toBe(
         `${mcpChallenge}, error="invalid_token"`,
@@ -519,22 +537,29 @@ describe("the MCP tools over Streamable HTTP", { timeout: 20_000 }, () => {
     expect(await response.json()).toMatchObject({ error: { code: -32700 } });
   });
 
-  test("the MCP transport is closed even if connecting it fails", async () => {
-    const { workspace, asMia } = await team();
-    workspace.app.onError(() => new Response(null, { status: 500 }));
-    const transport = WebStandardStreamableHTTPServerTransport.prototype;
-    const start = vi
-      .spyOn(transport, "start")
-      .mockRejectedValue(new Error("Start failed"));
-    const close = vi.spyOn(transport, "close");
-    onTestFinished(() => {
-      start.mockRestore();
-      close.mockRestore();
-    });
-    const response = await post(workspace.app, "/mcp", bearer(asMia.secret));
-    expect(response.status).toBe(500);
-    expect(close).toHaveBeenCalledTimes(1);
-  });
+  test.each(mcpEndpoints)(
+    "the %s MCP transport is closed even if connecting it fails",
+    async (endpoint) => {
+      const { workspace, asMia } = await team();
+      workspace.app.onError(() => new Response(null, { status: 500 }));
+      const transport = WebStandardStreamableHTTPServerTransport.prototype;
+      const start = vi
+        .spyOn(transport, "start")
+        .mockRejectedValue(new Error("Start failed"));
+      const close = vi.spyOn(transport, "close");
+      onTestFinished(() => {
+        start.mockRestore();
+        close.mockRestore();
+      });
+      const response = await post(
+        workspace.app,
+        endpoint,
+        bearer(asMia.secret),
+      );
+      expect(response.status).toBe(500);
+      expect(close).toHaveBeenCalledTimes(1);
+    },
+  );
 
   describe.each(mcpEndpoints)("%s POST request handling", (endpoint) => {
     test("invalid UTF-8 in a JSON string gets 400 with a JSON-RPC parse error", async () => {
@@ -623,7 +648,7 @@ describe("the MCP tools over Streamable HTTP", { timeout: 20_000 }, () => {
       const response = await post(app, endpoint, {
         ...authorization,
         accept:
-          'application/json;q=bogus, Application/JSON; profile="v1, v2; q=bogus"; q=1., TEXT/Event-Stream; Q=0.001',
+          'application/json;q=bogus, Application/JSON \t; \tprofile="v1, v2; note=\\"quoted\\" and \\\\ path" \t; q=1.\t, TEXT/Event-Stream; Q=0.001 \t',
       });
       expect(response.status).toBe(200);
       expect(await response.json()).toMatchObject({
@@ -648,6 +673,38 @@ describe("the MCP tools over Streamable HTTP", { timeout: 20_000 }, () => {
       {
         reason: "application/json only inside a quoted parameter",
         accept: 'text/event-stream; profile="v1, application/json, v2"',
+      },
+      {
+        reason: "duplicate q parameters",
+        accept: "application/json;q=0;q=1, text/event-stream",
+      },
+      {
+        reason: "a second q parameter with a different case",
+        accept: "application/json;q=1;Q=0, text/event-stream",
+      },
+      {
+        reason: "a q parameter with a different case before q",
+        accept: "application/json;Q=1;q=0, text/event-stream",
+      },
+      {
+        reason: "a malformed parameter value containing apparent media ranges",
+        accept: 'text/event-stream; profile=="v1, application/json, v2"',
+      },
+      {
+        reason: "a type token containing whitespace",
+        accept: "application/ json, text/event-stream",
+      },
+      {
+        reason: "a parameter without an equals sign",
+        accept: "application/json; profile, text/event-stream",
+      },
+      {
+        reason: "an empty parameter value",
+        accept: "application/json; profile=, text/event-stream",
+      },
+      {
+        reason: "an unterminated quoted parameter",
+        accept: 'application/json; profile="v1, text/event-stream',
       },
       {
         reason: "wildcards in place of the required media types",
@@ -704,7 +761,7 @@ describe("the MCP tools over Streamable HTTP", { timeout: 20_000 }, () => {
       expect(pull).not.toHaveBeenCalled();
     });
 
-    test("the transport receives the method, URL and headers without inheriting the request signal", async () => {
+    test("the rebuilt request normalizes Accept and preserves protocol and session headers", async () => {
       const { app, authorization } = await mcpRequestFixture();
       const abort = new AbortController();
       const request = new Request(
@@ -713,9 +770,11 @@ describe("the MCP tools over Streamable HTTP", { timeout: 20_000 }, () => {
           method: "POST",
           headers: {
             ...authorization,
-            accept: "application/json, text/event-stream",
+            accept: "Application/JSON; q=0.7, TEXT/EVENT-STREAM; Q=0.2",
             "content-type": "application/json",
             "user-agent": "test",
+            "MCP-Protocol-Version": LATEST_PROTOCOL_VERSION,
+            "Mcp-Session-Id": "session-from-client",
           },
           body: JSON.stringify(initialize),
           signal: abort.signal,
@@ -736,7 +795,18 @@ describe("the MCP tools over Streamable HTTP", { timeout: 20_000 }, () => {
         method: request.method,
         url: request.url,
       });
-      expect([...(forwarded?.headers ?? [])]).toEqual([...request.headers]);
+      expect(
+        [...(forwarded?.headers ?? [])].filter(([name]) => name !== "accept"),
+      ).toEqual([...request.headers].filter(([name]) => name !== "accept"));
+      expect(forwarded?.headers.get("accept")).toBe(
+        "application/json, text/event-stream",
+      );
+      expect(forwarded?.headers.get("mcp-protocol-version")).toBe(
+        LATEST_PROTOCOL_VERSION,
+      );
+      expect(forwarded?.headers.get("mcp-session-id")).toBe(
+        "session-from-client",
+      );
       expect(forwarded?.signal.aborted).toBe(false);
     });
   });

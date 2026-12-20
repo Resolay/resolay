@@ -9,7 +9,6 @@ import { createMcpServer } from "@resolay/mcp";
 import { mcpReadOnlyRoute, mcpRoute } from "@resolay/schema";
 import { createClient } from "@resolay/sdk";
 import type { Context } from "hono";
-import { parseAccept } from "hono/utils/accept";
 import type { AppDependencies } from "../app.ts";
 import { type AppEnv, callerOfBearer } from "../caller.ts";
 import { problem } from "../problem.ts";
@@ -24,8 +23,7 @@ const invalidTokenChallenge = `${challenge}, error="invalid_token"`;
 
 const forwardedHeaders = ["user-agent", "x-forwarded-for"];
 const requiredMediaTypes = ["application/json", "text/event-stream"];
-const qualityParameter = /^[ \t]*q[ \t]*(?:=(.*))?$/i;
-const qualityValue = /^[ \t]*(?:0(?:\.[0-9]{0,3})?|1(?:\.0{0,3})?)[ \t]*$/;
+const qualityValue = /^(?:0(?:\.[0-9]{0,3})?|1(?:\.0{0,3})?)$/;
 
 function refusal(code: number, message: string) {
   return { jsonrpc: "2.0", error: { code, message }, id: null };
@@ -99,36 +97,176 @@ async function readMcpBody(
   }
 }
 
-function splitAccept(header: string, separator: "," | ";"): string[] {
-  const parts: string[] = [];
-  let start = 0;
-  for (const match of header.matchAll(/"(?:[^"\\]|\\.)*(?:"|\\?$)|[,;]/g)) {
-    if (match[0] === separator) {
-      parts.push(header.slice(start, match.index));
-      start = match.index + 1;
-    }
-  }
-  parts.push(header.slice(start));
-  return parts;
+function isTokenCharacter(character: string | undefined): boolean {
+  if (character === undefined) return false;
+  const code = character.charCodeAt(0);
+  return (
+    (code >= 0x30 && code <= 0x39) ||
+    (code >= 0x41 && code <= 0x5a) ||
+    (code >= 0x61 && code <= 0x7a) ||
+    "!#$%&'*+-.^_`|~".includes(character)
+  );
 }
 
-function hasValidWeight(range: string): boolean {
-  const [, ...parameters] = splitAccept(range, ";");
-  return parameters.every((parameter) => {
-    const weight = qualityParameter.exec(parameter);
-    return weight === null || qualityValue.test(weight[1] ?? "");
-  });
+function tokenOf(
+  header: string,
+  start: number,
+): { value: string; next: number } | null {
+  let next = start;
+  while (isTokenCharacter(header[next])) next += 1;
+  return next === start ? null : { value: header.slice(start, next), next };
+}
+
+function isQuotedText(code: number): boolean {
+  return (
+    code === 0x09 ||
+    code === 0x20 ||
+    code === 0x21 ||
+    (code >= 0x23 && code <= 0x5b) ||
+    (code >= 0x5d && code <= 0x7e) ||
+    (code >= 0x80 && code <= 0xff)
+  );
+}
+
+function isQuotedPair(code: number): boolean {
+  return (
+    code === 0x09 ||
+    code === 0x20 ||
+    (code >= 0x21 && code <= 0x7e) ||
+    (code >= 0x80 && code <= 0xff)
+  );
+}
+
+function quotedStringEnd(
+  header: string,
+  start: number,
+): { next: number; valid: boolean } {
+  let valid = true;
+  let next = start + 1;
+  while (next < header.length) {
+    const character = header[next];
+    const code = character?.charCodeAt(0) ?? -1;
+    if (character === '"') return { next: next + 1, valid };
+    if (character === "\\") {
+      next += 1;
+      const escaped = header[next]?.charCodeAt(0) ?? -1;
+      if (!isQuotedPair(escaped)) valid = false;
+    } else if (!isQuotedText(code)) {
+      valid = false;
+    }
+    next += 1;
+  }
+  return { next, valid: false };
+}
+
+function rangeEnd(header: string, start: number): number {
+  let quoted = false;
+  let escaped = false;
+  for (let next = start; next < header.length; next += 1) {
+    const character = header[next];
+    if (quoted) {
+      if (escaped) escaped = false;
+      else if (character === "\\") escaped = true;
+      else if (character === '"') quoted = false;
+    } else if (character === '"') {
+      quoted = true;
+    } else if (character === ",") {
+      return next;
+    }
+  }
+  return header.length;
+}
+
+function mediaRangeOf(
+  header: string,
+  start: number,
+): { mediaType: string; quality: number; next: number } | { next: number } {
+  let next = start;
+  const skipOws = () => {
+    while (header[next] === " " || header[next] === "\t") next += 1;
+  };
+  const invalid = () => ({ next: rangeEnd(header, next) });
+
+  skipOws();
+  const type = tokenOf(header, next);
+  if (!type) return invalid();
+  next = type.next;
+  if (header[next] !== "/") return invalid();
+  next += 1;
+  const subtype = tokenOf(header, next);
+  if (!subtype || (type.value === "*" && subtype.value !== "*")) {
+    return invalid();
+  }
+  next = subtype.next;
+
+  let quality = 1;
+  let qualityCount = 0;
+  let valid = true;
+  skipOws();
+  while (header[next] === ";") {
+    next += 1;
+    skipOws();
+    const name = tokenOf(header, next);
+    if (!name) return invalid();
+    next = name.next;
+    if (header[next] !== "=") return invalid();
+    next += 1;
+
+    let value: string;
+    let quoted = false;
+    if (header[next] === '"') {
+      quoted = true;
+      const startValue = next;
+      const parsed = quotedStringEnd(header, next);
+      next = parsed.next;
+      value = header.slice(startValue + 1, Math.max(startValue + 1, next - 1));
+      if (!parsed.valid || header[next - 1] !== '"') valid = false;
+    } else {
+      const parsed = tokenOf(header, next);
+      if (!parsed) return invalid();
+      value = parsed.value;
+      next = parsed.next;
+    }
+
+    if (name.value.toLowerCase() === "q") {
+      qualityCount += 1;
+      if (qualityCount > 1 || quoted || !qualityValue.test(value)) {
+        valid = false;
+      } else {
+        quality = Number(value);
+      }
+    }
+    skipOws();
+  }
+
+  if (header[next] !== "," && next !== header.length) return invalid();
+  if (!valid) return { next };
+  return {
+    mediaType: `${type.value}/${subtype.value}`.toLowerCase(),
+    quality,
+    next,
+  };
+}
+
+function acceptableMediaTypes(header: string): Set<string> {
+  const acceptable = new Set<string>();
+  let next = 0;
+  while (next < header.length) {
+    const range = mediaRangeOf(header, next);
+    if ("mediaType" in range && range.quality > 0) {
+      acceptable.add(range.mediaType);
+    }
+    if (range.next >= header.length) break;
+    next = range.next + 1;
+  }
+  return acceptable;
 }
 
 async function oneMessageOf(
   c: Context<AppEnv>,
 ): Promise<{ message: unknown } | { refused: Response }> {
-  const acceptable = splitAccept(c.req.header("accept") ?? "", ",")
-    .filter(hasValidWeight)
-    .flatMap((range) => parseAccept(range))
-    .filter(({ q }) => q > 0)
-    .map(({ type }) => type.toLowerCase());
-  if (!requiredMediaTypes.every((type) => acceptable.includes(type))) {
+  const acceptable = acceptableMediaTypes(c.req.header("accept") ?? "");
+  if (!requiredMediaTypes.every((type) => acceptable.has(type))) {
     return { refused: c.json(notAcceptable, 406) };
   }
   if (!isJsonContentType(c.req.header("content-type") ?? null)) {

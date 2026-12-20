@@ -4,7 +4,7 @@ The Resolay server serves its MCP tools at `POST /mcp`, over the MCP Streamable 
 
 ## Tools
 
-Each tool makes one API call. Its input is the call's path parameters, query, and body in one object, with the route's own schemas. A tool answers with the JSON of the API's response. A problem from the API comes back as a tool error that carries the problem document. Input that the route's schema refuses comes back as a tool error, and the tool makes no call.
+Each valid tool call makes one API call. Its input is the call's path parameters, query, and body in one object, with the route's own schemas. A tool answers with the JSON of the API's response. A problem from the API comes back as a tool error that carries the problem document. Input that the tool's own validation refuses comes back as a tool error and makes no API call. Tool calls count toward the API rate limits when they reach the API.
 
 | Tool                 | API call                                                                                                                                                          |
 | -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -28,6 +28,8 @@ Each tool makes one API call. Its input is the call's path parameters, query, an
 | `mark_notification`  | `PATCH /api/v1/notifications/{id}`, with `read` and `snoozedUntilAt`. A `snoozedUntilAt` of `null` unsnoozes the notification.                                    |
 
 `get_notifications` needs `read`, and `mark_notification` needs `tasks:write`. With an agent's token, the tool answers with the API's `forbidden` problem if the token lacks the required scope. If the token has the scope, the tool answers with `humans-only`.
+
+A successful `delete_comment` returns empty `content`. The API answers `204` with no body.
 
 ## Over HTTP
 
@@ -55,7 +57,7 @@ Two kinds of token work:
 
 An agent's client secret, `rss_…`, does not work as a bearer token. A browser session does not work either, because `/mcp` reads only the `Authorization` header and never the session cookie.
 
-Each tool call is an API call made with the token. The token's scopes and the caller's permissions apply to it as to any other API request. A token without `tasks:write` gets the API's `forbidden` problem from `save_task`, and an agent sees only the projects it has joined.
+Each tool call that reaches the API is made with the token. The token's scopes and the caller's permissions apply to it as to any other API request. A token without `tasks:write` gets the API's `forbidden` problem from `save_task`, and an agent sees only the projects it has joined.
 
 ### Read-only endpoint
 
@@ -63,7 +65,7 @@ Each tool call is an API call made with the token. The token's scopes and the ca
 
 `get_task`, `list_tasks`, `list_comments`, `list_projects`, `get_project`, `list_task_statuses`, `get_task_status`, `list_task_labels`, `list_users`, `get_user`, `whoami`, `get_workspace`, and `get_notifications`.
 
-A client connected there cannot change workspace content, whatever its token's scopes. Authentication still updates the token's `lastUsedAt` at most once a minute, and tool calls count toward the [API rate limits](api.md#rate-limits).
+A client connected there cannot change workspace content, whatever its token's scopes. Authentication still updates the token's `lastUsedAt` at most once a minute.
 
 ### Answers
 
