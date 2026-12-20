@@ -1046,45 +1046,52 @@ describe("the MCP tools over Streamable HTTP", { timeout: 20_000 }, () => {
     expect(await lastUsedAt()).toBeInstanceOf(Date);
   });
 
-  test.each([
-    {
-      name: "get_notifications",
-      args: {},
-      scope: "read",
-      otherScope: "tasks:write",
-    },
-    {
-      name: "mark_notification",
-      args: { id: "00000000-0000-7000-8000-000000000000", read: true },
-      scope: "tasks:write",
-      otherScope: "read",
-    },
-  ])(
-    "$name checks the $scope scope before the humans-only rule",
-    async ({ name, args, otherScope }) => {
-      const { workspace, coder, asCoder } = await team();
-      const url = await listen(workspace.app);
-      const withScope = await call(
-        await overHttp(url, asCoder.secret),
-        name,
-        args,
-      );
-      expect(withScope).toMatchObject({
-        isError: true,
-        structuredContent: { type: problemType("humans-only"), status: 403 },
-      });
-      const limited = await agentToken(workspace, coder, [otherScope]);
-      const withoutScope = await call(
-        await overHttp(url, limited.secret),
-        name,
-        args,
-      );
-      expect(withoutScope).toMatchObject({
-        isError: true,
-        structuredContent: { type: problemType("forbidden"), status: 403 },
-      });
-    },
-  );
+  test("get_notifications checks the read scope before the humans-only rule", async () => {
+    const { workspace, coder, asCoder } = await team();
+    const url = await listen(workspace.app);
+    const withScope = await call(
+      await overHttp(url, asCoder.secret),
+      "get_notifications",
+    );
+    expect(withScope).toMatchObject({
+      isError: true,
+      structuredContent: { type: problemType("humans-only"), status: 403 },
+    });
+    const limited = await agentToken(workspace, coder, ["tasks:write"]);
+    const withoutScope = await call(
+      await overHttp(url, limited.secret),
+      "get_notifications",
+    );
+    expect(withoutScope).toMatchObject({
+      isError: true,
+      structuredContent: { type: problemType("forbidden"), status: 403 },
+    });
+  });
+
+  test("mark_notification checks the tasks:write scope before the humans-only rule, so an agent without it gets 403 with an insufficient_scope challenge before the tool runs", async () => {
+    const { workspace, coder, asCoder } = await team();
+    const args = { id: "00000000-0000-7000-8000-000000000000", read: true };
+    const withScope = await call(
+      await overHttp(await listen(workspace.app), asCoder.secret),
+      "mark_notification",
+      args,
+    );
+    expect(withScope).toMatchObject({
+      isError: true,
+      structuredContent: { type: problemType("humans-only"), status: 403 },
+    });
+    const limited = await agentToken(workspace, coder, ["read"]);
+    const withoutScope = await post(
+      workspace.app,
+      "/mcp",
+      bearer(limited.secret),
+      { ...callWhoami, params: { name: "mark_notification", arguments: args } },
+    );
+    expect(withoutScope.status).toBe(403);
+    expect(withoutScope.headers.get("www-authenticate")).toBe(
+      insufficientScopeChallenge,
+    );
+  });
 
   test("a task created over /mcp is in the task's history as a change by the token's person", async () => {
     const crew = await team();
