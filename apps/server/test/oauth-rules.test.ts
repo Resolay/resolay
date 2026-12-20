@@ -153,20 +153,39 @@ describe("the PKCE check", () => {
 
 describe("redirect URIs", () => {
   test.each([
-    ["https://client.example.test/callback", "https", "client.example.test"],
+    [
+      "https://client.example.test/callback",
+      "client.example.test",
+      null,
+      false,
+    ],
     [
       "https://client.example.test:8443/cb?x=1",
-      "https",
       "client.example.test:8443",
+      null,
+      false,
     ],
-    ["http://127.0.0.1/callback", "loopback", "127.0.0.1"],
-    ["http://127.0.0.1:33418/callback", "loopback", "127.0.0.1:33418"],
-    ["http://[::1]:8080/callback", "loopback", "[::1]:8080"],
-    ["http://localhost:3000/callback", "loopback", "localhost:3000"],
-    ["com.example.app:/callback", "private-use", "com.example.app"],
-  ])("%s is accepted as %s with host %s", (uri, kind, host) => {
-    expect(redirectTargetOf(uri)).toEqual({ kind, host });
-  });
+    ["https://localhost:8443/cb", "localhost:8443", null, true],
+    ["https://127.0.0.1/cb", "127.0.0.1", null, true],
+    ["http://127.0.0.1/cb", "127.0.0.1", null, true],
+    ["http://127.0.0.1:33418/callback", "127.0.0.1:33418", null, true],
+    ["http://[::1]/cb", "[::1]", null, true],
+    ["http://[::1]:8080/callback", "[::1]:8080", null, true],
+    ["http://localhost:3000/callback", "localhost:3000", null, true],
+    ["com.example.app:/callback", null, "com.example.app", false],
+    [
+      "com.example.app://callback.example.test/cb",
+      "callback.example.test",
+      "com.example.app",
+      false,
+    ],
+    ["com.example.app://localhost/cb", "localhost", "com.example.app", true],
+  ])(
+    "%s is accepted with host %s and app scheme %s, and it is loopback (%s) by its host whatever its scheme",
+    (uri, host, appScheme, loopback) => {
+      expect(redirectTargetOf(uri)).toEqual({ host, appScheme, loopback });
+    },
+  );
 
   test.each([
     "http://client.example.test/callback",

@@ -80,8 +80,12 @@ function register(app: TestApp, fields: Record<string, unknown> = {}) {
 async function registered(
   app: TestApp,
   method: "none" | "client_secret_basic" | "client_secret_post" = "none",
+  fields: Record<string, unknown> = {},
 ): Promise<Registered> {
-  const sent = await register(app, { token_endpoint_auth_method: method });
+  const sent = await register(app, {
+    token_endpoint_auth_method: method,
+    ...fields,
+  });
   expect(sent.status, JSON.stringify(sent.body)).toBe(201);
   return OAuthRegisteredClient.parse(sent.body);
 }
@@ -731,11 +735,56 @@ describe("the consent page and the decision", () => {
       expect(OAuthConsent.parse(sent.body)).toEqual({
         client: { id: client.client_id, name: "Test client", host: null },
         redirectHost: "127.0.0.1:33418",
+        redirectAppScheme: null,
         loopbackRedirect: true,
         account: { name: "mia", email: "mia@example.test" },
         ...asked,
       });
     }
+  });
+
+  test("the consent API names where the approval goes: a loopback host under any scheme is loopback, and a private-use redirect URI names its app scheme, with its authority as the host when it has one", async () => {
+    const { app, mia } = await team();
+    const cases = [
+      ["https://localhost:8443/cb", "localhost:8443", null, true],
+      ["http://127.0.0.1/cb", "127.0.0.1", null, true],
+      ["http://[::1]/cb", "[::1]", null, true],
+      ["https://client.example.test/cb", "client.example.test", null, false],
+      [
+        "com.example.app://callback.example.test/cb",
+        "callback.example.test",
+        "com.example.app",
+        false,
+      ],
+      ["com.example.app:/cb", null, "com.example.app", false],
+    ] as const;
+    const client = await registered(app, "none", {
+      redirect_uris: cases.map(([uri]) => uri),
+    });
+    const described = [];
+    for (const [uri] of cases) {
+      const { request } = await consentRequest(
+        app,
+        mia.credentials,
+        client.client_id,
+        { redirect_uri: uri },
+      );
+      const sent = await send(
+        app,
+        "GET",
+        `/api/v1/oauth/consent?request=${encodeURIComponent(request)}`,
+        { as: mia.credentials },
+      );
+      expect(sent.status).toBe(200);
+      const consent = OAuthConsent.parse(sent.body);
+      described.push([
+        uri,
+        consent.redirectHost,
+        consent.redirectAppScheme,
+        consent.loopbackRedirect,
+      ]);
+    }
+    expect(described).toEqual(cases);
   });
 
   test("another person's sealed request is refused: the consent API answers 404 and the decision shows the error page and grants nothing", async () => {

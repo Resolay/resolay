@@ -66,7 +66,7 @@ Each approval creates a grant: one client, one endpoint, and the access the pers
 The page at `/oauth/consent` is titled `Connect <client name> to Resolay`. The name is the client's own claim. Below it, the page shows what Resolay checked:
 
 - **App**: the host of the client's [metadata document](#client-id-metadata-documents), or `registered` for a client that registered itself.
-- **Approval goes to**: the host of the redirect URI. For a redirect URI on `127.0.0.1`, `[::1]`, or `localhost`, the page adds "This app receives the approval on this device (`<host>`). Approve only if you started this connection."
+- **Approval goes to**: the host of the redirect URI. For a private-use redirect URI such as `com.example.app:/callback`, it shows "the app that handles `com.example.app:`", followed by the host in parentheses when the URI names one. For a redirect URI on `127.0.0.1`, `[::1]`, or `localhost`, whatever its scheme, the page adds "This app receives the approval on this device (`<host>`). Approve only if you started this connection."
 - **Account**: the name and email of the signed-in person.
 
 The person chooses the access:

@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useId } from "react";
 import { oauthConsentQuery } from "../api.ts";
+import { approvalDestination } from "../oauth-consent.ts";
 import { AuthCard } from "../ui/auth-card.tsx";
 import { Button } from "../ui/button.tsx";
 import { ErrorAlert } from "../ui/form-alert.tsx";
@@ -76,7 +77,7 @@ function Consent({
           {consent.client.host ?? "registered"}
         </dd>
         <dt className="text-ink-muted">Approval goes to</dt>
-        <dd className="min-w-0 break-all">{consent.redirectHost}</dd>
+        <dd className="min-w-0 break-all">{approvalDestination(consent)}</dd>
         <dt className="text-ink-muted">Account</dt>
         <dd className="grid min-w-0 break-all">
           <span>{consent.account.name}</span>

@@ -498,14 +498,18 @@ export const OAuthConsent = z
           "The host of the client's metadata document, or `null` for a registered client.",
       }),
     }),
-    redirectHost: z.string().openapi({
+    redirectHost: z.string().nullable().openapi({
       description:
-        "The host the approval is sent to, or the scheme of a private-use redirect URI.",
+        "The host, and port when given, of the redirect URI the approval is sent to, or `null` when it names none, as in `com.example.app:/callback`.",
       example: "127.0.0.1:33418",
+    }),
+    redirectAppScheme: z.string().nullable().openapi({
+      description:
+        "The private-use scheme of the redirect URI, such as `com.example.app`, when the approval goes to whichever app on the device handles that scheme, or `null` for an `https` or `http` redirect URI.",
     }),
     loopbackRedirect: z.boolean().openapi({
       description:
-        "Whether the approval goes to this device: `127.0.0.1`, `[::1]`, or `localhost`.",
+        "Whether the approval goes to this device: the redirect URI's host is `127.0.0.1`, `[::1]`, or `localhost`, whatever its scheme.",
     }),
     account: z.object({ name: z.string(), email: z.string() }),
     resource: z.enum(mcpEndpoints),
