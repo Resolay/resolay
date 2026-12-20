@@ -1,10 +1,13 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import {
+  createAgentRoute,
   createProjectRoute,
   createWebhookRoute,
+  registerAdminOAuthClientRoute,
   setProjectMemberRoute,
+  updateWebhookRoute,
 } from "@resolay/schema";
-import { admin } from "./instance.ts";
+import { admin, serverUrl } from "./instance.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
@@ -31,21 +34,62 @@ const administrationPages = [
   ["Audit log", "/settings/admin/audit-log"],
 ] as const;
 
-const administrationDetails = [
-  `/settings/admin/agents/${randomUUID()}`,
-  `/settings/admin/webhooks/${randomUUID()}`,
-  `/settings/admin/oauth-clients/${randomUUID()}`,
-  `/settings/admin/oauth-clients/approvals/${randomUUID()}`,
-];
-
 const accountLabels = accountPages.map(([label]) => label);
 const administrationLabels = administrationPages.map(([label]) => label);
 
-test("a member's settings list their account pages and only the projects they administer, with no Administration in the settings, the workspace menu or the command menu, no command menu or create buttons while Ctrl+K and C still open them, and the pages they may not manage or that do not exist are refused inside the settings", async ({
+test("a member sees only account pages and administered projects, hides Administration links, commands and main/create controls while keeping Ctrl+K and C, gets Not found on Administration routes and real or unknown details without admin-only API requests, and cannot edit another project's settings", async ({
+  browser,
   page,
 }) => {
+  test.setTimeout(90_000);
   const { api, project } = await workspace();
   const reader = await newReader(api, project);
+  const agentName = `Boundary agent ${suffix()}`;
+  const agent = await api.request(createAgentRoute, {
+    body: {
+      handle: `boundary-${suffix().toLowerCase()}`,
+      displayName: agentName,
+    },
+  });
+  const webhookName = `Boundary webhook ${suffix()}`;
+  const createdWebhook = await api.request(createWebhookRoute, {
+    body: {
+      url: `http://127.0.0.1:9/${randomUUID()}`,
+      description: webhookName,
+    },
+  });
+  const webhook = await api.request(updateWebhookRoute, {
+    params: { id: createdWebhook.id },
+    body: { disabledReason: "paused" },
+  });
+  const oauthClientName = `Boundary OAuth client ${suffix()}`;
+  const oauthClient = await api.request(registerAdminOAuthClientRoute, {
+    body: {
+      name: oauthClientName,
+      redirectUris: ["http://127.0.0.1:9/callback"],
+      tokenEndpointAuthMethod: "none",
+    },
+  });
+  const realAdministrationDetails = [
+    {
+      url: `/settings/admin/agents/${agent.id}`,
+      heading: agent.displayName,
+    },
+    {
+      url: `/settings/admin/webhooks/${webhook.id}`,
+      heading: webhook.description,
+    },
+    {
+      url: `/settings/admin/oauth-clients/${oauthClient.id}`,
+      heading: oauthClient.name,
+    },
+  ];
+  const unknownAdministrationDetails = [
+    `/settings/admin/agents/${randomUUID()}`,
+    `/settings/admin/webhooks/${randomUUID()}`,
+    `/settings/admin/oauth-clients/${randomUUID().replaceAll("-", "")}`,
+    `/settings/admin/oauth-clients/approvals/${randomUUID()}`,
+  ];
   const administered = await api.request(createProjectRoute, {
     body: { key: `M${suffix()}`, name: `Managed ${suffix()}` },
   });
@@ -53,6 +97,25 @@ test("a member's settings list their account pages and only the projects they ad
     params: { key: administered.key, actorId: reader.user.id },
     body: { role: "admin" },
   });
+
+  const adminContext = await browser.newContext({ baseURL: serverUrl.origin });
+  try {
+    const adminPage = await adminContext.newPage();
+    await signIn(adminPage, admin);
+    for (const detail of realAdministrationDetails) {
+      await adminPage.goto(detail.url);
+      await expect(adminPage).toHaveURL(detail.url);
+      await expect(
+        adminPage.getByRole("heading", {
+          name: detail.heading,
+          exact: true,
+          level: 1,
+        }),
+      ).toBeVisible({ timeout: 15_000 });
+    }
+  } finally {
+    await adminContext.close();
+  }
   await signIn(page, reader.credentials);
   await page.goto(`/projects/${administered.key}`);
   await expect(
@@ -121,7 +184,9 @@ test("a member's settings list their account pages and only the projects they ad
   await expect(commands.first()).toBeVisible();
   await expect(commands.filter({ hasText: "Go to Settings" })).toHaveCount(1);
   await expect(
-    commands.filter({ hasText: /Security|Administration/ }),
+    palette.getByRole("option", {
+      name: /^Go to (Workspace|Members|Security|Agents|Webhooks|OAuth clients|Audit log|Administration)$/,
+    }),
   ).toHaveCount(0);
   await commands.filter({ hasText: "Go to Settings" }).click();
   await expect(page).toHaveURL("/settings/account/notifications");
@@ -132,17 +197,29 @@ test("a member's settings list their account pages and only the projects they ad
   await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog")).toHaveCount(0);
 
+  const adminOnlyApiPath =
+    /^\/api\/v1\/(?:admin(?:\/|$)|agents(?:\/|$)|webhooks(?:\/|$)|audit-entries(?:\/|$)|audit-entry-types(?:\/|$)|invites(?:\/|$)|users(?:\/|$))/;
+  const adminOnlyApiRequests: string[] = [];
+  page.on("request", (request) => {
+    const path = new URL(request.url()).pathname;
+    if (adminOnlyApiPath.test(path)) {
+      adminOnlyApiRequests.push(`${request.method()} ${path}`);
+    }
+  });
   for (const refused of [
     ...administrationPages.map(([, path]) => path),
-    ...administrationDetails,
+    ...realAdministrationDetails.map(({ url }) => url),
+    ...unknownAdministrationDetails,
     "/settings/nowhere",
   ]) {
     await page.goto(refused);
     await expect(
       page.getByRole("heading", { name: "Not found" }),
     ).toBeVisible();
+    await page.waitForLoadState("networkidle");
     await expect(nav).toBeVisible();
   }
+  expect(adminOnlyApiRequests).toEqual([]);
 
   await page.goto(`/projects/${project.key}/settings`);
   await expect(page.getByRole("alert")).toHaveText(
