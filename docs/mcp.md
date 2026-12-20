@@ -81,10 +81,10 @@ The page at `/oauth/consent` is titled `Connect <client name> to Resolay`. The n
 
 The person chooses the access:
 
-| Choice          | Scopes                                  | The client can                                                                                              |
-| --------------- | --------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| **Full access** | `read`, `tasks:write`, `comments:write` | Read what the person can see, create and update tasks, and create comments.                                 |
-| **Read only**   | `read`                                  | Read what the person can see. A tool that writes answers `403 insufficient_scope`. See [Answers](#answers). |
+| Choice          | Scopes                                  | The client can                                                                                                                    |
+| --------------- | --------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| **Full access** | `read`, `tasks:write`, `comments:write` | Read what the person can see; create and update tasks and task labels; create, edit, and delete comments; and mark notifications. |
+| **Read only**   | `read`                                  | Read what the person can see. A tool that writes answers `403 insufficient_scope`. See [Answers](#answers).                       |
 
 The client asks with `scope`: `read`, or `read write`, the default. When it asks for `read write` on `/mcp`, the page offers both choices with **Full access** selected. When it asks only for `read`, or connects to `/mcp/readonly`, the page offers **Read only** alone. An OAuth token never holds `webhooks:manage` or `admin`.
 

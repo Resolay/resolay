@@ -103,7 +103,7 @@ function pkce() {
   return { verifier, challenge };
 }
 
-test("a test client that knows only the /mcp URL registers, sends the person to sign in and approve on a consent page that cannot be framed, and calls whoami through /mcp as that person", async ({
+test("a test client that knows only the /mcp URL registers, sends the person to sign in and approve on a consent page that cannot be framed and describes Full access as everything the tools that write do, and calls whoami through /mcp as that person", async ({
   page,
 }) => {
   const { api, project } = await workspace();
@@ -167,6 +167,11 @@ test("a test client that knows only the /mcp URL registers, sends the person to 
     await expect(
       page.getByRole("radio", { name: "Full access" }),
     ).toBeChecked();
+    await expect(
+      page.getByRole("radio", { name: "Full access" }),
+    ).toHaveAccessibleDescription(
+      "Read what your account can see; create and update tasks and task labels; create, edit, and delete comments; and mark notifications.",
+    );
     await expect(
       page.getByRole("radio", { name: "Read only" }),
     ).not.toBeChecked();
