@@ -207,7 +207,6 @@ export function createMcpServer(
           taskId: NewComment.shape.taskId,
           body: NewComment.shape.body,
           type: NewComment.shape.type.unwrap(),
-          parentId: NewComment.shape.parentId.unwrap(),
         })
         .partial(),
     },

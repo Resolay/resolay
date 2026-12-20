@@ -63,7 +63,7 @@ const toolFields = {
   save_comment: [
     "id",
     "taskId",
-    ...fieldsOf(CreateComment),
+    ...fieldsOf(CreateComment.omit({ parentId: true })),
     ...fieldsOf(UpdateComment),
   ],
   delete_comment: fieldsOf(deleteCommentRoute.request.params),
