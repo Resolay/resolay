@@ -17,11 +17,12 @@ Every request to a path under `/api/v1/` or `/oauth/` counts against an hourly l
 | Caller                                                     | Requests per hour | Counted per                                          |
 | ---------------------------------------------------------- | ----------------- | ---------------------------------------------------- |
 | A person with a personal access token                      | 2,500             | person, across all of the person's tokens            |
+| A person with OAuth tokens from MCP clients                | 5,000             | person, across all of the person's MCP clients       |
 | An agent with an access token                              | 5,000             | agent                                                |
 | No credentials, or credentials the server does not accept  | 600               | client address, an IPv6 address standing for its /64 |
 | A person signed in to the web app, with the session cookie | not limited       |                                                      |
 
-- **Refill.** The allowance refills continuously, not at the top of the hour: one request every 1.44 seconds for a person, every 0.72 seconds for an agent, and every 6 seconds for an address.
+- **Refill.** The allowance refills continuously, not at the top of the hour: one request every 1.44 seconds for a person's personal access tokens, every 0.72 seconds for a person's OAuth tokens or an agent, and every 6 seconds for an address.
 - **Headers.** Each counted answer carries `X-RateLimit-Requests-Limit`, `X-RateLimit-Requests-Remaining`, and `X-RateLimit-Requests-Reset`, the time at which the whole limit is available again, in UTC epoch milliseconds.
 - **Over the limit.** The server answers `429` with the problem type `urn:resolay:problem:rate-limited` and `Retry-After`, the seconds until one request fits.
 - **Token endpoints.** `/oauth/token` and `/oauth/revoke` count per client address, also when the client ID and secret are right, because the request carries no access token. Over the limit they answer `429` with `{ "error": "invalid_request", "error_description": "Rate limited" }` and `Retry-After`. Any other path under `/oauth/` counts like a path under `/api/v1/`.

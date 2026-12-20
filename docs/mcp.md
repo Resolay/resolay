@@ -1,6 +1,6 @@
 # MCP
 
-The Resolay server serves its MCP tools at `POST /mcp`, over the MCP Streamable HTTP transport. An MCP client connects with the server's URL and a bearer token, and needs nothing installed. `resolay mcp` serves the same tools over stdio.
+The Resolay server serves its MCP tools at `POST /mcp`, over the MCP Streamable HTTP transport. An MCP client connects with the server's URL and needs nothing installed. A person signs the client in through the browser with [OAuth sign-in](#oauth-sign-in), or the client sends a bearer token. `resolay mcp` serves the same tools over stdio.
 
 ## Tools
 
@@ -31,9 +31,9 @@ Each tool makes one API call. Its input is the call's path parameters, query, an
 
 ## Over HTTP
 
-Point the client at `/mcp` under the server's public URL, and send the token in the `Authorization` header.
+Point the client at `/mcp` under the server's public URL. A client that supports OAuth sign-in needs nothing else. Any other client sends a token in the `Authorization` header.
 
-For a client that takes a JSON configuration:
+For a client that takes a JSON configuration with a token:
 
 ```json
 {
@@ -46,16 +46,86 @@ For a client that takes a JSON configuration:
 }
 ```
 
+### OAuth sign-in
+
+A person connects an MCP client that supports OAuth with the URL alone: `<public url>/mcp`, or `<public url>/mcp/readonly` for a client that only reads. The client finds the rest on the server:
+
+1. The endpoint answers the client's first request with `401`. Its `WWW-Authenticate` header names the endpoint's protected resource metadata, such as `<public url>/.well-known/oauth-protected-resource/mcp`.
+2. That document names the public URL as the authorization server. `<public url>/.well-known/oauth-authorization-server` lists the authorization, token, and revocation endpoints, and the registration endpoint when [registration](#registration) is on.
+3. The client opens the browser at `/oauth/authorize` with a PKCE challenge. Only `S256` is accepted.
+4. A person who is signed out signs in first, with a password or single sign-on, and returns to the request.
+5. The person approves the client on the consent page.
+6. The browser returns to the client's redirect URI with `code`, `state`, and `iss`. The client exchanges the code and its PKCE verifier at `POST /oauth/token` for an access token and a refresh token.
+
+Each approval creates a grant: one client, one endpoint, and the access the person chose. Two devices that connect the same client hold two grants.
+
+#### The consent page
+
+The page at `/oauth/consent` is titled `Connect <client name> to Resolay`. The name is the client's own claim. Below it, the page shows what Resolay checked:
+
+- **App**: the host of the client's [metadata document](#client-id-metadata-documents), or `registered` for a client that registered itself.
+- **Approval goes to**: the host of the redirect URI. For a redirect URI on `127.0.0.1`, `[::1]`, or `localhost`, the page adds "This app receives the approval on this device (`<host>`). Approve only if you started this connection."
+- **Account**: the name and email of the signed-in person.
+
+The person chooses the access:
+
+| Choice          | Scopes                                  | The client can                                                                                              |
+| --------------- | --------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| **Full access** | `read`, `tasks:write`, `comments:write` | Read what the person can see, create and update tasks, and create comments.                                 |
+| **Read only**   | `read`                                  | Read what the person can see. A tool that writes answers `403 insufficient_scope`. See [Answers](#answers). |
+
+The client asks with `scope`: `read`, or `read write`, the default. When it asks for `read write` on `/mcp`, the page offers both choices with **Full access** selected. When it asks only for `read`, or connects to `/mcp/readonly`, the page offers **Read only** alone. An OAuth token never holds `webhooks:manage` or `admin`.
+
+**Approve** sends the browser to the client with a code. **Cancel** sends it with `error=access_denied`. The request on the page lasts 10 minutes and works only for the person it was made for.
+
+The page is skipped when the person already holds a grant of the same client on the same endpoint with as much access, unless the request carries `prompt=consent`. Every answer under `/oauth/`, the consent page included, carries `Content-Security-Policy: frame-ancestors 'none'`, so another site cannot show the page in a frame.
+
+#### Redirect URIs
+
+A client's redirect URI is `https`, `http` on `127.0.0.1`, `[::1]`, or `localhost` with any port, or a private-use scheme with a dot, such as `com.example.app:/callback`. It never has a fragment. The authorization request must name one of the client's redirect URIs exactly. Until the client and the redirect URI check out, an error shows a page in the browser and never redirects.
+
+#### Tokens of a grant
+
+| Token                  | Lasts                  |
+| ---------------------- | ---------------------- |
+| Access token, `rso_…`  | 24 hours               |
+| Refresh token, `rsr_…` | 25 days from its issue |
+
+- **Rotation.** A refresh at `POST /oauth/token` with `grant_type=refresh_token` returns a new pair, and the used refresh token stops working. A refresh whose answer was lost can be repeated with the same refresh token within 30 minutes of its first use, until the client uses the new refresh token. The earlier access token keeps working until it expires.
+- **Scope.** A refresh can narrow the new pair to `read` with `scope`. It never widens the grant.
+- **Bound to its endpoint.** A token works only on the MCP endpoint of its grant. The other MCP endpoint and every `/api/v1` route answer it `401` with `error="invalid_token"`.
+- **Apart from API keys.** `GET /api/v1/me/tokens` does not list a person's OAuth tokens, and `DELETE /api/v1/me/tokens/{id}` does not revoke them.
+- **Rate limit.** Requests with a person's OAuth tokens count against an allowance of their own: 5,000 an hour per person, across all of the person's MCP clients. The person's personal access tokens keep their own 2,500 an hour. See [Rate limits](api.md#rate-limits).
+
+#### Revoking
+
+The client revokes a grant at `POST /oauth/revoke` with either of its tokens. Both tokens of the grant stop working. Deactivating the person ends all of the person's grants.
+
+#### Client ID metadata documents
+
+A client can name itself with the `https` URL of a JSON document instead of registering. The URL is the client ID and has a path. Resolay fetches the document only after the person signs in. The fetch follows the [outbound address rule](webhooks.md#outbound-address-rule), so a document on a private or loopback address needs an entry in `RESOLAY_EGRESS_ALLOW`. The fetch times out after 5 seconds, reads at most 64 KB, and follows no redirect.
+
+The document's `client_id` must equal its URL, its `redirect_uris` must contain the request's `redirect_uri`, and it must have a `client_name`. Resolay keeps the document for its `Cache-Control` max-age, at most 24 hours. The consent page shows the document's host.
+
+#### Registration
+
+With `RESOLAY_OAUTH_CLIENT_REGISTRATION=on`, the server serves dynamic client registration at `POST /oauth/register` and names it in the authorization server metadata. The setting is `off` by default, and then the route answers `404`.
+
+Registration takes no credential. Turning it on lets anyone who reaches the server register a client. A registered client still needs a person to sign in and approve it, and the consent page shows `registered` for it. A registered client with no grant is deleted 30 days after it registered or was last granted.
+
+A client registers without a secret, as a public client, or with `client_secret_basic` or `client_secret_post` and gets an `rss_…` secret once.
+
 ### Tokens
 
-Two kinds of token work:
+Three kinds of token work:
 
+- A person's OAuth access token, `rso_…`, from [OAuth sign-in](#oauth-sign-in). It works only on the endpoint of its grant.
 - A person's personal access token, `rsp_…`. A signed-in person creates one with `POST /api/v1/me/tokens`.
 - An agent's access token, `rso_…`, from `POST /oauth/token`. It lasts 30 days and has no refresh token, so the client needs a new one in its header before it expires.
 
-An agent's client secret, `rss_…`, does not work as a bearer token. A browser session does not work either, because `/mcp` reads only the `Authorization` header and never the session cookie.
+A client secret, `rss_…`, of an agent or an MCP client does not work as a bearer token. A browser session does not work either, because `/mcp` reads only the `Authorization` header and never the session cookie.
 
-Each tool call is an API call made with the token. The token's scopes and the caller's permissions apply to it as to any other API request. A token without `tasks:write` gets the API's `forbidden` problem from `save_task`, and an agent sees only the projects it has joined.
+Each tool call is an API call made with the token. The token's scopes and the caller's permissions apply to it as to any other API request. On `/mcp`, a token without `tasks:write` gets `403` from a tool that writes, before the tool runs. A token with `tasks:write` but without `comments:write` gets the API's `forbidden` problem from `save_comment`. An agent sees only the projects it has joined.
 
 ### Read-only endpoint
 
@@ -72,8 +142,8 @@ A client connected there cannot change anything, whatever its token's scopes.
 | `200`  | The JSON-RPC answer, as `application/json`. A tool the API refuses answers with `isError` and the API's problem document.                                                                                                                                                                                     |
 | `202`  | The body was a notification or a response, such as `notifications/initialized`. There is no answer body.                                                                                                                                                                                                      |
 | `400`  | The body is not JSON, is not a JSON-RPC message, or is a batch: send one message per request. Also a request other than `initialize` whose `MCP-Protocol-Version` header names a revision the server does not support; only this error lists the supported revisions. `initialize` does not check the header. |
-| `401`  | No `Authorization` header, or a token that is unknown, expired, revoked, or not an `rsp_` or `rso_` token. The body is the `unauthenticated` problem document.                                                                                                                                                |
-| `403`  | The request has an `Origin` header that is not the origin of `RESOLAY_PUBLIC_URL`. A request without `Origin` passes. The same host on another port is another origin.                                                                                                                                        |
+| `401`  | No `Authorization` header, or a token that is unknown, expired, revoked, or not an `rsp_` or `rso_` token, or a person's OAuth token of a grant on the other endpoint. The body is the `unauthenticated` problem document.                                                                                    |
+| `403`  | The request has an `Origin` header that is not the origin of `RESOLAY_PUBLIC_URL`. A request without `Origin` passes. The same host on another port is another origin. Also a `tools/call` on `/mcp` of a tool that writes, by a token without `tasks:write`, with the `forbidden` problem document.          |
 | `405`  | `GET`, `DELETE`, or any method other than `POST`. The answer carries `Allow: POST` and a JSON-RPC error.                                                                                                                                                                                                      |
 | `406`  | The `Accept` header does not name both `application/json` and `text/event-stream`.                                                                                                                                                                                                                            |
 | `413`  | The body is larger than 4 MiB.                                                                                                                                                                                                                                                                                |
@@ -81,7 +151,21 @@ A client connected there cannot change anything, whatever its token's scopes.
 
 The `400`, `405`, `406`, `413`, and `415` answers carry a JSON-RPC error with a null `id`. `406` and `415` are decided before the body is read.
 
-A `401` carries the header `WWW-Authenticate: Bearer realm="resolay"`. When the request sent a credential, the header adds `error="invalid_token"`.
+A `401` carries a `WWW-Authenticate` header that names the endpoint's protected resource metadata and the scope to ask for, which an OAuth client reads to start [OAuth sign-in](#oauth-sign-in). On `/mcp` it is:
+
+```
+WWW-Authenticate: Bearer realm="resolay", resource_metadata="<public url>/.well-known/oauth-protected-resource/mcp", scope="read write"
+```
+
+On `/mcp/readonly` it names `<public url>/.well-known/oauth-protected-resource/mcp/readonly` and `scope="read"`. When the request sent a credential, the header adds `error="invalid_token"`.
+
+The tools that write are `save_task`, `save_task_label`, `save_comment`, `delete_comment`, and `mark_notification`. On `/mcp`, a `tools/call` of one of them by a token without `tasks:write` gets `403` before the tool runs, with this header:
+
+```
+WWW-Authenticate: Bearer error="insufficient_scope", scope="read write", resource_metadata="<public url>/.well-known/oauth-protected-resource/mcp"
+```
+
+An OAuth client can then ask the person again for **Full access**.
 
 No answer carries a CORS header, so a web page on another site cannot call `/mcp`.
 
@@ -93,7 +177,7 @@ The server supports the MCP protocol revisions 2025-11-25, 2025-06-18, 2025-03-2
 
 ### Behind a reverse proxy
 
-A [reverse proxy](install/reverse-proxy.md) sends `/mcp` and `/mcp/readonly` to Resolay as it sends `/api`. Set `RESOLAY_PUBLIC_URL` to the URL clients use, since the `Origin` check compares against it.
+A [reverse proxy](install/reverse-proxy.md) sends `/mcp` and `/mcp/readonly` to Resolay as it sends `/api`. For OAuth sign-in it also sends `/.well-known/` and `/oauth/`. Set `RESOLAY_PUBLIC_URL` to the URL clients use. The `Origin` check compares against it, and the metadata documents, the challenges, and `iss` name it.
 
 ## Over stdio
 
