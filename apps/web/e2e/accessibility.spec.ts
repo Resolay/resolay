@@ -136,11 +136,15 @@ test("at 200% zoom of a 1440x900 and a 1280x800 window every acceptance screen k
   browser,
 }) => {
   await eachScreen(browser, zoomLooks, async (page, screen, look) => {
-    for (const [rule, offenders] of Object.entries(
-      await page.evaluate(reflowFaults),
-    )) {
-      softly(offenders, `${rule}: ${screen.id} at ${look.id}`).toEqual([]);
-    }
+    await softly
+      .poll(
+        async () =>
+          Object.entries(await page.evaluate(reflowFaults)).filter(
+            ([, offenders]) => offenders.length > 0,
+          ),
+        { message: `reflow rules that ${screen.id} at ${look.id} breaks` },
+      )
+      .toEqual([]);
     softly(
       await axeViolations(page, (axe) => axe.withRules(["target-size"])),
       `axe target-size: ${screen.id} at ${look.id}`,

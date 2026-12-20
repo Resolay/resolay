@@ -42,41 +42,43 @@ for (const size of sizes) {
       world,
       async (page) => {
         const table = page.getByRole("table");
-        expect(
-          await table.evaluate((element) => {
-            const container = element.parentElement;
-            return (
-              container !== null &&
-              container.scrollWidth <= container.clientWidth
-            );
-          }),
-        ).toBe(true);
-        const cells = table.locator("tbody tr").first().locator("td");
-        const boxes = await cells.evaluateAll((elements) =>
-          elements.map((element) => {
-            const box = element.getBoundingClientRect();
-            return {
-              left: box.left,
-              right: box.right,
-              top: box.top,
-              bottom: box.bottom,
-            };
-          }),
-        );
-        expect(boxes).toHaveLength(7);
-        for (const box of boxes) {
-          expect(box.left).toBeGreaterThanOrEqual(0);
-          expect(box.right).toBeLessThanOrEqual(size.viewport.width);
-        }
-        const action = boxes.at(-1);
-        if (action === undefined) throw new Error("Missing action cell");
-        for (const box of boxes.slice(0, -1)) {
+        await expect(async () => {
           expect(
-            box.right <= action.left ||
-              box.bottom <= action.top ||
-              box.top >= action.bottom,
+            await table.evaluate((element) => {
+              const container = element.parentElement;
+              return (
+                container !== null &&
+                container.scrollWidth <= container.clientWidth
+              );
+            }),
           ).toBe(true);
-        }
+          const cells = table.locator("tbody tr").first().locator("td");
+          const boxes = await cells.evaluateAll((elements) =>
+            elements.map((element) => {
+              const box = element.getBoundingClientRect();
+              return {
+                left: box.left,
+                right: box.right,
+                top: box.top,
+                bottom: box.bottom,
+              };
+            }),
+          );
+          expect(boxes).toHaveLength(7);
+          for (const box of boxes) {
+            expect(box.left).toBeGreaterThanOrEqual(0);
+            expect(box.right).toBeLessThanOrEqual(size.viewport.width);
+          }
+          const action = boxes.at(-1);
+          if (action === undefined) throw new Error("Missing action cell");
+          for (const box of boxes.slice(0, -1)) {
+            expect(
+              box.right <= action.left ||
+                box.bottom <= action.top ||
+                box.top >= action.bottom,
+            ).toBe(true);
+          }
+        }).toPass();
       },
     );
   });
@@ -120,9 +122,12 @@ test("display menu stays inside the viewport and scrolls to its actions", async 
     world,
     async (page) => {
       const menu = page.getByRole("menu", { name: "Display options" });
-      const box = await menu.boundingBox();
-      if (box === null) throw new Error("Missing menu box");
-      expect(box.y + box.height).toBeLessThanOrEqual(450);
+      await expect
+        .poll(async () => {
+          const box = await menu.boundingBox();
+          return box === null ? Number.POSITIVE_INFINITY : box.y + box.height;
+        })
+        .toBeLessThanOrEqual(450);
       await menu.getByRole("menuitem", { name: "Set as default" }).focus();
       await expect(
         menu.getByRole("menuitem", { name: "Set as default" }),
@@ -172,15 +177,17 @@ test("at 200% zoom of a 1440x900 window a status menu longer than the window sta
     await page.keyboard.press("Enter");
     const menu = page.getByRole("menu");
     await expect(menu).toBeVisible();
-    expect(
-      await menu.evaluate((element) => {
-        const box = element.getBoundingClientRect();
-        return {
-          scrolls: element.scrollHeight > element.clientHeight,
-          inside: box.top >= 0 && box.bottom <= window.innerHeight,
-        };
-      }),
-    ).toEqual({ scrolls: true, inside: true });
+    await expect
+      .poll(() =>
+        menu.evaluate((element) => {
+          const box = element.getBoundingClientRect();
+          return {
+            scrolls: element.scrollHeight > element.clientHeight,
+            inside: box.top >= 0 && box.bottom <= window.innerHeight,
+          };
+        }),
+      )
+      .toEqual({ scrolls: true, inside: true });
     await page.keyboard.press("End");
     const lastStatus = menu.getByRole("menuitem", { name: last });
     await expect(lastStatus).toBeFocused();
@@ -310,31 +317,33 @@ test("at 390 pixels an Inbox notification's link reads its title, activity, iden
       .getByRole("list", { name: "Notifications" })
       .getByRole("link")
       .first();
-    const pieces = await link.evaluate((element) => {
-      const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
-      const placed = [];
-      for (
-        let node = walker.nextNode();
-        node !== null;
-        node = walker.nextNode()
-      ) {
-        const text = node.textContent?.trim() ?? "";
-        const range = document.createRange();
-        range.selectNodeContents(node);
-        const box = range.getClientRects()[0];
-        if (text === "" || box === undefined || box.width <= 1) continue;
-        placed.push({
-          label: text,
-          top: box.top,
-          bottom: box.bottom,
-          left: box.left,
-          right: box.right,
-        });
-      }
-      return placed;
-    });
-    expect(pieces.length).toBeGreaterThanOrEqual(4);
-    expect(outOfReadingOrder(pieces)).toEqual([]);
+    await expect(async () => {
+      const pieces = await link.evaluate((element) => {
+        const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+        const placed = [];
+        for (
+          let node = walker.nextNode();
+          node !== null;
+          node = walker.nextNode()
+        ) {
+          const text = node.textContent?.trim() ?? "";
+          const range = document.createRange();
+          range.selectNodeContents(node);
+          const box = range.getClientRects()[0];
+          if (text === "" || box === undefined || box.width <= 1) continue;
+          placed.push({
+            label: text,
+            top: box.top,
+            bottom: box.bottom,
+            left: box.left,
+            right: box.right,
+          });
+        }
+        return placed;
+      });
+      expect(pieces.length).toBeGreaterThanOrEqual(4);
+      expect(outOfReadingOrder(pieces)).toEqual([]);
+    }).toPass();
   });
 });
 
@@ -418,36 +427,42 @@ test("at 200% zoom of a 1280x800 window, Tab through a New task draft long enoug
       await page.keyboard.type("Step 2: compress them");
       await page.keyboard.press("Enter");
       await page.keyboard.type("Step 3: compare the page weight");
-      const hidden = await title.evaluate((field) => {
-        let scroller = field.parentElement;
-        while (
-          scroller !== null &&
-          scroller.scrollHeight <= scroller.clientHeight
-        ) {
-          scroller = scroller.parentElement;
-        }
-        return scroller?.closest('[role="dialog"]')
-          ? scroller.scrollHeight - scroller.clientHeight
-          : 0;
-      });
-      expect(hidden, "the draft scrolls inside the dialog").toBeGreaterThan(40);
+      await expect
+        .poll(
+          () =>
+            title.evaluate((field) => {
+              let scroller = field.parentElement;
+              while (
+                scroller !== null &&
+                scroller.scrollHeight <= scroller.clientHeight
+              ) {
+                scroller = scroller.parentElement;
+              }
+              return scroller?.closest('[role="dialog"]')
+                ? scroller.scrollHeight - scroller.clientHeight
+                : 0;
+            }),
+          { message: "the draft scrolls inside the dialog" },
+        )
+        .toBeGreaterThan(40);
 
       const footerAt = await create.boundingBox();
       if (footerAt === null) throw new Error("Create task is laid out");
-      const expectShownAboveTheFooter = async (target: Locator) => {
-        expect(await target.evaluate(uncoveredWhole)).toBeNull();
-        for (const button of footer) {
-          expect(await button.evaluate(uncoveredWhole)).toBeNull();
-        }
-        expect(await create.boundingBox()).toEqual(footerAt);
-        expect(
-          await dialog.evaluate(
-            (element, buttonBottom) =>
-              element.getBoundingClientRect().bottom - buttonBottom,
-            footerAt.y + footerAt.height,
-          ),
-        ).toBeGreaterThanOrEqual(12);
-      };
+      const expectShownAboveTheFooter = (target: Locator) =>
+        expect(async () => {
+          expect(await target.evaluate(uncoveredWhole)).toBeNull();
+          for (const button of footer) {
+            expect(await button.evaluate(uncoveredWhole)).toBeNull();
+          }
+          expect(await create.boundingBox()).toEqual(footerAt);
+          expect(
+            await dialog.evaluate(
+              (element, buttonBottom) =>
+                element.getBoundingClientRect().bottom - buttonBottom,
+              footerAt.y + footerAt.height,
+            ),
+          ).toBeGreaterThanOrEqual(12);
+        }).toPass();
 
       await page.keyboard.press("Shift+Tab");
       await expect(title).toBeFocused();
@@ -488,13 +503,15 @@ test("board lane and status reorder buttons have 24 pixel targets", async ({
   ] as const) {
     await showScreen(browser, look, screen(id), world, async (page) => {
       const buttons = page.getByRole("button", { name });
-      expect(await buttons.count()).toBeGreaterThan(0);
-      for (const button of await buttons.all()) {
-        const box = await button.boundingBox();
-        if (box === null) throw new Error("Missing button box");
-        expect(box.width).toBeGreaterThanOrEqual(24);
-        expect(box.height).toBeGreaterThanOrEqual(24);
-      }
+      await expect(async () => {
+        expect(await buttons.count()).toBeGreaterThan(0);
+        for (const button of await buttons.all()) {
+          const box = await button.boundingBox();
+          if (box === null) throw new Error("Missing button box");
+          expect(box.width).toBeGreaterThanOrEqual(24);
+          expect(box.height).toBeGreaterThanOrEqual(24);
+        }
+      }).toPass();
     });
   }
 });
@@ -518,20 +535,22 @@ test("project name and member fields take the full row at narrow widths", async 
       const key = page
         .getByRole("region", { name: "Name and key" })
         .getByLabel("Key");
-      const nameBox = await name.boundingBox();
-      const keyBox = await key.boundingBox();
-      if (nameBox === null || keyBox === null)
-        throw new Error("Missing field box");
-      expect(nameBox.width).toBeCloseTo(keyBox.width, 0);
-      expect(nameBox.y + nameBox.height).toBeLessThanOrEqual(keyBox.y);
       const person = page.getByLabel("Add member");
       const role = page.getByLabel("Role", { exact: true });
-      const personBox = await person.boundingBox();
-      const roleBox = await role.boundingBox();
-      if (personBox === null || roleBox === null)
-        throw new Error("Missing member fields");
-      expect(personBox.width).toBeCloseTo(roleBox.width, 0);
-      expect(personBox.y + personBox.height).toBeLessThanOrEqual(roleBox.y);
+      await expect(async () => {
+        const nameBox = await name.boundingBox();
+        const keyBox = await key.boundingBox();
+        if (nameBox === null || keyBox === null)
+          throw new Error("Missing field box");
+        expect(nameBox.width).toBeCloseTo(keyBox.width, 0);
+        expect(nameBox.y + nameBox.height).toBeLessThanOrEqual(keyBox.y);
+        const personBox = await person.boundingBox();
+        const roleBox = await role.boundingBox();
+        if (personBox === null || roleBox === null)
+          throw new Error("Missing member fields");
+        expect(personBox.width).toBeCloseTo(roleBox.width, 0);
+        expect(personBox.y + personBox.height).toBeLessThanOrEqual(roleBox.y);
+      }).toPass();
     },
   );
 });

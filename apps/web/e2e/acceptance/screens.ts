@@ -289,11 +289,22 @@ async function openTask(page: Page, world: World) {
   const activity = page.getByRole("region", { name: "Activity" });
   await expect(activity.locator(":scope > ol > li").first()).toBeVisible();
   await expect(
+    activity.getByText(world.taskText.reply, { exact: true }),
+  ).toBeVisible();
+  await expect(
     page
       .getByRole("region", { name: "Relay trail" })
       .getByRole("listitem")
       .first(),
   ).toBeVisible();
+  const description = page
+    .getByRole("region", { name: "Description" })
+    .getByRole("textbox", { name: "Description" });
+  await expect(description).toBeEditable();
+  await expect(description).toContainText(world.taskText.description);
+  await expect(
+    page.getByRole("textbox", { name: "Comment", exact: true }),
+  ).toBeEditable();
   return {
     activity,
     properties: page.getByRole("button", { name: "Properties" }),
@@ -313,6 +324,12 @@ async function openComposer(page: Page, world: World) {
   await page.getByRole("button", { name: "New task", exact: true }).click();
   const composer = page.getByRole("dialog", { name: "New task" });
   await expect(composer.getByRole("textbox", { name: "Title" })).toBeFocused();
+  await expect(
+    composer.getByRole("textbox", { name: "Description" }),
+  ).toBeEditable();
+  for (const field of ["Status", "Priority", "Assignee"]) {
+    await expect(composer.getByLabel(field, { exact: true })).toBeEnabled();
+  }
   return composer;
 }
 

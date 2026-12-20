@@ -116,6 +116,12 @@ type Story = {
   readByViewer?: true;
 };
 
+const taskText = {
+  description:
+    "The new CDN resizes images at the edge, so the pipeline no longer needs its own resize step.",
+  reply: "Thanks. Starting the cutover on Thursday morning.",
+};
+
 const stories = [
   {
     id: "navigationAudit",
@@ -158,8 +164,7 @@ const stories = [
   {
     id: "imagePipeline",
     title: "Move the image pipeline to the new CDN",
-    description:
-      "The new CDN resizes images at the edge, so the pipeline no longer needs its own resize step.\n\n- Keep every existing image URL working\n- Compare the cache hit rate for a week after the move",
+    description: `${taskText.description}\n\n- Keep every existing image URL working\n- Compare the cache hit rate for a week after the move`,
     createdBy: "viewer",
     opening: { status: "Todo", priority: 0, assignee: "viewer" },
     steps: [
@@ -189,10 +194,7 @@ const stories = [
         },
       },
       { by: "viewer", change: { status: "In Progress" } },
-      {
-        by: "viewer",
-        comment: "Thanks. Starting the cutover on Thursday morning.",
-      },
+      { by: "viewer", comment: taskText.reply },
     ],
   },
   {
@@ -276,6 +278,7 @@ export type World = {
   project: { key: string; name: string };
   emptyProject: { key: string; name: string };
   tasks: Record<StoryId, string>;
+  taskText: { description: string; reply: string };
   unreadInbox: Record<PersonaId, number>;
 };
 
@@ -409,6 +412,7 @@ export async function seedAcceptanceWorld(): Promise<World> {
     project: acceptanceProject,
     emptyProject,
     tasks,
+    taskText,
     unreadInbox: {
       viewer: await unreadCount(viewerApi),
       member: await unreadCount(clients.member),
