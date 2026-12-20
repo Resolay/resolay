@@ -1,5 +1,6 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { createProjectRoute, setProjectMemberRoute } from "@resolay/schema";
+import { expectFocusShown, moveFocusTo } from "./acceptance/keyboard.ts";
 import { admin } from "./instance.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
@@ -134,6 +135,9 @@ test("a member's settings list their account pages and only the projects they ad
   await expect(page.getByRole("region", { name: "Name and key" })).toHaveCount(
     0,
   );
+  await expect(
+    page.getByRole("navigation", { name: "Project settings sections" }),
+  ).toHaveCount(0);
 });
 
 test("a workspace admin's settings add Administration > Workspace, Members, Security, API, Applications and Audit log in that order and every project, each opens at its own URL, and Back to app returns to the page Settings was opened from", async ({
@@ -194,6 +198,102 @@ test("a workspace admin's settings add Administration > Workspace, Members, Secu
   await expect(page).toHaveURL(`/projects/${project.key}?view=board`);
   await expect(page.getByRole("navigation", { name: "Main" })).toBeVisible();
   await expect(nav).toHaveCount(0);
+});
+
+test("project settings links list the visible section headings in page order", async ({
+  page,
+}) => {
+  const { project } = await workspace();
+  await signIn(page, admin);
+  await page.goto(`/projects/${project.key}/settings`);
+
+  const nav = page.getByRole("navigation", {
+    name: "Project settings sections",
+  });
+  const sections = [
+    ["Name and key", "name-and-key"],
+    ["Members", "members"],
+    ["Statuses", "statuses"],
+    ["Labels", "labels"],
+    ["Chat channels", "chat-channels"],
+  ] as const;
+  const titles = sections.map(([title]) => title);
+  await expect(nav.getByRole("link")).toHaveText(titles);
+  const main = page.getByRole("main");
+  await expect(main.getByRole("heading", { level: 2 })).toHaveText(titles);
+  for (const [name, id] of sections) {
+    await expect(nav.getByRole("link", { name, exact: true })).toHaveAttribute(
+      "href",
+      `#${id}`,
+    );
+    const heading = main.getByRole("heading", { name, level: 2, exact: true });
+    await expect(heading).toHaveAttribute("id", id);
+    await expect(heading).toHaveAttribute("tabindex", "-1");
+  }
+});
+
+test("Enter on the Statuses section link focuses and reveals the heading and adds #statuses to the URL", async ({
+  page,
+}) => {
+  const { project } = await workspace();
+  await signIn(page, admin);
+  const path = `/projects/${project.key}/settings`;
+  await page.goto(path);
+
+  const link = page
+    .getByRole("navigation", { name: "Project settings sections" })
+    .getByRole("link", { name: "Statuses", exact: true });
+  await moveFocusTo(page, "Tab", link);
+  await page.keyboard.press("Enter");
+
+  const heading = page.getByRole("heading", { name: "Statuses", level: 2 });
+  await expect(page).toHaveURL(`${path}#statuses`);
+  await expectFocusShown(page, heading);
+  await expect(heading).toBeInViewport({ ratio: 1 });
+});
+
+test("visiting project settings with #labels brings the Labels heading into view", async ({
+  page,
+}) => {
+  const { project } = await workspace();
+  await signIn(page, admin);
+  await page.setViewportSize({ width: 1280, height: 500 });
+  const path = `/projects/${project.key}/settings#labels`;
+  await page.goto(path);
+
+  await expect(page).toHaveURL(path);
+  await expect(
+    page.getByRole("heading", { name: "Labels", level: 2 }),
+  ).toBeInViewport({ ratio: 1 });
+});
+
+test("project settings section links wrap without sideways scrolling at 390 pixels", async ({
+  page,
+}) => {
+  const { project } = await workspace();
+  await signIn(page, admin);
+  await page.goto(`/projects/${project.key}/settings`);
+  await page.setViewportSize({ width: 390, height: 844 });
+
+  const nav = page.getByRole("navigation", {
+    name: "Project settings sections",
+  });
+  const links = nav.getByRole("link");
+  await expect(links).toHaveCount(5);
+  await expect
+    .poll(() =>
+      links.evaluateAll(
+        (items) =>
+          new Set(items.map((link) => link.getBoundingClientRect().top)).size,
+      ),
+    )
+    .toBeGreaterThan(1);
+  await expect
+    .poll(() =>
+      nav.evaluate((element) => element.scrollWidth <= element.clientWidth),
+    )
+    .toBe(true);
+  await expectNoHorizontalScroll(page);
 });
 
 test("below 768 pixels a deep settings URL opens as it is, a Settings control shows the settings navigation in a drawer without changing the URL, choosing a page closes it, and nothing scrolls sideways or overlaps at 390 pixels", async ({

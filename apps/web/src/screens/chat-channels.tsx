@@ -27,6 +27,8 @@ import { TextField } from "../ui/text-field.tsx";
 
 type NewChannel = { target: ChatTarget; url: string };
 
+export const chatChannelsTitle = "Chat channels";
+
 const targetNames: Record<ChatTarget, string> = {
   discord: "Discord",
   slack: "Slack",
@@ -41,11 +43,13 @@ const stoppedBecause: Record<DisabledReason, string | null> = {
 
 export function ChatChannels({
   description,
+  headingId,
   query,
   create,
   createField,
 }: {
   description: string;
+  headingId?: string;
   query:
     | typeof myChatIntegrationsQuery
     | ReturnType<typeof projectChatIntegrationsQuery>;
@@ -95,7 +99,7 @@ export function ChatChannels({
   });
   const urlError = fieldErrors(add.error).get("/url");
   return (
-    <Section title="Chat channels">
+    <Section title={chatChannelsTitle} headingId={headingId}>
       <p className="-mt-2 text-[13px] text-ink-muted">{description}</p>
       {integrations.length === 0 ? (
         <p className="text-[13px] text-ink-muted">No channels.</p>

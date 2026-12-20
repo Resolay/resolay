@@ -47,8 +47,16 @@ import { ErrorAlert } from "../ui/form-alert.tsx";
 import { row, rows, Section } from "../ui/section.tsx";
 import { StatusDot } from "../ui/status-dot.tsx";
 import { TextField } from "../ui/text-field.tsx";
-import { ChatChannels } from "./chat-channels.tsx";
+import { ChatChannels, chatChannelsTitle } from "./chat-channels.tsx";
 import { NotFound } from "./not-found.tsx";
+
+const sections = {
+  nameAndKey: { title: "Name and key", headingId: "name-and-key" },
+  members: { title: "Members", headingId: "members" },
+  statuses: { title: "Statuses", headingId: "statuses" },
+  labels: { title: "Labels", headingId: "labels" },
+  chatChannels: { title: chatChannelsTitle, headingId: "chat-channels" },
+};
 
 export async function loadProjectSettings(
   queryClient: QueryClient,
@@ -77,6 +85,7 @@ export function ProjectSettingsScreen({
   const project =
     projectId === null ? undefined : projectById(projects, projectId);
   if (!project) return <NotFound />;
+  const canManage = managesProject(project, me);
   return (
     <div className="mx-auto grid max-w-3xl grid-cols-1 gap-10 px-6 py-8">
       <header>
@@ -88,8 +97,24 @@ export function ProjectSettingsScreen({
           {project.key} · {project.name}
         </Link>
         <h1 className="mt-1 text-xl font-semibold tracking-tight">Settings</h1>
+        {canManage && (
+          <nav aria-label="Project settings sections" className="mt-4">
+            <ul className="flex flex-wrap gap-2">
+              {Object.values(sections).map(({ title, headingId }) => (
+                <li key={headingId}>
+                  <a
+                    href={`#${headingId}`}
+                    className="inline-flex min-h-6 min-w-6 items-center rounded-md px-2 py-1 text-[13px] underline underline-offset-2 hover:bg-hover"
+                  >
+                    {title}
+                  </a>
+                </li>
+              ))}
+            </ul>
+          </nav>
+        )}
       </header>
-      {managesProject(project, me) ? (
+      {canManage ? (
         <>
           <NameAndKey key={project.key} project={project} />
           <Members project={project} />
@@ -97,6 +122,7 @@ export function ProjectSettingsScreen({
           <Labels project={project} />
           <ChatChannels
             description="Resolay posts this project's new tasks, hand-offs, unblocked tasks, tasks whose sub-tasks are all resolved, and completed or canceled tasks to each channel."
+            headingId={sections.chatChannels.headingId}
             query={projectChatIntegrationsQuery(project.key)}
             create={(channel) =>
               api.request(createProjectChatIntegrationRoute, {
@@ -155,7 +181,7 @@ function NameAndKey({ project }: { project: Project }) {
   const errors = fieldErrors(update.error);
   const keyTaken = isProblem(update.error, "project-key-taken");
   return (
-    <Section title="Name and key">
+    <Section {...sections.nameAndKey}>
       <p className="-mt-2 text-[13px] text-ink-muted">
         Changing the key changes the identifier of every task in this project,
         such as {project.key}-12 to NEW-12. Old identifiers and links keep
@@ -229,7 +255,7 @@ function Members({ project }: { project: Project }) {
   const memberIds = new Set(members.map(({ actor }) => actor.id));
   const candidates = actors.filter((actor) => !memberIds.has(actor.id));
   return (
-    <Section title="Members">
+    <Section {...sections.members}>
       <ul className={rows}>
         {members.map(({ actor, role }) => (
           <li key={actor.id} className={row}>
@@ -363,7 +389,7 @@ function Statuses({ project }: { project: Project }) {
   const [newType, setNewType] = useState<StatusType>("started");
   const [pickedColor, setPickedColor] = useState<string | null>(null);
   return (
-    <Section title="Statuses">
+    <Section {...sections.statuses}>
       <ul className={rows}>
         {statuses.map((status, index) => (
           <li key={status.id} className={row}>
@@ -531,7 +557,7 @@ function Labels({ project }: { project: Project }) {
     api.request(deleteLabelRoute, { params: { id: label.id } }),
   );
   return (
-    <Section title="Labels">
+    <Section {...sections.labels}>
       <p className="-mt-2 text-[13px] text-ink-muted">
         A task carries at most one label from each group.
       </p>

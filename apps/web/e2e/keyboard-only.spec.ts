@@ -774,6 +774,7 @@ for (const id of [
   "project-board",
   "task-detail",
   "settings-security-and-access",
+  "settings-project",
 ]) {
   const screen = screenOf(id);
   test(`${screen.title}: Tab visits every control once and leaves the page, every stop shows a focus indicator, and Shift+Tab visits them in reverse`, async ({
