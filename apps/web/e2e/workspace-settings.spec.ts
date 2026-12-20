@@ -124,6 +124,6 @@ test("guidance does not toggle a checklist with Control or Command Enter", async
   await page.keyboard.type("[] item");
   await editor.press("ControlOrMeta+Enter");
   await expect(
-    editor.getByRole("checkbox", { name: "Done" }),
+    editor.getByRole("checkbox", { name: "item", exact: true }),
   ).not.toBeChecked();
 });

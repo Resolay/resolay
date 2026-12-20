@@ -1,5 +1,5 @@
 import type { Mark, Node } from "prosemirror-model";
-import { Fragment, type ReactNode } from "react";
+import { Fragment, type ReactNode, useId } from "react";
 import { parseMarkdown } from "./format.ts";
 import { safeHref, taskIdentifierOfUrl } from "./links.ts";
 import { marks } from "./schema.ts";
@@ -68,23 +68,39 @@ function Block({ node, lookup }: { node: Node; lookup: MarkdownLookup }) {
       return node.attrs.checked === null ? (
         <li>{blocksOf(node, lookup)}</li>
       ) : (
-        <li data-checked={String(node.attrs.checked)}>
-          <label>
-            <input
-              type="checkbox"
-              aria-label="Done"
-              checked={node.attrs.checked}
-              disabled
-            />
-          </label>
-          <div>{blocksOf(node, lookup)}</div>
-        </li>
+        <ChecklistItem checked={node.attrs.checked}>
+          {blocksOf(node, lookup)}
+        </ChecklistItem>
       );
     case "table":
       return <Table node={node} lookup={lookup} />;
     default:
       return null;
   }
+}
+
+function ChecklistItem({
+  checked,
+  children,
+}: {
+  checked: boolean;
+  children: ReactNode;
+}) {
+  const contentId = useId();
+  return (
+    <li data-checked={String(checked)}>
+      <label>
+        <input
+          type="checkbox"
+          aria-labelledby={contentId}
+          aria-label="Checklist item"
+          checked={checked}
+          disabled
+        />
+      </label>
+      <div id={contentId}>{children}</div>
+    </li>
+  );
 }
 
 function Heading({ level, children }: { level: number; children: ReactNode }) {

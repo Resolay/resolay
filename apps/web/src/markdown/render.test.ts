@@ -79,7 +79,7 @@ describe("rendering", () => {
     (_, source) => {
       const markup = html(source);
       const withoutChecklistLabels = markup.replaceAll(
-        /<label>(<input type="checkbox" aria-label="Done" disabled=""(?: checked="")?\/>)<\/label>/g,
+        /<label>(<input type="checkbox" aria-labelledby="[^"]+" aria-label="Checklist item" disabled=""(?: checked="")?\/>)<\/label>/g,
         "$1",
       );
       expect(
@@ -147,11 +147,21 @@ describe("rendering", () => {
     expect(html("<label>Done</label>")).toBe(
       "<div><p>&lt;label&gt;Done&lt;/label&gt;</p></div>",
     );
+    expect(html("- [ ] <label>Draft</label>")).toContain(
+      "<p>&lt;label&gt;Draft&lt;/label&gt;</p>",
+    );
   });
 
-  test("a checklist renders named, disabled checkboxes in labels", () => {
-    expect(html("- [x] done\n- [ ] open")).toBe(
-      '<div><ul><li data-checked="true"><label><input type="checkbox" aria-label="Done" disabled="" checked=""/></label><div><p>done</p></div></li><li data-checked="false"><label><input type="checkbox" aria-label="Done" disabled=""/></label><div><p>open</p></div></li></ul></div>',
+  test("disabled checklist checkboxes reference their own item text and sit in labels", () => {
+    const markup = html("- [x] done\n- [ ] **open**");
+    const [doneId, openId] = [
+      ...markup.matchAll(/aria-labelledby="([^"]+)"/g),
+    ].map(([, id]) => id);
+    expect(doneId).toBeTruthy();
+    expect(openId).toBeTruthy();
+    expect(doneId).not.toBe(openId);
+    expect(markup).toBe(
+      `<div><ul><li data-checked="true"><label><input type="checkbox" aria-labelledby="${doneId}" aria-label="Checklist item" disabled="" checked=""/></label><div id="${doneId}"><p>done</p></div></li><li data-checked="false"><label><input type="checkbox" aria-labelledby="${openId}" aria-label="Checklist item" disabled=""/></label><div id="${openId}"><p><strong>open</strong></p></div></li></ul></div>`,
     );
   });
 

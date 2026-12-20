@@ -103,6 +103,8 @@ const placeholderPlugin = (placeholder: () => string | undefined) =>
     },
   });
 
+let nextChecklistItemId = 0;
+
 const checklistItem: NodeViewConstructor = (initial, view, getPos) => {
   const dom = document.createElement("li");
   if (initial.attrs.checked === null) {
@@ -116,11 +118,13 @@ const checklistItem: NodeViewConstructor = (initial, view, getPos) => {
   let node: Node = initial;
   const target = document.createElement("label");
   target.contentEditable = "false";
+  const content = document.createElement("div");
+  content.id = `editable-checklist-item-${++nextChecklistItemId}`;
   const box = document.createElement("input");
   box.type = "checkbox";
-  box.setAttribute("aria-label", "Done");
+  box.setAttribute("aria-labelledby", content.id);
+  box.setAttribute("aria-label", "Checklist item");
   target.append(box);
-  const content = document.createElement("div");
   const show = () => {
     box.checked = node.attrs.checked;
     dom.dataset.checked = String(node.attrs.checked);
