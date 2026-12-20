@@ -1469,6 +1469,51 @@ describe("revocation and deactivation", () => {
     },
   );
 
+  test("revoking an expired access token of a grant whose refresh token is live ends the grant: the refresh token stops working", async () => {
+    const { workspace, app, mia } = await team();
+    const client = await registered(app);
+    const tokens = await signedIn(app, mia.credentials, client.client_id);
+    await workspace.pool.query(
+      "UPDATE api_token SET expires_at = now() - interval '1 second' WHERE grant_id IS NOT NULL",
+    );
+    expect((await whoami(app, "/mcp", tokens.access_token)).status).toBe(401);
+    const revoked = await sendForm(app, "/oauth/revoke", {
+      token: tokens.access_token,
+      client_id: client.client_id,
+    });
+    expect(revoked.status).toBe(200);
+    oauthRefused(
+      await refresh(app, client.client_id, tokens.refresh_token),
+      400,
+      "invalid_grant",
+    );
+    expect(await count(workspace, "oauth_grant")).toBe(0);
+    expect(
+      await count(workspace, "auth_audit WHERE action = 'oauthRevoke'"),
+    ).toBe(1);
+  });
+
+  test("revoking a used refresh token ends its grant: the pair that replaced it stops working", async () => {
+    const { workspace, app, mia } = await team();
+    const client = await registered(app);
+    const first = await signedIn(app, mia.credentials, client.client_id);
+    const next = issued(
+      await refresh(app, client.client_id, first.refresh_token),
+    );
+    const revoked = await sendForm(app, "/oauth/revoke", {
+      token: first.refresh_token,
+      client_id: client.client_id,
+    });
+    expect(revoked.status).toBe(200);
+    expect((await whoami(app, "/mcp", next.access_token)).status).toBe(401);
+    oauthRefused(
+      await refresh(app, client.client_id, next.refresh_token),
+      400,
+      "invalid_grant",
+    );
+    expect(await count(workspace, "oauth_grant")).toBe(0);
+  });
+
   test("revoking another client's token or an unknown token answers 200 and changes nothing", async () => {
     const { workspace, app, mia } = await team();
     const client = await registered(app);
@@ -1482,6 +1527,7 @@ describe("revocation and deactivation", () => {
       expect(sent.status).toBe(200);
     }
     expect((await whoami(app, "/mcp", tokens.access_token)).status).toBe(200);
+    issued(await refresh(app, client.client_id, tokens.refresh_token));
     expect(
       await count(workspace, "auth_audit WHERE action = 'oauthRevoke'"),
     ).toBe(0);

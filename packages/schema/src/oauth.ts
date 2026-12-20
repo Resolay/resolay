@@ -182,7 +182,7 @@ export const oauthRevokeRoute = createRoute({
   responses: {
     200: {
       description:
-        "The token is revoked when it is a live access token of the authenticated agent. For an MCP client, either token of one of its grants ends the whole grant, with every code and token of it. Any other token, revoked, expired, unknown, or another client's, changes nothing and gets the same answer.",
+        "For an agent, the token is revoked when it is a live access token of the authenticated agent; any other token, revoked, expired, unknown, or another agent's, changes nothing. For an MCP client, an access or refresh token of one of its grants ends the whole grant, with every code and token of it, also when that token itself has expired or been used; an unknown token, or another client's, changes nothing. Every case gets the same answer.",
     },
     400: oauthErrorResponse(
       "`invalid_request` for a body that is not a form, a form that exceeds its parameter count, name, or value limits, a repeated parameter, both ways of client authentication, or a missing `token`.",

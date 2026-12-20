@@ -101,7 +101,7 @@ A client's redirect URI is `https`, `http` on `127.0.0.1`, `[::1]`, or `localhos
 
 #### Revoking
 
-The client revokes a grant at `POST /oauth/revoke` with either of its tokens. Both tokens of the grant stop working. Deactivating the person ends all of the person's grants.
+The client revokes a grant at `POST /oauth/revoke` with either of its tokens, also one that has expired or been used. Every token of the grant stops working. An unknown token, or another client's, gets the same answer and changes nothing. Deactivating the person ends all of the person's grants.
 
 #### Client ID metadata documents
 
