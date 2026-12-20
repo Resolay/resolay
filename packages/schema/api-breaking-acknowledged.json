@@ -204,7 +204,7 @@
     "file": "packages/schema/openapi.json",
     "id": "request-property-max-length-set",
     "at": "POST /oauth/token",
-    "text": "the `client_id` request property's maxLength was set to `4096` [a9136161ecfd]",
+    "text": "the `client_id` request property's maxLength was set to `4096` [8db9f42daac4]",
     "reason": "The form value limit leaves room for issued client IDs and bounds the decoded parameter."
   },
   {
@@ -212,7 +212,7 @@
     "file": "packages/schema/openapi.json",
     "id": "request-property-max-length-set",
     "at": "POST /oauth/token",
-    "text": "the `client_secret` request property's maxLength was set to `4096` [a9136161ecfd]",
+    "text": "the `client_secret` request property's maxLength was set to `4096` [8db9f42daac4]",
     "reason": "The form value limit leaves room for issued client secrets and bounds the decoded parameter."
   },
   {
@@ -220,7 +220,7 @@
     "file": "packages/schema/openapi.json",
     "id": "request-property-max-length-set",
     "at": "POST /oauth/token",
-    "text": "the `scope` request property's maxLength was set to `4096` [a9136161ecfd]",
+    "text": "the `scope` request property's maxLength was set to `4096` [8db9f42daac4]",
     "reason": "The limit bounds the decoded scope list and leaves room for the scopes an agent can hold."
   },
   {
