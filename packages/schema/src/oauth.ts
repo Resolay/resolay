@@ -722,6 +722,7 @@ export const OAuthClientDocumentPreview = DocumentIdentity.extend({
   added: z.array(z.string()),
   dropped: z.array(z.string()),
   grantsEnding: OAuthConnections,
+  connections: OAuthClientConnections,
   maximumAccess,
 }).openapi("OAuthClientDocumentPreview");
 export type OAuthClientDocumentPreview = z.infer<
@@ -851,7 +852,9 @@ export const registerAdminOAuthClientRoute = createRoute({
   request: {
     body: {
       required: true,
-      content: { "application/json": { schema: RegisterAdminOAuthClient } },
+      content: {
+        "application/json": { schema: RegisterAdminOAuthClient.strict() },
+      },
     },
   },
   responses: {

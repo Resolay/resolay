@@ -5,7 +5,7 @@ import {
 } from "@resolay/schema";
 import { and, desc, eq, max, sql } from "drizzle-orm";
 import { z } from "zod";
-import type { Queryable, Transaction } from "../../db/client.ts";
+import { one, type Queryable, type Transaction } from "../../db/client.ts";
 import { toActorSummary } from "../../db/projects.ts";
 import {
   actor,
@@ -143,6 +143,7 @@ export async function previewApproval(
       ? urisAbsentFrom(previous.redirectUris, redirectUris)
       : [],
     grantsEnding: connectionsOf(grantsOutside(grants, redirectUris)),
+    connections: describeConnections(one(await liveConnections(db, clientId))),
     maximumAccess: previous?.maximumAccess ?? "full",
   };
 }
@@ -363,7 +364,23 @@ export async function approveDocument(
   if (accessChanged) {
     await saveApprovalMaximum(tx, { ...current, name }, next, admin);
   } else if (current.disabledAt !== null && next === "read") {
-    await narrowGrants(tx, eq(oauthGrant.clientId, clientId));
+    const narrowed = await narrowGrants(tx, eq(oauthGrant.clientId, clientId));
+    if (narrowed.grantsNarrowed > 0) {
+      await audit(tx, {
+        action: "oauthClientAccessChange",
+        outcome: "success",
+        actorId: admin.userId,
+        userId: admin.userId,
+        client: admin.client,
+        detail: {
+          approvalId: current.id,
+          clientId,
+          name,
+          maximumAccess: { from: "full", to: "read" },
+          ...narrowed,
+        },
+      });
+    }
   }
   return {
     created: inserted !== undefined,

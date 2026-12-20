@@ -314,6 +314,18 @@ test("an admin registers and pages clients and sees validation errors for refuse
     expect(response.status).toBe(404);
 });
 
+test("admin registration rejects unknown properties", async () => {
+  const { app, admin } = await setUpWorkspace();
+  const response = await send(app, "POST", clientsPath, {
+    as: admin,
+    body: { ...input, unexpected: true },
+  });
+  expect([response.status, response.body]).toMatchObject([
+    400,
+    { type: "urn:resolay:problem:validation" },
+  ]);
+});
+
 test("admin registration rejects redirect URI credentials without recording them and dynamic registration accepts the URI", async () => {
   const workspace = await setUpWorkspace();
   const { admin, pool } = workspace;

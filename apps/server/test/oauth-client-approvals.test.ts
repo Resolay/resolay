@@ -1256,9 +1256,29 @@ test("lowering an approval narrows its writable grants, including connections ma
   const whileDisabled = await signedIn(app, admin, doc.clientId);
   expect(whileDisabled.scope).toBe("read write");
   doc.serve([cb1]);
-  expect((await approve(workspace, doc.clientId, 200)).maximumAccess).toBe(
-    "read",
+  const shown = await fetched(workspace, doc.clientId);
+  expect(shown.connections.writable).toEqual({ grants: 1, people: 1 });
+  const reapproved = await send(app, "POST", approvals, {
+    as: admin,
+    body: { preview: shown.preview },
+  });
+  expect(OAuthClientApproval.parse(reapproved.body).maximumAccess).toBe("read");
+  expect((await use(app, whileDisabled.access_token)).status).toBe(401);
+  const audits = await workspace.pool.query(
+    "SELECT detail FROM auth_audit WHERE action = 'oauthClientAccessChange' ORDER BY id",
   );
+  expect(audits.rows.at(-1)?.detail).toMatchObject({
+    approvalId: id,
+    maximumAccess: { from: "full", to: "read" },
+    grantsNarrowed: 1,
+    people: 1,
+  });
+  doc.serve([cb1]);
+  await approve(workspace, doc.clientId, 200);
+  const afterUnchanged = await workspace.pool.query(
+    "SELECT detail FROM auth_audit WHERE action = 'oauthClientAccessChange' ORDER BY id",
+  );
+  expect(afterUnchanged.rows).toEqual(audits.rows);
   const raised = await send(app, "PATCH", path, {
     as: admin,
     body: { maximumAccess: "full" },

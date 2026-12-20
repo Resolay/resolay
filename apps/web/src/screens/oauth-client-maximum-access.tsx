@@ -101,20 +101,26 @@ export function MaximumAccessRow({
       }
     },
   );
+  const inactive = approval && client.disabled;
   const lowering = nextAccess === "read";
   const current = counts.data;
-  const description = lowering
-    ? current == null
-      ? undefined
-      : current.grants === 0
-        ? "No connection of this app can write now."
-        : `${grantCount(current)} that can write are narrowed to read at once. Raising the limit later does not give them write access again; each person approves the app again.`
-    : "Connections made while the limit was Read only keep reading only until each person approves the app again.";
+  const description = inactive
+    ? "The limit applies when the approval is enabled again."
+    : lowering
+      ? current == null
+        ? undefined
+        : current.grants === 0
+          ? "No connection of this app can write now."
+          : `${grantCount(current)} that can write ${current.grants === 1 ? "is" : "are"} narrowed to read at once. Raising the limit later does not give them write access again; each person approves the app again.`
+      : "Existing read-only connections stay read-only. Each person approves the app again to allow writing.";
   return (
     <>
       <dt>Maximum access</dt>
       <dd className="flex flex-wrap items-center gap-2">
         <span>{accessLabels[maximumAccess]}</span>
+        {inactive && (
+          <span>The limit applies when the approval is enabled again.</span>
+        )}
         <Dialog
           open={nextAccess !== null}
           onOpenChange={(open) => {
@@ -125,7 +131,7 @@ export function MaximumAccessRow({
             if (open) {
               update.reset();
               counts.reset();
-              if (maximumAccess === "full") counts.mutate();
+              if (maximumAccess === "full" && !inactive) counts.mutate();
             }
           }}
         >
@@ -144,7 +150,9 @@ export function MaximumAccessRow({
               cancel.current?.focus();
             }}
           >
-            {lowering && counts.isPending && <p>Checking connections…</p>}
+            {lowering && !inactive && counts.isPending && (
+              <p>Checking connections…</p>
+            )}
             <ErrorAlert error={counts.error ?? update.error} />
             <div className="flex flex-wrap justify-end gap-2">
               <DialogClose asChild>
@@ -156,7 +164,9 @@ export function MaximumAccessRow({
                 variant="primary"
                 disabled={
                   update.isPending ||
-                  (lowering && (counts.isPending || current == null))
+                  (lowering &&
+                    !inactive &&
+                    (counts.isPending || current == null))
                 }
                 onClick={() => {
                   if (nextAccess !== null)

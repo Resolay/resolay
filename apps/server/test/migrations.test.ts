@@ -1362,13 +1362,16 @@ test("maximum access defaults to full on existing clients and approvals and acce
     "UPDATE oauth_client SET maximum_access = 'read' WHERE registration = 'admin'",
   );
   await pool.query("UPDATE oauth_client_approval SET maximum_access = 'read'");
-  await expect(
-    pool.query(
-      "UPDATE oauth_client SET maximum_access = 'read' WHERE registration <> 'admin'",
-    ),
-  ).rejects.toMatchObject({
-    constraint: "oauth_client_only_admin_maximum_access",
-  });
+  for (const registration of ["dynamic", "document"]) {
+    await expect(
+      pool.query(
+        "UPDATE oauth_client SET maximum_access = 'read' WHERE registration = $1",
+        [registration],
+      ),
+    ).rejects.toMatchObject({
+      constraint: "oauth_client_only_admin_maximum_access",
+    });
+  }
   await expect(
     pool.query(
       "UPDATE oauth_client SET maximum_access = 'write' WHERE registration = 'admin'",

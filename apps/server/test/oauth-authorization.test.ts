@@ -18,7 +18,8 @@ import {
   OAuthRegisteredClient,
   oauthAuthorizationRequestMaxLength,
 } from "@resolay/schema";
-import { describe, expect, onTestFinished, test } from "vitest";
+import { sql } from "drizzle-orm";
+import { describe, expect, onTestFinished, test, vi } from "vitest";
 import { changeApprovalMaximum } from "../src/auth/oauth/approvals.ts";
 import { changeAdminClientMaximum } from "../src/auth/oauth/clients.ts";
 import { lockClientGrantCreation } from "../src/auth/oauth/grant-access.ts";
@@ -2145,6 +2146,100 @@ async function managedClient(
 }
 
 describe.each(maximumClientKinds)("%s maximum access", (kind) => {
+  test.each(["exchange", "refresh"] as const)(
+    "%s holds the grant until issuance, then lowering removes its writable token",
+    async (operation) => {
+      const setup = await team();
+      const { app, workspace, mia } = setup;
+      const { admin, pool } = workspace;
+      const { clientId, path } = await managedClient(setup, kind);
+      const code =
+        operation === "exchange"
+          ? await approvedCode(app, mia.credentials, clientId)
+          : null;
+      const tokens =
+        operation === "refresh"
+          ? await signedIn(app, mia.credentials, clientId)
+          : null;
+      let lowering: ReturnType<typeof send> | undefined;
+      const response = await requestDuringChange(workspace, {
+        lock: async (tx) => {
+          await tx.execute(
+            sql`SELECT id FROM oauth_client WHERE id = ${clientId} FOR UPDATE`,
+          );
+        },
+        request: () =>
+          code
+            ? exchange(app, clientId, code.code, code.verifier)
+            : refresh(app, clientId, tokens?.refresh_token ?? ""),
+        beforeCommit: async (_tx, issuancePid) => {
+          lowering = send(app, "PATCH", path, {
+            as: admin,
+            body: { maximumAccess: "read" },
+          });
+          await vi.waitFor(
+            async () => {
+              const blocked = await pool.query(
+                "SELECT pid FROM pg_stat_activity WHERE datname = current_database() AND $1 = ANY(pg_blocking_pids(pid))",
+                [issuancePid],
+              );
+              expect(blocked.rowCount).toBe(1);
+            },
+            { timeout: 3000 },
+          );
+        },
+      });
+      const pair = issued(response);
+      expect(pair.scope).toBe("read write");
+      expect((await lowering)?.status).toBe(200);
+      expect((await whoami(app, "/mcp", pair.access_token)).status).toBe(401);
+      expect(await rows(workspace, "SELECT scopes FROM oauth_grant")).toEqual([
+        { scopes: ["read"] },
+      ]);
+    },
+  );
+
+  test.each(["exchange", "refresh"] as const)(
+    "%s waits for lowering and issues a read-only token",
+    async (operation) => {
+      const setup = await team();
+      const { app, workspace, mia } = setup;
+      const { id, clientId } = await managedClient(setup, kind);
+      const code =
+        operation === "exchange"
+          ? await approvedCode(app, mia.credentials, clientId)
+          : null;
+      const tokens =
+        operation === "refresh"
+          ? await signedIn(app, mia.credentials, clientId)
+          : null;
+      const change =
+        kind === "admin client"
+          ? changeAdminClientMaximum
+          : changeApprovalMaximum;
+      const userId = await adminId(workspace);
+      const response = await requestDuringChange(workspace, {
+        lock: (tx) =>
+          change(tx, id, "read", {
+            userId,
+            client: { ip: null, userAgent: null },
+          }),
+        request: () =>
+          code
+            ? exchange(app, clientId, code.code, code.verifier)
+            : refresh(app, clientId, tokens?.refresh_token ?? ""),
+      });
+      const pair = issued(response);
+      expect(pair.scope).toBe("read");
+      const caller = await callerOfBearer(
+        database(workspace.pool),
+        `Bearer ${pair.access_token}`,
+        "/mcp",
+      );
+      expect(caller?.scopes).toEqual(new Set(["read"]));
+    },
+  );
+
   describe.each(mcpEndpoints)("on %s", (endpoint) => {
     const fields = { resource: `${issuer}${endpoint}` };
     const requested = endpoint === "/mcp" ? "full" : "read";

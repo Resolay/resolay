@@ -256,6 +256,14 @@ function ApprovalDialog({ approval }: { approval?: OAuthClientApproval }) {
             {approval?.disabled && (
               <p>Connections ended when it was disabled do not come back.</p>
             )}
+            {maximumAccess === "read" &&
+              preview.connections.writable.grants > 0 && (
+                <p>
+                  {grantCount(preview.connections.writable)} that can write{" "}
+                  {preview.connections.writable.grants === 1 ? "is" : "are"}{" "}
+                  narrowed to read.
+                </p>
+              )}
             <MaximumAccessChoices
               value={maximumAccess}
               onChange={setMaximumAccess}

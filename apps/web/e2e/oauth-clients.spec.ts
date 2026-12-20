@@ -445,6 +445,14 @@ test("an admin limits MCP sign-in, scopes a metadata approval, and ends its conn
     const review = page.getByRole("dialog", { name: `Approve ${name} again?` });
     await expect(review.getByText(secondUri, { exact: true })).toBeVisible();
     await expect(review.getByText("New", { exact: true })).toBeVisible();
+    const access = review.getByRole("group", { name: "Maximum access" });
+    await access.getByRole("radio", { name: "Read only" }).check();
+    await expect(
+      review.getByText(
+        "1 grant of 1 person that can write is narrowed to read.",
+      ),
+    ).toBeVisible();
+    await access.getByRole("radio", { name: "Read & Write" }).check();
     const approvedAgain = answered(
       page,
       "POST",
@@ -482,6 +490,19 @@ test("an admin limits MCP sign-in, scopes a metadata approval, and ends its conn
     );
     await disable.getByRole("button", { name: "Disable approval" }).click();
     expect((await disabled).status()).toBe(200);
+    await expect(
+      page.getByText("The limit applies when the approval is enabled again."),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "Change maximum access" }).click();
+    const disabledLimit = page.getByRole("dialog", {
+      name: `Limit ${name} to Read only?`,
+    });
+    await expect(
+      disabledLimit.getByText(
+        "The limit applies when the approval is enabled again.",
+      ),
+    ).toBeVisible();
+    await disabledLimit.getByRole("button", { name: "Cancel" }).click();
     for (const tokens of [allowed, newer]) {
       expect((await callMcp(mcp, `Bearer ${tokens.access_token}`)).status).toBe(
         401,
@@ -571,7 +592,7 @@ test("an admin lowers an OAuth client's maximum and the person approves again to
       name: `Limit ${name} to Read only?`,
     });
     await expect(lower).toContainText(
-      "1 grant of 1 person that can write are narrowed to read at once. Raising the limit later does not give them write access again; each person approves the app again.",
+      "1 grant of 1 person that can write is narrowed to read at once. Raising the limit later does not give them write access again; each person approves the app again.",
     );
     await expect(lower.getByRole("button", { name: "Cancel" })).toBeFocused();
     await page.keyboard.press("Tab");
@@ -616,7 +637,7 @@ test("an admin lowers an OAuth client's maximum and the person approves again to
       name: `Allow Read & Write for ${name}?`,
     });
     await expect(raise).toContainText(
-      "Connections made while the limit was Read only keep reading only until each person approves the app again.",
+      "Existing read-only connections stay read-only. Each person approves the app again to allow writing.",
     );
     await expect(raise.getByRole("button", { name: "Cancel" })).toBeFocused();
     await page.keyboard.press("Tab");
