@@ -44,22 +44,93 @@ export function activeFocusStop(): FocusStop {
       missingIndicator: `${element} does not match :focus-visible`,
     };
   }
-  for (const pseudo of [null, "::before", "::after"]) {
-    const style = getComputedStyle(focused, pseudo);
-    const transparent = /rgba\(.*,\s*0\)$|transparent/.test(style.outlineColor);
-    if (
-      style.outlineStyle !== "none" &&
-      Number.parseFloat(style.outlineWidth) > 0 &&
-      !transparent
-    ) {
-      return { ...stop, missingIndicator: null };
-    }
-    if (style.boxShadow !== "none") return { ...stop, missingIndicator: null };
+  const box = focused.getBoundingClientRect();
+  if (
+    !focused.checkVisibility({
+      opacityProperty: true,
+      visibilityProperty: true,
+    }) ||
+    box.width <= 0 ||
+    box.height <= 0 ||
+    box.right <= 0 ||
+    box.bottom <= 0 ||
+    box.left >= innerWidth ||
+    box.top >= innerHeight
+  ) {
+    return {
+      ...stop,
+      missingIndicator: `${element} is not visible in the viewport`,
+    };
   }
-  return {
-    ...stop,
-    missingIndicator: `${element} has no outline or box-shadow under :focus-visible`,
-  };
+
+  function alpha(color: string): number {
+    if (color === "transparent") return 0;
+    const slashed = /\/\s*([\d.]+)(%?)\s*\)$/.exec(color);
+    if (slashed !== null) {
+      return Number(slashed[1]) / (slashed[2] === "%" ? 100 : 1);
+    }
+    const commas = /^rgba\(.*,\s*([\d.]+)\s*\)$/.exec(color);
+    return commas === null ? 1 : Number(commas[1]);
+  }
+
+  function shows(style: CSSStyleDeclaration, pseudo: string | null): boolean {
+    if (pseudo === null) return true;
+    const size = [style.width, style.height].map(Number.parseFloat);
+    return (
+      style.display !== "none" &&
+      style.content !== "none" &&
+      style.content !== "normal" &&
+      !size.some((each) => each <= 0)
+    );
+  }
+
+  function shownShadow(shadow: string): boolean {
+    const color =
+      /(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\([^)]*\)|transparent/.exec(
+        shadow,
+      )?.[0] ?? "";
+    const [x = 0, y = 0, blur = 0, spread = 0] = (
+      shadow.replace(color, "").match(/-?[\d.]+px/g) ?? []
+    ).map(Number.parseFloat);
+    return alpha(color) > 0 && (x !== 0 || y !== 0 || blur > 0 || spread > 0);
+  }
+
+  function indicators(of: Element): string[] {
+    return [null, "::before", "::after"].flatMap((pseudo) => {
+      const style = getComputedStyle(of, pseudo);
+      if (!shows(style, pseudo)) return [];
+      const part = pseudo ?? "the element";
+      const outline =
+        style.outlineStyle !== "none" &&
+        Number.parseFloat(style.outlineWidth) > 0 &&
+        alpha(style.outlineColor) > 0
+          ? [
+              `${part} outline ${style.outlineStyle} ${style.outlineWidth} ${style.outlineColor} offset ${style.outlineOffset}`,
+            ]
+          : [];
+      const shadows = style.boxShadow
+        .split(/,(?![^(]*\))/)
+        .filter(shownShadow)
+        .map((shadow) => `${part} shadow ${shadow.trim()}`);
+      return [...outline, ...shadows];
+    });
+  }
+
+  const whenFocused = indicators(focused);
+  const unfocused = focused.cloneNode(false) as Element;
+  focused.after(unfocused);
+  let withoutFocus: string[];
+  try {
+    withoutFocus = indicators(unfocused);
+  } finally {
+    unfocused.remove();
+  }
+  return whenFocused.some((each) => !withoutFocus.includes(each))
+    ? { ...stop, missingIndicator: null }
+    : {
+        ...stop,
+        missingIndicator: `${element} shows no visible outline or box-shadow that it lacks without focus`,
+      };
 }
 
 type Tabbable = { element: string; visited: boolean };

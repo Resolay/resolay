@@ -795,3 +795,39 @@ test("the page Tab walk passes a page that Tab and Shift+Tab move out of, and fa
     "Shift+Tab moves out of the page past its first control",
   );
 });
+
+test("the focus check accepts a focus ring on a control or on its drawn ::after, and names a control whose only shadow shows without focus too, whose focus shadow is transparent, whose focus ring is on a ::before that is not drawn, or that lies outside the viewport", async ({
+  page,
+}) => {
+  await page.setContent(`
+    <style>
+      button { position: relative; box-shadow: 0 1px 3px rgb(0 0 0 / 0.4); }
+      button:focus-visible { outline: none; }
+      .ring:focus-visible { outline: 2px solid #184c8d; outline-offset: 2px; }
+      .drawn::after { content: ""; position: absolute; inset: 0; }
+      .drawn:focus-visible::after, .undrawn:focus-visible::before { outline: 2px solid #184c8d; }
+      .clear:focus-visible { box-shadow: 0 0 0 3px transparent; }
+      .away { position: absolute; left: -500px; }
+      .away:focus-visible { outline: 2px solid #184c8d; }
+    </style>
+    <button class="ring">Focus ring</button>
+    <button class="drawn">Ring drawn after</button>
+    <button>Permanent shadow</button>
+    <button class="clear">Clear shadow</button>
+    <button class="undrawn">Ring on nothing</button>
+    <button class="away">Off screen</button>
+  `);
+  const missing: (string | null)[] = [];
+  for (let press = 0; press < 6; press++) {
+    await page.keyboard.press("Tab");
+    missing.push((await page.evaluate(activeFocusStop)).missingIndicator);
+  }
+  expect(missing).toEqual([
+    null,
+    null,
+    expect.stringContaining('"Permanent shadow" shows no visible outline'),
+    expect.stringContaining('"Clear shadow" shows no visible outline'),
+    expect.stringContaining('"Ring on nothing" shows no visible outline'),
+    expect.stringContaining('"Off screen" is not visible in the viewport'),
+  ]);
+});
