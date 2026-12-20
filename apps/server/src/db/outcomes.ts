@@ -18,13 +18,14 @@ import {
   count,
   desc,
   eq,
+  exists,
   inArray,
   isNotNull,
   isNull,
   lt,
   sql,
 } from "drizzle-orm";
-import { canManageWorkspace, isWorkspaceAdmin } from "../auth/scopes.ts";
+import { canManageWorkspace } from "../auth/scopes.ts";
 import type { Refusable } from "../events/log.ts";
 import type { Caller } from "../http/caller.ts";
 import { decodeCursor, pageOf } from "../http/pagination.ts";
@@ -69,15 +70,19 @@ function visibleTeams(
   db: Queryable,
   caller: Caller,
   column: typeof outcomeTeam.teamId | typeof project.id,
+  mode: "read" | "lock" = "read",
 ) {
   if (canManageWorkspace(caller)) return undefined;
-  return inArray(
-    column,
-    db
-      .select({ id: projectMember.projectId })
-      .from(projectMember)
-      .where(eq(projectMember.actorId, caller.actor.id)),
-  );
+  const membership = db
+    .select({ id: projectMember.projectId })
+    .from(projectMember)
+    .where(
+      and(
+        eq(projectMember.actorId, caller.actor.id),
+        eq(projectMember.projectId, column),
+      ),
+    );
+  return exists(mode === "lock" ? membership.for("key share") : membership);
 }
 
 async function withTotals(
@@ -224,12 +229,16 @@ async function canNameTeams(
   tx: Queryable,
   caller: Caller,
   ids: Set<ProjectId>,
+  mode: "read" | "lock",
 ) {
   const rows = await tx
     .select({ id: project.id })
     .from(project)
     .where(
-      and(inArray(project.id, [...ids]), visibleTeams(tx, caller, project.id)),
+      and(
+        inArray(project.id, [...ids]),
+        visibleTeams(tx, caller, project.id, mode),
+      ),
     );
   return rows.length === ids.size;
 }
@@ -291,7 +300,7 @@ export async function createOutcome(
 ): Promise<Refusable<Outcome, CreateRefusal>> {
   const { teamIds, leadId, ...fields } = request;
   const teams = new Set([request.leadTeamId, ...(teamIds ?? [])]);
-  if (!(await canNameTeams(tx, caller, teams)))
+  if (!(await canNameTeams(tx, caller, teams, "lock")))
     return { refusal: { problem: "not-found" } };
   if (leadId && !(await eligibleLead(tx, leadId, teams)))
     return { refusal: { problem: "actor-not-member" } };
@@ -315,6 +324,7 @@ async function participatingTeams(
   tx: Queryable,
   caller: Caller,
   id: OutcomeId,
+  mode: "read" | "lock",
 ) {
   const rows = await tx
     .select({ id: outcomeTeam.teamId })
@@ -322,7 +332,7 @@ async function participatingTeams(
     .where(
       and(
         eq(outcomeTeam.outcomeId, id),
-        visibleTeams(tx, caller, outcomeTeam.teamId),
+        visibleTeams(tx, caller, outcomeTeam.teamId, mode),
       ),
     );
   return new Set(rows.map((row) => row.id));
@@ -334,12 +344,13 @@ export async function canReplayOutcome(
   created: Outcome,
 ) {
   if (canManageWorkspace(caller)) return true;
-  const visible = await participatingTeams(db, caller, created.id);
+  const visible = await participatingTeams(db, caller, created.id, "read");
   if (!visible.size) return false;
   return canNameTeams(
     db,
     caller,
     new Set(created.teams.map((team) => team.id)),
+    "read",
   );
 }
 
@@ -376,13 +387,8 @@ async function lockOutcome(
     .where(eq(outcome.id, id))
     .for("update");
   if (!row) return { refusal: { problem: "not-found" } };
-  const current = await participatingTeams(tx, caller, id);
-  if (!current.size)
-    return {
-      refusal: {
-        problem: isWorkspaceAdmin(caller.actor) ? "forbidden" : "not-found",
-      },
-    };
+  const current = await participatingTeams(tx, caller, id, "lock");
+  if (!current.size) return { refusal: { problem: "not-found" } };
   return { row, current };
 }
 
@@ -420,10 +426,11 @@ export async function updateOutcome(
   patch: UpdateOutcome,
   expectedVersion: number | null,
   now: Date,
-): Promise<Refusable<Outcome, EditRefusal>> {
+): Promise<Refusable<Outcome | null, EditRefusal>> {
   const { teamIds, ...fields } = patch;
   const requested = teamIds && new Set(teamIds);
-  const original = requested && (await participatingTeams(tx, caller, id));
+  const original =
+    requested && (await participatingTeams(tx, caller, id, "read"));
   const access = await lockOutcome(tx, caller, id);
   if ("refusal" in access) return access;
   const { row, current } = access;
@@ -436,11 +443,11 @@ export async function updateOutcome(
   if (
     fields.leadTeamId &&
     (!current.has(row.leadTeamId) ||
-      !(await canNameTeams(tx, caller, new Set([fields.leadTeamId]))))
+      !(await canNameTeams(tx, caller, new Set([fields.leadTeamId]), "lock")))
   ) {
     return { refusal: { problem: "forbidden" } };
   }
-  if (requested && !(await canNameTeams(tx, caller, requested)))
+  if (requested && !(await canNameTeams(tx, caller, requested, "lock")))
     return { refusal: { problem: "not-found" } };
   const removed =
     original && requested
@@ -493,5 +500,6 @@ export async function updateOutcome(
           inArray(outcomeTeam.teamId, [...removed]),
         ),
       );
+  if (!next.size) return { result: null, events: [] };
   return { result: one(await withTotals(tx, caller, rows)), events: [] };
 }

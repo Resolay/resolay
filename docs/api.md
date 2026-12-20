@@ -157,7 +157,9 @@ In API version 1, a Project is an `outcome`, because `project` names a Team. A P
 
 You can see and edit a project when you belong to at least one participating team. You must belong to every team you name on creation or add later. Changing the lead team requires membership in both the current and new lead teams. Only members of the lead team can archive or restore a project. Workspace admins can act across all teams through a session or personal token. Over MCP they act as members.
 
-The `teams` array includes only teams you can see. If the lead team is hidden, `leadTeamId` is `null`. A project with no visible teams returns `404`. To remove the lead team, choose another participating team as lead first. A team with linked tasks, even closed or archived ones, cannot leave. The `409 outcome-team-has-tasks` response includes `teamId` and `count`.
+The `teams` array includes only teams you can see. If the lead team is hidden, `leadTeamId` is `null`. If your `PATCH` removes the last team you can see, the server saves your changes and returns `204` with no body. Subsequent requests for a project with no visible teams return `404`.
+
+To remove the lead team, choose another participating team as lead first. A team with linked tasks, even closed or archived ones, cannot leave. The `409 outcome-team-has-tasks` response includes `teamId` and `count`.
 
 Set `leadId` to an active person or agent in a participating team you can see, or to `null` to clear it. Leaving a team later does not clear the lead. Projects start in `backlog` by default and can move freely between `backlog`, `planned`, `started`, `paused`, `completed` and `canceled`. Entering `started` without a start date sets it to today in UTC. Dates use `YYYY-MM-DD`. The target date must be on or after the start date when both are set.
 

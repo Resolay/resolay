@@ -77,8 +77,9 @@ export type Outcome = z.infer<typeof Outcome>;
 
 const writable = z.strictObject({
   ...fields,
-  leadTeamId: ProjectId,
-  teamIds: z.array(ProjectId),
+  leadId: z.union([ActorId.toLowerCase(), z.null()]),
+  leadTeamId: ProjectId.toLowerCase(),
+  teamIds: z.array(ProjectId.toLowerCase()),
 });
 export const CreateOutcome = writable
   .partial()
@@ -200,6 +201,9 @@ export const updateOutcomeRoute = createRoute({
   },
   responses: {
     200: answer,
+    204: {
+      description: "The update removed the last team visible to the caller.",
+    },
     ...writeErrors,
     409: problemResponse(
       "outcome-team-has-tasks carries the teamId and count of linked tasks, including archived tasks.",

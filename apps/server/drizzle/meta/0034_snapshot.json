@@ -3293,6 +3293,19 @@
         }
       },
       "foreignKeys": {
+        "outcome_team_outcome_id_outcome_id_fk": {
+          "name": "outcome_team_outcome_id_outcome_id_fk",
+          "tableFrom": "outcome_team",
+          "tableTo": "outcome",
+          "columnsFrom": [
+            "outcome_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
         "outcome_team_team_id_project_id_fk": {
           "name": "outcome_team_team_id_project_id_fk",
           "tableFrom": "outcome_team",

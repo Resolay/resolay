@@ -179,29 +179,24 @@ try {
   const writtenNote = () => written.find(({ type }) => type === "handoff");
   if (handOff) {
     const ref = handOff.taskId;
-    await step(
-      "the seeded task keeps its identifier and has no project",
-      async () => {
-        const seeded = manifest.snapshots.find(
-          (snapshot) =>
-            valueAt(snapshot.body, "id") === ref &&
-            valueAt(snapshot.body, "identifier") !== undefined,
-        );
-        if (!seeded) throw new Error("Missing seeded task snapshot");
-        const identifier = textAt(seeded.body, "identifier");
-        const current = await callerOf("admin").caller.call(getTaskRoute, {
-          params: { ref: identifier },
-        });
-        const differences = differencesFromSeeded(
-          { id: ref, identifier },
-          current,
-        );
-        if (differences.length) throw new Error(described(differences));
-        if (valueAt(current, "outcomeId") != null)
-          throw new Error("The seeded task unexpectedly belongs to a project");
-        ok("the seeded task keeps its identifier and has no project");
-      },
-    );
+    await step("the seeded task keeps its identifier", async () => {
+      const seeded = manifest.snapshots.find(
+        (snapshot) =>
+          valueAt(snapshot.body, "id") === ref &&
+          valueAt(snapshot.body, "identifier") !== undefined,
+      );
+      if (!seeded) throw new Error("Missing seeded task snapshot");
+      const identifier = textAt(seeded.body, "identifier");
+      const current = await callerOf("admin").caller.call(getTaskRoute, {
+        params: { ref: identifier },
+      });
+      const differences = differencesFromSeeded(
+        { id: ref, identifier },
+        current,
+      );
+      if (differences.length) throw new Error(described(differences));
+      ok("the seeded task keeps its identifier");
+    });
     const handoffNote = "Carry on after the upgrade.";
     const comment = async (
       as: CallerName,

@@ -90,7 +90,36 @@ test("members see only their teams, outsiders get the same answer as for a missi
   for (const admin of [full, personal])
     expect(result(await admin.get(item.id))).toEqual(item);
   refused(await mcp.get(item.id), "not-found");
+  refused(await mcp.edit(item.id, { name: "No override" }), "not-found");
+  refused(await mcp.archive(item.id), "not-found");
+  refused(await mcp.restore(item.id), "not-found");
   expect(listed(await mcp.list()).data).toEqual([]);
+}, 30000);
+
+test("removing the last visible team saves the edit and returns no project", async () => {
+  const { item, editor, full, lead } = await setup();
+  const response = await editor.edit(item.id, { teamIds: [], name: "Updated" });
+  expect(response.status).toBe(204);
+  expect(response.body).toBeNull();
+  expect(response.headers.has("ETag")).toBe(false);
+  refused(await editor.get(item.id), "not-found");
+  const saved = result(await full.get(item.id));
+  expect(saved.name).toBe("Updated");
+  expect(saved.teams.map((team) => team.id)).toEqual([lead.id]);
+}, 30000);
+
+test("creation replay withholds the saved project after access to one team is revoked", async () => {
+  const { workspace, input, manager, owner, lead, other } = await setup();
+  const created = result(await manager.create(input, "shared"), 201);
+  expect(created.teams.map((team) => team.id)).toEqual([lead.id, other.id]);
+  await workspace.pool.query(
+    "DELETE FROM project_member WHERE project_id = $1 AND actor_id = $2",
+    [other.id, owner.id],
+  );
+  const visible = result(await manager.get(created.id));
+  expect(visible.teams.map((team) => team.id)).toEqual([lead.id]);
+  const replay = refused(await manager.create(input, "shared"), "not-found");
+  expect(JSON.stringify(replay)).not.toContain(other.id);
 }, 30000);
 
 test("creation and adding a team require membership in every named team, including for agents", async () => {
@@ -214,8 +243,6 @@ test("changing the lead requires both teams and archiving or restoring requires 
   result(await editor.archive(id));
   result(await personal.restore(id));
   result(await full.edit(id, { leadTeamId: lead.id }));
-  refused(await mcp.edit(id, { name: "No override" }), "forbidden");
-  refused(await mcp.archive(id), "forbidden");
   await setMember(workspace, other.key, await adminId(workspace));
   expect(result(await mcp.edit(id, { name: "Member" })).leadTeamId).toBeNull();
   refused(await mcp.archive(id), "forbidden");

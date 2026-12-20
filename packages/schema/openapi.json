@@ -18816,6 +18816,9 @@
               }
             }
           },
+          "204": {
+            "description": "The update removed the last team visible to the caller."
+          },
           "400": {
             "description": "The request failed validation.",
             "content": {

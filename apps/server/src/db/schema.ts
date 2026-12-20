@@ -1017,7 +1017,10 @@ export const taskAlias = pgTable(
 export const outcomeTeam = pgTable(
   "outcome_team",
   {
-    outcomeId: uuid().notNull().$type<OutcomeId>(),
+    outcomeId: uuid()
+      .notNull()
+      .references((): AnyPgColumn => outcome.id)
+      .$type<OutcomeId>(),
     teamId: uuid()
       .notNull()
       .references(() => project.id)
