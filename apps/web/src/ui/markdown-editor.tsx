@@ -1,5 +1,5 @@
 import "prosemirror-view/style/prosemirror.css";
-import type { Node } from "prosemirror-model";
+import type { MarkType, Node } from "prosemirror-model";
 import { EditorState, Plugin, type Transaction } from "prosemirror-state";
 import {
   Decoration,
@@ -10,14 +10,26 @@ import {
 import {
   type ReactNode,
   useEffect,
+  useId,
   useImperativeHandle,
   useLayoutEffect,
   useRef,
   useState,
 } from "react";
 import { editingPlugins } from "../markdown/editing.ts";
-import { parseMarkdown, serializeMarkdown } from "../markdown/format.ts";
+import {
+  parseMarkdown,
+  serializeMarkdown,
+  textLinksAgain,
+} from "../markdown/format.ts";
+import {
+  linkSelection,
+  linkTransaction,
+  supportsLinkSelection,
+} from "../markdown/link-selection.ts";
+import { linkDestination, safeHref } from "../markdown/links.ts";
 import { pasteText } from "../markdown/paste.ts";
+import { marks, nodes } from "../markdown/schema.ts";
 import {
   applyMention,
   applySlash,
@@ -29,6 +41,20 @@ import {
   triggerAt,
 } from "../markdown/suggest.ts";
 import type { MarkdownEditorProps } from "./markdown.tsx";
+
+type SelectionBar = { top: number; left: number; active: string[] };
+type LinkEditor = {
+  from: number;
+  to: number;
+  value: string;
+  original: string;
+  title: string | null;
+  doc: Node;
+  error: string;
+  locked: boolean;
+  top: number;
+  left: number;
+};
 
 type MenuItem = {
   key: string;
@@ -135,6 +161,7 @@ export function MarkdownEditor({
   onChange,
   onBlur,
   onSubmit,
+  taskEnter = false,
   ref,
 }: MarkdownEditorProps) {
   const frame = useRef<HTMLDivElement>(null);
@@ -142,13 +169,24 @@ export function MarkdownEditor({
   const view = useRef<EditorView | null>(null);
   const latest = useRef({ mentions, placeholder, onChange, onBlur, onSubmit });
   const menuRef = useRef<Menu | null>(null);
+  const [bar, setBar] = useState<SelectionBar | null>(null);
+  const [link, setLink] = useState<LinkEditor | null>(null);
+  const openLinkRef = useRef<(editor: EditorView) => boolean>(() => false);
+  const linkInput = useRef<HTMLInputElement>(null);
+  const linkErrorId = useId();
   const [menu, setMenuState] = useState<Menu | null>(null);
   const initial = useRef({
     defaultValue,
     label,
     variant,
     submits: onSubmit !== undefined,
+    taskEnter,
   });
+
+  const linkOpen = link !== null;
+  useEffect(() => {
+    if (linkOpen) linkInput.current?.focus();
+  }, [linkOpen]);
 
   useLayoutEffect(() => {
     latest.current = { mentions, placeholder, onChange, onBlur, onSubmit };
@@ -158,6 +196,8 @@ export function MarkdownEditor({
     setMarkdown: (markdown) => {
       const current = view.current;
       if (current === null) return;
+      setLink(null);
+      setBar(null);
       current.updateState(
         EditorState.create({
           doc: parseMarkdown(markdown),
@@ -171,6 +211,13 @@ export function MarkdownEditor({
     const element = mount.current;
     const positioned = frame.current;
     if (element === null || positioned === null) return;
+    const hideBarOnFocusOut = (event: FocusEvent) => {
+      if (!positioned.contains(event.relatedTarget as globalThis.Node | null)) {
+        setBar(null);
+        setLink(null);
+      }
+    };
+    positioned.addEventListener("focusout", hideBarOnFocusOut);
     const setMenu = (next: Menu | null) => {
       menuRef.current = next;
       setMenuState(next);
@@ -225,6 +272,106 @@ export function MarkdownEditor({
         left: caret.left - box.left,
       });
     };
+    const containsCodeBlock = (state: EditorState) => {
+      let found = false;
+      state.doc.nodesBetween(
+        state.selection.from,
+        state.selection.to,
+        (node) => {
+          if (node.type === nodes.codeBlock) found = true;
+        },
+      );
+      return found;
+    };
+    const refreshBar = (editor: EditorView) => {
+      const { selection, doc } = editor.state;
+      if (
+        !editor.hasFocus() ||
+        !supportsLinkSelection(selection) ||
+        menuRef.current !== null ||
+        selection.$from.parent.type === nodes.codeBlock ||
+        selection.$to.parent.type === nodes.codeBlock ||
+        containsCodeBlock(editor.state)
+      ) {
+        setBar(null);
+        return;
+      }
+      let hasText = false;
+      doc.nodesBetween(selection.from, selection.to, (node) => {
+        if (node.isText) hasText = true;
+      });
+      if (!hasText) {
+        setBar(null);
+        return;
+      }
+      const start = editor.coordsAtPos(selection.from);
+      const end = editor.coordsAtPos(selection.to);
+      const box = positioned.getBoundingClientRect();
+      const active = Object.entries({
+        Bold: marks.strong,
+        Italic: marks.em,
+        Strikethrough: marks.strike,
+        Code: marks.code,
+      })
+        .filter(([, mark]) => {
+          let all = true;
+          doc.nodesBetween(selection.from, selection.to, (node) => {
+            if (node.isText && !mark.isInSet(node.marks)) all = false;
+          });
+          return all;
+        })
+        .map(([name]) => name);
+      const visibleTop = Math.max(0, Math.min(window.innerHeight, start.top));
+      const visibleBottom = Math.max(
+        0,
+        Math.min(window.innerHeight, end.bottom),
+      );
+      const top = visibleTop >= 44 ? visibleTop - 40 : visibleBottom + 4;
+      setBar({
+        top: Math.max(4, Math.min(window.innerHeight - 44, top)) - box.top,
+        left:
+          Math.max(4, Math.min(window.innerWidth - 324, start.left)) - box.left,
+        active,
+      });
+    };
+    const openLink = (editor: EditorView) => {
+      const { selection, doc } = editor.state;
+      if (
+        !supportsLinkSelection(selection) ||
+        selection.$from.parent.type === nodes.codeBlock ||
+        containsCodeBlock(editor.state) ||
+        doc.rangeHasMark(selection.from, selection.to, marks.code)
+      )
+        return false;
+      const range = linkSelection(doc, selection.from, selection.to);
+      if (range === null) return false;
+      const { from, to, existing } = range;
+      const rect = editor.coordsAtPos(selection.from);
+      const box = positioned.getBoundingClientRect();
+      setBar(null);
+      setLink({
+        from,
+        to,
+        value: existing?.attrs.href ?? "",
+        original: existing?.attrs.href ?? "",
+        title: existing?.attrs.title ?? null,
+        doc,
+        error: "",
+        locked: textLinksAgain(doc.textBetween(from, to, " ")),
+        top:
+          Math.max(
+            4,
+            Math.min(
+              window.innerHeight - 180,
+              rect.top >= 180 ? rect.top - 176 : rect.bottom + 4,
+            ),
+          ) - box.top,
+        left:
+          Math.max(4, Math.min(window.innerWidth - 292, rect.left)) - box.left,
+      });
+      return true;
+    };
+    openLinkRef.current = openLink;
     const editor: EditorView = new EditorView(
       { mount: element },
       {
@@ -238,6 +385,7 @@ export function MarkdownEditor({
                     return true;
                   }
                 : null,
+              initial.current.taskEnter,
             ),
             dismissedTriggers,
             placeholderPlugin(() => latest.current.placeholder),
@@ -277,6 +425,23 @@ export function MarkdownEditor({
           return true;
         },
         handleKeyDown: (target, event) => {
+          if (event.altKey && event.key === "F10") {
+            const toolbar = positioned.querySelector<HTMLElement>(
+              '[role="toolbar"] button',
+            );
+            if (toolbar) {
+              toolbar.focus();
+              event.preventDefault();
+              return true;
+            }
+          }
+          if (
+            (event.metaKey || event.ctrlKey) &&
+            !event.altKey &&
+            !event.shiftKey &&
+            event.key.toLowerCase() === "k"
+          )
+            return openLink(target);
           const open = menuRef.current;
           const modified =
             event.ctrlKey || event.metaKey || event.altKey || event.shiftKey;
@@ -296,7 +461,17 @@ export function MarkdownEditor({
           return false;
         },
         handleDOMEvents: {
-          blur: () => {
+          focus: (target) => {
+            refreshBar(target);
+            return false;
+          },
+          blur: (_view, event) => {
+            if (
+              !positioned.contains(
+                event.relatedTarget as globalThis.Node | null,
+              )
+            )
+              setBar(null);
             setMenu(null);
             latest.current.onBlur?.();
             return false;
@@ -305,18 +480,93 @@ export function MarkdownEditor({
         dispatchTransaction: (tr) => {
           const state = editor.state.apply(tr);
           editor.updateState(state);
+          if (tr.docChanged) {
+            setLink(null);
+            setBar(null);
+          }
           if (tr.docChanged)
             latest.current.onChange?.(serializeMarkdown(state.doc));
           refreshMenu(editor);
+          refreshBar(editor);
         },
       },
     );
     view.current = editor;
     return () => {
       view.current = null;
+      positioned.removeEventListener("focusout", hideBarOnFocusOut);
       editor.destroy();
     };
   }, []);
+
+  useEffect(() => {
+    if (!linkOpen) return;
+    const dismissLink = (event: KeyboardEvent) => {
+      if (
+        event.key !== "Escape" ||
+        !frame.current?.contains(document.activeElement)
+      )
+        return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      setLink(null);
+      view.current?.focus();
+    };
+    window.addEventListener("keydown", dismissLink, true);
+    return () => window.removeEventListener("keydown", dismissLink, true);
+  }, [linkOpen]);
+
+  useEffect(() => {
+    const dismissToolbar = (event: KeyboardEvent) => {
+      if (
+        event.key !== "Escape" ||
+        !frame.current
+          ?.querySelector('[role="toolbar"]')
+          ?.contains(document.activeElement)
+      )
+        return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      view.current?.focus();
+    };
+    window.addEventListener("keydown", dismissToolbar, true);
+    return () => window.removeEventListener("keydown", dismissToolbar, true);
+  }, []);
+
+  useLayoutEffect(() => {
+    const root = frame.current;
+    const popup = root?.querySelector<HTMLElement>(
+      link ? "fieldset" : bar ? '[role="toolbar"]' : "[data-no-popup]",
+    );
+    if (!root || !popup) return;
+    let left = 0,
+      top = 0,
+      right = window.innerWidth,
+      bottom = window.innerHeight;
+    for (
+      let parent = root.parentElement;
+      parent;
+      parent = parent.parentElement
+    ) {
+      const style = getComputedStyle(parent);
+      if (
+        /(auto|scroll|hidden|clip)/.test(
+          `${style.overflow} ${style.overflowX} ${style.overflowY}`,
+        )
+      ) {
+        const rect = parent.getBoundingClientRect();
+        left = Math.max(left, rect.left);
+        top = Math.max(top, rect.top);
+        right = Math.min(right, rect.right);
+        bottom = Math.min(bottom, rect.bottom);
+      }
+    }
+    const rect = popup.getBoundingClientRect();
+    const x = Math.max(left + 4, Math.min(rect.left, right - rect.width - 4));
+    const y = Math.max(top + 4, Math.min(rect.top, bottom - rect.height - 4));
+    popup.style.left = `${popup.offsetLeft + x - rect.left}px`;
+    popup.style.top = `${popup.offsetTop + y - rect.top}px`;
+  }, [bar, link]);
 
   const suggesting = menu !== null;
   useEffect(() => {
@@ -345,6 +595,43 @@ export function MarkdownEditor({
       });
   }, [suggesting]);
 
+  const applyLink = () => {
+    if (!link) return;
+    const editor = view.current;
+    if (!editor || editor.state.doc !== link.doc) {
+      setLink(null);
+      return;
+    }
+    const input = link.value.trim();
+    const url =
+      input === ""
+        ? ""
+        : input === link.original ||
+            /^[a-z][a-z0-9+.-]*:/i.test(input) ||
+            /^[/#?]/.test(input)
+          ? input
+          : `https://${input}`;
+    if (url === "" && link.locked) {
+      setLink({
+        ...link,
+        error: "Text that is a web address always stays a link.",
+      });
+      return;
+    }
+    const href = linkDestination(url, link.original);
+    if (href !== "" && safeHref(href) === null) {
+      setLink({
+        ...link,
+        error: "Enter a valid link using http, https, or mailto.",
+      });
+      return;
+    }
+    const tr = linkTransaction(editor.state, link, href, link.title);
+    if (tr) editor.dispatch(tr);
+    setLink(null);
+    editor.focus();
+  };
+
   return (
     <div
       ref={frame}
@@ -356,6 +643,170 @@ export function MarkdownEditor({
       }
     >
       <div ref={mount} />
+      {bar !== null && link === null && menu === null ? (
+        <div
+          role="toolbar"
+          aria-label="Formatting"
+          className="absolute z-40 flex max-w-full rounded-md border border-line bg-surface p-1 text-sm shadow-lg"
+          style={{ top: bar.top, left: bar.left }}
+          onKeyDown={(event) => {
+            if (
+              (event.ctrlKey || event.metaKey) &&
+              !event.altKey &&
+              !event.shiftKey &&
+              event.key.toLowerCase() === "k"
+            ) {
+              event.preventDefault();
+              event.stopPropagation();
+              const editor = view.current;
+              if (editor) {
+                editor.focus();
+                openLinkRef.current(editor);
+              }
+              return;
+            }
+            if (event.key === "Escape") {
+              event.preventDefault();
+              event.stopPropagation();
+              view.current?.focus();
+              return;
+            }
+            if (!["ArrowRight", "ArrowLeft", "Home", "End"].includes(event.key))
+              return;
+            const buttons = Array.from(
+              event.currentTarget.querySelectorAll("button"),
+            );
+            const index = buttons.indexOf(
+              document.activeElement as HTMLButtonElement,
+            );
+            const next =
+              event.key === "Home"
+                ? 0
+                : event.key === "End"
+                  ? buttons.length - 1
+                  : (index +
+                      (event.key === "ArrowRight" ? 1 : -1) +
+                      buttons.length) %
+                    buttons.length;
+            buttons.forEach((button, i) => {
+              button.tabIndex = i === next ? 0 : -1;
+            });
+            buttons[next]?.focus();
+            event.preventDefault();
+          }}
+        >
+          {(
+            [
+              ["Bold", marks.strong],
+              ["Italic", marks.em],
+              ["Strikethrough", marks.strike],
+              ["Code", marks.code],
+            ] as [string, MarkType][]
+          ).map(([name, mark]) => (
+            <button
+              key={name}
+              type="button"
+              tabIndex={name === "Bold" ? 0 : -1}
+              aria-pressed={bar.active.includes(name)}
+              className="rounded px-2 py-1 hover:bg-hover aria-pressed:bg-hover"
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => {
+                const editor = view.current;
+                if (editor) {
+                  const { from, to } = editor.state.selection;
+                  const tr = bar.active.includes(name)
+                    ? editor.state.tr.removeMark(from, to, mark)
+                    : editor.state.tr.addMark(from, to, mark.create());
+                  editor.dispatch(tr);
+                  editor.focus();
+                }
+              }}
+            >
+              {name}
+            </button>
+          ))}
+          <button
+            type="button"
+            tabIndex={-1}
+            className="rounded px-2 py-1 hover:bg-hover"
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => {
+              if (view.current) openLinkRef.current(view.current);
+            }}
+          >
+            Link
+          </button>
+        </div>
+      ) : null}
+      {link === null ? null : (
+        <fieldset
+          data-link-popover
+          className="absolute z-50 w-72 max-w-full rounded-md border border-line bg-surface p-2 text-sm shadow-lg"
+          style={{ top: link.top, left: link.left }}
+          onKeyDown={(event) => {
+            if (event.key === "Escape") {
+              event.preventDefault();
+              event.stopPropagation();
+              setLink(null);
+              view.current?.focus();
+            }
+          }}
+          onKeyDownCapture={(event) => {
+            if (event.key !== "Enter" || event.target !== linkInput.current)
+              return;
+            event.preventDefault();
+            event.stopPropagation();
+            applyLink();
+          }}
+        >
+          <label className="grid gap-1">
+            Link
+            <input
+              ref={linkInput}
+              aria-invalid={link.error ? true : undefined}
+              aria-describedby={link.error ? linkErrorId : undefined}
+              value={link.value}
+              onChange={(event) =>
+                setLink({ ...link, value: event.target.value, error: "" })
+              }
+              className="rounded border border-line bg-surface px-2 py-1"
+            />
+          </label>
+          {link.error ? (
+            <p id={linkErrorId} role="alert" className="text-danger">
+              {link.error}
+            </p>
+          ) : null}
+          <div className="mt-2 flex gap-2">
+            <button
+              type="button"
+              onClick={applyLink}
+              className="rounded px-2 py-1 hover:bg-hover"
+            >
+              Apply
+            </button>
+            {!link.locked && (
+              <button
+                type="button"
+                className="rounded px-2 py-1 hover:bg-hover"
+                onClick={() => {
+                  const editor = view.current;
+                  if (!editor || editor.state.doc !== link.doc) {
+                    setLink(null);
+                    return;
+                  }
+                  const tr = linkTransaction(editor.state, link, "", null);
+                  if (tr) editor.dispatch(tr);
+                  setLink(null);
+                  editor.focus();
+                }}
+              >
+                Remove link
+              </button>
+            )}
+          </div>
+        </fieldset>
+      )}
       {menu === null ? null : (
         <div
           role="listbox"

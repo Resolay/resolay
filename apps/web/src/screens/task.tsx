@@ -644,12 +644,14 @@ function Handoff(props: HandoffProps) {
 function HandoffForm(props: HandoffProps & { onDone: () => void }) {
   const write = useTaskWrite(props.task);
   const candidates = "candidates" in props ? props.candidates : null;
+  const formRef = useRef<HTMLFormElement>(null);
   return (
     <DialogContent
       title={props.title}
       {...("description" in props ? { description: props.description } : {})}
     >
       <form
+        ref={formRef}
         className="grid gap-4"
         onSubmit={(event) => {
           event.preventDefault();
@@ -682,6 +684,9 @@ function HandoffForm(props: HandoffProps & { onDone: () => void }) {
           </SelectField>
         )}
         <MarkdownField
+          onSubmit={() => {
+            if (!write.isPending) formRef.current?.requestSubmit();
+          }}
           label="Hand-off note"
           name="note"
           placeholder="What they need to know. Optional."

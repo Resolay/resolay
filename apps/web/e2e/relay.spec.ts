@@ -1,4 +1,5 @@
-import { createInviteRoute, listProjectsRoute } from "@resolay/schema";
+import { randomBytes } from "node:crypto";
+import { createInviteRoute, createProjectRoute } from "@resolay/schema";
 import { signedInApi } from "./api.ts";
 import { admin } from "./instance.ts";
 import { passphrases } from "./passphrases.ts";
@@ -8,20 +9,21 @@ import { unrecorded } from "./unrecorded.ts";
 
 test.use(unrecorded);
 
-const member = {
-  displayName: "Bob Builder",
-  handle: "bob",
-  email: "bob@example.test",
-  password: passphrases.invitee,
-};
-
 test("an admin sets up a project, delegates a task with a note, and closes it after the member hands it back", async ({
   browser,
 }) => {
   test.setTimeout(90_000);
   const api = await signedInApi(admin);
-  const [project] = await api.requestAll(listProjectsRoute);
-  if (!project) throw new Error("Setup creates a first project");
+  const suffix = randomBytes(3).toString("hex");
+  const member = {
+    displayName: "Bob Builder",
+    handle: `bob${suffix}`,
+    email: `bob${suffix}@example.test`,
+    password: passphrases.invitee,
+  };
+  const project = await api.request(createProjectRoute, {
+    body: { key: `K${suffix.toUpperCase()}`, name: `Relay ${suffix}` },
+  });
   const invite = await api.request(createInviteRoute, {
     body: { email: member.email },
   });
@@ -47,7 +49,7 @@ test("an admin sets up a project, delegates a task with a note, and closes it af
   const members = ada.getByRole("region", { name: "Members" });
   await members
     .getByLabel("Add member")
-    .selectOption({ label: "Bob Builder (@bob)" });
+    .selectOption({ label: `Bob Builder (@${member.handle})` });
   await members.getByRole("button", { name: "Add", exact: true }).click();
   await expect(members.getByLabel("Role of Bob Builder")).toHaveValue("member");
 
@@ -92,11 +94,49 @@ test("an admin sets up a project, delegates a task with a note, and closes it af
   );
 
   await ada.getByRole("button", { name: "Delegate to…" }).click();
+  await ada.setViewportSize({ width: 390, height: 844 });
   const delegate = ada.getByRole("dialog");
   await delegate.getByLabel("Delegate").selectOption({ label: "Bob Builder" });
   await delegate.getByLabel("Hand-off note").fill("Please check the copy.");
-  await delegate.getByRole("button", { name: "Delegate", exact: true }).click();
+  const note = delegate.getByLabel("Hand-off note");
+  await note.press("ControlOrMeta+A");
+  await note.press("Alt+F10");
+  await expect(delegate.getByRole("button", { name: "Bold" })).toBeFocused();
+  await ada.keyboard.press("Escape");
+  await expect(delegate).toBeVisible();
+  await expect(note).toBeFocused();
+  await note.press("ControlOrMeta+K");
+  const linkInput = delegate.getByLabel("Link", { exact: true });
+  await linkInput.fill("https://example.test");
+  await linkInput.press("Enter");
+  await note.press("ControlOrMeta+K");
+  const dialogBox = await delegate.boundingBox();
+  if (!dialogBox) throw new Error("Dialog has no bounds");
+  for (const element of [
+    linkInput,
+    delegate.getByRole("button", { name: "Apply" }),
+    delegate.getByRole("button", { name: "Remove link" }),
+  ]) {
+    const box = await element.boundingBox();
+    if (!box) throw new Error("Control has no bounds");
+    expect(box.x).toBeGreaterThanOrEqual(dialogBox.x);
+    expect(box.y).toBeGreaterThanOrEqual(dialogBox.y);
+    expect(box.x + box.width).toBeLessThanOrEqual(
+      dialogBox.x + dialogBox.width,
+    );
+    expect(box.y + box.height).toBeLessThanOrEqual(
+      dialogBox.y + dialogBox.height,
+    );
+  }
+  await ada.keyboard.press("Escape");
+  await expect(delegate).toBeVisible();
+  await expect(note).toBeFocused();
+  await expect(note).toContainText("Please check the copy.");
+  await note.press("ControlOrMeta+K");
+  await delegate.getByRole("button", { name: "Remove link" }).click();
+  await note.press("ControlOrMeta+Enter");
   await expect(delegate).toBeHidden();
+  await ada.setViewportSize({ width: 1280, height: 720 });
   const adaRelay = ada.getByRole("region", { name: "Relay trail" });
   await expect(adaRelay).toContainText(
     "Ada Admin delegated the task to Bob Builder",

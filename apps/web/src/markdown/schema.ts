@@ -125,7 +125,7 @@ export const schema: Schema = new Schema({
       ],
       toDOM: (mark) => linkToDOM(mark.attrs.href),
     })
-    .addToEnd("strike", {
+    .addBefore("code", "strike", {
       parseDOM: [{ tag: "s" }, { tag: "del" }, { tag: "strike" }],
       toDOM: () => ["s", 0],
     }),

@@ -287,6 +287,7 @@ export function TaskComposeDialog({
                   draft={draft}
                   error={problems.description}
                   edit={edit}
+                  onSubmit={() => formRef.current?.requestSubmit()}
                 />
               ) : (
                 <ProjectDescription
@@ -295,6 +296,7 @@ export function TaskComposeDialog({
                   draft={draft}
                   error={problems.description}
                   edit={edit}
+                  onSubmit={() => formRef.current?.requestSubmit()}
                 />
               )}
             </Suspense>
@@ -357,6 +359,7 @@ function ProjectDescription({
   draft: ComposeDraft;
   error: string | undefined;
   edit: Edit;
+  onSubmit: () => void;
 }) {
   return <DescriptionEditor mentions={useMentionSource(project)} {...props} />;
 }
@@ -366,8 +369,10 @@ function DescriptionEditor({
   draft,
   error,
   edit,
+  onSubmit,
 }: {
   mentions: typeof noMentions | ReturnType<typeof useMentionSource>;
+  onSubmit: () => void;
   draft: ComposeDraft;
   error: string | undefined;
   edit: Edit;
@@ -375,6 +380,7 @@ function DescriptionEditor({
   return (
     <MarkdownField
       label="Description"
+      onSubmit={onSubmit}
       placeholder="Add description…"
       defaultValue={draft.description}
       mentions={mentions}
