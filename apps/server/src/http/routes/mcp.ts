@@ -5,21 +5,30 @@ import {
 } from "@modelcontextprotocol/sdk/server/requestBody.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { isJsonContentType } from "@modelcontextprotocol/sdk/shared/mediaType.js";
-import { createMcpServer } from "@resolay/mcp";
-import { mcpReadOnlyRoute, mcpRoute } from "@resolay/schema";
+import { createMcpServer, writeToolScopes } from "@resolay/mcp";
+import { mcpEndpoints, mcpReadOnlyRoute, type Scope } from "@resolay/schema";
 import { createClient } from "@resolay/sdk";
 import type { Context } from "hono";
+import { z } from "zod";
+import {
+  resourceMetadataUrl,
+  scopeChallengeOf,
+} from "../../auth/oauth/metadata.ts";
 import type { AppDependencies } from "../app.ts";
 import { type AppEnv, callerOfBearer } from "../caller.ts";
 import { problem } from "../problem.ts";
 
-const endpoints = [
-  { path: mcpRoute.path, readOnly: false },
-  { path: mcpReadOnlyRoute.path, readOnly: true },
-] as const;
+const ToolCall = z.object({
+  method: z.literal("tools/call"),
+  params: z.object({ name: z.string() }),
+});
 
-const challenge = 'Bearer realm="resolay"';
-const invalidTokenChallenge = `${challenge}, error="invalid_token"`;
+function writeScopeOfCall(message: unknown): Scope | null {
+  const call = ToolCall.safeParse(message);
+  return call.success
+    ? (writeToolScopes.get(call.data.params.name) ?? null)
+    : null;
+}
 
 const forwardedHeaders = ["user-agent", "x-forwarded-for"];
 const requiredMediaTypes = ["application/json", "text/event-stream"];
@@ -301,10 +310,17 @@ function forwarded(c: Context<AppEnv>): Record<string, string> {
 
 export function registerMcpRoutes(
   app: OpenAPIHono<AppEnv>,
-  { db, publicUrl }: AppDependencies,
+  { db, publicUrl, oauthSignIn }: AppDependencies,
 ): void {
-  for (const endpoint of endpoints) {
-    app.all(endpoint.path, async (c) => {
+  for (const endpoint of mcpEndpoints) {
+    const readOnly = endpoint === mcpReadOnlyRoute.path;
+    const metadata = oauthSignIn
+      ? `, resource_metadata="${resourceMetadataUrl(publicUrl, endpoint)}"`
+      : "";
+    const scope = oauthSignIn ? `, scope="${scopeChallengeOf(endpoint)}"` : "";
+    const challenge = `Bearer realm="resolay"${metadata}${scope}`;
+    const insufficientScopeChallenge = `Bearer error="insufficient_scope"${scope}${metadata}`;
+    app.all(endpoint, async (c) => {
       const origin = c.req.header("origin");
       if (origin !== undefined && origin !== publicUrl.origin) {
         return problem(c, "origin-mismatch");
@@ -316,18 +332,27 @@ export function registerMcpRoutes(
       if (authorization === undefined) {
         return unauthenticated(c, challenge);
       }
-      if (!(await callerOfBearer(db, authorization))) {
-        return unauthenticated(c, invalidTokenChallenge);
+      const caller = await callerOfBearer(db, authorization, endpoint);
+      if (!caller) {
+        return unauthenticated(c, `${challenge}, error="invalid_token"`);
       }
       const body = await oneMessageOf(c);
       if ("refused" in body) return body.refused;
+      const needed = readOnly ? null : writeScopeOfCall(body.message);
+      if (needed !== null && !caller.scopes.has(needed)) {
+        c.header("www-authenticate", insufficientScopeChallenge);
+        return problem(c, "forbidden");
+      }
       const client = createClient({
         baseUrl: publicUrl.origin,
         fetch: async (input, init) =>
-          app.fetch(new Request(input, init), c.env),
+          app.fetch(new Request(input, init), {
+            ...c.env,
+            mcpEndpoint: endpoint,
+          }),
         headers: { ...forwarded(c), authorization },
       });
-      const server = createMcpServer(client, { readOnly: endpoint.readOnly });
+      const server = createMcpServer(client, { readOnly });
       const transport = new WebStandardStreamableHTTPServerTransport({
         enableJsonResponse: true,
       });

@@ -7,7 +7,14 @@ const jsonRpcBody = {
   content: { "application/json": { schema: JsonRpcMessage } },
 };
 
-function mcpEndpointRoute(path: string, tools: string) {
+function mcpEndpointRoute<Path extends string>(
+  path: Path,
+  {
+    tools,
+    scope,
+    forbidden,
+  }: { tools: string; scope: string; forbidden: string },
+) {
   return createRoute({
     method: "post",
     path,
@@ -30,10 +37,10 @@ function mcpEndpointRoute(path: string, tools: string) {
         ...jsonRpcBody,
       },
       401: problemResponse(
-        'No `Authorization` header, or a bearer that is not a live personal access token or agent access token. The answer carries a `WWW-Authenticate: Bearer` challenge, with `error="invalid_token"` when a credential was presented. A session cookie is never accepted.',
+        `No \`Authorization\` header, or a bearer that is not a live personal access token, agent access token, or OAuth access token of a grant on \`${path}\`. The answer carries \`WWW-Authenticate: Bearer realm="resolay", resource_metadata="<public url>/.well-known/oauth-protected-resource${path}", scope="${scope}"\`, followed by \`error="invalid_token"\` when a credential was presented. A session cookie is never accepted.`,
       ),
       403: problemResponse(
-        "An `Origin` header other than the server's public URL.",
+        `An \`Origin\` header other than the server's public URL.${forbidden}`,
       ),
       405: {
         description:
@@ -59,9 +66,18 @@ function mcpEndpointRoute(path: string, tools: string) {
   });
 }
 
-export const mcpRoute = mcpEndpointRoute("/mcp", "every Resolay MCP tool");
+export const mcpRoute = mcpEndpointRoute("/mcp", {
+  tools: "every Resolay MCP tool",
+  scope: "read write",
+  forbidden:
+    ' Or a `tools/call` of a tool that writes by a bearer without the scope that tool\'s API call checks, `tasks:write` for `save_task`, `save_task_label`, and `mark_notification`, `comments:write` for `save_comment` and `delete_comment`, refused before the tool runs, with `WWW-Authenticate: Bearer error="insufficient_scope", scope="read write", resource_metadata="<public url>/.well-known/oauth-protected-resource/mcp"`.',
+});
 
-export const mcpReadOnlyRoute = mcpEndpointRoute(
-  "/mcp/readonly",
-  "the Resolay MCP tools that only read",
-);
+export const mcpReadOnlyRoute = mcpEndpointRoute("/mcp/readonly", {
+  tools: "the Resolay MCP tools that only read",
+  scope: "read",
+  forbidden: "",
+});
+
+export const mcpEndpoints = [mcpRoute.path, mcpReadOnlyRoute.path] as const;
+export type McpEndpoint = (typeof mcpEndpoints)[number];

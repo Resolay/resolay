@@ -22,6 +22,7 @@ import type { PgColumn, PgTable } from "drizzle-orm/pg-core";
 import type pg from "pg";
 import { Webhook } from "standardwebhooks";
 import { auditCutoff } from "../auth/audit.ts";
+import { pruneOAuthSignIn } from "../auth/oauth/grants.ts";
 import { liveSession } from "../auth/sessions.ts";
 import { type ChatNotice, connectedLine } from "../chat/content.ts";
 import { chatNoticeOf } from "../chat/notice.ts";
@@ -1167,6 +1168,7 @@ export async function pruneExpired(db: Database): Promise<void> {
   await db
     .delete(samlAssertion)
     .where(lte(samlAssertion.expiresAt, sql`now()`));
+  await pruneOAuthSignIn(db);
   await db
     .delete(pushTestRequest)
     .where(

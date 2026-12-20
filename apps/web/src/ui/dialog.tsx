@@ -16,7 +16,7 @@ type ContentEvents = Pick<
 const placements = {
   form: "top-[15vh] grid max-h-[80vh] w-[min(32rem,calc(100vw-2rem))] gap-4 overflow-y-auto p-5",
   compose:
-    "top-[10vh] grid max-h-[85vh] w-[min(42rem,calc(100vw-2rem))] gap-3 overflow-y-auto p-4",
+    "top-[10vh] flex max-h-[85vh] w-[min(42rem,calc(100vw-2rem))] flex-col gap-3 overflow-hidden p-4",
   command:
     "top-[12vh] flex max-h-[70vh] w-[min(40rem,calc(100vw-2rem))] flex-col overflow-hidden",
 };

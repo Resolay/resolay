@@ -34,3 +34,11 @@ export function tokenInHash(hash: string): string | null {
 export function localPath(target: string | undefined): string | null {
   return target !== undefined && /^\/(?![/\\])/.test(target) ? target : null;
 }
+
+export function returnAfterSignIn(target: string | undefined): {
+  href: string;
+  reloadDocument: boolean;
+} {
+  const href = localPath(target) ?? "/";
+  return { href, reloadDocument: href.startsWith("/oauth/") };
+}

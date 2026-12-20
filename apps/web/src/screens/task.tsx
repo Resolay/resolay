@@ -570,7 +570,7 @@ function LabelPicker({
     <Menu>
       <MenuTrigger className={pickerTrigger} aria-label={`Labels: ${shown}`}>
         {applied.length === 0 ? (
-          <span className="text-ink-faint">No labels</span>
+          <span className="text-ink-muted">No labels</span>
         ) : (
           <span className="flex flex-wrap gap-1">
             {applied.map((label) => (
@@ -708,7 +708,7 @@ function HandoffNote({ item }: { item: ChangeTimelineItem }) {
       <Markdown source={item.handoff.body} />
     </div>
   ) : (
-    <p className="mt-1.5 text-xs text-ink-faint">The note was deleted.</p>
+    <p className="mt-1.5 text-xs text-ink-muted">The note was deleted.</p>
   );
 }
 
@@ -723,7 +723,7 @@ function RelayTrail({
     <section aria-label="Relay trail">
       <h2 className="text-[13px] font-medium text-ink-muted">Relay trail</h2>
       {relay.length === 0 ? (
-        <p className="mt-2 text-[13px] text-ink-faint">No hand-offs yet.</p>
+        <p className="mt-2 text-[13px] text-ink-muted">No hand-offs yet.</p>
       ) : (
         <ol className="mt-2 grid gap-3 border-line border-l pl-3">
           {relay.map((item) => (
@@ -869,7 +869,7 @@ function CommentCard({
           <Markdown source={comment.body} />
         </div>
       ) : (
-        <p className="mt-1 text-ink-faint">The comment was deleted.</p>
+        <p className="mt-1 text-ink-muted">The comment was deleted.</p>
       )}
     </article>
   );

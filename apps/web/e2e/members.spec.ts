@@ -12,8 +12,12 @@ import {
   type Page,
   test,
 } from "./test.ts";
+import { unrecorded } from "./unrecorded.ts";
 
-test.use({ permissions: ["clipboard-read", "clipboard-write"] });
+test.use({
+  ...unrecorded,
+  permissions: ["clipboard-read", "clipboard-write"],
+});
 
 function suffix() {
   return randomBytes(4).toString("hex");

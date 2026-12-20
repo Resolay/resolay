@@ -9,17 +9,17 @@ import {
   newTokenSecret,
   parseTokenSecret,
   personalTokenPrefix,
-  type TokenKind,
+  type TokenFamily,
 } from "../src/auth/tokens.ts";
 import { decodeCursor, pageOf } from "../src/http/pagination.ts";
 
 const scope = fc.constantFrom(...Scope.options);
 
-const prefixOf: Record<TokenKind, string> = {
-  human: personalTokenPrefix,
-  agent: accessTokenPrefix,
+const prefixOf: Record<TokenFamily, string> = {
+  personal: personalTokenPrefix,
+  access: accessTokenPrefix,
 };
-const tokenKind = fc.constantFrom<TokenKind>("human", "agent");
+const tokenFamily = fc.constantFrom<TokenFamily>("personal", "access");
 const secretBody = new RegExp(`^[0-9A-Za-z]{${base62Length}}$`);
 
 function isSecret(value: string): boolean {
@@ -79,14 +79,16 @@ describe("token secrets", () => {
     );
   });
 
-  test("generated secrets parse back to their kind, and their display prefix is the kind's prefix plus 8 characters", () => {
+  test("generated secrets parse back to their family, and their display prefix is the family's prefix plus 8 characters", () => {
     fc.assert(
-      fc.property(tokenKind, (kind) => {
-        const secret = newTokenSecret(kind);
-        expect(parseTokenSecret(secret)).toEqual({ kind, secret });
-        const shown = displayPrefix({ kind, secret });
-        expect(shown.startsWith(prefixOf[kind])).toBe(true);
-        expect(shown.slice(prefixOf[kind].length)).toMatch(/^[0-9A-Za-z]{8}$/);
+      fc.property(tokenFamily, (family) => {
+        const secret = newTokenSecret(family);
+        expect(parseTokenSecret(secret)).toEqual({ family, secret });
+        const shown = displayPrefix({ family, secret });
+        expect(shown.startsWith(prefixOf[family])).toBe(true);
+        expect(shown.slice(prefixOf[family].length)).toMatch(
+          /^[0-9A-Za-z]{8}$/,
+        );
       }),
       { numRuns: 200 },
     );
@@ -101,14 +103,14 @@ describe("token secrets", () => {
     );
   });
 
-  test("a valid secret body behind any prefix other than a token kind's does not parse", () => {
+  test("a valid secret body behind any prefix other than a token family's does not parse", () => {
     fc.assert(
       fc.property(
         fc.stringMatching(/^[a-z]{1,4}_([a-z]{1,4}_)?$/),
-        tokenKind,
-        (prefix, kind) => {
+        tokenFamily,
+        (prefix, family) => {
           fc.pre(!Object.values(prefixOf).includes(prefix));
-          const body = newTokenSecret(kind).slice(prefixOf[kind].length);
+          const body = newTokenSecret(family).slice(prefixOf[family].length);
           expect(parseTokenSecret(`${prefix}${body}`)).toBeNull();
         },
       ),

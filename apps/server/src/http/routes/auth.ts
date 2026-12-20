@@ -28,7 +28,10 @@ import {
   signInLinkAudit,
   useSignInLink,
 } from "../../auth/sign-in-link.ts";
-import { passwordSignInOf } from "../../auth/sign-in-paths.ts";
+import {
+  holdPasswordSignIn,
+  passwordSignInOf,
+} from "../../auth/sign-in-paths.ts";
 import {
   type Attempt,
   accountFailureTime,
@@ -123,10 +126,8 @@ async function withSecondFactor(
   if (enrolled && code !== undefined) {
     await lockAccountFailureLimit(tx, userId);
   }
-  const [[account], passwordSignIn] = await Promise.all([
-    loginAccounts(tx).where(eq(appUser.actorId, userId)),
-    passwordSignInOf(tx),
-  ]);
+  const passwordSignIn = await holdPasswordSignIn(tx);
+  const [account] = await loginAccounts(tx).where(eq(appUser.actorId, userId));
   const verdict = loginVerdict(
     account,
     account?.passwordHash === initialVerdict.account.passwordHash,

@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { sessionCookieName } from "@resolay/schema";
+import { problemType, sessionCookieName } from "@resolay/schema";
 import { describe, expect, onTestFinished, test } from "vitest";
 import { database } from "../src/db/client.ts";
 import { parseTrustedProxies } from "../src/http/client-address.ts";
@@ -28,6 +28,7 @@ import {
   addUser,
   agentToken,
   basicAuthorization,
+  oauthToken,
   personalToken,
   requestToken,
   setUpWorkspace,
@@ -67,6 +68,11 @@ const actorBucket = (
 ): Bucket => ({
   key: `actor:${actorId}`,
   requestsPerHour: requestsPerHour[kind],
+});
+
+const oauthBucket = (userId: string): Bucket => ({
+  key: `oauth:${userId}`,
+  requestsPerHour: requestsPerHour.oauth,
 });
 
 const connectionsToFillWith = 3;
@@ -203,6 +209,61 @@ describe("request rate limits", () => {
       refused(await me(workspace.app, bot.token), "rate-limited");
       workspace.advance(1);
       expect((await me(workspace.app, bot.token)).status).toBe(200);
+    },
+  );
+
+  test(
+    "a person's 5,001st request in an hour with OAuth tokens from two MCP clients answers 429 rate-limited with Retry-After and the three headers, and one request fits again after 0.72 seconds and not before, leaving the person's personal token bucket untouched",
+    slow,
+    async () => {
+      const workspace = await limitedWorkspace();
+      const ada = await personWithTwoTokens(workspace, "ada");
+      const first = await oauthToken(workspace, ada.id);
+      const second = await oauthToken(workspace, ada.id);
+      const meOverMcp = (as: Credentials) =>
+        send(workspace.app, "GET", "/api/v1/me", { as, mcpEndpoint: "/mcp" });
+      await spendRequests(workspace, oauthBucket(ada.id), 4998);
+      expect((await meOverMcp(first)).status).toBe(200);
+      const last = await meOverMcp(second);
+      expect([last.status, requestHeaders(last).remaining]).toEqual([200, "0"]);
+
+      const over = await meOverMcp(first);
+      refused(over, "rate-limited");
+      expect(over.headers.get("retry-after")).toBe("1");
+      expect(requestHeaders(over)).toEqual({
+        limit: "5000",
+        remaining: "0",
+        reset: String(startOfTheHour + hourMs),
+      });
+      const toolCall = await workspace.app.request("/mcp", {
+        method: "POST",
+        headers: {
+          accept: "application/json, text/event-stream",
+          "content-type": "application/json",
+          authorization: `Bearer ${second.secret}`,
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name: "whoami", arguments: {} },
+        }),
+      });
+      expect(await toolCall.json()).toMatchObject({
+        result: {
+          isError: true,
+          structuredContent: { type: problemType("rate-limited") },
+        },
+      });
+
+      workspace.advance(719);
+      refused(await meOverMcp(second), "rate-limited");
+      workspace.advance(1);
+      expect((await meOverMcp(second)).status).toBe(200);
+      expect(requestHeaders(await me(workspace.app, ada.first))).toMatchObject({
+        limit: "2500",
+        remaining: "2499",
+      });
     },
   );
 
@@ -399,7 +460,9 @@ describe("request rate limits", () => {
       "/assets/index-3f2a1b.js",
       "/healthz",
       "/readyz",
-      "/.well-known/oauth-protected-resource",
+      "/.well-known/oauth-protected-resource/mcp",
+      "/.well-known/oauth-protected-resource/mcp/readonly",
+      "/.well-known/oauth-authorization-server",
     ]) {
       const sent = await app.request(path);
       expect([path, sent.status]).toEqual([path, 200]);
@@ -478,6 +541,59 @@ describe("request rate limits", () => {
       ]);
       expect(over.headers.get("retry-after")).toBe("6");
       refused(await instanceFrom(workspace.app, address), "rate-limited");
+    },
+  );
+
+  test(
+    "/oauth/register counts against the address whether it carries no credential, a valid session, or a valid personal token, and each answers 429 rate-limited once the address is over",
+    slow,
+    async () => {
+      const workspace = await limitedWorkspace();
+      const app = appFor(workspace, {
+        now: workspace.now,
+        trustedProxies: parseTrustedProxies(proxy),
+        oauthClientRegistration: true,
+      });
+      const address = "203.0.113.42";
+      const ada = await personWithTwoTokens(workspace, "ada");
+      const callers: Credentials[] = [
+        { kind: "anonymous" },
+        ada.session,
+        ada.first,
+      ];
+      const register = (as: Credentials) =>
+        send(app, "POST", "/oauth/register", {
+          as,
+          ...via(address),
+          body: {
+            client_name: "Test client",
+            redirect_uris: ["http://127.0.0.1:33418/callback"],
+          },
+        });
+      const admitted = [];
+      for (const as of callers) {
+        const sent = await register(as);
+        admitted.push([sent.status, requestHeaders(sent).remaining]);
+      }
+      expect(admitted).toEqual([
+        [201, "599"],
+        [201, "598"],
+        [201, "597"],
+      ]);
+      const levels = await bucketLevels(workspace);
+      expect(levels).toContainEqual({ key: `ip:${address}/32`, level: 3 });
+      expect(levels.map(({ key }) => key)).not.toContain(`actor:${ada.id}`);
+
+      await spendRequests(workspace, addressBucket(address), 597);
+      for (const as of callers) {
+        const over = await register(as);
+        refused(over, "rate-limited");
+        expect(over.headers.get("retry-after")).toBe("6");
+      }
+      const { rows } = await workspace.pool.query(
+        "SELECT count(*)::int AS count FROM oauth_client",
+      );
+      expect(rows).toEqual([{ count: 3 }]);
     },
   );
 

@@ -5,6 +5,7 @@ import {
   revokeTokenRoute,
 } from "@resolay/schema";
 import { grantScopes } from "../../auth/scopes.ts";
+import { holdSessionAndAccount } from "../../auth/sessions.ts";
 import {
   activeTokensOf,
   createPersonalToken,
@@ -41,10 +42,15 @@ export function registerTokenRoutes(
     if (!grant.granted) {
       return problem(c, "scope-exceeds-caller", { missing: grant.missing });
     }
-    const created = await createPersonalToken(db, auth.user.id, {
-      ...request,
-      scopes: grant.scopes,
-    });
+    const created = await db.transaction(async (tx) =>
+      (await holdSessionAndAccount(tx, auth.user.id, auth.sessionId, "share"))
+        ? createPersonalToken(tx, auth.user.id, {
+            ...request,
+            scopes: grant.scopes,
+          })
+        : null,
+    );
+    if (!created) return problem(c, "unauthenticated");
     return c.json(created, 201);
   });
 

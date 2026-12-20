@@ -202,12 +202,12 @@ async function resetPassword(db: Database, values: Values): Promise<void> {
   );
   const passwordHash = await hashPassword(password);
   const updated = await db.transaction(async (tx) => {
-    const [user] = await tx
+    const user = await lockAccountByEmail(tx, email);
+    if (!user) return false;
+    await tx
       .update(appUser)
       .set({ passwordHash })
-      .where(eq(appUser.email, email))
-      .returning({ id: appUser.actorId });
-    if (!user) return false;
+      .where(eq(appUser.actorId, user.id));
     await endAccessOf(tx, user.id);
     await audit(tx, {
       action: "resetPassword",
@@ -228,10 +228,7 @@ async function resetPassword(db: Database, values: Values): Promise<void> {
 async function resetTotp(db: Database, values: Values): Promise<void> {
   const email = parseOption(Email, "email", values.email);
   const outcome = await db.transaction(async (tx) => {
-    const [user] = await tx
-      .select({ id: appUser.actorId })
-      .from(appUser)
-      .where(eq(appUser.email, email));
+    const user = await lockAccountByEmail(tx, email);
     if (!user) return "unknown";
     if (!(await turnOffTotp(tx, user.id))) return "off";
     await audit(tx, {

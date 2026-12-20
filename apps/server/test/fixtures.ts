@@ -1,18 +1,30 @@
+import { randomBytes } from "node:crypto";
 import {
   CreateAgent,
   CreatedAgent,
   CreatedInvite,
+  type McpEndpoint,
   OAuthError,
   OAuthTokenResponse,
+  oauthAuthorizationRequestMaxLength,
   Project,
   type ProjectRole,
   User,
   type WorkspaceRole,
 } from "@resolay/schema";
+import { sql } from "drizzle-orm";
 import { expect } from "vitest";
+import {
+  type Access,
+  grantScopesOf,
+  tokenScopesOf,
+} from "../src/auth/oauth/access.ts";
+import { accessTokenLifetimeSeconds } from "../src/auth/oauth/grants.ts";
 import { prepareSetup } from "../src/auth/setup.ts";
+import { freshToken } from "../src/auth/tokens.ts";
 import { createAgent } from "../src/db/agents.ts";
-import { database } from "../src/db/client.ts";
+import { database, one } from "../src/db/client.ts";
+import { apiToken, oauthClient, oauthGrant } from "../src/db/schema.ts";
 import {
   appFor,
   type Credentials,
@@ -247,6 +259,82 @@ export function oauthRefused(
     [sent.status, OAuthError.parse(sent.body).error],
     JSON.stringify(sent.body),
   ).toEqual([status, error]);
+}
+
+export type OAuthToken = Credentials & {
+  kind: "token";
+  grantId: string;
+  clientId: string;
+};
+
+export async function oauthToken(
+  { pool }: Pick<Workspace, "pool">,
+  userId: string,
+  {
+    resource = "/mcp",
+    access = resource === "/mcp" ? "full" : "read",
+    clientId = randomBytes(16).toString("hex"),
+  }: {
+    resource?: McpEndpoint;
+    access?: Access;
+    clientId?: string;
+  } = {},
+): Promise<OAuthToken> {
+  const db = database(pool);
+  await db
+    .insert(oauthClient)
+    .values({
+      id: clientId,
+      name: "Test client",
+      redirectUris: ["http://127.0.0.1/callback"],
+      authMethod: "none",
+    })
+    .onConflictDoNothing();
+  const grant = one(
+    await db
+      .insert(oauthGrant)
+      .values({
+        userId,
+        clientId,
+        resource,
+        scopes: grantScopesOf[access],
+      })
+      .returning({ id: oauthGrant.id }),
+  );
+  const { secret, stored } = freshToken("access");
+  await db.insert(apiToken).values({
+    ...stored,
+    kind: "human",
+    actorId: userId,
+    grantId: grant.id,
+    scopes: tokenScopesOf[access],
+    expiresAt: sql`now() + make_interval(secs => ${accessTokenLifetimeSeconds})`,
+  });
+  return { kind: "token", secret, grantId: grant.id, clientId };
+}
+
+export async function longestAuthorizationRequest({
+  pool,
+}: Pick<Workspace, "pool">): Promise<string> {
+  const clientId = randomBytes(16).toString("hex");
+  const redirectUri = "http://127.0.0.1/callback";
+  await database(pool)
+    .insert(oauthClient)
+    .values({
+      id: clientId,
+      name: "Test client",
+      redirectUris: [redirectUri],
+      authMethod: "none",
+    });
+  const path = `/oauth/authorize?${new URLSearchParams({
+    response_type: "code",
+    client_id: clientId,
+    redirect_uri: redirectUri,
+    code_challenge: randomBytes(32).toString("base64url"),
+    code_challenge_method: "S256",
+    state: "",
+  })}`;
+  return `${path}${"\\".repeat(oauthAuthorizationRequestMaxLength - path.length)}`;
 }
 
 export async function personalToken(

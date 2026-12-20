@@ -353,7 +353,7 @@ function ProjectNav() {
       </button>
       <div id={groupId} hidden={!expanded}>
         {projects.length === 0 ? (
-          <p className="px-2 py-1 text-xs text-ink-faint">No projects yet</p>
+          <p className="px-2 py-1 text-xs text-ink-muted">No projects yet</p>
         ) : (
           <ul className="grid gap-px">
             {projects.map((project) => (
@@ -395,7 +395,7 @@ function SettingsNav({ backToApp }: { backToApp: AppPage }) {
   return (
     <nav
       aria-label="Settings"
-      className="flex min-h-0 flex-1 flex-col gap-px overflow-y-auto p-2"
+      className="flex min-h-0 flex-1 flex-col gap-px p-2"
     >
       <Link
         to={backToApp.pathname}
@@ -407,67 +407,69 @@ function SettingsNav({ backToApp }: { backToApp: AppPage }) {
         <Chevron className="rotate-90" />
         Back to app
       </Link>
-      <SettingsSection title="Account">
-        <li>
-          <Link to="/settings/notifications" className={sidebarItem}>
-            Notifications
-          </Link>
-        </li>
-        <li>
-          <Link to="/settings/account/security" className={sidebarItem}>
-            Security &amp; access
-          </Link>
-        </li>
-      </SettingsSection>
-      {me.role === "admin" ? (
-        <SettingsSection title="Administration">
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        <SettingsSection title="Account">
           <li>
-            <Link to="/settings/workspace" className={sidebarItem}>
-              Workspace
+            <Link to="/settings/notifications" className={sidebarItem}>
+              Notifications
             </Link>
           </li>
           <li>
-            <Link to="/settings/members" className={sidebarItem}>
-              Members
-            </Link>
-          </li>
-          <li>
-            <Link to="/settings/security" className={sidebarItem}>
-              Security
-            </Link>
-          </li>
-          <li>
-            <Link to="/settings/api" className={sidebarItem}>
-              API
-            </Link>
-          </li>
-          <li>
-            <Link to="/settings/applications" className={sidebarItem}>
-              Applications
-            </Link>
-          </li>
-          <li>
-            <Link to="/settings/audit-log" className={sidebarItem}>
-              Audit log
+            <Link to="/settings/account/security" className={sidebarItem}>
+              Security &amp; access
             </Link>
           </li>
         </SettingsSection>
-      ) : null}
-      {managed.length === 0 ? null : (
-        <SettingsSection title="Your projects">
-          {managed.map((project) => (
-            <li key={project.id}>
-              <Link
-                to="/projects/$key/settings"
-                params={{ key: project.key }}
-                className={sidebarItem}
-              >
-                <ProjectName project={project} />
+        {me.role === "admin" ? (
+          <SettingsSection title="Administration">
+            <li>
+              <Link to="/settings/workspace" className={sidebarItem}>
+                Workspace
               </Link>
             </li>
-          ))}
-        </SettingsSection>
-      )}
+            <li>
+              <Link to="/settings/members" className={sidebarItem}>
+                Members
+              </Link>
+            </li>
+            <li>
+              <Link to="/settings/security" className={sidebarItem}>
+                Security
+              </Link>
+            </li>
+            <li>
+              <Link to="/settings/api" className={sidebarItem}>
+                API
+              </Link>
+            </li>
+            <li>
+              <Link to="/settings/applications" className={sidebarItem}>
+                Applications
+              </Link>
+            </li>
+            <li>
+              <Link to="/settings/audit-log" className={sidebarItem}>
+                Audit log
+              </Link>
+            </li>
+          </SettingsSection>
+        ) : null}
+        {managed.length === 0 ? null : (
+          <SettingsSection title="Your projects">
+            {managed.map((project) => (
+              <li key={project.id}>
+                <Link
+                  to="/projects/$key/settings"
+                  params={{ key: project.key }}
+                  className={sidebarItem}
+                >
+                  <ProjectName project={project} />
+                </Link>
+              </li>
+            ))}
+          </SettingsSection>
+        )}
+      </div>
     </nav>
   );
 }

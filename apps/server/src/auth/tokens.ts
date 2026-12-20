@@ -1,5 +1,6 @@
 import {
   AgentToken,
+  type McpEndpoint,
   PersonalAccessToken,
   type Scope,
   type TokenId,
@@ -20,23 +21,24 @@ import {
   sql,
 } from "drizzle-orm";
 import { one, type Queryable, type Transaction } from "../db/client.ts";
-import { actor, apiToken } from "../db/schema.ts";
+import { actor, apiToken, oauthGrant } from "../db/schema.ts";
 import { base62Length, randomBase62, sha256 } from "./secrets.ts";
 
 export const personalTokenPrefix = "rsp_";
 export const accessTokenPrefix = "rso_";
 export const clientSecretPrefix = "rss_";
+const refreshTokenPrefix = "rsr_";
 
 export const accessTokenLifetimeDays = 30;
 export const liveTokensPerAgent = 1000;
 
-export type TokenKind = "human" | "agent";
+export type TokenFamily = "personal" | "access";
 
-const prefixOf: Record<TokenKind, string> = {
-  human: personalTokenPrefix,
-  agent: accessTokenPrefix,
+const prefixOf: Record<TokenFamily, string> = {
+  personal: personalTokenPrefix,
+  access: accessTokenPrefix,
 };
-const tokenKinds = Object.keys(prefixOf) as TokenKind[];
+const tokenFamilies = Object.keys(prefixOf) as TokenFamily[];
 
 const displayedSecretCharacters = 8;
 const lastUsedResolutionMinutes = 1;
@@ -44,25 +46,33 @@ const secretBody = new RegExp(`^[0-9A-Za-z]{${base62Length}}$`);
 
 export type TokenSecret = string & { readonly __brand: "TokenSecret" };
 
-export type PresentedToken = { kind: TokenKind; secret: TokenSecret };
+export type PresentedToken = { family: TokenFamily; secret: TokenSecret };
 
 export type ClientSecret = string & { readonly __brand: "ClientSecret" };
 
+export type RefreshToken = string & { readonly __brand: "RefreshToken" };
+
+export type TokenBearer = { actorId: string; scopes: Scope[] } & (
+  | { kind: "personal" }
+  | { kind: "agent" }
+  | { kind: "oauth"; grantId: string; endpoint: McpEndpoint }
+);
+
 export function parseTokenSecret(value: string): PresentedToken | null {
-  const kind = tokenKinds.find(
+  const family = tokenFamilies.find(
     (candidate) =>
       value.startsWith(prefixOf[candidate]) &&
       secretBody.test(value.slice(prefixOf[candidate].length)),
   );
-  return kind ? { kind, secret: value as TokenSecret } : null;
+  return family ? { family, secret: value as TokenSecret } : null;
 }
 
-export function newTokenSecret(kind: TokenKind): TokenSecret {
-  return `${prefixOf[kind]}${randomBase62()}` as TokenSecret;
+export function newTokenSecret(family: TokenFamily): TokenSecret {
+  return `${prefixOf[family]}${randomBase62()}` as TokenSecret;
 }
 
-export function displayPrefix({ kind, secret }: PresentedToken): string {
-  return secret.slice(0, prefixOf[kind].length + displayedSecretCharacters);
+export function displayPrefix({ family, secret }: PresentedToken): string {
+  return secret.slice(0, prefixOf[family].length + displayedSecretCharacters);
 }
 
 export function newClientSecret(): { secret: ClientSecret; hash: Buffer } {
@@ -70,12 +80,16 @@ export function newClientSecret(): { secret: ClientSecret; hash: Buffer } {
   return { secret, hash: sha256(secret) };
 }
 
-function freshToken(kind: TokenKind) {
-  const presented = { kind, secret: newTokenSecret(kind) };
+export function newRefreshToken(): { secret: RefreshToken; hash: Buffer } {
+  const secret = `${refreshTokenPrefix}${randomBase62()}` as RefreshToken;
+  return { secret, hash: sha256(secret) };
+}
+
+export function freshToken(family: TokenFamily) {
+  const presented = { family, secret: newTokenSecret(family) };
   return {
     secret: presented.secret,
     stored: {
-      kind,
       prefix: displayPrefix(presented),
       hash: sha256(presented.secret),
     },
@@ -124,6 +138,7 @@ export function activeTokensOf(
     .where(
       and(
         eq(apiToken.actorId, actorId),
+        isNull(apiToken.grantId),
         activeToken,
         after ? gt(apiToken.id, after) : undefined,
       ),
@@ -137,12 +152,13 @@ export async function createPersonalToken(
   userId: string,
   request: { name: string; scopes: Scope[]; expiresInDays: number | null },
 ): Promise<PersonalAccessToken & { secret: TokenSecret }> {
-  const { secret, stored } = freshToken("human");
+  const { secret, stored } = freshToken("personal");
   const row = one(
     await db
       .insert(apiToken)
       .values({
         ...stored,
+        kind: "human",
         actorId: userId,
         name: request.name,
         scopes: request.scopes,
@@ -187,12 +203,13 @@ export async function issueAccessToken(
     .update(apiToken)
     .set({ revokedAt: sql`now()` })
     .where(inArray(apiToken.id, beyondTheMostRecentlyUsed));
-  const { secret, stored } = freshToken("agent");
+  const { secret, stored } = freshToken("access");
   const { expiresIn } = one(
     await tx
       .insert(apiToken)
       .values({
         ...stored,
+        kind: "agent",
         actorId: agentId,
         scopes,
         expiresAt: sql`now() + make_interval(days => ${accessTokenLifetimeDays})`,
@@ -210,7 +227,7 @@ export async function revokeAccessToken(
   value: string,
 ): Promise<void> {
   const presented = parseTokenSecret(value);
-  if (presented?.kind !== "agent") return;
+  if (presented?.family !== "access") return;
   await db
     .update(apiToken)
     .set({ revokedAt: sql`now()` })
@@ -244,6 +261,7 @@ export async function revokeToken(
       and(
         eq(apiToken.id, id),
         eq(apiToken.actorId, actorId),
+        isNull(apiToken.grantId),
         isNull(apiToken.revokedAt),
       ),
     )
@@ -251,22 +269,40 @@ export async function revokeToken(
   return revoked.length > 0;
 }
 
-export async function actorOfToken(
+function presentedAs(
+  family: TokenFamily,
+  via: McpEndpoint | null,
+): SQL | undefined {
+  switch (family) {
+    case "personal":
+      return and(eq(apiToken.kind, "human"), isNull(apiToken.grantId));
+    case "access":
+      return or(
+        eq(apiToken.kind, "agent"),
+        via === null ? undefined : eq(oauthGrant.resource, via),
+      );
+  }
+}
+
+export async function bearerOfToken(
   db: Queryable,
-  { kind, secret }: PresentedToken,
-): Promise<{ actorId: string; scopes: Scope[] } | null> {
+  { family, secret }: PresentedToken,
+  via: McpEndpoint | null,
+): Promise<TokenBearer | null> {
   const [row] = await db
     .select({
       id: apiToken.id,
       actorId: apiToken.actorId,
       scopes: apiToken.scopes,
+      grant: { id: oauthGrant.id, endpoint: oauthGrant.resource },
     })
     .from(apiToken)
     .innerJoin(actor, eq(actor.id, apiToken.actorId))
+    .leftJoin(oauthGrant, eq(oauthGrant.id, apiToken.grantId))
     .where(
       and(
         eq(apiToken.hash, sha256(secret)),
-        eq(apiToken.kind, kind),
+        presentedAs(family, via),
         activeToken,
         isNull(actor.deactivatedAt),
       ),
@@ -284,5 +320,14 @@ export async function actorOfToken(
         ),
       ),
     );
-  return { actorId: row.actorId, scopes: row.scopes };
+  const held = { actorId: row.actorId, scopes: row.scopes };
+  if (row.grant) {
+    return {
+      ...held,
+      kind: "oauth",
+      grantId: row.grant.id,
+      endpoint: row.grant.endpoint,
+    };
+  }
+  return { ...held, kind: family === "personal" ? "personal" : "agent" };
 }

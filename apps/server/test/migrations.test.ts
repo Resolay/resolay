@@ -7,8 +7,9 @@ import { Agent } from "@resolay/schema";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { expect, test } from "vitest";
+import { base62Length, sha256 } from "../src/auth/secrets.ts";
 import { failureLimits } from "../src/auth/throttle.ts";
-import { send } from "./client.ts";
+import { appFor, send } from "./client.ts";
 import { createDatabase, type TestDatabase } from "./database.ts";
 import {
   adminPassword,
@@ -1060,4 +1061,109 @@ test("the two-factor authentication migration adds empty tables, and a preexisti
     body: { email: "root@example.com", password: adminPassword },
   });
   expect(signedIn.status, JSON.stringify(signedIn.body)).toBe(200);
+});
+
+test("the OAuth sign-in migration keeps every personal token and agent access token, named or not, expiring or not, revoked or not, as it was, and the live ones still authenticate as their person or agent", async () => {
+  const previous = await createDatabase("empty");
+  const { pool } = previous;
+  const db = drizzle({ client: pool });
+  await migrate(db, {
+    migrationsFolder: migrationsUpTo("0029_sso_flow"),
+  });
+  const {
+    rows: [ada],
+  } = await pool.query<{ id: string }>(
+    "INSERT INTO actor (kind, handle, display_name) VALUES ('human', 'ada', 'Ada') RETURNING id",
+  );
+  await pool.query(
+    "INSERT INTO app_user (actor_id, email, role) VALUES ($1, 'ada@example.test', 'member')",
+    [ada?.id],
+  );
+  const {
+    rows: [coder],
+  } = await pool.query<{ id: string }>(
+    "INSERT INTO actor (kind, handle, display_name) VALUES ('agent', 'coder', 'Coder') RETURNING id",
+  );
+  await pool.query(
+    "INSERT INTO agent (actor_id, owner_id, client_id, client_secret_hash) VALUES ($1, $2, $3, '\\x0a')",
+    [coder?.id, ada?.id, "c".repeat(32)],
+  );
+  const secret = (prefix: string, character: string) =>
+    `${prefix}${character.repeat(base62Length)}`;
+  const tokens = [
+    { actor: ada, kind: "human", name: "cli", secret: secret("rsp_", "a") },
+    {
+      actor: ada,
+      kind: "human",
+      name: "ci",
+      secret: secret("rsp_", "b"),
+      expires: true,
+    },
+    {
+      actor: ada,
+      kind: "human",
+      name: "old",
+      secret: secret("rsp_", "c"),
+      revoked: true,
+    },
+    {
+      actor: coder,
+      kind: "agent",
+      name: null,
+      secret: secret("rso_", "d"),
+      expires: true,
+    },
+    {
+      actor: coder,
+      kind: "agent",
+      name: null,
+      secret: secret("rso_", "e"),
+      expires: true,
+      revoked: true,
+    },
+  ];
+  for (const token of tokens) {
+    await pool.query(
+      `INSERT INTO api_token (actor_id, kind, name, prefix, hash, scopes, expires_at, revoked_at)
+       VALUES ($1, $2, $3, $4, $5, '{read}', CASE WHEN $6 THEN now() + interval '30 days' END, CASE WHEN $7 THEN now() END)`,
+      [
+        token.actor?.id,
+        token.kind,
+        token.name,
+        token.secret.slice(0, 12),
+        sha256(token.secret),
+        token.expires === true,
+        token.revoked === true,
+      ],
+    );
+  }
+  const storedTokens = async () =>
+    (await pool.query("SELECT * FROM api_token ORDER BY id")).rows;
+  const before = await storedTokens();
+
+  await migrate(db, { migrationsFolder });
+
+  expect(await storedTokens()).toEqual(
+    before.map((row) => ({ ...row, grant_id: null })),
+  );
+  const { rows: checks } = await pool.query(
+    "SELECT conname FROM pg_constraint WHERE conrelid = 'api_token'::regclass AND contype = 'c' ORDER BY conname",
+  );
+  expect(checks.map((row) => row.conname)).toEqual([
+    "api_token_access_token_expires",
+    "api_token_grant_is_human",
+    "api_token_known_scopes",
+    "api_token_named_only_when_personal",
+  ]);
+  const app = appFor(previous);
+  const callers = [];
+  for (const token of tokens) {
+    const sent = await send(app, "GET", "/api/v1/me", {
+      as: { kind: "token", secret: token.secret },
+    });
+    callers.push(
+      sent.status === 200 ? (sent.body as { id: string }).id : sent.status,
+    );
+  }
+  expect(callers).toEqual([ada?.id, ada?.id, 401, coder?.id, 401]);
 });

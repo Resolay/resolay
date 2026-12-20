@@ -16,7 +16,7 @@ import {
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useRef, useState } from "react";
 import { api, instanceQuery, startSession } from "../api.ts";
-import { fieldErrors, localPath, textOf } from "../forms.ts";
+import { fieldErrors, localPath, returnAfterSignIn, textOf } from "../forms.ts";
 import { AuthCard } from "../ui/auth-card.tsx";
 import { Button, buttonStyles } from "../ui/button.tsx";
 import { ErrorAlert, FormAlert } from "../ui/form-alert.tsx";
@@ -52,7 +52,7 @@ export function SignInScreen({
     },
     onSuccess: async (user) => {
       startSession(queryClient, user);
-      await navigate({ href: localPath(redirect) ?? "/" });
+      await navigate(returnAfterSignIn(redirect));
     },
     onError: (error, { email, password }) => {
       if (isProblem(error, "totp-required")) {
@@ -103,7 +103,10 @@ export function SignInScreen({
   return (
     <AuthCard title={title}>
       {denied === undefined ? null : <SingleSignOnDenied reason={denied} />}
-      <SingleSignOnLinks providers={instance.ssoProviders} />
+      <SingleSignOnLinks
+        providers={instance.ssoProviders}
+        returnTo={localPath(redirect)}
+      />
       {instance.passwordSignIn ? (
         <form
           className="grid gap-4"
@@ -159,8 +162,10 @@ function SingleSignOnDenied({ reason }: { reason: SsoDenyReason }) {
 
 export function SingleSignOnLinks({
   providers,
+  returnTo = null,
 }: {
   providers: Instance["ssoProviders"];
+  returnTo?: string | null;
 }) {
   if (providers.length === 0) return null;
   return (
@@ -168,7 +173,7 @@ export function SingleSignOnLinks({
       {providers.map((provider) => (
         <a
           key={provider.slug}
-          href={ssoStartPath(provider)}
+          href={ssoStartPath(provider, returnTo)}
           className={buttonStyles("secondary")}
         >
           Continue with {provider.displayName}

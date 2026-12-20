@@ -1,6 +1,12 @@
 import { ProblemError } from "@resolay/sdk";
 import { expect, test } from "vitest";
-import { errorAt, fieldErrors, localPath, tokenInHash } from "./forms.ts";
+import {
+  errorAt,
+  fieldErrors,
+  localPath,
+  returnAfterSignIn,
+  tokenInHash,
+} from "./forms.ts";
 
 test("a validation problem becomes field errors keyed by the body pointer", () => {
   const error = new ProblemError({
@@ -53,4 +59,29 @@ test("only paths on this site are followed after sign-in", () => {
   expect(localPath("/\\evil.example.test")).toBeNull();
   expect(localPath("https://evil.example.test")).toBeNull();
   expect(localPath(undefined)).toBeNull();
+});
+
+test("after sign-in, a path the server serves under /oauth/ loads as a page, any other path on this site opens in the app, and anything else opens the start page", () => {
+  const authorize =
+    "/oauth/authorize?response_type=code&client_id=3f9c1a7e5b2d4c6e8a0b1c2d3e4f5a6b";
+  expect(returnAfterSignIn(authorize)).toEqual({
+    href: authorize,
+    reloadDocument: true,
+  });
+  expect(returnAfterSignIn("/tasks/ENG-1")).toEqual({
+    href: "/tasks/ENG-1",
+    reloadDocument: false,
+  });
+  expect(returnAfterSignIn("/oauthless")).toEqual({
+    href: "/oauthless",
+    reloadDocument: false,
+  });
+  expect(returnAfterSignIn("//evil.example.test/oauth/authorize")).toEqual({
+    href: "/",
+    reloadDocument: false,
+  });
+  expect(returnAfterSignIn(undefined)).toEqual({
+    href: "/",
+    reloadDocument: false,
+  });
 });

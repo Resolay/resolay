@@ -1,0 +1,893 @@
+import { randomBytes } from "node:crypto";
+import {
+  createCommentRoute,
+  createProjectRoute,
+  createStatusRoute,
+  createTaskRoute,
+  listNotificationsRoute,
+  type Notification,
+  setProjectMemberRoute,
+  updateNotificationRoute,
+} from "@resolay/schema";
+import {
+  openPageAs,
+  screens,
+  showScreen,
+  sizes,
+  zoomedWindows,
+} from "./acceptance/screens.ts";
+import { seedAcceptanceWorld, type World } from "./acceptance/world.ts";
+import { signedInApi } from "./api.ts";
+import { passphrases } from "./passphrases.ts";
+import { joinByInvite, newReader, workspace } from "./people.ts";
+import { expect, type Locator, test } from "./test.ts";
+
+let world: World;
+test.beforeAll(async () => {
+  test.setTimeout(180_000);
+  world = await seedAcceptanceWorld();
+});
+
+function screen(id: string) {
+  const found = screens.find((item) => item.id === id);
+  if (found === undefined) throw new Error(`Missing screen ${id}`);
+  return found;
+}
+
+for (const size of sizes) {
+  test(`key fields and actions remain visible without overlap at ${size.id}`, async ({
+    browser,
+  }) => {
+    await showScreen(
+      browser,
+      { ...size, colorScheme: "light" },
+      screen("settings-api-keys"),
+      world,
+      async (page) => {
+        const table = page.getByRole("table");
+        await expect(async () => {
+          expect(
+            await table.evaluate((element) => {
+              const container = element.parentElement;
+              return (
+                container !== null &&
+                container.scrollWidth <= container.clientWidth
+              );
+            }),
+          ).toBe(true);
+          const cells = table.locator("tbody tr").first().locator("td");
+          const boxes = await cells.evaluateAll((elements) =>
+            elements.map((element) => {
+              const box = element.getBoundingClientRect();
+              return {
+                left: box.left,
+                right: box.right,
+                top: box.top,
+                bottom: box.bottom,
+              };
+            }),
+          );
+          expect(boxes).toHaveLength(7);
+          for (const box of boxes) {
+            expect(box.left).toBeGreaterThanOrEqual(0);
+            expect(box.right).toBeLessThanOrEqual(size.viewport.width);
+          }
+          const action = boxes.at(-1);
+          if (action === undefined) throw new Error("Missing action cell");
+          for (const box of boxes.slice(0, -1)) {
+            expect(
+              box.right <= action.left ||
+                box.bottom <= action.top ||
+                box.top >= action.bottom,
+            ).toBe(true);
+          }
+        }).toPass();
+        const row = table.locator("tbody tr").first();
+        const keyName = (await row.locator("td").first().textContent())?.trim();
+        const revoke = row
+          .locator("td")
+          .last()
+          .getByRole("button", { name: `Revoke ${keyName}`, exact: true });
+        await expect(revoke).toBeVisible();
+        await expect(revoke).toBeEnabled();
+      },
+    );
+  });
+}
+
+test("display menu stays inside the viewport and scrolls to its actions", async ({
+  browser,
+}) => {
+  await showScreen(
+    browser,
+    {
+      viewport: { width: 720, height: 450 },
+      deviceScaleFactor: 2,
+      colorScheme: "light",
+    },
+    screen("project-display-menu"),
+    world,
+    async (page) => {
+      const menu = page.getByRole("menu", { name: "Display options" });
+      await expect
+        .poll(async () => {
+          const box = await menu.boundingBox();
+          return box === null ? Number.POSITIVE_INFINITY : box.y + box.height;
+        })
+        .toBeLessThanOrEqual(450);
+      await menu.getByRole("menuitem", { name: "Set as default" }).focus();
+      await expect(
+        menu.getByRole("menuitem", { name: "Set as default" }),
+      ).toBeInViewport();
+    },
+  );
+});
+
+test("at 200% zoom of a 1440x900 window a status menu longer than the window stays inside it, and End reaches the last status, which shows whole and Enter sets", async ({
+  browser,
+}) => {
+  const { api } = await workspace();
+  const key = `M${randomBytes(3).toString("hex").toUpperCase()}`;
+  const project = await api.request(createProjectRoute, {
+    body: { key, name: `Long menus ${key}` },
+  });
+  const last = "Review round 24";
+  for (let round = 1; round <= 24; round++) {
+    await api.request(createStatusRoute, {
+      params: { key },
+      body: {
+        name: `Review round ${round}`,
+        type: "started",
+        color: "#5e6ad2",
+      },
+    });
+  }
+  const { task } = await api.request(createTaskRoute, {
+    body: { projectId: project.id, title: "Walk the review rounds" },
+  });
+  const member = await newReader(api, project);
+  const { context, page } = await openPageAs(
+    browser,
+    { ...zoomedWindows["1440x900"], colorScheme: "light" },
+    member.credentials,
+  );
+  try {
+    await page.goto(`/tasks/${task.identifier}`);
+    await expect(
+      page.getByRole("heading", { level: 1, name: "Walk the review rounds" }),
+    ).toBeVisible();
+    await page.keyboard.press("Control+k");
+    const commands = page.getByRole("dialog", { name: "Command menu" });
+    await commands.getByRole("combobox").fill("status");
+    await expect(commands.getByRole("option", { selected: true })).toHaveText(
+      "Change status…",
+    );
+    await page.keyboard.press("Enter");
+    const menu = page.getByRole("menu");
+    await expect(menu).toBeVisible();
+    await expect
+      .poll(() =>
+        menu.evaluate((element) => {
+          const box = element.getBoundingClientRect();
+          return {
+            scrolls: element.scrollHeight > element.clientHeight,
+            inside: box.top >= 0 && box.bottom <= window.innerHeight,
+          };
+        }),
+      )
+      .toEqual({ scrolls: true, inside: true });
+    await page.keyboard.press("End");
+    const lastStatus = menu.getByRole("menuitem", { name: last });
+    await expect(lastStatus).toBeFocused();
+    await expect(lastStatus).toBeInViewport({ ratio: 1 });
+    await page.keyboard.press("Enter");
+    await expect(menu).toHaveCount(0);
+    await expect(
+      page.getByRole("button", { name: `Status: ${last}` }),
+    ).toBeAttached();
+  } finally {
+    await context.close();
+  }
+});
+
+function titleAndUsableWidth(title: Element) {
+  let row = title.parentElement;
+  while (row !== null && getComputedStyle(row).paddingLeft === "0px") {
+    row = row.parentElement;
+  }
+  if (row === null) throw new Error("The title sits in a padded row");
+  const style = getComputedStyle(row);
+  const rowBox = row.getBoundingClientRect();
+  const contentLeft =
+    rowBox.left + row.clientLeft + Number.parseFloat(style.paddingLeft);
+  const contentRight =
+    rowBox.left +
+    row.clientLeft +
+    row.clientWidth -
+    Number.parseFloat(style.paddingRight);
+  const box = title.getBoundingClientRect();
+  const beforeOnItsLine = [...row.children]
+    .filter((child) => !child.contains(title))
+    .map((child) => child.getBoundingClientRect())
+    .filter(
+      (other) =>
+        other.width > 0 &&
+        other.top < box.bottom &&
+        box.top < other.bottom &&
+        other.right <= box.left + 1,
+    );
+  const gap = Number.parseFloat(style.columnGap) || 0;
+  return {
+    title: { left: box.left, right: box.right },
+    usable: {
+      left:
+        beforeOnItsLine.length === 0
+          ? contentLeft
+          : Math.max(...beforeOnItsLine.map((other) => other.right)) + gap,
+      right: contentRight,
+    },
+    fits: title.scrollWidth <= title.clientWidth,
+  };
+}
+
+for (const [id, title] of [
+  ["project-list", "Compress the hero images"],
+  ["my-tasks-created", "Compress the hero images"],
+  ["inbox", "Write the launch announcement"],
+] as const) {
+  test(`narrow ${id} titles use the full row width`, async ({ browser }) => {
+    await showScreen(
+      browser,
+      {
+        viewport: { width: 390, height: 844 },
+        deviceScaleFactor: 1,
+        colorScheme: "light",
+      },
+      screen(id),
+      world,
+      async (page) => {
+        const text = page.getByText(title, { exact: true }).first();
+        await expect(text).toBeVisible();
+        await expect(async () => {
+          const measured = await text.evaluate(titleAndUsableWidth);
+          expect(measured.fits, "the title fits its box").toBe(true);
+          expect(
+            Math.abs(measured.title.left - measured.usable.left),
+            `the title starts where the row's usable width starts: ${JSON.stringify(measured)}`,
+          ).toBeLessThanOrEqual(1);
+          expect(
+            Math.abs(measured.title.right - measured.usable.right),
+            `the title ends where the row's usable width ends: ${JSON.stringify(measured)}`,
+          ).toBeLessThanOrEqual(1);
+        }).toPass();
+      },
+    );
+  });
+}
+
+type Placed = {
+  label: string;
+  top: number;
+  bottom: number;
+  left: number;
+  right: number;
+};
+
+function outOfReadingOrder(placed: readonly Placed[]): string[] {
+  return placed.slice(1).flatMap((next, index) => {
+    const previous = placed[index];
+    if (previous === undefined) return [];
+    const sameLine = next.top < previous.bottom && previous.top < next.bottom;
+    const follows = sameLine
+      ? next.left >= previous.right - 1
+      : next.top >= previous.bottom - 1;
+    return follows ? [] : [`${next.label} shows before ${previous.label}`];
+  });
+}
+
+const narrow = {
+  viewport: { width: 390, height: 844 },
+  deviceScaleFactor: 1,
+  colorScheme: "light",
+} as const;
+
+test("at 390 pixels Tab visits a task row's priority, status and title in the order they show", async ({
+  browser,
+}) => {
+  await showScreen(
+    browser,
+    narrow,
+    screen("project-list"),
+    world,
+    async (page) => {
+      const firstRow = page
+        .getByRole("main")
+        .getByRole("listitem")
+        .filter({ has: page.locator("a[data-row]") })
+        .first();
+      const link = firstRow.locator("a[data-row]");
+      await page.keyboard.press("j");
+      await expect(link).toBeFocused();
+      const focusInRow = () =>
+        firstRow.evaluate((row) => row.contains(document.activeElement));
+      for (let press = 0; press < 8 && (await focusInRow()); press++) {
+        await page.keyboard.press("Shift+Tab");
+      }
+      await page.keyboard.press("Tab");
+      const stops: Placed[] = [];
+      for (let press = 0; press < 8 && (await focusInRow()); press++) {
+        stops.push(
+          await page.evaluate(() => {
+            const focused = document.activeElement;
+            if (focused === null) throw new Error("Something has focus");
+            const box = focused.getBoundingClientRect();
+            return {
+              label:
+                focused.getAttribute("aria-label") ??
+                focused.textContent?.trim() ??
+                "",
+              top: box.top,
+              bottom: box.bottom,
+              left: box.left,
+              right: box.right,
+            };
+          }),
+        );
+        await page.keyboard.press("Tab");
+      }
+      expect(stops.map(({ label }) => label)).toEqual([
+        expect.stringMatching(/^Priority: /),
+        expect.stringMatching(/^Status: /),
+        ((await link.textContent()) ?? "").trim(),
+      ]);
+      expect(outOfReadingOrder(stops)).toEqual([]);
+    },
+  );
+});
+
+test("at 390 pixels an Inbox notification's link reads its title, activity, identifier and date in the order they show", async ({
+  browser,
+}) => {
+  await showScreen(browser, narrow, screen("inbox"), world, async (page) => {
+    const link = page
+      .getByRole("list", { name: "Notifications" })
+      .getByRole("link")
+      .first();
+    await expect(async () => {
+      const pieces = await link.evaluate((element) => {
+        const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+        const placed = [];
+        for (
+          let node = walker.nextNode();
+          node !== null;
+          node = walker.nextNode()
+        ) {
+          const text = node.textContent?.trim() ?? "";
+          const range = document.createRange();
+          range.selectNodeContents(node);
+          const box = range.getClientRects()[0];
+          if (text === "" || box === undefined || box.width <= 1) continue;
+          placed.push({
+            label: text,
+            top: box.top,
+            bottom: box.bottom,
+            left: box.left,
+            right: box.right,
+          });
+        }
+        return placed;
+      });
+      expect(pieces.length).toBeGreaterThanOrEqual(4);
+      expect(outOfReadingOrder(pieces)).toEqual([]);
+    }).toPass();
+  });
+});
+
+type TextBox = { label: string; node: number } & Box;
+
+type Box = { left: number; right: number; top: number; bottom: number };
+
+function shownTextBoxes(row: Element): { row: Box; texts: TextBox[] } {
+  const visibleOf = (box: Box, from: Element | null): Box => {
+    const visible = { ...box };
+    for (
+      let clipper = from;
+      clipper !== null && clipper !== row.parentElement;
+      clipper = clipper.parentElement
+    ) {
+      const style = getComputedStyle(clipper);
+      const clip = clipper.getBoundingClientRect();
+      if (style.overflowX !== "visible") {
+        visible.left = Math.max(visible.left, clip.left);
+        visible.right = Math.min(visible.right, clip.right);
+      }
+      if (style.overflowY !== "visible") {
+        visible.top = Math.max(visible.top, clip.top);
+        visible.bottom = Math.min(visible.bottom, clip.bottom);
+      }
+    }
+    return visible;
+  };
+  const texts: TextBox[] = [];
+  const walker = document.createTreeWalker(row, NodeFilter.SHOW_TEXT);
+  let index = 0;
+  for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+    const label = node.textContent?.trim() ?? "";
+    index++;
+    if (label === "") continue;
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    for (const line of range.getClientRects()) {
+      const shown = visibleOf(
+        {
+          left: line.left,
+          right: line.right,
+          top: line.top,
+          bottom: line.bottom,
+        },
+        node.parentElement,
+      );
+      if (shown.right - shown.left > 1 && shown.bottom - shown.top > 1) {
+        texts.push({ label, node: index, ...shown });
+      }
+    }
+  }
+  const { left, right, top, bottom } = row.getBoundingClientRect();
+  return { row: { left, right, top, bottom }, texts };
+}
+
+function overlapsAndSpills({ row, texts }: ReturnType<typeof shownTextBoxes>) {
+  const tolerance = 1;
+  const spills = texts
+    .filter(
+      (text) =>
+        text.left < row.left - tolerance ||
+        text.right > row.right + tolerance ||
+        text.top < row.top - tolerance ||
+        text.bottom > row.bottom + tolerance,
+    )
+    .map((text) => `${text.label} leaves the row`);
+  const overlaps = texts.flatMap((text, index) =>
+    texts
+      .slice(index + 1)
+      .filter(
+        (other) =>
+          other.node !== text.node &&
+          Math.min(text.right, other.right) - Math.max(text.left, other.left) >
+            tolerance &&
+          Math.min(text.bottom, other.bottom) - Math.max(text.top, other.top) >
+            tolerance,
+      )
+      .map((other) => `${text.label} overlaps ${other.label}`),
+  );
+  return [...spills, ...overlaps];
+}
+
+for (const width of [768, 1440, 390]) {
+  test(`at ${width} pixels wide with Show snoozed on, a snoozed Inbox notification of a long comment that mentions you shows its title, activity, snooze date, identifier and date without any text overlapping another or leaving the row`, async ({
+    browser,
+  }) => {
+    const { api, project } = await workspace();
+    const member = await newReader(api, project);
+    const suffix = randomBytes(3).toString("hex");
+    const commenter = {
+      displayName: `Maximiliana Fairweather-Montgomery ${suffix}`,
+      handle: `maximiliana-${suffix}`,
+      email: `maximiliana-${suffix}@example.test`,
+      password: passphrases.reader,
+      role: "member",
+    } as const;
+    const commenterId = (await joinByInvite(api, commenter)).id;
+    await api.request(setProjectMemberRoute, {
+      params: { key: project.key, actorId: commenterId },
+      body: { role: "member" },
+    });
+    const title = `Move every product image to the new CDN before the cutover ${suffix}`;
+    const { task } = await api.request(createTaskRoute, {
+      body: { projectId: project.id, title },
+    });
+    await (await signedInApi(commenter)).request(createCommentRoute, {
+      params: { ref: task.identifier },
+      body: {
+        body: `@${member.user.handle} could you check whether the hero images on the pricing, checkout and onboarding pages still load from the old bucket before the cutover on Friday morning?`,
+      },
+    });
+    let mention: Notification | undefined;
+    await expect
+      .poll(
+        async () => {
+          mention = (
+            await member.api.requestAll(listNotificationsRoute, {
+              query: { limit: 200 },
+            })
+          ).find((item) => item.task.identifier === task.identifier);
+          return mention?.comment?.excerpt ?? null;
+        },
+        { timeout: 15_000 },
+      )
+      .not.toBeNull();
+    if (mention === undefined) throw new Error("The mention is in the Inbox");
+    const snoozed = await member.api.request(updateNotificationRoute, {
+      params: { id: mention.id },
+      body: {
+        snoozedUntilAt: new Date(
+          Date.now() + 3 * 24 * 60 * 60 * 1000,
+        ).toISOString(),
+      },
+    });
+    if (snoozed.snoozedUntilAt === null) {
+      throw new Error("The mention is snoozed");
+    }
+
+    const { context, page } = await openPageAs(
+      browser,
+      {
+        viewport: { width, height: 900 },
+        deviceScaleFactor: 1,
+        colorScheme: "light",
+      },
+      member.credentials,
+    );
+    try {
+      await page.goto("/inbox");
+      const list = page.getByRole("list", { name: "Notifications" });
+      const row = list.getByRole("link", { name: title });
+      await expect(
+        page.getByRole("heading", { name: "Inbox", level: 1 }),
+      ).toBeVisible();
+      await page.getByRole("checkbox", { name: "Show snoozed" }).check();
+      await expect(row).toBeVisible();
+      await expect(row).toContainText(commenter.displayName);
+      await expect(row).toContainText("Snoozed until");
+      await expect(row).toContainText(task.identifier);
+      const times: string[] = [];
+      for (const [name, at] of [
+        ["the time of the mention", snoozed.createdAt],
+        ["the time the snooze ends", snoozed.snoozedUntilAt],
+      ]) {
+        const time = row.locator(`time[datetime="${at}"]`);
+        await expect(time, `the row shows ${name}`).toBeVisible();
+        times.push(((await time.textContent()) ?? "").trim());
+      }
+      await page.evaluate("document.fonts.ready.then(() => true)");
+      await expect(async () => {
+        const shown = await row.evaluate(shownTextBoxes);
+        expect(
+          shown.texts.map(({ label }) => label),
+          "the row shows its title, activity, snooze date, identifier and date",
+        ).toEqual(
+          expect.arrayContaining([
+            expect.stringContaining(commenter.displayName),
+            "Snoozed until",
+            task.identifier,
+            ...times,
+          ]),
+        );
+        expect(overlapsAndSpills(shown)).toEqual([]);
+      }).toPass();
+    } finally {
+      await context.close();
+    }
+  });
+}
+
+function accentOf(element: Element) {
+  const canvas = document.createElement("canvas");
+  canvas.width = 1;
+  canvas.height = 1;
+  const pixel = canvas.getContext("2d", { willReadFrequently: true });
+  if (pixel === null) throw new Error("A canvas draws in two dimensions");
+  const inSrgb = (color: string) => {
+    pixel.clearRect(0, 0, 1, 1);
+    pixel.fillStyle = color;
+    pixel.fillRect(0, 0, 1, 1);
+    return [...pixel.getImageData(0, 0, 1, 1).data];
+  };
+  const probe = document.createElement("span");
+  probe.style.backgroundColor = "var(--primary)";
+  document.body.append(probe);
+  const primary = getComputedStyle(probe).backgroundColor;
+  probe.remove();
+  const indicator = getComputedStyle(element, "::before");
+  return {
+    height: indicator.height,
+    indicator: inSrgb(indicator.backgroundColor),
+    primary: inSrgb(primary),
+  };
+}
+
+test("the selected task tab has a two pixel accent indicator in the primary color, in the light and the dark theme", async ({
+  browser,
+}) => {
+  await showScreen(
+    browser,
+    {
+      viewport: { width: 390, height: 844 },
+      deviceScaleFactor: 1,
+      colorScheme: "light",
+    },
+    screen("my-tasks-assigned"),
+    world,
+    async (page) => {
+      const selected = page
+        .getByRole("navigation", { name: "My tasks" })
+        .locator('[aria-current="page"]');
+      await expect(selected).toHaveCount(1);
+      const primaries: number[][] = [];
+      for (const colorScheme of ["light", "dark"] as const) {
+        await page.emulateMedia({ colorScheme });
+        await expect(async () => {
+          const accent = await selected.evaluate(accentOf);
+          expect(accent.height).toBe("2px");
+          expect(accent.primary[3], "the primary color is opaque").toBe(255);
+          expect(
+            accent.indicator,
+            `the indicator has the ${colorScheme} primary color`,
+          ).toEqual(accent.primary);
+          primaries.push(accent.primary);
+        }).toPass();
+      }
+      expect(primaries[0], "each theme has its own primary color").not.toEqual(
+        primaries[1],
+      );
+    },
+  );
+});
+
+function uncoveredWhole(element: Element): string | null {
+  const box = element.getBoundingClientRect();
+  const inset = 3;
+  const points = [
+    [box.left + inset, box.top + inset],
+    [box.right - inset, box.top + inset],
+    [box.left + inset, box.bottom - inset],
+    [box.right - inset, box.bottom - inset],
+    [(box.left + box.right) / 2, (box.top + box.bottom) / 2],
+  ] as const;
+  for (const [x, y] of points) {
+    const hit = document.elementFromPoint(x, y);
+    if (hit === null || !element.contains(hit)) {
+      const shown =
+        hit === null ? "nothing" : hit.outerHTML.slice(0, 120).trim();
+      return `${element.outerHTML.slice(0, 80)} at ${Math.round(x)},${Math.round(y)} shows ${shown}`;
+    }
+  }
+  return null;
+}
+
+test("at 200% zoom of a 1280x800 window, Tab through a New task draft long enough to scroll shows each focused field and the title error whole and uncovered, and the footer stays in view and in place", async ({
+  browser,
+}) => {
+  await showScreen(
+    browser,
+    { ...zoomedWindows["1280x800"], colorScheme: "light" },
+    screen("composer"),
+    world,
+    async (page) => {
+      const dialog = page.getByRole("dialog", { name: "New task" });
+      const title = dialog.getByRole("textbox", { name: "Title" });
+      const description = dialog.getByRole("textbox", { name: "Description" });
+      const footer = ["Discard", "Cancel", "Create task"].map((name) =>
+        dialog.getByRole("button", { name, exact: true }),
+      );
+      const create = dialog.getByRole("button", { name: "Create task" });
+      await expect(title).toBeFocused();
+      await expect(description).toBeVisible();
+      await expect(dialog.getByLabel("Status", { exact: true })).toBeEnabled();
+      await page.keyboard.press("Tab");
+      await expect(description).toBeFocused();
+      await page.keyboard.type("Step 1: check the hero images");
+      await page.keyboard.press("Enter");
+      await page.keyboard.type("Step 2: compress them");
+      await page.keyboard.press("Enter");
+      await page.keyboard.type("Step 3: compare the page weight");
+      await expect
+        .poll(
+          () =>
+            title.evaluate((field) => {
+              let scroller = field.parentElement;
+              while (
+                scroller !== null &&
+                scroller.scrollHeight <= scroller.clientHeight
+              ) {
+                scroller = scroller.parentElement;
+              }
+              return scroller?.closest('[role="dialog"]')
+                ? scroller.scrollHeight - scroller.clientHeight
+                : 0;
+            }),
+          { message: "the draft scrolls inside the dialog" },
+        )
+        .toBeGreaterThan(40);
+
+      const footerAt = await create.boundingBox();
+      if (footerAt === null) throw new Error("Create task is laid out");
+      const expectShownAboveTheFooter = (target: Locator) =>
+        expect(async () => {
+          expect(await target.evaluate(uncoveredWhole)).toBeNull();
+          for (const button of footer) {
+            expect(await button.evaluate(uncoveredWhole)).toBeNull();
+          }
+          expect(await create.boundingBox()).toEqual(footerAt);
+          expect(
+            await dialog.evaluate(
+              (element, buttonBottom) =>
+                element.getBoundingClientRect().bottom - buttonBottom,
+              footerAt.y + footerAt.height,
+            ),
+          ).toBeGreaterThanOrEqual(12);
+        }).toPass();
+
+      await page.keyboard.press("Shift+Tab");
+      await expect(title).toBeFocused();
+      await expectShownAboveTheFooter(title);
+      for (const field of [
+        description,
+        dialog.getByLabel("Status", { exact: true }),
+        dialog.getByLabel("Priority", { exact: true }),
+        dialog.getByLabel("Assignee", { exact: true }),
+        ...footer,
+      ]) {
+        await page.keyboard.press("Tab");
+        await expect(field).toBeFocused();
+        await expectShownAboveTheFooter(field);
+      }
+
+      await page.keyboard.press("Enter");
+      const error = dialog.getByText("Enter a title.");
+      await expect(error).toBeVisible();
+      await expect(title).toBeFocused();
+      await expectShownAboveTheFooter(title);
+      await expectShownAboveTheFooter(error);
+    },
+  );
+});
+
+test("at 200% zoom of a 1280x800 window, when the server fails to create a New task draft long enough to scroll, Enter in Title shows the reason as an alert whole, uncovered and in view beside the footer, and keeps the typed text", async ({
+  browser,
+}) => {
+  await showScreen(
+    browser,
+    { ...zoomedWindows["1280x800"], colorScheme: "light" },
+    screen("composer"),
+    world,
+    async (page) => {
+      const dialog = page.getByRole("dialog", { name: "New task" });
+      const title = dialog.getByRole("textbox", { name: "Title" });
+      const description = dialog.getByRole("textbox", { name: "Description" });
+      await expect(title).toBeFocused();
+      await expect(dialog.getByLabel("Status", { exact: true })).toBeEnabled();
+      let attempts = 0;
+      await page.context().route("**/api/v1/tasks", (route) => {
+        if (route.request().method() !== "POST") return route.fallback();
+        attempts++;
+        return route.fulfill({
+          status: 500,
+          contentType: "application/problem+json",
+          json: {
+            type: "about:blank",
+            title: "Internal Server Error",
+            status: 500,
+          },
+        });
+      });
+      const typedTitle = "Plan the image cutover";
+      const lines = [
+        "Step 1: check the hero images",
+        "Step 2: compress them",
+        "Step 3: compare the page weight",
+      ];
+      await page.keyboard.type(typedTitle);
+      await page.keyboard.press("Tab");
+      await expect(description).toBeFocused();
+      for (const [index, line] of lines.entries()) {
+        if (index > 0) await page.keyboard.press("Enter");
+        await page.keyboard.type(line);
+      }
+      await expect
+        .poll(
+          () =>
+            title.evaluate((field) => {
+              let scroller = field.parentElement;
+              while (
+                scroller !== null &&
+                scroller.scrollHeight <= scroller.clientHeight
+              ) {
+                scroller = scroller.parentElement;
+              }
+              return scroller?.closest('[role="dialog"]')
+                ? scroller.scrollHeight - scroller.clientHeight
+                : 0;
+            }),
+          { message: "the draft scrolls inside the dialog" },
+        )
+        .toBeGreaterThan(40);
+      await page.keyboard.press("Shift+Tab");
+      await expect(title).toBeFocused();
+      await page.keyboard.press("Enter");
+
+      const alert = dialog.getByRole("alert");
+      await expect(alert).toHaveText("Internal Server Error");
+      expect(attempts, "Enter sent one create request").toBe(1);
+      await expect(alert).toBeInViewport({ ratio: 1 });
+      await expect(async () => {
+        expect(await alert.evaluate(uncoveredWhole)).toBeNull();
+        for (const name of ["Cancel", "Create task"]) {
+          expect(
+            await dialog
+              .getByRole("button", { name, exact: true })
+              .evaluate(uncoveredWhole),
+          ).toBeNull();
+        }
+      }).toPass();
+      await expect(title).toHaveValue(typedTitle);
+      for (const line of lines) await expect(description).toContainText(line);
+    },
+  );
+});
+
+test("board lane and status reorder buttons have 24 pixel targets", async ({
+  browser,
+}) => {
+  const look = {
+    viewport: { width: 390, height: 844 },
+    deviceScaleFactor: 1,
+    colorScheme: "light",
+  } as const;
+  for (const [id, name] of [
+    ["project-board", /New task in/],
+    ["settings-project", /Move .* (up|down)/],
+  ] as const) {
+    await showScreen(browser, look, screen(id), world, async (page) => {
+      const buttons = page.getByRole("button", { name });
+      await expect(async () => {
+        expect(await buttons.count()).toBeGreaterThan(0);
+        for (const button of await buttons.all()) {
+          const box = await button.boundingBox();
+          if (box === null) throw new Error("Missing button box");
+          expect(box.width).toBeGreaterThanOrEqual(24);
+          expect(box.height).toBeGreaterThanOrEqual(24);
+        }
+      }).toPass();
+    });
+  }
+});
+
+test("project name and member fields take the full row at narrow widths", async ({
+  browser,
+}) => {
+  await showScreen(
+    browser,
+    {
+      viewport: { width: 390, height: 844 },
+      deviceScaleFactor: 1,
+      colorScheme: "light",
+    },
+    screen("settings-project"),
+    world,
+    async (page) => {
+      const name = page
+        .getByRole("region", { name: "Name and key" })
+        .getByLabel("Name");
+      const key = page
+        .getByRole("region", { name: "Name and key" })
+        .getByLabel("Key");
+      const person = page.getByLabel("Add member");
+      const role = page.getByLabel("Role", { exact: true });
+      await expect(async () => {
+        const nameBox = await name.boundingBox();
+        const keyBox = await key.boundingBox();
+        if (nameBox === null || keyBox === null)
+          throw new Error("Missing field box");
+        expect(nameBox.width).toBeCloseTo(keyBox.width, 0);
+        expect(nameBox.y + nameBox.height).toBeLessThanOrEqual(keyBox.y);
+        const personBox = await person.boundingBox();
+        const roleBox = await role.boundingBox();
+        if (personBox === null || roleBox === null)
+          throw new Error("Missing member fields");
+        expect(personBox.width).toBeCloseTo(roleBox.width, 0);
+        expect(personBox.y + personBox.height).toBeLessThanOrEqual(roleBox.y);
+      }).toPass();
+    },
+  );
+});

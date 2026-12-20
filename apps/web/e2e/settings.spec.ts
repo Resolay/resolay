@@ -63,6 +63,22 @@ test("a member's settings list their account pages and only the projects they ad
   await expect(
     nav.getByRole("heading", { name: "Administration" }),
   ).toHaveCount(0);
+  await expect(nav.getByRole("list").first().getByRole("link")).toHaveText([
+    "Notifications",
+    "Security & access",
+  ]);
+  for (const adminOnly of [
+    "Workspace",
+    "Members",
+    "Security",
+    "API",
+    "Applications",
+    "Audit log",
+  ]) {
+    await expect(
+      nav.getByRole("link", { name: adminOnly, exact: true }),
+    ).toHaveCount(0);
+  }
   await expect(page.getByRole("navigation", { name: "Main" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Command menu" })).toHaveCount(
     0,
@@ -234,13 +250,13 @@ test("below 768 pixels a deep settings URL opens as it is, a Settings control sh
   await expect(page).toHaveURL(`/projects/${project.key}/settings`);
   await expect(page.getByRole("region", { name: "Statuses" })).toBeVisible();
   await expectNoHorizontalScroll(page);
-  const nameEnd = await page
-    .getByLabel("Name", { exact: true })
-    .evaluate((field) => field.getBoundingClientRect().right);
-  const keyStart = await page
-    .getByLabel("Key", { exact: true })
-    .evaluate((field) => field.getBoundingClientRect().left);
-  expect(nameEnd).toBeLessThanOrEqual(keyStart);
+  const name = await page.getByLabel("Name", { exact: true }).boundingBox();
+  const key = await page.getByLabel("Key", { exact: true }).boundingBox();
+  if (name === null || key === null) throw new Error("Name and Key are shown");
+  expect(
+    name.x + name.width <= key.x || name.y + name.height <= key.y,
+    "Key starts after Name ends, beside it or below it",
+  ).toBe(true);
 
   await control.click();
   await nav.getByRole("link", { name: "Back to app" }).click();

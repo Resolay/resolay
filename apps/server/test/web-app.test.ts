@@ -103,6 +103,18 @@ describe("the web app", () => {
     expect(await response.text()).toBe(indexHtml);
   });
 
+  test("the consent page at /oauth/consent is the app's index.html, never cached and never framed", async () => {
+    const testDatabase = await createDatabase();
+    const withDatabase = appFor(testDatabase, { webApp });
+    const response = await withDatabase.request("/oauth/consent?request=x");
+    expect(response.status).toBe(200);
+    expect(await response.text()).toBe(indexHtml);
+    expect(response.headers.get("content-security-policy")).toBe(
+      "frame-ancestors 'none'",
+    );
+    expect(response.headers.get("cache-control")).toBe("no-store");
+  });
+
   test("an unknown API path answers a 404 problem, not the app", async () => {
     const testDatabase = await createDatabase();
     const withDatabase = appFor(testDatabase, { webApp });
@@ -113,6 +125,29 @@ describe("the web app", () => {
       expect(await response.json()).toMatchObject({
         type: "urn:resolay:problem:not-found",
       });
+    }
+  });
+
+  test("no path under /.well-known/ gets the app's index.html: the OAuth metadata documents answer JSON and any other path a 404 problem", async () => {
+    for (const path of [
+      "/.well-known/oauth-protected-resource/mcp",
+      "/.well-known/oauth-protected-resource/mcp/readonly",
+      "/.well-known/oauth-authorization-server",
+    ]) {
+      const response = await app.request(path);
+      expect([path, response.status]).toEqual([path, 200]);
+      expect(response.headers.get("content-type")).toMatch(
+        /^application\/json/,
+      );
+    }
+    for (const path of [
+      "/.well-known/oauth-protected-resource",
+      "/.well-known/openid-configuration",
+      "/.well-known/",
+    ]) {
+      const response = await app.request(path);
+      expect([path, response.status]).toEqual([path, 404]);
+      expect(response.headers.get("content-type")).toBe(problemMediaType);
     }
   });
 

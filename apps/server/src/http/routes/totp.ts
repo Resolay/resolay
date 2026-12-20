@@ -15,7 +15,7 @@ import {
   passwordHashForUnknownUser,
   verifyPassword,
 } from "../../auth/secrets.ts";
-import type { ClientInfo } from "../../auth/sessions.ts";
+import { type ClientInfo, holdSessionAndAccount } from "../../auth/sessions.ts";
 import {
   accountFailureTime,
   enforceAccountFailureLimit,
@@ -68,7 +68,13 @@ type CodeRefusal =
 
 type CodeCheck = CodeRefusal | { outcome: "spent"; secondFactor: SecondFactor };
 
-function refuse(c: Context<AppEnv>, refusal: CodeRefusal) {
+const sessionEnded = { outcome: "session-ended" } as const;
+
+function refuse(
+  c: Context<AppEnv>,
+  refusal: CodeRefusal | typeof sessionEnded,
+) {
+  if (refusal.outcome === "session-ended") return problem(c, "unauthenticated");
   if (refusal.outcome === "blocked") {
     c.header("retry-after", String(refusal.blockedFor));
     return problem(c, "too-many-attempts");
@@ -235,6 +241,11 @@ export function registerTotpRoutes(
     const { enrollmentToken, code } = c.req.valid("json");
     const userId = auth.user.id;
     const outcome = await db.transaction(async (tx) => {
+      if (
+        !(await holdSessionAndAccount(tx, userId, auth.sessionId, "change"))
+      ) {
+        return sessionEnded;
+      }
       const { person, enabled } = await lockEnrollmentState(tx, userId);
       if (enabled) return { outcome: "totp-enabled" } as const;
       const at = now();
@@ -265,6 +276,8 @@ export function registerTotpRoutes(
       return { outcome: "enabled", recoveryCodes } as const;
     });
     switch (outcome.outcome) {
+      case "session-ended":
+        return problem(c, "unauthenticated");
       case "totp-enabled":
         return problem(c, "totp-enabled");
       case "unusable-token":
@@ -288,6 +301,11 @@ export function registerTotpRoutes(
       detail: {},
     };
     const outcome = await db.transaction(async (tx) => {
+      if (
+        !(await holdSessionAndAccount(tx, userId, auth.sessionId, "change"))
+      ) {
+        return sessionEnded;
+      }
       if (await lockedBreakGlass(tx, userId)) {
         return { outcome: "break-glass-protected" } as const;
       }
@@ -315,6 +333,7 @@ export function registerTotpRoutes(
     switch (outcome.outcome) {
       case "break-glass-protected":
         return problem(c, "break-glass-protected");
+      case "session-ended":
       case "blocked":
       case "invalid":
         return refuse(c, outcome);
@@ -335,7 +354,11 @@ export function registerTotpRoutes(
       detail: {},
     };
     const outcome = await db.transaction(async (tx) => {
-      await lockUserAccount(tx, userId, "change");
+      if (
+        !(await holdSessionAndAccount(tx, userId, auth.sessionId, "change"))
+      ) {
+        return sessionEnded;
+      }
       const enrolled = await lockEnrolledTotp(tx, userId);
       if (!enrolled) return { outcome: "invalid" } as const;
       const check = await checkCode(tx, attempt, client, enrolled, code, [

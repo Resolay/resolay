@@ -14,6 +14,8 @@ import {
   type Email,
   type LabelGroupId,
   type LabelId,
+  type McpEndpoint,
+  mcpEndpoints,
   type NotificationId,
   type NotificationSettings,
   NotificationType,
@@ -71,7 +73,7 @@ const instant = () => timestamp({ withTimezone: true, mode: "date" });
 const uuidv7 = () => uuid().default(sql`uuidv7()`);
 
 function literalList(values: readonly string[]): SQL {
-  if (values.some((value) => !/^[a-zA-Z_:.]+$/.test(value))) {
+  if (values.some((value) => !/^[a-zA-Z_:./]+$/.test(value))) {
     throw new Error(`Not a plain enum value list: ${values.join(", ")}`);
   }
   return sql.raw(values.map((value) => `'${value}'`).join(", "));
@@ -220,6 +222,91 @@ export const webSession = pgTable(
   (table) => [index("web_session_user").on(table.userId)],
 );
 
+export const oauthClientAuthMethods = [
+  "none",
+  "client_secret_basic",
+  "client_secret_post",
+] as const;
+
+export type OAuthClientAuthMethod = (typeof oauthClientAuthMethods)[number];
+
+export const oauthClient = pgTable(
+  "oauth_client",
+  {
+    id: text().primaryKey(),
+    name: text().notNull(),
+    redirectUris: text().array().notNull(),
+    authMethod: text().notNull().$type<OAuthClientAuthMethod>(),
+    secretHash: bytea().unique("oauth_client_secret_hash_unique"),
+    metadataExpiresAt: instant(),
+    createdAt: instant().notNull().defaultNow(),
+    lastGrantedAt: instant(),
+  },
+  (table) => [
+    check(
+      "oauth_client_auth_method",
+      sql`${table.authMethod} IN (${literalList(oauthClientAuthMethods)})`,
+    ),
+    check(
+      "oauth_client_secret_unless_public",
+      sql`(${table.authMethod} = 'none') = (${table.secretHash} IS NULL)`,
+    ),
+    check(
+      "oauth_client_metadata_document_is_public",
+      sql`${table.metadataExpiresAt} IS NULL OR ${table.authMethod} = 'none'`,
+    ),
+  ],
+);
+
+export type OAuthGrantScopes = ["read"] | ["read", "write"];
+
+export const oauthGrant = pgTable(
+  "oauth_grant",
+  {
+    id: uuidv7().primaryKey(),
+    userId: uuid()
+      .notNull()
+      .references(() => appUser.actorId, { onDelete: "cascade" }),
+    clientId: text()
+      .notNull()
+      .references(() => oauthClient.id, { onDelete: "cascade" }),
+    resource: text().notNull().$type<McpEndpoint>(),
+    scopes: text().array().notNull().$type<OAuthGrantScopes>(),
+    createdAt: instant().notNull().defaultNow(),
+  },
+  (table) => [
+    check(
+      "oauth_grant_resource",
+      sql`${table.resource} IN (${literalList(mcpEndpoints)})`,
+    ),
+    check(
+      "oauth_grant_scopes",
+      sql`${table.scopes} IN ('{read}', '{read,write}')`,
+    ),
+    check(
+      "oauth_grant_read_only_endpoint_reads",
+      sql`${table.resource} = '/mcp' OR ${table.scopes} = '{read}'`,
+    ),
+    unique("oauth_grant_id_user").on(table.id, table.userId),
+    index("oauth_grant_user").on(table.userId, table.clientId),
+    index("oauth_grant_client").on(table.clientId),
+  ],
+);
+
+export const oauthCode = pgTable(
+  "oauth_code",
+  {
+    codeHash: bytea().primaryKey(),
+    grantId: uuid()
+      .notNull()
+      .references(() => oauthGrant.id, { onDelete: "cascade" }),
+    redirectUri: text().notNull(),
+    codeChallenge: text().notNull(),
+    expiresAt: instant().notNull(),
+  },
+  (table) => [index("oauth_code_grant").on(table.grantId)],
+);
+
 export const apiToken = pgTable(
   "api_token",
   {
@@ -236,26 +323,63 @@ export const apiToken = pgTable(
     expiresAt: instant(),
     lastUsedAt: instant(),
     revokedAt: instant(),
+    grantId: uuid(),
+  },
+  (table) => {
+    const personal = sql`${table.kind} = 'human' AND ${table.grantId} IS NULL`;
+    return [
+      check(
+        "api_token_known_scopes",
+        sql`${table.scopes} <@ ARRAY[${literalList(Scope.options)}]::text[]`,
+      ),
+      check(
+        "api_token_named_only_when_personal",
+        sql`(${table.name} IS NOT NULL) = (${personal})`,
+      ),
+      check(
+        "api_token_access_token_expires",
+        sql`(${personal}) OR ${table.expiresAt} IS NOT NULL`,
+      ),
+      check(
+        "api_token_grant_is_human",
+        sql`${table.grantId} IS NULL OR ${table.kind} = 'human'`,
+      ),
+      foreignKey({
+        name: "api_token_actor_kind",
+        columns: [table.actorId, table.kind],
+        foreignColumns: [actor.id, actor.kind],
+      }),
+      foreignKey({
+        name: "api_token_grant_held_by_actor",
+        columns: [table.grantId, table.actorId],
+        foreignColumns: [oauthGrant.id, oauthGrant.userId],
+      }).onDelete("cascade"),
+      index("api_token_actor").on(table.actorId),
+      index("api_token_grant").on(table.grantId),
+    ];
+  },
+);
+
+export const oauthRefreshToken = pgTable(
+  "oauth_refresh_token",
+  {
+    hash: bytea().primaryKey(),
+    grantId: uuid()
+      .notNull()
+      .references(() => oauthGrant.id, { onDelete: "cascade" }),
+    accessTokenId: uuid().references(() => apiToken.id, {
+      onDelete: "set null",
+    }),
+    expiresAt: instant().notNull(),
+    usedAt: instant(),
+    replacedBy: bytea().references((): AnyPgColumn => oauthRefreshToken.hash, {
+      onDelete: "set null",
+    }),
   },
   (table) => [
-    check(
-      "api_token_known_scopes",
-      sql`${table.scopes} <@ ARRAY[${literalList(Scope.options)}]::text[]`,
-    ),
-    check(
-      "api_token_named_only_when_personal",
-      sql`(${table.kind} = 'human') = (${table.name} IS NOT NULL)`,
-    ),
-    check(
-      "api_token_agent_token_expires",
-      sql`${table.kind} = 'human' OR ${table.expiresAt} IS NOT NULL`,
-    ),
-    foreignKey({
-      name: "api_token_actor_kind",
-      columns: [table.actorId, table.kind],
-      foreignColumns: [actor.id, actor.kind],
-    }),
-    index("api_token_actor").on(table.actorId),
+    index("oauth_refresh_token_grant").on(table.grantId),
+    index("oauth_refresh_token_access_token").on(table.accessTokenId),
+    index("oauth_refresh_token_replaced_by").on(table.replacedBy),
   ],
 );
 
