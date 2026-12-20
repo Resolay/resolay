@@ -2,6 +2,7 @@ import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
 import {
+  copyFileSync,
   existsSync,
   mkdtempSync,
   readdirSync,
@@ -23,6 +24,7 @@ import {
   checkMigrations,
   collectChangeSet,
   commandsFor,
+  drizzleConfig,
   exitCodeOf,
   jsonReport,
   mergeChanges,
@@ -111,7 +113,6 @@ test("a documentation page selects the docs build and the link test, but no serv
     const selection = plan(modified(page), formalPaths);
     expect([...selection.checks.keys()]).toEqual(["lint", "tests", "docs"]);
     expect(selection.tests).toEqual({
-      all: false,
       projects: [],
       related: ["scripts/markdown-links.test.ts"],
     });
@@ -131,7 +132,9 @@ test("a path that no rule matches selects every check but formal, which follows 
     checkOrder.filter((id) => id !== "formal"),
   );
   expect(selection.everything).toEqual(["notes.txt"]);
-  expect(selection.tests.all).toBe(true);
+  expect(commandsFor("tests", selection, () => true)).toEqual(
+    checks.tests.local,
+  );
 });
 
 test("deleting a server source file runs the whole server test project", () => {
@@ -163,7 +166,7 @@ test("a rename selects the checks of both its old and its new path", () => {
 test("an empty change set selects nothing", () => {
   const selection = plan([], formalPaths);
   expect(selection.checks.size).toBe(0);
-  expect(selection.tests).toEqual({ all: false, projects: [], related: [] });
+  expect(selection.tests).toEqual({ projects: [], related: [] });
   expect(planSummary(selection)).toBe(
     "Nothing to check: the change set is empty.",
   );
@@ -173,11 +176,7 @@ test("a server test helper runs the server tests that import it and the browser 
   const path = "apps/server/test/receiver.ts";
   const selection = plan(modified(path), formalPaths);
   expect(selection.everything).toEqual([]);
-  expect(selection.tests).toEqual({
-    all: false,
-    projects: [],
-    related: [path],
-  });
+  expect(selection.tests).toEqual({ projects: [], related: [path] });
   expect(selection.checks.has("e2e")).toBe(true);
   expect(selection.checks.has("openapi")).toBe(false);
   expect(plan([{ path, kind: "deleted" }], formalPaths).tests.projects).toEqual(
@@ -195,7 +194,9 @@ test("the lockfile and the server's database test harness select every check and
   ]) {
     const selection = plan(modified(path), formalPaths);
     expect(selection.everything).toEqual([path]);
-    expect(selection.tests.all).toBe(true);
+    expect(commandsFor("tests", selection, () => true)).toEqual(
+      checks.tests.local,
+    );
     expect([...selection.checks.keys()]).toEqual(
       checkOrder.filter(
         (id) => id !== "formal" || matchesWorkflowPaths(path, formalPaths),
@@ -652,8 +653,8 @@ test("tests run whole projects once and the related files outside those projects
       "exec",
       "vitest",
       "run",
-      "--maxWorkers=3",
       "--project=@resolay/web",
+      "--maxWorkers=3",
     ],
     [
       "pnpm",
@@ -722,46 +723,36 @@ function checkContext(): Context {
   };
 }
 
-const writers = {
-  openapi: {
-    directory: "packages/schema",
-    argv: ["src/write-openapi.ts"],
-    fix: "pnpm --filter @resolay/schema openapi",
-  },
-  "mcp-tools": {
-    directory: "packages/mcp",
-    argv: ["--conditions=@resolay/source", "src/write-tools.ts"],
-    fix: "pnpm --filter @resolay/mcp tools",
-  },
-} as const;
-
-test("the openapi and MCP tool checks pass on a matching file and report drift with its fix, writing nothing into the repository", {
+test("the openapi and MCP tool checks report drift with its fix and pass on a matching file, writing nothing into the repository", {
   timeout: 60_000,
 }, async () => {
   const before = repositoryFingerprint();
   await Promise.all(
     (["openapi", "mcp-tools"] as const).map(async (id) => {
+      const fix = checks[id].ciCommands[0];
       const elsewhere = temporaryDirectory("resolay-preflight-expected-");
-      const matching = join(elsewhere, "matching.json");
       const drifted = join(elsewhere, "drifted.json");
-      execFileSync(process.execPath, [...writers[id].argv, matching], {
-        cwd: join(root, writers[id].directory),
-        stdio: "pipe",
-      });
+      const matching = join(elsewhere, "matching.json");
       writeFileSync(drifted, "{}\n");
       const context = checkContext();
+      const drift = await checkGeneratedFile(id, context, drifted);
+      expect(drift.passed).toBe(false);
+      expect(drift.reason).toContain(`Run ${fix}`);
+      expect(drift.output).toContain(`Fix: ${fix}`);
+      expect(drift.output).toContain("-{}");
+      const [generated = ""] = readdirSync(context.scratch);
+      copyFileSync(join(context.scratch, generated), matching);
       expect(await checkGeneratedFile(id, context, matching)).toMatchObject({
         passed: true,
       });
-      const drift = await checkGeneratedFile(id, context, drifted);
-      expect(drift.passed).toBe(false);
-      expect(drift.reason).toContain(`Run ${writers[id].fix}`);
-      expect(drift.output).toContain(`Fix: ${writers[id].fix}`);
-      expect(drift.output).toContain("-{}");
-      await checkGeneratedFile(id, context);
     }),
   );
   expect(repositoryFingerprint()).toEqual(before);
+});
+
+test("the migrations check passes drizzle-kit the settings of apps/server/drizzle.config.ts", async () => {
+  const { default: config } = await import("../apps/server/drizzle.config.ts");
+  expect(config).toMatchObject(drizzleConfig);
 });
 
 test.skipIf(!existsSync(join(root, "packages/schema/dist/index.js")))(

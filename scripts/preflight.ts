@@ -25,7 +25,7 @@ import {
   type Plan,
   plan,
   planForUnknownChange,
-  type TestScope,
+  vitestOptions,
 } from "./preflight-rules.ts";
 
 const repository = fileURLToPath(new URL("..", import.meta.url));
@@ -187,9 +187,9 @@ export function mergeChanges(changes: readonly Change[]): Change[] {
       merged.set(path, kind);
     }
   }
-  return [...merged.keys()]
-    .sort()
-    .map((path) => ({ path, kind: merged.get(path) ?? "modified" }));
+  return [...merged]
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(([path, kind]) => ({ path, kind }));
 }
 
 export function collectChangeSet(
@@ -246,45 +246,37 @@ export function collectChangeSet(
   };
 }
 
-function ciCommand(id: CheckId, browser = ""): string[] {
-  return (checks[id].ciCommands[0] ?? "")
-    .replace(/\$\{\{ matrix\.browser \}\}/, browser)
-    .split(" ");
-}
+const vitest = (...args: string[]) => [
+  "pnpm",
+  "exec",
+  "vitest",
+  ...args,
+  ...vitestOptions,
+];
 
 function testCommands(
-  tests: TestScope,
+  selection: Plan,
   exists: (path: string) => boolean,
 ): string[][] {
-  const everything = [ciCommand("tests")];
-  if (tests.all) return everything;
-  const ciOptions = ciCommand("tests").filter((word) => word.startsWith("--"));
-  const related = tests.related.filter(exists);
-  const commands: string[][] = [];
-  if (tests.projects.length > 0) {
-    commands.push([
-      "pnpm",
-      "exec",
-      "vitest",
-      "run",
-      ...ciOptions,
-      ...tests.projects.map((project) => `--project=${project}`),
-    ]);
-  }
-  if (related.length > 0) {
-    commands.push([
-      "pnpm",
-      "exec",
-      "vitest",
-      "related",
-      "--run",
-      "--passWithNoTests",
-      ...ciOptions,
-      ...tests.projects.map((project) => `--project=!${project}`),
-      ...related,
-    ]);
-  }
-  return commands.length > 0 ? commands : everything;
+  const { projects, related } = selection.tests;
+  const relatedOnDisk = related.filter(exists);
+  const commands = [
+    ...(projects.length === 0
+      ? []
+      : [vitest("run", ...projects.map((project) => `--project=${project}`))]),
+    ...(relatedOnDisk.length === 0
+      ? []
+      : [
+          [
+            ...vitest("related", "--run", "--passWithNoTests"),
+            ...projects.map((project) => `--project=!${project}`),
+            ...relatedOnDisk,
+          ],
+        ]),
+  ];
+  return selection.everything.length > 0 || commands.length === 0
+    ? checks.tests.local
+    : commands;
 }
 
 export function commandsFor(
@@ -292,18 +284,9 @@ export function commandsFor(
   selection: Plan,
   exists: (path: string) => boolean,
 ): string[][] {
-  switch (id) {
-    case "tests":
-      return testCommands(selection.tests, exists);
-    case "e2e":
-      return [[...ciCommand("e2e"), ...(selection.e2eSpecs ?? [])]];
-    case "e2e-browsers":
-      return ["firefox", "webkit"].map((browser) =>
-        ciCommand("e2e-browsers", browser),
-      );
-    default:
-      return [ciCommand(id)];
-  }
+  if (id === "tests") return testCommands(selection, exists);
+  const specs = id === "e2e" ? (selection.e2eSpecs ?? []) : [];
+  return checks[id].local.map((argv) => [...argv, ...specs]);
 }
 
 export type Status =
@@ -332,11 +315,6 @@ type RunOptions = Pick<
   "heavy" | "only" | "skip" | "failFast" | "verbose"
 >;
 
-const neededBecause: Partial<Record<CheckId, string>> = {
-  typecheck: "it builds the packages' dist that drizzle-kit imports",
-  build: "the browser tests serve the built app",
-};
-
 function reasonNotToRun(
   id: CheckId,
   options: RunOptions,
@@ -358,12 +336,12 @@ function reasonNotToRun(
   if (options.failFast && results.some(({ status }) => status === "failed")) {
     return { status: "not run: skipped", reason: "stopped after a failure" };
   }
-  const needed = results.find((result) => result.id === needs);
-  if (needs !== undefined && needed?.status !== "passed") {
-    const because = neededBecause[needs];
+  if (needs === undefined) return undefined;
+  const needed = results.find((result) => result.id === needs.check);
+  if (needed?.status !== "passed") {
     return {
       status: "not run: unavailable",
-      reason: `needs ${needs} to pass first${because === undefined ? "" : `, because ${because}`}, and ${needs} ${needed?.status === "failed" ? "failed" : "did not run"}`,
+      reason: `needs ${needs.check} to pass first, because ${needs.because}, and ${needs.check} ${needed?.status === "failed" ? "failed" : "did not run"}`,
     };
   }
   return undefined;
@@ -440,6 +418,8 @@ export function exitCodeOf(results: readonly Result[]): 0 | 1 | 3 {
   return 0;
 }
 
+const nothingToCheck = "Nothing to check: the change set is empty.";
+
 export function summaryOf(results: readonly Result[]): string {
   const failed = results.filter(({ status }) => status === "failed");
   const notRun = results.filter(
@@ -447,7 +427,7 @@ export function summaryOf(results: readonly Result[]): string {
   );
   const ids = (some: Result[]) => some.map(({ id }) => id).join(", ");
   const total = results.length;
-  if (total === 0) return "Nothing to check: the change set is empty.";
+  if (total === 0) return nothingToCheck;
   if (failed.length > 0) {
     const alsoNotRun =
       notRun.length === 0
@@ -465,9 +445,7 @@ export function summaryOf(results: readonly Result[]): string {
 }
 
 export function planSummary(selection: Plan): string {
-  if (selection.checks.size === 0) {
-    return "Nothing to check: the change set is empty.";
-  }
+  if (selection.checks.size === 0) return nothingToCheck;
   const costs = [...selection.checks.keys()].map((id) => checks[id].cost);
   const count = (cost: Cost) => costs.filter((each) => each === cost).length;
   return `Planned ${plural(costs.length, "check")}: ${count("fast")} fast, ${count("heavy")} heavy, ${count("ci-only")} CI only. Nothing ran.`;
@@ -540,11 +518,9 @@ export function renderPlan(
     lines.push(
       `  ${id.padEnd(width)}  ${costLabel[checks[id].cost].padEnd(7)}  ${shortList(why, 3)}`,
     );
-    const narrowed =
-      (id === "tests" && !selection.tests.all) ||
-      (id === "e2e" && selection.e2eSpecs !== undefined);
-    if (narrowed) {
-      for (const command of commandsFor(id, selection, exists)) {
+    const commands = commandsFor(id, selection, exists);
+    if (JSON.stringify(commands) !== JSON.stringify(checks[id].local)) {
+      for (const command of commands) {
         lines.push(`${indent}runs ${commandLine(command)}`);
       }
     }
@@ -700,27 +676,19 @@ function diffHead(expected: string, generated: string): string {
 }
 
 const generatedFiles = {
-  openapi: {
-    directory: "packages/schema",
-    writer: ["src/write-openapi.ts"],
-    file: "packages/schema/openapi.json",
-  },
-  "mcp-tools": {
-    directory: "packages/mcp",
-    writer: ["--conditions=@resolay/source", "src/write-tools.ts"],
-    file: "packages/mcp/tools.json",
-  },
+  openapi: "packages/schema/openapi.json",
+  "mcp-tools": "packages/mcp/tools.json",
 } as const;
 
 export async function checkGeneratedFile(
   id: keyof typeof generatedFiles,
   context: Context,
-  expected = join(context.root, generatedFiles[id].file),
+  expected = join(context.root, generatedFiles[id]),
 ): Promise<CheckRun> {
-  const { directory, writer, file } = generatedFiles[id];
+  const file = generatedFiles[id];
   const generated = join(context.scratch, basename(file));
-  const argv = [process.execPath, ...writer, generated];
-  const exit = await runCommand(argv, join(context.root, directory), context);
+  const argv = [...(checks[id].local[0] ?? []), generated];
+  const exit = await runCommand(argv, context.root, context);
   if (exit.code !== 0) {
     return { passed: false, output: exit.output, reason: exitText(argv, exit) };
   }
@@ -737,7 +705,7 @@ export async function checkGeneratedFile(
   ) {
     return { passed: true, output: exit.output };
   }
-  const fix = ciCommand(id).join(" ");
+  const fix = checks[id].ciCommands[0];
   return {
     passed: false,
     output: `${exit.output}${diffHead(expected, generated)}Fix: ${fix}\n`,
@@ -776,6 +744,12 @@ function differences(
 const migrationsFolder = "apps/server/drizzle";
 const noSchemaChange = "No schema changes, nothing to migrate";
 
+export const drizzleConfig = {
+  dialect: "postgresql",
+  schema: "./src/db/schema.ts",
+  casing: "snake_case",
+} as const;
+
 export async function checkMigrations(
   context: Context,
   migrations = join(context.root, migrationsFolder),
@@ -788,19 +762,17 @@ export async function checkMigrations(
     "exec",
     "drizzle-kit",
     "generate",
-    "--dialect",
-    "postgresql",
-    "--schema",
-    "./src/db/schema.ts",
-    "--casing",
-    "snake_case",
+    ...Object.entries(drizzleConfig).flatMap(([flag, value]) => [
+      `--${flag}`,
+      value,
+    ]),
     "--out",
     relative(realpathSync(server), realpathSync(generated)),
   ];
   const exit = await runCommand(argv, server, context);
   const drift = differences(filesIn(migrations), filesIn(generated));
   if (drift.length > 0) {
-    const fix = ciCommand("migrations").join(" ");
+    const fix = checks.migrations.ciCommands[0];
     return {
       passed: false,
       output: `${exit.output}drizzle-kit would change ${migrationsFolder}:\n${drift.map((line) => `  ${line}\n`).join("")}Fix: ${fix}\n`,
@@ -817,8 +789,11 @@ export async function checkMigrations(
   };
 }
 
-function checkRunner(selection: Plan, context: Context): RunCheck {
-  const exists = (path: string) => existsSync(join(context.root, path));
+function checkRunner(
+  selection: Plan,
+  context: Context,
+  exists: (path: string) => boolean,
+): RunCheck {
   return async (id) => {
     if (id === "openapi" || id === "mcp-tools") {
       return checkGeneratedFile(id, context);
@@ -922,7 +897,7 @@ async function main(): Promise<void> {
     const results = await runChecks(
       selection,
       parsed,
-      checkRunner(selection, context),
+      checkRunner(selection, context, exists),
       echo,
     );
     finish(results, exitCodeOf(results), summaryOf(results));

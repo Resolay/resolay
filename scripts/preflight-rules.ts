@@ -29,45 +29,106 @@ export type Cost = "fast" | "heavy" | "ci-only";
 export type Check = {
   cost: Cost;
   ciCommands: string[];
-  needs?: CheckId;
+  local: string[][];
+  needs?: { check: CheckId; because: string };
 };
 
+export const vitestOptions = ["--maxWorkers=3"];
+
+const builtApp = {
+  check: "build",
+  because: "the browser tests serve the built app",
+} as const;
+
+const browserRun = (browser: string) => [
+  "pnpm",
+  "--filter",
+  "@resolay/web",
+  "exec",
+  "playwright",
+  "test",
+  "--project",
+  browser,
+];
+
 export const checks: Record<CheckId, Check> = {
-  lint: { cost: "fast", ciCommands: ["pnpm lint"] },
-  typecheck: { cost: "fast", ciCommands: ["pnpm typecheck"] },
+  lint: {
+    cost: "fast",
+    ciCommands: ["pnpm lint"],
+    local: [["pnpm", "lint"]],
+  },
+  typecheck: {
+    cost: "fast",
+    ciCommands: ["pnpm typecheck"],
+    local: [["pnpm", "typecheck"]],
+  },
   migrations: {
     cost: "fast",
     ciCommands: ["pnpm --filter @resolay/server db:generate"],
-    needs: "typecheck",
+    local: [],
+    needs: {
+      check: "typecheck",
+      because: "it builds the packages' dist that drizzle-kit imports",
+    },
   },
   openapi: {
     cost: "fast",
     ciCommands: ["pnpm --filter @resolay/schema openapi"],
+    local: [["pnpm", "--filter", "@resolay/schema", "openapi"]],
   },
   "mcp-tools": {
     cost: "fast",
     ciCommands: ["pnpm --filter @resolay/mcp tools"],
+    local: [["pnpm", "--filter", "@resolay/mcp", "tools"]],
   },
-  "api-check": { cost: "fast", ciCommands: ["pnpm api:check"] },
-  tests: { cost: "fast", ciCommands: ["pnpm test --maxWorkers=3"] },
-  docs: { cost: "fast", ciCommands: ["pnpm docs:build"] },
-  build: { cost: "heavy", ciCommands: ["pnpm build"] },
-  e2e: { cost: "heavy", ciCommands: ["pnpm e2e"], needs: "build" },
+  "api-check": {
+    cost: "fast",
+    ciCommands: ["pnpm api:check"],
+    local: [["pnpm", "api:check"]],
+  },
+  tests: {
+    cost: "fast",
+    ciCommands: ["pnpm test --maxWorkers=3"],
+    local: [["pnpm", "test", ...vitestOptions]],
+  },
+  docs: {
+    cost: "fast",
+    ciCommands: ["pnpm docs:build"],
+    local: [["pnpm", "docs:build"]],
+  },
+  build: {
+    cost: "heavy",
+    ciCommands: ["pnpm build"],
+    local: [["pnpm", "build"]],
+  },
+  e2e: {
+    cost: "heavy",
+    ciCommands: ["pnpm e2e"],
+    local: [["pnpm", "e2e"]],
+    needs: builtApp,
+  },
   captures: {
     cost: "heavy",
     ciCommands: ["pnpm --filter @resolay/web captures"],
-    needs: "build",
+    local: [["pnpm", "--filter", "@resolay/web", "captures"]],
+    needs: builtApp,
   },
   "e2e-browsers": {
     cost: "heavy",
     ciCommands: [
       `pnpm --filter @resolay/web exec playwright test --project \${{ matrix.browser }}`,
     ],
-    needs: "build",
+    local: [browserRun("firefox"), browserRun("webkit")],
+    needs: builtApp,
   },
-  formal: { cost: "heavy", ciCommands: ["pnpm formal"] },
+  formal: {
+    cost: "heavy",
+    ciCommands: ["pnpm formal"],
+    local: [["pnpm", "formal"]],
+  },
   image: {
     cost: "ci-only",
+    local: [],
     ciCommands: [
       "scripts/install-cosign.sh",
       "cosign version",
@@ -84,11 +145,17 @@ export const checks: Record<CheckId, Check> = {
   "compose-smoke": {
     cost: "ci-only",
     ciCommands: ["scripts/compose-smoke.sh"],
+    local: [],
   },
-  "agent-e2e": { cost: "ci-only", ciCommands: ["bash scripts/agent-e2e.sh"] },
+  "agent-e2e": {
+    cost: "ci-only",
+    ciCommands: ["bash scripts/agent-e2e.sh"],
+    local: [],
+  },
   "agent-outage": {
     cost: "ci-only",
     ciCommands: ["bash scripts/agent-outage.sh"],
+    local: [],
   },
 };
 
@@ -333,7 +400,11 @@ export const areas: Area[] = [
   { paths: ["LICENSE"], checks: [] },
 ];
 
+const compiledGlobs = new Map<string, RegExp>();
+
 export function globPattern(glob: string): RegExp {
+  const compiled = compiledGlobs.get(glob);
+  if (compiled !== undefined) return compiled;
   let source = "";
   for (let index = 0; index < glob.length; index++) {
     const character = glob[index];
@@ -349,7 +420,9 @@ export function globPattern(glob: string): RegExp {
       source += character?.replace(/[.+^${}()|[\]\\]/g, "\\$&");
     }
   }
-  return new RegExp(`^${source}$`);
+  const pattern = new RegExp(`^${source}$`);
+  compiledGlobs.set(glob, pattern);
+  return pattern;
 }
 
 function matchesAny(path: string, globs: readonly string[]): boolean {
@@ -394,7 +467,6 @@ export type ChangeKind = "added" | "modified" | "deleted" | "renamed";
 export type Change = { path: string; kind: ChangeKind };
 
 export type TestScope = {
-  all: boolean;
   projects: Project[];
   related: string[];
 };
@@ -430,8 +502,8 @@ export function plan(
       everything.push(path);
       for (const id of everyCheckButFormal) select(id, path);
     }
-    for (const area of [...everyPath, ...matched]) {
-      if (!inArea(path, area)) continue;
+    const everyPathMatched = everyPath.filter((area) => inArea(path, area));
+    for (const area of [...everyPathMatched, ...matched]) {
       for (const id of area.checks) select(id, path);
       const rule = area.tests;
       if (rule === undefined) continue;
@@ -450,7 +522,7 @@ export function plan(
     const needs = checks[id].needs;
     const why = selected.get(id);
     if (needs !== undefined && why !== undefined) {
-      for (const path of why) select(needs, path);
+      for (const path of why) select(needs.check, path);
     }
   }
 
@@ -477,7 +549,6 @@ export function plan(
     ),
     everything,
     tests: {
-      all: everything.length > 0,
       projects: [...projects].sort(),
       related: [...related].sort(),
     },
@@ -489,7 +560,7 @@ export function planForUnknownChange(reason: string): Plan {
   return {
     checks: new Map(checkOrder.map((id) => [id, [reason]])),
     everything: [reason],
-    tests: { all: true, projects: [], related: [] },
+    tests: { projects: [], related: [] },
     e2eSpecs: undefined,
   };
 }
