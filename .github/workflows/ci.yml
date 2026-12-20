@@ -67,7 +67,7 @@ jobs:
         if: runner.environment != 'github-hosted'
         run: scripts/install-browsers-without-root.sh "$RUNNER_TEMP/browser-libraries" chromium
       - run: pnpm e2e
-      - name: The failure files to upload hold no key material, and no page snapshot is among them
+      - name: Delete the error-context.md page snapshots, then check that the failure files left to upload hold no key material
         id: failure-files
         if: failure()
         run: |
@@ -117,7 +117,7 @@ jobs:
         if: runner.environment != 'github-hosted'
         run: scripts/install-browsers-without-root.sh "$RUNNER_TEMP/browser-libraries" chromium ${{ matrix.browser }}
       - run: pnpm --filter @resolay/web exec playwright test --project ${{ matrix.browser }}
-      - name: The failure files to upload hold no key material, and no page snapshot is among them
+      - name: Delete the error-context.md page snapshots, then check that the failure files left to upload hold no key material
         id: failure-files
         if: failure()
         run: |
