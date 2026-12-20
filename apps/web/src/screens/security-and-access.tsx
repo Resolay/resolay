@@ -179,6 +179,41 @@ function RevokeGrant({ grant }: { grant: OAuthGrant }) {
     api.request(revokeOAuthGrantRoute, { params: { id: grant.id } }),
   );
   return (
+    <ConfirmRevoke
+      confirming={confirming}
+      setConfirming={setConfirming}
+      revoke={revoke}
+      onRevoke={() =>
+        revoke.mutate(undefined, { onSuccess: () => setConfirming(false) })
+      }
+      action="Revoke access"
+      actionLabel={`Revoke access for ${name}`}
+      title="Revoke access"
+      description={`${name} loses this connection at once, and its tokens stop working.`}
+    />
+  );
+}
+
+function ConfirmRevoke({
+  confirming,
+  setConfirming,
+  revoke,
+  onRevoke,
+  action,
+  actionLabel,
+  title,
+  description,
+}: {
+  confirming: boolean;
+  setConfirming: (confirming: boolean) => void;
+  revoke: { error: Error | null; isPending: boolean; reset: () => void };
+  onRevoke: () => void;
+  action: string;
+  actionLabel: string;
+  title: string;
+  description: string;
+}) {
+  return (
     <Dialog
       open={confirming}
       onOpenChange={(open) => {
@@ -187,27 +222,20 @@ function RevokeGrant({ grant }: { grant: OAuthGrant }) {
       }}
     >
       <DialogTrigger asChild>
-        <Button variant="ghost" aria-label={`Revoke access for ${name}`}>
-          Revoke access
+        <Button variant="ghost" aria-label={actionLabel}>
+          {action}
         </Button>
       </DialogTrigger>
       {confirming ? (
-        <DialogContent
-          title="Revoke access"
-          description={`${name} loses this connection at once, and its tokens stop working.`}
-        >
+        <DialogContent title={title} description={description}>
           <div className="grid gap-4">
             <ErrorAlert error={revoke.error} />
             <Button
               variant="primary"
               disabled={revoke.isPending}
-              onClick={() =>
-                revoke.mutate(undefined, {
-                  onSuccess: () => setConfirming(false),
-                })
-              }
+              onClick={onRevoke}
             >
-              Revoke access
+              {action}
             </Button>
           </div>
         </DialogContent>
@@ -447,36 +475,16 @@ function RevokeKey({ apiKey }: { apiKey: PersonalAccessToken }) {
     },
   });
   return (
-    <Dialog
-      open={confirming}
-      onOpenChange={(open) => {
-        setConfirming(open);
-        if (!open) revoke.reset();
-      }}
-    >
-      <DialogTrigger asChild>
-        <Button variant="ghost" aria-label={`Revoke ${apiKey.name}`}>
-          Revoke
-        </Button>
-      </DialogTrigger>
-      {confirming ? (
-        <DialogContent
-          title="Revoke API key"
-          description={`${apiKey.name} stops working at once.`}
-        >
-          <div className="grid gap-4">
-            <ErrorAlert error={revoke.error} />
-            <Button
-              variant="primary"
-              disabled={revoke.isPending}
-              onClick={() => revoke.mutate()}
-            >
-              Revoke
-            </Button>
-          </div>
-        </DialogContent>
-      ) : null}
-    </Dialog>
+    <ConfirmRevoke
+      confirming={confirming}
+      setConfirming={setConfirming}
+      revoke={revoke}
+      onRevoke={() => revoke.mutate()}
+      action="Revoke"
+      actionLabel={`Revoke ${apiKey.name}`}
+      title="Revoke API key"
+      description={`${apiKey.name} stops working at once.`}
+    />
   );
 }
 
