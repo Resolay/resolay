@@ -165,7 +165,9 @@ function canonicalPublicDocumentationLink(link: string): boolean {
 
 function extractPublicDocumentationLinks(content: string): string[] {
   return (
-    content.match(/https:\/\/docs\.resolay\.com(?:[/#][^\s)"'<>`\\$]*)?/g) ?? []
+    content.match(
+      /https:\/\/docs\.resolay\.com(?:\/[^\s?#)"'<>`\\$]*)?(?:\?[^\s#)"'<>`\\$]*)?(?:#[^\s)"'<>`\\$]*)?/g,
+    ) ?? []
   );
 }
 
@@ -174,6 +176,10 @@ test.each([
   { link: `${publicDocumentationOrigin}/index`, accepted: false },
   { link: `${publicDocumentationOrigin}/sso/index`, accepted: false },
   { link: `${publicDocumentationOrigin}#x`, accepted: false },
+  {
+    link: `${publicDocumentationOrigin}?from=readme#missing`,
+    accepted: false,
+  },
   { link: `${publicDocumentationOrigin}/sso//`, accepted: false },
   { link: `${publicDocumentationOrigin}/sso`, accepted: false },
   {

@@ -1,5 +1,7 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import {
+  chmodSync,
+  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
@@ -141,14 +143,71 @@ test("deployment checks the current main tip and propagates deploy failures", ()
     expect(current.status).toBe(0);
     expect(readFileSync(marker, "utf8")).toBe("");
     rmSync(marker);
-    writeFileSync(join(repo, "file"), "second");
-    git("commit", "-am", "second");
-    git("push", "origin", "main");
+
+    const updater = join(temp, "updater");
+    execFileSync("git", ["clone", "--branch", "main", origin, updater]);
+    const update = (...args: string[]) =>
+      execFileSync("git", args, { cwd: updater, encoding: "utf8" }).trim();
+    update("config", "user.name", "Test");
+    update("config", "user.email", "test@example.com");
+    writeFileSync(join(updater, "file"), "second");
+    update("commit", "-am", "second");
+    update("push", "origin", "main");
+    const second = update("rev-parse", "HEAD");
+
     const stale = run(first, 'touch "$MARKER"');
     expect(stale.status).toBe(0);
     expect(stale.stdout).toContain("::notice::");
     expect(() => readFileSync(marker)).toThrow();
-    expect(run(git("rev-parse", "HEAD"), "exit 42").status).toBe(42);
+    expect(run(second, "exit 42").status).toBe(42);
+  } finally {
+    rmSync(temp, { recursive: true, force: true });
+  }
+});
+
+test("the production deploy command runs pnpm exec wrangler without --dry-run at the current main tip", () => {
+  const temp = mkdtempSync(join(tmpdir(), "docs-deploy-production-"));
+  try {
+    const origin = join(temp, "origin.git");
+    const repo = join(temp, "repo");
+    const bin = join(temp, "bin");
+    const argsFile = join(temp, "pnpm-args");
+    mkdirSync(bin);
+    execFileSync("git", ["init", "--bare", origin]);
+    execFileSync("git", ["init", "-b", "main", repo]);
+    const git = (...args: string[]) =>
+      execFileSync("git", args, { cwd: repo, encoding: "utf8" }).trim();
+    git("config", "user.name", "Test");
+    git("config", "user.email", "test@example.com");
+    git("remote", "add", "origin", origin);
+    writeFileSync(join(repo, "file"), "first");
+    git("add", "file");
+    git("commit", "-m", "first");
+    git("push", "origin", "main");
+
+    const pnpm = join(bin, "pnpm");
+    writeFileSync(
+      pnpm,
+      '#!/usr/bin/env bash\nprintf \'%s\\n\' "$@" > "$PNPM_ARGS_FILE"\n',
+    );
+    chmodSync(pnpm, 0o755);
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      PATH: `${bin}${process.env.PATH === undefined ? "" : `:${process.env.PATH}`}`,
+      GITHUB_SHA: git("rev-parse", "HEAD"),
+      PNPM_ARGS_FILE: argsFile,
+    };
+    delete env.DOCS_DEPLOY_COMMAND;
+
+    const result = spawnSync("bash", [join(root, "scripts/deploy-docs.sh")], {
+      cwd: repo,
+      encoding: "utf8",
+      env,
+    });
+    expect(result.status).toBe(0);
+    expect(readFileSync(argsFile, "utf8")).toBe(
+      "exec\nwrangler\ndeploy\n--config\ndocs/wrangler.jsonc\n",
+    );
   } finally {
     rmSync(temp, { recursive: true, force: true });
   }
