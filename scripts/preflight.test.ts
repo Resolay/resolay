@@ -3,18 +3,20 @@ import { createHash } from "node:crypto";
 import { once } from "node:events";
 import {
   copyFileSync,
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join, relative } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterAll, expect, onTestFinished, test } from "vitest";
 import { parse } from "yaml";
@@ -24,23 +26,26 @@ import {
   type CheckRun,
   type Context,
   checkApi,
+  checkCaptures,
   checkGeneratedFile,
   checkMigrations,
+  checkRunner,
   collectChangeSet,
   commandsFor,
   exitCodeOf,
   jsonReport,
   mergeChanges,
-  migrationConfigSource,
   type Options,
   parseArguments,
   parseNameStatus,
   planSummary,
   type Result,
+  renderPlan,
   renderTable,
   runChecks,
   runCommands,
   stopChildren,
+  stopRun,
   summaryOf,
   whyApiCheckCannotCompare,
 } from "./preflight.ts";
@@ -54,6 +59,7 @@ import {
   globPattern,
   matchesWorkflowPaths,
   plan,
+  readFormalPaths,
 } from "./preflight-rules.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -147,20 +153,102 @@ test("a path that no rule matches selects every check, formal included, and is n
   );
 });
 
-test("a file that every browser spec runs through, such as the global setup, selects every check", () => {
+test("every file under apps/web/e2e that is not a spec, such as api.ts, selects every check, formal included, and keeps e2e whole", () => {
+  const spec = "apps/web/e2e/inbox.spec.ts";
   for (const path of [
+    "apps/web/e2e/api.ts",
+    "apps/web/e2e/acceptance/screens.ts",
     "apps/web/e2e/global-setup.ts",
-    "apps/web/e2e/global-teardown.ts",
-    "apps/web/e2e/test.ts",
     "apps/web/e2e/workspace.setup.ts",
-    "apps/web/e2e/instance.ts",
-    "apps/web/e2e/start-instance.ts",
     "apps/web/playwright.config.ts",
   ]) {
     const selection = plan(modified(path), formalPaths);
     expect(selection.everything, path).toEqual([path]);
     expect([...selection.checks.keys()], path).toEqual(checkOrder);
+    expect(plan(modified(path, spec), formalPaths).e2eSpecs).toBeUndefined();
   }
+  expect(plan(modified(spec), formalPaths).everything).toEqual([]);
+  expect(plan(modified(spec, "docs/index.md"), formalPaths).e2eSpecs).toEqual([
+    "e2e/inbox.spec.ts",
+  ]);
+});
+
+test("every product source path selects the CI-only image, compose smoke, and agent checks, which run the built product", () => {
+  const ciOnly = ["image", "compose-smoke", "agent-e2e", "agent-outage"];
+  for (const path of [
+    "apps/server/src/routes/tasks.ts",
+    "apps/web/src/main.tsx",
+    "apps/web/index.html",
+    "apps/web/e2e/inbox.spec.ts",
+    "packages/schema/src/index.ts",
+    "packages/sdk/src/client.ts",
+    "packages/mcp/src/tools.ts",
+    "packages/cli/src/main.ts",
+  ]) {
+    expect(selectedIn(modified(path)), path).toEqual(
+      expect.arrayContaining(ciOnly),
+    );
+  }
+  for (const path of [
+    "docs/index.md",
+    "scripts/check-comments.ts",
+    "apps/server/test/receiver.ts",
+  ]) {
+    expect(
+      selectedIn(modified(path)).filter((id) => ciOnly.includes(id)),
+      path,
+    ).toEqual([]);
+  }
+});
+
+test("a change to the MCP or CLI package selects the browser checks and the build they need", () => {
+  for (const path of [
+    "packages/mcp/src/tools.ts",
+    "packages/cli/src/main.ts",
+  ]) {
+    expect(selectedIn(modified(path)), path).toEqual(
+      expect.arrayContaining(["build", "e2e", "captures", "e2e-browsers"]),
+    );
+  }
+});
+
+test("the authentik checklist scripts select e2e, because the checklist spec imports and runs them", () => {
+  for (const path of [
+    "scripts/authentik-checklist.ts",
+    "scripts/authentik-checklist-login.ts",
+  ]) {
+    expect(selectedIn(modified(path)), path).toEqual(
+      expect.arrayContaining(["build", "e2e"]),
+    );
+  }
+  expect(selectedIn(modified("scripts/push-latency.ts"))).not.toContain("e2e");
+});
+
+test("without a readable paths list in formal.yml, every changed path selects formal and the plan says why", () => {
+  const missing = temporaryDirectory("resolay-preflight-root-");
+  const withoutPaths = temporaryDirectory("resolay-preflight-root-");
+  const folderInstead = temporaryDirectory("resolay-preflight-root-");
+  mkdirSync(join(withoutPaths, ".github/workflows"), { recursive: true });
+  writeFileSync(
+    join(withoutPaths, ".github/workflows/formal.yml"),
+    "on:\n  push:\n    branches: [main]\n",
+  );
+  mkdirSync(join(folderInstead, ".github/workflows/formal.yml"), {
+    recursive: true,
+  });
+  const changes = modified("docs/index.md", "README.md");
+  for (const workflowRoot of [missing, withoutPaths, folderInstead]) {
+    const selection = plan(changes, readFormalPaths(workflowRoot));
+    const [why = "", ...paths] = selection.checks.get("formal") ?? [];
+    expect(why).toMatch(
+      /^every path selects formal, because \.github\/workflows\/formal\.yml could not be read: \S/,
+    );
+    expect(paths).toEqual(["docs/index.md", "README.md"]);
+    expect(
+      renderPlan({ source: "arguments", changes }, selection, () => true),
+    ).toMatch(/^ {2}formal +heavy +every path selects formal, because /m);
+  }
+  expect(plan(changes, formalPaths).checks.has("formal")).toBe(false);
 });
 
 test("when the change deletes a file, an added source file runs its whole test projects, because the two may be a move", () => {
@@ -331,21 +419,25 @@ test("a change to the pinned MCP tool list runs the API check test that reads it
   ).toContain("scripts/api-check.test.ts");
 });
 
-test("a check that ran no test is reported as not run, never as passed", async () => {
+test("a test run for a file that no test imports ran no test, so it is reported as not run, never as passed", {
+  timeout: 60_000,
+}, async () => {
+  const selection = plan(modified("scripts/push-latency.ts"), formalPaths);
   const results = await runChecks(
-    plan(modified("scripts/push-latency.ts"), formalPaths),
+    selection,
     options("--only", "tests"),
-    async () => ({
-      outcome: "unavailable",
-      output: "No affected test files found\n",
-      reason: "no test imports the changed files",
-    }),
+    checkRunner(selection, checkContext(), (path) =>
+      existsSync(join(root, path)),
+    ),
     () => {},
   );
-  expect(results.find(({ id }) => id === "tests")).toMatchObject({
-    status: "not run: unavailable",
-    reason: "no test imports the changed files",
-  });
+  expect(results.filter(({ id }) => id === "tests")).toEqual([
+    expect.objectContaining({
+      status: "not run: unavailable",
+      reason:
+        "no test imports the changed files, so vitest ran no test; CI runs every test",
+    }),
+  ]);
   expect(exitCodeOf(results)).toBe(3);
 });
 
@@ -665,6 +757,34 @@ test("without --base the change set compares only with origin/main, and a local 
   });
 });
 
+test("without --base the change set compares with the remote-tracking origin/main, never with a local branch named origin/main", () => {
+  const directory = repositoryOn("main");
+  gitIn(directory, "branch", "origin/main");
+  expect(collectChangeSet(directory, undefined, isolatedGit)).toMatchObject({
+    source: "unknown",
+    reason: expect.stringMatching(
+      /^no commit to compare with, origin\/main did not resolve; /,
+    ),
+  });
+
+  gitIn(directory, "update-ref", "refs/remotes/origin/main", "main");
+  gitIn(directory, "switch", "--quiet", "--create", "elsewhere");
+  write(directory, { "elsewhere.ts": "export const elsewhere = 1;\n" });
+  gitIn(directory, "add", "elsewhere.ts");
+  gitIn(directory, "commit", "--quiet", "--message", "elsewhere");
+  gitIn(directory, "branch", "--force", "origin/main", "elsewhere");
+  gitIn(directory, "switch", "--quiet", "--create", "feature", "main");
+  write(directory, { "feature.ts": "export const feature = 1;\n" });
+  gitIn(directory, "add", "feature.ts");
+  gitIn(directory, "commit", "--quiet", "--message", "feature");
+  expect(collectChangeSet(directory, undefined, isolatedGit)).toEqual({
+    source: "git",
+    base: "origin/main",
+    behind: 0,
+    changes: [{ path: "feature.ts", kind: "added" }],
+  });
+});
+
 test("the change set reads git with the environment it is given, so a global excludes file hides an untracked file only where that environment names it", () => {
   const directory = repositoryOn("main");
   write(directory, { "private notes.md": "# Notes\n" });
@@ -714,21 +834,22 @@ test("--fail-fast stops after a failure and reports the rest as skipped", async 
 });
 
 test("a heavy check that did not run gives exit code 3, and --heavy runs it", async () => {
-  const spec = "apps/web/e2e/inbox.spec.ts";
-  const fast = await runStubs([spec]);
-  expect(fast.ran).toEqual(["lint", "typecheck"]);
+  const helper = "apps/server/test/receiver.ts";
+  const fast = await runStubs([helper]);
+  expect(fast.ran).toEqual(["lint", "typecheck", "tests"]);
   expect(fast.status("e2e")).toMatchObject({
     status: "not run: heavy",
     reason: "run it with --heavy",
   });
   expect(fast.exitCode).toBe(3);
   expect(fast.summary).toBe(
-    "Incomplete: 4 of 6 selected checks did not run: build, e2e, captures, e2e-browsers. The other 2 passed.",
+    "Incomplete: 4 of 7 selected checks did not run: build, e2e, captures, e2e-browsers. The other 3 passed.",
   );
-  const heavy = await runStubs([spec], ["--heavy"]);
+  const heavy = await runStubs([helper], ["--heavy"]);
   expect(heavy.ran).toEqual([
     "lint",
     "typecheck",
+    "tests",
     "build",
     "e2e",
     "captures",
@@ -833,7 +954,7 @@ test("--plan with paths prints the checks, their costs, and why, runs nothing, a
   );
   expect(stdout).not.toMatch(/passed/i);
   expect(stdout.trimEnd().split("\n").at(-1)).toBe(
-    "Planned 8 checks: 4 fast, 4 heavy, 0 CI only. Nothing ran.",
+    "Planned 12 checks: 4 fast, 4 heavy, 4 CI only. Nothing ran.",
   );
 });
 
@@ -956,6 +1077,7 @@ test("the browser matrix runs CI's playwright command once per browser", () => {
       "pnpm",
       "--filter",
       "@resolay/web",
+      "--fail-if-no-match",
       "exec",
       "playwright",
       "test",
@@ -963,6 +1085,16 @@ test("the browser matrix runs CI's playwright command once per browser", () => {
       browser,
     ]),
   );
+});
+
+test("every pnpm --filter command that preflight runs fails when the filter matches no package", () => {
+  const filtered = checkOrder
+    .flatMap((id) => checks[id].local)
+    .filter((argv) => argv.includes("--filter"));
+  expect(filtered.length).toBeGreaterThan(0);
+  expect(
+    filtered.filter((argv) => !argv.includes("--fail-if-no-match")),
+  ).toEqual([]);
 });
 
 function repositoryFingerprint(): Map<string, string> {
@@ -985,14 +1117,16 @@ function repositoryFingerprint(): Map<string, string> {
 }
 
 function checkContext(): Context {
+  const scratch = temporaryDirectory("resolay-preflight-test-");
   return {
     root,
-    scratch: temporaryDirectory("resolay-preflight-test-"),
+    scratch,
     env: process.env,
     verbose: false,
     echo: () => {},
     children: new Set(),
     stopping: false,
+    removedWhenStopped: new Set([scratch]),
   };
 }
 
@@ -1023,28 +1157,79 @@ test("the openapi and MCP tool checks report drift with its fix and pass on a ma
   expect(repositoryFingerprint()).toEqual(before);
 });
 
-test("the migrations check runs drizzle-kit with apps/server/drizzle.config.ts and replaces only its out folder and an absolute schema", () => {
-  const server = join(root, "apps/server");
-  const config = join(temporaryDirectory("resolay-preflight-config-"), "c.mjs");
-  writeFileSync(config, migrationConfigSource(server, "../../scratch/drizzle"));
-  const [original, generated] = JSON.parse(
-    execFileSync(
-      process.execPath,
-      [
-        "--input-type=module",
-        "--eval",
-        `const urls = ${JSON.stringify([join(server, "drizzle.config.ts"), config].map((file) => pathToFileURL(file).href))};
-console.log(JSON.stringify(await Promise.all(urls.map(async (url) => (await import(url)).default))));`,
-      ],
-      { cwd: server, encoding: "utf8" },
-    ),
+const server = join(root, "apps/server");
+const builtSchema = existsSync(join(root, "packages/schema/dist/index.js"));
+
+function serverFixture(config: Record<string, string>): string {
+  const directory = temporaryDirectory("resolay-preflight-server-");
+  writeFileSync(
+    join(directory, "drizzle.config.ts"),
+    `export default ${JSON.stringify({
+      dialect: "postgresql",
+      schema: [relative(directory, join(server, "src/db/schema.ts"))],
+      casing: "snake_case",
+      ...config,
+    })};\n`,
   );
-  expect(generated).toEqual({
-    ...original,
-    out: "../../scratch/drizzle",
-    schema: [resolve(server, original.schema)],
-  });
-});
+  return directory;
+}
+
+function withRepositoryHistory(fixture: string, out: string): string {
+  cpSync(join(server, "drizzle"), join(fixture, out), { recursive: true });
+  return fixture;
+}
+
+async function generateHistory(fixture: string, casing: string) {
+  const config = join(fixture, "generate.mjs");
+  writeFileSync(
+    config,
+    `export default ${JSON.stringify({
+      dialect: "postgresql",
+      schema: join(server, "src/db/schema.ts"),
+      casing,
+      out: relative(
+        realpathSync(server),
+        join(realpathSync(fixture), "history"),
+      ),
+    })};\n`,
+  );
+  const generation = spawn(
+    "pnpm",
+    ["exec", "drizzle-kit", "generate", "--config", config],
+    { cwd: server, stdio: "ignore" },
+  );
+  const [code] = await once(generation, "close");
+  expect(code).toBe(0);
+}
+
+test.skipIf(!builtSchema)(
+  "the migrations check generates as the server's drizzle config says, from the history in its out folder and with its casing",
+  { timeout: 60_000 },
+  async () => {
+    const movedHistory = withRepositoryHistory(
+      serverFixture({ out: "./history" }),
+      "history",
+    );
+    const camelCaseOnSnakeHistory = withRepositoryHistory(
+      serverFixture({ out: "./history", casing: "camelCase" }),
+      "history",
+    );
+    const camelCaseHistory = serverFixture({
+      out: "./history",
+      casing: "camelCase",
+    });
+    const [moved, camelCaseOnSnake] = await Promise.all([
+      checkMigrations(checkContext(), movedHistory),
+      checkMigrations(checkContext(), camelCaseOnSnakeHistory),
+      generateHistory(camelCaseHistory, "camelCase"),
+    ]);
+    expect(moved.outcome).toBe("passed");
+    expect(camelCaseOnSnake.outcome).toBe("failed");
+    expect(
+      (await checkMigrations(checkContext(), camelCaseHistory)).outcome,
+    ).toBe("passed");
+  },
+);
 
 function fingerprintOf(directory: string): Map<string, string> {
   return new Map(
@@ -1062,7 +1247,7 @@ function fingerprintOf(directory: string): Map<string, string> {
   );
 }
 
-test.skipIf(!existsSync(join(root, "packages/schema/dist/index.js")))(
+test.skipIf(!builtSchema)(
   "the migrations check reports what drizzle-kit would add, also through symbolic links, and writes nothing outside its temporary directory",
   { timeout: 60_000 },
   async () => {
@@ -1075,12 +1260,11 @@ test.skipIf(!existsSync(join(root, "packages/schema/dist/index.js")))(
       '{"version":"7","dialect":"postgresql","entries":[]}',
     );
     const outsideBefore = fingerprintOf(outside);
-    const fixtures = temporaryDirectory("resolay-preflight-fixtures-");
-    const linkedFolder = join(fixtures, "linked-folder");
-    symlinkSync(join(outside, "whole"), linkedFolder);
-    const linkedMeta = join(fixtures, "linked-meta");
-    mkdirSync(linkedMeta);
-    symlinkSync(join(outside, "meta"), join(linkedMeta, "meta"));
+    const linkedFolder = serverFixture({ out: "./linked-folder" });
+    symlinkSync(join(outside, "whole"), join(linkedFolder, "linked-folder"));
+    const linkedMeta = serverFixture({ out: "./linked-meta" });
+    mkdirSync(join(linkedMeta, "linked-meta"));
+    symlinkSync(join(outside, "meta"), join(linkedMeta, "linked-meta/meta"));
 
     const [folderDrift, metaDrift] = await Promise.all([
       checkMigrations(checkContext(), linkedFolder),
@@ -1153,23 +1337,32 @@ test("the API check is unavailable and says to unshallow when the clone is shall
   );
 });
 
-test("a check whose command cannot start is reported as not run and unavailable with the reason, not as failed", async () => {
+test("a check whose command cannot start, because it is missing or not executable, is reported as not run and unavailable with the reason, not as failed", async () => {
   const context = checkContext();
-  const results = await runChecks(
-    plan(modified("README.md"), formalPaths),
-    options("--only", "lint"),
-    () => runCommands([["resolay-no-such-command", "--version"]], context),
-    () => {},
-  );
-  const lint = results.filter(({ id }) => id === "lint");
-  expect(lint).toEqual([
-    expect.objectContaining({
-      status: "not run: unavailable",
-      reason:
-        "resolay-no-such-command --version could not start: spawn resolay-no-such-command ENOENT",
-    }),
-  ]);
-  expect(exitCodeOf(lint)).toBe(3);
+  const notExecutable = join(context.scratch, "check.sh");
+  writeFileSync(notExecutable, "#!/bin/sh\nexit 0\n", { mode: 0o644 });
+  for (const [command, reason] of [
+    [
+      "resolay-no-such-command",
+      "resolay-no-such-command --version could not start: spawn resolay-no-such-command ENOENT",
+    ],
+    [
+      notExecutable,
+      `${notExecutable} --version could not start: spawn ${notExecutable} EACCES`,
+    ],
+  ] as const) {
+    const results = await runChecks(
+      plan(modified("README.md"), formalPaths),
+      options("--only", "lint"),
+      () => runCommands([[command, "--version"]], context),
+      () => {},
+    );
+    const lint = results.filter(({ id }) => id === "lint");
+    expect(lint).toEqual([
+      expect.objectContaining({ status: "not run: unavailable", reason }),
+    ]);
+    expect(exitCodeOf(lint)).toBe(3);
+  }
   expect(
     await runCommands(
       [
@@ -1182,7 +1375,7 @@ test("a check whose command cannot start is reported as not run and unavailable 
 });
 
 test("stopping a check sends it the signal and kills its process group only when it outlasts the grace period", {
-  timeout: 10_000,
+  timeout: 30_000,
 }, async () => {
   const started = async (code: string) => {
     const child = spawn(
@@ -1212,6 +1405,112 @@ test("stopping a check sends it the signal and kills its process group only when
   expect(performance.now() - before).toBeLessThan(3000);
   expect(stubbornSignal).toBe("SIGKILL");
   expect(obedientSignal).toBe("SIGINT");
+});
+
+function probe(pid: number): string {
+  try {
+    process.kill(pid, 0);
+    return "running";
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code ?? "unknown";
+  }
+}
+
+test("stopping a check kills the processes it started too, even when the check itself exits on the signal and they ignore it", {
+  timeout: 30_000,
+}, async () => {
+  const grandchildCode = `process.on("SIGINT", () => {}); console.log("ready"); setInterval(() => {}, 1000);`;
+  const check = spawn(
+    process.execPath,
+    [
+      "--eval",
+      `const { spawn } = process.getBuiltinModule("node:child_process");
+const grandchild = spawn(process.execPath, ["--eval", ${JSON.stringify(grandchildCode)}], { stdio: ["ignore", "pipe", "ignore"] });
+grandchild.stdout.once("data", () => console.log(grandchild.pid));
+setInterval(() => {}, 1000);`,
+    ],
+    { detached: true, stdio: ["ignore", "pipe", "ignore"] },
+  );
+  const [line] = await once(check.stdout.setEncoding("utf8"), "data");
+  const grandchild = Number(line);
+  onTestFinished(() => {
+    if (probe(grandchild) === "running") process.kill(grandchild, "SIGKILL");
+  });
+  expect(probe(grandchild)).toBe("running");
+  const closed = once(check, "close");
+  await stopChildren(new Set([check]), "SIGINT", 300);
+  const [, signal] = await closed;
+  expect(signal).toBe("SIGINT");
+  expect(probe(grandchild)).toBe("ESRCH");
+});
+
+test("the captures check gives the screenshots a new folder outside the repository, names it in its result, and keeps it", async () => {
+  const context = checkContext();
+  const printed: string[] = [];
+  const results = await runChecks(
+    plan(modified("apps/web/src/main.tsx"), formalPaths),
+    options("--only", "captures"),
+    async (id) =>
+      id === "captures"
+        ? checkCaptures(context, [
+            [
+              process.execPath,
+              "--eval",
+              `const { writeFileSync } = process.getBuiltinModule("node:fs");
+writeFileSync(process.env.RESOLAY_CAPTURES_DIR + "/index.html", "<!doctype html>");`,
+            ],
+          ])
+        : { outcome: "passed", output: "" },
+    (text) => printed.push(text),
+  );
+  const captures = results.find(({ id }) => id === "captures");
+  const [, folder = ""] =
+    captures?.reason?.match(/the screenshots are in (.+)$/) ?? [];
+  onTestFinished(() => rmSync(folder, { recursive: true, force: true }));
+  expect(captures?.status).toBe("passed");
+  expect(captures?.reason).toBe(`the screenshots are in ${folder}`);
+  expect(folder.startsWith(join(tmpdir(), "resolay-preflight-captures-"))).toBe(
+    true,
+  );
+  expect(folder.startsWith(context.scratch)).toBe(false);
+  expect(readFileSync(join(folder, "index.html"), "utf8")).toBe(
+    "<!doctype html>",
+  );
+  expect(printed.join("")).toContain(
+    `captures: the screenshots are in ${folder}\n`,
+  );
+  expect(renderTable(results)).toContain(`the screenshots are in ${folder}`);
+});
+
+test("an interrupted run removes the screenshot folder of its captures check", {
+  timeout: 30_000,
+}, async () => {
+  let reported = (_folder: string) => {};
+  const folderNamed = new Promise<string>((done) => {
+    reported = done;
+  });
+  const context: Context = {
+    ...checkContext(),
+    verbose: true,
+    echo: (text) => {
+      const [folder] = text.match(/\S*resolay-preflight-captures-\w+/) ?? [];
+      if (folder !== undefined) reported(folder);
+    },
+  };
+  const captured = checkCaptures(context, [
+    [
+      process.execPath,
+      "--eval",
+      "console.log(process.env.RESOLAY_CAPTURES_DIR); setInterval(() => {}, 1000);",
+    ],
+  ]);
+  const folder = await folderNamed;
+  onTestFinished(() => rmSync(folder, { recursive: true, force: true }));
+  expect(existsSync(folder)).toBe(true);
+  await stopRun(context, "SIGINT", 300);
+  await captured;
+  expect(existsSync(folder)).toBe(false);
+  expect(existsSync(context.scratch)).toBe(false);
 });
 
 function preflightTemporaryDirectories(): string[] {

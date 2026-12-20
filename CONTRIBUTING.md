@@ -68,6 +68,8 @@ While you plan a change, run `pnpm preflight --plan <file>...` to list the check
 
 `pnpm preflight` exits with 0 when every selected check ran and passed, 1 when a check failed, 2 on a usage error, and 3 when nothing failed but a selected check did not run. CI still runs every check on every pull request.
 
+The docs and build checks write the same git-ignored build output as running those commands by hand.
+
 The comment lint allows two directives: `@ts-expect-error` with a reason, and `biome-ignore`.
 
 ## Pull requests

@@ -41,10 +41,15 @@ const builtApp = {
   because: "the browser tests serve the built app",
 } as const;
 
-const browserRun = (browser: string) => [
+const pnpmIn = (workspacePackage: string) => [
   "pnpm",
   "--filter",
-  "@resolay/web",
+  workspacePackage,
+  "--fail-if-no-match",
+];
+
+const browserRun = (browser: string) => [
+  ...pnpmIn("@resolay/web"),
   "exec",
   "playwright",
   "test",
@@ -52,10 +57,12 @@ const browserRun = (browser: string) => [
   browser,
 ];
 
+const productSources = ["apps/server/src/**", "apps/web/**", "packages/**"];
 const migrationFiles = "apps/server/drizzle/**";
 const browserSetup = "scripts/install-browsers-without-root.sh";
 const failureArtifacts = "apps/web/scripts/failure-artifacts.ts";
 const agentRuns = [
+  ...productSources,
   "scripts/agent-*.ts",
   "scripts/agent-*.sh",
   "docker/compose.yaml",
@@ -95,7 +102,7 @@ export const checks: Record<CheckId, Check> = {
       "git diff --exit-code packages/schema/openapi.json",
       'test -z "$(git status --porcelain -- packages/schema/openapi.json)"',
     ],
-    local: [["pnpm", "--filter", "@resolay/schema", "openapi"]],
+    local: [[...pnpmIn("@resolay/schema"), "openapi"]],
     inputs: [
       "packages/schema/openapi.json",
       "packages/schema/src/write-openapi.ts",
@@ -108,7 +115,7 @@ export const checks: Record<CheckId, Check> = {
       "git diff --exit-code packages/mcp/tools.json",
       'test -z "$(git status --porcelain -- packages/mcp/tools.json)"',
     ],
-    local: [["pnpm", "--filter", "@resolay/mcp", "tools"]],
+    local: [[...pnpmIn("@resolay/mcp"), "tools"]],
     inputs: ["packages/mcp/tools.json", "packages/mcp/src/write-tools.ts"],
   },
   "api-check": {
@@ -144,13 +151,18 @@ export const checks: Record<CheckId, Check> = {
     cost: "heavy",
     ciCommands: ["pnpm e2e"],
     local: [["pnpm", "e2e"]],
-    inputs: [migrationFiles, browserSetup, failureArtifacts],
+    inputs: [
+      migrationFiles,
+      browserSetup,
+      failureArtifacts,
+      "scripts/authentik-checklist*.ts",
+    ],
     needs: builtApp,
   },
   captures: {
     cost: "heavy",
     ciCommands: ["pnpm --filter @resolay/web captures"],
-    local: [["pnpm", "--filter", "@resolay/web", "captures"]],
+    local: [[...pnpmIn("@resolay/web"), "captures"]],
     inputs: [migrationFiles, browserSetup],
     needs: builtApp,
   },
@@ -190,6 +202,7 @@ export const checks: Record<CheckId, Check> = {
       "bash scripts/upgrade-test.sh",
     ],
     inputs: [
+      ...productSources,
       "docker/**",
       ".dockerignore",
       migrationFiles,
@@ -205,7 +218,12 @@ export const checks: Record<CheckId, Check> = {
     cost: "ci-only",
     ciCommands: ["scripts/compose-smoke.sh"],
     local: [],
-    inputs: ["scripts/compose-smoke.sh", "docker/**", ".dockerignore"],
+    inputs: [
+      ...productSources,
+      "scripts/compose-smoke.sh",
+      "docker/**",
+      ".dockerignore",
+    ],
   },
   "agent-e2e": {
     cost: "ci-only",
@@ -316,30 +334,28 @@ const ciOnlyChecks: CheckId[] = [
 ];
 const markdownLinks = "scripts/markdown-links.test.ts";
 
-export const crossCutting: Area = {
-  paths: [
-    "**/package.json",
-    "pnpm-lock.yaml",
-    "pnpm-workspace.yaml",
-    "**/tsconfig*.json",
-    "biome.json",
-    "**/vitest.config.ts",
-    ".nvmrc",
-    "test/**",
-    "**/test/*.setup.ts",
-    "**/test/*.global.ts",
-    "apps/server/test/database*.ts",
-    "apps/server/test/connection-*.ts",
-    "apps/web/playwright.config.ts",
-    "apps/web/e2e/global-*.ts",
-    "apps/web/e2e/*.setup.ts",
-    "apps/web/e2e/test.ts",
-    "apps/web/e2e/instance.ts",
-    "apps/web/e2e/start-instance.ts",
-  ],
-  except: ["**/*.test.ts"],
-  checks: [],
-};
+export const crossCutting: Area[] = [
+  {
+    paths: [
+      "**/package.json",
+      "pnpm-lock.yaml",
+      "pnpm-workspace.yaml",
+      "**/tsconfig*.json",
+      "biome.json",
+      "**/vitest.config.ts",
+      ".nvmrc",
+      "test/**",
+      "**/test/*.setup.ts",
+      "**/test/*.global.ts",
+      "apps/server/test/database*.ts",
+      "apps/server/test/connection-*.ts",
+      "apps/web/playwright.config.ts",
+    ],
+    except: ["**/*.test.ts"],
+    checks: [],
+  },
+  { paths: ["apps/web/e2e/**"], except: ["**/*.spec.ts"], checks: [] },
+];
 
 export const everyPath: Area[] = [
   { paths: ["**"], checks: ["lint"] },
@@ -442,7 +458,7 @@ export const areas: Area[] = [
   },
   {
     paths: ["packages/mcp/**"],
-    checks: [...generatedFiles, "tests"],
+    checks: [...generatedFiles, "tests", ...browserChecks],
     tests: {
       projects: ["@resolay/mcp", "@resolay/server"],
       related: true,
@@ -451,7 +467,7 @@ export const areas: Area[] = [
   },
   {
     paths: ["packages/cli/**"],
-    checks: ["tests"],
+    checks: ["tests", ...browserChecks],
     tests: {
       projects: ["@resolay/server"],
       related: true,
@@ -553,6 +569,10 @@ export function inArea(path: string, area: Area): boolean {
   return matchesAny(path, area.paths) && !matchesAny(path, area.except ?? []);
 }
 
+export function isCrossCutting(path: string): boolean {
+  return crossCutting.some((area) => inArea(path, area));
+}
+
 export function matchesWorkflowPaths(
   path: string,
   globs: readonly string[],
@@ -582,6 +602,19 @@ export function formalPullRequestPaths(root: string): string[] {
   return paths;
 }
 
+export type FormalPaths = readonly string[] | { unreadable: string };
+
+export function readFormalPaths(root: string): FormalPaths {
+  try {
+    return formalPullRequestPaths(root);
+  } catch (error) {
+    const cause = error instanceof Error ? error.message : String(error);
+    return {
+      unreadable: `every path selects formal, because ${formalWorkflow} could not be read: ${cause}`,
+    };
+  }
+}
+
 export type ChangeKind = "added" | "modified" | "deleted" | "renamed";
 
 export type Change = { path: string; kind: ChangeKind };
@@ -604,7 +637,7 @@ const specThatPnpmE2eRuns =
 
 export function plan(
   changes: readonly Change[],
-  formalPaths: readonly string[],
+  formalPaths: FormalPaths,
 ): Plan {
   const selected = new Map<CheckId, Set<string>>();
   const select = (id: CheckId, why: string) => {
@@ -616,10 +649,13 @@ export function plan(
   const projects = new Set<Project>();
   const related = new Set<string>();
   const somethingDeleted = changes.some(({ kind }) => kind === "deleted");
+  if ("unreadable" in formalPaths && changes.length > 0) {
+    select("formal", formalPaths.unreadable);
+  }
 
   for (const { path, kind } of changes) {
     const matched = areas.filter((area) => inArea(path, area));
-    if (inArea(path, crossCutting) || matched.length === 0) {
+    if (isCrossCutting(path) || matched.length === 0) {
       everything.push(path);
       for (const id of checkOrder) select(id, path);
     }
@@ -639,7 +675,12 @@ export function plan(
       if (editedSource) related.add(path);
       else for (const project of rule.projects) projects.add(project);
     }
-    if (matchesWorkflowPaths(path, formalPaths)) select("formal", path);
+    if (
+      "unreadable" in formalPaths ||
+      matchesWorkflowPaths(path, formalPaths)
+    ) {
+      select("formal", path);
+    }
   }
 
   for (const id of checkOrder) {

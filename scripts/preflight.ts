@@ -23,12 +23,11 @@ import {
   type Cost,
   checkOrder,
   checks,
-  crossCutting,
-  formalPullRequestPaths,
-  inArea,
+  isCrossCutting,
   type Plan,
   plan,
   planForUnknownChange,
+  readFormalPaths,
   vitestOptions,
 } from "./preflight-rules.ts";
 
@@ -213,18 +212,19 @@ export function collectChangeSet(
   env: NodeJS.ProcessEnv = process.env,
 ): ChangeSet {
   const git = gitIn(root, env);
-  const ref = base ?? "origin/main";
+  const ref = base ?? "refs/remotes/origin/main";
+  const name = base ?? "origin/main";
   if (git("rev-parse", "--verify", "--quiet", `${ref}^{commit}`).status !== 0) {
     return {
       source: "unknown",
-      reason: `no commit to compare with, ${ref} did not resolve${base === undefined ? "; run git fetch origin main or pass --base <ref>" : ""}`,
+      reason: `no commit to compare with, ${name} did not resolve${base === undefined ? "; run git fetch origin main or pass --base <ref>" : ""}`,
     };
   }
   const committed = git("diff", "--name-status", "-M", "-z", `${ref}...HEAD`);
   if (committed.status !== 0) {
     return {
       source: "unknown",
-      reason: `git diff ${ref}...HEAD failed: ${committed.stderr.trim()}`,
+      reason: `git diff ${name}...HEAD failed: ${committed.stderr.trim()}`,
     };
   }
   const output = (...args: string[]) => {
@@ -240,7 +240,7 @@ export function collectChangeSet(
     .map((path): Change => ({ path, kind: "added" }));
   return {
     source: "git",
-    base: ref,
+    base: name,
     behind: Number(output("rev-list", "--count", `HEAD..${ref}`).trim()),
     changes: mergeChanges([
       ...parseNameStatus(committed.stdout),
@@ -427,9 +427,7 @@ export async function runChecks(
     if (status === "failed" && !options.verbose && run.output !== "") {
       print(run.output.endsWith("\n") ? run.output : `${run.output}\n`);
     }
-    if (status !== "passed" && reason !== undefined) {
-      print(`${id}: ${reason}\n`);
-    }
+    if (reason !== undefined) print(`${id}: ${reason}\n`);
     results.push({
       id,
       cost,
@@ -510,8 +508,8 @@ function describeChangeSet(changeSet: ChangeSet): string {
 }
 
 function everythingLine(paths: readonly string[]): string {
-  const shared = paths.filter((path) => inArea(path, crossCutting));
-  const unmatched = paths.filter((path) => !inArea(path, crossCutting));
+  const shared = paths.filter(isCrossCutting);
+  const unmatched = paths.filter((path) => !isCrossCutting(path));
   const causes = [
     ...(shared.length === 0
       ? []
@@ -629,6 +627,7 @@ export type Context = {
   echo: (text: string) => void;
   children: Set<ChildProcess>;
   stopping: boolean;
+  removedWhenStopped: Set<string>;
 };
 
 type Exit = {
@@ -642,6 +641,7 @@ function runCommand(
   argv: readonly string[],
   cwd: string,
   context: Context,
+  env = context.env,
 ): Promise<Exit> {
   if (context.stopping) return new Promise<Exit>(() => {});
   const [command = "", ...args] = argv;
@@ -654,11 +654,12 @@ function runCommand(
   return new Promise((done) => {
     const child = spawn(command, args, {
       cwd,
-      env: context.env,
+      env,
       detached: true,
       stdio: ["ignore", "pipe", "pipe"],
     });
     context.children.add(child);
+    let started = false;
     let output = "";
     const take = (chunk: string) => {
       output += chunk;
@@ -666,7 +667,11 @@ function runCommand(
     };
     child.stdout.setEncoding("utf8").on("data", take);
     child.stderr.setEncoding("utf8").on("data", take);
+    child.on("spawn", () => {
+      started = true;
+    });
     child.on("error", (startError) => {
+      if (started) return;
       context.children.delete(child);
       done({ code: null, signal: null, output, startError });
     });
@@ -683,7 +688,7 @@ function runOf(argv: readonly string[], exit: Exit): CheckRun {
   const command = commandLine(argv);
   if (startError !== undefined) {
     return {
-      outcome: startError.code === "ENOENT" ? "unavailable" : "failed",
+      outcome: "unavailable",
       output,
       reason: `${command} could not start: ${startError.message}`,
     };
@@ -698,10 +703,11 @@ function runOf(argv: readonly string[], exit: Exit): CheckRun {
 export async function runCommands(
   commands: readonly string[][],
   context: Context,
+  env = context.env,
 ): Promise<CheckRun> {
   const runs: CheckRun[] = [];
   for (const argv of commands) {
-    runs.push(runOf(argv, await runCommand(argv, context.root, context)));
+    runs.push(runOf(argv, await runCommand(argv, context.root, context, env)));
   }
   const worst = (["failed", "unavailable"] as const).find((outcome) =>
     runs.some((run) => run.outcome === outcome),
@@ -795,18 +801,29 @@ function differences(
     });
 }
 
-const migrationsFolder = "apps/server/drizzle";
 const noSchemaChange = "No schema changes, nothing to migrate";
 
-export function migrationConfigSource(server: string, out: string): string {
-  const serverConfig = pathToFileURL(join(server, "drizzle.config.ts")).href;
+function migrationConfigSource(
+  serverConfig: string,
+  server: string,
+  out: string,
+): string {
   return [
     `import { resolve } from "node:path";`,
-    `import config from ${JSON.stringify(serverConfig)};`,
+    `import config from ${JSON.stringify(pathToFileURL(serverConfig).href)};`,
     `const schema = [config.schema].flat().map((path) => resolve(${JSON.stringify(server)}, path));`,
     `export default { ...config, out: ${JSON.stringify(out)}, schema };`,
     "",
   ].join("\n");
+}
+
+async function configuredHistory(
+  server: string,
+  serverConfig: string,
+): Promise<string> {
+  const { default: config } = await import(pathToFileURL(serverConfig).href);
+  const out: unknown = config?.out;
+  return resolve(server, typeof out === "string" ? out : "drizzle");
 }
 
 function isInside(parent: string, path: string): boolean {
@@ -827,12 +844,17 @@ function hasSymbolicLink(directory: string): boolean {
 
 export async function checkMigrations(
   context: Context,
-  migrations = join(context.root, migrationsFolder),
+  server = join(context.root, "apps/server"),
+  serverConfig = join(server, "drizzle.config.ts"),
 ): Promise<CheckRun> {
-  const server = realpathSync(join(context.root, "apps/server"));
+  const history = await configuredHistory(server, serverConfig);
+  const shown = isInside(context.root, history)
+    ? relative(context.root, history)
+    : history;
+  const drizzleKitHome = realpathSync(join(context.root, "apps/server"));
   const scratch = realpathSync(context.scratch);
   const generated = join(scratch, "drizzle");
-  cpSync(migrations, generated, { recursive: true, dereference: true });
+  cpSync(history, generated, { recursive: true, dereference: true });
   if (
     !isInside(scratch, realpathSync(generated)) ||
     hasSymbolicLink(generated)
@@ -840,25 +862,29 @@ export async function checkMigrations(
     return {
       outcome: "unavailable",
       output: "",
-      reason: `the copy of ${migrationsFolder} in ${scratch} holds a symbolic link, so drizzle-kit could write outside it`,
+      reason: `the copy of ${shown} in ${scratch} holds a symbolic link, so drizzle-kit could write outside it`,
     };
   }
   const config = join(scratch, "drizzle.config.mjs");
   writeFileSync(
     config,
-    migrationConfigSource(server, relative(server, generated)),
+    migrationConfigSource(
+      serverConfig,
+      server,
+      relative(drizzleKitHome, generated),
+    ),
   );
   const copied = filesIn(generated);
   const argv = ["pnpm", "exec", "drizzle-kit", "generate", "--config", config];
-  const run = runOf(argv, await runCommand(argv, server, context));
+  const run = runOf(argv, await runCommand(argv, drizzleKitHome, context));
   if (run.outcome === "unavailable") return run;
   const drift = differences(copied, filesIn(generated));
   if (drift.length > 0) {
     const fix = checks.migrations.ciCommands[0];
     return {
       outcome: "failed",
-      output: `${run.output}drizzle-kit would change ${migrationsFolder}:\n${drift.map((line) => `  ${line}\n`).join("")}Fix: ${fix}\n`,
-      reason: `${migrationsFolder} does not match the database schema. Run ${fix} and commit the new migration.`,
+      output: `${run.output}drizzle-kit would change ${shown}:\n${drift.map((line) => `  ${line}\n`).join("")}Fix: ${fix}\n`,
+      reason: `${shown} does not match the database schema. Run ${fix} and commit the new migration.`,
     };
   }
   if (run.outcome === "passed" && run.output.includes(noSchemaChange)) {
@@ -906,7 +932,24 @@ export async function checkApi(context: Context): Promise<CheckRun> {
   return runCommands(checks["api-check"].local, context);
 }
 
-function checkRunner(
+export async function checkCaptures(
+  context: Context,
+  commands = checks.captures.local,
+): Promise<CheckRun> {
+  const folder = mkdtempSync(join(tmpdir(), "resolay-preflight-captures-"));
+  context.removedWhenStopped.add(folder);
+  const run = await runCommands(commands, context, {
+    ...context.env,
+    RESOLAY_CAPTURES_DIR: folder,
+  });
+  const where = `the screenshots are in ${folder}`;
+  return {
+    ...run,
+    reason: run.reason === undefined ? where : `${run.reason}; ${where}`,
+  };
+}
+
+export function checkRunner(
   selection: Plan,
   context: Context,
   exists: (path: string) => boolean,
@@ -917,6 +960,7 @@ function checkRunner(
     }
     if (id === "migrations") return checkMigrations(context);
     if (id === "api-check") return checkApi(context);
+    if (id === "captures") return checkCaptures(context);
     const commands = commandsFor(id, selection, exists);
     const run = await runCommands(commands, context);
     const onlyRelated = commands.length === 1 && commands[0]?.[3] === "related";
@@ -935,12 +979,22 @@ function checkRunner(
 
 const noAffectedTests = "No affected test files found";
 
-function signalGroup(child: ChildProcess, signal: NodeJS.Signals): void {
-  if (child.pid === undefined) return;
+function signalGroup(group: number, signal: NodeJS.Signals | 0): boolean {
   try {
-    process.kill(-child.pid, signal);
+    process.kill(-group, signal);
+    return true;
   } catch {
-    child.kill(signal);
+    return false;
+  }
+}
+
+async function untilEmpty(groups: number[], graceMs: number): Promise<void> {
+  const deadline = performance.now() + graceMs;
+  while (
+    groups.some((group) => signalGroup(group, 0)) &&
+    performance.now() < deadline
+  ) {
+    await delay(20);
   }
 }
 
@@ -949,25 +1003,27 @@ export async function stopChildren(
   signal: NodeJS.Signals,
   graceMs: number,
 ): Promise<void> {
-  const open = new Set(children);
-  const closed = Promise.all(
-    [...open].map(
-      (child) =>
-        new Promise<void>((done) =>
-          child.once("close", () => {
-            open.delete(child);
-            done();
-          }),
-        ),
-    ),
+  const groups = [...children].flatMap(({ pid }) =>
+    pid === undefined ? [] : [pid],
   );
-  const settled = () =>
-    Promise.race([closed, delay(graceMs, undefined, { ref: false })]);
-  for (const child of open) signalGroup(child, signal);
-  await settled();
-  if (open.size === 0) return;
-  for (const child of open) signalGroup(child, "SIGKILL");
-  await settled();
+  for (const group of groups) signalGroup(group, signal);
+  await untilEmpty(groups, graceMs);
+  const outlasting = groups.filter((group) => signalGroup(group, 0));
+  for (const group of outlasting) signalGroup(group, "SIGKILL");
+  await untilEmpty(outlasting, graceMs);
+}
+
+export async function stopRun(
+  context: Context,
+  signal: NodeJS.Signals,
+  graceMs: number,
+): Promise<void> {
+  const again = context.stopping;
+  context.stopping = true;
+  await stopChildren(context.children, again ? "SIGKILL" : signal, graceMs);
+  for (const folder of context.removedWhenStopped) {
+    rmSync(folder, { recursive: true, force: true });
+  }
 }
 
 const stopGraceMs = 5000;
@@ -1005,7 +1061,7 @@ async function main(): Promise<void> {
   const selection =
     changeSet.source === "unknown"
       ? planForUnknownChange(changeSet.reason)
-      : plan(changeSet.changes, formalPullRequestPaths(root));
+      : plan(changeSet.changes, readFormalPaths(root));
   const echo = (text: string) => {
     (parsed.json ? process.stderr : process.stdout).write(text);
   };
@@ -1038,17 +1094,11 @@ async function main(): Promise<void> {
     echo,
     children: new Set(),
     stopping: false,
+    removedWhenStopped: new Set([scratch]),
   };
   for (const [signal, code] of Object.entries(signalExitCodes)) {
     process.on(signal, async () => {
-      const again = context.stopping;
-      context.stopping = true;
-      await stopChildren(
-        context.children,
-        again ? "SIGKILL" : (signal as NodeJS.Signals),
-        stopGraceMs,
-      );
-      rmSync(scratch, { recursive: true, force: true });
+      await stopRun(context, signal as NodeJS.Signals, stopGraceMs);
       process.exit(code);
     });
   }
