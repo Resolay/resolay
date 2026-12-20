@@ -77,6 +77,7 @@ function resolveLink(
   identityOwner: Account | null,
 ): Resolution {
   if (caller.breakGlass) return deny("password-only", caller);
+  if (!caller.active) return deny("deactivated", caller);
   if (identityOwner && identityOwner.id !== caller.id) {
     return deny("identity-in-use", caller);
   }

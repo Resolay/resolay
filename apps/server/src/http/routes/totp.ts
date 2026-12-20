@@ -80,11 +80,11 @@ async function lockedBreakGlass(
   tx: Transaction,
   userId: string,
 ): Promise<boolean> {
+  await lockUserAccount(tx, userId, "change");
   const [account] = await tx
     .select({ breakGlass: appUser.breakGlass })
     .from(appUser)
-    .where(eq(appUser.actorId, userId))
-    .for("no key update");
+    .where(eq(appUser.actorId, userId));
   return account?.breakGlass ?? false;
 }
 
@@ -335,7 +335,7 @@ export function registerTotpRoutes(
       detail: {},
     };
     const outcome = await db.transaction(async (tx) => {
-      await lockUserAccount(tx, userId);
+      await lockUserAccount(tx, userId, "change");
       const enrolled = await lockEnrolledTotp(tx, userId);
       if (!enrolled) return { outcome: "invalid" } as const;
       const check = await checkCode(tx, attempt, client, enrolled, code, [

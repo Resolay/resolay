@@ -24,7 +24,7 @@ import { turnOffTotp } from "../auth/totp.ts";
 import type { Config } from "../config.ts";
 import { type Database, database, type Transaction } from "../db/client.ts";
 import { deactivateActor } from "../db/deactivation.ts";
-import { lockUserAccount } from "../db/locks.ts";
+import { lockUserAccount, lockUserAccounts } from "../db/locks.ts";
 import { appUser, userIdentity } from "../db/schema.ts";
 import {
   type CreateUserResult,
@@ -290,24 +290,39 @@ async function breakGlass(
   ]);
 }
 
-async function lockAccountByEmail(
-  tx: Transaction,
-  email: Email,
-  strength: "no key update" | "update" = "no key update",
-) {
-  const matching = tx
+async function lockAccountByEmail(tx: Transaction, email: Email) {
+  const [owner] = await tx
     .select({ id: appUser.actorId })
     .from(appUser)
     .where(eq(appUser.email, email));
-  const [owner] = await (strength === "update"
-    ? matching.for("update")
-    : matching);
   if (!owner) return undefined;
-  if (strength === "no key update") await lockUserAccount(tx, owner.id);
+  await lockUserAccount(tx, owner.id, "change");
   const [account] = await usersQuery(tx).where(
     and(eq(appUser.actorId, owner.id), eq(appUser.email, email)),
   );
   return account;
+}
+
+async function lockBreakGlassTransfer(tx: Transaction, email: Email) {
+  const [target] = await tx
+    .select({ id: appUser.actorId })
+    .from(appUser)
+    .where(eq(appUser.email, email));
+  if (!target) {
+    return { target: undefined, previous: undefined, holderMoved: false };
+  }
+  const [holder] = await tx
+    .select({ id: appUser.actorId })
+    .from(appUser)
+    .where(eq(appUser.breakGlass, true));
+  const locked = [target.id, ...(holder ? [holder.id] : [])];
+  await lockUserAccounts(tx, locked, "key-change");
+  const [account] = await usersQuery(tx).where(
+    and(eq(appUser.actorId, target.id), eq(appUser.email, email)),
+  );
+  const [previous] = await usersQuery(tx).where(eq(appUser.breakGlass, true));
+  const holderMoved = previous !== undefined && !locked.includes(previous.id);
+  return { target: account, previous, holderMoved };
 }
 
 async function transferBreakGlass(db: Database, values: Values): Promise<void> {
@@ -316,8 +331,17 @@ async function transferBreakGlass(db: Database, values: Values): Promise<void> {
     db,
     async (tx) => {
       const refuse = (message: string) => ({ result: message, events: [] });
-      const target = await lockAccountByEmail(tx, email, "update");
+      const {
+        target,
+        previous: previousRow,
+        holderMoved,
+      } = await lockBreakGlassTransfer(tx, email);
       if (!target) return refuse(`No user has the email ${email}.`);
+      if (holderMoved) {
+        return refuse(
+          "The break-glass admin changed while this ran. Run the command again.",
+        );
+      }
       if (target.deactivatedAt) return refuse(`${email} is deactivated.`);
       const [withPassword] = await tx
         .select({ id: appUser.actorId })
@@ -340,9 +364,6 @@ async function transferBreakGlass(db: Database, values: Values): Promise<void> {
           `${email} has linked single sign-on identities, and the break-glass admin never signs in through single sign-on. Unlink them first.`,
         );
       }
-      const [previousRow] = await usersQuery(tx).where(
-        eq(appUser.breakGlass, true),
-      );
       const before = [previousRow, target].flatMap((row) =>
         row ? [toUser(row)] : [],
       );

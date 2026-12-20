@@ -17,7 +17,7 @@ export async function startSession(
   userId: string,
   client: ClientInfo,
 ): Promise<string> {
-  await lockUserAccount(tx, userId);
+  await lockUserAccount(tx, userId, "share");
   const [active] = await tx
     .select({ id: actor.id })
     .from(actor)
@@ -67,24 +67,39 @@ export function sessionHashOf(sessionId: string): string {
   return sha256(sessionId).toString("base64url");
 }
 
-export async function sessionIsHeldBy(
-  db: Queryable,
-  sessionHash: string,
-  userId: string,
-): Promise<boolean> {
-  const [row] = await db
-    .select({ userId: webSession.userId })
+function sessionHeldBy(db: Queryable, sessionHash: string, userId: string) {
+  return db
+    .select({ expiresAt: webSession.expiresAt })
     .from(webSession)
     .innerJoin(actor, eq(actor.id, webSession.userId))
     .where(
       and(
         eq(webSession.idHash, Buffer.from(sessionHash, "base64url")),
         eq(webSession.userId, userId),
-        liveSession,
+        gt(webSession.expiresAt, sql`clock_timestamp()`),
         isNull(actor.deactivatedAt),
       ),
     );
+}
+
+export async function sessionIsHeldBy(
+  db: Queryable,
+  sessionHash: string,
+  userId: string,
+): Promise<boolean> {
+  const [row] = await sessionHeldBy(db, sessionHash, userId);
   return row !== undefined;
+}
+
+export async function holdSessionOf(
+  tx: Transaction,
+  sessionHash: string,
+  userId: string,
+): Promise<Date | null> {
+  const [row] = await sessionHeldBy(tx, sessionHash, userId).for("share", {
+    of: webSession,
+  });
+  return row?.expiresAt ?? null;
 }
 
 export async function userOfSession(

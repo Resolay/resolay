@@ -204,6 +204,13 @@
       "when": 1797727182111,
       "tag": "0028_saml_metadata_revision",
       "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1797736107540,
+      "tag": "0029_sso_flow",
+      "breakpoints": true
     }
   ]
 }

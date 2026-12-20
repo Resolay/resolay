@@ -47,6 +47,7 @@ import {
   setUpWorkspace,
   type Workspace,
 } from "./fixtures.ts";
+import { identitiesOf } from "./sso-round-trip.ts";
 
 const slug = "corp";
 const acsPath = `/api/v1/auth/saml/${slug}/acs`;
@@ -1315,6 +1316,115 @@ describe("linking a SAML identity from Security & access", () => {
     expect(accepted.location).toBe(`${publicUrl.origin}${linkPath}`);
     return accepted;
   }
+
+  async function changeMetadata(workspace: SamlWorkspace, metadata: string) {
+    const updated = await send(
+      workspace.app,
+      "PATCH",
+      `/api/v1/admin/identity-providers/${workspace.providerId}`,
+      { as: workspace.admin, body: { config: { metadata } } },
+    );
+    expect(updated.status).toBe(200);
+  }
+
+  function expectFlowRefused(posted: Posted) {
+    expect(posted.status).toBe(400);
+    expect(posted.location).toBeNull();
+  }
+
+  test("a link whose provider changed its IdP entity ID after the response was accepted is refused, and links nothing", async () => {
+    const workspace = await workspaceWithSaml();
+    const mia = await addUser(workspace, "mia");
+    const accepted = await acceptedLink(workspace, mia.credentials);
+    const other = fakeSamlIdp(
+      { acsUrl, entityId: spEntityId },
+      "https://other-idp.example.test/saml",
+    );
+    await changeMetadata(workspace, other.metadata());
+    const response = await workspace.app.request(linkPath, {
+      headers: {
+        cookie: [
+          cookieOf(accepted.setCookie, samlLinkCookieName),
+          `${sessionCookieName}=${(mia.credentials as { sessionId: string }).sessionId}`,
+        ].join("; "),
+      },
+    });
+    expect(response.status).toBe(400);
+    const body = Problem.parse(await response.json());
+    expect(body.type).toBe("urn:resolay:problem:sso-flow-missing");
+    expect(body.detail).toMatch(/issuer changed/);
+    expect(await rowCount(workspace, "user_identity")).toBe(0);
+    expect(await lastAttempt(workspace)).toMatchObject({
+      action: "ssoLink",
+      outcome: "denied",
+      user_id: mia.id,
+      detail: { reason: "provider-changed" },
+    });
+  });
+
+  test("a link whose provider kept its IdP entity ID and rotated its certificate after the response was accepted still links", async () => {
+    const workspace = await workspaceWithSaml();
+    const mia = await addUser(workspace, "mia");
+    const accepted = await acceptedLink(workspace, mia.credentials);
+    await changeMetadata(workspace, workspace.idp.metadata(signingKey()));
+    const finished = await finishLink(workspace.app, accepted, mia.credentials);
+    expect(finished.location).toBe(
+      `${publicUrl.origin}/settings/account/security?link=${slug}&result=linked`,
+    );
+    expect(await identitiesOf(workspace, mia.credentials)).toMatchObject([
+      { subject: nora.nameId },
+    ]);
+  });
+
+  test("an accepted response links once: finishing it again is refused, also after the link was removed, and links nothing", async () => {
+    const workspace = await workspaceWithSaml();
+    const mia = await addUser(workspace, "mia");
+    const accepted = await acceptedLink(workspace, mia.credentials);
+    const first = await finishLink(workspace.app, accepted, mia.credentials);
+    expect(first.location).toBe(
+      `${publicUrl.origin}/settings/account/security?link=${slug}&result=linked`,
+    );
+    expectFlowRefused(
+      await finishLink(workspace.app, accepted, mia.credentials),
+    );
+    const [identity] = await identitiesOf(workspace, mia.credentials);
+    const unlinked = await send(
+      workspace.app,
+      "DELETE",
+      `/api/v1/me/identities/${identity?.id}`,
+      { as: mia.credentials },
+    );
+    expect(unlinked.status).toBe(204);
+    expectFlowRefused(
+      await finishLink(workspace.app, accepted, mia.credentials),
+    );
+    expect(await rowCount(workspace, "user_identity")).toBe(0);
+  });
+
+  test("an accepted response refused while its provider is disabled stays used after the provider is enabled again", async () => {
+    const workspace = await workspaceWithSaml();
+    const mia = await addUser(workspace, "mia");
+    const accepted = await acceptedLink(workspace, mia.credentials);
+    const setEnabled = async (enabled: boolean) => {
+      const sent = await send(
+        workspace.app,
+        "PATCH",
+        `/api/v1/admin/identity-providers/${workspace.providerId}`,
+        { as: workspace.admin, body: { enabled } },
+      );
+      expect(sent.status).toBe(200);
+    };
+    await setEnabled(false);
+    const refused = await finishLink(workspace.app, accepted, mia.credentials);
+    expect(refused.location).toBe(
+      `${publicUrl.origin}/settings/account/security?link=${slug}&result=provider-disabled`,
+    );
+    await setEnabled(true);
+    expectFlowRefused(
+      await finishLink(workspace.app, accepted, mia.credentials),
+    );
+    expect(await rowCount(workspace, "user_identity")).toBe(0);
+  });
 
   test("a link started in one session and finished with a different live session in the browser is refused and links nothing", async () => {
     const workspace = await workspaceWithSaml();

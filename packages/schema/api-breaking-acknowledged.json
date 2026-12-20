@@ -92,7 +92,7 @@
     "file": "packages/schema/openapi.json",
     "id": "request-parameter-max-length-set",
     "at": "GET /api/v1/auth/sso/{slug}/callback",
-    "text": "for the `path` request parameter `slug`, the maxLength was set to `63` [792794cc351f]",
+    "text": "for the `path` request parameter `slug`, the maxLength was set to `63` [1c018db59d5a]",
     "reason": "The provider slug already allowed at most 63 characters. The limit makes the existing rule explicit."
   },
   {
@@ -108,7 +108,7 @@
     "file": "packages/schema/openapi.json",
     "id": "request-parameter-max-length-set",
     "at": "POST /api/v1/me/identities/{slug}/link",
-    "text": "for the `path` request parameter `slug`, the maxLength was set to `63` [c2fceffdc9ab]",
+    "text": "for the `path` request parameter `slug`, the maxLength was set to `63` [b451ca7fe352]",
     "reason": "The provider slug already allowed at most 63 characters. The limit makes the existing rule explicit."
   },
   {
