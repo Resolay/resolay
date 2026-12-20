@@ -5,7 +5,7 @@ import {
   OpenAPIRegistry,
   OpenApiGeneratorV31,
 } from "@asteasolutions/zod-to-openapi";
-import type { z } from "@hono/zod-openapi";
+import { z } from "@hono/zod-openapi";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import {
   oasdiffIn,
@@ -94,5 +94,49 @@ test(
         text: expect.stringContaining("`data/items/role`"),
       }),
     ]);
+  },
+);
+
+test(
+  "the legacy subscription filter keeps its required fields when its generated extension is flattened",
+  comparingGeneratedResponses,
+  () => {
+    const filter = z
+      .strictObject({ projectIds: z.array(z.string()) })
+      .openapi("WebhookFilter");
+    const owner = { involvesOwner: z.boolean() };
+    const legacy = filter.extend(owner).openapi("SubscriptionFilter");
+    const current = z
+      .strictObject({
+        ...filter.shape,
+        ...owner,
+        teamIds: z.array(z.string()).optional(),
+      })
+      .openapi("SubscriptionFilter");
+    const before = document(legacy);
+    expect(before.components?.schemas?.SubscriptionFilter).toMatchObject({
+      allOf: [
+        { $ref: "#/components/schemas/WebhookFilter" },
+        { additionalProperties: false },
+      ],
+    });
+    expect(
+      openApiBreakingChanges(
+        before as never,
+        document(current) as never,
+        oasdiff,
+      ),
+    ).toEqual([]);
+    const withoutOwner = document(
+      current.omit({ involvesOwner: true }).openapi("SubscriptionFilter"),
+    );
+    expect(
+      openApiBreakingChanges(before as never, withoutOwner as never, oasdiff),
+    ).toContainEqual(
+      expect.objectContaining({
+        id: "response-required-property-removed",
+        text: expect.stringContaining("involvesOwner"),
+      }),
+    );
   },
 );

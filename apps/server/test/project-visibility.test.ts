@@ -262,12 +262,14 @@ describe("webhook project visibility and filter", () => {
     expect(hook.filter).toEqual({
       types: [],
       projectIds: [eng.id],
+      teamIds: [eng.id],
       involvesOwner: false,
     });
     const all = await subscribe(workspace, workspace.admin, wide.url);
     expect(all.filter).toEqual({
       types: [],
       projectIds: [],
+      teamIds: [],
       involvesOwner: false,
     });
     await addUser(workspace, "mia");

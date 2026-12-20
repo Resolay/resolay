@@ -7,7 +7,9 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import {
   CreateComment,
   CreateLabel,
-  CreateTask,
+  CreateLabelRequest,
+  CreateTaskInput,
+  CreateTaskRequest,
   createCommentRoute,
   createLabelRoute,
   createTaskRoute,
@@ -15,7 +17,9 @@ import {
   getActorRoute,
   getProjectRoute,
   getTaskRoute,
+  getTeamRoute,
   getWorkspaceRoute,
+  LabelScopeInput,
   listActorsRoute,
   listCommentsRoute,
   listLabelsRoute,
@@ -23,13 +27,17 @@ import {
   listProjectsRoute,
   listStatusesRoute,
   listTasksRoute,
+  listTeamsRoute,
   meRoute,
   type Scope,
   StatusId,
+  TaskListInput,
+  teamInput,
   UpdateComment,
   UpdateLabel,
   UpdateNotification,
-  UpdateTask,
+  UpdateTaskInput,
+  UpdateTaskRequest,
   updateCommentRoute,
   updateLabelRoute,
   updateNotificationRoute,
@@ -96,6 +104,8 @@ const toolScopes = {
   delete_comment: "comments:write",
   list_projects: "read",
   get_project: "read",
+  list_teams: "read",
+  get_team: "read",
   list_task_statuses: "read",
   get_task_status: "read",
   list_task_labels: "read",
@@ -160,7 +170,7 @@ export function createMcpServer(
     "list_tasks",
     {
       description: "List tasks that match the filters.",
-      inputSchema: listTasksRoute.request.query,
+      inputSchema: TaskListInput,
     },
     ({ open, blocked, archived, ...query }) =>
       answer(() =>
@@ -182,20 +192,20 @@ export function createMcpServer(
       inputSchema: z
         .strictObject({
           id: updateTaskRoute.request.params.shape.ref,
-          ...CreateTask.shape,
-          ...UpdateTask.shape,
+          ...CreateTaskInput.shape,
+          ...UpdateTaskInput.shape,
         })
         .partial(),
     },
     ({ id, ...fields }) => {
       if (id === undefined) {
-        const body = CreateTask.safeParse(fields);
+        const body = CreateTaskRequest.safeParse(fields);
         if (!body.success) return invalid(body.error);
         return answer(() =>
           client.request(createTaskRoute, { body: body.data }),
         );
       }
-      const body = UpdateTask.safeParse(fields);
+      const body = UpdateTaskRequest.safeParse(fields);
       if (!body.success) return invalid(body.error);
       return answer(() =>
         client.request(updateTaskRoute, {
@@ -266,7 +276,8 @@ export function createMcpServer(
   register(
     "list_projects",
     {
-      description: "List the projects you can see.",
+      description:
+        "Teams (named projects in API version 1). List the teams you can see.",
       inputSchema: listProjectsRoute.request.query,
     },
     (query) => answer(() => client.request(listProjectsRoute, { query })),
@@ -275,7 +286,8 @@ export function createMcpServer(
   register(
     "get_project",
     {
-      description: "Get a project by its key.",
+      description:
+        "Teams (named projects in API version 1). Get a team by its key.",
       inputSchema: z.object({
         query: getProjectRoute.request.params.shape.key,
       }),
@@ -285,33 +297,74 @@ export function createMcpServer(
   );
 
   register(
+    "list_teams",
+    {
+      description: "List the teams you can see.",
+      inputSchema: listTeamsRoute.request.query,
+    },
+    (query) => answer(() => client.request(listTeamsRoute, { query })),
+  );
+
+  register(
+    "get_team",
+    {
+      description: "Get a team by its key.",
+      inputSchema: z.object({ query: getTeamRoute.request.params.shape.key }),
+    },
+    ({ query }) =>
+      answer(() => client.request(getTeamRoute, { params: { key: query } })),
+  );
+
+  const teamKey = listStatusesRoute.request.params.shape.key;
+  const StatusScopeInput = z.object({
+    project: teamKey.optional(),
+    team: teamKey.optional(),
+  });
+  const StatusScope = teamInput(
+    StatusScopeInput.transform(({ project, team }, context) => {
+      const key = team ?? project;
+      if (key !== undefined) return key;
+      context.addIssue({
+        code: "custom",
+        path: ["project"],
+        message: "Provide team or project.",
+      });
+      return z.NEVER;
+    }),
+    "project",
+    "team",
+  );
+
+  register(
     "list_task_statuses",
     {
-      description: "List a project's task statuses in order.",
-      inputSchema: z.object({
-        project: listStatusesRoute.request.params.shape.key,
-      }),
+      description: "List a team's task statuses in order.",
+      inputSchema: StatusScopeInput,
     },
-    ({ project }) =>
-      answer(() =>
-        client.request(listStatusesRoute, { params: { key: project } }),
-      ),
+    (scope) => {
+      const key = StatusScope.safeParse(scope);
+      if (!key.success) return invalid(key.error);
+      return answer(() =>
+        client.request(listStatusesRoute, { params: { key: key.data } }),
+      );
+    },
   );
 
   register(
     "get_task_status",
     {
-      description: "Get a project's task status by its ID or name.",
-      inputSchema: z.object({
-        project: listStatusesRoute.request.params.shape.key,
+      description: "Get a team's task status by its ID or name.",
+      inputSchema: StatusScopeInput.extend({
         id: StatusId.optional(),
         name: z.string().optional(),
       }),
     },
-    async ({ project, id, name }) => {
+    async ({ id, name, ...scope }) => {
+      const key = StatusScope.safeParse(scope);
+      if (!key.success) return invalid(key.error);
       try {
         const { data } = await client.request(listStatusesRoute, {
-          params: { key: project },
+          params: { key: key.data },
         });
         const status = data.find(
           (each) => each.id === id || each.name === name,
@@ -327,8 +380,8 @@ export function createMcpServer(
     "list_task_labels",
     {
       description:
-        "List workspace-wide labels, and a project's labels when `project` is set.",
-      inputSchema: listLabelsRoute.request.query,
+        "List workspace-wide labels, and a team's labels when `team` or `project` is set.",
+      inputSchema: LabelScopeInput,
     },
     (query) => answer(() => client.request(listLabelsRoute, { query })),
   );
@@ -342,12 +395,13 @@ export function createMcpServer(
           id: updateLabelRoute.request.params.shape.id,
           ...UpdateLabel.omit({ replaceProjectLabels: true }).shape,
           projectId: CreateLabel.shape.projectId.unwrap(),
+          teamId: CreateLabel.shape.projectId.unwrap(),
         })
         .partial(),
     },
     ({ id, ...fields }) => {
       if (id === undefined) {
-        const body = CreateLabel.safeParse(fields);
+        const body = CreateLabelRequest.safeParse(fields);
         if (!body.success) return invalid(body.error);
         return answer(() =>
           client.request(createLabelRoute, { body: body.data }),

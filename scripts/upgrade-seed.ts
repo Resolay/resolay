@@ -732,7 +732,9 @@ const sections: Section[] = [
       const highestNumbers = new Map<string, number>();
       const create = async (
         as: SignedIn,
-        body: RequestOptions<typeof createTaskRoute>["body"],
+        body: RequestOptions<typeof createTaskRoute>["body"] & {
+          projectId: string;
+        },
       ) => {
         const result = await as.caller.call(createTaskRoute, { body });
         const number = numberAt(result, "task", "number");

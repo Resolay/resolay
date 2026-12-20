@@ -140,7 +140,11 @@ export async function summaries(
   return new Map(
     rows.map(({ key, number, ...row }) => [
       row.id,
-      { ...row, identifier: TaskIdentifier.parse(`${key}-${number}`) },
+      {
+        ...row,
+        teamId: row.projectId,
+        identifier: TaskIdentifier.parse(`${key}-${number}`),
+      },
     ]),
   );
 }

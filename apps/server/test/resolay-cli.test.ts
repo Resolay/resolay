@@ -73,7 +73,15 @@ describe("the resolay CLI", { timeout: 20_000 }, () => {
     onTestFinished(() => mcp.close());
 
     const { tools } = await mcp.listTools();
-    expect(tools).toHaveLength(18);
+    expect(tools).toHaveLength(20);
+    expect(tools.map(({ name }) => name)).toEqual(
+      expect.arrayContaining([
+        "list_projects",
+        "get_project",
+        "list_teams",
+        "get_team",
+      ]),
+    );
 
     const me = Me.parse(
       jsonOf(

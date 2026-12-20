@@ -273,6 +273,13 @@ function isOpenObjectWithProperties(
   );
 }
 
+function withoutAdditionalProperties({
+  additionalProperties: _additionalProperties,
+  ...fields
+}: JsonObject): JsonObject {
+  return fields;
+}
+
 function withObjectExtensionsInline(document: Json): Json {
   if (!isObject(document) || !isObject(document.components)) return document;
   const schemas = componentSchemasOf(document);
@@ -290,8 +297,7 @@ function withObjectExtensionsInline(document: Json): Json {
     if (
       !isObject(reference) ||
       typeof reference.$ref !== "string" ||
-      Object.keys(reference).length !== 1 ||
-      !isOpenObjectWithProperties(extension)
+      Object.keys(reference).length !== 1
     ) {
       return schema;
     }
@@ -308,22 +314,37 @@ function withObjectExtensionsInline(document: Json): Json {
       return schema;
     }
     const parent = inline(parentSchema, [...ancestors, name]);
+    const subscriptionFilterExtension =
+      ancestors[0] === "SubscriptionFilter" &&
+      ancestors.length === 1 &&
+      name === "WebhookFilter" &&
+      isObject(parent) &&
+      parent.additionalProperties === false &&
+      isObject(extension) &&
+      extension.additionalProperties === false;
+    const baseObject = subscriptionFilterExtension
+      ? withoutAdditionalProperties(parent)
+      : parent;
+    const extra = subscriptionFilterExtension
+      ? withoutAdditionalProperties(extension)
+      : extension;
     if (
-      !isOpenObjectWithProperties(parent) ||
-      Object.keys(extension.properties).some((key) =>
-        Object.hasOwn(parent.properties, key),
+      !isOpenObjectWithProperties(baseObject) ||
+      !isOpenObjectWithProperties(extra) ||
+      Object.keys(extra.properties).some((key) =>
+        Object.hasOwn(baseObject.properties, key),
       )
     ) {
       return schema;
     }
     const required = [
-      ...new Set([...(parent.required ?? []), ...(extension.required ?? [])]),
+      ...new Set([...(baseObject.required ?? []), ...(extra.required ?? [])]),
     ];
     return {
-      ...parent,
-      ...extension,
+      ...baseObject,
+      ...extra,
       ...annotations,
-      properties: { ...parent.properties, ...extension.properties },
+      properties: { ...baseObject.properties, ...extra.properties },
       ...(required.length > 0 ? { required } : {}),
     };
   }
@@ -1008,6 +1029,26 @@ function acceptNoCommonInput(a: Json, b: Json): boolean {
   const typesOfA = typesOf(a);
   const typesOfB = typesOf(b);
   if (typesOfA === undefined || typesOfB === undefined) return false;
+  const { properties: propertiesOfA } = a;
+  const { properties: propertiesOfB } = b;
+  if (
+    same(typesOfA, ["object"]) &&
+    same(typesOfB, ["object"]) &&
+    isObject(propertiesOfA) &&
+    isObject(propertiesOfB)
+  ) {
+    const requiredByB = new Set(namesIn(b.required));
+    return namesIn(a.required).some(
+      (name) =>
+        requiredByB.has(name) &&
+        Object.hasOwn(propertiesOfA, name) &&
+        Object.hasOwn(propertiesOfB, name) &&
+        acceptNoCommonInput(
+          propertiesOfA[name] ?? true,
+          propertiesOfB[name] ?? true,
+        ),
+    );
+  }
   const numeric = (types: Json[]) =>
     types.includes("integer") || types.includes("number");
   return (

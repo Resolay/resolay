@@ -22,6 +22,7 @@ type ViewScope = { viewType: ViewType; projectId: ProjectId | null };
 export function toViewPreferences(row: ViewPreferencesRow): ViewPreferences {
   return ViewPreferences.parse({
     ...row,
+    teamId: row.projectId,
     preferences: acceptedPreferences(row.viewType, row.preferences),
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),

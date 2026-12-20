@@ -3,7 +3,9 @@ import {
   type ActorKind,
   Event,
   type EventType,
+  type GraphNode,
   type ProjectId,
+  type ResolvedOrHiddenTask,
   type SubjectType,
   type TaskId,
 } from "@resolay/schema";
@@ -15,7 +17,7 @@ import {
   type Queryable,
   type Transaction,
 } from "../db/client.ts";
-import { withContexts } from "../db/context.ts";
+import { capContext, withContexts } from "../db/context.ts";
 import {
   actor,
   event,
@@ -49,8 +51,12 @@ export type NewEvent = DistributiveOmit<
 
 export type EventRow = typeof event.$inferSelect;
 
+function addTaskTeam(task: GraphNode | ResolvedOrHiddenTask): void {
+  if ("projectId" in task) task.teamId = task.projectId;
+}
+
 export function toEvent(row: EventRow): Event {
-  return Event.parse({
+  const answer = Event.parse({
     id: row.id,
     seq: row.seq,
     type: row.type,
@@ -59,9 +65,33 @@ export function toEvent(row: EventRow): Event {
     subject: { type: row.subjectType, id: row.subjectId },
     taskId: row.taskId,
     projectId: row.projectId,
+    teamId: row.projectId,
     schemaVersion: row.schemaVersion,
     data: row.data,
   });
+  const { data } = answer;
+  if ("object" in data && "projectId" in data.object) {
+    data.object.teamId = data.object.projectId;
+  }
+  if ("previous" in data && "projectId" in data.previous) {
+    data.previous.teamId = data.previous.projectId;
+  }
+  if ("blockers" in data) data.blockers.forEach(addTaskTeam);
+  if ("children" in data) data.children.forEach(addTaskTeam);
+  if (
+    "context" in data &&
+    data.context &&
+    data.context.task.teamId === undefined
+  ) {
+    const { task, graph } = data.context;
+    task.teamId = task.projectId;
+    if (graph.parent) addTaskTeam(graph.parent);
+    for (const nodes of [graph.children, graph.blockers, graph.blocking]) {
+      nodes.forEach(addTaskTeam);
+    }
+    capContext(data.context);
+  }
+  return answer;
 }
 
 async function taskHolders(

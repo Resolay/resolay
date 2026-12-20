@@ -67,6 +67,7 @@ export const ChatScope = z
     z.object({
       kind: z.literal("project"),
       projectId: ProjectId,
+      teamId: ProjectId.optional(),
       types: ChatEventTypes,
     }),
     z.object({

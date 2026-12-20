@@ -22,6 +22,9 @@ const callerFields = {
   scopes: z.array(Scope).openapi({
     description: "The scopes this request's credentials hold.",
   }),
+  teams: z.array(JoinedProject).optional().openapi({
+    description: "The teams the caller has joined.",
+  }),
   projects: z.array(JoinedProject).openapi({
     description: "The projects the caller has joined.",
   }),

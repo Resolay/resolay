@@ -69,11 +69,11 @@ type LabelGroupRow = typeof labelGroup.$inferSelect;
 type LabelRow = typeof label.$inferSelect;
 
 function toLabelGroup(row: LabelGroupRow): LabelGroup {
-  return LabelGroup.parse(row);
+  return LabelGroup.parse({ ...row, teamId: row.projectId });
 }
 
 function toLabel(row: LabelRow): Label {
-  return Label.parse(row);
+  return Label.parse({ ...row, teamId: row.projectId });
 }
 
 async function refusalFor(

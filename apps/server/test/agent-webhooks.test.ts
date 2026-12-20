@@ -253,6 +253,7 @@ describe("an agent's webhook", () => {
     expect(WebhookSubscription.parse(changed.body).filter).toEqual({
       types: ["task.*"],
       projectIds: [],
+      teamIds: [],
       involvesOwner: true,
     });
   });

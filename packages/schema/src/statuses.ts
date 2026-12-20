@@ -41,6 +41,7 @@ export const Status = z
   .object({
     id: StatusId,
     projectId: ProjectId,
+    teamId: ProjectId.optional(),
     name: z.string(),
     type: StatusType,
     color: Color,

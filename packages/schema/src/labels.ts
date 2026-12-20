@@ -8,6 +8,8 @@ import { PageQuery, page } from "./pagination.ts";
 import { problemResponse, validationResponse } from "./problem.ts";
 import { Color, ProjectId, ProjectKey } from "./projects.ts";
 
+import { teamInput } from "./team-input.ts";
+
 export const LabelGroupId = z
   .uuid()
   .brand<"LabelGroupId">()
@@ -24,6 +26,7 @@ export const LabelGroup = z
   .object({
     id: LabelGroupId,
     projectId: z.nullable(ProjectId).openapi({ description: scopeDescription }),
+    teamId: z.nullable(ProjectId).optional(),
     name: z.string(),
   })
   .openapi("LabelGroup", {
@@ -36,6 +39,7 @@ export const Label = z
     id: LabelId,
     groupId: z.nullable(LabelGroupId),
     projectId: z.nullable(ProjectId).openapi({ description: scopeDescription }),
+    teamId: z.nullable(ProjectId).optional(),
     name: z.string(),
     color: Color,
   })
@@ -76,6 +80,32 @@ export const CreateLabel = z
   .openapi("CreateLabel");
 export type CreateLabel = z.infer<typeof CreateLabel>;
 
+const TeamLabelScope = z.nullable(ProjectId).optional();
+
+const CreateLabelGroupRequest = teamInput(
+  z
+    .object({ ...CreateLabelGroup.shape, teamId: TeamLabelScope })
+    .transform(({ projectId, teamId, ...fields }) => ({
+      ...fields,
+      projectId: teamId === undefined ? projectId : teamId,
+    }))
+    .openapi("CreateLabelGroup"),
+  "projectId",
+  "teamId",
+);
+
+export const CreateLabelRequest = teamInput(
+  z
+    .object({ ...CreateLabel.shape, teamId: TeamLabelScope })
+    .transform(({ projectId, teamId, ...fields }) => ({
+      ...fields,
+      projectId: teamId === undefined ? projectId : teamId,
+    }))
+    .openapi("CreateLabel"),
+  "projectId",
+  "teamId",
+);
+
 export const UpdateLabel = z
   .strictObject({
     name: LabelName,
@@ -102,6 +132,19 @@ export const LabelScopeQuery = PageQuery.extend({
   }),
 });
 
+export const LabelScopeInput = LabelScopeQuery.extend({
+  team: ProjectKey.optional(),
+});
+
+const LabelScopeRequest = teamInput(
+  LabelScopeInput.overwrite(({ team, project, ...query }) => ({
+    ...query,
+    project: team ?? project,
+  })),
+  "project",
+  "team",
+);
+
 const json = <Schema extends z.ZodType>(schema: Schema) => ({
   content: { "application/json": { schema } },
 });
@@ -127,7 +170,7 @@ export const listLabelGroupsRoute = createRoute({
   path: "/api/v1/label-groups",
   operationId: "listLabelGroups",
   security: authenticated,
-  request: { query: LabelScopeQuery },
+  request: { query: LabelScopeRequest },
   responses: {
     200: {
       description:
@@ -146,7 +189,7 @@ export const createLabelGroupRoute = createRoute({
   path: "/api/v1/label-groups",
   operationId: "createLabelGroup",
   security: authenticated,
-  request: { body: { required: true, ...json(CreateLabelGroup) } },
+  request: { body: { required: true, ...json(CreateLabelGroupRequest) } },
   responses: {
     201: { description: "The label group.", ...json(LabelGroup) },
     400: validationResponse,
@@ -181,7 +224,7 @@ export const listLabelsRoute = createRoute({
   path: "/api/v1/labels",
   operationId: "listLabels",
   security: authenticated,
-  request: { query: LabelScopeQuery },
+  request: { query: LabelScopeRequest },
   responses: {
     200: {
       description:
@@ -200,7 +243,7 @@ export const createLabelRoute = createRoute({
   path: "/api/v1/labels",
   operationId: "createLabel",
   security: authenticated,
-  request: { body: { required: true, ...json(CreateLabel) } },
+  request: { body: { required: true, ...json(CreateLabelRequest) } },
   responses: {
     201: { description: "The label.", ...json(Label) },
     400: validationResponse,

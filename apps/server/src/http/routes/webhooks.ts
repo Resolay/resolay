@@ -51,7 +51,11 @@ type SubscriptionRow = typeof webhookSubscription.$inferSelect;
 export function toSubscription(row: SubscriptionRow): WebhookSubscription {
   return WebhookSubscription.parse({
     ...row,
-    filter: { ...row.filter, involvesOwner: row.ownerKind === "agent" },
+    filter: {
+      ...row.filter,
+      teamIds: row.filter.projectIds,
+      involvesOwner: row.ownerKind === "agent",
+    },
     createdAt: row.createdAt.toISOString(),
   });
 }

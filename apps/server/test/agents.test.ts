@@ -611,7 +611,7 @@ describe("agents in projects", () => {
     expect(await accessEvents(workspace, noah.credentials)).toEqual([]);
   });
 
-  test("GET /me for an agent lists the scopes of its token and the projects it has joined", async () => {
+  test("GET /me lists an agent’s token scopes and joined Teams under both names", async () => {
     const { workspace, mia, coder } = await team();
     const eng = await createProject(workspace, mia.credentials, "ENG");
     await createProject(workspace, mia.credentials, "OPS");
@@ -620,12 +620,14 @@ describe("agents in projects", () => {
       "read",
       "comments:write",
     ]);
+    const teams = [
+      { id: eng.id, key: "ENG", name: "ENG project", role: "member" },
+    ];
     expect(Me.parse((await me(workspace, token)).body)).toEqual({
       ...Agent.parse(coder),
       scopes: ["read", "comments:write"],
-      projects: [
-        { id: eng.id, key: "ENG", name: "ENG project", role: "member" },
-      ],
+      projects: teams,
+      teams,
     });
     const owner = Me.parse((await me(workspace, mia.credentials)).body);
     expect([owner.kind, owner.scopes, owner.projects.length]).toEqual([

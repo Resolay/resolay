@@ -58,7 +58,7 @@ export function toProjectSnapshot(row: ProjectRow): ProjectSnapshot {
 }
 
 export function toStatus(row: StatusRow): Status {
-  return Status.parse(row);
+  return Status.parse({ ...row, teamId: row.projectId });
 }
 
 const actorSummaryColumns = {

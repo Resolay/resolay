@@ -57,6 +57,10 @@ function answerHeaders(version: number, replayed: boolean) {
   return { ETag: etag(version), ...replayHeaders(replayed) };
 }
 
+function withTeamId<Snapshot extends Task>(task: Snapshot) {
+  return { ...task, teamId: task.projectId };
+}
+
 export function registerTaskRoutes(
   app: OpenAPIHono<AppEnv>,
   { db }: AppDependencies,
@@ -70,7 +74,7 @@ export function registerTaskRoutes(
         ? problem(c, "validation", { errors: page.errors })
         : problem(c, page.problem);
     }
-    return c.json(page, 200);
+    return c.json({ ...page, data: page.data.map(withTeamId) }, 200);
   });
 
   app.openapi(getTaskRoute, async (c) => {
@@ -81,7 +85,7 @@ export function registerTaskRoutes(
     if (!found) return problem(c, "not-found");
     const include = new Set(c.req.valid("query").include);
     const detail: TaskDetail = {
-      ...found,
+      ...withTeamId(found),
       ...(include.has("relay")
         ? { relay: await changeItemsOf(db, found.id, true) }
         : {}),
@@ -133,7 +137,11 @@ export function registerTaskRoutes(
       (write) => ({ status: 201, body: writeResult(write) }),
     );
     if (run.outcome !== "answered") return unanswered(c, run);
-    const body = TaskWriteResult.parse(run.response.body);
+    const stored = TaskWriteResult.parse(run.response.body);
+    const body = {
+      ...stored,
+      task: withTeamId(stored.task),
+    };
     return c.json(body, 201, answerHeaders(body.task.version, run.replayed));
   });
 
@@ -152,7 +160,11 @@ export function registerTaskRoutes(
       (write) => ({ status: 200, body: writeResult(write) }),
     );
     if (run.outcome !== "answered") return unanswered(c, run);
-    const body = TaskWriteResult.parse(run.response.body);
+    const stored = TaskWriteResult.parse(run.response.body);
+    const body = {
+      ...stored,
+      task: withTeamId(stored.task),
+    };
     return c.json(body, 200, answerHeaders(body.task.version, run.replayed));
   });
 
@@ -177,7 +189,8 @@ export function registerTaskRoutes(
         (task) => ({ status: 200, body: task }),
       );
       if (run.outcome !== "answered") return unanswered(c, run);
-      const body = Task.parse(run.response.body);
+      const stored = Task.parse(run.response.body);
+      const body = withTeamId(stored);
       return c.json(body, 200, answerHeaders(body.version, run.replayed));
     });
   }
