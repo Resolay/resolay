@@ -9,6 +9,7 @@ import {
   OidcClientId,
   type OidcScopes,
   type PresetId,
+  providerUrlMaxLength,
   type SamlAttributeMapping,
   type SamlEmailTrust,
   SamlMetadataInput,
@@ -30,13 +31,23 @@ function isUrlHostname(hostname: string): boolean {
   );
 }
 
+const applicationSlugMaxLength = 100;
+const applicationIssuerPath = "/application/o/";
+const applicationIssuerSuffix = "/";
+const applicationBaseUrlMaxLength =
+  providerUrlMaxLength -
+  applicationIssuerPath.length -
+  applicationSlugMaxLength -
+  applicationIssuerSuffix.length;
+
 const fieldKinds = {
   url: IssuerUrlInput,
+  applicationBaseUrl: IssuerUrlInput.max(applicationBaseUrlMaxLength),
   slug: z
     .string()
     .trim()
-    .max(100)
-    .regex(/^[a-z0-9][a-z0-9_-]{0,99}$/, {
+    .max(applicationSlugMaxLength)
+    .regex(/^[a-z0-9][a-z0-9_-]*$/, {
       error: "Use lowercase letters, digits, hyphens, or underscores.",
     }),
   hostname: z
@@ -57,7 +68,6 @@ const fieldKinds = {
   identifier: z
     .string()
     .trim()
-    .max(100)
     .regex(/^[A-Za-z0-9]{1,100}$/, {
       error: "Use up to 100 letters and digits.",
     }),
@@ -155,7 +165,7 @@ export const presets: Record<PresetId, Preset> = {
         name: "baseUrl",
         label: "Authentik URL",
         help: "The address Authentik answers on, such as https://auth.example.com.",
-        kind: "url",
+        kind: "applicationBaseUrl",
       },
       {
         name: "applicationSlug",
@@ -167,7 +177,7 @@ export const presets: Record<PresetId, Preset> = {
     ],
     toConfig: ({ baseUrl, applicationSlug, clientId, clientSecret }) => ({
       issuer: IssuerUrlInput.parse(
-        `${baseUrl.replace(/\/+$/, "")}/application/o/${applicationSlug}/`,
+        `${baseUrl.replace(/\/+$/, "")}${applicationIssuerPath}${applicationSlug}${applicationIssuerSuffix}`,
       ),
       clientId,
       clientSecret,

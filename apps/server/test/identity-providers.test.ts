@@ -200,6 +200,33 @@ describe("identity provider administration", () => {
     });
   });
 
+  test("the application preset accepts a 2048-character derived issuer and reports either field one character over its limit", async () => {
+    const workspace = await setUpWorkspace();
+    onTestFinished(() => closePool(workspace.pool));
+    const baseUrl = "https://203.0.113.10/".padEnd(1932, "x");
+    const applicationSlug = "a".repeat(100);
+    const body = {
+      ...authentik,
+      fields: { ...authentik.fields, baseUrl, applicationSlug },
+    };
+    const accepted = await createProvider(workspace, body);
+    expect(accepted.status, JSON.stringify(accepted.body)).toBe(201);
+    const issuer = OidcIdentityProvider.parse(accepted.body).config.issuer;
+    expect(issuer).toBe(`${baseUrl}/application/o/${applicationSlug}/`);
+    expect(issuer).toHaveLength(2048);
+
+    for (const name of ["baseUrl", "applicationSlug"] as const) {
+      const refused = await createProvider(workspace, {
+        ...body,
+        fields: { ...body.fields, [name]: `${body.fields[name]}x` },
+      });
+      expect(refused.status).toBe(400);
+      expect(ValidationProblem.parse(refused.body).errors).toEqual([
+        expect.objectContaining({ pointer: `/fields/${name}` }),
+      ]);
+    }
+  });
+
   test("OIDC presets accept 100-character application slugs and authorization server IDs and refuse 101 with 400", async () => {
     const workspace = await setUpWorkspace();
     onTestFinished(() => closePool(workspace.pool));

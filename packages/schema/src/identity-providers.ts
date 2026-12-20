@@ -48,7 +48,7 @@ export const IssuerUrl = z
   });
 export type IssuerUrl = z.infer<typeof IssuerUrl>;
 
-const providerUrlMaxLength = 2048;
+export const providerUrlMaxLength = 2048;
 export const IssuerUrlInput = IssuerUrl.max(providerUrlMaxLength).openapi(
   "IssuerUrlInput",
   { maxLength: providerUrlMaxLength },
