@@ -51,6 +51,20 @@ Both record `metadata.clientId`, the client's registered ID or the URL of its me
 
 The server also writes `oauthRevoke` when it ends a grant because the client presented a used refresh token outside its 30-minute repeat, a sign that someone else may hold a copy. That entry adds `metadata.reason`, `refresh-reuse`.
 
+### OAuth client administration
+
+| Type                         | Records                                                                                                           | Metadata                                                                                                                                   |
+| ---------------------------- | ----------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `oauthClientPolicyChange`    | An admin turned Only OAuth clients allowed by an admin on or off.                                                 | `registeredClientsOnly` with `from` and `to`, and on turning the mode off, `dynamicRegistrationResumes`.                                   |
+| `oauthClientDocumentApprove` | An admin approved an OAuth client's metadata document, or approved it again, for MCP sign-in.                     | `approvalId`, `clientId`, `name`, `redirectUris`, `previousRedirectUris` (null on first approval), `wasDisabled`, `grantsEnded`, `people`. |
+| `oauthClientDocumentDisable` | An admin disabled the approval of an OAuth client's metadata document, which ended every connection made with it. | `approvalId`, `clientId`, `name`, `grantsEnded`, `people`.                                                                                 |
+| `oauthClientRegister`        | An admin registered an OAuth client for MCP sign-in.                                                              | `clientId`, `name`, `redirectUris`, `tokenEndpointAuthMethod`.                                                                             |
+| `oauthClientDisable`         | An admin disabled an OAuth client, which ended every connection made with it.                                     | `clientId`, `name`, `grantsEnded`, `people`.                                                                                               |
+| `oauthClientEnable`          | An admin enabled an OAuth client again.                                                                           | `clientId`, `name`.                                                                                                                        |
+| `oauthClientSecretRotate`    | An admin replaced an OAuth client's secret.                                                                       | `clientId`, `name`.                                                                                                                        |
+
+The admin is the actor in each entry.
+
 ## Retention
 
 The API never lists entries older than 90 days (2,160 hours). A server running the `all` or `worker` role periodically deletes them. If every server runs the `api` role, expired entries remain in the database.

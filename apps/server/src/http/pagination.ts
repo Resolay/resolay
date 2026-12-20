@@ -13,14 +13,17 @@ export type PageStart =
   | { valid: true; after: string | null }
   | { valid: false; errors: ValidationIssue[] };
 
-export function decodeCursor(cursor: string | undefined): PageStart {
+export function decodeCursor(
+  cursor: string | undefined,
+  pattern?: RegExp,
+): PageStart {
   if (cursor === undefined) return { valid: true, after: null };
-  const parsed = CursorId.safeParse(
-    Buffer.from(cursor, "base64url").toString("utf8"),
-  );
-  return parsed.success &&
-    Buffer.from(parsed.data).toString("base64url") === cursor
-    ? { valid: true, after: parsed.data }
+  const decoded = Buffer.from(cursor, "base64url").toString("utf8");
+  const valid = pattern
+    ? pattern.test(decoded)
+    : CursorId.safeParse(decoded).success;
+  return valid && Buffer.from(decoded).toString("base64url") === cursor
+    ? { valid: true, after: decoded }
     : { valid: false, errors: [unknownCursor] };
 }
 
