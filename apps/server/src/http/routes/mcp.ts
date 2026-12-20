@@ -7,7 +7,12 @@ import {
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { isJsonContentType } from "@modelcontextprotocol/sdk/shared/mediaType.js";
 import { createMcpServer, writeTools } from "@resolay/mcp";
-import { type McpEndpoint, mcpReadOnlyRoute, mcpRoute } from "@resolay/schema";
+import {
+  type McpEndpoint,
+  mcpEndpoints,
+  mcpReadOnlyRoute,
+  mcpRoute,
+} from "@resolay/schema";
 import { createClient } from "@resolay/sdk";
 import type { Context } from "hono";
 import { z } from "zod";
@@ -19,17 +24,8 @@ import type { AppDependencies } from "../app.ts";
 import { type AppEnv, callerOfBearer } from "../caller.ts";
 import { problem } from "../problem.ts";
 
-const endpoints = [
-  { path: mcpRoute.path, readOnly: false },
-  { path: mcpReadOnlyRoute.path, readOnly: true },
-] as const;
-
 function challengeOf(publicUrl: URL, endpoint: McpEndpoint): string {
   return `Bearer realm="resolay", resource_metadata="${resourceMetadataUrl(publicUrl, endpoint)}", scope="${scopeChallengeOf(endpoint)}"`;
-}
-
-function insufficientScopeChallengeOf(publicUrl: URL): string {
-  return `Bearer error="insufficient_scope", scope="${scopeChallengeOf(mcpRoute.path)}", resource_metadata="${resourceMetadataUrl(publicUrl, mcpRoute.path)}"`;
 }
 
 const ToolCall = z.object({
@@ -111,10 +107,11 @@ export function registerMcpRoutes(
   app: OpenAPIHono<AppEnv>,
   { db, publicUrl }: AppDependencies,
 ): void {
-  const insufficientScopeChallenge = insufficientScopeChallengeOf(publicUrl);
-  for (const endpoint of endpoints) {
-    const challenge = challengeOf(publicUrl, endpoint.path);
-    app.all(endpoint.path, async (c) => {
+  const insufficientScopeChallenge = `Bearer error="insufficient_scope", scope="${scopeChallengeOf(mcpRoute.path)}", resource_metadata="${resourceMetadataUrl(publicUrl, mcpRoute.path)}"`;
+  for (const endpoint of mcpEndpoints) {
+    const readOnly = endpoint === mcpReadOnlyRoute.path;
+    const challenge = challengeOf(publicUrl, endpoint);
+    app.all(endpoint, async (c) => {
       if (c.req.method !== "POST") {
         return c.json(methodNotAllowed, 405, { allow: "POST" });
       }
@@ -126,14 +123,14 @@ export function registerMcpRoutes(
       if (authorization === undefined) {
         return unauthenticated(c, challenge);
       }
-      const caller = await callerOfBearer(db, authorization, endpoint.path);
+      const caller = await callerOfBearer(db, authorization, endpoint);
       if (!caller) {
         return unauthenticated(c, `${challenge}, error="invalid_token"`);
       }
       const body = await oneMessageOf(c);
       if ("refused" in body) return body.refused;
       if (
-        !endpoint.readOnly &&
+        !readOnly &&
         !caller.scopes.has("tasks:write") &&
         callsWriteTool(body.message)
       ) {
@@ -145,11 +142,11 @@ export function registerMcpRoutes(
         fetch: async (input, init) =>
           app.fetch(new Request(input, init), {
             ...c.env,
-            mcpEndpoint: endpoint.path,
+            mcpEndpoint: endpoint,
           }),
         headers: { ...forwarded(c), authorization },
       });
-      const server = createMcpServer(client, { readOnly: endpoint.readOnly });
+      const server = createMcpServer(client, { readOnly });
       const transport = new WebStandardStreamableHTTPServerTransport({
         enableJsonResponse: true,
       });
