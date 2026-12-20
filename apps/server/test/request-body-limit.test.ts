@@ -17,7 +17,7 @@ import {
   oauthFormBodyMaxBytes,
 } from "../src/http/request-body-limit.ts";
 import { appFor, send, sendForm, type TestApp } from "./client.ts";
-import { closePool, createDatabase } from "./database.ts";
+import { createDatabase } from "./database.ts";
 import {
   adminId,
   createProject,
@@ -60,11 +60,18 @@ async function unfinishedRequest(
   });
   const [socket] = (await connection) as [Socket];
   const serverClosed = once(socket, "close");
-  const serverEnded = once(client, "end", {
-    signal: AbortSignal.timeout(2000),
-  });
   let response = "";
   let continuedWriting = false;
+  const serverEnded = once(client, "end", {
+    signal: AbortSignal.timeout(2000),
+  }).catch((error: unknown) => {
+    if (
+      !continuedWriting ||
+      !(error instanceof Error && "code" in error && error.code === "EPIPE")
+    ) {
+      throw error;
+    }
+  });
   client.setEncoding("utf8").on("data", (data: string) => {
     response += data;
     if (
@@ -130,7 +137,6 @@ test("an oversized chunked body gets 413 before it ends and the server closes th
 
 test("the SAML ACS closes an unfinished chunked POST just over 256 KiB with a 413 problem", async () => {
   const database = await createDatabase();
-  onTestFinished(() => closePool(database.pool));
   const maxBytes = 256 * 1024;
   const { head, body, bytesServerRead } = await unfinishedRequest(
     appFor(database),
