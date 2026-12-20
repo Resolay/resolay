@@ -42,6 +42,11 @@ export const auditEntryTypes = {
   recoveryCodesRegenerate: "A person replaced their two-factor recovery codes.",
   oauthAuthorize:
     "A person approved an MCP client's OAuth sign-in, on the consent page or again without it after approving as much before, which lets the client act for them. Records the client ID and the scopes.",
+  oauthClientRegister: "An admin registered an OAuth client for MCP sign-in.",
+  oauthClientDisable:
+    "An admin disabled an OAuth client, which ended every connection made with it.",
+  oauthClientEnable: "An admin enabled an OAuth client again.",
+  oauthClientSecretRotate: "An admin replaced an OAuth client's secret.",
   oauthRevoke:
     "An MCP client's OAuth access to a person's account ended, revoked by the client or by the person, or ended because the client presented a used refresh token outside its 30-minute repeat. Records the client ID and the scopes, and `reason` `refresh-reuse` for the last.",
 } as const;
