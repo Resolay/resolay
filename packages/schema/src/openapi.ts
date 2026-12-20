@@ -163,9 +163,7 @@ import {
 } from "./webhooks.ts";
 import { getWorkspaceRoute, updateWorkspaceRoute } from "./workspace.ts";
 
-export const OpenApiDocument = z
-  .looseObject({ openapi: z.string() })
-  .openapi("OpenApiDocument");
+export const OpenApiDocument = z.looseObject({}).openapi("OpenApiDocument");
 export type OpenApiDocument = z.infer<typeof OpenApiDocument>;
 
 export const openApiDocumentRoute = createRoute({
