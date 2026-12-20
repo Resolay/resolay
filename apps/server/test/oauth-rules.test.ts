@@ -220,10 +220,13 @@ describe("a requested redirect URI against the registered ones", () => {
     ["http://127.0.0.1:8080/cb", "http://127.0.0.1/cb"],
     ["http://[::1]/cb", "http://[::1]:53111/cb"],
     ["http://localhost/cb?app=1", "http://localhost:53111/cb?app=1"],
+    ["http://127.0.0.1:80/cb", "http://127.0.0.1:53111/cb"],
+    ["http://localhost:8000", "http://localhost:53111"],
+    ["http://[::1]:80/cb?app=1", "http://[::1]/cb?app=1"],
     ["https://app.example.test:8443/cb", "https://app.example.test:8443/cb"],
     ["com.example.app:/cb", "com.example.app:/cb"],
   ])(
-    "registered %s matches %s: an http loopback URI on any port, any other exactly",
+    "registered %s matches %s: an http URI on a loopback host whatever the port of either, as written apart from the port, and any other exactly",
     (registered, requested) => {
       expect(isRegisteredRedirectUri([registered], requested)).toBe(true);
     },
@@ -238,11 +241,21 @@ describe("a requested redirect URI against the registered ones", () => {
     ["http://127.0.0.1/cb", "https://127.0.0.1:53111/cb"],
     ["http://127.0.0.1/cb", "http://127.0.0.1:53111/./cb"],
     ["http://127.0.0.1/cb", "HTTP://127.0.0.1:53111/cb"],
+    ["http://localhost:8000", "http://127.0.0.1:53111"],
+    ["http://localhost:8000", "http://LOCALHOST:53111"],
+    ["http://localhost:8000", "http://localhost:53111/"],
+    ["http://127.0.0.1:80/cb", "http://127.0.0.1:53111/CB"],
+    ["http://127.0.0.1:80/cb", "http://127.0.0.1:53111/cb?"],
+    ["http://[::1]:80/cb", "http://[0:0:0:0:0:0:0:1]:53111/cb"],
+    [
+      "http://localhost:8000@app.example.test/cb",
+      "http://localhost:53111@app.example.test/cb",
+    ],
     ["https://app.example.test:8443/cb", "https://app.example.test:8444/cb"],
     ["https://app.example.test/cb", "https://app.example.test:443/cb"],
     ["https://localhost:8443/cb", "https://localhost:8444/cb"],
   ])(
-    "registered %s does not match %s: scheme, host, path, and query match exactly, and the port too unless the URI is http on a loopback host",
+    "registered %s does not match %s: scheme, host, path, and query match as written, and the port too unless the URI is http on a loopback host",
     (registered, requested) => {
       expect(isRegisteredRedirectUri([registered], requested)).toBe(false);
     },

@@ -40,14 +40,11 @@ export function redirectTargetOf(value: string): RedirectTarget | null {
   return accepted ? { host: url.host || null, appScheme, loopback } : null;
 }
 
+const httpHostPortRest = /^http:\/\/(\[[^\]]*\]|[^/?:]*)(?::\d+)?([/?].*)?$/;
+
 function loopbackHttpWithoutPort(value: string): string | null {
-  if (!URL.canParse(value)) return null;
-  const url = new URL(value);
-  if (url.href !== value || url.protocol !== "http:" || !isLoopback(url)) {
-    return null;
-  }
-  url.port = "";
-  return url.href;
+  const [, host = "", rest = ""] = httpHostPortRest.exec(value) ?? [];
+  return loopbackHosts.has(host) ? `http://${host}${rest}` : null;
 }
 
 export function isRegisteredRedirectUri(
