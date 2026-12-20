@@ -17,7 +17,7 @@ import {
   oauthFormBodyMaxBytes,
 } from "../src/http/request-body-limit.ts";
 import { appFor, send, sendForm, type TestApp } from "./client.ts";
-import { closePool, createDatabase } from "./database.ts";
+import { createDatabase } from "./database.ts";
 import {
   adminId,
   createProject,
@@ -137,7 +137,6 @@ test("an oversized chunked body gets 413 before it ends and the server closes th
 
 test("the SAML ACS closes an unfinished chunked POST just over 256 KiB with a 413 problem", async () => {
   const database = await createDatabase();
-  onTestFinished(() => closePool(database.pool));
   const maxBytes = 256 * 1024;
   const { head, body, bytesServerRead } = await unfinishedRequest(
     appFor(database),

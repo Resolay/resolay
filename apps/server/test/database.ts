@@ -12,7 +12,7 @@ import {
 } from "./connection-permits.ts";
 import { templateDatabase } from "./postgres.global.ts";
 
-export type TestDatabase = { url: string; pool: pg.Pool };
+export type TestDatabase = { url: string; pool: TestPool };
 
 const idleConnectionKeptForMilliseconds = 1_000;
 export const poolDrainMs = 1_000;
@@ -25,7 +25,7 @@ type PoolScope = { name: string; pools: TestPool[]; closed: boolean };
 let filePoolScope: PoolScope;
 const testPoolScope = new AsyncLocalStorage<PoolScope>();
 
-class TestPool extends pg.Pool {
+export class TestPool extends pg.Pool {
   declare readonly _pendingQueue: { callback: (error: Error) => void }[];
   readonly scopeName: string;
   readonly sockets = new Map<pg.Client, Promise<void>>();

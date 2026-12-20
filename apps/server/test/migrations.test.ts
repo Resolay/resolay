@@ -9,7 +9,7 @@ import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { expect, test } from "vitest";
 import { failureLimits } from "../src/auth/throttle.ts";
 import { send } from "./client.ts";
-import { closePool, createDatabase, type TestDatabase } from "./database.ts";
+import { createDatabase, type TestDatabase } from "./database.ts";
 import {
   adminPassword,
   createProject,
@@ -568,11 +568,8 @@ test("the one identity per provider migration keeps every existing identity, cou
   ).rejects.toThrow(/user_identity_one_per_provider/);
 });
 
-test("the SAML metadata revision migration keeps existing providers and their configuration", async ({
-  onTestFinished,
-}) => {
+test("the SAML metadata revision migration keeps existing providers and their configuration", async () => {
   const { pool } = await createDatabase("empty");
-  onTestFinished(() => closePool(pool));
   const db = drizzle({ client: pool });
   await migrate(db, {
     migrationsFolder: migrationsUpTo("0027_email_skipped_notifications"),
