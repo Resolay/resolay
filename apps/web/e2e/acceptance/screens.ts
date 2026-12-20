@@ -99,7 +99,7 @@ export const variants: readonly Variant[] = sizes.flatMap((size) =>
   })),
 );
 
-export type Viewer = PersonaId | "signedOut";
+type Viewer = PersonaId | "signedOut";
 
 export type Screen = {
   id: string;
