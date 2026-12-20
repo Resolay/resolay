@@ -1,5 +1,5 @@
 {
-  "id": "2b565c0a-26f2-4f7f-8e1c-a11c84f9ea34",
+  "id": "9f265a97-89d7-4eb4-a72b-237d7dcf8bf9",
   "prevId": "7e7558a6-e3d4-483e-ac89-3abe0c6d1715",
   "version": "7",
   "dialect": "postgresql",
@@ -1762,6 +1762,13 @@
           "primaryKey": false,
           "notNull": true
         },
+        "metadata_revision": {
+          "name": "metadata_revision",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "0"
+        },
         "email_trust": {
           "name": "email_trust",
           "type": "text",
@@ -3436,52 +3443,6 @@
           "value": "\"sign_in_link\".\"expires_at\" > \"sign_in_link\".\"created_at\""
         }
       },
-      "isRLSEnabled": false
-    },
-    "public.sso_flow": {
-      "name": "sso_flow",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true,
-          "default": "gen_random_uuid()"
-        },
-        "provider_id": {
-          "name": "provider_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "expires_at": {
-          "name": "expires_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "sso_flow_provider_id_identity_provider_id_fk": {
-          "name": "sso_flow_provider_id_identity_provider_id_fk",
-          "tableFrom": "sso_flow",
-          "tableTo": "identity_provider",
-          "columnsFrom": [
-            "provider_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
       "isRLSEnabled": false
     },
     "public.status": {
