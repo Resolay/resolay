@@ -53,12 +53,15 @@ The server also writes `oauthRevoke` when it ends a grant because the client pre
 
 ### OAuth client administration
 
-| Type                      | Records                                                                       | Metadata                                                       |
-| ------------------------- | ----------------------------------------------------------------------------- | -------------------------------------------------------------- |
-| `oauthClientRegister`     | An admin registered an OAuth client for MCP sign-in.                          | `clientId`, `name`, `redirectUris`, `tokenEndpointAuthMethod`. |
-| `oauthClientDisable`      | An admin disabled an OAuth client, which ended every connection made with it. | `clientId`, `name`, `grantsEnded`, `people`.                   |
-| `oauthClientEnable`       | An admin enabled an OAuth client again.                                       | `clientId`, `name`.                                            |
-| `oauthClientSecretRotate` | An admin replaced an OAuth client's secret.                                   | `clientId`, `name`.                                            |
+| Type                         | Records                                                                                                           | Metadata                                                                                                                                   |
+| ---------------------------- | ----------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `oauthClientPolicyChange`    | An admin turned Only OAuth clients allowed by an admin on or off.                                                 | `registeredClientsOnly` with `from` and `to`, and on turning the mode off, `dynamicRegistrationResumes`.                                   |
+| `oauthClientDocumentApprove` | An admin approved an OAuth client's metadata document, or approved it again, for MCP sign-in.                     | `approvalId`, `clientId`, `name`, `redirectUris`, `previousRedirectUris` (null on first approval), `wasDisabled`, `grantsEnded`, `people`. |
+| `oauthClientDocumentDisable` | An admin disabled the approval of an OAuth client's metadata document, which ended every connection made with it. | `approvalId`, `clientId`, `name`, `grantsEnded`, `people`.                                                                                 |
+| `oauthClientRegister`        | An admin registered an OAuth client for MCP sign-in.                                                              | `clientId`, `name`, `redirectUris`, `tokenEndpointAuthMethod`.                                                                             |
+| `oauthClientDisable`         | An admin disabled an OAuth client, which ended every connection made with it.                                     | `clientId`, `name`, `grantsEnded`, `people`.                                                                                               |
+| `oauthClientEnable`          | An admin enabled an OAuth client again.                                                                           | `clientId`, `name`.                                                                                                                        |
+| `oauthClientSecretRotate`    | An admin replaced an OAuth client's secret.                                                                       | `clientId`, `name`.                                                                                                                        |
 
 The admin is the actor in each entry.
 

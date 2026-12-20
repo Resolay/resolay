@@ -39,7 +39,11 @@ import { audit } from "../audit.ts";
 import { sameHash, sha256 } from "../secrets.ts";
 import { newClientSecret } from "../tokens.ts";
 import type { OAuthAdmin } from "./policy.ts";
-import { redirectTargetOf } from "./redirect-uri.ts";
+import {
+  isRegisteredRedirectUri,
+  redirectTargetOf,
+  redirectUriHasCredentials,
+} from "./redirect-uri.ts";
 
 export type ClientRef =
   | { kind: "registered"; id: string }
@@ -116,6 +120,15 @@ export function authenticates(
       );
     }
   }
+}
+
+export function clientListsRedirect(client: OAuthClient, uri: string): boolean {
+  return (
+    redirectTargetOf(uri) !== null &&
+    (client.registration === "admin"
+      ? client.redirectUris.includes(uri)
+      : isRegisteredRedirectUri(client.redirectUris, uri))
+  );
 }
 
 export async function findClient(
@@ -205,38 +218,104 @@ function cacheLifetimeSeconds({
   );
 }
 
-export async function fetchClientDocument(
-  db: Queryable,
+export async function fetchDocument(
   url: string,
   allow: EgressAllowList,
-): Promise<OAuthClient | null> {
+  { rejectRedirectCredentials = false } = {},
+): Promise<
+  | { name: string; redirectUris: string[]; lifetime: number }
+  | { detail: string }
+  | { invalid: string }
+> {
   const answer = await checkedRequest(
     new URL(url),
     { method: "GET", headers: { accept: "application/json" }, body: "" },
     allow,
     { ...documentFetchLimits, responseBody: "complete" },
   );
-  if (answer.kind === "failed" || answer.status !== 200 || !answer.readToEnd) {
-    return null;
+  const failed = (reason: string) => ({
+    detail: `The document could not be fetched: ${reason}.`,
+  });
+  if (answer.kind === "failed") {
+    if (answer.error === "egress-blocked")
+      return failed("the outbound address rule refused the address");
+    if (answer.error === "timeout") return failed("the request timed out");
+    return failed("the server did not return a complete response");
   }
+  if (answer.status !== 200)
+    return failed(`the server returned HTTP ${answer.status}`);
+  if (!answer.readToEnd) return failed("the response exceeded 64 KB");
   let parsed: unknown;
   try {
     parsed = JSON.parse(answer.body.toString("utf8"));
   } catch {
-    return null;
+    return failed("the response is not JSON");
+  }
+  if (
+    parsed &&
+    typeof parsed === "object" &&
+    "client_id" in parsed &&
+    parsed.client_id !== url
+  ) {
+    return { detail: "The document's client_id does not equal this URL." };
   }
   const document = ClientIdDocument.safeParse(parsed);
-  if (
-    !document.success ||
-    document.data.client_id !== url ||
-    document.data.redirect_uris.some((uri) => redirectTargetOf(uri) === null)
-  ) {
-    return null;
+  if (!document.success) {
+    if (document.error.issues.some(({ path }) => path[0] === "client_id")) {
+      return { detail: "The document's client_id does not equal this URL." };
+    }
+    return {
+      detail:
+        "The document does not list client_name and 1 to 20 redirect_uris, or names a token_endpoint_auth_method other than none.",
+    };
   }
-  const lifetime = cacheLifetimeSeconds(answer.headers);
-  const values = {
+  if (rejectRedirectCredentials) {
+    const index = document.data.redirect_uris.findIndex(
+      redirectUriHasCredentials,
+    );
+    if (index !== -1) {
+      return {
+        invalid: `The redirect URI at index ${index} must not contain a username or password.`,
+      };
+    }
+  }
+  const invalid = document.data.redirect_uris.find(
+    (uri) => redirectTargetOf(uri) === null,
+  );
+  if (invalid !== undefined) {
+    const uri = URL.canParse(invalid) ? new URL(invalid) : null;
+    const address =
+      uri &&
+      !uri.username &&
+      !uri.password &&
+      !uri.search &&
+      !uri.hash &&
+      uri.host
+        ? `: ${uri.origin}${uri.pathname}`
+        : "";
+    return {
+      detail: `The document lists a redirect URI that Resolay does not accept${address}.`,
+    };
+  }
+  return {
     name: document.data.client_name,
     redirectUris: document.data.redirect_uris,
+    lifetime: cacheLifetimeSeconds(answer.headers),
+  };
+}
+
+export async function fetchClientDocument(
+  db: Queryable,
+  url: string,
+  allow: EgressAllowList,
+): Promise<OAuthClient | null> {
+  const document = await fetchDocument(url, allow);
+  if ("detail" in document || "invalid" in document) return null;
+  const { name, redirectUris, lifetime } = document;
+  const values = {
+    name,
+    redirectUris,
+    fetchedAt: sql`clock_timestamp()`,
     metadataExpiresAt: sql`now() + make_interval(secs => ${lifetime})`,
   };
   await db

@@ -50,6 +50,7 @@ const validBodies: Record<string, unknown> = {
   getAuthPolicy: undefined,
   updateAuthPolicy: { passwordSignIn: true },
   getOAuthClientPolicy: undefined,
+  updateOAuthClientPolicy: { registeredClientsOnly: true },
   listAdminOAuthClients: undefined,
   registerAdminOAuthClient: {
     name: "Test client",
@@ -59,6 +60,13 @@ const validBodies: Record<string, unknown> = {
   getAdminOAuthClient: undefined,
   updateAdminOAuthClient: { disabled: true },
   rotateAdminOAuthClientSecret: undefined,
+  listOAuthClientApprovals: undefined,
+  getOAuthClientApproval: undefined,
+  disableOAuthClientApproval: { disabled: true },
+  previewOAuthClientApproval: {
+    clientId: "https://client.example.test/client.json",
+  },
+  approveOAuthClientDocument: { preview: "sealed-preview" },
   updateWorkspace: { name: "Renamed" },
   listWebhooks: undefined,
   createWebhook: { url: "https://services.example.test/resolay" },
@@ -102,6 +110,13 @@ const adminSessionOperations = new Set([
   "resetUserTotp",
   "revokeAgentToken",
   "rotateAgentSecret",
+]);
+
+const approvalOperationsNeedingADocument = new Set([
+  "previewOAuthClientApproval",
+  "approveOAuthClientDocument",
+  "getOAuthClientApproval",
+  "disableOAuthClientApproval",
 ]);
 
 function expectProblem(
@@ -282,6 +297,11 @@ test("REST enforces each admin and webhook route's scope, and session-only route
     });
     if (adminSessionOperations.has(operationId)) {
       expectProblem(allowed, 403, "session-required", operationId);
+    } else if (approvalOperationsNeedingADocument.has(operationId)) {
+      expect(
+        [401, 403],
+        `${operationId}: ${JSON.stringify(allowed.body)}`,
+      ).not.toContain(allowed.status);
     } else {
       expect(
         allowed.status,
