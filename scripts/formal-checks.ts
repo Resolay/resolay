@@ -1,0 +1,1011 @@
+import {
+  at,
+  type Evidence,
+  field,
+  type Step,
+  tuple,
+  type Value,
+  valueIs,
+} from "./formal-witness.ts";
+
+export type Inventory = {
+  actions: readonly string[];
+  invariants: readonly string[];
+};
+
+export const inventory = {
+  handoff: {
+    actions: [
+      "requestPatch",
+      "lockPatchMembers",
+      "lockTaskForPatch",
+      "commitPatch",
+      "beginDeparture",
+      "commitDeparture",
+    ],
+    invariants: [
+      "holderMatchesAssignment",
+      "delegateDiffersFromAssignee",
+      "departedDelegateCleared",
+      "assignmentEventsMatchChanges",
+      "handoffNoteRequiresChange",
+      "patchResultMatchesRequest",
+    ],
+  },
+  "event-log": {
+    actions: [
+      "beginWrite",
+      "allocateSeq",
+      "insertEvents",
+      "commitWrite",
+      "rollbackWrite",
+      "beginPoll",
+      "finishPoll",
+      "beginFanOut",
+      "commitFanOut",
+      "rollbackFanOut",
+      "startDeliverySearch",
+      "replayDelivery",
+      "claimDelivery",
+      "renewDelivery",
+      "sendDelivery",
+      "receiveResponse",
+      "expireClaim",
+      "makeRetryDue",
+      "recordDelivery",
+    ],
+    invariants: [
+      "gaplessCommitOrder",
+      "pollingReadsEachEligibleEventOnce",
+      "fanOutCursorsMatchBatch",
+      "noCommittedEventLost",
+      "predecessorsMatchCommittedEvents",
+      "failedRenewalPreventsSend",
+      "staleOutcomePreservesCurrentClaim",
+      "failedDeliveryReturnsToRetry",
+      "acknowledgedDeliveryIsRecorded",
+      "retryKeepsEventIdentity",
+      "distinctAttemptsRequireRetryOrReplay",
+    ],
+  },
+  graph: {
+    actions: [
+      "chooseGraph",
+      "requestLink",
+      "checkLink",
+      "checkMixedBlocking",
+      "commitLink",
+    ],
+    invariants: [
+      "blockingGraphAcyclic",
+      "parentGraphAcyclic",
+      "linkRefusalsMatchGraph",
+      "linkWritesMatchRequest",
+      "topologicalOrderCoversTasks",
+    ],
+  },
+  inbox: {
+    actions: [
+      "appendEvent",
+      "beginNotificationFanOut",
+      "commitNotificationFanOut",
+      "viewInbox",
+      "resolveNotificationId",
+      "applyInboxChange",
+      "expireSnoozes",
+    ],
+    invariants: [
+      "newArrivalsStayUnread",
+      "readAllLeavesSnoozedGroups",
+      "readMatchesView",
+      "snoozeMatchesView",
+      "viewUsesNewestShown",
+      "unreadCountMatchesRows",
+      "newestNotificationPerTask",
+      "snoozedGroupsFollowAwakeRows",
+    ],
+  },
+} satisfies Record<string, Inventory>;
+
+type Model = keyof typeof inventory;
+type Kind = "mutant" | "coverage" | "counterexample";
+type Search =
+  | {
+      model: "event-log";
+      branch: "log" | "first" | "later" | "first-replay" | "later-replay";
+    }
+  | {
+      model: "inbox";
+      branch: "alpha-alpha" | "alpha-beta" | "beta-alpha" | "beta-beta";
+    };
+export type Expected = { inventory: Inventory } & (
+  | {
+      minimumStates: number;
+      search?: Search;
+      singleWorker?: true;
+    }
+  | {
+      kind: Kind;
+      model: Model;
+      status: number;
+      invariant: string;
+      trace: readonly string[];
+      evidence: readonly Evidence[];
+      search?: Search;
+    }
+);
+
+const eventLogWitnessSearch: Record<
+  string,
+  Extract<Search, { model: "event-log" }>["branch"]
+> = {
+  notFullPollReached: "log",
+  notShortPollReached: "log",
+  notEmptyPollReached: "log",
+  notClaimReached: "later-replay",
+  notFirstSendReached: "first",
+  notRefusedRenewalReached: "first-replay",
+  notSendAfterRenewalExpiryReached: "later-replay",
+  notStaleRecordReached: "first-replay",
+  notExpiryDuringHttpReached: "first-replay",
+  notRetryReached: "first-replay",
+  notReplayBeforeFanOutReached: "first-replay",
+  notReplayAfterSuccessReached: "first",
+  deliveredOnlyWithRetry: "first-replay",
+};
+
+function witness(
+  kind: Kind,
+  model: Model,
+  invariant: string,
+  calls: string,
+  ...evidence: Evidence[]
+): Expected {
+  const base = inventory[model];
+  const branch =
+    kind !== "mutant" && model === "event-log"
+      ? eventLogWitnessSearch[invariant]
+      : undefined;
+  return {
+    kind,
+    model,
+    status: 12,
+    invariant,
+    inventory:
+      kind === "mutant"
+        ? base
+        : { ...base, invariants: [...base.invariants, invariant] },
+    trace: calls.split(" "),
+    evidence,
+    ...(branch ? ({ search: { model: "event-log", branch } } as const) : {}),
+  };
+}
+
+function mutant(
+  model: Model,
+  invariant: string,
+  calls: string,
+  ...evidence: Evidence[]
+) {
+  return witness("mutant", model, invariant, calls, ...evidence);
+}
+
+function cover(
+  model: Model,
+  property: string,
+  calls: string,
+  ...evidence: Evidence[]
+) {
+  return witness(
+    "coverage",
+    model,
+    `not${property}Reached`,
+    calls,
+    ...evidence,
+  );
+}
+
+function describes(
+  description: string,
+  matches: Evidence["matches"],
+): Evidence {
+  return { description, matches };
+}
+
+function lastWire(key: string, value: Value) {
+  return valueIs("sent", value, -1, key);
+}
+
+function rowOf(step: Step) {
+  return tuple(field(step, "deliveries")).find(
+    (row) => at(row, "seq") === field(step, "deliverySearch"),
+  );
+}
+
+const unchangedClaim = describes(
+  "the durable row equals the snapshot taken before stale record",
+  (last, before) =>
+    rowOf(last) !== undefined &&
+    JSON.stringify(rowOf(last)) === JSON.stringify(rowOf(before)),
+);
+
+const changedClaim = describes(
+  "the durable attempt was overwritten by a stale record",
+  (last, before) =>
+    at(rowOf(last), "attempt") === 1 && at(rowOf(before), "attempt") === 0,
+);
+
+const claimed = describes(
+  "the durable row retains the first claim's token",
+  (last) =>
+    rowOf(last) !== undefined &&
+    at(rowOf(last), "nextAttemptAt") === at(field(last, "claims"), 0, "token"),
+);
+
+const missingRetry = describes(
+  "the failed delivery is still pending with its claim token",
+  (last) =>
+    at(rowOf(last), "state") === "pending" && claimed.matches(last, last, []),
+);
+
+const distinctPayloads = describes(
+  "actual and expected payload IDs differ",
+  (last) =>
+    Number(field(last, "actualPayloadId")) >= 0 &&
+    Number(field(last, "expectedPayloadId")) >= 0 &&
+    field(last, "actualPayloadId") !== field(last, "expectedPayloadId"),
+);
+
+function patch(name: string) {
+  return `requestPatch(*,"${name}") lockPatchMembers(*) lockTaskForPatch(*) commitPatch(*)`;
+}
+
+function afterView(change: string) {
+  return `commitNotificationFanOut viewInbox(*,"${change}",*) commitNotificationFanOut applyInboxChange`;
+}
+
+function arrivalRows(before: Step, last: Step) {
+  const request = field(before, "request");
+  const viewed = Number(at(request, "viewed"));
+  const task = at(request, "task");
+  const rows = tuple(field(last, "rows"));
+  return {
+    viewed: rows.find((row) => at(row, "seq") === viewed),
+    newer: rows.find(
+      (row) =>
+        Number(at(row, "seq")) > viewed &&
+        (task === null || at(row, "task") === task),
+    ),
+    boundary: viewed,
+    resolved: Number(at(request, "named", "seq")),
+  };
+}
+
+const initialClaim = "startDeliverySearch(*) claimDelivery(0) renewDelivery(0)";
+const initialSend = `${initialClaim} sendDelivery(0)`;
+const staleInterleaving = `${initialSend} expireClaim(0) claimDelivery(1) renewDelivery(1) sendDelivery(1) recordDelivery(0)`;
+const expiredBeforeRenewal =
+  "startDeliverySearch(*) claimDelivery(0) expireClaim(0) renewDelivery(0)";
+const retry = `${initialSend} receiveResponse(0,"failed") recordDelivery(0) makeRetryDue claimDelivery(1) renewDelivery(1) sendDelivery(1)`;
+const mixedPatch =
+  'chooseGraph("mixed",true) requestLink("first","alpha",*) checkLink("first") checkMixedBlocking("first") commitLink("first")';
+
+export const checks = {
+  "formal/handoff.tla.ts": {
+    inventory: inventory.handoff,
+    minimumStates: 5000,
+  },
+  "formal/event-log.tla.ts": {
+    inventory: inventory["event-log"],
+    minimumStates: 1000,
+    search: { model: "event-log", branch: "log" },
+    singleWorker: true,
+  },
+  "formal/searches/event-log-first.tla.ts": {
+    inventory: inventory["event-log"],
+    minimumStates: 1000,
+    search: { model: "event-log", branch: "first" },
+    singleWorker: true,
+  },
+  "formal/searches/event-log-later.tla.ts": {
+    inventory: inventory["event-log"],
+    minimumStates: 400,
+    search: { model: "event-log", branch: "later" },
+    singleWorker: true,
+  },
+  "formal/searches/event-log-first-replay.tla.ts": {
+    inventory: inventory["event-log"],
+    minimumStates: 1000,
+    search: { model: "event-log", branch: "first-replay" },
+    singleWorker: true,
+  },
+  "formal/searches/event-log-later-replay.tla.ts": {
+    inventory: inventory["event-log"],
+    minimumStates: 1000,
+    search: { model: "event-log", branch: "later-replay" },
+    singleWorker: true,
+  },
+  "formal/graph.tla.ts": {
+    inventory: inventory.graph,
+    minimumStates: 900,
+    singleWorker: true,
+  },
+  "formal/inbox.tla.ts": {
+    inventory: inventory.inbox,
+    minimumStates: 2000,
+    search: { model: "inbox", branch: "alpha-alpha" },
+    singleWorker: true,
+  },
+  "formal/searches/inbox-alpha-beta.tla.ts": {
+    inventory: inventory.inbox,
+    minimumStates: 2000,
+    search: { model: "inbox", branch: "alpha-beta" },
+    singleWorker: true,
+  },
+  "formal/searches/inbox-beta-alpha.tla.ts": {
+    inventory: inventory.inbox,
+    minimumStates: 2000,
+    search: { model: "inbox", branch: "beta-alpha" },
+    singleWorker: true,
+  },
+  "formal/searches/inbox-beta-beta.tla.ts": {
+    inventory: inventory.inbox,
+    minimumStates: 2000,
+    search: { model: "inbox", branch: "beta-beta" },
+    singleWorker: true,
+  },
+
+  "formal/mutants/handoff-keep-delegate.tla.ts": mutant(
+    "handoff",
+    "delegateDiffersFromAssignee",
+    'requestPatch("first","delegate-with-note") requestPatch("second","assign-bob") lockPatchMembers("first") lockTaskForPatch("first") commitPatch("first") commitPatch("second")',
+    describes(
+      "the nonempty delegate equals the assignee",
+      (last) =>
+        Number(field(last, "delegate")) > 0 &&
+        field(last, "delegate") === field(last, "assignee"),
+    ),
+  ),
+  "formal/mutants/handoff-wrong-holder.tla.ts": mutant(
+    "handoff",
+    "holderMatchesAssignment",
+    patch("delegate-with-note"),
+    describes(
+      "the holder equals the assignee while a different delegate is set",
+      (last) =>
+        Number(field(last, "delegate")) > 0 &&
+        field(last, "holder") === field(last, "assignee") &&
+        field(last, "holder") !== field(last, "delegate"),
+    ),
+  ),
+  "formal/mutants/handoff-skip-departure.tla.ts": mutant(
+    "handoff",
+    "departedDelegateCleared",
+    'requestPatch(*,"delegate-with-note") commitPatch(*) beginDeparture("left") commitDeparture',
+    valueIs("delegate", 2),
+  ),
+  "formal/mutants/handoff-drop-note.tla.ts": mutant(
+    "handoff",
+    "handoffNoteRequiresChange",
+    patch("delegate-with-note"),
+    valueIs("noteMismatch", true),
+  ),
+  "formal/mutants/handoff-wrong-assignment.tla.ts": mutant(
+    "handoff",
+    "patchResultMatchesRequest",
+    patch("assign-ada"),
+    valueIs("assignee", 0),
+    valueIs("patchMismatch", true),
+  ),
+  "formal/mutants/handoff-drop-embedded-handoff.tla.ts": mutant(
+    "handoff",
+    "assignmentEventsMatchChanges",
+    patch("delegate-with-note"),
+    distinctPayloads,
+  ),
+  "formal/mutants/handoff-wrong-deactivation-message.tla.ts": mutant(
+    "handoff",
+    "assignmentEventsMatchChanges",
+    'commitPatch(*) beginDeparture("deactivated") commitDeparture',
+    valueIs("membership", "deactivated"),
+    distinctPayloads,
+  ),
+
+  "formal/mutants/event-log-no-head-lock.tla.ts": mutant(
+    "event-log",
+    "gaplessCommitOrder",
+    "allocateSeq(0) allocateSeq(1) insertEvents(1) commitWrite(1)",
+    describes(
+      "the first committed sequence is above 1",
+      (last) => Number(at(field(last, "committed"), 0)) > 1,
+    ),
+  ),
+  "formal/mutants/event-log-poll-full-page-head.tla.ts": mutant(
+    "event-log",
+    "pollingReadsEachEligibleEventOnce",
+    "commitWrite(*) beginPoll(1) finishPoll",
+    valueIs("lastPoll", [1], "page"),
+    valueIs("expectedAfter", 1),
+    valueIs("after", 2),
+  ),
+  "formal/mutants/event-log-poll-short-page-last-row.tla.ts": mutant(
+    "event-log",
+    "pollingReadsEachEligibleEventOnce",
+    "commitWrite(*) beginPoll(2) finishPoll",
+    valueIs("lastPoll", [1], "page"),
+    valueIs("expectedAfter", 2),
+    valueIs("after", 1),
+  ),
+  "formal/mutants/event-log-poll-empty-page-stays-put.tla.ts": mutant(
+    "event-log",
+    "pollingReadsEachEligibleEventOnce",
+    "commitWrite(*) beginPoll(1) finishPoll beginPoll(*) finishPoll",
+    valueIs("lastPoll", [], "page"),
+    valueIs("expectedAfter", 2),
+    valueIs("after", 1),
+  ),
+  "formal/mutants/event-log-fanout-unmatched-tail.tla.ts": mutant(
+    "event-log",
+    "fanOutCursorsMatchBatch",
+    "startDeliverySearch(1) beginFanOut commitFanOut",
+    valueIs("expectedFanoutSeq", 2),
+    valueIs("expectedLastMatchedSeq", 1),
+    valueIs("fanoutSeq", 1),
+  ),
+  "formal/mutants/event-log-drop-delivery.tla.ts": mutant(
+    "event-log",
+    "noCommittedEventLost",
+    "startDeliverySearch(1) beginFanOut commitFanOut",
+    valueIs("deliveries", []),
+    valueIs("lastMatchedSeq", 1),
+  ),
+  "formal/mutants/event-log-scan-predecessor.tla.ts": mutant(
+    "event-log",
+    "predecessorsMatchCommittedEvents",
+    "startDeliverySearch(1) beginFanOut commitFanOut beginFanOut commitFanOut",
+    valueIs("deliveries", 3, -1, "seq"),
+    valueIs("deliveries", "2", -1, "prevSeq"),
+  ),
+  "formal/mutants/event-log-stale-record.tla.ts": mutant(
+    "event-log",
+    "staleOutcomePreservesCurrentClaim",
+    staleInterleaving,
+    valueIs("staleRecord", 1, "owner"),
+    changedClaim,
+  ),
+  "formal/mutants/event-log-record-expired.tla.ts": mutant(
+    "event-log",
+    "staleOutcomePreservesCurrentClaim",
+    `${initialSend} receiveResponse(0,"accepted") expireClaim(0) recordDelivery(0)`,
+    valueIs("staleRecord", null, "owner"),
+    valueIs("claims", null, 1),
+    changedClaim,
+  ),
+  "formal/mutants/event-log-send-after-claim-loss.tla.ts": mutant(
+    "event-log",
+    "failedRenewalPreventsSend",
+    `${expiredBeforeRenewal} sendDelivery(0)`,
+    valueIs("renewed", false, 0),
+    lastWire("worker", 0),
+    lastWire("expiredAtSend", true),
+  ),
+  "formal/mutants/event-log-no-receipt.tla.ts": mutant(
+    "event-log",
+    "acknowledgedDeliveryIsRecorded",
+    `${initialSend} receiveResponse(0,"accepted") recordDelivery(0)`,
+    describes(
+      "an acknowledged row is still pending at attempt 0",
+      (last) =>
+        at(rowOf(last), "state") === "pending" &&
+        at(rowOf(last), "attempt") === 0,
+    ),
+  ),
+  "formal/mutants/event-log-drop-observation.tla.ts": mutant(
+    "event-log",
+    "acknowledgedDeliveryIsRecorded",
+    `${initialSend} receiveResponse(0,*)`,
+    lastWire("worker", 0),
+    valueIs("received", [null, null]),
+    describes(
+      "the response can only come from an observing receiver",
+      (last) => {
+        const outcome = at(field(last, "claims"), 0, "outcome");
+        return outcome === "accepted" || outcome === "unacknowledged";
+      },
+    ),
+  ),
+  "formal/mutants/event-log-no-predecessor-header.tla.ts": mutant(
+    "event-log",
+    "predecessorsMatchCommittedEvents",
+    "startDeliverySearch(3) beginFanOut commitFanOut beginFanOut commitFanOut claimDelivery(0) renewDelivery(0) sendDelivery(0)",
+    valueIs("claims", "1", 0, "prevSeq"),
+    lastWire("prevSeq", null),
+  ),
+  "formal/mutants/event-log-replay-zero-predecessor.tla.ts": mutant(
+    "event-log",
+    "predecessorsMatchCommittedEvents",
+    "startDeliverySearch(*) replayDelivery claimDelivery(0) renewDelivery(0) sendDelivery(0)",
+    valueIs("claims", null, 0, "prevSeq"),
+    lastWire("prevSeq", "0"),
+  ),
+  "formal/mutants/event-log-failed-stays-claimed.tla.ts": mutant(
+    "event-log",
+    "failedDeliveryReturnsToRetry",
+    `${initialSend} receiveResponse(0,"failed") recordDelivery(0)`,
+    missingRetry,
+    describes(
+      "the durable attempt was incremented",
+      (last) => at(rowOf(last), "attempt") === 1,
+    ),
+  ),
+  "formal/mutants/event-log-ignore-failure.tla.ts": mutant(
+    "event-log",
+    "failedDeliveryReturnsToRetry",
+    `${initialSend} receiveResponse(0,"failed") recordDelivery(0)`,
+    missingRetry,
+    describes(
+      "the durable attempt stayed at zero",
+      (last) => at(rowOf(last), "attempt") === 0,
+    ),
+  ),
+  "formal/mutants/event-log-retry-changes-id.tla.ts": mutant(
+    "event-log",
+    "retryKeepsEventIdentity",
+    `${initialSend} receiveResponse(0,*) recordDelivery(0) makeRetryDue claimDelivery(1) renewDelivery(1) sendDelivery(1)`,
+    lastWire("attempt", 2),
+    describes(
+      "the retry uses a different committed row's sequence and identity",
+      (last) => {
+        const first = at(field(last, "sent"), 0);
+        const second = at(field(last, "sent"), 1);
+        return (
+          at(first, "seq") !== at(second, "seq") &&
+          at(first, "id") !== at(second, "id") &&
+          tuple(field(last, "eventRows")).some(
+            (row) =>
+              at(row, "seq") === at(second, "seq") &&
+              at(row, "id") === at(second, "id"),
+          )
+        );
+      },
+    ),
+  ),
+  "formal/mutants/event-log-send-twice.tla.ts": mutant(
+    "event-log",
+    "distinctAttemptsRequireRetryOrReplay",
+    `${initialSend} sendDelivery(0)`,
+    valueIs("sent", 0, 0, "worker"),
+    lastWire("worker", 0),
+    lastWire("attempt", 1),
+  ),
+
+  "formal/mutants/graph-no-advisory-lock.tla.ts": mutant(
+    "graph",
+    "blockingGraphAcyclic",
+    'chooseGraph("blocking",false) requestLink("first","beta","alpha") requestLink("second","alpha","beta") checkLink("first") checkLink("second") commitLink("first") commitLink("second")',
+    describes("both reciprocal blocking edges were published", (last) =>
+      reciprocal(last, "blocking"),
+    ),
+  ),
+  "formal/mutants/graph-no-parent-lock.tla.ts": mutant(
+    "graph",
+    "parentGraphAcyclic",
+    'chooseGraph("parent",false) requestLink("first",*,*) requestLink("second",*,*) checkLink("first") checkLink("second") commitLink(*) commitLink(*)',
+    describes("both reciprocal parent edges were published", (last) =>
+      reciprocal(last, "parents"),
+    ),
+  ),
+  "formal/mutants/graph-immediate-parent-only.tla.ts": mutant(
+    "graph",
+    "linkRefusalsMatchGraph",
+    'chooseGraph("parent",true) requestLink("first","gamma","alpha") requestLink("second","beta","gamma") checkLink("first") commitLink("first") checkLink("second")',
+    valueIs("refusalMismatch", true),
+    describes(
+      "two parent edges are already present",
+      (last) => edgeCount(last, "parents") === 2,
+    ),
+  ),
+  "formal/mutants/graph-wrong-parent.tla.ts": mutant(
+    "graph",
+    "linkWritesMatchRequest",
+    'chooseGraph("parent",false) requestLink("first","beta","alpha") checkLink("first") commitLink("first")',
+    valueIs("resultMismatch", true),
+    valueIs("parents", [], "beta"),
+  ),
+  "formal/mutants/graph-wrong-created.tla.ts": mutant(
+    "graph",
+    "linkWritesMatchRequest",
+    'chooseGraph("blocking",*) requestLink("first",*,*) checkLink("first") commitLink("first")',
+    valueIs("resultMismatch", true),
+    describes(
+      "the blocking edge set is unchanged on commit",
+      (last, before) =>
+        JSON.stringify(field(last, "blocking")) ===
+        JSON.stringify(field(before, "blocking")),
+    ),
+  ),
+  "formal/mutants/graph-omit-task-from-order.tla.ts": mutant(
+    "graph",
+    "topologicalOrderCoversTasks",
+    'chooseGraph("blocking",true) requestLink("first",*,*) checkLink("first") commitLink("first")',
+    describes(
+      "committing the second blocking edge triggers the incomplete order",
+      (last) => edgeCount(last, "blocking") === 2,
+    ),
+  ),
+  "formal/mutants/graph-publish-rolled-back-parent.tla.ts": mutant(
+    "graph",
+    "linkWritesMatchRequest",
+    mixedPatch,
+    valueIs("resultMismatch", true),
+    describes(
+      "the parent map changed despite rollback",
+      (last, before) =>
+        JSON.stringify(field(last, "parents")) !==
+        JSON.stringify(field(before, "parents")),
+    ),
+  ),
+
+  "formal/mutants/inbox-unbounded-read.tla.ts": mutant(
+    "inbox",
+    "newArrivalsStayUnread",
+    afterView("read-all"),
+    describes(
+      "bulk read marks a newer row read while resolving the viewed boundary",
+      (last, before) => {
+        const { newer, resolved, boundary } = arrivalRows(before, last);
+        return resolved === boundary && at(newer, "read") === true;
+      },
+    ),
+  ),
+  "formal/mutants/inbox-latest-lookup.tla.ts": mutant(
+    "inbox",
+    "newArrivalsStayUnread",
+    afterView("read"),
+    describes(
+      "single read resolves and reads a newer same-task row",
+      (last, before) => {
+        const { newer, resolved, boundary } = arrivalRows(before, last);
+        return (
+          resolved > boundary &&
+          at(newer, "seq") === resolved &&
+          at(newer, "read") === true
+        );
+      },
+    ),
+  ),
+  "formal/mutants/inbox-no-op-read.tla.ts": mutant(
+    "inbox",
+    "readMatchesView",
+    'commitNotificationFanOut viewInbox(*,"read",*) resolveNotificationId applyInboxChange',
+    valueIs("rows", false, 0, "read"),
+    valueIs("wrongRead", true),
+  ),
+  "formal/mutants/inbox-unbounded-snooze.tla.ts": mutant(
+    "inbox",
+    "snoozeMatchesView",
+    afterView("snooze"),
+    describes(
+      "the newer same-task row acquired the deadline",
+      (last, before) => at(arrivalRows(before, last).newer, "deadline") === 1,
+    ),
+  ),
+  "formal/mutants/inbox-oldest-view.tla.ts": mutant(
+    "inbox",
+    "viewUsesNewestShown",
+    'commitNotificationFanOut viewInbox("alpha","read-all",*)',
+    valueIs("groups", 2, 0, "seq"),
+    valueIs("request", "1", "id"),
+  ),
+  "formal/mutants/inbox-read-hidden.tla.ts": mutant(
+    "inbox",
+    "readAllLeavesSnoozedGroups",
+    'viewInbox(*,"snooze",*) resolveNotificationId applyInboxChange viewInbox("alpha","read-all",*) resolveNotificationId applyInboxChange',
+    describes("a row under a live snooze changed to read", (last, before) =>
+      tuple(field(last, "rows")).some(
+        (row, i) =>
+          Number(at(row, "deadline")) > Number(field(last, "now")) &&
+          at(row, "read") === true &&
+          at(field(before, "rows"), i, "read") === false,
+      ),
+    ),
+  ),
+  "formal/mutants/inbox-omit-badge.tla.ts": mutant(
+    "inbox",
+    "unreadCountMatchesRows",
+    'appendEvent("alpha") beginNotificationFanOut commitNotificationFanOut',
+    valueIs("groups", true, 0, "unread"),
+    valueIs("badge", null),
+    valueIs("wrongBadge", true),
+  ),
+  "formal/mutants/inbox-oldest-group.tla.ts": mutant(
+    "inbox",
+    "newestNotificationPerTask",
+    'appendEvent("alpha") appendEvent("alpha") beginNotificationFanOut commitNotificationFanOut',
+    valueIs("groups", 1, 0, "seq"),
+    valueIs("rows", 2, -1, "seq"),
+  ),
+  "formal/mutants/inbox-show-hidden.tla.ts": mutant(
+    "inbox",
+    "snoozedGroupsFollowAwakeRows",
+    'commitNotificationFanOut viewInbox(*,"snooze",*) resolveNotificationId applyInboxChange',
+    valueIs("groups", true, 0, "snoozed"),
+    valueIs("shownIds", ["1"]),
+    valueIs("wrongVisibility", true),
+  ),
+  "formal/mutants/inbox-hide-expired.tla.ts": mutant(
+    "inbox",
+    "snoozedGroupsFollowAwakeRows",
+    'viewInbox(*,"snooze",*) resolveNotificationId applyInboxChange expireSnoozes',
+    valueIs("now", 1),
+    valueIs("rows", 1, 0, "deadline"),
+    valueIs("groups", false, 0, "snoozed"),
+    valueIs("shownIds", []),
+    valueIs("wrongVisibility", true),
+  ),
+
+  "formal/coverage/event-log-poll-full-page.tla.ts": cover(
+    "event-log",
+    "FullPoll",
+    "beginWrite(*,2) commitWrite(*) beginPoll(1) finishPoll",
+    valueIs("lastPoll", 2, "head"),
+    valueIs("read", [1]),
+    valueIs("after", 1),
+  ),
+  "formal/coverage/event-log-poll-short-page.tla.ts": cover(
+    "event-log",
+    "ShortPoll",
+    "beginWrite(*,2) commitWrite(*) beginPoll(2) finishPoll",
+    valueIs("lastPoll", 2, "head"),
+    valueIs("read", [1]),
+    valueIs("after", 2),
+  ),
+  "formal/coverage/event-log-poll-empty-page.tla.ts": cover(
+    "event-log",
+    "EmptyPoll",
+    "commitWrite(*) beginPoll(1) finishPoll beginPoll(*) finishPoll",
+    valueIs("lastPoll", [], "page"),
+    valueIs("lastPoll", 1, "after"),
+    valueIs("after", 2),
+  ),
+  "formal/coverage/event-log-claim.tla.ts": cover(
+    "event-log",
+    "Claim",
+    "startDeliverySearch(3) claimDelivery(0)",
+    valueIs("liveOwner", 0),
+    valueIs("claims", "claimed", 0, "phase"),
+    claimed,
+  ),
+  "formal/coverage/event-log-first-send.tla.ts": cover(
+    "event-log",
+    "FirstSend",
+    "startDeliverySearch(1) beginFanOut commitFanOut claimDelivery(0) renewDelivery(0) sendDelivery(0)",
+    lastWire("prevSeq", "0"),
+    lastWire("id", "event-1"),
+  ),
+  "formal/coverage/event-log-renewal-refused.tla.ts": cover(
+    "event-log",
+    "RefusedRenewal",
+    expiredBeforeRenewal,
+    valueIs("claims", "renewal-refused", 0, "phase"),
+    valueIs("sent", []),
+    claimed,
+  ),
+  "formal/coverage/event-log-send-after-renewal-expiry.tla.ts": cover(
+    "event-log",
+    "SendAfterRenewalExpiry",
+    `${initialClaim} expireClaim(0) sendDelivery(0)`,
+    lastWire("expiredAtSend", true),
+    valueIs("renewed", true, 0),
+    valueIs("liveOwner", null),
+  ),
+  "formal/coverage/event-log-stale-record.tla.ts": cover(
+    "event-log",
+    "StaleRecord",
+    staleInterleaving,
+    valueIs("liveOwner", 1),
+    unchangedClaim,
+  ),
+  "formal/coverage/event-log-expiry-during-http.tla.ts": cover(
+    "event-log",
+    "ExpiryDuringHttp",
+    `${initialSend} expireClaim(0) claimDelivery(1) receiveResponse(0,"accepted") recordDelivery(0)`,
+    describes(
+      "the lease expired with the request outstanding",
+      (_last, _before, steps) => {
+        const expiry = steps.find(
+          (step) => step.name === "expireClaim" && step.args[0] === 0,
+        );
+        const claims = field(expiry, "claims");
+        return (
+          at(claims, 0, "phase") === "sent" &&
+          at(claims, 0, "token") === field(expiry, "now") &&
+          at(claims, 1) === null &&
+          at(field(expiry, "sent"), 0, "expiredAtSend") === false
+        );
+      },
+    ),
+    valueIs("claims", "recorded", 0, "phase"),
+    valueIs("claims", "accepted", 0, "outcome"),
+    valueIs("liveOwner", 1),
+    unchangedClaim,
+  ),
+  "formal/coverage/event-log-retry.tla.ts": cover(
+    "event-log",
+    "Retry",
+    retry,
+    lastWire("attempt", 2),
+    describes(
+      "the retry sends the same ID",
+      (last) =>
+        at(field(last, "sent"), 0, "id") === at(field(last, "sent"), 1, "id"),
+    ),
+  ),
+  "formal/coverage/event-log-replay-before-fanout.tla.ts": cover(
+    "event-log",
+    "ReplayBeforeFanOut",
+    "startDeliverySearch(*) replayDelivery beginFanOut commitFanOut sendDelivery(0)",
+    lastWire("prevSeq", null),
+    describes(
+      "fan-out retained the replay row's null predecessor",
+      (last) => at(rowOf(last), "prevSeq") === null,
+    ),
+  ),
+  "formal/coverage/event-log-replay-after-success.tla.ts": cover(
+    "event-log",
+    "ReplayAfterSuccess",
+    `${initialSend} receiveResponse(0,"accepted") recordDelivery(0) replayDelivery claimDelivery(1)`,
+    valueIs("replay", "reset"),
+    valueIs("liveOwner", 1),
+    valueIs("claims", 1, 1, "attempt"),
+    describes(
+      "success retains the future lease deadline, replay makes the row due, and worker 1 claims it at the same time",
+      (last, before, steps) => {
+        const record = steps.at(-3);
+        const now = field(last, "now");
+        if (
+          record?.name !== "recordDelivery" ||
+          before.name !== "replayDelivery" ||
+          typeof now !== "number"
+        )
+          return false;
+        const succeeded = rowOf(record);
+        const deadline = at(succeeded, "nextAttemptAt");
+        const replayed = rowOf(before);
+        return (
+          at(succeeded, "state") === "succeeded" &&
+          typeof deadline === "number" &&
+          deadline > now &&
+          deadline === at(field(record, "claims"), 0, "token") &&
+          field(record, "now") === now &&
+          field(before, "now") === now &&
+          at(replayed, "state") === "pending" &&
+          at(replayed, "attempt") === 0 &&
+          at(replayed, "nextAttemptAt") === now &&
+          typeof at(replayed, "prevSeq") === "string" &&
+          at(replayed, "prevSeq") === at(succeeded, "prevSeq")
+        );
+      },
+    ),
+  ),
+  "formal/coverage/graph-blocking-cycle.tla.ts": cover(
+    "graph",
+    "BlockingCycle",
+    'chooseGraph("blocking",true) requestLink("first","beta","alpha") checkLink("first")',
+    valueIs("pending", "dependency-cycle", "first", "result", "problem"),
+  ),
+  "formal/coverage/graph-parent-cycle.tla.ts": cover(
+    "graph",
+    "ParentCycle",
+    'chooseGraph("parent",true) requestLink("first","beta","alpha") checkLink("first")',
+    valueIs("pending", "task-tree-cycle", "first", "result", "problem"),
+  ),
+  "formal/coverage/graph-mixed-rollback.tla.ts": cover(
+    "graph",
+    "MixedRollback",
+    mixedPatch,
+    valueIs("mixedRollback", true),
+    valueIs("parents", [], "alpha"),
+    valueIs("blocking", ["beta"], "alpha"),
+    valueIs("blocking", [], "beta"),
+  ),
+  "formal/coverage/graph-mixed-success.tla.ts": cover(
+    "graph",
+    "MixedSuccess",
+    'chooseGraph("mixed",false) requestLink("first","alpha","gamma") checkLink("first") checkMixedBlocking("first") commitLink("first")',
+    valueIs("parents", ["gamma"], "alpha"),
+    valueIs("blocking", ["alpha"], "beta"),
+    describes(
+      "both links first appear at commit",
+      (_last, before) =>
+        tuple(at(field(before, "parents"), "alpha")).length === 0 &&
+        tuple(at(field(before, "blocking"), "beta")).length === 0 &&
+        at(field(before, "pending"), "first", "stagedParent", "parent") ===
+          "gamma" &&
+        at(field(before, "pending"), "first", "result", "created") === true,
+    ),
+  ),
+  "formal/coverage/graph-parent-changed.tla.ts": cover(
+    "graph",
+    "ParentChanged",
+    'chooseGraph("parent",*) requestLink("first",*,*) checkLink("first") commitLink("first")',
+    valueIs("parentWrite", "changed"),
+    describes(
+      "the parent map gained a link",
+      (last, before) =>
+        edgeCount(last, "parents") > edgeCount(before, "parents"),
+    ),
+  ),
+  "formal/coverage/graph-parent-cleared.tla.ts": cover(
+    "graph",
+    "ParentCleared",
+    'chooseGraph("parent",true) requestLink("first","alpha","none") checkLink("first") commitLink("first")',
+    valueIs("parentWrite", "cleared"),
+    valueIs("parents", [], "alpha"),
+  ),
+  "formal/coverage/graph-parent-unchanged.tla.ts": cover(
+    "graph",
+    "ParentUnchanged",
+    'chooseGraph("parent",*) requestLink("first",*,*) checkLink("first") commitLink("first")',
+    valueIs("parentWrite", "unchanged"),
+    describes(
+      "an unchanged parent left the map intact",
+      (last, before) =>
+        JSON.stringify(field(last, "parents")) ===
+        JSON.stringify(field(before, "parents")),
+    ),
+  ),
+  "formal/coverage/inbox-stale-snooze.tla.ts": cover(
+    "inbox",
+    "StaleSnooze",
+    afterView("snooze"),
+    describes(
+      "the viewed row has a deadline and the newer row stays awake",
+      (last, before) => {
+        const { viewed, newer } = arrivalRows(before, last);
+        return at(viewed, "deadline") === 1 && at(newer, "deadline") === null;
+      },
+    ),
+  ),
+  "formal/coverage/inbox-post-view-read.tla.ts": cover(
+    "inbox",
+    "PostViewRead",
+    afterView("read"),
+    describes(
+      "the viewed row is read and the newer row stays unread",
+      (last, before) => {
+        const { viewed, newer } = arrivalRows(before, last);
+        return at(viewed, "read") === true && at(newer, "read") === false;
+      },
+    ),
+  ),
+  "formal/counterexamples/event-log-reversed-send-order.tla.ts": witness(
+    "counterexample",
+    "event-log",
+    "deliveredOnlyWithRetry",
+    `${initialClaim} expireClaim(0) claimDelivery(1) renewDelivery(1) sendDelivery(1) sendDelivery(0)`,
+    valueIs("sent", 1, 0, "worker"),
+    lastWire("worker", 0),
+    lastWire("expiredAtSend", true),
+  ),
+} satisfies Record<string, Expected>;
+
+function edgeCount(step: Step, graph: "parents" | "blocking"): number {
+  const edges = field(step, graph);
+  return ["alpha", "beta", "gamma"].reduce(
+    (count, from) => count + tuple(at(edges, from)).length,
+    0,
+  );
+}
+
+function reciprocal(step: Step, graph: "parents" | "blocking") {
+  const edges = field(step, graph);
+  return ["alpha", "beta", "gamma"].some((from) =>
+    tuple(at(edges, from)).some(
+      (to) =>
+        typeof to === "string" &&
+        to !== from &&
+        tuple(at(edges, to)).includes(from),
+    ),
+  );
+}

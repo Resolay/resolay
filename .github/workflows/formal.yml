@@ -1,0 +1,93 @@
+name: Formal models
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/formal.yml"
+      - "formal/**"
+      - "scripts/formal.ts"
+      - "scripts/formal-checks.ts"
+      - "scripts/formal-witness.ts"
+      - "scripts/formal.test.ts"
+      - "scripts/formal-projections.ts"
+      - "apps/server/package.json"
+      - "apps/server/src/**"
+      - "apps/server/drizzle/**"
+      - "apps/server/test/event-log.test.ts"
+      - "apps/server/test/notifications.test.ts"
+      - "apps/server/test/task-departures.test.ts"
+      - "apps/server/test/task-model.test.ts"
+      - "apps/server/test/tasks.test.ts"
+      - "apps/server/test/task-dependencies.test.ts"
+      - "apps/server/test/task-graph-concurrency.test.ts"
+      - "apps/server/test/task-tree.test.ts"
+      - "apps/server/test/webhooks.test.ts"
+      - "apps/web/package.json"
+      - "apps/web/src/api.ts"
+      - "apps/web/src/inbox.ts"
+      - "apps/web/src/shell-keys.ts"
+      - "apps/web/src/screens/inbox.tsx"
+      - "packages/schema/**"
+      - "docs/agents.md"
+      - "docs/api.md"
+      - "docs/webhooks.md"
+      - "package.json"
+      - "pnpm-lock.yaml"
+      - "pnpm-workspace.yaml"
+      - ".nvmrc"
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/formal.yml"
+      - "formal/**"
+      - "scripts/formal.ts"
+      - "scripts/formal-checks.ts"
+      - "scripts/formal-witness.ts"
+      - "scripts/formal.test.ts"
+      - "scripts/formal-projections.ts"
+      - "apps/server/package.json"
+      - "apps/server/src/**"
+      - "apps/server/drizzle/**"
+      - "apps/server/test/event-log.test.ts"
+      - "apps/server/test/notifications.test.ts"
+      - "apps/server/test/task-departures.test.ts"
+      - "apps/server/test/task-model.test.ts"
+      - "apps/server/test/tasks.test.ts"
+      - "apps/server/test/task-dependencies.test.ts"
+      - "apps/server/test/task-graph-concurrency.test.ts"
+      - "apps/server/test/task-tree.test.ts"
+      - "apps/server/test/webhooks.test.ts"
+      - "apps/web/package.json"
+      - "apps/web/src/api.ts"
+      - "apps/web/src/inbox.ts"
+      - "apps/web/src/shell-keys.ts"
+      - "apps/web/src/screens/inbox.tsx"
+      - "packages/schema/**"
+      - "docs/agents.md"
+      - "docs/api.md"
+      - "docs/webhooks.md"
+      - "package.json"
+      - "pnpm-lock.yaml"
+      - "pnpm-workspace.yaml"
+      - ".nvmrc"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: formal-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  formal:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+      - run: npm install --global pnpm@12.26.0
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm formal
