@@ -17,7 +17,13 @@ import {
 } from "./fixtures.ts";
 import { trustLoopbackCertificate } from "./loopback-tls.ts";
 import { whoamiOver } from "./mcp-client.ts";
-import { redirectUri, refresh, registered, signedIn } from "./oauth-flow.ts";
+import {
+  issued,
+  redirectUri,
+  refresh,
+  registered,
+  signedIn,
+} from "./oauth-flow.ts";
 import { startReceiver } from "./receiver.ts";
 import { person, refused } from "./task-fixtures.ts";
 
@@ -77,6 +83,45 @@ describe("a person's authorized applications", () => {
       },
     ]);
     refused(await revoke(app, mia.credentials, grant.id), "not-found");
+  });
+
+  test("revoking one grant with Revoke access disables both of its tokens and leaves the same client's grant from another device working", async () => {
+    const { workspace, app, mia } = await team();
+    const client = await registered(app);
+    const laptop = await signedIn(app, mia.credentials, client.client_id);
+    const [laptopGrant] = await grantsOf(app, mia.credentials);
+    if (laptopGrant === undefined) throw new Error("The approval is listed");
+    const phone = await signedIn(app, mia.credentials, client.client_id);
+    const phoneGrant = (await grantsOf(app, mia.credentials)).find(
+      (grant) => grant.id !== laptopGrant.id,
+    );
+    if (phoneGrant === undefined) throw new Error("Each approval is listed");
+
+    expect((await revoke(app, mia.credentials, laptopGrant.id)).status).toBe(
+      204,
+    );
+
+    expect((await whoamiOver(app, "/mcp", bearerOf(laptop))).status).toBe(401);
+    oauthRefused(
+      await refresh(app, client.client_id, laptop.refresh_token),
+      400,
+      "invalid_grant",
+    );
+    expect(await whoamiOver(app, "/mcp", bearerOf(phone))).toMatchObject({
+      status: 200,
+      id: mia.id,
+    });
+    const refreshed = issued(
+      await refresh(app, client.client_id, phone.refresh_token),
+    );
+    expect(await whoamiOver(app, "/mcp", bearerOf(refreshed))).toMatchObject({
+      status: 200,
+      id: mia.id,
+    });
+    expect(
+      (await grantsOf(app, mia.credentials)).map((grant) => grant.id),
+    ).toEqual([phoneGrant.id]);
+    expect(await oauthRevokes(workspace)).toHaveLength(1);
   });
 
   test("lists each grant newest first with its client, endpoint, and scopes: a metadata document client by its host, a registered client with host null, and lastUsedAt once a token was used", async () => {
