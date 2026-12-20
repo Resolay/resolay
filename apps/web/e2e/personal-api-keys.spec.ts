@@ -3,7 +3,12 @@ import { createClient, isProblem } from "@resolay/sdk";
 import { moveFocusTo } from "./acceptance/keyboard.ts";
 import { signedInApi } from "./api.ts";
 import { admin, forwardedFor, ownAddress, serverUrl } from "./instance.ts";
-import { cellsOf, onThePage } from "./key-prefixes.ts";
+import {
+  cellsOf,
+  expectExplicitRoles,
+  onThePage,
+  stacked,
+} from "./key-tables.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, type Locator, type Page, test } from "./test.ts";
@@ -213,6 +218,12 @@ for (const width of [390, 720, 800, 1280]) {
       "Actions",
     ]);
     await expect(table.getByRole("row")).toHaveCount(names.length + 1);
+    if (width < 768) {
+      expect(await stacked(table), "the table stacks below 768 pixels").toBe(
+        true,
+      );
+    }
+    await expectExplicitRoles(table, { rows: names.length, columns: 7 });
     expect(
       await table.evaluate((element) => {
         const box = element.parentElement;

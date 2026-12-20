@@ -14,12 +14,14 @@ import { agentApi, signedInApi } from "./api.ts";
 import { admin } from "./instance.ts";
 import {
   cellsOf,
+  expectExplicitRoles,
   keyRows,
   namedRevokeFor,
   onThePage,
   rowShowing,
   showsPrefix,
-} from "./key-prefixes.ts";
+  stacked,
+} from "./key-tables.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
@@ -313,6 +315,10 @@ for (const width of [390, 720]) {
       "Actions",
     ]);
     await expect(table.getByRole("row")).toHaveCount(listed.length + 1);
+    expect(await stacked(table), "the table stacks below 768 pixels").toBe(
+      true,
+    );
+    await expectExplicitRoles(table, { rows: listed.length, columns: 6 });
     expect(
       await table.evaluate((element) => {
         const box = element.parentElement;

@@ -45,6 +45,41 @@ export async function namedRevokeFor(
   return name === `Revoke ${prefix}`;
 }
 
+export function stacked(table: Locator): Promise<boolean> {
+  return table.evaluate(
+    (element) => getComputedStyle(element).display === "block",
+  );
+}
+
+export async function expectExplicitRoles(
+  table: Locator,
+  shape: { rows: number; columns: number },
+) {
+  const shown = await table.evaluate((element) => {
+    const rolesOf = (selector: string) =>
+      [...element.querySelectorAll(selector)].map((each) =>
+        each.getAttribute("role"),
+      );
+    return {
+      table: element.getAttribute("role"),
+      rowgroups: rolesOf(":scope > thead, :scope > tbody"),
+      rows: rolesOf("tr"),
+      columnheaders: rolesOf("th"),
+      cells: rolesOf("td"),
+    };
+  });
+  expect(
+    shown,
+    "the table, its row groups, rows, column headers and cells name their roles, which CSS that stacks them would otherwise remove",
+  ).toEqual({
+    table: "table",
+    rowgroups: ["rowgroup", "rowgroup"],
+    rows: Array(shape.rows + 1).fill("row"),
+    columnheaders: Array(shape.columns).fill("columnheader"),
+    cells: Array(shape.rows * shape.columns).fill("cell"),
+  });
+}
+
 export function onThePage(page: Page, secret: string): Promise<boolean> {
   return page.evaluate(
     (wanted) => (document.body.textContent ?? "").includes(wanted),
