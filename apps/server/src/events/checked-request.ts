@@ -28,6 +28,8 @@ export type OutboundResult =
     }
   | { kind: "failed"; error: string };
 
+const sendBudgetExhausted = "delivery-send-budget-exhausted";
+
 export function checkedRequest(
   url: URL,
   { method, headers, body }: OutboundRequest,
@@ -49,6 +51,10 @@ export function checkedRequest(
   ) {
     return Promise.resolve({ kind: "failed", error: "egress-blocked" });
   }
+  if (canWrite && !canWrite()) {
+    return Promise.resolve({ kind: "failed", error: sendBudgetExhausted });
+  }
+
   const transport = url.protocol === "https:" ? https : http;
   return new Promise((resolve) => {
     const settle = (result: OutboundResult) => {
@@ -123,7 +129,7 @@ export function checkedRequest(
           request.end(body);
         } else {
           request.destroy();
-          settle({ kind: "failed", error: "delivery-send-budget-exhausted" });
+          settle({ kind: "failed", error: sendBudgetExhausted });
         }
       });
     });

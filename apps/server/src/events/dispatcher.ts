@@ -132,6 +132,7 @@ export type DispatcherDependencies = {
   email: EmailDelivery | null;
   random: () => number;
   monotonicNow?: () => number;
+  wallNow?: () => number;
 };
 
 export function nextAttemptDelaySeconds(
@@ -393,11 +394,16 @@ function stillClaimedBy(
 }
 
 async function renewClaimForSend(
-  { db, monotonicNow = () => performance.now() }: DispatcherDependencies,
+  {
+    db,
+    monotonicNow = () => performance.now(),
+    wallNow = Date.now,
+  }: DispatcherDependencies,
   queue: Queue,
   delivery: ClaimedDelivery,
 ): Promise<(() => boolean) | null> {
-  const writeBefore = monotonicNow() + sendBudgetMs;
+  const monotonicDeadline = monotonicNow() + sendBudgetMs;
+  const wallDeadline = wallNow() + sendBudgetMs;
   const [renewed] = await withDeliveryLock(db, queue, delivery, (tx) =>
     tx
       .update(queue.deliveries)
@@ -411,7 +417,7 @@ async function renewClaimForSend(
   );
   if (!renewed) return null;
   delivery.claimed_until = renewed.until;
-  return () => monotonicNow() < writeBefore;
+  return () => monotonicNow() < monotonicDeadline && wallNow() < wallDeadline;
 }
 
 const acceptedDigestWriteTries = 3;

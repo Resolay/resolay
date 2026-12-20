@@ -24,6 +24,32 @@ async function readDelivery(workspace: Workspace, table: DeliveryTable) {
   return rows;
 }
 
+export async function databaseTime(workspace: Workspace): Promise<string> {
+  const { rows } = await workspace.pool.query<{ timestamp: string }>(
+    "SELECT clock_timestamp()::text AS timestamp",
+  );
+  const time = rows[0]?.timestamp;
+  if (time === undefined) throw new Error("Database clock returned no time");
+  return time;
+}
+
+export async function expectRetryScheduled(
+  workspace: Workspace,
+  table: DeliveryTable,
+  before: string,
+  after: string,
+  delay: number,
+): Promise<void> {
+  const { rows } = await workspace.pool.query<{ scheduled: boolean }>(
+    `SELECT next_attempt_at BETWEEN
+      $1::timestamptz + make_interval(secs => $3) AND
+      $2::timestamptz + make_interval(secs => $3) AS scheduled
+      FROM ${table}`,
+    [before, after, delay],
+  );
+  expect(rows).toEqual([{ scheduled: true }]);
+}
+
 export async function expectStalledWorkerLeavesLaterDeliveryIntact(
   workspace: Workspace,
   table: DeliveryTable,
@@ -89,7 +115,9 @@ export async function expectRefusedSendsExhaustRetries(
   };
   await fanOut(deps.db);
   for (const [index, delay] of retryDelays.entries()) {
+    const before = await databaseTime(workspace);
     expect(await sendDue(deps)).toBe(1);
+    const after = await databaseTime(workspace);
     expect(await readDelivery(workspace, table)).toMatchObject([
       {
         state: "pending",
@@ -98,13 +126,7 @@ export async function expectRefusedSendsExhaustRetries(
         last_error: "delivery-send-budget-exhausted",
       },
     ]);
-    const {
-      rows: [scheduled],
-    } = await workspace.pool.query<{ seconds: number }>(
-      `SELECT extract(epoch FROM next_attempt_at - clock_timestamp())::float8 AS seconds FROM ${table}`,
-    );
-    expect(scheduled?.seconds).toBeGreaterThan(delay - 2);
-    expect(scheduled?.seconds).toBeLessThanOrEqual(delay);
+    await expectRetryScheduled(workspace, table, before, after, delay);
     expect(await sendDue(deps)).toBe(0);
     await workspace.pool.query(`UPDATE ${table} SET next_attempt_at = now()`);
   }
