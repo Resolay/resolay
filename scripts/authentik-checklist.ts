@@ -28,7 +28,7 @@ import {
   updateAuthPolicyRoute,
   updateIdentityProviderRoute,
 } from "@resolay/schema";
-import { type Client, createClient, isProblem } from "@resolay/sdk";
+import { type Client, createClient } from "@resolay/sdk";
 import {
   type Account,
   type AuthentikUser,
@@ -46,9 +46,11 @@ import {
   variable,
 } from "./authentik-checklist-config.ts";
 import {
+  apiRefusalOf,
   expectProviderLinksOnly,
   expectVisibleRefusal,
   signInAtAuthentik,
+  signInWithResolayApi,
   signInWithResolayPassword,
 } from "./authentik-checklist-login.ts";
 import {
@@ -85,12 +87,6 @@ class CheckFailed extends Error {}
 class PreflightFailed extends Error {}
 
 class UnconfirmedRestore extends Error {}
-
-function apiRefusalOf(error: unknown): string {
-  return isProblem(error)
-    ? `HTTP ${error.status}`
-    : "the request did not complete";
-}
 
 type Recorder = {
   checks: Check[];
@@ -257,42 +253,16 @@ const checklistSlugs: readonly string[] = Object.values(checklistProviders).map(
   (provider) => provider.slug,
 );
 
-function nextTotpCode(ledger: Ledger, account: Account): Promise<string> {
-  const { secret, variable } = account.totp;
-  if (secret === null) {
-    throw new PreflightFailed(
-      `Set ${variable}. This Resolay account requires an authentication code.`,
-    );
-  }
-  return ledger.totpCodes.next(account.email, secret, interruption.signal);
-}
-
 async function signedIn(
   config: ChecklistConfig,
   ledger: Ledger,
   account: Account,
-  prefix: "BREAK_GLASS" | "SECOND_ADMIN" | "MEMBER",
 ): Promise<SignedIn> {
   const api = resolayApi(config);
-  const { email, password } = account;
-  const body = { email, password };
-  const user = await api
-    .request(loginRoute, { body })
-    .catch(async (error: unknown) => {
-      if (!isProblem(error, "totp-required")) {
-        throw new PreflightFailed(
-          `Could not sign in with ${variable(`${prefix}_PASSWORD`)}: ${apiRefusalOf(error)}`,
-        );
-      }
-      const code = await nextTotpCode(ledger, account);
-      return api
-        .request(loginRoute, { body: { ...body, code } })
-        .catch((refusal: unknown) => {
-          throw new PreflightFailed(
-            `Could not sign in with ${account.totp.variable}: ${apiRefusalOf(refusal)}`,
-          );
-        });
-    });
+  const user = await signInWithResolayApi(api, account, {
+    codes: ledger.totpCodes,
+    signal: interruption.signal,
+  });
   const session = { account, api, user };
   ledger.sessions.push(session);
   return session;
@@ -435,19 +405,9 @@ async function preflight(
     );
   }
   ledger.passwordSignInBefore = instance.passwordSignIn;
-  const breakGlass = await signedIn(
-    config,
-    ledger,
-    config.breakGlass,
-    "BREAK_GLASS",
-  );
-  const secondAdmin = await signedIn(
-    config,
-    ledger,
-    config.secondAdmin,
-    "SECOND_ADMIN",
-  );
-  const member = await signedIn(config, ledger, config.member, "MEMBER");
+  const breakGlass = await signedIn(config, ledger, config.breakGlass);
+  const secondAdmin = await signedIn(config, ledger, config.secondAdmin);
+  const member = await signedIn(config, ledger, config.member);
   const roleProblems = [
     breakGlass.user.breakGlass
       ? null
@@ -655,12 +615,10 @@ function signInWithPassword(
   page: Page,
   account: Account,
 ): Promise<void> {
-  return signInWithResolayPassword(
-    page,
-    account,
-    config.resolayUrl.origin,
-    () => nextTotpCode(ledger, account),
-  );
+  return signInWithResolayPassword(page, account, config.resolayUrl.origin, {
+    codes: ledger.totpCodes,
+    signal: interruption.signal,
+  });
 }
 
 async function openSignedIn(
@@ -1422,12 +1380,6 @@ async function checklistReport(
   redact: Redact,
 ): Promise<ChecklistReport> {
   const startedAt = new Date().toISOString();
-  const head = {
-    startedAt,
-    instanceVersion: await instanceVersion(config),
-    emailTrust: config.emailTrust,
-    resolayUrl: config.resolayUrl.origin,
-  };
   const ledger: Ledger = {
     passwordSignInBefore: null,
     sessions: [],
@@ -1435,6 +1387,12 @@ async function checklistReport(
     providersWritten: [],
     stepsStarted: false,
     offRequestConfirmed: null,
+  };
+  const head = {
+    startedAt,
+    instanceVersion: await instanceVersion(config),
+    emailTrust: config.emailTrust,
+    resolayUrl: config.resolayUrl.origin,
   };
   let preflightResult: ChecklistReport["preflight"] = {
     status: "pass",

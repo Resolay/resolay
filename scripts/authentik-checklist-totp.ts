@@ -3,6 +3,7 @@ import { setTimeout as pause } from "node:timers/promises";
 
 const base32Alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 const stepMs = 30_000;
+const safetyMarginMs = 10_000;
 
 export function decodeBase32(text: string): Buffer {
   const bytes: number[] = [];
@@ -36,6 +37,33 @@ export function totpCode(secret: Buffer, step: number): string {
 
 export class TotpCodes {
   private readonly lastSubmittedStep = new Map<string, number>();
+  private readonly refusedRoles = new Map<string, string>();
+  private readonly now: () => number;
+  private readonly wait: (ms: number, signal?: AbortSignal) => Promise<void>;
+  private readonly startingStep: number;
+
+  constructor(
+    now: () => number = Date.now,
+    wait: (ms: number, signal?: AbortSignal) => Promise<void> = (ms, signal) =>
+      pause(ms, undefined, { signal }),
+  ) {
+    this.now = now;
+    this.wait = wait;
+    this.startingStep = totpStepAt(now() - safetyMarginMs);
+  }
+
+  refuse(account: string, role: string): void {
+    this.refusedRoles.set(account, role);
+  }
+
+  assertSignInAllowed(account: string): void {
+    const role = this.refusedRoles.get(account);
+    if (role !== undefined) {
+      throw new Error(
+        `Two-factor sign-in for ${role} stopped for this run after Resolay refused an authentication code.`,
+      );
+    }
+  }
 
   async next(
     account: string,
@@ -44,16 +72,15 @@ export class TotpCodes {
   ): Promise<string> {
     for (;;) {
       signal?.throwIfAborted();
-      const now = Date.now();
+      this.assertSignInAllowed(account);
+      const now = this.now() - safetyMarginMs;
       const step = totpStepAt(now);
-      const last = this.lastSubmittedStep.get(account) ?? -1;
+      const last = this.lastSubmittedStep.get(account) ?? this.startingStep;
       if (step > last) {
         this.lastSubmittedStep.set(account, step);
         return totpCode(secret, step);
       }
-      await pause(Math.min(stepMs, (last + 1) * stepMs - now), undefined, {
-        signal,
-      });
+      await this.wait(Math.min(stepMs, (last + 1) * stepMs - now), signal);
     }
   }
 }

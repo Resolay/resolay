@@ -1,5 +1,4 @@
-import { setTimeout as pause } from "node:timers/promises";
-import { afterEach, expect, test, vi } from "vitest";
+import { expect, test, vi } from "vitest";
 import {
   decodeBase32,
   TotpCodes,
@@ -7,14 +6,21 @@ import {
   totpStepAt,
 } from "./authentik-checklist-totp.ts";
 
-vi.mock("node:timers/promises", () => ({ setTimeout: vi.fn() }));
-
-afterEach(() => {
-  vi.restoreAllMocks();
-  vi.useRealTimers();
-});
-
 const secret = Buffer.from("12345678901234567890");
+
+function clockAt(timestamp: number) {
+  let now = timestamp;
+  const wait = vi.fn(async (ms: number) => {
+    now += ms;
+  });
+  return {
+    now: () => now,
+    set: (ms: number) => {
+      now = ms;
+    },
+    wait,
+  };
+}
 
 test.each([
   [59, "287082"],
@@ -40,21 +46,36 @@ test("decodes Resolay's unpadded base32 alphabet", () => {
 });
 
 test("waits for a later step even when the clock goes back and tracks accounts independently", async () => {
-  vi.useFakeTimers({ toFake: ["Date"] });
-  vi.setSystemTime(59_000);
-  const wait = vi.mocked(pause).mockImplementation(async (ms = 0) => {
-    vi.setSystemTime(Date.now() + ms);
-    return undefined;
-  });
-  const codes = new TotpCodes();
+  const clock = clockAt(39_000);
+  const codes = new TotpCodes(clock.now, clock.wait);
   expect(await codes.next("first", secret)).toBe(totpCode(secret, 1));
   expect(await codes.next("second", secret)).toBe(totpCode(secret, 1));
-  expect(wait).not.toHaveBeenCalled();
+  expect(clock.wait.mock.calls.map(([ms]) => ms)).toEqual([1_000]);
   expect(await codes.next("first", secret)).toBe(totpCode(secret, 2));
-  expect(wait).toHaveBeenLastCalledWith(1_000, undefined, {
-    signal: undefined,
-  });
-  vi.setSystemTime(59_000);
+  clock.set(69_000);
   expect(await codes.next("first", secret)).toBe(totpCode(secret, 3));
-  expect(wait.mock.calls.map(([ms]) => ms)).toEqual([1_000, 30_000, 1_000]);
+  expect(clock.wait.mock.calls.map(([ms]) => ms)).toEqual([
+    1_000, 30_000, 30_000, 1_000,
+  ]);
+});
+
+test("waits until the server has reached the new step even when the local clock is ten seconds ahead", async () => {
+  const clock = clockAt(59_000);
+  const codes = new TotpCodes(clock.now, clock.wait);
+  clock.set(60_000);
+  const code = await codes.next("admin", secret);
+  const serverStep = totpStepAt(clock.now() - 10_000);
+  expect(clock.wait.mock.calls.map(([ms]) => ms)).toEqual([10_000]);
+  expect(serverStep).toBe(2);
+  expect(code).toBe(totpCode(secret, serverStep));
+});
+
+test("a second run started in the same step waits past the code used by the first run", async () => {
+  const clock = clockAt(69_000);
+  const firstRun = new TotpCodes(clock.now, clock.wait);
+  expect(await firstRun.next("admin", secret)).toBe(totpCode(secret, 2));
+  const secondRun = new TotpCodes(clock.now, clock.wait);
+  expect(await secondRun.next("admin", secret)).toBe(totpCode(secret, 3));
+  expect(await secondRun.next("member", secret)).toBe(totpCode(secret, 3));
+  expect(clock.wait.mock.calls.map(([ms]) => ms)).toEqual([1_000, 30_000]);
 });

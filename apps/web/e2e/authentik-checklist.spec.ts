@@ -13,10 +13,13 @@ import {
   createInviteRoute,
   enableTotpRoute,
   getAuthPolicyRoute,
+  LoginRequest,
   listIdentitiesRoute,
   listIdentityProvidersRoute,
   loginRoute,
+  problemCatalog,
   problemMediaType,
+  problemType,
   SsoProviderSummary,
   sessionCookieName,
   setupRoute,
@@ -36,6 +39,7 @@ import type {
   ChecklistReport,
   StepResult,
 } from "../../../scripts/authentik-checklist-report.ts";
+import { TotpCodes } from "../../../scripts/authentik-checklist-totp.ts";
 import type { FakeAccount } from "../../server/test/fake-authentik-login.ts";
 import {
   type FakeOidcProvider,
@@ -501,6 +505,7 @@ test.describe("the Authentik checklist script", () => {
   });
 
   test("all eight steps pass with break-glass two-factor sign-in and a third enabled provider, restore password sign-in and unlink what was linked, and send the access token only to Resolay", async () => {
+    test.setTimeout(360_000);
     world = await startWorld({
       memberEmailVerified: true,
       passwordOnIdentification: false,
@@ -562,6 +567,54 @@ test.describe("the Authentik checklist script", () => {
         .filter((provider) => provider.slug !== "extra-provider")
         .map((provider) => provider.redirectUri),
     );
+  });
+
+  test("a refused browser code stops later break-glass password sign-ins and the run still restores", async () => {
+    world = await startWorld({
+      memberEmailVerified: true,
+      passwordOnIdentification: false,
+    });
+    const admin = await world.api();
+    const { breakGlass, gate } = world;
+    const attempts: boolean[] = [];
+    gate.intercept.set(`POST ${loginRoute.path}`, async (body, send) => {
+      const { email, code } = LoginRequest.parse(JSON.parse(body));
+      if (email !== breakGlass.email) return send();
+      attempts.push(code !== undefined);
+      if (attempts.length === 1) return send();
+      const slug = code === undefined ? "totp-required" : "invalid-credentials";
+      const problem = problemCatalog[slug];
+      return Response.json(
+        { type: problemType(slug), ...problem },
+        {
+          status: problem.status,
+          headers: { "content-type": problemMediaType },
+        },
+      );
+    });
+    const run = await runChecklist(world, {
+      variables: {
+        BREAK_GLASS_TOTP_SECRET: "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ",
+      },
+    });
+
+    expect(run.report().preflight.status).toBe("pass");
+    expect(stepOf(run, 1).reason).toContain(
+      "Resolay refused the authentication code for break-glass admin",
+    );
+    for (const step of [4, 6, 8]) {
+      expect(stepOf(run, step).reason).toContain(
+        "Two-factor sign-in for break-glass admin stopped for this run",
+      );
+    }
+    expect(attempts).toEqual([false, false, true]);
+    expect(run.exitCode).toBe(1);
+    expect(run.report().restored).toContainEqual({
+      what: `The checklist's API session of ${breakGlass.email}`,
+      outcome: "signed out",
+      ok: true,
+    });
+    await expectRestored(world, admin);
   });
 
   test("preflight names the unset setup key when the break-glass admin has two-factor authentication on", async () => {
@@ -1162,9 +1215,13 @@ test.describe("the Authentik checklist script", () => {
           email,
           password: email,
           authentik: { label: "second admin" },
+          totp: {
+            secret: null,
+            variable: "AUTHENTIK_CHECKLIST_SECOND_ADMIN_TOTP_SECRET",
+          },
         },
         origin,
-        async () => "",
+        { codes: new TotpCodes() },
       ),
     ).rejects.toMatchObject({
       message:
@@ -1190,9 +1247,13 @@ test.describe("the Authentik checklist script", () => {
           authentik: { label: "break-glass admin" },
           email: "root@example.test",
           password: "a password the impostor never sees",
+          totp: {
+            secret: null,
+            variable: "AUTHENTIK_CHECKLIST_BREAK_GLASS_TOTP_SECRET",
+          },
         },
         "https://resolay.example.test",
-        async () => "",
+        { codes: new TotpCodes() },
       ),
     ).rejects.toThrow(
       "it is not Resolay at https://resolay.example.test. Nothing was typed there.",

@@ -78,10 +78,12 @@ export async function startAccessGate(): Promise<AccessGate> {
         )
         .then(async (answer) => {
           const body = await answer.text();
+          const cookies = answer.headers.getSetCookie();
           response
             .writeHead(answer.status, {
               "content-type":
                 answer.headers.get("content-type") ?? "application/json",
+              ...(cookies.length > 0 ? { "set-cookie": cookies } : {}),
             })
             .end(body);
         })

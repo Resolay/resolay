@@ -6,11 +6,14 @@ import {
   problemFields,
   ssoStartPath,
 } from "@resolay/schema";
+import { type Client, isProblem } from "@resolay/sdk";
 import {
+  type Account,
   type AuthentikUser,
   checklistProviders,
 } from "./authentik-checklist-config.ts";
 import { expectedText } from "./authentik-checklist-texts.ts";
+import type { TotpCodes } from "./authentik-checklist-totp.ts";
 
 type Stage = "identification" | "password" | "consent";
 
@@ -146,16 +149,72 @@ async function submitResolaySignIn(page: Page, resolayOrigin: string) {
   return response;
 }
 
+type PasswordCredentials = Pick<Account, "password" | "totp"> & {
+  email: string;
+  authentik: Pick<AuthentikUser, "label">;
+};
+
+type TotpSignIn = { codes: TotpCodes; signal?: AbortSignal };
+
+function nextTotpCode(
+  account: PasswordCredentials,
+  { codes, signal }: TotpSignIn,
+) {
+  const { secret, variable } = account.totp;
+  if (secret === null) {
+    throw new Error(
+      `Set ${variable}. This Resolay account requires an authentication code.`,
+    );
+  }
+  return codes.next(account.email, secret, signal);
+}
+
+export function apiRefusalOf(error: unknown): string {
+  return isProblem(error)
+    ? `HTTP ${error.status}`
+    : "the request did not complete";
+}
+
+export async function signInWithResolayApi(
+  api: Pick<Client, "request">,
+  account: Account,
+  totp: TotpSignIn,
+) {
+  const { email, password, authentik } = account;
+  totp.codes.assertSignInAllowed(email);
+  const body = { email, password };
+  try {
+    return await api.request(loginRoute, { body });
+  } catch (error) {
+    if (!isProblem(error, "totp-required")) {
+      throw new Error(
+        `Could not sign in with ${authentik.variablePrefix}PASSWORD: ${apiRefusalOf(error)}`,
+      );
+    }
+  }
+  const code = await nextTotpCode(account, totp);
+  try {
+    return await api.request(loginRoute, { body: { ...body, code } });
+  } catch (refusal) {
+    if (
+      isProblem(refusal, "totp-required") ||
+      isProblem(refusal, "invalid-credentials")
+    ) {
+      totp.codes.refuse(email, authentik.label);
+    }
+    throw new Error(
+      `Could not sign in with ${account.totp.variable}: ${apiRefusalOf(refusal)}`,
+    );
+  }
+}
+
 export async function signInWithResolayPassword(
   page: Page,
-  credentials: {
-    email: string;
-    password: string;
-    authentik: Pick<AuthentikUser, "label">;
-  },
+  credentials: PasswordCredentials,
   resolayOrigin: string,
-  nextCode: () => Promise<string>,
+  totp: TotpSignIn,
 ): Promise<void> {
+  totp.codes.assertSignInAllowed(credentials.email);
   requireResolayOrigin(page, resolayOrigin);
   await page
     .getByLabel(expectedText.emailField, { exact: true })
@@ -182,7 +241,7 @@ export async function signInWithResolayPassword(
     exact: true,
   });
   await expect(field).toBeVisible();
-  const code = await nextCode();
+  const code = await nextTotpCode(credentials, totp);
   requireResolayOrigin(page, resolayOrigin);
   await secretTyped(
     () => field.fill(code),
@@ -190,6 +249,7 @@ export async function signInWithResolayPassword(
   );
   const confirmed = await submitResolaySignIn(page, resolayOrigin);
   if (!confirmed.ok()) {
+    totp.codes.refuse(credentials.email, role);
     throw new Error(
       `Resolay refused the authentication code for ${role} (HTTP ${confirmed.status()}).`,
     );
