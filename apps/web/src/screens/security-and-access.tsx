@@ -84,7 +84,7 @@ import {
   useTwoFactorHold,
 } from "../ui/two-factor.tsx";
 import { useInvalidatingWrite } from "../ui/use-invalidating-write.ts";
-import { When } from "../ui/when.tsx";
+import { shownTime, When } from "../ui/when.tsx";
 
 export type LinkResultSearch = { link?: string; result?: IdentityLinkResult };
 
@@ -207,6 +207,7 @@ function RevokeGrant({
 }) {
   const [confirming, setConfirming] = useState(false);
   const name = grant.client.name;
+  const authorized = shownTime(grant.createdAt);
   const revoke = useInvalidatingWrite([oauthGrantsQuery.queryKey], async () => {
     await api.request(revokeOAuthGrantRoute, { params: { id: grant.id } });
     onRevoked();
@@ -220,9 +221,9 @@ function RevokeGrant({
         revoke.mutate(undefined, { onSuccess: () => setConfirming(false) })
       }
       action="Revoke access"
-      actionLabel={`Revoke access for ${name}`}
+      actionLabel={`Revoke access for ${name} on ${grant.resource}, authorized ${authorized}`}
       title="Revoke access"
-      description={`${name} loses this connection at once, and its tokens stop working.`}
+      description={`${name} loses its connection to ${grant.resource} at once, and its tokens stop working. You authorized this connection on ${authorized}.`}
     />
   );
 }

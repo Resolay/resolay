@@ -37,18 +37,20 @@ test("a person sees the MCP client they connected under Authorized applications 
   });
   const row = section.getByRole("listitem");
   await expect(row).toHaveCount(1);
+  const authorized = time.format(new Date(grant.createdAt));
   for (const shown of [
     "Test client",
     "registered",
     "/mcp",
     "Full access",
-    `Authorized ${time.format(new Date(grant.createdAt))}`,
+    `Authorized ${authorized}`,
     `Last used ${time.format(new Date(grant.lastUsedAt))}`,
   ]) {
     await expect(row.getByText(shown, { exact: true })).toBeVisible();
   }
   const revoke = row.getByRole("button", {
-    name: "Revoke access for Test client",
+    name: `Revoke access for Test client on /mcp, authorized ${authorized}`,
+    exact: true,
   });
   await expect(revoke).toHaveText("Revoke access");
   await expectNoHorizontalScroll(page);
@@ -62,8 +64,8 @@ test("a person sees the MCP client they connected under Authorized applications 
 
   await revoke.click();
   const dialog = page.getByRole("dialog", { name: "Revoke access" });
-  await expect(dialog).toContainText(
-    "Test client loses this connection at once, and its tokens stop working.",
+  await expect(dialog).toHaveAccessibleDescription(
+    `Test client loses its connection to /mcp at once, and its tokens stop working. You authorized this connection on ${authorized}.`,
   );
   await dialog.getByRole("button", { name: "Revoke access" }).click();
   await expect(dialog).toBeHidden();
