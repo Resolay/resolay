@@ -24,6 +24,7 @@ import {
 } from "./api.ts";
 import { auditEntriesQueryOf, auditLogSearchOf } from "./audit-log.ts";
 import type { Layout } from "./display-options.ts";
+import { returnAfterSignIn } from "./forms.ts";
 import {
   type AssignedSearch,
   assignedView,
@@ -116,13 +117,13 @@ async function leaveSignInPage({
   search,
 }: {
   context: RouterContext;
-  search: { denied?: SsoDenyReason | undefined };
+  search: ReturnType<typeof signInSearch>;
 }) {
   const instance = await queryClient.ensureQueryData(instanceQuery);
   if (!instance.setupComplete) throw redirect({ to: "/setup" });
   const showsRefusal = search.denied !== undefined;
   if (!showsRefusal && (await signedInUser(queryClient))) {
-    throw redirect({ to: "/" });
+    throw redirect(returnAfterSignIn(search.redirect));
   }
 }
 
