@@ -72,15 +72,21 @@ function auditFilters(query: AuditEntryQuery) {
 
 type AuditRow = Awaited<ReturnType<typeof auditRows>>[number];
 
-async function actorsOf(
-  db: Queryable,
-  rows: AuditRow[],
+export async function actorsOf(
+  rows: Pick<AuditRow, "actorId">[],
+  limit: number,
+  lookup: (ids: string[]) => Promise<ActorSummary[]>,
 ): Promise<Map<string, ActorSummary>> {
-  const ids = rows.flatMap((row) =>
-    row.actorId === null ? [] : [row.actorId],
-  );
-  const found = await actorSummaries(db).where(inArray(actor.id, ids));
-  return new Map(found.map((row) => [row.id, toActorSummary(row)]));
+  const ids = [
+    ...new Set(
+      rows
+        .slice(0, limit)
+        .flatMap((row) => (row.actorId === null ? [] : [row.actorId])),
+    ),
+  ];
+  if (ids.length === 0) return new Map();
+  const found = await lookup(ids);
+  return new Map(found.map((row) => [row.id, row]));
 }
 
 function toAuditEntry(
@@ -138,7 +144,11 @@ export function registerAuditRoutes(
     if (after !== null && rows.shift()?.id !== after) {
       return problem(c, "validation", { errors: [unknownCursor] });
     }
-    const actors = await actorsOf(db, rows);
+    const actors = await actorsOf(rows, query.limit, async (ids) =>
+      (await actorSummaries(db).where(inArray(actor.id, ids))).map(
+        toActorSummary,
+      ),
+    );
     return c.json(
       pageOf(rows, query.limit, (row) => toAuditEntry(row, actors)),
       200,

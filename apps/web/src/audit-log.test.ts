@@ -211,6 +211,49 @@ describe("the audit entries query of a search", () => {
     });
   });
 
+  test("a repeated local midnight uses its earliest instant", () => {
+    inTimeZone("America/St_Johns");
+    expect(
+      auditEntriesQueryOf({ from: "2009-11-01", to: "2010-11-06" }),
+    ).toEqual({
+      createdAfter: "2009-11-01T02:29:59.999999Z",
+      createdBefore: "2010-11-07T02:30:00.000Z",
+    });
+  });
+
+  test("a gap starting before midnight resolves to the first valid time of the day", () => {
+    inTimeZone("America/Toronto");
+    expect(auditEntriesQueryOf({ from: "1919-03-31" }).createdAfter).toBe(
+      "1919-03-31T04:29:59.999999Z",
+    );
+  });
+
+  test("different calendar filters keep different query identities when their bounds coincide", async () => {
+    inTimeZone("Pacific/Apia");
+    const { auditEntriesQuery } = await import("./api.ts");
+    const first = { from: "2011-12-30" };
+    const second = { from: "2011-12-31" };
+    expect(auditEntriesQueryOf(first)).toEqual(auditEntriesQueryOf(second));
+    expect(
+      auditEntriesQuery(auditEntriesQueryOf(first), first).queryKey,
+    ).not.toEqual(
+      auditEntriesQuery(auditEntriesQueryOf(second), second).queryKey,
+    );
+  });
+
+  test("a skipped calendar day keeps both filters and resolves to the next valid instant", () => {
+    inTimeZone("Pacific/Apia");
+    expect(
+      auditLogSearchOf({ from: "2011-12-30", to: "2011-12-30" }),
+    ).toMatchObject({ from: "2011-12-30", to: "2011-12-30" });
+    expect(
+      auditEntriesQueryOf({ from: "2011-12-30", to: "2011-12-30" }),
+    ).toEqual({
+      createdAfter: "2011-12-30T09:59:59.999999Z",
+      createdBefore: "2011-12-30T10:00:00.000Z",
+    });
+  });
+
   test("leaves out a bound that falls outside the years 0001 to 9999, which no entry lies beyond", () => {
     inTimeZone("UTC");
     expect(

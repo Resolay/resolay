@@ -4,6 +4,7 @@ import {
   systemHandle,
   type User,
 } from "@resolay/schema";
+import { sql } from "drizzle-orm";
 import { type Database, one, type Transaction } from "../db/client.ts";
 import { createProject, defaultProjectKey } from "../db/projects.ts";
 import { actor, setupToken, workspace } from "../db/schema.ts";
@@ -62,12 +63,17 @@ export async function bootstrapWorkspace(
       if (await readWorkspace(tx)) {
         return { result: { outcome: "already-complete" }, events: [] };
       }
+      const { rows } = await tx.execute<{ at: string }>(
+        sql`SELECT statement_timestamp()::text AS at`,
+      );
+      const asOf = sql`${one(rows).at}::timestamptz`;
       if (proof.kind === "setup-token") {
         const attempt: Attempt = { action: "setup", detail: {} };
         const blockedFor = await enforceFailureLimits(
           tx,
           attempt,
           proof.client,
+          asOf,
         );
         if (blockedFor !== null) {
           return { result: { outcome: "blocked", blockedFor }, events: [] };
@@ -75,6 +81,7 @@ export async function bootstrapWorkspace(
         if (!(stored && sameHash(stored.tokenHash, sha256(proof.token)))) {
           await audit(tx, {
             ...attempt,
+            at: asOf,
             outcome: "failure",
             client: proof.client,
           });
@@ -112,6 +119,7 @@ export async function bootstrapWorkspace(
       await tx.delete(setupToken);
       await audit(tx, {
         action: "setup",
+        at: asOf,
         outcome: "success",
         ...(proof.kind === "shell"
           ? { actorId: null }

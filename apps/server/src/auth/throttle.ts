@@ -91,7 +91,7 @@ async function recordBlock(
         withinWindow(authAudit.at, failureWindowMinutes, asOf),
       ),
     )
-    .orderBy(desc(authAudit.at))
+    .orderBy(desc(authAudit.at), desc(authAudit.id))
     .limit(1);
   if (latest?.reason === blockReason) return;
   await audit(tx, {
@@ -108,6 +108,7 @@ export async function enforceFailureLimits(
   tx: Transaction,
   attempt: AddressLimitedAttempt,
   client: ClientInfo,
+  asOf?: SQL,
 ): Promise<number | null> {
   const { ip } = client;
   const account = accountOf(attempt);
@@ -150,9 +151,18 @@ export async function enforceFailureLimits(
       counted: and(sameKey, countedAttempt),
       limit: failureLimits[limit],
       minutes: failureWindowMinutes,
+      ...(asOf === undefined ? {} : { asOf }),
     });
     if (blockedFor === null) continue;
-    await recordBlock(tx, attempt, client, limit, sameKey, countedAttempt);
+    await recordBlock(
+      tx,
+      attempt,
+      client,
+      limit,
+      sameKey,
+      countedAttempt,
+      asOf,
+    );
     retryAfter = Math.max(retryAfter ?? 0, blockedFor);
   }
   return retryAfter;

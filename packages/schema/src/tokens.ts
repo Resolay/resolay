@@ -42,7 +42,7 @@ const ExpiresInDays = z.number().int().min(1).max(3650).nullable();
 export const CreatePersonalAccessToken = z
   .object({
     name: TokenName,
-    scopes: z.array(Scope).min(1),
+    scopes: z.array(Scope).min(1).max(32),
     expiresInDays: ExpiresInDays.default(90),
   })
   .openapi("CreatePersonalAccessToken");

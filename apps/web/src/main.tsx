@@ -10,6 +10,11 @@ import { RouterProvider } from "@tanstack/react-router";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { meQuery, myTasksQueryKey, shouldRetry } from "./api.ts";
+import {
+  auditAccessDeniedKey,
+  forgetAuditDenialForOtherUser,
+  handleAuditQueryError,
+} from "./audit-access.ts";
 import { serviceWorkerOn } from "./browser-push.ts";
 import { connectivity } from "./connectivity.ts";
 import { createAppRouter } from "./router.tsx";
@@ -21,7 +26,15 @@ const queryClient: QueryClient = new QueryClient({
     mutations: { networkMode: "always" },
   },
   queryCache: new QueryCache({
+    onSuccess: (data, query) => {
+      if (query.queryHash === hashKey(meQuery.queryKey)) {
+        forgetAuditDenialForOtherUser(queryClient, (data as { id: string }).id);
+      }
+    },
     onError: (error, query) => {
+      if (isProblem(error, "unauthenticated"))
+        queryClient.setQueryData(auditAccessDeniedKey, null);
+      handleAuditQueryError(queryClient, error, query.queryKey);
       if (
         isProblem(error, "unauthenticated") &&
         query.queryHash !== hashKey(meQuery.queryKey)
