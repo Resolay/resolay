@@ -3,7 +3,7 @@ import { eq, sql } from "drizzle-orm";
 import { endAccessOf } from "../auth/sessions.ts";
 import type { NewEvent } from "../events/log.ts";
 import type { Transaction } from "./client.ts";
-import { lockMembershipsOf } from "./locks.ts";
+import { lockAccount, lockMembershipsOf } from "./locks.ts";
 import { actor } from "./schema.ts";
 import { returnDelegatedTasks } from "./tasks.ts";
 
@@ -11,6 +11,7 @@ export async function deactivateActor(
   tx: Transaction,
   target: Pick<Actor, "id" | "kind" | "handle">,
 ): Promise<NewEvent[]> {
+  await lockAccount(tx, target.id, "exclusive");
   await lockMembershipsOf(tx, target.id);
   await tx
     .update(actor)

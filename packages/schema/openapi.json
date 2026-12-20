@@ -10766,7 +10766,7 @@
             }
           },
           "400": {
-            "description": "sso-flow-missing: no sign-in or link is in progress in this browser, or it expired. validation: the slug is malformed.",
+            "description": "sso-flow-missing: no sign-in or link is in progress in this browser, it expired, it was already completed, or the identity provider's issuer changed since it started. validation: the slug is malformed.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -10958,7 +10958,7 @@
             }
           },
           "400": {
-            "description": "sso-flow-missing: no accepted response waits in this browser, or it expired after 60 seconds. validation: the slug is malformed.",
+            "description": "sso-flow-missing: no accepted response waits in this browser, it expired after 60 seconds, it was already used, or the identity provider's issuer changed since it was accepted. validation: the slug is malformed.",
             "content": {
               "application/problem+json": {
                 "schema": {

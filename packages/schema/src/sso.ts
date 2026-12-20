@@ -104,7 +104,7 @@ export const ssoCallbackRoute = createRoute({
       `A sign-in goes to the app and sets the session cookie, or, when refused, goes to \`/sign-in?denied={reason}\`. A link goes to \`${accountSecurityPath}?link={slug}&result={result}\`, where \`result\` is \`linked\`, \`failed\` when the provider refused or could not be reached, or the reason it was refused. A link whose callback arrives without the session that started it goes to \`/sign-in?denied=session-changed\`. The reasons are ${SsoDenyReason.options.map((reason) => `\`${reason}\``).join(", ")}.`,
     ),
     400: problemResponse(
-      "sso-flow-missing: no sign-in or link is in progress in this browser, or it expired. validation: the slug is malformed.",
+      "sso-flow-missing: no sign-in or link is in progress in this browser, it expired, it was already completed, or the identity provider's issuer changed since it started. validation: the slug is malformed.",
     ),
     401: problemResponse(
       "For a sign-in, the identity provider refused or its tokens failed validation.",
@@ -331,7 +331,7 @@ export const samlLinkRoute = createRoute({
       `Goes to \`${accountSecurityPath}?link={slug}&result={result}\`, where \`result\` is \`linked\` or the reason the link was refused. A request without the session that started the link goes to \`/sign-in?denied=session-changed\`.`,
     ),
     400: problemResponse(
-      "sso-flow-missing: no accepted response waits in this browser, or it expired after 60 seconds. validation: the slug is malformed.",
+      "sso-flow-missing: no accepted response waits in this browser, it expired after 60 seconds, it was already used, or the identity provider's issuer changed since it was accepted. validation: the slug is malformed.",
     ),
   },
 });

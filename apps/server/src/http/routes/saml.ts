@@ -16,9 +16,12 @@ import { bodyLimit } from "hono/body-limit";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { z } from "zod";
 import { sessionHashOf, sessionIsHeldBy } from "../../auth/sessions.ts";
+import { recordFlow, SsoFlowId } from "../../auth/sso/flows.ts";
 import {
+  bindingOf,
   enabledWith,
   findProvider,
+  ProviderBinding,
   type SamlProvider,
   samlAcsUrl,
 } from "../../auth/sso/providers.ts";
@@ -54,6 +57,8 @@ const linkHandoffSeconds = 60;
 
 const SamlLinkHandoff = z.object({
   slug: ProviderSlug,
+  flowId: SsoFlowId,
+  provider: ProviderBinding,
   link: SessionLink,
   claims: z.object({
     subject: z.string(),
@@ -192,6 +197,7 @@ export function registerSamlRoutes(
           kind: "link",
           slug,
           userId: flow.link.userId,
+          sessionHash: flow.link.sessionHash,
           session: (await sessionIsHeldBy(
             db,
             flow.link.sessionHash,
@@ -218,19 +224,21 @@ export function registerSamlRoutes(
       });
     }
     if (answer.inResponseTo === null) {
-      return complete(c, signIn, provider, answer.claims);
+      return complete(c, signIn, bindingOf(provider), null, answer.claims);
     }
     if (flow?.requestId !== answer.inResponseTo) {
       return refuse(c, started, provider.id, "state-mismatch");
     }
     if (!flow.link || started.kind !== "link") {
-      return complete(c, signIn, provider, answer.claims);
+      return complete(c, signIn, bindingOf(provider), null, answer.claims);
     }
     if (started.session === "changed") {
       return refuse(c, started, provider.id, "session-changed");
     }
     const handoff: SamlLinkHandoff = {
       slug,
+      flowId: await recordFlow(db, provider.id, linkHandoffSeconds),
+      provider: bindingOf(provider),
       link: flow.link,
       claims: answer.claims,
       expiresAt: Date.now() + linkHandoffSeconds * 1000,
@@ -265,16 +273,18 @@ export function registerSamlRoutes(
       slug,
       userId: handoff.link.userId,
       session: sameSession ? "held" : "changed",
+      sessionHash: handoff.link.sessionHash,
     };
-    const found = await findProvider(db, slug);
-    const provider = enabledWith(found, "saml");
     if (!sameSession) {
-      return refuse(c, attempt, found?.id ?? null, "session-changed");
+      return refuse(c, attempt, handoff.provider.id, "session-changed");
     }
-    if (!provider) {
-      return refuse(c, attempt, found?.id ?? null, "provider-disabled");
-    }
-    return complete(c, attempt, provider, handoff.claims);
+    return complete(
+      c,
+      attempt,
+      handoff.provider,
+      handoff.flowId,
+      handoff.claims,
+    );
   });
 
   app.openapi(samlMetadataRoute, async (c) => {

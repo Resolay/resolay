@@ -18,7 +18,9 @@ import type { Context } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { z } from "zod";
 import { audit } from "../../auth/audit.ts";
+import { sessionHashOf } from "../../auth/sessions.ts";
 import { lockSignInPaths, passwordSignInOf } from "../../auth/sign-in-paths.ts";
+import { recordFlow, SsoFlowId } from "../../auth/sso/flows.ts";
 import {
   authorizationRequest,
   claimsOfCallback,
@@ -26,6 +28,7 @@ import {
   OidcFlow,
 } from "../../auth/sso/oidc.ts";
 import {
+  bindingOf,
   callbackUrl,
   clientSecretOf,
   enabledWith,
@@ -34,6 +37,7 @@ import {
 } from "../../auth/sso/providers.ts";
 import type { FlowIntent } from "../../auth/sso/sign-in.ts";
 import type { Transaction } from "../../db/client.ts";
+import { lockAccount } from "../../db/locks.ts";
 import { identityProvider, userIdentity } from "../../db/schema.ts";
 import { open, type SecretKey, seal } from "../../secret-box.ts";
 import type { AppDependencies } from "../app.ts";
@@ -52,6 +56,7 @@ const flowLifetimeSeconds = 10 * 60;
 
 const FlowCookie = OidcFlow.extend({
   slug: z.string(),
+  flowId: SsoFlowId,
   linkUserId: ActorId.nullable(),
   expiresAt: z.number(),
 });
@@ -177,6 +182,7 @@ export function registerSsoRoutes(
     const cookie: FlowCookie = {
       ...flow,
       slug: provider.slug,
+      flowId: await recordFlow(db, provider.id, flowLifetimeSeconds),
       linkUserId: intent.kind === "link" ? intent.userId : null,
       expiresAt: Date.now() + flowLifetimeSeconds * 1000,
     };
@@ -237,13 +243,17 @@ export function registerSsoRoutes(
     const { state } = c.req.valid("query");
     const flow = readFlow(c, slug);
     if (!flow) return problem(c, "sso-flow-missing");
+    const caller = c.get("caller");
     const attempt: SsoAttempt = flow.linkUserId
       ? {
           kind: "link",
           slug,
           userId: flow.linkUserId,
-          session:
-            c.get("caller")?.actor.id === flow.linkUserId ? "held" : "changed",
+          session: caller?.actor.id === flow.linkUserId ? "held" : "changed",
+          sessionHash:
+            caller?.credential.kind === "session"
+              ? sessionHashOf(caller.credential.sessionId)
+              : null,
         }
       : { kind: "sign-in", slug };
     const found = await findProvider(db, slug);
@@ -280,7 +290,13 @@ export function registerSsoRoutes(
       flow,
     );
     if (!answer.ok) return providerFailed(answer.error, "sso-failed");
-    return complete(c, attempt, provider, answer.claims);
+    return complete(
+      c,
+      attempt,
+      bindingOf(provider),
+      flow.flowId,
+      answer.claims,
+    );
   });
 
   app.openapi(listIdentitiesRoute, async (c) => {
@@ -322,6 +338,7 @@ export function registerSsoRoutes(
     const { id } = c.req.valid("param");
     const userId = auth.user.id;
     const outcome = await db.transaction(async (tx) => {
+      await lockAccount(tx, userId, "exclusive");
       const paths = (await lockSignInPaths(tx, [userId])).get(userId);
       const target = paths?.identities.find((identity) => identity.id === id);
       if (!paths || !target) return "not-found" as const;

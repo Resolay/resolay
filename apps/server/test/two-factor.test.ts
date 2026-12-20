@@ -21,10 +21,11 @@ import {
   totpStepAt,
   totpStepSeconds,
 } from "../src/auth/totp.ts";
-import { database, one, type Transaction } from "../src/db/client.ts";
+import { database } from "../src/db/client.ts";
 import { updateWorkspaceSettings } from "../src/db/workspace.ts";
 import { type Credentials, type Sent, secretKey, send } from "./client.ts";
 import { closePool, createDatabase, type TestDatabase } from "./database.ts";
+import { requestDuringChange } from "./during-lock.ts";
 import {
   addAgent,
   addUser,
@@ -85,47 +86,6 @@ const offStatus = {
   createdAt: null,
   recoveryCodesRemaining: 0,
 };
-
-async function requestDuringChange(
-  { pool }: ClockedWorkspace,
-  {
-    lock,
-    request,
-    beforeCommit,
-  }: {
-    lock: (tx: Transaction) => Promise<unknown>;
-    request: () => Promise<Sent>;
-    beforeCommit?: (tx: Transaction) => unknown;
-  },
-): Promise<Sent> {
-  let settled: Promise<unknown> | undefined;
-  try {
-    const { response } = await database(pool).transaction(async (tx) => {
-      await lock(tx);
-      const { rows } = await tx.execute<{ pid: number }>(
-        sql`SELECT pg_backend_pid() AS pid`,
-      );
-      const { pid } = one(rows);
-      const response = request();
-      settled = Promise.allSettled([response]);
-      await vi.waitFor(
-        async () => {
-          const blocked = await pool.query(
-            "SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND $1 = ANY(pg_blocking_pids(pid))",
-            [pid],
-          );
-          expect(blocked.rowCount).toBe(1);
-        },
-        { timeout: 3000 },
-      );
-      await beforeCommit?.(tx);
-      return { response };
-    });
-    return response;
-  } finally {
-    await settled;
-  }
-}
 
 test("closing a test pool twice shares the same pending close and calls end once", async () => {
   const { pool } = await createDatabase();

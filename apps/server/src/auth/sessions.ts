@@ -1,5 +1,5 @@
 import { and, eq, gt, isNull, lt, sql } from "drizzle-orm";
-import type { Queryable } from "../db/client.ts";
+import type { Queryable, Transaction } from "../db/client.ts";
 import { actor, apiToken, appUser, webSession } from "../db/schema.ts";
 import { randomUrlToken, sha256 } from "./secrets.ts";
 
@@ -60,12 +60,8 @@ export function sessionHashOf(sessionId: string): string {
   return sha256(sessionId).toString("base64url");
 }
 
-export async function sessionIsHeldBy(
-  db: Queryable,
-  sessionHash: string,
-  userId: string,
-): Promise<boolean> {
-  const [row] = await db
+function sessionHeldBy(db: Queryable, sessionHash: string, userId: string) {
+  return db
     .select({ userId: webSession.userId })
     .from(webSession)
     .innerJoin(actor, eq(actor.id, webSession.userId))
@@ -77,6 +73,25 @@ export async function sessionIsHeldBy(
         isNull(actor.deactivatedAt),
       ),
     );
+}
+
+export async function sessionIsHeldBy(
+  db: Queryable,
+  sessionHash: string,
+  userId: string,
+): Promise<boolean> {
+  const [row] = await sessionHeldBy(db, sessionHash, userId);
+  return row !== undefined;
+}
+
+export async function holdSessionOf(
+  tx: Transaction,
+  sessionHash: string,
+  userId: string,
+): Promise<boolean> {
+  const [row] = await sessionHeldBy(tx, sessionHash, userId).for("share", {
+    of: webSession,
+  });
   return row !== undefined;
 }
 

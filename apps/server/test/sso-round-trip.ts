@@ -92,23 +92,41 @@ export async function ssoRoundTrip(
   return (await authorizedAtProvider(app, options))();
 }
 
-export async function authorizedAtProvider(
-  app: TestApp,
-  options: RoundTripOptions = {},
-): Promise<() => Promise<RoundTrip>> {
+async function startedFlow(app: TestApp, options: RoundTripOptions) {
   const cookies: Cookies = new Map();
   sessionCookie(cookies, options.as);
   const { start, authorizeUrl } = await startFlow(app, cookies, options);
   keepCookies(cookies, start);
-  const authorized = await (options.browserFetch ?? fetch)(authorizeUrl, {
-    redirect: "manual",
-  });
-  expect(authorized.status).toBe(302);
-  const callbackUrl = new URL(authorized.headers.get("location") ?? "");
+  const codeAtCallback = async () => {
+    const authorized = await (options.browserFetch ?? fetch)(authorizeUrl, {
+      redirect: "manual",
+    });
+    expect(authorized.status).toBe(302);
+    return new URL(authorized.headers.get("location") ?? "");
+  };
+  const finish = (callbackUrl: URL) => () =>
+    finishAtCallback(app, cookies, start, authorizeUrl, callbackUrl);
+  return { cookies, codeAtCallback, finish };
+}
+
+export async function authorizedAtProvider(
+  app: TestApp,
+  options: RoundTripOptions = {},
+): Promise<() => Promise<RoundTrip>> {
+  const { cookies, codeAtCallback, finish } = await startedFlow(app, options);
+  const callbackUrl = await codeAtCallback();
   options.alterCallback?.(callbackUrl);
   if (options.dropFlowCookie) cookies.delete(ssoFlowCookieName);
   if ("callbackAs" in options) sessionCookie(cookies, options.callbackAs);
-  return () => finishAtCallback(app, cookies, start, authorizeUrl, callbackUrl);
+  return finish(callbackUrl);
+}
+
+export async function twoCodesForOneStart(
+  app: TestApp,
+  options: Pick<RoundTripOptions, "as" | "link" | "browserFetch"> = {},
+): Promise<[() => Promise<RoundTrip>, () => Promise<RoundTrip>]> {
+  const { codeAtCallback, finish } = await startedFlow(app, options);
+  return [finish(await codeAtCallback()), finish(await codeAtCallback())];
 }
 
 async function finishAtCallback(

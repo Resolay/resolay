@@ -23,7 +23,8 @@ import {
 } from "../../auth/sign-in-paths.ts";
 import { one, type Queryable } from "../../db/client.ts";
 import { deactivateActor } from "../../db/deactivation.ts";
-import { lockNotificationFanOut } from "../../db/locks.ts";
+import { inviteUnexpiredNow } from "../../db/invites.ts";
+import { lockAccount, lockNotificationFanOut } from "../../db/locks.ts";
 import { skipEmailNotYetSent } from "../../db/notifications.ts";
 import { actor, appUser, invite, userTotp } from "../../db/schema.ts";
 import { createUser, toUser, userColumns, usersQuery } from "../../db/users.ts";
@@ -157,16 +158,9 @@ export function registerUserRoutes(
       async (tx) => {
         const [row] = await pendingInviteByToken(tx, token).for("update");
         if (!row) return { result: { outcome: "not-found" }, events: [] };
-        const [unexpired] = await tx
-          .select({ id: invite.id })
-          .from(invite)
-          .where(
-            and(
-              eq(invite.id, row.id),
-              gt(invite.expiresAt, sql`clock_timestamp()`),
-            ),
-          );
-        if (!unexpired) return { result: { outcome: "not-found" }, events: [] };
+        if (!(await inviteUnexpiredNow(tx, row.id))) {
+          return { result: { outcome: "not-found" }, events: [] };
+        }
         if (!(await passwordSignInOf(tx))) {
           return { result: { outcome: "local-login-disabled" }, events: [] };
         }
@@ -257,9 +251,8 @@ export function registerUserRoutes(
       | { outcome: "updated"; user: User }
     >(db, async (tx) => {
       if (change.deactivated === false) await lockNotificationFanOut(tx);
-      const [row] = await usersQuery(tx)
-        .where(eq(actor.id, id))
-        .for("no key update", { of: actor });
+      await lockAccount(tx, id, "exclusive");
+      const [row] = await usersQuery(tx).where(eq(actor.id, id));
       if (!row) return { result: { outcome: "not-found" }, events: [] };
       const target = toUser(row);
       if (target.breakGlass) {

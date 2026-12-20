@@ -43,6 +43,7 @@ import {
   spendSecondFactor,
 } from "../../auth/totp.ts";
 import type { Transaction } from "../../db/client.ts";
+import { lockAccount } from "../../db/locks.ts";
 import { joinedProjects } from "../../db/projects.ts";
 import { actor, appUser, identityProvider } from "../../db/schema.ts";
 import { toUser, type UserRow, userColumns } from "../../db/users.ts";
@@ -328,6 +329,7 @@ export function registerAuthRoutes(
     if (caller?.credential.kind === "session") {
       const { sessionId } = caller.credential;
       await db.transaction(async (tx) => {
+        await lockAccount(tx, caller.actor.id, "exclusive");
         if (!(await endSession(tx, sessionId))) return;
         await audit(tx, {
           action: "logout",
