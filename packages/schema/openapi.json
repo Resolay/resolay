@@ -21700,10 +21700,10 @@
               "type": "string",
               "format": "date-time",
               "pattern": "^(?!0000)\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,6})?(?:Z|[+-])",
-              "description": "Keeps the entries created before this time, given as `createdAfter` is."
+              "description": "Keeps the entries created before this time, given with a year from 0001 onward, at most six fractional-second digits, and `Z` or a UTC offset from `-12:00` through `+14:00`. Percent-encode the offset sign in the query string, as in `%2B09:00`."
             },
             "required": false,
-            "description": "Keeps the entries created before this time, given as `createdAfter` is.",
+            "description": "Keeps the entries created before this time, given with a year from 0001 onward, at most six fractional-second digits, and `Z` or a UTC offset from `-12:00` through `+14:00`. Percent-encode the offset sign in the query string, as in `%2B09:00`.",
             "name": "createdBefore",
             "in": "query"
           },
