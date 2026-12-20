@@ -2,16 +2,20 @@ import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import {
   cpSync,
   existsSync,
+  lstatSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
   statSync,
+  writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, join, relative, resolve, sep } from "node:path";
-import { fileURLToPath } from "node:url";
+import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { previousReleaseTag } from "./api-check.ts";
 import {
   type Change,
   type ChangeKind,
@@ -33,9 +37,10 @@ const repository = fileURLToPath(new URL("..", import.meta.url));
 const usage = `Usage: pnpm preflight [options] [path ...]
 
 Runs the fast CI checks that a change needs and names the others.
-The change is every path changed since the merge base with origin/main,
-or main when there is no origin/main: commits, staged, unstaged, and
-untracked files. Paths given on the command line replace it.
+The change is every path changed since the merge base with origin/main:
+commits, staged, unstaged, and untracked files. Without origin/main the
+change is unknown and every check is selected; name another base with
+--base. Paths given on the command line replace the change.
 
 Options:
   --plan          print the plan and run nothing
@@ -192,26 +197,27 @@ export function mergeChanges(changes: readonly Change[]): Change[] {
     .map(([path, kind]) => ({ path, kind }));
 }
 
-export function collectChangeSet(
-  root: string,
-  base: string | undefined,
-): ChangeSet {
-  const git = (...args: string[]) =>
+function gitIn(root: string, env: NodeJS.ProcessEnv) {
+  return (...args: string[]) =>
     spawnSync("git", args, {
       cwd: root,
+      env,
       encoding: "utf8",
       maxBuffer: 256 * 1024 * 1024,
     });
-  const tried = base === undefined ? ["origin/main", "main"] : [base];
-  const ref = tried.find(
-    (candidate) =>
-      git("rev-parse", "--verify", "--quiet", `${candidate}^{commit}`)
-        .status === 0,
-  );
-  if (ref === undefined) {
+}
+
+export function collectChangeSet(
+  root: string,
+  base: string | undefined,
+  env: NodeJS.ProcessEnv = process.env,
+): ChangeSet {
+  const git = gitIn(root, env);
+  const ref = base ?? "origin/main";
+  if (git("rev-parse", "--verify", "--quiet", `${ref}^{commit}`).status !== 0) {
     return {
       source: "unknown",
-      reason: `no commit to compare with, ${tried.join(" and ")} did not resolve`,
+      reason: `no commit to compare with, ${ref} did not resolve${base === undefined ? "; run git fetch origin main or pass --base <ref>" : ""}`,
     };
   }
   const committed = git("diff", "--name-status", "-M", "-z", `${ref}...HEAD`);
@@ -280,6 +286,10 @@ function testCommands(
     : commands;
 }
 
+function playwrightFileFilter(spec: string): string {
+  return `(^|/)${spec.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`;
+}
+
 export function commandsFor(
   id: CheckId,
   selection: Plan,
@@ -287,7 +297,10 @@ export function commandsFor(
 ): string[][] {
   if (id === "tests") return testCommands(selection, exists);
   const specs = id === "e2e" ? (selection.e2eSpecs ?? []) : [];
-  return checks[id].local.map((argv) => [...argv, ...specs]);
+  return checks[id].local.map((argv) => [
+    ...argv,
+    ...specs.map(playwrightFileFilter),
+  ]);
 }
 
 export type Status =
@@ -308,10 +321,15 @@ export type Result = {
 };
 
 export type CheckRun = {
-  passed: boolean;
+  outcome: "passed" | "failed" | "unavailable";
   output: string;
   reason?: string;
-  ranNothingBecause?: string;
+};
+
+const statusOf: Record<CheckRun["outcome"], Status> = {
+  passed: "passed",
+  failed: "failed",
+  unavailable: "not run: unavailable",
 };
 
 export type RunCheck = (id: CheckId) => Promise<CheckRun>;
@@ -395,25 +413,19 @@ export async function runChecks(
       run = await runCheck(id);
     } catch (error) {
       run = {
-        passed: false,
+        outcome: "failed",
         output: "",
         reason: error instanceof Error ? error.message : String(error),
       };
     }
     const durationMs = Math.round(performance.now() - started);
-    const status: Status = !run.passed
-      ? "failed"
-      : run.ranNothingBecause === undefined
-        ? "passed"
-        : "not run: unavailable";
-    const reason = run.ranNothingBecause ?? run.reason;
+    const status = statusOf[run.outcome];
+    const { reason } = run;
     print(
       `${options.verbose ? `${id} ` : ""}${status} in ${duration(durationMs)}\n`,
     );
-    if (!run.passed) {
-      if (!options.verbose && run.output !== "") {
-        print(run.output.endsWith("\n") ? run.output : `${run.output}\n`);
-      }
+    if (status === "failed" && !options.verbose && run.output !== "") {
+      print(run.output.endsWith("\n") ? run.output : `${run.output}\n`);
     }
     if (status !== "passed" && reason !== undefined) {
       print(`${id}: ${reason}\n`);
@@ -510,7 +522,7 @@ function everythingLine(paths: readonly string[]): string {
       ? []
       : [`no rule matches ${shortList(unmatched, 3)}`]),
   ];
-  return `Every check is selected because ${causes.join(" and ")}. Formal still follows the paths in formal.yml.`;
+  return `Every check is selected because ${causes.join(" and ")}.`;
 }
 
 export function renderPlan(
@@ -612,13 +624,19 @@ export function jsonReport(
 export type Context = {
   root: string;
   scratch: string;
+  env: NodeJS.ProcessEnv;
   verbose: boolean;
   echo: (text: string) => void;
   children: Set<ChildProcess>;
   stopping: boolean;
 };
 
-type Exit = { code: number | null; signal: string | null; output: string };
+type Exit = {
+  code: number | null;
+  signal: string | null;
+  output: string;
+  startError?: NodeJS.ErrnoException;
+};
 
 function runCommand(
   argv: readonly string[],
@@ -636,6 +654,7 @@ function runCommand(
   return new Promise((done) => {
     const child = spawn(command, args, {
       cwd,
+      env: context.env,
       detached: true,
       stdio: ["ignore", "pipe", "pipe"],
     });
@@ -647,9 +666,9 @@ function runCommand(
     };
     child.stdout.setEncoding("utf8").on("data", take);
     child.stderr.setEncoding("utf8").on("data", take);
-    child.on("error", (error) => {
+    child.on("error", (startError) => {
       context.children.delete(child);
-      done({ code: null, signal: null, output: `${output}${error.message}\n` });
+      done({ code: null, signal: null, output, startError });
     });
     child.on("close", (code, signal) => {
       context.children.delete(child);
@@ -658,30 +677,43 @@ function runCommand(
   });
 }
 
-function exitText(argv: readonly string[], exit: Exit): string {
-  const how =
-    exit.signal !== null
-      ? `was stopped by ${exit.signal}`
-      : exit.code === null
-        ? "could not start"
-        : `exited with code ${exit.code}`;
-  return `${commandLine(argv)} ${how}`;
+function runOf(argv: readonly string[], exit: Exit): CheckRun {
+  const { code, signal, output, startError } = exit;
+  if (code === 0) return { outcome: "passed", output };
+  const command = commandLine(argv);
+  if (startError !== undefined) {
+    return {
+      outcome: startError.code === "ENOENT" ? "unavailable" : "failed",
+      output,
+      reason: `${command} could not start: ${startError.message}`,
+    };
+  }
+  return {
+    outcome: "failed",
+    output,
+    reason: `${command} ${signal === null ? `exited with code ${code}` : `was stopped by ${signal}`}`,
+  };
 }
 
-async function runCommands(
+export async function runCommands(
   commands: readonly string[][],
   context: Context,
 ): Promise<CheckRun> {
-  let output = "";
-  const failures: string[] = [];
+  const runs: CheckRun[] = [];
   for (const argv of commands) {
-    const exit = await runCommand(argv, context.root, context);
-    output += exit.output;
-    if (exit.code !== 0) failures.push(exitText(argv, exit));
+    runs.push(runOf(argv, await runCommand(argv, context.root, context)));
   }
-  return failures.length === 0
-    ? { passed: true, output }
-    : { passed: false, output, reason: failures.join("; ") };
+  const worst = (["failed", "unavailable"] as const).find((outcome) =>
+    runs.some((run) => run.outcome === outcome),
+  );
+  const reasons = runs.flatMap(({ reason }) =>
+    reason === undefined ? [] : [reason],
+  );
+  return {
+    outcome: worst ?? "passed",
+    output: runs.map(({ output }) => output).join(""),
+    ...(reasons.length === 0 ? {} : { reason: reasons.join("; ") }),
+  };
 }
 
 function diffHead(expected: string, generated: string): string {
@@ -712,14 +744,12 @@ export async function checkGeneratedFile(
   const file = generatedFiles[id];
   const generated = join(context.scratch, basename(file));
   const argv = [...(checks[id].local[0] ?? []), generated];
-  const exit = await runCommand(argv, context.root, context);
-  if (exit.code !== 0) {
-    return { passed: false, output: exit.output, reason: exitText(argv, exit) };
-  }
+  const run = runOf(argv, await runCommand(argv, context.root, context));
+  if (run.outcome !== "passed") return run;
   if (!existsSync(generated)) {
     return {
-      passed: false,
-      output: exit.output,
+      outcome: "failed",
+      output: run.output,
       reason: `the writer wrote no file at ${generated}`,
     };
   }
@@ -727,12 +757,12 @@ export async function checkGeneratedFile(
     existsSync(expected) &&
     readFileSync(expected).equals(readFileSync(generated))
   ) {
-    return { passed: true, output: exit.output };
+    return run;
   }
   const fix = checks[id].ciCommands[0];
   return {
-    passed: false,
-    output: `${exit.output}${diffHead(expected, generated)}Fix: ${fix}\n`,
+    outcome: "failed",
+    output: `${run.output}${diffHead(expected, generated)}Fix: ${fix}\n`,
     reason: `${file} differs from what the code generates. Run ${fix} and commit the result.`,
   };
 }
@@ -768,49 +798,112 @@ function differences(
 const migrationsFolder = "apps/server/drizzle";
 const noSchemaChange = "No schema changes, nothing to migrate";
 
-export const drizzleConfig = {
-  dialect: "postgresql",
-  schema: "./src/db/schema.ts",
-  casing: "snake_case",
-} as const;
+export function migrationConfigSource(server: string, out: string): string {
+  const serverConfig = pathToFileURL(join(server, "drizzle.config.ts")).href;
+  return [
+    `import { resolve } from "node:path";`,
+    `import config from ${JSON.stringify(serverConfig)};`,
+    `const schema = [config.schema].flat().map((path) => resolve(${JSON.stringify(server)}, path));`,
+    `export default { ...config, out: ${JSON.stringify(out)}, schema };`,
+    "",
+  ].join("\n");
+}
+
+function isInside(parent: string, path: string): boolean {
+  const way = relative(parent, path);
+  return (
+    way !== "" &&
+    !isAbsolute(way) &&
+    way !== ".." &&
+    !way.startsWith(`..${sep}`)
+  );
+}
+
+function hasSymbolicLink(directory: string): boolean {
+  return readdirSync(directory, { recursive: true, encoding: "utf8" }).some(
+    (name) => lstatSync(join(directory, name)).isSymbolicLink(),
+  );
+}
 
 export async function checkMigrations(
   context: Context,
   migrations = join(context.root, migrationsFolder),
 ): Promise<CheckRun> {
-  const server = join(context.root, "apps/server");
-  const generated = join(context.scratch, "drizzle");
-  cpSync(migrations, generated, { recursive: true });
-  const argv = [
-    "pnpm",
-    "exec",
-    "drizzle-kit",
-    "generate",
-    ...Object.entries(drizzleConfig).flatMap(([flag, value]) => [
-      `--${flag}`,
-      value,
-    ]),
-    "--out",
-    relative(realpathSync(server), realpathSync(generated)),
-  ];
-  const exit = await runCommand(argv, server, context);
-  const drift = differences(filesIn(migrations), filesIn(generated));
+  const server = realpathSync(join(context.root, "apps/server"));
+  const scratch = realpathSync(context.scratch);
+  const generated = join(scratch, "drizzle");
+  cpSync(migrations, generated, { recursive: true, dereference: true });
+  if (
+    !isInside(scratch, realpathSync(generated)) ||
+    hasSymbolicLink(generated)
+  ) {
+    return {
+      outcome: "unavailable",
+      output: "",
+      reason: `the copy of ${migrationsFolder} in ${scratch} holds a symbolic link, so drizzle-kit could write outside it`,
+    };
+  }
+  const config = join(scratch, "drizzle.config.mjs");
+  writeFileSync(
+    config,
+    migrationConfigSource(server, relative(server, generated)),
+  );
+  const copied = filesIn(generated);
+  const argv = ["pnpm", "exec", "drizzle-kit", "generate", "--config", config];
+  const run = runOf(argv, await runCommand(argv, server, context));
+  if (run.outcome === "unavailable") return run;
+  const drift = differences(copied, filesIn(generated));
   if (drift.length > 0) {
     const fix = checks.migrations.ciCommands[0];
     return {
-      passed: false,
-      output: `${exit.output}drizzle-kit would change ${migrationsFolder}:\n${drift.map((line) => `  ${line}\n`).join("")}Fix: ${fix}\n`,
+      outcome: "failed",
+      output: `${run.output}drizzle-kit would change ${migrationsFolder}:\n${drift.map((line) => `  ${line}\n`).join("")}Fix: ${fix}\n`,
       reason: `${migrationsFolder} does not match the database schema. Run ${fix} and commit the new migration.`,
     };
   }
-  if (exit.code === 0 && exit.output.includes(noSchemaChange)) {
-    return { passed: true, output: exit.output };
+  if (run.outcome === "passed" && run.output.includes(noSchemaChange)) {
+    return run;
   }
   return {
-    passed: false,
-    output: exit.output,
-    reason: `drizzle-kit did not report "${noSchemaChange}" (${exitText(argv, exit)})`,
+    outcome: "failed",
+    output: run.output,
+    reason: `drizzle-kit did not report "${noSchemaChange}"${run.reason === undefined ? "" : ` (${run.reason})`}`,
   };
+}
+
+function lines(output: string): string[] {
+  return output.split("\n").filter((line) => line !== "");
+}
+
+export function whyApiCheckCannotCompare(
+  root: string,
+  env: NodeJS.ProcessEnv,
+): string | undefined {
+  const git = gitIn(root, env);
+  const shallow = git("rev-parse", "--is-shallow-repository");
+  if (shallow.status !== 0) {
+    return `git rev-parse failed: ${shallow.stderr.trim()}`;
+  }
+  if (shallow.stdout.trim() !== "false") {
+    return "this clone is shallow, so the previous release is unknown; run git fetch --unshallow --tags";
+  }
+  const merged = git("tag", "--merged", "HEAD");
+  const atHead = git("tag", "--points-at", "HEAD");
+  if (merged.status !== 0 || atHead.status !== 0) {
+    return `git tag failed: ${merged.stderr.trim()}${atHead.stderr.trim()}`;
+  }
+  return previousReleaseTag(lines(merged.stdout), lines(atHead.stdout)) ===
+    undefined
+    ? "no release tag before HEAD is in this clone, so pnpm api:check would compare with nothing; run git fetch --tags"
+    : undefined;
+}
+
+export async function checkApi(context: Context): Promise<CheckRun> {
+  const cannotCompare = whyApiCheckCannotCompare(context.root, context.env);
+  if (cannotCompare !== undefined) {
+    return { outcome: "unavailable", output: "", reason: cannotCompare };
+  }
+  return runCommands(checks["api-check"].local, context);
 }
 
 function checkRunner(
@@ -823,13 +916,17 @@ function checkRunner(
       return checkGeneratedFile(id, context);
     }
     if (id === "migrations") return checkMigrations(context);
+    if (id === "api-check") return checkApi(context);
     const commands = commandsFor(id, selection, exists);
     const run = await runCommands(commands, context);
     const onlyRelated = commands.length === 1 && commands[0]?.[3] === "related";
-    return run.passed && onlyRelated && run.output.includes(noAffectedTests)
+    return run.outcome === "passed" &&
+      onlyRelated &&
+      run.output.includes(noAffectedTests)
       ? {
           ...run,
-          ranNothingBecause:
+          outcome: "unavailable",
+          reason:
             "no test imports the changed files, so vitest ran no test; CI runs every test",
         }
       : run;
@@ -838,24 +935,42 @@ function checkRunner(
 
 const noAffectedTests = "No affected test files found";
 
-function stopChildren(
-  children: Set<ChildProcess>,
-  signal: NodeJS.Signals,
-): Promise<unknown[]> {
-  return Promise.all(
-    [...children].map((child) => {
-      const closed = new Promise((done) => child.once("close", done));
-      if (child.pid !== undefined) {
-        try {
-          process.kill(-child.pid, signal);
-        } catch {
-          child.kill(signal);
-        }
-      }
-      return closed;
-    }),
-  );
+function signalGroup(child: ChildProcess, signal: NodeJS.Signals): void {
+  if (child.pid === undefined) return;
+  try {
+    process.kill(-child.pid, signal);
+  } catch {
+    child.kill(signal);
+  }
 }
+
+export async function stopChildren(
+  children: ReadonlySet<ChildProcess>,
+  signal: NodeJS.Signals,
+  graceMs: number,
+): Promise<void> {
+  const open = new Set(children);
+  const closed = Promise.all(
+    [...open].map(
+      (child) =>
+        new Promise<void>((done) =>
+          child.once("close", () => {
+            open.delete(child);
+            done();
+          }),
+        ),
+    ),
+  );
+  const settled = () =>
+    Promise.race([closed, delay(graceMs, undefined, { ref: false })]);
+  for (const child of open) signalGroup(child, signal);
+  await settled();
+  if (open.size === 0) return;
+  for (const child of open) signalGroup(child, "SIGKILL");
+  await settled();
+}
+
+const stopGraceMs = 5000;
 
 const signalExitCodes = { SIGHUP: 129, SIGINT: 130, SIGTERM: 143 } as const;
 
@@ -918,24 +1033,23 @@ async function main(): Promise<void> {
   const context: Context = {
     root,
     scratch,
+    env: process.env,
     verbose: parsed.verbose,
     echo,
     children: new Set(),
     stopping: false,
   };
-  const stop = (code: number) => {
-    rmSync(scratch, { recursive: true, force: true });
-    process.exit(code);
-  };
   for (const [signal, code] of Object.entries(signalExitCodes)) {
     process.on(signal, async () => {
-      if (context.stopping) {
-        await stopChildren(context.children, "SIGKILL");
-        stop(code);
-      }
+      const again = context.stopping;
       context.stopping = true;
-      await stopChildren(context.children, signal as NodeJS.Signals);
-      stop(code);
+      await stopChildren(
+        context.children,
+        again ? "SIGKILL" : (signal as NodeJS.Signals),
+        stopGraceMs,
+      );
+      rmSync(scratch, { recursive: true, force: true });
+      process.exit(code);
     });
   }
   try {

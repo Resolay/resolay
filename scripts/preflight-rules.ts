@@ -30,6 +30,7 @@ export type Check = {
   cost: Cost;
   ciCommands: string[];
   local: string[][];
+  inputs: string[];
   needs?: { check: CheckId; because: string };
 };
 
@@ -51,21 +52,37 @@ const browserRun = (browser: string) => [
   browser,
 ];
 
+const migrationFiles = "apps/server/drizzle/**";
+const browserSetup = "scripts/install-browsers-without-root.sh";
+const failureArtifacts = "apps/web/scripts/failure-artifacts.ts";
+const agentRuns = [
+  "scripts/agent-*.ts",
+  "scripts/agent-*.sh",
+  "docker/compose.yaml",
+  "docker/compose.agent-e2e.yaml",
+];
+
 export const checks: Record<CheckId, Check> = {
   lint: {
     cost: "fast",
     ciCommands: ["pnpm lint"],
     local: [["pnpm", "lint"]],
+    inputs: ["scripts/check-comments.ts"],
   },
   typecheck: {
     cost: "fast",
     ciCommands: ["pnpm typecheck"],
     local: [["pnpm", "typecheck"]],
+    inputs: [],
   },
   migrations: {
     cost: "fast",
-    ciCommands: ["pnpm --filter @resolay/server db:generate"],
+    ciCommands: [
+      "pnpm --filter @resolay/server db:generate",
+      'test -z "$(git status --porcelain apps/server/drizzle)"',
+    ],
     local: [],
+    inputs: [migrationFiles, "apps/server/drizzle.config.ts"],
     needs: {
       check: "typecheck",
       because: "it builds the packages' dist that drizzle-kit imports",
@@ -73,44 +90,68 @@ export const checks: Record<CheckId, Check> = {
   },
   openapi: {
     cost: "fast",
-    ciCommands: ["pnpm --filter @resolay/schema openapi"],
+    ciCommands: [
+      "pnpm --filter @resolay/schema openapi",
+      "git diff --exit-code packages/schema/openapi.json",
+      'test -z "$(git status --porcelain -- packages/schema/openapi.json)"',
+    ],
     local: [["pnpm", "--filter", "@resolay/schema", "openapi"]],
+    inputs: [
+      "packages/schema/openapi.json",
+      "packages/schema/src/write-openapi.ts",
+    ],
   },
   "mcp-tools": {
     cost: "fast",
-    ciCommands: ["pnpm --filter @resolay/mcp tools"],
+    ciCommands: [
+      "pnpm --filter @resolay/mcp tools",
+      "git diff --exit-code packages/mcp/tools.json",
+      'test -z "$(git status --porcelain -- packages/mcp/tools.json)"',
+    ],
     local: [["pnpm", "--filter", "@resolay/mcp", "tools"]],
+    inputs: ["packages/mcp/tools.json", "packages/mcp/src/write-tools.ts"],
   },
   "api-check": {
     cost: "fast",
     ciCommands: ["pnpm api:check"],
     local: [["pnpm", "api:check"]],
+    inputs: [
+      "scripts/api-check.ts",
+      "packages/schema/openapi.json",
+      "packages/schema/api-breaking-acknowledged.json",
+      "packages/mcp/tools*.json",
+    ],
   },
   tests: {
     cost: "fast",
     ciCommands: ["pnpm test --maxWorkers=3"],
     local: [["pnpm", "test", ...vitestOptions]],
+    inputs: [],
   },
   docs: {
     cost: "fast",
     ciCommands: ["pnpm docs:build"],
     local: [["pnpm", "docs:build"]],
+    inputs: ["scripts/deploy-docs.sh"],
   },
   build: {
     cost: "heavy",
     ciCommands: ["pnpm build"],
     local: [["pnpm", "build"]],
+    inputs: [],
   },
   e2e: {
     cost: "heavy",
     ciCommands: ["pnpm e2e"],
     local: [["pnpm", "e2e"]],
+    inputs: [migrationFiles, browserSetup, failureArtifacts],
     needs: builtApp,
   },
   captures: {
     cost: "heavy",
     ciCommands: ["pnpm --filter @resolay/web captures"],
     local: [["pnpm", "--filter", "@resolay/web", "captures"]],
+    inputs: [migrationFiles, browserSetup],
     needs: builtApp,
   },
   "e2e-browsers": {
@@ -119,12 +160,14 @@ export const checks: Record<CheckId, Check> = {
       `pnpm --filter @resolay/web exec playwright test --project \${{ matrix.browser }}`,
     ],
     local: [browserRun("firefox"), browserRun("webkit")],
+    inputs: [migrationFiles, browserSetup, failureArtifacts],
     needs: builtApp,
   },
   formal: {
     cost: "heavy",
     ciCommands: ["pnpm formal"],
     local: [["pnpm", "formal"]],
+    inputs: ["formal/**", "scripts/formal*.ts"],
   },
   image: {
     cost: "ci-only",
@@ -133,29 +176,48 @@ export const checks: Record<CheckId, Check> = {
       "scripts/install-cosign.sh",
       "cosign version",
       "[[ $(docker buildx imagetools inspect node:26-slim --format '{{ .Manifest.Digest }}') =~ ^sha256:[0-9a-f]{64}$ ]]",
+      "unpublished=$(scripts/published-release-digest.sh docker.io/library/node:no-such-tag-for-resolay-ci no-identity)",
+      '[ -z "$unpublished" ]',
       "scripts/image-layout.sh ghcr.io/resolay/resolay:latest resolay:linux-arm64",
       "arm64=(docker run --rm --platform linux/arm64)",
-      "job_config=$RUNNER_TEMP/upgrade-docker-config",
-      "config=$UPGRADE_DOCKER_CONFIG/config.json",
+      `version=$("\${arm64[@]}" resolay:linux-arm64 version)`,
+      'echo "version: $version"',
+      'test "$version" = "$(jq --raw-output .version package.json)"',
+      `hash=$("\${arm64[@]}" --entrypoint node resolay:linux-arm64 --input-type=module \\`,
+      `--eval 'import { hash } from "@node-rs/argon2"; console.log(process.arch, await hash("arm64 smoke"));')`,
+      'echo "$hash"',
+      '[[ $hash == "arm64 \\$argon2id\\$"* ]]',
       "bash scripts/upgrade-test.sh",
-      'docker --config "$UPGRADE_DOCKER_CONFIG" logout ghcr.io || true',
-      'docker image rm "resolay-upgrade:under-test-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" || true',
+    ],
+    inputs: [
+      "docker/**",
+      ".dockerignore",
+      migrationFiles,
+      "scripts/install-cosign.sh",
+      "scripts/published-release-digest.sh",
+      "scripts/image-layout.sh",
+      "scripts/upgrade-test.sh",
+      "scripts/upgrade-*.ts",
+      "scripts/agent-common.ts",
     ],
   },
   "compose-smoke": {
     cost: "ci-only",
     ciCommands: ["scripts/compose-smoke.sh"],
     local: [],
+    inputs: ["scripts/compose-smoke.sh", "docker/**", ".dockerignore"],
   },
   "agent-e2e": {
     cost: "ci-only",
     ciCommands: ["bash scripts/agent-e2e.sh"],
     local: [],
+    inputs: agentRuns,
   },
   "agent-outage": {
     cost: "ci-only",
     ciCommands: ["bash scripts/agent-outage.sh"],
     local: [],
+    inputs: agentRuns,
   },
 };
 
@@ -173,7 +235,35 @@ const browserInstalls = [
 
 const failureUploadScreening = [
   "if [ -d apps/web/test-results ]; then find apps/web/test-results -name error-context.md -delete; fi",
+  "node apps/web/scripts/failure-artifacts.ts --public apps/web/dist apps/web/test-results",
 ];
+
+const upgradeRegistrySignInKeptInTheJob = [
+  "job_config=$RUNNER_TEMP/upgrade-docker-config",
+  `shared_config=\${DOCKER_CONFIG:-$HOME/.docker}`,
+  "active_context=$(docker context show)",
+  'mkdir -m 700 "$job_config"',
+  `(umask 077 && printf '{"auths":{"registry.invalid":{}}}\\n' > "$job_config/config.json")`,
+  "for kept in cli-plugins contexts; do",
+  'if [ -e "$shared_config/$kept" ]; then',
+  'ln -s "$shared_config/$kept" "$job_config/$kept"',
+  `if [ -z "\${DOCKER_HOST:-}" ] && [ -z "\${DOCKER_CONTEXT:-}" ] && [ "$active_context" != default ]; then`,
+  'echo "DOCKER_CONTEXT=$active_context" >> "$GITHUB_ENV"',
+  'echo "DOCKER_CONFIG=$job_config"',
+  'echo "UPGRADE_DOCKER_CONFIG=$job_config"',
+  '} >> "$GITHUB_ENV"',
+  "config=$UPGRADE_DOCKER_CONFIG/config.json",
+  `if grep --quiet --extended-regexp '"(credsStore|credHelpers)"' "$config" || ! grep --quiet '"ghcr.io"' "$config"; then`,
+  'echo "::error::docker login did not store the ghcr.io sign-in in $config. A credential helper would hold it outside this job."',
+  "exit 1",
+  'docker --config "$UPGRADE_DOCKER_CONFIG" logout ghcr.io || true',
+];
+
+const runnerImageCleanup = [
+  'docker image rm "resolay-upgrade:under-test-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" || true',
+];
+
+const shellBlockEnds = ["fi", "done", "{"];
 
 const documentationDeploy = [
   "pnpm exec wrangler deploy --dry-run --config docs/wrangler.jsonc",
@@ -184,6 +274,9 @@ export const ciCommandsPreflightLeavesToCi: readonly string[] = [
   ...runnerSetup,
   ...browserInstalls,
   ...failureUploadScreening,
+  ...upgradeRegistrySignInKeptInTheJob,
+  ...runnerImageCleanup,
+  ...shellBlockEnds,
   ...documentationDeploy,
 ];
 
@@ -237,6 +330,12 @@ export const crossCutting: Area = {
     "**/test/*.global.ts",
     "apps/server/test/database*.ts",
     "apps/server/test/connection-*.ts",
+    "apps/web/playwright.config.ts",
+    "apps/web/e2e/global-*.ts",
+    "apps/web/e2e/*.setup.ts",
+    "apps/web/e2e/test.ts",
+    "apps/web/e2e/instance.ts",
+    "apps/web/e2e/start-instance.ts",
   ],
   except: ["**/*.test.ts"],
   checks: [],
@@ -271,9 +370,17 @@ export const areas: Area[] = [
     },
   },
   {
-    paths: ["apps/server/drizzle/**", "apps/server/drizzle.config.ts"],
+    paths: ["apps/server/drizzle/**"],
     checks: ["migrations", "tests"],
     tests: { projects: ["@resolay/server"] },
+  },
+  {
+    paths: ["apps/server/drizzle.config.ts"],
+    checks: ["migrations", "tests"],
+    tests: {
+      projects: ["@resolay/server"],
+      pinned: ["scripts/preflight.test.ts"],
+    },
   },
   {
     paths: ["apps/server/test/**/*.test.ts"],
@@ -302,7 +409,6 @@ export const areas: Area[] = [
       "apps/web/public/**",
       "apps/web/index.html",
       "apps/web/vite.config.ts",
-      "apps/web/playwright.config.ts",
     ],
     checks: ["tests", ...browserChecks],
     tests: { projects: ["@resolay/web"] },
@@ -434,7 +540,7 @@ export function globPattern(glob: string): RegExp {
       source += character?.replace(/[.+^${}()|[\]\\]/g, "\\$&");
     }
   }
-  const pattern = new RegExp(`^${source}$`);
+  const pattern = new RegExp(`^${source}$`, "s");
   compiledGlobs.set(glob, pattern);
   return pattern;
 }
@@ -495,7 +601,6 @@ export type Plan = {
 const narrowable = /\.(?:ts|tsx)$/;
 const specThatPnpmE2eRuns =
   /^apps\/web\/e2e\/(?!.*captures\.spec\.ts$).+\.spec\.ts$/;
-const everyCheckButFormal = checkOrder.filter((id) => id !== "formal");
 
 export function plan(
   changes: readonly Change[],
@@ -510,12 +615,16 @@ export function plan(
   const everything: string[] = [];
   const projects = new Set<Project>();
   const related = new Set<string>();
+  const somethingDeleted = changes.some(({ kind }) => kind === "deleted");
 
   for (const { path, kind } of changes) {
     const matched = areas.filter((area) => inArea(path, area));
     if (inArea(path, crossCutting) || matched.length === 0) {
       everything.push(path);
-      for (const id of everyCheckButFormal) select(id, path);
+      for (const id of checkOrder) select(id, path);
+    }
+    for (const id of checkOrder) {
+      if (matchesAny(path, checks[id].inputs)) select(id, path);
     }
     const everyPathMatched = everyPath.filter((area) => inArea(path, area));
     for (const area of [...everyPathMatched, ...matched]) {
@@ -526,7 +635,7 @@ export function plan(
       const editedSource =
         rule.related &&
         narrowable.test(path) &&
-        (kind === "added" || kind === "modified");
+        (kind === "modified" || (kind === "added" && !somethingDeleted));
       if (editedSource) related.add(path);
       else for (const project of rule.projects) projects.add(project);
     }
