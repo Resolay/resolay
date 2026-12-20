@@ -635,7 +635,7 @@ export function registerOAuthRoutes(
     ) {
       return refused(
         "invalid_redirect_uri",
-        "Each redirect URI is https, http on a loopback host, or a private-use scheme with a dot, without a fragment.",
+        "Each redirect URI is https, http on a loopback host, or a private-use scheme with a dot, without a fragment and without code, state, iss, error, error_description, or error_uri in its query.",
       );
     }
     return c.json(await registerClient(db, registration.data), 201);

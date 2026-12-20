@@ -66,6 +66,14 @@ import { person } from "./task-fixtures.ts";
 const redirectUri = "http://127.0.0.1:33418/callback";
 const issuer = "https://resolay.test";
 const frameAncestors = "frame-ancestors 'none'";
+const responseParameters = [
+  "code",
+  "state",
+  "iss",
+  "error",
+  "error_description",
+  "error_uri",
+];
 
 type Registered = OAuthRegisteredClient;
 
@@ -372,6 +380,24 @@ describe("client registration", () => {
           error: "invalid_redirect_uri",
           error_description: expect.any(String),
         },
+      ]);
+      expect(await count(workspace, "oauth_client")).toBe(0);
+    },
+  );
+
+  test.each(responseParameters)(
+    "a redirect URI whose query already holds %s, which Resolay adds when it sends the browser back, is refused with invalid_redirect_uri and no client is stored",
+    async (name) => {
+      const { workspace, app } = await team();
+      const sent = await register(app, {
+        redirect_uris: [
+          redirectUri,
+          `https://client.example.test/cb?${name}=1`,
+        ],
+      });
+      expect([sent.status, (sent.body as OAuthError).error]).toEqual([
+        400,
+        "invalid_redirect_uri",
       ]);
       expect(await count(workspace, "oauth_client")).toBe(0);
     },
@@ -688,6 +714,32 @@ describe("the authorization request", () => {
       expect(url.searchParams.get("iss")).toBe(issuer);
     }
     expect(cancelled.searchParams.get("error")).toBe("access_denied");
+  });
+
+  test("the redirect URI's own query stays as the client encoded it, x=a%20b&y=1+2 byte for byte, and code, state, and iss follow it", async () => {
+    const { app, mia } = await team();
+    const own = "https://client.example.test/cb?x=a%20b&y=1+2";
+    const client = await registered(app, "none", { redirect_uris: [own] });
+    const { request } = await consentRequest(
+      app,
+      mia.credentials,
+      client.client_id,
+      { redirect_uri: own },
+    );
+    const response = await decide(app, mia.credentials, {
+      request,
+      decision: "approve",
+      access: "full",
+    });
+    expect(response.status).toBe(302);
+    const location = response.headers.get("location") ?? "";
+    const [kept, answer] = location.split("&code=");
+    expect(kept).toBe(own);
+    expect([...new URLSearchParams(`code=${answer}`).entries()]).toEqual([
+      ["code", expect.stringMatching(/^[0-9A-Za-z]{43}$/)],
+      ["state", "state-1"],
+      ["iss", issuer],
+    ]);
   });
 
   test("the consent page is skipped, with a new grant of the scopes asked, for a client the person already granted as much on that resource, and shown with prompt=consent, for a wider ask, on the other resource, or to another person", async () => {
@@ -1239,6 +1291,38 @@ describe("an authorization end to end", () => {
       );
       expect(await count(workspace, "oauth_grant")).toBe(0);
       expect(document.received).toHaveLength(egress === "" ? 0 : 1);
+    },
+  );
+
+  test.each(responseParameters)(
+    "a metadata document that lists a redirect URI whose query already holds %s, which Resolay adds when it sends the browser back, shows the error page and grants nothing",
+    async (name) => {
+      const { workspace, app, mia } = await team();
+      const document = await startReceiver(trustLoopbackCertificate());
+      document.respondWith([
+        {
+          status: 200,
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            client_id: document.url,
+            client_name: "Test client",
+            redirect_uris: [
+              redirectUri,
+              `https://client.example.test/cb?${name}=1`,
+            ],
+          }),
+        },
+      ]);
+      const { challenge } = pkce();
+      refusalPage(
+        await authorize(
+          app,
+          mia.credentials,
+          authorizeQuery(document.url, challenge),
+        ),
+      );
+      expect(await count(workspace, "oauth_grant")).toBe(0);
+      expect(document.received).toHaveLength(1);
     },
   );
 

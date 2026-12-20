@@ -8,6 +8,15 @@ const loopbackHosts = new Set(["127.0.0.1", "[::1]", "localhost"]);
 
 const reverseDomainScheme = /^[a-z][a-z0-9+-]*(\.[a-z0-9+-]+)+:$/;
 
+const responseParameters = new Set([
+  "code",
+  "state",
+  "iss",
+  "error",
+  "error_description",
+  "error_uri",
+]);
+
 function isLoopback(url: URL): boolean {
   return loopbackHosts.has(url.hostname.toLowerCase());
 }
@@ -24,9 +33,10 @@ export function redirectTargetOf(value: string): RedirectTarget | null {
   const appScheme = appSchemeOf(url);
   const loopback = isLoopback(url);
   const accepted =
-    url.protocol === "https:" ||
-    (url.protocol === "http:" && loopback) ||
-    appScheme !== null;
+    (url.protocol === "https:" ||
+      (url.protocol === "http:" && loopback) ||
+      appScheme !== null) &&
+    ![...url.searchParams.keys()].some((name) => responseParameters.has(name));
   return accepted ? { host: url.host || null, appScheme, loopback } : null;
 }
 
@@ -57,8 +67,11 @@ export function redirectWith(
   parameters: Record<string, string | null>,
 ): string {
   const url = new URL(redirectUri);
-  for (const [name, value] of Object.entries(parameters)) {
-    if (value !== null) url.searchParams.append(name, value);
-  }
+  const answer = new URLSearchParams(
+    Object.entries(parameters).flatMap(([name, value]) =>
+      value === null ? [] : [[name, value]],
+    ),
+  );
+  url.search = url.search ? `${url.search.slice(1)}&${answer}` : `${answer}`;
   return url.href;
 }

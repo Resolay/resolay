@@ -298,7 +298,7 @@ export const OAuthClientRegistration = z
       .max(20)
       .openapi({
         description:
-          "Each is `https`, `http` on `127.0.0.1`, `[::1]`, or `localhost` with any port, or a private-use scheme with a dot such as `com.example.app:/callback`, never with a fragment. The authorization request must name one of them exactly, except for the port of an `http` URI on a loopback host, which may differ.",
+          "Each is `https`, `http` on `127.0.0.1`, `[::1]`, or `localhost` with any port, or a private-use scheme with a dot such as `com.example.app:/callback`, never with a fragment or with `code`, `state`, `iss`, `error`, `error_description`, or `error_uri` in its query, since Resolay adds those when it sends the browser back. The authorization request must name one of them exactly, except for the port of an `http` URI on a loopback host, which may differ.",
         example: ["http://127.0.0.1:33418/callback"],
       }),
     grant_types: z

@@ -195,15 +195,22 @@ describe("redirect URIs", () => {
     "https://client.example.test/callback#",
     "https://client.example.test/callback#fragment",
     "http://127.0.0.1/callback#fragment",
+    "https://client.example.test/callback?iss=x",
+    "https://client.example.test/callback?a=1&%63ode=1",
+    "http://127.0.0.1/callback?error_description",
+    "com.example.app:/callback?state=1",
     "javascript:alert(1)",
     "data:text/html,hi",
     "file:///etc/passwd",
     "myapp:/callback",
     "callback",
     "",
-  ])("%s is refused", (uri) => {
-    expect(redirectTargetOf(uri)).toBeNull();
-  });
+  ])(
+    "%s is refused: not https, http on a loopback host, or a private-use scheme with a dot, or with a fragment, or with a parameter Resolay adds when it sends the browser back",
+    (uri) => {
+      expect(redirectTargetOf(uri)).toBeNull();
+    },
+  );
 });
 
 describe("a requested redirect URI against the registered ones", () => {
