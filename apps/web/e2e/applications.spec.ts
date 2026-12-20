@@ -221,6 +221,48 @@ test("an agent's access token list shows prefix, scopes, created, expires and la
   }
 
   await page.setViewportSize({ width: 390, height: 844 });
+  const probe = await page.evaluate<
+    {
+      frame: number;
+      ms: number;
+      root: [number, number];
+      inner: number;
+      nav: boolean;
+      button: boolean;
+      fonts: string;
+      box: [number, number] | null;
+      wide: string[];
+    }[]
+  >(`new Promise((resolve) => {
+    const start = performance.now();
+    const samples = [];
+    const sample = (frame) => {
+      const root = document.documentElement;
+      const table = document.querySelector("table");
+      const box = table ? table.parentElement : null;
+      samples.push({
+        frame,
+        ms: Math.round(performance.now() - start),
+        root: [root.scrollWidth, root.clientWidth],
+        inner: window.innerWidth,
+        nav: !!document.querySelector('nav[aria-label="Settings"]'),
+        button: [...document.querySelectorAll("button")].some((b) => b.textContent.trim() === "Settings"),
+        fonts: document.fonts.status,
+        box: box ? [box.scrollWidth, box.clientWidth] : null,
+        wide: [...document.querySelectorAll("body *")]
+          .filter((e) => e.getBoundingClientRect().right > root.clientWidth + 1 && !e.closest(".overflow-x-auto"))
+          .slice(0, 4)
+          .map((e) => e.tagName + "." + String(e.className).slice(0, 60) + "@" + Math.round(e.getBoundingClientRect().right)),
+      });
+      if (frame < 20) requestAnimationFrame(() => sample(frame + 1));
+      else resolve(samples);
+    };
+    sample(0);
+  })`);
+  const firstGood = probe.findIndex((s) => s.root[0] <= s.root[1]);
+  console.log(
+    `PROBE overflowAtFirst=${probe[0].root[0] > probe[0].root[1]} firstGoodFrame=${firstGood} ${JSON.stringify(probe.slice(0, Math.max(firstGood + 1, 2)))} last=${JSON.stringify(probe.at(-1))}`,
+  );
   await expect(page.getByRole("button", { name: "Settings" })).toBeVisible();
   await expect(page.getByRole("navigation", { name: "Settings" })).toBeHidden();
   await expect(table).toBeVisible();
