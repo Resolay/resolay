@@ -146,10 +146,7 @@ test("a person without a password sees no two-factor authentication section, sin
     idp.signInAs(newcomer());
     await continueWith(page, displayName);
     await expect(page.getByRole("heading", { name: "My tasks" })).toBeVisible();
-    await openSignInMethods(page);
-    await expect(
-      page.getByRole("heading", { name: "Personal API keys" }),
-    ).toBeVisible();
+    await expect(await openSignInMethods(page)).toBeVisible();
     await expect(
       page.getByRole("region", { name: "Two-factor authentication" }),
     ).toHaveCount(0);

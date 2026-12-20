@@ -410,7 +410,7 @@ function SettingsNav({ backToApp }: { backToApp: AppPage }) {
       <div className="min-h-0 flex-1 overflow-y-auto">
         <SettingsSection title="Account">
           <li>
-            <Link to="/settings/notifications" className={sidebarItem}>
+            <Link to="/settings/account/notifications" className={sidebarItem}>
               Notifications
             </Link>
           </li>
@@ -419,36 +419,46 @@ function SettingsNav({ backToApp }: { backToApp: AppPage }) {
               Security &amp; access
             </Link>
           </li>
+          <li>
+            <Link to="/settings/account/api-keys" className={sidebarItem}>
+              API keys
+            </Link>
+          </li>
         </SettingsSection>
         {me.role === "admin" ? (
           <SettingsSection title="Administration">
             <li>
-              <Link to="/settings/workspace" className={sidebarItem}>
+              <Link to="/settings/admin/workspace" className={sidebarItem}>
                 Workspace
               </Link>
             </li>
             <li>
-              <Link to="/settings/members" className={sidebarItem}>
+              <Link to="/settings/admin/members" className={sidebarItem}>
                 Members
               </Link>
             </li>
             <li>
-              <Link to="/settings/security" className={sidebarItem}>
+              <Link to="/settings/admin/security" className={sidebarItem}>
                 Security
               </Link>
             </li>
             <li>
-              <Link to="/settings/api" className={sidebarItem}>
-                API
+              <Link to="/settings/admin/agents" className={sidebarItem}>
+                Agents
               </Link>
             </li>
             <li>
-              <Link to="/settings/applications" className={sidebarItem}>
-                Applications
+              <Link to="/settings/admin/webhooks" className={sidebarItem}>
+                Webhooks
               </Link>
             </li>
             <li>
-              <Link to="/settings/audit-log" className={sidebarItem}>
+              <Link to="/settings/admin/oauth-clients" className={sidebarItem}>
+                OAuth clients
+              </Link>
+            </li>
+            <li>
+              <Link to="/settings/admin/audit-log" className={sidebarItem}>
                 Audit log
               </Link>
             </li>
@@ -522,7 +532,7 @@ function WorkspaceMenu({ workspaceName }: { workspaceName: string }) {
         <MenuLabel>{me.email}</MenuLabel>
         <MenuSeparator />
         <MenuItem asChild>
-          <Link to="/settings/notifications">Settings</Link>
+          <Link to="/settings/account/notifications">Settings</Link>
         </MenuItem>
         <MenuSeparator />
         <MenuItem onSelect={() => signOut.mutate()}>Sign out</MenuItem>

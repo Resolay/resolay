@@ -823,7 +823,7 @@ test("Tab and the workspace menu reach Settings, Tab moves through the settings 
     keys.screen.getByRole("menuitem", { name: "Settings" }),
   );
   await keys.press("Enter");
-  await keys.expectAt("/settings/notifications");
+  await keys.expectAt("/settings/account/notifications");
   const nav = keys.screen.getByRole("navigation", { name: "Settings" });
   for (const { name, url, heading } of [
     {
@@ -856,6 +856,7 @@ for (const id of [
   "project-board",
   "task-detail",
   "settings-security-and-access",
+  "settings-api-keys",
 ]) {
   const screen = screenOf(id);
   test(`${screen.title}: Tab visits every control once and leaves the page, every stop shows a focus indicator, and Shift+Tab visits them in reverse`, async ({
