@@ -1,1 +1,1 @@
-export default { deliveryOnly: true, ignoreFailure: true };
+export default { deliveryOnly: true, ignoreFailure: "failed" };

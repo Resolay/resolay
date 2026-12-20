@@ -169,13 +169,19 @@ export async function domainCases() {
                 expectedAssignment(name, before),
                 desiredNote(name),
               );
-              const payload = { change, handoff, events };
+              const payload = {
+                updatedAt: result.updatedAt,
+                change,
+                handoff,
+                events,
+              };
               const actualPayload = identify(payload);
               let withLeaveMessage = actualPayload;
               if (name === "deactivated") {
                 const leave = writePatch(patches.left);
                 if ("problem" in leave) throw new Error(leave.problem);
                 withLeaveMessage = identify({
+                  updatedAt: leave.task.updatedAt,
                   change: leave.change,
                   handoff: leave.handoff,
                   events: leave.events,
@@ -348,6 +354,7 @@ export async function domainCases() {
               "problem" in result
                 ? { problem: result.problem }
                 : {
+                    change: result.change !== null,
                     parent:
                       result.task.parentId === null
                         ? "none"

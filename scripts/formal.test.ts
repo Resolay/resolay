@@ -1,17 +1,21 @@
 import { describe, expect, test } from "vitest";
 import { classifyCheck } from "./formal.ts";
+import { checks, type Expected } from "./formal-checks.ts";
+import { valueIs } from "./formal-witness.ts";
 
 const inventory = {
   actions: ["beginWrite", "allocateSeq", "commitWrite"],
   invariants: ["gaplessCommitOrder", "noCommittedEventLost"],
 };
 const model = { inventory, minimumStates: 100 };
-const mutant = {
+const mutant: Expected = {
+  kind: "mutant",
   inventory,
   model: "event-log" as const,
   status: 12,
   invariant: "gaplessCommitOrder",
-  trace: ["allocateSeq", "commitWrite"],
+  trace: ["allocateSeq(1)", "commitWrite"],
+  evidence: [valueIs("phase", 2)],
 };
 
 const frame = [
@@ -133,6 +137,15 @@ describe("formal checker output", () => {
     ).toContain(`checker ${category} differ`);
   });
 
+  test("rejects an export reclassified as an assumption", () => {
+    expect(
+      classifyCheck(model, {
+        status: 0,
+        output: completed(100).replace("====", "ASSUME unexpected\n===="),
+      }).failure,
+    ).toBe("checker frame contains unexpected assumptions");
+  });
+
   test("rejects an absent frame", () => {
     expect(
       classifyCheck(model, {
@@ -168,7 +181,7 @@ describe("formal checker output", () => {
     ).toMatchObject({
       failure: undefined,
       distinct: 6,
-      actions: ["allocateSeq", "beginWrite", "commitWrite"],
+      actions: ["allocateSeq(1)", "beginWrite", "commitWrite"],
       result: "REJECTED (exit 12, gaplessCommitOrder)",
     });
   });
@@ -196,10 +209,144 @@ describe("formal checker output", () => {
     violation.replace(/^State [^\n]+\n/gm, ""),
     violation.replace(/^State [23]:[^\n]+\n/gm, ""),
     violation.replace(/^7 states generated[^\n]+/m, ""),
+    violation.replace("allocateSeq(1)", "allocateSeq(0)"),
+    violation.replace("phase = 2", "phase = 1"),
     violation
       .replace("State 2: <allocateSeq", "State 2: <commitWrite")
       .replace("State 4: <commitWrite", "State 4: <allocateSeq"),
   ])("rejects an incomplete or incorrect witness %#", (output) => {
     expect(classifyCheck(mutant, { status: 12, output }).failure).toBeDefined();
+  });
+});
+
+function fixture(
+  expected: Expected,
+  actions: string[],
+  before: string[],
+  final: string[],
+): string {
+  if (!("invariant" in expected)) throw new Error("Missing fixture invariant");
+  return [
+    "---- MODULE Frame ----",
+    "Init == TRUE",
+    "Next ==",
+    ...expected.inventory.actions.map((name) => `  \\/ ${name}`),
+    "Spec == Init",
+    "====",
+    "SPECIFICATION Spec",
+    "INVARIANTS",
+    ...expected.inventory.invariants.map((name) => `  ${name}`),
+    "TLC2 Version 0.0.22 (rev: tla-ts)",
+    `Error: Invariant ${expected.invariant} is violated.`,
+    "State 1: <Initial predicate>",
+    ...actions.flatMap((action, index) => [
+      `State ${index + 2}: <${action} line 12, col 12 to line 12, col 14 of module ProgramCode>`,
+      ...(index === actions.length - 2 ? before : []),
+      ...(index === actions.length - 1 ? final : []),
+    ]),
+    "100 states generated, 50 distinct states found, 20 states left on queue.",
+  ].join("\n");
+}
+
+describe("formal witness arguments and state", () => {
+  const bulk = checks["formal/mutants/inbox-unbounded-read.tla.ts"];
+  const single = checks["formal/mutants/inbox-latest-lookup.tla.ts"];
+  const inboxWitness = (
+    change: "read" | "read-all",
+    named: number,
+    read = "TRUE",
+  ) =>
+    fixture(
+      change === "read" ? single : bulk,
+      [
+        "commitNotificationFanOut",
+        `viewInbox("alpha","${change}",false)`,
+        "commitNotificationFanOut",
+        "resolveNotificationId",
+        "applyInboxChange",
+      ],
+      [
+        `/\\ request = [viewed |-> 1, task |-> ${change === "read" ? '"alpha"' : "Null"}, named |-> [seq |-> ${named}]]`,
+      ],
+      [
+        '/\\ rows = << [seq |-> 1, task |-> "alpha", read |-> TRUE],',
+        `   [seq |-> 2, task |-> "alpha", read |-> ${read}] >>`,
+      ],
+    );
+
+  test("rejects swapped inbox read witnesses", () => {
+    const bulkOutput = inboxWitness("read-all", 1);
+    const singleOutput = inboxWitness("read", 2);
+    expect(
+      classifyCheck(bulk, { status: 12, output: bulkOutput }).failure,
+    ).toBeUndefined();
+    expect(
+      classifyCheck(single, { status: 12, output: singleOutput }).failure,
+    ).toBeUndefined();
+    expect(
+      classifyCheck(bulk, { status: 12, output: singleOutput }).failure,
+    ).toContain("trace");
+    expect(
+      classifyCheck(single, { status: 12, output: bulkOutput }).failure,
+    ).toContain("trace");
+  });
+
+  test("parses TLC boolean arguments without changing quoted strings", () => {
+    const output = inboxWitness("read", 2).replace(
+      ',"read",false)',
+      ',"read",FALSE)',
+    );
+    expect(
+      classifyCheck(single, { status: 12, output }).failure,
+    ).toBeUndefined();
+  });
+
+  test("checks inbox changes in the final state and the preceding lookup", () => {
+    expect(
+      classifyCheck(single, {
+        status: 12,
+        output: inboxWitness("read", 2, "FALSE"),
+      }).failure,
+    ).toContain("witness did not show");
+    expect(
+      classifyCheck(single, { status: 12, output: inboxWitness("read", 1) })
+        .failure,
+    ).toContain("witness did not show");
+  });
+
+  test("rejects ignore-failure retargeted to an unacknowledged response", () => {
+    const expected = checks["formal/mutants/event-log-ignore-failure.tla.ts"];
+    const output = fixture(
+      expected,
+      [
+        "startDeliverySearch(3)",
+        "claimDelivery(0)",
+        "renewDelivery(0)",
+        "sendDelivery(0)",
+        'receiveResponse(0,"failed")',
+        "recordDelivery(0)",
+      ],
+      [],
+      [
+        '/\\ deliveries = <<[seq |-> 3, state |-> "pending", nextAttemptAt |-> 3, attempt |-> 0]>>',
+        "/\\ deliverySearch = 3",
+        '/\\ claims = <<[token |-> 3, outcome |-> "failed"], Null>>',
+      ],
+    );
+    expect(
+      classifyCheck(expected, { status: 12, output }).failure,
+    ).toBeUndefined();
+    expect(
+      classifyCheck(expected, {
+        status: 12,
+        output: output.replaceAll('"failed"', '"unacknowledged"'),
+      }).failure,
+    ).toContain("trace");
+    expect(
+      classifyCheck(expected, {
+        status: 12,
+        output: output.replace("attempt |-> 0", "attempt |-> 1"),
+      }).failure,
+    ).toContain("witness did not show");
   });
 });

@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import {
   mkdirSync,
   mkdtempSync,
@@ -8,396 +8,18 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { availableParallelism, tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { stripVTControlCharacters } from "node:util";
+import { promisify, stripVTControlCharacters } from "node:util";
+import {
+  checks,
+  type Expected,
+  type Inventory,
+  inventory,
+} from "./formal-checks.ts";
 import { domainCases } from "./formal-projections.ts";
-
-type Inventory = { actions: readonly string[]; invariants: readonly string[] };
-type Expected = { inventory: Inventory } & (
-  | { minimumStates: number }
-  | {
-      model: keyof typeof inventory;
-      status: number;
-      invariant: string;
-      trace: readonly string[];
-    }
-);
-
-function mutant(
-  model: keyof typeof inventory,
-  invariant: string,
-  trace: string[],
-): Expected {
-  return { model, inventory: inventory[model], status: 12, invariant, trace };
-}
-const inventory = {
-  handoff: {
-    actions: [
-      "requestPatch",
-      "lockPatchMembers",
-      "lockTaskForPatch",
-      "commitPatch",
-      "beginDeparture",
-      "commitDeparture",
-    ],
-    invariants: [
-      "holderMatchesAssignment",
-      "delegateDiffersFromAssignee",
-      "departedDelegateCleared",
-      "assignmentEventsMatchChanges",
-      "handoffNoteRequiresChange",
-      "patchResultMatchesRequest",
-    ],
-  },
-  "event-log": {
-    actions: [
-      "beginWrite",
-      "allocateSeq",
-      "insertEvents",
-      "commitWrite",
-      "rollbackWrite",
-      "beginPoll",
-      "finishPoll",
-      "beginFanOut",
-      "commitFanOut",
-      "rollbackFanOut",
-      "startDeliverySearch",
-      "claimDelivery",
-      "sendDelivery",
-      "receiveResponse",
-      "expireClaim",
-      "makeRetryDue",
-      "recordDelivery",
-    ],
-    invariants: [
-      "gaplessCommitOrder",
-      "pollingReadsEachEligibleEventOnce",
-      "noCommittedEventLost",
-      "predecessorsMatchCommittedEvents",
-      "staleOutcomePreservesCurrentClaim",
-      "failedDeliveryReturnsToRetry",
-      "acknowledgedDeliveryIsRecorded",
-      "retryKeepsEventIdentity",
-      "deliveredOnlyWithRetry",
-    ],
-  },
-  graph: {
-    actions: ["chooseGraph", "requestLink", "checkLink", "commitLink"],
-    invariants: [
-      "blockingGraphAcyclic",
-      "parentGraphAcyclic",
-      "linkRefusalsMatchGraph",
-      "linkWritesMatchRequest",
-      "topologicalOrderCoversTasks",
-    ],
-  },
-  inbox: {
-    actions: [
-      "appendEvent",
-      "beginNotificationFanOut",
-      "commitNotificationFanOut",
-      "viewInbox",
-      "resolveNotificationId",
-      "applyInboxChange",
-      "expireSnoozes",
-    ],
-    invariants: [
-      "newArrivalsStayUnread",
-      "readAllLeavesSnoozedGroups",
-      "readMatchesView",
-      "snoozeMatchesView",
-      "viewUsesNewestShown",
-      "unreadCountMatchesRows",
-      "newestNotificationPerTask",
-      "snoozedGroupsFollowAwakeRows",
-    ],
-  },
-} satisfies Record<string, Inventory>;
-
-const checks: Record<string, Expected> = {
-  "formal/handoff.tla.ts": {
-    inventory: inventory.handoff,
-    minimumStates: 5000,
-  },
-  "formal/event-log.tla.ts": {
-    inventory: inventory["event-log"],
-    minimumStates: 1000,
-  },
-  "formal/graph.tla.ts": { inventory: inventory.graph, minimumStates: 900 },
-  "formal/inbox.tla.ts": { inventory: inventory.inbox, minimumStates: 3000 },
-  "formal/mutants/handoff-keep-delegate.tla.ts": mutant(
-    "handoff",
-    "delegateDiffersFromAssignee",
-    [
-      "requestPatch",
-      "lockPatchMembers",
-      "lockTaskForPatch",
-      "commitPatch",
-      "commitPatch",
-    ],
-  ),
-  "formal/mutants/handoff-wrong-holder.tla.ts": mutant(
-    "handoff",
-    "holderMatchesAssignment",
-    ["requestPatch", "lockPatchMembers", "lockTaskForPatch", "commitPatch"],
-  ),
-  "formal/mutants/handoff-skip-departure.tla.ts": mutant(
-    "handoff",
-    "departedDelegateCleared",
-    ["commitPatch", "commitDeparture"],
-  ),
-  "formal/mutants/handoff-drop-note.tla.ts": mutant(
-    "handoff",
-    "handoffNoteRequiresChange",
-    ["requestPatch", "lockPatchMembers", "lockTaskForPatch", "commitPatch"],
-  ),
-  "formal/mutants/handoff-wrong-assignment.tla.ts": mutant(
-    "handoff",
-    "patchResultMatchesRequest",
-    ["requestPatch", "lockPatchMembers", "lockTaskForPatch", "commitPatch"],
-  ),
-  "formal/mutants/handoff-drop-embedded-handoff.tla.ts": mutant(
-    "handoff",
-    "assignmentEventsMatchChanges",
-    ["requestPatch", "lockPatchMembers", "lockTaskForPatch", "commitPatch"],
-  ),
-  "formal/mutants/handoff-wrong-deactivation-message.tla.ts": mutant(
-    "handoff",
-    "assignmentEventsMatchChanges",
-    ["commitPatch", "commitDeparture"],
-  ),
-  "formal/mutants/event-log-no-head-lock.tla.ts": mutant(
-    "event-log",
-    "gaplessCommitOrder",
-    ["allocateSeq", "allocateSeq", "insertEvents", "commitWrite"],
-  ),
-  "formal/mutants/event-log-poll-full-page-head.tla.ts": mutant(
-    "event-log",
-    "pollingReadsEachEligibleEventOnce",
-    ["commitWrite", "beginPoll", "finishPoll"],
-  ),
-  "formal/mutants/event-log-drop-delivery.tla.ts": mutant(
-    "event-log",
-    "noCommittedEventLost",
-    ["beginFanOut", "commitFanOut"],
-  ),
-  "formal/mutants/event-log-scan-predecessor.tla.ts": mutant(
-    "event-log",
-    "predecessorsMatchCommittedEvents",
-    ["beginFanOut", "commitFanOut", "beginFanOut", "commitFanOut"],
-  ),
-  "formal/mutants/event-log-stale-record.tla.ts": mutant(
-    "event-log",
-    "staleOutcomePreservesCurrentClaim",
-    [
-      "startDeliverySearch",
-      "beginFanOut",
-      "commitFanOut",
-      "claimDelivery",
-      "sendDelivery",
-      "expireClaim",
-      "claimDelivery",
-      "sendDelivery",
-      "recordDelivery",
-    ],
-  ),
-  "formal/mutants/event-log-no-receipt.tla.ts": mutant(
-    "event-log",
-    "acknowledgedDeliveryIsRecorded",
-    [
-      "startDeliverySearch",
-      "beginFanOut",
-      "commitFanOut",
-      "claimDelivery",
-      "sendDelivery",
-      "receiveResponse",
-      "recordDelivery",
-    ],
-  ),
-  "formal/mutants/event-log-drop-observation.tla.ts": mutant(
-    "event-log",
-    "acknowledgedDeliveryIsRecorded",
-    ["commitFanOut", "claimDelivery", "sendDelivery", "receiveResponse"],
-  ),
-  "formal/mutants/event-log-no-predecessor-header.tla.ts": mutant(
-    "event-log",
-    "predecessorsMatchCommittedEvents",
-    ["commitFanOut", "commitFanOut", "claimDelivery", "sendDelivery"],
-  ),
-  "formal/mutants/event-log-failed-stays-claimed.tla.ts": mutant(
-    "event-log",
-    "failedDeliveryReturnsToRetry",
-    [
-      "startDeliverySearch",
-      "beginFanOut",
-      "commitFanOut",
-      "claimDelivery",
-      "sendDelivery",
-      "receiveResponse",
-      "recordDelivery",
-    ],
-  ),
-  "formal/mutants/event-log-ignore-failure.tla.ts": mutant(
-    "event-log",
-    "failedDeliveryReturnsToRetry",
-    [
-      "startDeliverySearch",
-      "beginFanOut",
-      "commitFanOut",
-      "claimDelivery",
-      "sendDelivery",
-      "receiveResponse",
-      "recordDelivery",
-    ],
-  ),
-  "formal/mutants/event-log-retry-changes-id.tla.ts": mutant(
-    "event-log",
-    "retryKeepsEventIdentity",
-    [
-      "startDeliverySearch",
-      "claimDelivery",
-      "sendDelivery",
-      "receiveResponse",
-      "recordDelivery",
-      "makeRetryDue",
-      "claimDelivery",
-      "sendDelivery",
-    ],
-  ),
-  "formal/mutants/event-log-send-twice.tla.ts": mutant(
-    "event-log",
-    "deliveredOnlyWithRetry",
-    [
-      "startDeliverySearch",
-      "beginFanOut",
-      "commitFanOut",
-      "claimDelivery",
-      "sendDelivery",
-      "sendDelivery",
-    ],
-  ),
-  "formal/mutants/graph-no-advisory-lock.tla.ts": mutant(
-    "graph",
-    "blockingGraphAcyclic",
-    [
-      "chooseGraph",
-      "requestLink",
-      "checkLink",
-      "checkLink",
-      "commitLink",
-      "commitLink",
-    ],
-  ),
-  "formal/mutants/graph-no-parent-lock.tla.ts": mutant(
-    "graph",
-    "parentGraphAcyclic",
-    [
-      "chooseGraph",
-      "requestLink",
-      "checkLink",
-      "checkLink",
-      "commitLink",
-      "commitLink",
-    ],
-  ),
-  "formal/mutants/graph-immediate-parent-only.tla.ts": mutant(
-    "graph",
-    "linkRefusalsMatchGraph",
-    ["chooseGraph", "requestLink", "checkLink", "commitLink", "checkLink"],
-  ),
-  "formal/mutants/graph-wrong-parent.tla.ts": mutant(
-    "graph",
-    "linkWritesMatchRequest",
-    ["chooseGraph", "requestLink", "checkLink", "commitLink"],
-  ),
-  "formal/mutants/graph-wrong-created.tla.ts": mutant(
-    "graph",
-    "linkWritesMatchRequest",
-    ["chooseGraph", "requestLink", "checkLink", "commitLink"],
-  ),
-  "formal/mutants/graph-omit-task-from-order.tla.ts": mutant(
-    "graph",
-    "topologicalOrderCoversTasks",
-    ["chooseGraph", "requestLink", "checkLink", "commitLink"],
-  ),
-  "formal/mutants/inbox-unbounded-read.tla.ts": mutant(
-    "inbox",
-    "newArrivalsStayUnread",
-    [
-      "commitNotificationFanOut",
-      "viewInbox",
-      "commitNotificationFanOut",
-      "applyInboxChange",
-    ],
-  ),
-  "formal/mutants/inbox-latest-lookup.tla.ts": mutant(
-    "inbox",
-    "newArrivalsStayUnread",
-    [
-      "commitNotificationFanOut",
-      "viewInbox",
-      "commitNotificationFanOut",
-      "resolveNotificationId",
-      "applyInboxChange",
-    ],
-  ),
-  "formal/mutants/inbox-no-op-read.tla.ts": mutant("inbox", "readMatchesView", [
-    "commitNotificationFanOut",
-    "viewInbox",
-    "resolveNotificationId",
-    "applyInboxChange",
-  ]),
-  "formal/mutants/inbox-unbounded-snooze.tla.ts": mutant(
-    "inbox",
-    "snoozeMatchesView",
-    [
-      "commitNotificationFanOut",
-      "viewInbox",
-      "commitNotificationFanOut",
-      "applyInboxChange",
-    ],
-  ),
-  "formal/mutants/inbox-oldest-view.tla.ts": mutant(
-    "inbox",
-    "viewUsesNewestShown",
-    ["commitNotificationFanOut", "viewInbox"],
-  ),
-  "formal/mutants/inbox-read-hidden.tla.ts": mutant(
-    "inbox",
-    "readAllLeavesSnoozedGroups",
-    [
-      "commitNotificationFanOut",
-      "viewInbox",
-      "resolveNotificationId",
-      "applyInboxChange",
-      "viewInbox",
-      "resolveNotificationId",
-      "applyInboxChange",
-    ],
-  ),
-  "formal/mutants/inbox-omit-badge.tla.ts": mutant(
-    "inbox",
-    "unreadCountMatchesRows",
-    ["beginNotificationFanOut", "commitNotificationFanOut"],
-  ),
-  "formal/mutants/inbox-oldest-group.tla.ts": mutant(
-    "inbox",
-    "newestNotificationPerTask",
-    ["beginNotificationFanOut", "commitNotificationFanOut"],
-  ),
-  "formal/mutants/inbox-show-hidden.tla.ts": mutant(
-    "inbox",
-    "snoozedGroupsFollowAwakeRows",
-    [
-      "commitNotificationFanOut",
-      "viewInbox",
-      "resolveNotificationId",
-      "applyInboxChange",
-    ],
-  ),
-};
+import { formatCall, orderedCalls, traceSteps } from "./formal-witness.ts";
 
 type CheckerResult = {
   status: number | null;
@@ -430,6 +52,9 @@ function inventoryFailure(
   )?.[1];
   if (next === undefined || !frame?.[2]?.includes("SPECIFICATION Spec")) {
     return "checker frame is missing or unreadable";
+  }
+  if (/^ASSUME\b/m.test(frame?.[1] ?? "")) {
+    return "checker frame contains unexpected assumptions";
   }
   const actions = next
     .trim()
@@ -467,11 +92,8 @@ export function classifyCheck(expected: Expected, run: CheckerResult) {
   const lines = output.split(/\r?\n/);
   const states = stateLine.exec(output);
   const distinct = stateCount(states?.[2]);
-  const actions = [
-    ...output.matchAll(/^State \d+: <([A-Za-z_]\w*)(?=\(| line |>|\s)/gm),
-  ]
-    .map((match) => match[1])
-    .filter((name) => name !== "Initial");
+  const steps = traceSteps(output);
+  const actions = steps.filter((step) => step.name !== "Initial");
   const frameFailure = inventoryFailure(expected.inventory, output);
   let failure: string | undefined;
   let result = "PASS";
@@ -493,10 +115,6 @@ export function classifyCheck(expected: Expected, run: CheckerResult) {
         /^(?:Error: )?Invariant (\S+) is violated(?:\.| by the initial state:)\r?$/gm,
       ),
     ].map((match) => match[1]);
-    let matched = 0;
-    for (const action of actions) {
-      if (expected.trace[matched] === action) matched += 1;
-    }
     if (
       run.status !== expected.status ||
       violations.length !== 1 ||
@@ -507,11 +125,27 @@ export function classifyCheck(expected: Expected, run: CheckerResult) {
       distinct === null ||
       distinct < 3 ||
       actions.length < 2 ||
-      matched !== expected.trace.length
+      !orderedCalls(expected.trace, actions)
     ) {
       failure = `expected a nontrivial trace containing ${expected.trace.join(" → ")}`;
     } else {
-      result = `REJECTED (exit ${run.status}, ${expected.invariant})`;
+      const last = steps.at(-1);
+      const before = steps.at(-2);
+      const missingEvidence = expected.evidence.find(
+        (evidence) =>
+          !last || !before || !evidence.matches(last, before, steps),
+      );
+      if (missingEvidence) {
+        failure = `witness did not show ${missingEvidence.description}`;
+      } else {
+        const label =
+          expected.kind === "coverage"
+            ? "REACHED"
+            : expected.kind === "counterexample"
+              ? "KNOWN VIOLATION"
+              : "REJECTED";
+        result = `${label} (exit ${run.status}, ${expected.invariant})`;
+      }
     }
   } else if (run.status !== 0) {
     failure = `checker exit ${run.status}`;
@@ -523,11 +157,11 @@ export function classifyCheck(expected: Expected, run: CheckerResult) {
   } else if (distinct === null || distinct < expected.minimumStates) {
     failure = `expected at least ${expected.minimumStates} distinct states`;
   }
-  return { distinct, result, failure, actions };
+  return { distinct, result, failure, actions: actions.map(formatCall) };
 }
 
 function entryPath(file: string): string {
-  return `formal/${basename(file)}`;
+  return `formal/${file.slice("formal/".length).replaceAll("/", "-")}`;
 }
 
 function fillDeclaration(
@@ -570,8 +204,27 @@ async function stageModels(
     writeFileSync(join(cwd, path), readFileSync(join(root, path)));
   }
   for (const [file, expected] of entries) {
-    const base = "model" in expected ? `formal/${expected.model}.tla.ts` : file;
+    const search = expected.search;
+    const model = "model" in expected ? expected.model : search?.model;
+    const base = model ? `formal/${model}.tla.ts` : file;
     let source = readFileSync(join(root, base), "utf8");
+    if (search) {
+      const marker = 'const search = "all" as Search;';
+      if (
+        file !== base &&
+        "minimumStates" in expected &&
+        readFileSync(join(root, file), "utf8").trim() !==
+          `export * from "../${search.model}.tla.ts";`
+      ) {
+        throw new Error(`Missing model re-export in ${file}`);
+      }
+      if (source.split(marker).length !== 2)
+        throw new Error(`Missing search declaration in ${base}`);
+      source = source.replace(
+        marker,
+        `const search = "${search.branch}" as Search;`,
+      );
+    }
     const projection = projections[base as keyof typeof projections];
     if (projection) {
       source = fillDeclaration(
@@ -581,7 +234,7 @@ async function stageModels(
         projection.value,
       );
     }
-    if ("model" in expected) {
+    if ("kind" in expected && expected.kind === "mutant") {
       const { default: mutation } = await import(
         pathToFileURL(join(root, file)).href
       );
@@ -591,6 +244,22 @@ async function stageModels(
         "const mutation =",
         mutation,
       );
+    }
+    if ("kind" in expected && expected.kind !== "mutant") {
+      const modelImport = `../${expected.model}.tla.ts`;
+      const getter =
+        expected.model === "event-log"
+          ? "eventLogCoverage"
+          : `${expected.model}Coverage`;
+      const probe = readFileSync(join(root, file), "utf8");
+      const imports = [
+        `import { ${getter} } from "${modelImport}";`,
+        `export * from "${modelImport}";`,
+      ];
+      if (imports.some((line) => !probe.includes(line))) {
+        throw new Error(`Missing base model imports in ${file}`);
+      }
+      source += `\n${imports.reduce((body, line) => body.replace(line, ""), probe)}`;
     }
     writeFileSync(join(cwd, entryPath(file)), source);
   }
@@ -616,7 +285,7 @@ async function main(args: string[]): Promise<number> {
   const unexpected = files.filter((file) => !Object.hasOwn(checks, file));
   const witnessed = new Set(
     Object.values(checks).flatMap((check) =>
-      "invariant" in check ? [check.invariant] : [],
+      "kind" in check && check.kind === "mutant" ? [check.invariant] : [],
     ),
   );
   const unwitnessed = Object.values(inventory).flatMap((entry) =>
@@ -630,54 +299,112 @@ async function main(args: string[]): Promise<number> {
     return 1;
   }
 
-  const entries = Object.entries(checks).filter(
+  const entries: [string, Expected][] = Object.entries(checks).filter(
     ([file]) => !trace || file === trace,
   );
   const cwd = mkdtempSync(join(tmpdir(), "resolay-formal-"));
   let passed = 0;
   try {
     const payloads = await stageModels(root, cwd, entries);
-    for (const [file, expected] of entries) {
+    const execute = promisify(execFile);
+
+    async function runFile(
+      [file, expected]: [string, Expected],
+      workers: number,
+    ) {
       const fileStarted = performance.now();
-      const run = spawnSync(
-        join(root, "node_modules", ".bin", "tla"),
-        [entryPath(file), "-frame", "-noTE", "-strictThrows", "-workers", "4"],
-        {
-          cwd,
-          encoding: "utf8",
-          killSignal: "SIGKILL",
-          timeout: timeoutMs,
-          maxBuffer: 8 * 1024 * 1024,
-        },
+      let run: CheckerResult;
+      try {
+        const result = await execute(
+          join(root, "node_modules", ".bin", "tla"),
+          [
+            entryPath(file),
+            "-frame",
+            "-noTE",
+            "-strictThrows",
+            "-workers",
+            String(workers),
+            "-seed",
+            "128",
+          ],
+          {
+            cwd,
+            encoding: "utf8",
+            killSignal: "SIGKILL",
+            timeout: timeoutMs,
+            maxBuffer: 8 * 1024 * 1024,
+          },
+        );
+        run = {
+          status: 0,
+          output: [result.stdout, result.stderr].filter(Boolean).join("\n"),
+        };
+      } catch (cause) {
+        const error = cause as Error & {
+          code?: number | string;
+          killed?: boolean;
+          signal?: string;
+          stdout?: string;
+          stderr?: string;
+        };
+        run = {
+          status: typeof error.code === "number" ? error.code : null,
+          output: [error.stdout, error.stderr].filter(Boolean).join("\n"),
+          error:
+            typeof error.code === "number"
+              ? undefined
+              : error.killed && error.signal === "SIGKILL"
+                ? Object.assign(error, { code: "ETIMEDOUT" })
+                : (error as NodeJS.ErrnoException),
+        };
+      }
+      const { output } = run;
+      const { distinct, result, failure, actions } = classifyCheck(
+        expected,
+        run,
       );
-      const output = [run.stdout, run.stderr].filter(Boolean).join("\n");
-      const { distinct, result, failure, actions } = classifyCheck(expected, {
-        status: run.status,
-        output,
-        error: run.error,
-      });
       const seconds = (performance.now() - fileStarted) / 1000;
       const witness =
         "invariant" in expected && actions.length
           ? ` | ${actions.join(" → ")}`
           : "";
-      console.log(
-        `${file} | ${failure ? `FAIL (${failure})` : result} | ${distinct ?? "unknown"} distinct states | ${seconds.toFixed(2)} s${witness}`,
-      );
+      const line = `${file} | ${failure ? `FAIL (${failure})` : result} | ${distinct ?? "unknown"} distinct states | ${seconds.toFixed(2)} s${witness}`;
+      let details = "";
       if (failure || trace) {
-        console.error(output.trim());
+        details = output.trim();
         for (const label of ["actualPayloadId", "expectedPayloadId"]) {
           const index = [
             ...output.matchAll(new RegExp(`^.*\\b${label} = (\\d+)$`, "gm")),
           ].at(-1)?.[1];
           if (index !== undefined)
-            console.error(
-              label,
-              JSON.stringify(payloads[Number(index)], null, 2),
-            );
+            details += `\n${label} ${JSON.stringify(payloads[Number(index)], null, 2)}`;
         }
       }
+      console.log(line);
+      if (details) console.error(details);
       if (!failure) passed += 1;
+    }
+    const parallelism = Math.min(4, availableParallelism());
+    const singleWorker: [string, Expected][] = [];
+    for (const entry of entries) {
+      const expected = entry[1];
+      if ("minimumStates" in expected && !expected.singleWorker) {
+        await runFile(entry, parallelism);
+      } else {
+        singleWorker.push(entry);
+      }
+    }
+    const remaining = singleWorker.values();
+    const batches = await Promise.allSettled(
+      Array.from(
+        { length: Math.min(parallelism, singleWorker.length) },
+        async () => {
+          for (const entry of remaining) await runFile(entry, 1);
+        },
+      ),
+    );
+    for (const batch of batches) {
+      if (batch.status === "rejected") throw batch.reason;
     }
   } finally {
     rmSync(cwd, { recursive: true, force: true });

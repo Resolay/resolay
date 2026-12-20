@@ -6,38 +6,66 @@ type Write = {
 };
 type Delivery = {
   seq: number;
-  prevSeq: number;
+  prevSeq: string | null;
   state: "pending" | "succeeded";
-  lease: number;
-  waiting: boolean;
+  nextAttemptAt: number;
   attempt: number;
 };
 type Outcome = "accepted" | "failed" | "unacknowledged";
 type Claim = {
-  phase: "claimed" | "sent" | "responded" | "recorded";
-  lease: number;
+  phase:
+    | "claimed"
+    | "renewed"
+    | "renewal-refused"
+    | "sent"
+    | "responded"
+    | "recorded";
+  token: number;
   attempt: number;
   seq: number;
-  prevSeq: number;
+  prevSeq: string | null;
   outcome: Outcome | null;
 };
-type Wire = { lease: number; seq: number; id: string; prevSeq: number };
+type Wire = {
+  expiredAtSend: boolean;
+  replayFannedOut: boolean;
+  worker: Writer;
+  seq: number;
+  id: string;
+  prevSeq: string | null;
+  attempt: number;
+};
+type Page = { after: number; head: number; page: number[]; limit: number };
 
+type Search =
+  | "all"
+  | "log"
+  | "first"
+  | "later"
+  | "first-replay"
+  | "later-replay";
+const search = "all" as Search;
 const mutation = {};
 const eventLogOptions = {
   deliveryOnly: false,
   lockHead: true,
   fullPageUsesHead: false,
+  shortPageUsesLastRow: false,
+  emptyPageStaysPut: false,
+  fanOutStopsAtMatch: false,
   dropDelivery: false,
   useScanPredecessor: false,
   overwriteStale: false,
   dropReceipt: false,
   dropObservation: false,
   dropPredecessorHeader: false,
+  replayUsesZero: false,
   leaveFailedClaimed: false,
-  ignoreFailure: false,
+  ignoreFailure: null as Outcome | null,
   changeRetryIdentity: false,
   sendTwice: false,
+  sendAfterRefusedRenewal: false,
+  recordExpired: false,
   ...mutation,
 };
 
@@ -47,22 +75,44 @@ const writes: [Write, Write] = [
 ];
 let head = 0;
 const committed: number[] = [];
+const committedIdentities: Record<number, string> = {};
+const eventRows: { seq: number; id: string }[] = [];
 let fanoutSeq = 0;
 let lastMatchedSeq = 0;
 let selected: number[] = [];
-const deliveries: Delivery[] = [];
-let poll: { head: number; page: number[]; limit: number } | null = null;
+let deliveries: Delivery[] = [];
+let poll: Page | null = null;
+let lastPoll: Page | null = null;
+let expectedAfter = 0;
+let expectedFanoutSeq = 0;
+let expectedLastMatchedSeq = 0;
 let after = 0;
 const read: number[] = [];
 
-let deliverySearch = false;
+let deliverySearch: 0 | 1 | 3 = 0;
 const claims: [Claim | null, Claim | null] = [null, null];
 const sent: Wire[] = [];
-const received: Wire[] = [];
-let expiredLease = 0;
+const received: [string | null, string | null] = [null, null];
+let replay: "unused" | "inserted" | "reset" = "unused";
+let now = 0;
+let liveOwner: Writer | null = null;
+const expired = [false, false];
+const renewed = [false, false];
+let staleRecord: {
+  worker: Writer;
+  owner: Writer | null;
+} | null = null;
 let staleOverwrite = false;
 let failedRecord = false;
 let missingReceipt = false;
+let secondClaimAllowed = false;
+
+function publish(seq: number) {
+  const id = `event-${seq}`;
+  committed.push(seq);
+  committedIdentities[seq] = id;
+  eventRows.push({ seq, id });
+}
 
 function holdsHead(write: Write): boolean {
   return write.phase === "allocated" || write.phase === "inserted";
@@ -71,6 +121,7 @@ function holdsHead(write: Write): boolean {
 export const beginWrite = (writer: Writer, size: 1 | 2) => {
   if (
     eventLogOptions.deliveryOnly ||
+    (search !== "all" && search !== "log") ||
     deliverySearch ||
     writes[writer].phase !== "idle"
   )
@@ -99,7 +150,7 @@ export const commitWrite = (writer: Writer) => {
   const tx = writes[writer];
   if (tx.phase !== "inserted") return;
   for (let seq = tx.lastSeq - tx.size + 1; seq <= tx.lastSeq; seq += 1) {
-    committed.push(seq);
+    publish(seq);
   }
   head = Math.max(head, tx.lastSeq);
   finishWrite(writer);
@@ -116,8 +167,15 @@ function matches(seq: number): boolean {
 }
 
 export const beginPoll = (limit: 1 | 2) => {
-  if (eventLogOptions.deliveryOnly || deliverySearch || poll) return;
+  if (
+    eventLogOptions.deliveryOnly ||
+    (search !== "all" && search !== "log") ||
+    deliverySearch ||
+    poll
+  )
+    return;
   poll = {
+    after,
     head,
     limit,
     page: committed
@@ -129,11 +187,28 @@ export const beginPoll = (limit: 1 | 2) => {
 
 export const finishPoll = () => {
   if (!poll) return;
-  read.push(...poll.page);
-  after =
-    !eventLogOptions.fullPageUsesHead && poll.page.length === poll.limit
-      ? (poll.page.at(-1) ?? after)
-      : Math.max(after, poll.head);
+  const { after: snapshotAfter, head: snapshotHead, page, limit } = poll;
+  read.push(...page);
+  const lastRow = page.at(-1);
+  expectedAfter =
+    page.length < limit
+      ? Math.max(snapshotAfter, snapshotHead)
+      : Math.max(...page);
+  if (page.length === 0 && eventLogOptions.emptyPageStaysPut) {
+    lastPoll = poll;
+    poll = null;
+    return;
+  }
+  if (
+    lastRow !== undefined &&
+    ((page.length === limit && !eventLogOptions.fullPageUsesHead) ||
+      (page.length < limit && eventLogOptions.shortPageUsesLastRow))
+  ) {
+    after = lastRow;
+  } else {
+    after = Math.max(after, snapshotHead);
+  }
+  lastPoll = poll;
   poll = null;
 };
 
@@ -145,7 +220,20 @@ export const beginFanOut = () => {
     .slice(0, 2);
 };
 
+function queueDelivery(seq: number, prevSeq: string | null) {
+  deliveries = [
+    ...deliveries,
+    { seq, prevSeq, state: "pending" as const, nextAttemptAt: 0, attempt: 0 },
+  ].sort((left, right) => left.seq - right.seq);
+}
+
 export const commitFanOut = () => {
+  if (selected.length === 0) return;
+  expectedFanoutSeq = Math.max(...selected);
+  expectedLastMatchedSeq = Math.max(
+    expectedLastMatchedSeq,
+    ...selected.filter((seq) => seq !== 2),
+  );
   let prev = eventLogOptions.useScanPredecessor ? fanoutSeq : lastMatchedSeq;
   for (const seq of selected) {
     if (!matches(seq)) continue;
@@ -153,19 +241,14 @@ export const commitFanOut = () => {
       !eventLogOptions.dropDelivery &&
       !deliveries.some((row) => row.seq === seq)
     ) {
-      deliveries.push({
-        seq,
-        prevSeq: prev,
-        state: "pending",
-        lease: 0,
-        waiting: false,
-        attempt: 0,
-      });
+      queueDelivery(seq, String(prev));
     }
     prev = seq;
     lastMatchedSeq = seq;
   }
-  fanoutSeq = selected.at(-1) ?? fanoutSeq;
+  fanoutSeq = eventLogOptions.fanOutStopsAtMatch
+    ? Math.max(fanoutSeq, lastMatchedSeq)
+    : (selected.at(-1) ?? fanoutSeq);
   selected = [];
 };
 
@@ -173,34 +256,66 @@ export const rollbackFanOut = () => {
   selected = [];
 };
 
-export const startDeliverySearch = () => {
-  if (head || writes.some((write) => write.phase !== "idle")) return;
-  deliverySearch = true;
-  committed.push(1, 2, 3);
+export const startDeliverySearch = (seq: 1 | 3) => {
+  if (
+    search === "log" ||
+    ((search === "first" || search === "first-replay") && seq !== 1) ||
+    ((search === "later" || search === "later-replay") && seq !== 3) ||
+    head ||
+    poll ||
+    lastPoll ||
+    writes.some((write) => write.phase !== "idle")
+  )
+    return;
+  deliverySearch = seq;
+  for (const event of [1, 2, 3]) publish(event);
   head = 3;
 };
 
 function trackedDelivery(): Delivery | undefined {
-  return deliveries.find((row) => row.seq === 3);
+  return deliveries.find((row) => row.seq === deliverySearch);
 }
+
+export const replayDelivery = () => {
+  if (!deliverySearch || replay !== "unused") return;
+  const row = trackedDelivery();
+  if (!row) {
+    if (search === "first" || search === "later") return;
+    queueDelivery(deliverySearch, null);
+    replay = "inserted";
+  } else if (row.state === "succeeded") {
+    row.state = "pending";
+    row.attempt = 0;
+    row.nextAttemptAt = now;
+    replay = "reset";
+  }
+};
+
+const leaseDuration = 2;
 
 export const claimDelivery = (worker: Writer) => {
   const row = trackedDelivery();
   if (
-    !deliverySearch ||
     !row ||
+    ((search === "first-replay" || search === "later-replay") &&
+      replay !== "inserted") ||
     claims[worker] ||
     (worker === 1 && !claims[0]) ||
     row.state !== "pending" ||
-    row.waiting ||
-    row.lease !== 0
+    row.nextAttemptAt > now
   )
     return;
-  const lease = worker + 1;
-  row.lease = lease;
+  if (worker === 1) {
+    secondClaimAllowed =
+      expired[0] ||
+      replay === "reset" ||
+      (claims[0]?.phase === "recorded" && claims[0]?.outcome !== "accepted");
+  }
+  row.nextAttemptAt = now + leaseDuration;
+  liveOwner = worker;
   claims[worker] = {
     phase: "claimed",
-    lease,
+    token: row.nextAttemptAt,
     attempt: row.attempt + 1,
     seq: row.seq,
     prevSeq: row.prevSeq,
@@ -208,37 +323,61 @@ export const claimDelivery = (worker: Writer) => {
   };
 };
 
-function owns(row: Delivery, claim: Claim): boolean {
-  return row.state === "pending" && row.lease === claim.lease;
+function matchesPendingToken(row: Delivery, claim: Claim): boolean {
+  return row.state === "pending" && row.nextAttemptAt === claim.token;
 }
 
-function eventIdentity(seq: number): string {
-  return `event-${seq}`;
-}
+export const renewDelivery = (worker: Writer) => {
+  const claim = claims[worker];
+  const row = trackedDelivery();
+  if (!row || claim?.phase !== "claimed") return;
+  if (!matchesPendingToken(row, claim) || claim.token <= now) {
+    claim.phase = "renewal-refused";
+    return;
+  }
+  now += 1;
+  row.nextAttemptAt = now + leaseDuration;
+  claim.token = row.nextAttemptAt;
+  claim.phase = "renewed";
+  renewed[worker] = liveOwner === worker;
+};
 
 export const sendDelivery = (worker: Writer) => {
   const claim = claims[worker];
-  const row = trackedDelivery();
-  if (!row || !claim || !owns(row, claim)) return;
+  if (!claim) return;
   const repeat =
     eventLogOptions.sendTwice &&
     claim.phase === "sent" &&
-    sent.filter((wire) => wire.lease === claim.lease).length === 1;
-  if (claim.phase !== "claimed" && !repeat) return;
+    sent.filter((wire) => wire.worker === worker).length === 1;
+  if (
+    claim.phase !== "renewed" &&
+    !(
+      eventLogOptions.sendAfterRefusedRenewal &&
+      claim.phase === "renewal-refused"
+    ) &&
+    !repeat
+  )
+    return;
   claim.phase = "sent";
-  const retry = sent.some(
-    (wire) => wire.seq === claim.seq && wire.lease !== claim.lease,
-  );
+  const wrongEvent =
+    eventLogOptions.changeRetryIdentity && claim.attempt > 1
+      ? eventRows.find((row) => row.seq !== claim.seq)
+      : undefined;
+  const event = wrongEvent ?? eventRows.find((row) => row.seq === claim.seq);
+  if (!event) throw new Error("Missing event for delivery");
   sent.push({
-    lease: claim.lease,
-    seq: claim.seq,
-    prevSeq: eventLogOptions.dropPredecessorHeader ? 0 : claim.prevSeq,
-    id: eventIdentity(
-      claim.seq +
-        Number(
-          retry && claim.attempt > 1 && eventLogOptions.changeRetryIdentity,
-        ),
-    ),
+    expiredAtSend: expired[worker],
+    replayFannedOut: replay === "inserted" && fanoutSeq >= claim.seq,
+    worker,
+    seq: event.seq,
+    id: event.id,
+    prevSeq:
+      eventLogOptions.dropPredecessorHeader && claim.prevSeq === "1"
+        ? null
+        : eventLogOptions.replayUsesZero && claim.prevSeq === null
+          ? "0"
+          : claim.prevSeq,
+    attempt: claim.attempt,
   });
 };
 
@@ -247,29 +386,29 @@ export const receiveResponse = (worker: Writer, outcome: Outcome) => {
   if (claim?.phase !== "sent") return;
   claim.phase = "responded";
   claim.outcome = outcome;
-  const message = sent.find((wire) => wire.lease === claim.lease);
+  const message = sent.find((wire) => wire.worker === worker);
   if (!eventLogOptions.dropObservation && message && outcome !== "failed") {
-    received.push({ ...message });
+    received[worker] = observedRequest(message);
   }
 };
 
-export const expireClaim = () => {
-  const row = trackedDelivery();
-  const claim = claims[0];
-  if (
-    !row ||
-    !claim ||
-    !owns(row, claim) ||
-    (claim.phase !== "sent" && claim.phase !== "responded")
-  )
-    return;
-  expiredLease = claim.lease;
-  row.lease = 0;
+export const expireClaim = (worker: Writer) => {
+  const claim = claims[worker];
+  if (!claim || liveOwner !== worker || expired.some(Boolean)) return;
+  now = claim.token;
+  expired[worker] = true;
+  liveOwner = null;
 };
 
 export const makeRetryDue = () => {
   const row = trackedDelivery();
-  if (deliverySearch && row?.waiting) row.waiting = false;
+  if (
+    row?.state === "pending" &&
+    liveOwner === null &&
+    row.nextAttemptAt > now
+  ) {
+    now = row.nextAttemptAt;
+  }
 };
 
 export const recordDelivery = (worker: Writer) => {
@@ -277,41 +416,44 @@ export const recordDelivery = (worker: Writer) => {
   const row = trackedDelivery();
   if (!row || claim?.phase !== "responded") return;
   const before = { ...row };
-  const current = owns(row, claim);
+  const owner = liveOwner;
+  const expectedOwner = owner === worker;
   claim.phase = "recorded";
   if (
-    current ||
-    (eventLogOptions.overwriteStale && claims[1]?.phase === "sent")
+    (matchesPendingToken(row, claim) &&
+      (claim.token > now || eventLogOptions.recordExpired)) ||
+    (eventLogOptions.overwriteStale &&
+      worker === 0 &&
+      claims[1]?.phase === "sent")
   ) {
     if (claim.outcome === "accepted") {
       if (!eventLogOptions.dropReceipt) {
         row.attempt = claim.attempt;
         row.state = "succeeded";
-        row.lease = 0;
+        row.nextAttemptAt = now;
       }
-    } else if (!eventLogOptions.ignoreFailure || claim.outcome !== "failed") {
+    } else if (eventLogOptions.ignoreFailure !== claim.outcome) {
       row.attempt = claim.attempt;
       if (!eventLogOptions.leaveFailedClaimed) {
-        row.lease = 0;
-        row.waiting = true;
+        row.nextAttemptAt = now + leaseDuration + 1;
       }
     }
   }
-  if (!current) {
-    staleOverwrite ||=
-      row.state !== before.state ||
-      row.lease !== before.lease ||
-      row.attempt !== before.attempt ||
-      row.waiting !== before.waiting;
-  } else if (claim.outcome === "accepted") {
-    missingReceipt ||=
-      row.state !== "succeeded" || row.attempt !== claim.attempt;
+  if (!expectedOwner) {
+    staleRecord = { worker, owner };
+    staleOverwrite ||= JSON.stringify(row) !== JSON.stringify(before);
   } else {
-    failedRecord ||=
-      row.state !== "pending" ||
-      row.lease !== 0 ||
-      !row.waiting ||
-      row.attempt !== claim.attempt;
+    liveOwner = null;
+    if (claim.outcome === "accepted") {
+      missingReceipt ||=
+        row.state !== "succeeded" || row.attempt !== claim.attempt;
+    } else {
+      failedRecord ||=
+        row.state !== "pending" ||
+        row.nextAttemptAt <= now ||
+        row.nextAttemptAt === claim.token ||
+        row.attempt !== claim.attempt;
+    }
   }
 };
 
@@ -322,13 +464,21 @@ export const gaplessCommitOrder = () =>
 export const pollingReadsEachEligibleEventOnce = () => {
   const eligible = committed.filter((seq) => seq <= after && matches(seq));
   return (
+    after === expectedAfter &&
     read.length === eligible.length &&
     read.every((seq, index) => seq === eligible[index])
   );
 };
 
+export const fanOutCursorsMatchBatch = () =>
+  fanoutSeq === expectedFanoutSeq && lastMatchedSeq === expectedLastMatchedSeq;
+
 export const noCommittedEventLost = () => {
-  const expected = committed.filter((seq) => seq <= fanoutSeq && matches(seq));
+  const expected = committed.filter(
+    (seq) =>
+      matches(seq) &&
+      (seq <= fanoutSeq || (seq === deliverySearch && replay === "inserted")),
+  );
   return (
     expected.length === deliveries.length &&
     expected.every(
@@ -338,15 +488,24 @@ export const noCommittedEventLost = () => {
 };
 
 export const predecessorsMatchCommittedEvents = () => {
-  const expected = committed.filter((seq) => seq <= fanoutSeq && matches(seq));
+  const expected = committed.filter(matches);
+  const predecessor = (seq: number) =>
+    seq === deliverySearch && replay === "inserted"
+      ? null
+      : String(expected.filter((previous) => previous < seq).at(-1) ?? 0);
   return (
-    lastMatchedSeq === (expected.at(-1) ?? 0) &&
-    [...deliveries, ...sent].every(({ seq, prevSeq }) => {
-      const index = expected.indexOf(seq);
-      return index >= 0 && prevSeq === (expected[index - 1] ?? 0);
-    })
+    [...deliveries, ...claims.flatMap((claim) => (claim ? [claim] : []))].every(
+      ({ seq, prevSeq }) =>
+        expected.includes(seq) && prevSeq === predecessor(seq),
+    ) &&
+    sent.every(
+      (wire) => wire.prevSeq === predecessor(claims[wire.worker]?.seq ?? 0),
+    )
   );
 };
+
+export const failedRenewalPreventsSend = () =>
+  sent.every(({ worker }) => renewed[worker]);
 
 export const staleOutcomePreservesCurrentClaim = () => !staleOverwrite;
 
@@ -355,42 +514,144 @@ export const failedDeliveryReturnsToRetry = () => !failedRecord;
 export const acknowledgedDeliveryIsRecorded = () =>
   !missingReceipt &&
   claims.every(
-    (claim) =>
+    (claim, worker) =>
       claim === null ||
-      received.filter((wire) => wire.lease === claim.lease).length ===
-        Number(
-          claim.outcome === "accepted" || claim.outcome === "unacknowledged",
-        ),
+      (received[worker] !== null) ===
+        (claim.outcome === "accepted" || claim.outcome === "unacknowledged"),
   );
 
 export const retryKeepsEventIdentity = () =>
-  sent.every(
-    ({ seq, id }) => committed.includes(seq) && id === eventIdentity(seq),
-  );
-
-export const deliveredOnlyWithRetry = () =>
-  sent.every((wire, index) =>
-    sent
+  sent.every((wire, index) => {
+    const claim = claims[wire.worker];
+    if (
+      !claim ||
+      wire.seq !== claim.seq ||
+      wire.id !== committedIdentities[claim.seq]
+    )
+      return false;
+    return sent
       .slice(0, index)
-      .filter((prior) => prior.seq === wire.seq)
       .every(
         (prior) =>
-          prior.lease !== wire.lease &&
-          (expiredLease === prior.lease ||
-            claims.some(
-              (claim) =>
-                claim?.lease === prior.lease &&
-                claim.phase === "recorded" &&
-                claim.outcome !== "accepted",
-            )),
-      ),
-  ) &&
-  received.every((wire) =>
-    sent.some(
-      (message) =>
-        message.lease === wire.lease &&
-        message.seq === wire.seq &&
-        message.id === wire.id &&
-        message.prevSeq === wire.prevSeq,
-    ),
+          claims[prior.worker]?.seq !== claim.seq || prior.id === wire.id,
+      );
+  });
+
+function observedRequest(wire: Wire): string {
+  return `${wire.worker}/${wire.seq}/${wire.id}/${wire.prevSeq ?? ""}/${wire.attempt}`;
+}
+
+function receiverSawActualRequests(): boolean {
+  return received.every(
+    (observation) =>
+      observation === null ||
+      sent.some((wire) => observedRequest(wire) === observation),
   );
+}
+
+export const distinctAttemptsRequireRetryOrReplay = () =>
+  sent.every(
+    (wire, index) =>
+      (wire.worker === 0 || secondClaimAllowed) &&
+      sent.slice(0, index).every((prior) => prior.worker !== wire.worker),
+  ) && receiverSawActualRequests();
+
+function sendsFollowRetryOrder() {
+  return (
+    sent.every((wire, index) =>
+      sent
+        .slice(0, index)
+        .filter(
+          (prior) => claims[prior.worker]?.seq === claims[wire.worker]?.seq,
+        )
+        .every(
+          (prior) =>
+            prior.worker !== wire.worker &&
+            (expired[prior.worker] ||
+              replay === "reset" ||
+              (claims[prior.worker]?.phase === "recorded" &&
+                claims[prior.worker]?.outcome !== "accepted")),
+        ),
+    ) && receiverSawActualRequests()
+  );
+}
+
+export const eventLogCoverage = {
+  get sendOrderFollowsRetry() {
+    return sendsFollowRetryOrder();
+  },
+  get fullPoll() {
+    return (
+      lastPoll !== null &&
+      lastPoll.page.length === lastPoll.limit &&
+      after < lastPoll.head
+    );
+  },
+  get shortPoll() {
+    return (
+      lastPoll !== null &&
+      lastPoll.page.length === 1 &&
+      lastPoll.limit === 2 &&
+      lastPoll.page[0] < after &&
+      after === lastPoll.head
+    );
+  },
+  get emptyPoll() {
+    return (
+      lastPoll !== null &&
+      lastPoll.page.length === 0 &&
+      lastPoll.head === 2 &&
+      lastPoll.after === 1 &&
+      after === 2 &&
+      read.length === 1
+    );
+  },
+  get claim() {
+    return claims[0]?.phase === "claimed" && deliverySearch === 3;
+  },
+  get firstSend() {
+    return sent.some((wire) => wire.seq === 1 && wire.prevSeq === "0");
+  },
+  get refusedRenewal() {
+    return (
+      claims[0]?.phase === "renewal-refused" && expired[0] && sent.length === 0
+    );
+  },
+  get sendAfterRenewalExpiry() {
+    return (
+      deliverySearch === 3 &&
+      expired[0] &&
+      claims[0]?.phase === "sent" &&
+      sent.some((wire) => wire.worker === 0 && wire.expiredAtSend)
+    );
+  },
+  get staleRecord() {
+    return (
+      staleRecord?.worker === 0 &&
+      staleRecord.owner === 1 &&
+      sent[0]?.worker === 0 &&
+      !sent[0].expiredAtSend &&
+      sent.some((wire) => wire.worker === 1)
+    );
+  },
+  get retry() {
+    return (
+      claims[0]?.outcome === "failed" && sent.some((wire) => wire.attempt === 2)
+    );
+  },
+  get replayBeforeFanOut() {
+    return (
+      replay === "inserted" &&
+      fanoutSeq >= deliverySearch &&
+      sent.some((wire) => wire.prevSeq === null && wire.replayFannedOut)
+    );
+  },
+  get replayAfterSuccess() {
+    return (
+      replay === "reset" &&
+      claims[0]?.outcome === "accepted" &&
+      trackedDelivery()?.state === "pending" &&
+      trackedDelivery()?.attempt === 0
+    );
+  },
+};

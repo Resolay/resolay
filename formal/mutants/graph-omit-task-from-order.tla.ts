@@ -1,1 +1,1 @@
-export default { omitFromOrder: true };
+export default { onlyGraph: "blocking", omitFromOrder: true };

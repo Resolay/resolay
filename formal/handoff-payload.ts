@@ -75,8 +75,8 @@ export const taskFixture: Task = {
   completedAt: null,
   canceledAt: null,
   archivedAt: null,
-  createdAt: at,
-  updatedAt: at,
+  createdAt: "2025-12-01T00:00:00.000Z",
+  updatedAt: "2025-12-15T00:00:00.000Z",
   version: 1,
 };
 
@@ -153,13 +153,19 @@ export function expectedPayload(
   const assigned = before.assignee !== after.assignee;
   const delegated = before.delegate !== after.delegate;
   if (!assigned && !delegated)
-    return { change: null, handoff: null, events: [] };
+    return {
+      updatedAt: taskFixture.updatedAt,
+      change: null,
+      handoff: null,
+      events: [],
+    };
   const by = name === "left" || name === "deactivated" ? system : human;
   const task = {
     ...taskFixture,
     assigneeId: actorIds[after.assignee],
     delegateId: actorIds[after.delegate],
     holderId: actorIds[after.holder],
+    updatedAt: at,
     version: 2,
   };
   const change = {
@@ -265,5 +271,5 @@ export function expectedPayload(
         ]
       : []),
   ];
-  return { change, handoff, events };
+  return { updatedAt: at, change, handoff, events };
 }
