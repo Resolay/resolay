@@ -4,7 +4,7 @@ import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { endSession } from "../src/auth/sessions.ts";
 import { database, type Transaction } from "../src/db/client.ts";
 import { deactivateActor } from "../src/db/deactivation.ts";
-import { lockAccount } from "../src/db/locks.ts";
+import { lockUserAccount } from "../src/db/locks.ts";
 import { appUser, identityProvider } from "../src/db/schema.ts";
 import { type Credentials, send } from "./client.ts";
 import { requestDuringChange, waitersOnLocks } from "./during-lock.ts";
@@ -242,7 +242,7 @@ describe("SSO completion acts on the account state that holds when it commits", 
       { kind: "session" }
     >;
     const attempt = await requestDuringChange(workspace, {
-      lock: (tx) => lockAccount(tx, mia.id, "exclusive"),
+      lock: (tx) => lockUserAccount(tx, mia.id, "change"),
       request: finish,
       beforeCommit: (tx) => endSession(tx, sessionId),
     });
@@ -255,7 +255,7 @@ describe("SSO completion acts on the account state that holds when it commits", 
     const member = await addUser(workspace, "nora");
     const finish = await authorizedAtProvider(workspace.app);
     const attempt = await requestDuringChange(workspace, {
-      lock: (tx) => lockAccount(tx, member.id, "exclusive"),
+      lock: (tx) => lockUserAccount(tx, member.id, "change"),
       request: finish,
       beforeCommit: (tx) =>
         tx
@@ -272,7 +272,7 @@ describe("SSO completion acts on the account state that holds when it commits", 
     const person = await noraSignedIn(workspace);
     const finish = await authorizedAtProvider(workspace.app);
     const attempt = await database(workspace.pool).transaction(async (tx) => {
-      await lockAccount(tx, person.id, "shared");
+      await lockUserAccount(tx, person.id, "share");
       return finish();
     });
     expect((await signedInUser(workspace.app, attempt)).id).toBe(person.id);

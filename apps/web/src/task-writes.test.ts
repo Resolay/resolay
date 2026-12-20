@@ -1,5 +1,6 @@
+import { QueryClient } from "@tanstack/react-query";
 import { expect, test } from "vitest";
-import { inTurn } from "./task-writes.ts";
+import { inTurn, keepingANewerShownTask } from "./task-writes.ts";
 
 function later<Result>(result: Result, log: string[], name: string) {
   return () =>
@@ -38,4 +39,28 @@ test("writes to different tasks do not wait for each other", async () => {
   const other = inTurn("task-c", later("c", log, "c"));
   await Promise.all([one, other]);
   expect(log.slice(0, 2)).toEqual(["b started", "c started"]);
+});
+
+test("a refetch that returns an older version of the shown task keeps the shown one, so the next edit sends the newer version; a newer or another task replaces it", async () => {
+  const queryClient = new QueryClient();
+  const queryKey = ["tasks", "ENG-7"];
+  let answer = { id: "task-7", version: 7, title: "Pack the tent" };
+  const refetch = () =>
+    queryClient.fetchQuery({
+      queryKey,
+      queryFn: keepingANewerShownTask(async () => answer),
+      staleTime: 0,
+    });
+  expect(await refetch()).toEqual(answer);
+
+  const written = { id: "task-7", version: 8, title: "Pack both tents" };
+  queryClient.setQueryData(queryKey, written);
+  expect(await refetch()).toEqual(written);
+  expect(queryClient.getQueryData(queryKey)).toEqual(written);
+
+  answer = { id: "task-7", version: 9, title: "Pack three tents" };
+  expect(await refetch()).toEqual(answer);
+
+  answer = { id: "task-8", version: 1, title: "Another task" };
+  expect(await refetch()).toEqual(answer);
 });

@@ -24,7 +24,7 @@ import {
 import { one, type Queryable } from "../../db/client.ts";
 import { deactivateActor } from "../../db/deactivation.ts";
 import { inviteUnexpiredNow } from "../../db/invites.ts";
-import { lockAccount, lockNotificationFanOut } from "../../db/locks.ts";
+import { lockNotificationFanOut, lockUserAccount } from "../../db/locks.ts";
 import { skipEmailNotYetSent } from "../../db/notifications.ts";
 import { actor, appUser, invite, userTotp } from "../../db/schema.ts";
 import { createUser, toUser, userColumns, usersQuery } from "../../db/users.ts";
@@ -251,8 +251,10 @@ export function registerUserRoutes(
       | { outcome: "updated"; user: User }
     >(db, async (tx) => {
       if (change.deactivated === false) await lockNotificationFanOut(tx);
-      await lockAccount(tx, id, "exclusive");
-      const [row] = await usersQuery(tx).where(eq(actor.id, id));
+      await lockUserAccount(tx, id, "change");
+      const [row] = await usersQuery(tx)
+        .where(eq(actor.id, id))
+        .for("no key update", { of: actor });
       if (!row) return { result: { outcome: "not-found" }, events: [] };
       const target = toUser(row);
       if (target.breakGlass) {

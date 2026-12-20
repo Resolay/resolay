@@ -17,8 +17,10 @@ import {
 } from "../../auth/secrets.ts";
 import type { ClientInfo } from "../../auth/sessions.ts";
 import {
-  type AccountAttempt,
+  accountFailureTime,
   enforceAccountFailureLimit,
+  enforceFailureLimits,
+  type TwoFactorAttempt,
 } from "../../auth/throttle.ts";
 import {
   anySecondFactor,
@@ -30,7 +32,6 @@ import {
   issueEnrollmentToken,
   lockEnrolledTotp,
   lockEnrollmentState,
-  lockTotpAccount,
   newTotpSecret,
   openEnrollmentToken,
   otpauthUri,
@@ -40,6 +41,7 @@ import {
   turnOffTotp,
 } from "../../auth/totp.ts";
 import type { Transaction } from "../../db/client.ts";
+import { lockUserAccount } from "../../db/locks.ts";
 import { actor, appUser, userRecoveryCode, userTotp } from "../../db/schema.ts";
 import { usersQuery } from "../../db/users.ts";
 import type { AppDependencies } from "../app.ts";
@@ -78,11 +80,11 @@ async function lockedBreakGlass(
   tx: Transaction,
   userId: string,
 ): Promise<boolean> {
+  await lockUserAccount(tx, userId, "change");
   const [account] = await tx
     .select({ breakGlass: appUser.breakGlass })
     .from(appUser)
-    .where(eq(appUser.actorId, userId))
-    .for("no key update");
+    .where(eq(appUser.actorId, userId));
   return account?.breakGlass ?? false;
 }
 
@@ -92,12 +94,16 @@ export function registerTotpRoutes(
 ): void {
   const checkCode = async (
     tx: Transaction,
-    attempt: AccountAttempt,
+    attempt: TwoFactorAttempt,
     client: ClientInfo,
     enrolled: EnrolledTotp,
     code: string,
     accepted: readonly SecondFactor[],
   ): Promise<CodeCheck> => {
+    const addressBlockedFor = await enforceFailureLimits(tx, attempt, client);
+    if (addressBlockedFor !== null) {
+      return { outcome: "blocked", blockedFor: addressBlockedFor };
+    }
     const blockedFor = await enforceAccountFailureLimit(
       tx,
       attempt,
@@ -116,6 +122,7 @@ export function registerTotpRoutes(
     if (secondFactor) return { outcome: "spent", secondFactor };
     await audit(tx, {
       action: attempt.action,
+      at: accountFailureTime,
       outcome: "failure",
       userId: attempt.userId,
       client,
@@ -150,12 +157,16 @@ export function registerTotpRoutes(
     const { password } = c.req.valid("json");
     const { user } = auth;
     const client = clientInfo(c);
-    const attempt: AccountAttempt = {
+    const attempt: TwoFactorAttempt = {
       action: "totpEnable",
       userId: user.id,
       detail: {},
     };
     const outcome = await db.transaction(async (tx) => {
+      const addressBlockedFor = await enforceFailureLimits(tx, attempt, client);
+      if (addressBlockedFor !== null) {
+        return { outcome: "blocked", blockedFor: addressBlockedFor } as const;
+      }
       const blockedFor = await enforceAccountFailureLimit(
         tx,
         attempt,
@@ -179,6 +190,7 @@ export function registerTotpRoutes(
       if (!account?.passwordHash || !hashMatches) {
         await audit(tx, {
           ...attempt,
+          at: accountFailureTime,
           outcome: "failure",
           client,
           detail: { reason: "password" },
@@ -270,7 +282,7 @@ export function registerTotpRoutes(
     const { code } = c.req.valid("json");
     const userId = auth.user.id;
     const client = clientInfo(c);
-    const attempt: AccountAttempt = {
+    const attempt: TwoFactorAttempt = {
       action: "totpDisable",
       userId,
       detail: {},
@@ -317,13 +329,13 @@ export function registerTotpRoutes(
     const { code } = c.req.valid("json");
     const userId = auth.user.id;
     const client = clientInfo(c);
-    const attempt: AccountAttempt = {
+    const attempt: TwoFactorAttempt = {
       action: "recoveryCodesRegenerate",
       userId,
       detail: {},
     };
     const outcome = await db.transaction(async (tx) => {
-      await lockTotpAccount(tx, userId);
+      await lockUserAccount(tx, userId, "change");
       const enrolled = await lockEnrolledTotp(tx, userId);
       if (!enrolled) return { outcome: "invalid" } as const;
       const check = await checkCode(tx, attempt, client, enrolled, code, [

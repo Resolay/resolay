@@ -151,15 +151,23 @@ export function bindingOf(provider: Provider): ProviderBinding {
   };
 }
 
+function providerWithId(db: Queryable, id: IdentityProviderId) {
+  return db.select().from(identityProvider).where(eq(identityProvider.id, id));
+}
+
+export async function providerById(
+  db: Queryable,
+  id: IdentityProviderId,
+): Promise<Provider | null> {
+  const [row] = await providerWithId(db, id);
+  return row ? parseProviderRow(row) : null;
+}
+
 export async function holdProvider(
   tx: Transaction,
   id: IdentityProviderId,
 ): Promise<Provider | null> {
-  const [row] = await tx
-    .select()
-    .from(identityProvider)
-    .where(eq(identityProvider.id, id))
-    .for("share");
+  const [row] = await providerWithId(tx, id).for("share");
   return row ? parseProviderRow(row) : null;
 }
 

@@ -37,7 +37,7 @@ import {
 } from "../../auth/sso/providers.ts";
 import type { FlowIntent } from "../../auth/sso/sign-in.ts";
 import type { Transaction } from "../../db/client.ts";
-import { lockAccount } from "../../db/locks.ts";
+import { lockUserAccount } from "../../db/locks.ts";
 import { identityProvider, userIdentity } from "../../db/schema.ts";
 import { open, type SecretKey, seal } from "../../secret-box.ts";
 import type { AppDependencies } from "../app.ts";
@@ -338,7 +338,7 @@ export function registerSsoRoutes(
     const { id } = c.req.valid("param");
     const userId = auth.user.id;
     const outcome = await db.transaction(async (tx) => {
-      await lockAccount(tx, userId, "exclusive");
+      await lockUserAccount(tx, userId, "change");
       const paths = (await lockSignInPaths(tx, [userId])).get(userId);
       const target = paths?.identities.find((identity) => identity.id === id);
       if (!paths || !target) return "not-found" as const;

@@ -1,5 +1,6 @@
 import { and, eq, gt, isNull, lt, sql } from "drizzle-orm";
 import type { Queryable, Transaction } from "../db/client.ts";
+import { lockUserAccount } from "../db/locks.ts";
 import { actor, apiToken, appUser, webSession } from "../db/schema.ts";
 import { randomUrlToken, sha256 } from "./secrets.ts";
 
@@ -12,12 +13,18 @@ export const liveSession = gt(webSession.expiresAt, sql`now()`);
 export type ClientInfo = { ip: string | null; userAgent: string | null };
 
 export async function startSession(
-  db: Queryable,
+  tx: Transaction,
   userId: string,
   client: ClientInfo,
 ): Promise<string> {
+  await lockUserAccount(tx, userId, "share");
+  const [active] = await tx
+    .select({ id: actor.id })
+    .from(actor)
+    .where(and(eq(actor.id, userId), isNull(actor.deactivatedAt)));
+  if (!active) throw new Error("A session requires an active account");
   const sessionId = randomUrlToken();
-  await db.insert(webSession).values({
+  await tx.insert(webSession).values({
     idHash: sha256(sessionId),
     userId,
     expiresAt: sql`now() + ${sessionLifetime}`,

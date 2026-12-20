@@ -1,6 +1,6 @@
 import { asc, eq, inArray, sql } from "drizzle-orm";
 import type { Transaction } from "./client.ts";
-import { actor, notificationFanout, projectMember } from "./schema.ts";
+import { actor, appUser, notificationFanout, projectMember } from "./schema.ts";
 
 const lockSpace = {
   taskGraph: 1,
@@ -49,6 +49,35 @@ export async function lockMembershipsOf(
     .for("update");
 }
 
+const accountLockStrength = {
+  share: "share",
+  change: "no key update",
+} as const;
+
+export type AccountLock = keyof typeof accountLockStrength;
+
+export async function lockUserAccounts(
+  tx: Transaction,
+  userIds: readonly string[],
+  mode: AccountLock,
+): Promise<void> {
+  if (userIds.length === 0) return;
+  await tx
+    .select({ id: appUser.actorId })
+    .from(appUser)
+    .where(inArray(appUser.actorId, [...userIds]))
+    .orderBy(asc(appUser.actorId))
+    .for(accountLockStrength[mode]);
+}
+
+export function lockUserAccount(
+  tx: Transaction,
+  userId: string,
+  mode: AccountLock,
+): Promise<void> {
+  return lockUserAccounts(tx, [userId], mode);
+}
+
 export async function lockPushEndpoint(
   tx: Transaction,
   endpointHash: Buffer,
@@ -91,38 +120,13 @@ export async function lockEmailConfiguration(tx: Transaction): Promise<void> {
   );
 }
 
-const accountLockStrength = {
-  shared: "share",
-  exclusive: "no key update",
-} as const;
-
-export type AccountLock = keyof typeof accountLockStrength;
-
-export async function lockAccounts(
-  tx: Transaction,
-  actorIds: readonly string[],
-  mode: AccountLock,
-): Promise<void> {
-  if (actorIds.length === 0) return;
-  await tx
-    .select({ id: actor.id })
-    .from(actor)
-    .where(inArray(actor.id, [...actorIds]))
-    .orderBy(asc(actor.id))
-    .for(accountLockStrength[mode]);
-}
-
-export function lockAccount(
-  tx: Transaction,
-  actorId: string,
-  mode: AccountLock,
-): Promise<void> {
-  return lockAccounts(tx, [actorId], mode);
-}
-
-export function lockEmailOfPerson(
+export async function lockEmailOfPerson(
   tx: Transaction,
   userId: string,
 ): Promise<void> {
-  return lockAccount(tx, userId, "exclusive");
+  await tx
+    .select({ id: actor.id })
+    .from(actor)
+    .where(eq(actor.id, userId))
+    .for("no key update");
 }

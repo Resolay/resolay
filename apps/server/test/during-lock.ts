@@ -12,7 +12,7 @@ export async function requestDuringChange<Result>(
   }: {
     lock: (tx: Transaction) => Promise<unknown>;
     request: () => Promise<Result>;
-    beforeCommit?: (tx: Transaction) => unknown;
+    beforeCommit?: (tx: Transaction, waitingPid: number) => unknown;
   },
 ): Promise<Result> {
   let settled: Promise<unknown> | undefined;
@@ -25,17 +25,18 @@ export async function requestDuringChange<Result>(
       const { pid } = one(rows);
       const response = request();
       settled = Promise.allSettled([response]);
-      await vi.waitFor(
+      const waitingPid = await vi.waitFor(
         async () => {
-          const blocked = await pool.query(
-            "SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND $1 = ANY(pg_blocking_pids(pid))",
+          const blocked = await pool.query<{ pid: number }>(
+            "SELECT pid FROM pg_stat_activity WHERE datname = current_database() AND $1 = ANY(pg_blocking_pids(pid))",
             [pid],
           );
           expect(blocked.rowCount).toBe(1);
+          return one(blocked.rows).pid;
         },
         { timeout: 3000 },
       );
-      await beforeCommit?.(tx);
+      await beforeCommit?.(tx, waitingPid);
       return { response };
     });
     return response;
