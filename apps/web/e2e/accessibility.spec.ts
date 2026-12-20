@@ -153,7 +153,7 @@ test("at 200% zoom of a 1440x900 and a 1280x800 window every acceptance screen k
   });
 });
 
-test("the 200% zoom checks name the one offender of each kind on a page built with one of each, among them text cut by an ancestor, by its own box and from below, and pass a task title that ends in an ellipsis", async ({
+test("the 200% zoom checks name the one offender of each kind on a page built with one of each, among them text cut by an ancestor, by its own box and from below, text a one pixel box or ancestor hides, and an action fixed below the bottom edge, and pass a task title that ends in an ellipsis, text kept for screen readers only and text below the fold of a page that scrolls", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 400, height: 600 });
@@ -164,11 +164,17 @@ test("the 200% zoom checks name the one offender of each kind on a page built wi
       <div style="width: 100px; overflow: hidden"><p style="width: 300px">A sentence far wider than its frame</p></div>
       <p style="width: 100px; overflow: hidden; white-space: nowrap">A line that its own box clips</p>
       <div style="height: 8px; overflow: hidden"><p style="margin: 0">A line cropped from below</p></div>
+      <p style="height: 1px; overflow: hidden; margin: 0">A line its own one pixel box hides</p>
+      <div style="height: 1px; overflow: hidden"><p style="margin: 0">A line a one pixel ancestor hides</p></div>
+      <span style="position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap">Read aloud only</span>
+      <span style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap">Also read aloud only</span>
       <div style="width: 100px"><span style="display: inline-block; width: 200px">Spills</span></div>
       <div style="position: relative; left: 300px; width: 200px; overflow-x: auto"><div style="width: 400px">Off screen</div></div>
       <div style="width: 200px; overflow-x: auto">
         <table style="white-space: nowrap"><tr><td>Release automation</td><td>Mar 4, 2026, 6:12 PM</td><td><button>Revoke</button></td></tr></table>
       </div>
+      <div style="position: fixed; left: 0; top: calc(100vh - 8px)"><button style="line-height: 24px">Cropped action</button></div>
+      <p style="margin-top: 900px">Below the fold</p>
     </body>
   `);
   expect(await page.evaluate(reflowFaults)).toEqual({
@@ -188,8 +194,37 @@ test("the 200% zoom checks name the one offender of each kind on a page built wi
       expect.stringContaining('"A sentence far wider than its frame"'),
       expect.stringContaining('"A line that its own box clips"'),
       expect.stringContaining('"A line cropped from below"'),
+      expect.stringContaining('"A line its own one pixel box hides"'),
+      expect.stringContaining('"A line a one pixel ancestor hides"'),
+      expect.stringContaining('"Cropped action"'),
     ],
   });
+});
+
+test("the 200% zoom check names text below the bottom edge of a page that cannot scroll, unless a modal dialog hides that page", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 400, height: 600 });
+  const locked = (hidden: boolean) => `<!doctype html>
+    <body style="margin: 0; font: 14px sans-serif; overflow: hidden">
+      <main ${hidden ? 'aria-hidden="true"' : ""}>
+        <p style="margin: 0 0 900px">Above the fold</p>
+        <p>Out of reach below the fold</p>
+      </main>
+    </body>
+  `;
+  await page.setContent(locked(false));
+  expect(
+    (await page.evaluate(reflowFaults))[
+      "no text is cut off by its own box, a clipping ancestor or the viewport"
+    ],
+  ).toEqual([expect.stringContaining('"Out of reach below the fold"')]);
+  await page.setContent(locked(true));
+  expect(
+    (await page.evaluate(reflowFaults))[
+      "no text is cut off by its own box, a clipping ancestor or the viewport"
+    ],
+  ).toEqual([]);
 });
 
 test("axe as wired here reports contrast, target size and page title violations on a page built with them, and only target size when asked for that rule alone", async ({

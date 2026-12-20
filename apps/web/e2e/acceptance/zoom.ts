@@ -11,6 +11,10 @@ export function reflowFaults(): Record<ReflowRule, string[]> {
   const sides = { x: ["left", "right"], y: ["top", "bottom"] } as const;
   const rounding = 1;
   const viewportWidth = document.documentElement.clientWidth;
+  const viewportHeight = Math.min(
+    innerHeight,
+    document.documentElement.clientHeight,
+  );
   const styles = new Map<Element, CSSStyleDeclaration>();
 
   function styleOf(element: Element): CSSStyleDeclaration {
@@ -22,15 +26,23 @@ export function reflowFaults(): Record<ReflowRule, string[]> {
     return style;
   }
 
+  const rootStyle = styleOf(document.documentElement);
+  const bodyGivesThePageItsOverflow =
+    rootStyle.overflowX === "visible" && rootStyle.overflowY === "visible";
+  const pageOverflowY = bodyGivesThePageItsOverflow
+    ? styleOf(document.body).overflowY
+    : rootStyle.overflowY;
+  const pageScrollsDown =
+    pageOverflowY !== "hidden" && pageOverflowY !== "clip";
+
+  function visible(element: Element): boolean {
+    return element.checkVisibility({
+      opacityProperty: true,
+      visibilityProperty: true,
+    });
+  }
+
   function shown(element: Element): boolean {
-    if (
-      !element.checkVisibility({
-        opacityProperty: true,
-        visibilityProperty: true,
-      })
-    ) {
-      return false;
-    }
     const box = element.getBoundingClientRect();
     return box.width > rounding && box.height > rounding;
   }
@@ -44,6 +56,7 @@ export function reflowFaults(): Record<ReflowRule, string[]> {
   }
 
   function clipsOn(element: Element, axis: Axis): boolean {
+    if (element === document.body && bodyGivesThePageItsOverflow) return false;
     const style = styleOf(element);
     return (axis === "x" ? style.overflowX : style.overflowY) !== "visible";
   }
@@ -144,7 +157,11 @@ export function reflowFaults(): Record<ReflowRule, string[]> {
     return marked && inner === clipper;
   }
 
-  const elements = [...document.body.querySelectorAll("*")].filter(shown);
+  const visibleElements = [...document.body.querySelectorAll("*")].filter(
+    visible,
+  );
+
+  const elements = visibleElements.filter(shown);
 
   const scrollRegionsOffScreen = elements
     .filter(scrollsSideways)
@@ -264,9 +281,22 @@ export function reflowFaults(): Record<ReflowRule, string[]> {
         : [described(action, `the label is cut: ${cut}`)];
     });
 
-  const cutText = elements.flatMap((element) => {
+  function hiddenOnPurpose(chain: readonly Element[]): boolean {
+    return chain.some((each) => {
+      const style = styleOf(each);
+      return style.clip !== "auto" || style.clipPath !== "none";
+    });
+  }
+
+  function behindAModal(element: Element): boolean {
+    return element.closest('[aria-hidden="true"], [inert]') !== null;
+  }
+
+  const cutText = visibleElements.flatMap((element) => {
     const lines = ownTextLines(element);
     if (lines.length === 0) return [];
+    const chain = [element, ...clippingAncestors(element)];
+    if (hiddenOnPurpose(chain)) return [];
     const everywhere: Box = {
       left: Number.NEGATIVE_INFINITY,
       right: Number.POSITIVE_INFINITY,
@@ -276,7 +306,7 @@ export function reflowFaults(): Record<ReflowRule, string[]> {
     const clip = { ...everywhere };
     const ellipsized = { ...everywhere };
     const reachable = { x: true, y: true };
-    for (const clipper of [element, ...clippingAncestors(element)]) {
+    for (const clipper of chain) {
       for (const axis of ["x", "y"] as const) {
         if (!reachable[axis] || !clipsOn(clipper, axis)) continue;
         if (scrollsOn(clipper, axis)) {
@@ -285,7 +315,6 @@ export function reflowFaults(): Record<ReflowRule, string[]> {
         }
         const box = paddingBox(clipper);
         const [start, end] = sides[axis];
-        if (box[end] - box[start] <= rounding) return [];
         const bound = marksItsCut(clipper, element, axis) ? ellipsized : clip;
         bound[start] = Math.max(bound[start], box[start]);
         bound[end] = Math.min(bound[end], box[end]);
@@ -294,6 +323,14 @@ export function reflowFaults(): Record<ReflowRule, string[]> {
     if (reachable.x) {
       clip.left = Math.max(clip.left, 0);
       clip.right = Math.min(clip.right, viewportWidth);
+    }
+    const pinned = styleOf(chain.at(-1) ?? element).position === "fixed";
+    if (
+      reachable.y &&
+      (pinned || (!pageScrollsDown && !behindAModal(element)))
+    ) {
+      clip.top = Math.max(clip.top, 0);
+      clip.bottom = Math.min(clip.bottom, viewportHeight);
     }
     const emSize = Number.parseFloat(styleOf(element).fontSize);
     const cut = lines.find((line) => {
