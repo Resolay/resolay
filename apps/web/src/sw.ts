@@ -127,7 +127,7 @@ async function openAt(url: string): Promise<void> {
 async function fetchThenForgetThePerson(event: FetchEvent): Promise<Response> {
   const response = await fetch(event.request);
   session += 1;
-  event.waitUntil(writeInOrder(forgetThePerson));
+  event.waitUntil(writeInOrder((cache) => forgetThePerson(event, cache)));
   return response;
 }
 
@@ -152,20 +152,21 @@ async function networkFirst(
     if (saved === undefined) throw error;
     return saved;
   }
-  event.waitUntil(save(request, response.clone(), rule, startedIn));
+  event.waitUntil(save(event, response.clone(), rule, startedIn));
   return response;
 }
 
 function save(
-  request: Request,
+  event: FetchEvent,
   response: Response,
   rule: OfflineRule,
   startedIn: number,
 ): Promise<void> {
+  const { request } = event;
   return writeInOrder(async (cache) => {
     if (startedIn !== session) return;
     if (rule.kind === "owner") {
-      await saveSignedInUser(cache, request, response);
+      await saveSignedInUser(event, cache, response);
       return;
     }
     if (!response.ok) return;
@@ -175,13 +176,14 @@ function save(
 }
 
 async function saveSignedInUser(
+  event: FetchEvent,
   cache: Cache,
-  request: Request,
   response: Response,
 ): Promise<void> {
+  const { request } = event;
   if (response.status === 401) {
     session += 1;
-    await forgetThePerson(cache);
+    await forgetThePerson(event, cache);
     return;
   }
   if (!response.ok) return;
@@ -192,16 +194,14 @@ async function saveSignedInUser(
     (saved !== undefined && (await saved.json()).id !== user.id);
   if (anotherPerson) {
     session += 1;
-    await forgetThePerson(cache);
+    await forgetThePerson(event, cache);
   }
   if (user.kind === "human") await cache.put(request, response);
 }
 
-async function forgetThePerson(cache: Cache): Promise<void> {
-  await Promise.all([
-    forgetWhere(cache, (rule) => rule?.kind !== "public"),
-    unsubscribeFromPush(),
-  ]);
+function forgetThePerson(event: FetchEvent, cache: Cache): Promise<void> {
+  event.waitUntil(unsubscribeFromPush());
+  return forgetWhere(cache, (rule) => rule?.kind !== "public");
 }
 
 async function unsubscribeFromPush(): Promise<void> {
