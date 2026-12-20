@@ -76,58 +76,87 @@ export function pkce() {
 
 const form = { "content-type": "application/x-www-form-urlencoded" };
 
-export async function testClient(name: string) {
-  const callback = await loopbackCallback();
-  const client = OAuthRegisteredClient.parse(
-    await json(new URL("/oauth/register", serverUrl).href, {
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        client_name: name,
-        redirect_uris: [callback.redirectUri],
+export function clientAuthorization(
+  clientId: string,
+  redirectUri: string,
+  challenge: string,
+  endpoint: "/mcp" | "/mcp/readonly" = "/mcp",
+  baseUrl = serverUrl,
+) {
+  const url = new URL("/oauth/authorize", baseUrl);
+  url.search = new URLSearchParams({
+    response_type: "code",
+    client_id: clientId,
+    redirect_uri: redirectUri,
+    code_challenge: challenge,
+    code_challenge_method: "S256",
+    resource: new URL(endpoint, baseUrl).href,
+    prompt: "consent",
+  }).toString();
+  return url;
+}
+
+export async function connectOAuthClient(
+  page: Page,
+  clientId: string,
+  redirectUri: string,
+  endpoint: "/mcp" | "/mcp/readonly" = "/mcp",
+  baseUrl = serverUrl,
+): Promise<OAuthTokenResponse> {
+  const { verifier, challenge } = pkce();
+  await page.goto(
+    clientAuthorization(clientId, redirectUri, challenge, endpoint, baseUrl)
+      .href,
+  );
+  await page.getByRole("button", { name: "Approve" }).click();
+  await page.waitForURL(
+    (url) => `${url.origin}${url.pathname}` === redirectUri,
+  );
+  const code = new URL(page.url()).searchParams.get("code");
+  if (code === null) throw new Error("The approval carries a code");
+  return OAuthTokenResponse.parse(
+    await json(new URL("/oauth/token", baseUrl).href, {
+      headers: form,
+      body: new URLSearchParams({
+        grant_type: "authorization_code",
+        code,
+        redirect_uri: redirectUri,
+        client_id: clientId,
+        code_verifier: verifier,
       }),
     }),
   );
-  return {
-    clientId: client.client_id,
-    async connect(
-      signedIn: Page,
-      endpoint: "/mcp" | "/mcp/readonly" = "/mcp",
-    ): Promise<OAuthTokenResponse> {
-      const { verifier, challenge } = pkce();
-      await signedIn.goto(
-        `/oauth/authorize?${new URLSearchParams({
-          response_type: "code",
-          client_id: client.client_id,
-          redirect_uri: callback.redirectUri,
-          code_challenge: challenge,
-          code_challenge_method: "S256",
-          resource: new URL(endpoint, serverUrl).href,
-          prompt: "consent",
-        })}`,
-      );
-      await signedIn.getByRole("button", { name: "Approve" }).click();
-      await signedIn.waitForURL(
-        (url) => `${url.origin}${url.pathname}` === callback.redirectUri,
-      );
-      const code = new URL(signedIn.url()).searchParams.get("code");
-      if (code === null) throw new Error("The approval carries a code");
-      return OAuthTokenResponse.parse(
-        await json(new URL("/oauth/token", serverUrl).href, {
-          headers: form,
-          body: new URLSearchParams({
-            grant_type: "authorization_code",
-            code,
-            redirect_uri: callback.redirectUri,
-            client_id: client.client_id,
-            code_verifier: verifier,
-          }),
-        }),
-      );
-    },
-    close: () => callback.listener.close(),
-  };
 }
 
+export async function testClient(name: string, baseUrl = serverUrl) {
+  const callback = await loopbackCallback();
+  try {
+    const client = OAuthRegisteredClient.parse(
+      await json(new URL("/oauth/register", baseUrl).href, {
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          client_name: name,
+          redirect_uris: [callback.redirectUri],
+        }),
+      }),
+    );
+    return {
+      clientId: client.client_id,
+      connect: (page: Page, endpoint: "/mcp" | "/mcp/readonly" = "/mcp") =>
+        connectOAuthClient(
+          page,
+          client.client_id,
+          callback.redirectUri,
+          endpoint,
+          baseUrl,
+        ),
+      close: () => callback.listener.close(),
+    };
+  } catch (error) {
+    callback.listener.close();
+    throw error;
+  }
+}
 export function refreshWith(
   clientId: string,
   refreshToken: string,

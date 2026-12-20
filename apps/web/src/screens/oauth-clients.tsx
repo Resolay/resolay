@@ -28,10 +28,10 @@ import {
   api,
   meQuery,
   oauthClientPolicyQuery,
+  oauthGrantsQuery,
 } from "../api.ts";
 import { errorAt, fieldErrors, textOf } from "../forms.ts";
 import { Button } from "../ui/button.tsx";
-import { CopyButton } from "../ui/copy-button.tsx";
 import {
   Dialog,
   DialogClose,
@@ -47,6 +47,13 @@ import { TextField } from "../ui/text-field.tsx";
 import { useInvalidatingWrite } from "../ui/use-invalidating-write.ts";
 import { When } from "../ui/when.tsx";
 import { NotFound } from "./not-found.tsx";
+import { ApprovedMetadataDocuments } from "./oauth-client-approval.tsx";
+import {
+  ClientId,
+  grantCount,
+  localRedirect,
+  Redirects,
+} from "./oauth-client-details.tsx";
 
 type PendingSecret = { id: string; secret: string };
 const NewClientSecret = createContext<RefObject<PendingSecret | null> | null>(
@@ -57,22 +64,10 @@ const registrationHint =
   "MCP clients may register themselves at /oauth/register without signing in. Turning it off stops new registrations; clients that already registered keep working.";
 const redirectHint =
   "Exact URIs. Each is https, http on 127.0.0.1, [::1] or localhost, or an app scheme such as com.example.app:/callback.";
-const localRedirectWarning =
-  "This redirect URI reaches any app on the person's device. Approve connections only from apps you trust.";
 const secretMethodLabels = {
   client_secret_basic: "Authorization header",
   client_secret_post: "Request body",
 } as const;
-
-function localRedirect(uri: string): boolean {
-  if (!URL.canParse(uri)) return false;
-  const { protocol, hostname } = new URL(uri);
-  return (
-    protocol.slice(0, -1).includes(".") ||
-    (protocol === "http:" &&
-      ["127.0.0.1", "[::1]", "localhost"].includes(hostname))
-  );
-}
 
 function connectionCount({ grants, people }: AdminOAuthClient["connections"]) {
   return `${grants} grants, ${people} people`;
@@ -101,6 +96,7 @@ export function OAuthClientsSection() {
         Security &amp; access.
       </p>
       <DynamicRegistration />
+      <AllowedClientsMode />
       {clients.length === 0 ? (
         <p className="text-[13px] text-ink-muted">
           No OAuth clients registered.
@@ -150,6 +146,7 @@ export function OAuthClientsSection() {
         </KeyTable>
       )}
       <NewOAuthClient />
+      <ApprovedMetadataDocuments />
     </Section>
   );
 }
@@ -175,7 +172,7 @@ function DynamicRegistration() {
           checked={checked}
           aria-checked={checked}
           aria-describedby={hintId}
-          disabled={chosen !== null}
+          disabled={chosen !== null || policy.registeredClientsOnly}
           onChange={(event) => {
             const on = event.currentTarget.checked;
             choose(on);
@@ -185,9 +182,125 @@ function DynamicRegistration() {
         Dynamic client registration
       </label>
       <p id={hintId} className="text-xs text-ink-muted">
-        {registrationHint}
+        {policy.registeredClientsOnly
+          ? "Off while only OAuth clients allowed by an admin may sign in. Turning that off does not turn registration back on."
+          : registrationHint}
       </p>
       <ErrorAlert error={update.error} />
+    </div>
+  );
+}
+
+const allowedClientsLabel = "Only OAuth clients allowed by an admin";
+
+function AllowedClientsMode() {
+  const { data: policy } = useSuspenseQuery(oauthClientPolicyQuery);
+  const hint = useId();
+  const control = useRef<HTMLInputElement>(null);
+  const cancel = useRef<HTMLButtonElement>(null);
+  const [choice, choose] = useState<boolean | null>(null);
+  const queryClient = useQueryClient();
+  const counts = useMutation({
+    mutationFn: () =>
+      queryClient.fetchQuery({ ...oauthClientPolicyQuery, staleTime: 0 }),
+  });
+  const update = useInvalidatingWrite(
+    [oauthClientPolicyQuery.queryKey, oauthGrantsQuery.queryKey],
+    (registeredClientsOnly: boolean) =>
+      api.request(updateOAuthClientPolicyRoute, {
+        body: { registeredClientsOnly },
+      }),
+  );
+  const current = counts.data;
+  const affected = current ? grantCount(current.refusedInMode) : "";
+  return (
+    <div className="grid gap-1">
+      <label className="flex items-center gap-2 text-[13px] font-medium">
+        <input
+          ref={control}
+          type="checkbox"
+          role="switch"
+          checked={policy.registeredClientsOnly}
+          aria-checked={policy.registeredClientsOnly}
+          aria-describedby={hint}
+          disabled={update.isPending}
+          onChange={(event) => {
+            counts.reset();
+            update.reset();
+            choose(event.currentTarget.checked);
+            counts.mutate();
+          }}
+        />
+        {allowedClientsLabel}
+      </label>
+      <p id={hint} className="text-xs text-ink-muted">
+        MCP clients sign in only with a client registered below, or with a
+        metadata document approved below, through the redirect URIs it was
+        approved with. Personal API keys and agents are not affected.
+      </p>
+      <Dialog
+        open={choice !== null}
+        onOpenChange={(open) => {
+          if (!open) choose(null);
+        }}
+      >
+        {choice !== null && (
+          <DialogContent
+            title={
+              choice
+                ? `Turn on ${allowedClientsLabel}?`
+                : "Allow any MCP client again?"
+            }
+            {...(!current
+              ? {}
+              : {
+                  description: choice
+                    ? `${affected} use clients that an admin did not register or approve, or redirect URIs that an approval does not list. They stop working at once. They are kept, and work again if you turn this off before they expire.`
+                    : `Clients whose metadata document is not approved, approved documents through redirect URIs their approval does not list, and clients that registered themselves while registration was on, can sign in again. ${affected} that have not expired work again. Dynamic client registration stays off.`,
+                })}
+            onOpenAutoFocus={(event) => {
+              event.preventDefault();
+              cancel.current?.focus();
+            }}
+            onCloseAutoFocus={(event) => {
+              event.preventDefault();
+              control.current?.focus();
+            }}
+          >
+            {counts.isPending && <p>Checking connections…</p>}
+            {choice && current?.dynamicRegistration && (
+              <p>Dynamic client registration turns off.</p>
+            )}
+            {choice &&
+              current?.allowList.registeredClients === 0 &&
+              current.allowList.approvedDocuments === 0 && (
+                <p>
+                  No OAuth client is registered and no metadata document is
+                  approved, so no MCP client can sign in with OAuth until you
+                  register a client or approve a document. Personal API keys
+                  keep working.
+                </p>
+              )}
+            <ErrorAlert error={counts.error ?? update.error} />
+            <div className="flex justify-end gap-2">
+              <DialogClose asChild>
+                <Button ref={cancel} disabled={update.isPending}>
+                  Cancel
+                </Button>
+              </DialogClose>
+              <Button
+                variant="primary"
+                disabled={current === undefined || update.isPending}
+                onClick={() =>
+                  update.mutate(choice, { onSuccess: () => choose(null) })
+                }
+              >
+                {choice ? "Turn on" : "Turn off"}
+              </Button>
+            </div>
+          </DialogContent>
+        )}
+      </Dialog>
     </div>
   );
 }
@@ -360,37 +473,6 @@ function ClientType({
       <p id={id} className="pl-5 text-xs text-ink-muted">
         {hint}
       </p>
-    </div>
-  );
-}
-
-function Redirects({
-  uris,
-  publicClient,
-}: {
-  uris: string[];
-  publicClient: boolean;
-}) {
-  if (uris.length === 0) return null;
-  return (
-    <ul className="grid gap-1">
-      {[...new Set(uris)].map((uri) => (
-        <li key={uri} className="min-w-0">
-          <code className="break-all text-xs">{uri}</code>
-          {publicClient && localRedirect(uri) && (
-            <p className="text-xs text-ink-muted">{localRedirectWarning}</p>
-          )}
-        </li>
-      ))}
-    </ul>
-  );
-}
-
-function ClientId({ id }: { id: string }) {
-  return (
-    <div className="flex flex-wrap items-center gap-1">
-      <code className="break-all text-xs">{id}</code>
-      <CopyButton label="Copy client ID" value={id} />
     </div>
   );
 }

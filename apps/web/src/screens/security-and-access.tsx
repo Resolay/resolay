@@ -165,6 +165,11 @@ function AuthorizedApplications() {
                 <span className="wrap-anywhere font-medium">
                   {grant.client.name}
                 </span>
+                {!grant.clientAllowed && (
+                  <p className="text-xs text-ink-muted">
+                    A workspace admin does not allow this app now.
+                  </p>
+                )}
                 <span className="flex flex-wrap gap-x-3 text-xs text-ink-muted">
                   <span className="break-all">
                     {grant.client.host ?? "registered"}

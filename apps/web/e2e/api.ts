@@ -18,11 +18,12 @@ export function answered(page: Page, method: string, path: RegExp) {
 export async function signedInApi(
   credentials: { email: string; password: string; code?: string },
   address: string = ownAddress(),
+  baseUrl: URL = serverUrl,
 ): Promise<Client> {
   let session: string | null = null;
   const fetchAsBrowser: typeof fetch = async (input, init) => {
     const headers = new Headers(init?.headers);
-    headers.set("origin", serverUrl.origin);
+    headers.set("origin", baseUrl.origin);
     headers.set(forwardedFor, address);
     if (session !== null) headers.set("cookie", session);
     const response = await fetch(input, { ...init, headers });
@@ -33,7 +34,7 @@ export async function signedInApi(
     return response;
   };
   const api = createClient({
-    baseUrl: serverUrl.origin,
+    baseUrl: baseUrl.origin,
     fetch: fetchAsBrowser,
   });
   await api.request(loginRoute, { body: credentials });

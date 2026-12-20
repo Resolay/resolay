@@ -1,14 +1,37 @@
 import { randomBytes } from "node:crypto";
+import { once } from "node:events";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createServer as createHttpsServer } from "node:https";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   CreatedAdminOAuthClient,
   OAuthTokenResponse,
+  setupRoute,
   updateOAuthClientPolicyRoute,
 } from "@resolay/schema";
-import { answered } from "./api.ts";
-import { admin, serverUrl } from "./instance.ts";
-import { callMcp, loopbackCallback, pkce } from "./mcp-client.ts";
+import { createClient } from "@resolay/sdk";
+import { loopbackTls } from "../../server/test/loopback-certificate.ts";
+import { answered, signedInApi } from "./api.ts";
+import {
+  admin,
+  ownAddress,
+  serverUrl,
+  setupToken,
+  workspaceName,
+} from "./instance.ts";
+import {
+  callMcp,
+  clientAuthorization,
+  connectOAuthClient,
+  loopbackCallback,
+  pkce,
+  testClient,
+} from "./mcp-client.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
+import { claimPort, startInstance } from "./start-instance.ts";
 import { expect, test } from "./test.ts";
 import { unrecorded } from "./unrecorded.ts";
 
@@ -211,4 +234,229 @@ test("a public client shows a warning for each local redirect in its form and de
   await expect(page.getByRole("status", { name: "Client secret" })).toHaveCount(
     0,
   );
+});
+
+test("an admin limits MCP sign-in, scopes a metadata approval, and ends its connections", async ({
+  browser,
+}) => {
+  test.setTimeout(60_000);
+  const temp = mkdtempSync(join(tmpdir(), "resolay-approval-e2e-"));
+  const cert = join(temp, "ca.pem");
+  writeFileSync(cert, loopbackTls.cert);
+  const port = await claimPort(0);
+  const base = new URL(`http://127.0.0.1:${port}`);
+  const instance = await startInstance({
+    port,
+    publicUrl: base,
+    setupToken,
+    extraCaCerts: cert,
+  });
+  const context = await browser.newContext({ baseURL: base.origin });
+  const first = await loopbackCallback();
+  const second = await loopbackCallback();
+  const secondUri = second.redirectUri.replace("/callback", "/other");
+  const name = "Document client";
+  const redirectUris = [first.redirectUri];
+  let clientId = "";
+  const document = createHttpsServer(loopbackTls, (_request, response) => {
+    response.writeHead(200, {
+      "content-type": "application/json",
+      "cache-control": "no-store",
+    });
+    response.end(
+      JSON.stringify({
+        client_id: clientId,
+        client_name: name,
+        redirect_uris: redirectUris,
+      }),
+    );
+  });
+  document.listen(0, "127.0.0.1");
+  let dynamic: Awaited<ReturnType<typeof testClient>> | undefined;
+  try {
+    await once(document, "listening");
+    clientId = `https://127.0.0.1:${(document.address() as AddressInfo).port}/client.json`;
+    const setup = createClient({
+      baseUrl: base.origin,
+      headers: { origin: base.origin },
+    });
+    await setup.request(setupRoute, {
+      body: { token: setupToken, workspaceName, admin },
+    });
+    const api = await signedInApi(admin, ownAddress(), base);
+    await api.request(updateOAuthClientPolicyRoute, {
+      body: { dynamicRegistration: true },
+    });
+    const page = await context.newPage();
+    await signIn(page, admin);
+    dynamic = await testClient("Self-registered client", base);
+    const old = await dynamic.connect(page);
+    const mcp = new URL("/mcp", base).href;
+    expect((await callMcp(mcp, `Bearer ${old.access_token}`)).status).toBe(200);
+
+    await page.goto("/settings/api");
+    const mode = page.getByRole("switch", {
+      name: "Only OAuth clients allowed by an admin",
+    });
+    const registration = page.getByRole("switch", {
+      name: "Dynamic client registration",
+    });
+    const readPolicy = answered(page, "GET", policyEndpoint);
+    await mode.click();
+    expect((await readPolicy).status()).toBe(200);
+    const turnOn = page.getByRole("dialog", {
+      name: "Turn on Only OAuth clients allowed by an admin?",
+    });
+    await expect(turnOn.getByText(/^1 grant of 1 person/)).toBeVisible();
+    await expect(
+      turnOn.getByText(/^No OAuth client is registered/),
+    ).toBeVisible();
+    await expect(turnOn.getByRole("button", { name: "Cancel" })).toBeFocused();
+    const enabled = answered(page, "PATCH", policyEndpoint);
+    await turnOn.getByRole("button", { name: "Turn on" }).click();
+    expect((await enabled).status()).toBe(200);
+    await expect(registration).not.toBeChecked();
+    await expect(registration).toBeDisabled();
+    expect((await callMcp(mcp, `Bearer ${old.access_token}`)).status).toBe(401);
+
+    await page.goto("/settings/account/security");
+    await expect(
+      page.getByText("A workspace admin does not allow this app now."),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("button", {
+        name: /Revoke access for Self-registered client/,
+      }),
+    ).toBeVisible();
+    await page.goto("/settings/api");
+    await page
+      .getByRole("button", { name: "Approve metadata document" })
+      .click();
+    const added = page.getByRole("dialog", {
+      name: "Approve metadata document",
+    });
+    await added.getByLabel("Client ID URL").fill(clientId);
+    const fetched = answered(
+      page,
+      "POST",
+      /^\/api\/v1\/admin\/oauth-client-approvals\/preview$/,
+    );
+    await added.getByRole("button", { name: "Fetch document" }).click();
+    expect((await fetched).status()).toBe(200);
+    await expect(added.getByText(name, { exact: true })).toBeVisible();
+    await expect(
+      added.getByText(new URL(clientId).host, { exact: true }),
+    ).toBeVisible();
+    await expect(
+      added.getByText(first.redirectUri, { exact: true }),
+    ).toBeVisible();
+    await expect(added.getByText(localRedirectWarning)).toBeVisible();
+    const created = answered(
+      page,
+      "POST",
+      /^\/api\/v1\/admin\/oauth-client-approvals$/,
+    );
+    await added.getByRole("button", { name: "Approve", exact: true }).click();
+    expect((await created).status()).toBe(201);
+    await expect(page.getByRole("link", { name })).toBeVisible();
+
+    const allowed = await connectOAuthClient(
+      page,
+      clientId,
+      first.redirectUri,
+      "/mcp",
+      base,
+    );
+    expect((await callMcp(mcp, `Bearer ${allowed.access_token}`)).status).toBe(
+      200,
+    );
+    redirectUris.push(secondUri);
+    const refused = await page.goto(
+      clientAuthorization(clientId, secondUri, pkce().challenge, "/mcp", base)
+        .href,
+    );
+    expect(refused?.status()).toBe(403);
+    await expect(
+      page.getByRole("heading", { name: "This app cannot connect" }),
+    ).toBeVisible();
+    await page.goto("/settings/api");
+    await expect(
+      page.getByText(
+        "The document now lists 1 redirect URI that is not approved.",
+      ),
+    ).toBeVisible();
+    await page.getByRole("link", { name }).click();
+    const refetched = answered(
+      page,
+      "POST",
+      /^\/api\/v1\/admin\/oauth-client-approvals\/preview$/,
+    );
+    await page.getByRole("button", { name: "Approve again" }).click();
+    expect((await refetched).status()).toBe(200);
+    const review = page.getByRole("dialog", { name: `Approve ${name} again?` });
+    await expect(review.getByText(secondUri, { exact: true })).toBeVisible();
+    await expect(review.getByText("New", { exact: true })).toBeVisible();
+    const approvedAgain = answered(
+      page,
+      "POST",
+      /^\/api\/v1\/admin\/oauth-client-approvals$/,
+    );
+    await review.getByRole("button", { name: "Approve", exact: true }).click();
+    expect((await approvedAgain).status()).toBe(200);
+    await expect(review).toBeHidden();
+
+    const newer = await connectOAuthClient(
+      page,
+      clientId,
+      secondUri,
+      "/mcp",
+      base,
+    );
+    expect((await callMcp(mcp, `Bearer ${newer.access_token}`)).status).toBe(
+      200,
+    );
+    await page.goto("/settings/api");
+    await page.getByRole("link", { name }).click();
+    await page.getByRole("button", { name: "Disable approval" }).click();
+    const disable = page.getByRole("dialog", {
+      name: `Disable the approval of ${name}?`,
+    });
+    await expect(disable.getByText(/^2 grants of 1 person/)).toBeVisible();
+    const disabled = answered(
+      page,
+      "PATCH",
+      /^\/api\/v1\/admin\/oauth-client-approvals\//,
+    );
+    await disable.getByRole("button", { name: "Disable approval" }).click();
+    expect((await disabled).status()).toBe(200);
+    for (const tokens of [allowed, newer]) {
+      expect((await callMcp(mcp, `Bearer ${tokens.access_token}`)).status).toBe(
+        401,
+      );
+    }
+
+    await page.goto("/settings/api");
+    await expect(mode).toBeChecked();
+    await mode.click();
+    const turnOff = page.getByRole("dialog", {
+      name: "Allow any MCP client again?",
+    });
+    await expect(
+      turnOff.getByText(/1 grant of 1 person that have not expired work again/),
+    ).toBeVisible();
+    const reopened = answered(page, "PATCH", policyEndpoint);
+    await turnOff.getByRole("button", { name: "Turn off" }).click();
+    expect((await reopened).status()).toBe(200);
+    await expect(registration).toBeEnabled();
+    await expect(registration).not.toBeChecked();
+    expect((await callMcp(mcp, `Bearer ${old.access_token}`)).status).toBe(200);
+  } finally {
+    dynamic?.close();
+    document.close();
+    first.listener.close();
+    second.listener.close();
+    await context.close();
+    await instance.stop();
+    rmSync(temp, { recursive: true, force: true });
+  }
 });

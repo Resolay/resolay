@@ -7,6 +7,7 @@ import {
   getAuthPolicyRoute,
   getInviteRoute,
   getNotificationSettingsRoute,
+  getOAuthClientApprovalRoute,
   getOAuthClientPolicyRoute,
   getOAuthConsentRoute,
   getProjectRoute,
@@ -32,6 +33,7 @@ import {
   listLabelsRoute,
   listMyChatIntegrationsRoute,
   listNotificationsRoute,
+  listOAuthClientApprovalsRoute,
   listOAuthGrantsRoute,
   listProjectChatIntegrationsRoute,
   listProjectMembersRoute,
@@ -462,6 +464,33 @@ export function adminOAuthClientQuery(id: string) {
         });
       } catch (error) {
         if (isProblem(error, "not-found")) return null;
+        throw error;
+      }
+    },
+  });
+}
+
+export const oauthClientApprovalsQuery = queryOptions({
+  queryKey: ["admin", "oauth-client-approvals"],
+  queryFn: ({ signal }) =>
+    api.requestAll(listOAuthClientApprovalsRoute, {
+      query: { limit: 200 },
+      signal,
+    }),
+});
+
+export function oauthClientApprovalQuery(id: string) {
+  return queryOptions({
+    queryKey: ["admin", "oauth-client-approvals", id],
+    queryFn: async ({ signal }) => {
+      try {
+        return await api.request(getOAuthClientApprovalRoute, {
+          params: { id },
+          signal,
+        });
+      } catch (error) {
+        if (isProblem(error, "not-found") || isProblem(error, "validation"))
+          return null;
         throw error;
       }
     },
