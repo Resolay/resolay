@@ -56,11 +56,34 @@ export async function endAccessOf(
     .where(and(eq(apiToken.actorId, userId), isNull(apiToken.revokedAt)));
 }
 
+export function sessionHashOf(sessionId: string): string {
+  return sha256(sessionId).toString("base64url");
+}
+
+export async function sessionIsHeldBy(
+  db: Queryable,
+  sessionHash: string,
+  userId: string,
+): Promise<boolean> {
+  const [row] = await db
+    .select({ userId: webSession.userId })
+    .from(webSession)
+    .innerJoin(actor, eq(actor.id, webSession.userId))
+    .where(
+      and(
+        eq(webSession.idHash, Buffer.from(sessionHash, "base64url")),
+        eq(webSession.userId, userId),
+        liveSession,
+        isNull(actor.deactivatedAt),
+      ),
+    );
+  return row !== undefined;
+}
+
 export async function userOfSession(
   db: Queryable,
   sessionId: string,
-): Promise<{ userId: string; renewed: boolean } | null> {
-  const idHash = sha256(sessionId);
+): Promise<{ userId: string } | null> {
   const [row] = await db
     .select({ userId: webSession.userId })
     .from(webSession)
@@ -68,21 +91,28 @@ export async function userOfSession(
     .innerJoin(actor, eq(actor.id, appUser.actorId))
     .where(
       and(
-        eq(webSession.idHash, idHash),
+        eq(webSession.idHash, sha256(sessionId)),
         liveSession,
         isNull(actor.deactivatedAt),
       ),
     );
-  if (!row) return null;
+  return row ?? null;
+}
+
+export async function renewSessionOnceADay(
+  db: Queryable,
+  sessionId: string,
+): Promise<boolean> {
   const renewed = await db
     .update(webSession)
     .set({ expiresAt: sql`now() + ${sessionLifetime}` })
     .where(
       and(
-        eq(webSession.idHash, idHash),
+        eq(webSession.idHash, sha256(sessionId)),
+        liveSession,
         lt(webSession.expiresAt, sql`now() + ${renewOncePerDayBelow}`),
       ),
     )
     .returning({ idHash: webSession.idHash });
-  return { userId: row.userId, renewed: renewed.length > 0 };
+  return renewed.length > 0;
 }

@@ -2,12 +2,30 @@ import { drizzle, type NodePgDatabase } from "drizzle-orm/node-postgres";
 import type pg from "pg";
 import * as schema from "./schema.ts";
 
-export type Database = NodePgDatabase<typeof schema>;
+export type Database = NodePgDatabase<typeof schema> & { $client: pg.Pool };
 export type Transaction = Parameters<Parameters<Database["transaction"]>[0]>[0];
 export type Queryable = Database | Transaction;
 
 export function database(pool: pg.Pool): Database {
   return drizzle({ client: pool, schema, casing: "snake_case" });
+}
+
+export async function transactOnWatchedConnection<Result>(
+  db: Database,
+  work: (tx: Transaction, connectionLost: AbortSignal) => Promise<Result>,
+): Promise<Result> {
+  const client = await db.$client.connect();
+  const lost = new AbortController();
+  const abort = (error: Error) => lost.abort(error);
+  client.on("error", abort);
+  try {
+    return await drizzle({ client, schema, casing: "snake_case" }).transaction(
+      (tx) => work(tx, lost.signal),
+    );
+  } finally {
+    client.off("error", abort);
+    client.release(lost.signal.aborted);
+  }
 }
 
 export function one<Row>(rows: readonly Row[]): Row {
@@ -16,6 +34,20 @@ export function one<Row>(rows: readonly Row[]): Row {
     throw new Error(`Expected exactly one row, got ${rows.length}`);
   }
   return row;
+}
+
+const transactionConflictCodes = new Set(["40P01", "40001"]);
+
+export function isTransactionConflict(error: unknown): boolean {
+  const cause =
+    error instanceof Error && "cause" in error ? error.cause : error;
+  return (
+    typeof cause === "object" &&
+    cause !== null &&
+    "code" in cause &&
+    typeof cause.code === "string" &&
+    transactionConflictCodes.has(cause.code)
+  );
 }
 
 export function isUniqueViolation(error: unknown, constraint: string): boolean {

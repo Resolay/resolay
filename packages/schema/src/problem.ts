@@ -104,6 +104,10 @@ export const problemCatalog = {
     status: 422,
     title: "The URL is not an allowed destination",
   },
+  "saml-metadata-invalid": {
+    status: 422,
+    title: "The identity provider's metadata could not be read",
+  },
   "actor-not-eligible": {
     status: 422,
     title: "The actor does not exist, is deactivated, or cannot take this role",
@@ -157,6 +161,7 @@ export const problemCatalog = {
     status: 429,
     title: "Too many attempts in a short time",
   },
+  "rate-limited": { status: 429, title: "Too many requests" },
   internal: { status: 500, title: "Internal server error" },
   "sso-provider-unavailable": {
     status: 502,

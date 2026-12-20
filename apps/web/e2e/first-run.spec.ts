@@ -1,4 +1,3 @@
-import { expect, type Locator, type Page, test } from "@playwright/test";
 import { createTaskRoute, listProjectsRoute, meRoute } from "@resolay/schema";
 import { signedInApi } from "./api.ts";
 import { authMarkThemes, expectAuthMark, lookOf } from "./auth-mark.ts";
@@ -6,6 +5,7 @@ import { authenticatorFor } from "./authenticator.ts";
 import { resetTwoFactorFromTheShell } from "./break-glass.ts";
 import { admin, setupToken, workspaceName } from "./instance.ts";
 import { signIn } from "./sign-in.ts";
+import { expect, type Locator, type Page, test } from "./test.ts";
 import { openWorkspaceMenu } from "./workspace-menu.ts";
 
 for (const theme of authMarkThemes) {

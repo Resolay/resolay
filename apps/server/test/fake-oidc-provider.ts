@@ -4,10 +4,12 @@ import {
   type IncomingMessage,
   type ServerResponse,
 } from "node:http";
+import { createServer as createHttpsServer } from "node:https";
 import type { AddressInfo } from "node:net";
 import { text } from "node:stream/consumers";
 import type { TokenEndpointAuthMethod } from "@resolay/schema";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
+import { loopbackTls } from "./loopback-tls.ts";
 
 export type FakeUser = {
   sub: string;
@@ -83,12 +85,14 @@ function oktaLayout(
 
 export type FakeOidcProvider = {
   origin: string;
+  listeningOrigin: string;
   issuer: string;
   clientId: string;
   clientSecret: string;
   signInAs(user: FakeUser): void;
   idTokenCarriesProfile: boolean;
   idTokenOverrides: Record<string, unknown>;
+  discoveryOverrides: Record<string, unknown>;
   userinfoRequests: number;
   discoveryRequests: number;
   fetch: typeof fetch;
@@ -169,7 +173,11 @@ export function startFakeOktaProvider(
   authorizationServerId: string | null,
   options?: FakeOidcProviderOptions,
 ): Promise<FakeOidcProvider> {
-  return startFakeProvider(oktaLayout(domain, authorizationServerId), options);
+  return startFakeProvider(
+    oktaLayout(domain, authorizationServerId),
+    options,
+    loopbackTls,
+  );
 }
 
 async function startFakeProvider(
@@ -178,6 +186,7 @@ async function startFakeProvider(
     tokenEndpointAuthMethods = clientSecretAuthMethods,
     registeredTokenEndpointAuthMethod,
   }: FakeOidcProviderOptions = {},
+  tls?: typeof loopbackTls,
 ): Promise<FakeOidcProvider> {
   const { privateKey, publicKey } = await generateKeyPair("RS256");
   const jwk = {
@@ -190,14 +199,16 @@ async function startFakeProvider(
   const accessTokens = new Map<string, FakeUser>();
   let currentUser: FakeUser | null = null;
 
-  const server = createServer();
+  const server = tls ? createHttpsServer(tls) : createServer();
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const listeningOrigin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const port = (server.address() as AddressInfo).port;
+  const listeningOrigin = `${tls ? "https" : "http"}://127.0.0.1:${port}`;
   const { origin, issuer, discovery, endpoints } = layout(listeningOrigin);
   const fetchUnrouted = fetch;
 
   const provider: FakeOidcProvider = {
     origin,
+    listeningOrigin,
     issuer,
     clientId,
     clientSecret,
@@ -206,6 +217,7 @@ async function startFakeProvider(
     },
     idTokenCarriesProfile: true,
     idTokenOverrides: {},
+    discoveryOverrides: {},
     userinfoRequests: 0,
     discoveryRequests: 0,
     fetch: (input, init) => {
@@ -330,6 +342,7 @@ async function startFakeProvider(
           id_token_signing_alg_values_supported: ["RS256"],
           code_challenge_methods_supported: ["S256"],
           token_endpoint_auth_methods_supported: tokenEndpointAuthMethods,
+          ...provider.discoveryOverrides,
         });
       },
       [`GET ${endpoints.jwks}`]: () => respond(response, 200, { keys: [jwk] }),

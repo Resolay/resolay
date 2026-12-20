@@ -28,7 +28,8 @@ const blockReason = "too-many-attempts";
 
 export type Attempt =
   | { action: "login"; detail: { email: string } }
-  | { action: "clientAuth"; detail: { clientId: string } };
+  | { action: "clientAuth"; detail: { clientId: string } }
+  | { action: "setup"; detail: Record<string, never> };
 
 export type AccountAttempt = {
   action: AuditEntryType;
@@ -42,7 +43,8 @@ type BlockedAttempt = {
   detail: Record<string, unknown>;
 };
 
-function accountOf(attempt: Attempt): { field: string; value: string } {
+function accountOf(attempt: Attempt): { field: string; value: string } | null {
+  if (attempt.action === "setup") return null;
   return attempt.action === "login"
     ? { field: "email", value: attempt.detail.email }
     : { field: "clientId", value: attempt.detail.clientId };
@@ -93,34 +95,44 @@ export async function enforceFailureLimits(
   client: ClientInfo,
 ): Promise<number | null> {
   const { ip } = client;
-  const { field, value } = accountOf(attempt);
-  await lockWindowKey(tx, `${attempt.action}:account:${value}`);
+  const account = accountOf(attempt);
+  if (account) {
+    await lockWindowKey(tx, `${attempt.action}:account:${account.value}`);
+  }
   const clientKey = failureLimitAddress(sql`${ip}::inet`);
   await lockWindowKey(
     tx,
     sql`${`${attempt.action}:ip:`} || coalesce(${clientKey}::text, '')`,
   );
   const sameAction = eq(authAudit.action, attempt.action);
-  const sameAccount = sql`${authAudit.detail} ->> ${sql.raw(`'${field}'`)} = ${value}`;
   const rowKey = failureLimitAddress(authAudit.ip);
   const sameIp =
     ip === null ? sql`${rowKey} IS NULL` : sql`${rowKey} = ${clientKey}`;
-  const keys: [FailureLimit, SQL | undefined][] = [
-    ["account-ip", and(sameAction, sameAccount, sameIp)],
-    ["account", and(sameAction, sameAccount)],
-    ["ip", and(sameAction, sameIp)],
-  ];
+  const keys: [FailureLimit, SQL | undefined][] = [];
+  if (account) {
+    const { field, value } = account;
+    const sameAccount = sql`${authAudit.detail} ->> ${sql.raw(`'${field}'`)} = ${value}`;
+    keys.push(
+      ["account-ip", and(sameAction, sameAccount, sameIp)],
+      ["account", and(sameAction, sameAccount)],
+    );
+  }
+  keys.push(["ip", and(sameAction, sameIp)]);
+  const countedAttempt =
+    attempt.action === "setup"
+      ? eq(authAudit.outcome, "failure")
+      : refusedAttempt;
   let retryAfter: number | null = null;
   for (const [limit, sameKey] of keys) {
     const blockedFor = await windowFullForSeconds(tx, {
       table: authAudit,
       at: authAudit.at,
-      counted: and(sameKey, refusedAttempt),
+      counted: and(sameKey, countedAttempt),
       limit: failureLimits[limit],
       minutes: failureWindowMinutes,
     });
     if (blockedFor === null) continue;
-    await recordBlock(tx, attempt, client, limit, sameKey, refusedAttempt);
+    await recordBlock(tx, attempt, client, limit, sameKey, countedAttempt);
     retryAfter = Math.max(retryAfter ?? 0, blockedFor);
   }
   return retryAfter;

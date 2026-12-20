@@ -11,6 +11,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { meQuery, myTasksQueryKey, shouldRetry } from "./api.ts";
 import { serviceWorkerOn } from "./browser-push.ts";
+import { connectivity } from "./connectivity.ts";
 import { createAppRouter } from "./router.tsx";
 import "./styles.css";
 
@@ -40,6 +41,10 @@ const queryClient: QueryClient = new QueryClient({
 });
 
 const router = createAppRouter(queryClient);
+
+window.addEventListener("online", () =>
+  connectivity.observe({ kind: "browser-online" }),
+);
 
 if (serviceWorkerOn) void navigator.serviceWorker.register("/sw.js");
 

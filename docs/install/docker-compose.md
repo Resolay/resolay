@@ -36,20 +36,21 @@ The compose file sets `DATABASE_URL` from `POSTGRES_PASSWORD`. It passes these v
 - `RESOLAY_SECRET_KEY`
 - `RESOLAY_SETUP_TOKEN`
 - `RESOLAY_EGRESS_ALLOW`
+- `RESOLAY_TRUSTED_PROXIES`
 - `RESOLAY_ROLE`
 - `RESOLAY_SMTP_URL`
 - `RESOLAY_EMAIL_FROM`
 
-To set any other variable of the [configuration](configuration.md), such as `RESOLAY_TRUSTED_PROXIES`, add it to the `environment` of the `resolay` service. A `compose.override.yaml` file beside `compose.yaml` does so without changes to `compose.yaml`:
+To set any other variable of the [configuration](configuration.md), such as `RESOLAY_MIGRATE`, add it to the `environment` of the `resolay` service. A `compose.override.yaml` file beside `compose.yaml` does so without changes to `compose.yaml`:
 
 ```yaml
 services:
   resolay:
     environment:
-      RESOLAY_TRUSTED_PROXIES: 172.18.0.1
+      RESOLAY_MIGRATE: "off"
 ```
 
-`172.18.0.1` is an example. [Reverse proxy](reverse-proxy.md) explains which address to list.
+[Reverse proxy](reverse-proxy.md) explains which address to list in `RESOLAY_TRUSTED_PROXIES`.
 
 ## Database migrations and startup
 

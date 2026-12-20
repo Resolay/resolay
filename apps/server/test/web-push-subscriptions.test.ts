@@ -216,6 +216,12 @@ describe("registering a push subscription", () => {
       "http://push.example.test/send/1",
     ],
     ["https to a private address", "https://127.0.0.2/send/1"],
+    ["https to a private address in octal notation", "https://0177.0.0.2/s"],
+    ["https to a private address in decimal notation", "https://2130706434/s"],
+    ["https to a private address in hex notation", "https://0x7f000002/s"],
+    ["https to a private address in short notation", "https://127.2/s"],
+    ["https to an IPv4-compatible IPv6 address", "https://[::7f00:2]/s"],
+    ["https to a NAT64 address", "https://[64:ff9b::7f00:2]/s"],
   ];
 
   test.each(blocked)(
@@ -323,6 +329,42 @@ describe("the test push route", () => {
     expect(retryAfter).toBeGreaterThanOrEqual(1);
     expect(retryAfter).toBeLessThanOrEqual(60);
     expect(await queuedTests(workspace)).toBe(6);
+  });
+
+  test("every answer carries the endpoint limit headers: the limit of three, the requests left in the minute, when the minute's requests have all expired, and the name pushSubscriptionTest, and no X-RateLimit-Requests headers", async () => {
+    const workspace = await pushWorkspace();
+    const ada = await pushPerson(workspace, "ada");
+    const started = Date.now();
+    const answers = [];
+    for (const _ of [1, 2, 3, 4]) {
+      const sent = await testRequest(workspace, ada.credentials);
+      answers.push({
+        status: sent.status,
+        limit: sent.headers.get("x-ratelimit-endpoint-requests-limit"),
+        remaining: sent.headers.get("x-ratelimit-endpoint-requests-remaining"),
+        name: sent.headers.get("x-ratelimit-endpoint-name"),
+        requestsLimit: sent.headers.get("x-ratelimit-requests-limit"),
+      });
+      const reset = Number(
+        sent.headers.get("x-ratelimit-endpoint-requests-reset"),
+      );
+      expect(Number.isInteger(reset)).toBe(true);
+      expect(reset).toBeGreaterThan(started + 59_000);
+      expect(reset).toBeLessThanOrEqual(Date.now() + 60_000);
+    }
+    const answer = (status: number, remaining: string) => ({
+      status,
+      limit: "3",
+      remaining,
+      name: "pushSubscriptionTest",
+      requestsLimit: null,
+    });
+    expect(answers).toEqual([
+      answer(202, "2"),
+      answer(202, "1"),
+      answer(202, "0"),
+      answer(429, "0"),
+    ]);
   });
 
   test("a person with no subscriptions gets 202, and each of those requests counts toward the limit", async () => {

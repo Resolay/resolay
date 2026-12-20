@@ -1,5 +1,4 @@
 import { randomBytes } from "node:crypto";
-import { expect, type Locator, type Page, test } from "@playwright/test";
 import {
   createProjectRoute,
   createTaskRoute,
@@ -15,6 +14,7 @@ import {
 import type { Client } from "@resolay/sdk";
 import { newReader, type Reader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
+import { expect, type Locator, type Page, test } from "./test.ts";
 import { openWorkspaceMenu } from "./workspace-menu.ts";
 
 function suffix() {
@@ -324,7 +324,7 @@ test("a refused creation keeps everything typed and says why at the field, a sec
   });
   await page.route("**/api/v1/tasks", async (route) => {
     await new Promise((resolve) => setTimeout(resolve, 500));
-    await route.continue();
+    await route.fallback();
   });
   const create = dialog.getByRole("button", { name: "Create task" });
   await create.click();
@@ -477,6 +477,8 @@ test("the command menu finds tasks by title and by current or earlier identifier
   await expect(menu.getByText(/Couldn't search tasks/)).toBeVisible();
   await expect(found).toHaveCount(0);
   await page.unrouteAll({ behavior: "ignoreErrors" });
+  await menu.getByRole("combobox").fill(`${word} 1`);
+  await expect(found).not.toHaveCount(0);
   await page.keyboard.press("Escape");
 
   const outsider = await newReader(api, hidden);

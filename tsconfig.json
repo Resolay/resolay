@@ -3,9 +3,11 @@
   "references": [
     { "path": "scripts" },
     { "path": "packages/schema" },
+    { "path": "packages/schema/test" },
     { "path": "packages/sdk" },
     { "path": "packages/sdk/test" },
     { "path": "packages/mcp" },
+    { "path": "packages/mcp/test" },
     { "path": "packages/cli" },
     { "path": "apps/server" },
     { "path": "apps/server/test" },

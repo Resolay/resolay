@@ -1,6 +1,23 @@
-import { IdentityProvider, IssuerUrl } from "@resolay/schema";
-import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
-import { endpointFromFields, presets } from "../src/auth/sso/presets.ts";
+import dns from "node:dns";
+import https from "node:https";
+import { syncBuiltinESMExports } from "node:module";
+import { IssuerUrl, OidcIdentityProvider } from "@resolay/schema";
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  onTestFinished,
+  test,
+  vi,
+} from "vitest";
+import {
+  type OidcPreset,
+  oidcEndpointOf,
+  presetFieldValues,
+  presets,
+} from "../src/auth/sso/presets.ts";
 import { type Credentials, publicUrl, send } from "./client.ts";
 import {
   type FakeOidcProvider,
@@ -14,6 +31,7 @@ import {
   setUpWorkspace,
   type Workspace,
 } from "./fixtures.ts";
+import { trustLoopbackCertificate } from "./loopback-tls.ts";
 import {
   expectDenied,
   expectLinkResult,
@@ -25,8 +43,54 @@ import {
 
 const domain = "acme.okta.example.test";
 
+function oidcPreset(id: keyof typeof presets): OidcPreset {
+  const preset = presets[id];
+  if (preset.protocol !== "oidc") throw new Error(`${id} is not OIDC`);
+  return preset;
+}
+
+function endpointFromFields(
+  preset: OidcPreset,
+  fields: Record<string, string>,
+) {
+  const parsed = presetFieldValues(preset, fields);
+  return parsed.valid ? oidcEndpointOf(preset, parsed.values) : parsed;
+}
+
+function routeProviderToLoopback(provider: FakeOidcProvider) {
+  const { hostname, port } = new URL(provider.listeningOrigin);
+  trustLoopbackCertificate();
+  const lookup = new Proxy(dns.lookup, {
+    apply(target, receiver, [name, ...args]) {
+      return Reflect.apply(target, receiver, [
+        name === domain ? hostname : name,
+        ...args,
+      ]);
+    },
+  });
+  const dnsStub = vi.spyOn(dns, "lookup").mockImplementation(lookup);
+  syncBuiltinESMExports();
+  const request = https.request;
+  const requestStub = vi
+    .spyOn(https, "request")
+    .mockImplementation((url, options, callback) =>
+      request(
+        url,
+        url instanceof URL && url.hostname === domain
+          ? { ...options, port, servername: "localhost" }
+          : options,
+        callback,
+      ),
+    );
+  onTestFinished(() => {
+    requestStub.mockRestore();
+    dnsStub.mockRestore();
+    syncBuiltinESMExports();
+  });
+}
+
 function oktaIssuer(fields: Record<string, string>) {
-  const derived = endpointFromFields(presets["okta-oidc"], {
+  const derived = endpointFromFields(oidcPreset("okta-oidc"), {
     clientId: "resolay-client",
     clientSecret: "client-secret-value",
     ...fields,
@@ -131,7 +195,7 @@ describe("the Okta preset derives the issuer from the Okta domain and the author
 test("field values that pass their own checks but give an issuer that is not a valid URL are refused as a validation error at fields, not thrown", () => {
   const derived = endpointFromFields(
     {
-      ...presets["generic-oidc"],
+      ...oidcPreset("generic-oidc"),
       fields: [{ name: "host", label: "Host", help: "", kind: "text" }],
       toConfig: ({ host }) => ({
         issuer: IssuerUrl.parse(`https://${host}`),
@@ -175,8 +239,8 @@ test("the Okta preset sends the secret with HTTP Basic to a provider that only a
   const okta = await startFakeOktaProvider(domain, null, {
     tokenEndpointAuthMethods: ["client_secret_basic"],
   });
-  vi.stubGlobal("fetch", okta.fetch);
   try {
+    routeProviderToLoopback(okta);
     const created = await send(
       workspace.app,
       "POST",
@@ -198,13 +262,14 @@ test("the Okta preset sends the secret with HTTP Basic to a provider that only a
     );
     expect(created.status).toBe(201);
     expect(
-      IdentityProvider.parse(created.body).config.tokenEndpointAuthMethod,
+      OidcIdentityProvider.parse(created.body).config.tokenEndpointAuthMethod,
     ).toBe("client_secret_basic");
     okta.signInAs(nora);
-    const attempt = await ssoRoundTrip(workspace.app);
+    const attempt = await ssoRoundTrip(workspace.app, {
+      browserFetch: okta.fetch,
+    });
     expect((await signedInUser(workspace.app, attempt)).email).toBe(nora.email);
   } finally {
-    vi.unstubAllGlobals();
     await okta.close();
   }
 });
@@ -222,12 +287,16 @@ describe.each(authorizationServers)(
     let okta: FakeOidcProvider;
     beforeAll(async () => {
       okta = await startFakeOktaProvider(domain, authorizationServerId);
-      vi.stubGlobal("fetch", okta.fetch);
     });
-    afterAll(async () => {
-      vi.unstubAllGlobals();
-      await okta.close();
-    });
+    beforeEach(() => routeProviderToLoopback(okta));
+    afterAll(() => okta.close());
+
+    function roundTrip(
+      app: Workspace["app"],
+      options?: Parameters<typeof ssoRoundTrip>[1],
+    ) {
+      return ssoRoundTrip(app, { ...options, browserFetch: okta.fetch });
+    }
 
     const presetsUnderTest = [
       {
@@ -256,7 +325,7 @@ describe.each(authorizationServers)(
     describe.each(presetsUnderTest)("single sign-on with $name", (subject) => {
       async function workspaceWithSso(
         settings: Record<string, unknown> = {},
-      ): Promise<Workspace & { provider: IdentityProvider }> {
+      ): Promise<Workspace & { provider: OidcIdentityProvider }> {
         const workspace = await setUpWorkspace();
         const created = await send(
           workspace.app,
@@ -274,7 +343,10 @@ describe.each(authorizationServers)(
           },
         );
         expect(created.status).toBe(201);
-        return { ...workspace, provider: IdentityProvider.parse(created.body) };
+        return {
+          ...workspace,
+          provider: OidcIdentityProvider.parse(created.body),
+        };
       }
 
       test("the provider is stored with the Okta issuer and the standard scopes and claims, with email trust never by default for the Okta preset and claim for Generic OIDC", async () => {
@@ -304,7 +376,7 @@ describe.each(authorizationServers)(
           jit: { enabled: true, allowedDomains: [] },
         });
         okta.signInAs(nora);
-        const attempt = await ssoRoundTrip(workspace.app);
+        const attempt = await roundTrip(workspace.app);
         expect(
           `${attempt.authorizeUrl.origin}${attempt.authorizeUrl.pathname}`,
         ).toBe(
@@ -344,10 +416,7 @@ describe.each(authorizationServers)(
         const before = okta.userinfoRequests;
         try {
           expect(
-            await signedInUser(
-              workspace.app,
-              await ssoRoundTrip(workspace.app),
-            ),
+            await signedInUser(workspace.app, await roundTrip(workspace.app)),
           ).toMatchObject({
             email: "nora@example.com",
             displayName: "Nora North",
@@ -364,7 +433,7 @@ describe.each(authorizationServers)(
         });
         okta.signInAs({ ...nora, email_verified: false });
         expect(
-          await signedInUser(workspace.app, await ssoRoundTrip(workspace.app)),
+          await signedInUser(workspace.app, await roundTrip(workspace.app)),
         ).toMatchObject({ email: "nora@example.com", role: "member" });
       });
 
@@ -374,10 +443,10 @@ describe.each(authorizationServers)(
           jit: { enabled: true, allowedDomains: ["example.com"] },
         });
         okta.signInAs({ ...nora, email_verified: false });
-        expectDenied(await ssoRoundTrip(listed.app), "invite-required");
+        expectDenied(await roundTrip(listed.app), "invite-required");
         okta.signInAs(nora);
         expect(
-          await signedInUser(listed.app, await ssoRoundTrip(listed.app)),
+          await signedInUser(listed.app, await roundTrip(listed.app)),
         ).toMatchObject({ email: "nora@example.com", role: "member" });
         expect(await ssoAudit(listed)).toEqual([
           {
@@ -403,7 +472,7 @@ describe.each(authorizationServers)(
           email: "mia@example.com",
           email_verified: true,
         });
-        const attempt = await ssoRoundTrip(workspace.app);
+        const attempt = await roundTrip(workspace.app);
         if (subject.defaultEmailTrust === "never") {
           expectDenied(attempt, "invite-required");
           expect(await identitiesOf(workspace, mia.credentials)).toEqual([]);
@@ -426,7 +495,7 @@ describe.each(authorizationServers)(
           email_verified: false,
         });
         expect(
-          await signedInUser(workspace.app, await ssoRoundTrip(workspace.app)),
+          await signedInUser(workspace.app, await roundTrip(workspace.app)),
         ).toMatchObject({ id: mia.id, role: "member" });
         expect(await identitiesOf(workspace, mia.credentials)).toMatchObject([
           { subject: "okta-mia", emailAtLink: "mia@example.com" },
@@ -441,7 +510,7 @@ describe.each(authorizationServers)(
           email: "mia@example.com",
           email_verified: false,
         });
-        expectDenied(await ssoRoundTrip(workspace.app), "invite-required");
+        expectDenied(await roundTrip(workspace.app), "invite-required");
         okta.signInAs({
           sub: "okta-mia",
           email: "mia@example.com",
@@ -449,7 +518,7 @@ describe.each(authorizationServers)(
         });
         const user = await signedInUser(
           workspace.app,
-          await ssoRoundTrip(workspace.app),
+          await roundTrip(workspace.app),
         );
         expect(user).toMatchObject({ id: mia.id, role: "member" });
         expect(await identitiesOf(workspace, mia.credentials)).toMatchObject([
@@ -476,10 +545,10 @@ describe.each(authorizationServers)(
         await invite(workspace, "ivy@example.com", "admin");
         const ivy = { sub: "okta-ivy", email: "ivy@example.com" };
         okta.signInAs({ ...ivy, email_verified: false });
-        expectDenied(await ssoRoundTrip(workspace.app), "invite-required");
+        expectDenied(await roundTrip(workspace.app), "invite-required");
         okta.signInAs({ ...ivy, email_verified: true });
         expect(
-          await signedInUser(workspace.app, await ssoRoundTrip(workspace.app)),
+          await signedInUser(workspace.app, await roundTrip(workspace.app)),
         ).toMatchObject({ email: "ivy@example.com", role: "admin" });
       });
 
@@ -491,7 +560,7 @@ describe.each(authorizationServers)(
           email: "ada@example.com",
           email_verified: true,
         });
-        expectDenied(await ssoRoundTrip(workspace.app), "link-from-settings");
+        expectDenied(await roundTrip(workspace.app), "link-from-settings");
         expect(await ssoAudit(workspace)).toEqual([
           {
             action: "ssoLogin",
@@ -518,7 +587,7 @@ describe.each(authorizationServers)(
             email_verified: emailVerified,
           });
           expectLinkResult(
-            await ssoRoundTrip(workspace.app, { as: adaSession, link: true }),
+            await roundTrip(workspace.app, { as: adaSession, link: true }),
             "linked",
           );
           expect(await identitiesOf(workspace, adaSession)).toMatchObject([
@@ -526,7 +595,7 @@ describe.each(authorizationServers)(
           ]);
           const user = await signedInUser(
             workspace.app,
-            await ssoRoundTrip(workspace.app),
+            await roundTrip(workspace.app),
           );
           expect(user).toMatchObject({ id: ada.id, role: "admin" });
           expect(await ssoAudit(workspace)).toEqual([

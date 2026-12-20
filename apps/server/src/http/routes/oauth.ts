@@ -20,7 +20,7 @@ import { issueAccessToken, revokeAccessToken } from "../../auth/tokens.ts";
 import type { Database, Transaction } from "../../db/client.ts";
 import { actor, agent } from "../../db/schema.ts";
 import type { AppDependencies } from "../app.ts";
-import { type AppEnv, clientInfo, resolveClient } from "../caller.ts";
+import { type AppEnv, clientInfo } from "../caller.ts";
 
 type Refusal =
   | { error: OAuthError["error"]; description?: string }
@@ -211,10 +211,8 @@ function requestedScopes(form: Form): Scope[] | Refusal {
 
 export function registerOAuthRoutes(
   app: OpenAPIHono<AppEnv>,
-  { db, trustedProxies }: AppDependencies,
+  { db }: AppDependencies,
 ): void {
-  app.use("/oauth/*", resolveClient(trustedProxies));
-
   app.post(oauthTokenRoute.path, (c) =>
     asClient(c, db, async (tx, agentId, form) => {
       const scopes = requestedScopes(form);

@@ -10,7 +10,7 @@ import {
 } from "@resolay/schema";
 import { type Client, createClient } from "@resolay/sdk";
 import { signedInApi } from "./api.ts";
-import { admin, serverUrl } from "./instance.ts";
+import { admin, forwardedFor, ownAddress, serverUrl } from "./instance.ts";
 
 export type Reader = {
   user: User;
@@ -26,14 +26,17 @@ export type Person = {
   role: WorkspaceRole;
 };
 
-const fromTheApp = createClient({
-  baseUrl: serverUrl.origin,
-  fetch: (input, init) => {
-    const headers = new Headers(init?.headers);
-    headers.set("origin", serverUrl.origin);
-    return fetch(input, { ...init, headers });
-  },
-});
+function fromTheApp(address: string): Client {
+  return createClient({
+    baseUrl: serverUrl.origin,
+    fetch: (input, init) => {
+      const headers = new Headers(init?.headers);
+      headers.set("origin", serverUrl.origin);
+      headers.set(forwardedFor, address);
+      return fetch(input, { ...init, headers });
+    },
+  });
+}
 
 export async function workspace() {
   const api = await signedInApi(admin);
@@ -51,20 +54,29 @@ export async function newReader(
     email: `reader-${suffix}@example.test`,
     password: "inbox correct horse battery",
   };
-  const user = await joinByInvite(api, {
-    ...credentials,
-    handle: `reader-${suffix}`,
-    displayName: `Reader ${suffix}`,
-    role: "member",
-  });
+  const address = ownAddress();
+  const user = await joinByInvite(
+    api,
+    {
+      ...credentials,
+      handle: `reader-${suffix}`,
+      displayName: `Reader ${suffix}`,
+      role: "member",
+    },
+    address,
+  );
   await api.request(setProjectMemberRoute, {
     params: { key: project.key, actorId: user.id },
     body: { role: "member" },
   });
-  return { user, api: await signedInApi(credentials), credentials };
+  return { user, api: await signedInApi(credentials, address), credentials };
 }
 
-export async function joinByInvite(api: Client, person: Person): Promise<User> {
+export async function joinByInvite(
+  api: Client,
+  person: Person,
+  address: string = ownAddress(),
+): Promise<User> {
   const invite = await api.request(createInviteRoute, {
     body: { email: person.email, role: person.role },
   });
@@ -72,7 +84,7 @@ export async function joinByInvite(api: Client, person: Person): Promise<User> {
     "token",
   );
   if (token === null) throw new Error("An invite URL carries its token");
-  return fromTheApp.request(acceptInviteRoute, {
+  return fromTheApp(address).request(acceptInviteRoute, {
     params: { token },
     body: {
       handle: person.handle,

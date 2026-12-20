@@ -1,11 +1,11 @@
-import { expect, type Locator, type Page, test } from "@playwright/test";
 import { createTokenRoute, listTokensRoute, meRoute } from "@resolay/schema";
 import { createClient, isProblem } from "@resolay/sdk";
 import { moveFocusTo } from "./acceptance/keyboard.ts";
 import { signedInApi } from "./api.ts";
-import { admin, serverUrl } from "./instance.ts";
+import { admin, forwardedFor, ownAddress, serverUrl } from "./instance.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
+import { expect, type Locator, type Page, test } from "./test.ts";
 import { openSettings } from "./workspace-menu.ts";
 
 test.use({
@@ -31,7 +31,11 @@ async function openSecurityAndAccess(page: Page) {
 }
 
 function keyClient(secret: string) {
-  return createClient({ baseUrl: serverUrl.origin, token: secret });
+  return createClient({
+    baseUrl: serverUrl.origin,
+    token: secret,
+    headers: { [forwardedFor]: ownAddress() },
+  });
 }
 
 function storedByTheBrowser(page: Page): Promise<string[]> {
