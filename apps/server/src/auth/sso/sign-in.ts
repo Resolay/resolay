@@ -11,48 +11,52 @@ import {
 } from "@resolay/schema";
 import { and, desc, eq, gt, isNull, sql } from "drizzle-orm";
 import type { Database, Transaction } from "../../db/client.ts";
-import { lockUserAccount } from "../../db/locks.ts";
-import {
-  actor,
-  appUser,
-  identityProvider,
-  invite,
-  userIdentity,
-} from "../../db/schema.ts";
+import { stillBefore } from "../../db/deadlines.ts";
+import { inviteUnexpiredNow } from "../../db/invites.ts";
+import { lockIdentitySubject, lockUserAccounts } from "../../db/locks.ts";
+import { actor, appUser, invite, userIdentity } from "../../db/schema.ts";
 import { createUser } from "../../db/users.ts";
 import { actorCreated } from "../../events/actor-events.ts";
 import { transactWithEvents, type WriteWithEvents } from "../../events/log.ts";
 import { audit } from "../audit.ts";
-import { type ClientInfo, startSession } from "../sessions.ts";
-import type { OidcProvider } from "./providers.ts";
+import { type ClientInfo, holdSessionOf, startSession } from "../sessions.ts";
+import { consumeFlow, type SsoFlowId } from "./flows.ts";
+import {
+  bindingOf,
+  holdProvider,
+  type Provider,
+  type ProviderBinding,
+  providerById,
+} from "./providers.ts";
 import {
   type Account,
   type Resolution,
   resolveAccount,
   type SsoClaims,
-  type SsoIntent,
 } from "./resolve.ts";
 
 export type FlowIntent =
   | { kind: "sign-in" }
   | { kind: "link"; userId: ActorId };
 
-export type SsoProvider = Pick<
-  OidcProvider,
-  "id" | "slug" | "emailTrust" | "jit"
->;
+export type CompletionIntent =
+  | { kind: "sign-in" }
+  | { kind: "link"; userId: ActorId; sessionHash: string };
 
 export type SsoRequest = {
-  provider: SsoProvider;
+  provider: ProviderBinding;
+  flowId: SsoFlowId | null;
   claims: SsoClaims;
-  intent: FlowIntent;
+  intent: CompletionIntent;
   client: ClientInfo;
 };
 
 export type SsoOutcome =
   | { outcome: "signed-in"; userId: ActorId; sessionId: string }
   | { outcome: "linked"; userId: ActorId }
-  | { outcome: "denied"; reason: SsoDenyReason };
+  | { outcome: "denied"; reason: SsoDenyReason }
+  | { outcome: "flow-used" }
+  | { outcome: "provider-changed" };
 
 const accountColumns = {
   id: actor.id,
@@ -82,11 +86,16 @@ function accounts(tx: Transaction) {
     .innerJoin(actor, eq(actor.id, appUser.actorId));
 }
 
-async function accountOfIdentity(
+type ObservedIdentity = { id: string; owner: Account };
+
+async function identityOf(
   tx: Transaction,
-  { provider, claims }: SsoRequest,
-): Promise<Account | null> {
-  const [row] = await accounts(tx)
+  { provider, claims }: Pick<SsoRequest, "provider" | "claims">,
+): Promise<ObservedIdentity | null> {
+  const [row] = await tx
+    .select({ ...accountColumns, identityId: userIdentity.id })
+    .from(appUser)
+    .innerJoin(actor, eq(actor.id, appUser.actorId))
     .innerJoin(userIdentity, eq(userIdentity.userId, appUser.actorId))
     .where(
       and(
@@ -94,7 +103,14 @@ async function accountOfIdentity(
         eq(userIdentity.subject, claims.subject),
       ),
     );
-  return row ? toAccount(row) : null;
+  return row ? { id: row.identityId, owner: toAccount(row) } : null;
+}
+
+async function accountOfIdentity(
+  tx: Transaction,
+  request: Pick<SsoRequest, "provider" | "claims">,
+): Promise<Account | null> {
+  return (await identityOf(tx, request))?.owner ?? null;
 }
 
 async function accountWithEmail(
@@ -112,9 +128,13 @@ async function accountById(tx: Transaction, id: ActorId): Promise<Account> {
   return toAccount(row);
 }
 
-async function pendingInviteFor(tx: Transaction, email: Email | null) {
+async function pendingInviteFor(
+  tx: Transaction,
+  email: Email | null,
+  { lock = false } = {},
+) {
   if (email === null) return null;
-  const [row] = await tx
+  const pending = tx
     .select({ id: invite.id, role: invite.role })
     .from(invite)
     .where(
@@ -125,9 +145,10 @@ async function pendingInviteFor(tx: Transaction, email: Email | null) {
       ),
     )
     .orderBy(desc(invite.createdAt))
-    .limit(1)
-    .for("update");
-  return row ? { id: InviteId.parse(row.id), role: row.role } : null;
+    .limit(1);
+  const [row] = lock ? await pending.for("update") : await pending;
+  if (!row || !(await inviteUnexpiredNow(tx, row.id))) return null;
+  return { id: InviteId.parse(row.id), role: row.role };
 }
 
 function handleFrom(raw: string | null): Handle | null {
@@ -181,27 +202,57 @@ async function createSsoUser(
   throw new Error(`No free handle for ${email}`);
 }
 
+function recordAttempt(
+  tx: Transaction,
+  { intent, provider, claims, client }: SsoRequest,
+  result: { outcome: "success"; actorId: ActorId } | { outcome: "denied" },
+  userId: ActorId | null,
+  detail: Record<string, unknown>,
+  providerId: IdentityProviderId | null = provider.id,
+) {
+  return audit(tx, {
+    action: intent.kind === "link" ? "ssoLink" : "ssoLogin",
+    ...result,
+    userId,
+    providerId,
+    client,
+    detail: { subject: claims.subject, email: claims.email, ...detail },
+  });
+}
+
+async function deny(
+  tx: Transaction,
+  request: SsoRequest,
+  reason: SsoDenyReason,
+  userId: ActorId | null,
+  providerId?: IdentityProviderId | null,
+): Promise<SsoOutcome> {
+  await recordAttempt(
+    tx,
+    request,
+    { outcome: "denied" },
+    userId,
+    { reason },
+    providerId,
+  );
+  return { outcome: "denied", reason };
+}
+
+function noEvents(result: SsoOutcome): WriteWithEvents<SsoOutcome> {
+  return { result, events: [] };
+}
+
 async function apply(
   tx: Transaction,
-  initialDecision: Resolution,
+  decision: Resolution,
   request: SsoRequest,
 ): Promise<WriteWithEvents<SsoOutcome>> {
   const { provider, claims, client } = request;
-  let decision = initialDecision;
   const record = (
-    result: { outcome: "success"; actorId: ActorId } | { outcome: "denied" },
-    userId: ActorId | null,
+    result: { outcome: "success"; actorId: ActorId },
+    userId: ActorId,
     detail: Record<string, unknown>,
-    providerId: IdentityProviderId | null = provider.id,
-  ) =>
-    audit(tx, {
-      action: request.intent.kind === "link" ? "ssoLink" : "ssoLogin",
-      ...result,
-      userId,
-      providerId,
-      client,
-      detail: { subject: claims.subject, email: claims.email, ...detail },
-    });
+  ) => recordAttempt(tx, request, result, userId, detail);
   const link = async (
     userId: ActorId,
     signingIn: boolean,
@@ -229,49 +280,8 @@ async function apply(
     });
     return { outcome: "signed-in", userId, sessionId };
   };
-  const denied = async (
-    reason: SsoDenyReason,
-    userId: ActorId | null,
-    providerId?: IdentityProviderId | null,
-  ): Promise<SsoOutcome> => {
-    await record({ outcome: "denied" }, userId, { reason }, providerId);
-    return { outcome: "denied", reason };
-  };
-
-  const noEvents = (result: SsoOutcome): WriteWithEvents<SsoOutcome> => ({
-    result,
-    events: [],
-  });
-
-  if (decision.kind === "link-by-email") {
-    const [lockedProvider] = await tx
-      .select({ id: identityProvider.id })
-      .from(identityProvider)
-      .where(eq(identityProvider.id, provider.id))
-      .for("key share");
-    if (!lockedProvider) {
-      return noEvents(await denied("provider-disabled", decision.userId, null));
-    }
-  }
-  if (decision.kind === "known-identity" || decision.kind === "link-by-email") {
-    const { userId } = decision;
-    await lockUserAccount(tx, userId);
-    const account = await accountById(tx, userId);
-    if (
-      decision.kind === "link-by-email" &&
-      (await accountOfIdentity(tx, request))?.id === userId
-    ) {
-      decision = { kind: "known-identity", userId };
-    }
-    const refusal = account.breakGlass
-      ? "password-only"
-      : !account.active
-        ? "deactivated"
-        : decision.kind === "link-by-email" && account.role === "admin"
-          ? "link-from-settings"
-          : null;
-    if (refusal) return noEvents(await denied(refusal, userId));
-  }
+  const denied = (reason: SsoDenyReason, userId: ActorId | null) =>
+    deny(tx, request, reason, userId);
 
   switch (decision.kind) {
     case "deny":
@@ -328,24 +338,244 @@ async function apply(
   }
 }
 
+class AccountsChangedBeforeLock extends Error {
+  readonly observed: ObservedIdentity | null;
+
+  constructor(observed: ObservedIdentity | null) {
+    super("An account involved in the completion changed before its lock");
+    this.observed = observed;
+  }
+}
+
+class DeadlinePassed extends Error {
+  readonly what: "flow" | "session" | "invite";
+
+  constructor(what: "flow" | "session" | "invite") {
+    super(`The ${what} expired before the completion wrote access`);
+    this.what = what;
+  }
+}
+
+const completionAttempts = 3;
+
+type ObservedRows = {
+  identity: ObservedIdentity | null;
+  emailOwner: Account | null;
+  caller: Account | null;
+};
+
+async function observedRows(
+  tx: Transaction,
+  request: SsoRequest,
+): Promise<ObservedRows> {
+  const { intent, claims } = request;
+  return {
+    identity: await identityOf(tx, request),
+    emailOwner: await accountWithEmail(tx, claims.email),
+    caller:
+      intent.kind === "link" ? await accountById(tx, intent.userId) : null,
+  };
+}
+
+function accountsIn(rows: ObservedRows): Account[] {
+  return [rows.identity?.owner, rows.emailOwner, rows.caller].filter(
+    (account) => account != null,
+  );
+}
+
+function decide(
+  provider: Pick<Provider, "emailTrust" | "jit">,
+  claims: SsoClaims,
+  rows: ObservedRows,
+  pendingInvite: Awaited<ReturnType<typeof pendingInviteFor>>,
+): Resolution {
+  return resolveAccount({
+    intent: rows.caller
+      ? { kind: "link", caller: rows.caller }
+      : { kind: "sign-in" },
+    provider,
+    claims,
+    identityOwner: rows.identity?.owner ?? null,
+    emailOwner: rows.emailOwner,
+    pendingInvite,
+  });
+}
+
+function accountOf(decision: Resolution): ActorId | null {
+  return "userId" in decision ? decision.userId : null;
+}
+
+function targetOf(decision: Resolution): ActorId | null {
+  switch (decision.kind) {
+    case "known-identity":
+    case "link-by-email":
+    case "link-to-caller":
+      return decision.userId;
+    default:
+      return null;
+  }
+}
+
+function refusalFor(
+  account: Account,
+  decision: Resolution,
+): SsoDenyReason | null {
+  if (account.breakGlass) return "password-only";
+  if (!account.active) return "deactivated";
+  if (decision.kind === "link-by-email" && account.role === "admin") {
+    return "link-from-settings";
+  }
+  return null;
+}
+
+async function lockedDecision(
+  tx: Transaction,
+  first: Resolution,
+  current: Resolution,
+): Promise<Resolution> {
+  if (current.kind !== "deny") return current;
+  const target = targetOf(first);
+  const specific = target
+    ? refusalFor(await accountById(tx, target), first)
+    : null;
+  return specific
+    ? { kind: "deny", reason: specific, userId: target }
+    : current;
+}
+
+async function writeBeforeDeadlines(
+  tx: Transaction,
+  decision: Resolution,
+  request: SsoRequest,
+  sessionExpiry: Date | null,
+): Promise<WriteWithEvents<SsoOutcome>> {
+  return tx.transaction(async (savepoint) => {
+    const written = await apply(savepoint, decision, request);
+    if (
+      decision.kind === "accept-invite" &&
+      !(await inviteUnexpiredNow(savepoint, decision.inviteId))
+    ) {
+      throw new DeadlinePassed("invite");
+    }
+    if (sessionExpiry && !(await stillBefore(savepoint, sessionExpiry))) {
+      throw new DeadlinePassed("session");
+    }
+    if (
+      request.flowId !== null &&
+      !(await consumeFlow(savepoint, request.flowId, request.provider.id))
+    ) {
+      throw new DeadlinePassed("flow");
+    }
+    return written;
+  });
+}
+
+async function completeUnderLocks(
+  tx: Transaction,
+  request: SsoRequest,
+  carried: ObservedIdentity | null,
+): Promise<WriteWithEvents<SsoOutcome>> {
+  const { intent, claims } = request;
+  const startedBy = intent.kind === "link" ? intent.userId : null;
+  const spendFlow = async () => {
+    if (request.flowId !== null) {
+      await consumeFlow(tx, request.flowId, request.provider.id);
+    }
+  };
+  const refuse = async (
+    reason: SsoDenyReason,
+    userId: ActorId | null,
+    providerId?: IdentityProviderId | null,
+  ) => {
+    await spendFlow();
+    return noEvents(await deny(tx, request, reason, userId, providerId));
+  };
+  const seenProvider = await providerById(tx, request.provider.id);
+  const before = await observedRows(tx, request);
+  const observed = carried ?? before.identity;
+  const first = seenProvider
+    ? decide(
+        seenProvider,
+        claims,
+        before,
+        await pendingInviteFor(tx, claims.email),
+      )
+    : null;
+  const decidedFor = (first && accountOf(first)) ?? startedBy;
+  const provider = await holdProvider(tx, request.provider.id);
+  if (!first || !provider) {
+    return refuse("provider-disabled", decidedFor, null);
+  }
+  if (!provider.enabled) return refuse("provider-disabled", decidedFor);
+  if (bindingOf(provider).issuer !== request.provider.issuer) {
+    await spendFlow();
+    await recordAttempt(tx, request, { outcome: "denied" }, decidedFor, {
+      reason: "provider-changed",
+    });
+    return noEvents({ outcome: "provider-changed" });
+  }
+  const locked = [...new Set(accountsIn(before).map((account) => account.id))];
+  await lockUserAccounts(tx, locked, "share");
+  const sessionExpiry =
+    intent.kind === "link"
+      ? await holdSessionOf(tx, intent.sessionHash, intent.userId)
+      : null;
+  if (intent.kind === "link" && sessionExpiry === null) {
+    return refuse("session-changed", startedBy);
+  }
+  await lockIdentitySubject(tx, provider.id, claims.subject);
+  const after = await observedRows(tx, request);
+  if (observed && after.identity?.id !== observed.id) {
+    return refuse(
+      after.identity ? "identity-in-use" : "response-refused",
+      startedBy ?? observed.owner.id,
+    );
+  }
+  const unlocked = accountsIn(after).some(
+    (account) => !locked.includes(account.id),
+  );
+  if (unlocked) throw new AccountsChangedBeforeLock(observed ?? after.identity);
+  const current = decide(
+    provider,
+    claims,
+    after,
+    await pendingInviteFor(tx, claims.email, { lock: true }),
+  );
+  const decision = await lockedDecision(tx, first, current);
+  try {
+    return await writeBeforeDeadlines(tx, decision, request, sessionExpiry);
+  } catch (error) {
+    if (!(error instanceof DeadlinePassed)) throw error;
+    switch (error.what) {
+      case "flow":
+        return noEvents({ outcome: "flow-used" });
+      case "session":
+        return refuse("session-changed", startedBy);
+      case "invite":
+        return refuse("invite-required", null);
+    }
+  }
+}
+
 export async function completeSso(
   db: Database,
   request: SsoRequest,
+  onRetry: () => Promise<void> = async () => {},
 ): Promise<SsoOutcome> {
-  const { result } = await transactWithEvents(db, async (tx) => {
-    const intent: SsoIntent =
-      request.intent.kind === "link"
-        ? { kind: "link", caller: await accountById(tx, request.intent.userId) }
-        : { kind: "sign-in" };
-    const decision = resolveAccount({
-      intent,
-      provider: request.provider,
-      claims: request.claims,
-      identityOwner: await accountOfIdentity(tx, request),
-      emailOwner: await accountWithEmail(tx, request.claims.email),
-      pendingInvite: await pendingInviteFor(tx, request.claims.email),
-    });
-    return apply(tx, decision, request);
-  });
-  return result;
+  let observed: ObservedIdentity | null = null;
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      const { result } = await transactWithEvents(db, (tx) =>
+        completeUnderLocks(tx, request, observed),
+      );
+      return result;
+    } catch (error) {
+      const retry =
+        error instanceof AccountsChangedBeforeLock &&
+        attempt < completionAttempts;
+      if (!retry) throw error;
+      observed = error.observed;
+      await onRetry();
+    }
+  }
 }

@@ -6,6 +6,7 @@
   --color-hover: var(--hover);
   --color-tint: var(--tint);
   --color-line: var(--line);
+  --color-field-boundary: var(--field-boundary);
   --color-ink: var(--ink);
   --color-ink-muted: var(--ink-muted);
   --color-ink-faint: var(--ink-faint);
@@ -30,6 +31,7 @@
   --hover: oklch(0.955 0.002 286);
   --tint: #e6effc;
   --line: oklch(0.92 0.004 286);
+  --field-boundary: oklch(0.64 0.004 286);
   --ink: oklch(0.21 0.006 286);
   --ink-muted: oklch(0.48 0.014 286);
   --ink-faint: oklch(0.66 0.014 286);
@@ -50,6 +52,7 @@
     --hover: oklch(0.25 0.006 286);
     --tint: #1c2a3c;
     --line: oklch(0.29 0.006 286);
+    --field-boundary: oklch(0.52 0.006 286);
     --ink: oklch(0.96 0.002 286);
     --ink-muted: oklch(0.72 0.012 286);
     --ink-faint: oklch(0.56 0.014 286);
@@ -163,15 +166,60 @@
   }
 
   .md-editor {
-    @apply min-h-16 outline-none;
+    @apply min-h-16;
   }
 
   .md-editor .md-placeholder::before {
-    @apply pointer-events-none absolute text-ink-faint;
+    @apply pointer-events-none absolute text-ink-muted;
     content: attr(data-placeholder);
   }
 
   .md-editor .selectedCell {
     @apply bg-hover;
+  }
+}
+
+@custom-variant key-table-stacked {
+  @media (max-width: 767px) {
+    @slot;
+  }
+  @container (max-width: 40rem) {
+    @slot;
+  }
+}
+
+.key-table,
+.key-table tbody,
+.key-table tr,
+.key-table td {
+  @variant key-table-stacked {
+    display: block;
+    width: 100%;
+  }
+}
+
+.key-table thead {
+  @variant key-table-stacked {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+
+.key-table tr {
+  @variant key-table-stacked {
+    padding: 0.5rem 0;
+  }
+}
+
+.key-table td[data-label]::before {
+  @variant key-table-stacked {
+    content: attr(data-label) / "";
+    display: block;
+    color: var(--ink-muted);
+    font-size: 0.75rem;
   }
 }

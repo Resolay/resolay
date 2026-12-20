@@ -21,6 +21,7 @@ export const oauthFormFieldNameMaxLength = 128;
 export const oauthFormFieldValueMaxLength = 4096;
 export const oauthScopeMaxItems = 32;
 export const oauthScopeMaxLength = 128;
+export const oauthAuthorizationRequestMaxLength = 1280;
 
 const FormValue = z.string().max(oauthFormFieldValueMaxLength);
 
@@ -113,7 +114,7 @@ export const oauthTokenRoute = createRoute({
               "refresh_token",
             ]),
             scope: FormValue.optional().openapi({
-              description: `Separated by spaces or commas, up to ${oauthScopeMaxItems} entries of ${oauthScopeMaxLength} characters each. With \`client_credentials\`, required: the scopes to grant. An agent holds at most \`read\`, \`tasks:write\`, and \`comments:write\`. A token for a different set of scopes revokes the agent's earlier tokens. With \`refresh_token\`, optional: \`read\`, or \`read write\` when the grant has \`write\`, to narrow the new pair, never wider than the grant.`,
+              description: `Separated by spaces or commas, up to ${oauthScopeMaxItems} entries of ${oauthScopeMaxLength} characters each. With \`client_credentials\`, required: the scopes to grant. An agent holds at most \`read\`, \`tasks:write\`, and \`comments:write\`. A token for a different set of scopes revokes the agent's earlier tokens. With \`refresh_token\`, optional: \`read write\` when the grant has \`write\`, or \`read\`, which narrows the grant itself, so the new pair and every later refresh of it hold \`read\`; never wider than the grant.`,
               example: "read tasks:write comments:write",
             }),
             code: FormValue.optional().openapi({
@@ -145,11 +146,11 @@ export const oauthTokenRoute = createRoute({
   responses: {
     200: {
       description:
-        "For an agent's `client_credentials`, an access token, `rso_…`, valid for 30 days; an agent keeps at most 1,000 live tokens, and issuing one more revokes the least recently used. For a person's MCP client, an access token, `rso_…`, valid for 24 hours on the MCP endpoint of its grant only, and a refresh token. A refresh token works once; the earlier access token lives until it expires. A refresh whose answer was lost can be repeated with the same refresh token within 30 minutes of its first use, until the refresh token it issued is used, and the repeat replaces that pair.",
+        "For an agent's `client_credentials`, an access token, `rso_…`, valid for 30 days; an agent keeps at most 1,000 live tokens, and issuing one more revokes the least recently used. For a person's MCP client, an access token, `rso_…`, valid for 24 hours on the MCP endpoint of its grant only, and a refresh token. A refresh token works once; the earlier access token lives until it expires. A refresh whose answer was lost can be repeated with the same refresh token within 30 minutes of its first use, until the refresh token it issued is used, and the repeat replaces that pair. Presented by its client at any other time, a used refresh token ends the grant, with every code and token of it, and gets `invalid_grant`.",
       content: { "application/json": { schema: OAuthTokenResponse } },
     },
     400: oauthErrorResponse(
-      "`invalid_request` for a body that is not a form, a form that exceeds its parameter count, name, or value limits, a repeated parameter, both ways of client authentication, or a missing parameter. `unsupported_grant_type` for a grant the client does not have: an agent has `client_credentials`, a person's MCP client `authorization_code` and `refresh_token`. `invalid_scope` for a scope list that exceeds its entry count or length limits, an unknown scope, one that agents never hold, or one wider than the grant. `invalid_grant` for a code that is spent, expired, or issued to another client or redirect URI, a verifier that does not match the challenge, a refresh token that is unknown, another client's, older than 25 days, or already used, or a person who was deactivated. `invalid_target` for a `resource` that is not the grant's.",
+      "`invalid_request` for a body that is not a form, a form that exceeds its parameter count, name, or value limits, a repeated parameter, both ways of client authentication, or a missing parameter. `unsupported_grant_type` for a grant the client does not have: an agent has `client_credentials`, a person's MCP client `authorization_code` and `refresh_token`. `invalid_scope` for a scope list that exceeds its entry count or length limits, an unknown scope, one that agents never hold, or one wider than the grant. `invalid_grant` for a code that is spent, expired, or issued to another client or redirect URI, a verifier that does not match the challenge, a refresh token that is unknown, another client's, older than 25 days, or already used (which ends the grant when its own client presents it outside the repeat), or a person who was deactivated. `invalid_target` for a `resource` that is not the grant's.",
     ),
     401: unauthenticatedClientResponse,
     429: throttledClientResponse,
@@ -182,7 +183,7 @@ export const oauthRevokeRoute = createRoute({
   responses: {
     200: {
       description:
-        "The token is revoked when it is a live access token of the authenticated agent. For an MCP client, either token of one of its grants ends the whole grant, with every code and token of it. Any other token, revoked, expired, unknown, or another client's, changes nothing and gets the same answer.",
+        "For an agent, the token is revoked when it is a live access token of the authenticated agent; any other token, revoked, expired, unknown, or another agent's, changes nothing. For an MCP client, an access or refresh token of one of its grants ends the whole grant, with every code and token of it, also when that token itself has expired or been used; an unknown token, or another client's, changes nothing. Every case gets the same answer.",
     },
     400: oauthErrorResponse(
       "`invalid_request` for a body that is not a form, a form that exceeds its parameter count, name, or value limits, a repeated parameter, both ways of client authentication, or a missing `token`.",
@@ -284,6 +285,11 @@ export const authorizationServerMetadataRoute = createRoute({
   },
 });
 
+export const mcpClientGrantTypes = [
+  "authorization_code",
+  "refresh_token",
+] as const;
+
 export const OAuthClientRegistration = z
   .object({
     client_name: z.string().trim().min(1).max(200).openapi({
@@ -296,14 +302,29 @@ export const OAuthClientRegistration = z
       .max(20)
       .openapi({
         description:
-          "Each is `https`, `http` on `127.0.0.1`, `[::1]`, or `localhost` with any port, or a private-use scheme with a dot such as `com.example.app:/callback`, never with a fragment. The authorization request must name one of them exactly.",
+          "Each is `https`, `http` on `127.0.0.1`, `[::1]`, or `localhost` with any port, or a private-use scheme with a dot such as `com.example.app:/callback`, never with a fragment. The authorization request must name one of them exactly, except for the port of an `http` URI on a loopback host, which may differ.",
         example: ["http://127.0.0.1:33418/callback"],
       }),
     grant_types: z
-      .array(z.enum(["authorization_code", "refresh_token"]))
+      .array(z.enum(mcpClientGrantTypes))
+      .min(mcpClientGrantTypes.length)
+      .max(mcpClientGrantTypes.length)
+      .refine((types) => new Set(types).size === types.length)
+      .optional()
+      .openapi({
+        description:
+          "`authorization_code` and `refresh_token`, in any order, the grants every MCP client gets; absent means both. Any other list is `invalid_client_metadata`.",
+        uniqueItems: true,
+      }),
+    response_types: z
+      .array(z.literal("code"))
       .min(1)
-      .optional(),
-    response_types: z.array(z.literal("code")).min(1).optional(),
+      .max(1)
+      .optional()
+      .openapi({
+        description:
+          "`code`; absent means `code`. Any other list is `invalid_client_metadata`.",
+      }),
     token_endpoint_auth_method: z
       .enum(["none", "client_secret_basic", "client_secret_post"])
       .optional()
@@ -330,8 +351,12 @@ export const OAuthRegisteredClient = z
     }),
     client_name: z.string(),
     redirect_uris: z.array(z.string()),
-    grant_types: z.array(z.enum(["authorization_code", "refresh_token"])),
-    response_types: z.array(z.literal("code")),
+    grant_types: z.array(z.enum(mcpClientGrantTypes)).openapi({
+      description: "Always `authorization_code` and `refresh_token`.",
+    }),
+    response_types: z.array(z.literal("code")).openapi({
+      description: "Always `code`.",
+    }),
     token_endpoint_auth_method: z.enum([
       "none",
       "client_secret_basic",
@@ -367,7 +392,7 @@ export const oauthRegisterRoute = createRoute({
     },
     400: {
       description:
-        "`invalid_redirect_uri` for a missing or refused redirect URI, `invalid_client_metadata` for a body that is not JSON or any other field out of range.",
+        "`invalid_redirect_uri` for a missing or refused redirect URI, `invalid_client_metadata` for a body that is not JSON, `grant_types` other than `authorization_code` with `refresh_token`, `response_types` other than `code`, or any other field out of range.",
       content: { "application/json": { schema: OAuthRegistrationError } },
     },
     404: problemResponse("Client registration is off."),
@@ -385,8 +410,7 @@ function redirectToClient(description: string) {
 export const oauthAuthorizeRoute = createRoute({
   method: "get",
   path: "/oauth/authorize",
-  description:
-    "The authorization request of an MCP client's OAuth sign-in. A `client_id` that is an `https` URL with a path names a client ID metadata document, fetched only after the person signs in, through the outbound address rule, within 5 seconds and 64 KB, following no redirect, and kept for its `Cache-Control` max-age, at most 24 hours. Every answer carries `Content-Security-Policy: frame-ancestors 'none'`.",
+  description: `The authorization request of an MCP client's OAuth sign-in. Its path and query, percent-encoded, are at most ${oauthAuthorizationRequestMaxLength.toLocaleString("en-US")} characters, so that the request survives single sign-on as the page to return to. A \`client_id\` that is an \`https\` URL with a path names a client ID metadata document, fetched only after the person signs in, through the outbound address rule, within 5 seconds and 64 KB, following no redirect, and kept for its \`Cache-Control\` max-age less its \`Age\`, at most 24 hours. Every answer carries \`Content-Security-Policy: frame-ancestors 'none'\`.`,
   request: {
     query: z.object({
       response_type: z.literal("code"),
@@ -395,7 +419,8 @@ export const oauthAuthorizeRoute = createRoute({
           "A registered client's ID, or the `https` URL of the client's metadata document.",
       }),
       redirect_uri: z.string().openapi({
-        description: "One of the client's redirect URIs, compared exactly.",
+        description:
+          "One of the client's redirect URIs, compared exactly, except that the port of an `http` redirect URI on `127.0.0.1`, `[::1]`, or `localhost` may differ from the registered one (RFC 8252).",
       }),
       code_challenge: z.string().openapi({
         description: "The S256 PKCE challenge, 43 base64url characters.",
@@ -421,7 +446,7 @@ export const oauthAuthorizeRoute = createRoute({
       "Without a session, to `/sign-in?redirect=` and back here. With one, to the consent page `/oauth/consent?request=…`, or, when the person already holds a grant of this client on this resource with the same or wider scopes and `prompt` is not `consent`, straight to `redirect_uri` with `code`, `state`, and `iss`. Once the client and `redirect_uri` check out, an error redirects to `redirect_uri` with `error` (`invalid_target` for another `resource`, `invalid_scope` for another scope), `state`, and `iss`.",
     ),
     400: htmlPage(
-      "A page with a fixed explanation, never a redirect: the request is malformed, the client is unknown or its metadata document could not be read, or `redirect_uri` is not one of the client's.",
+      "A page with a fixed explanation, never a redirect: the request is malformed or too long, the client is unknown or its metadata document could not be read, or `redirect_uri` is not one of the client's.",
     ),
   },
 });
@@ -439,7 +464,7 @@ export const oauthDecisionRoute = createRoute({
           schema: z.object({
             request: FormValue.openapi({
               description:
-                "The sealed request from the consent page's URL, valid for 10 minutes and only for the person it was made for.",
+                "The sealed request from the consent page's URL, valid for 10 minutes and only in the sign-in it was made in.",
             }),
             decision: z.enum(["approve", "cancel"]),
             access: OAuthAccess.optional().openapi({
@@ -482,14 +507,18 @@ export type OAuthClientSummary = z.infer<typeof OAuthClientSummary>;
 export const OAuthConsent = z
   .object({
     client: OAuthClientSummary,
-    redirectHost: z.string().openapi({
+    redirectHost: z.string().nullable().openapi({
       description:
-        "The host the approval is sent to, or the scheme of a private-use redirect URI.",
+        "The host, and port when given, of the redirect URI the approval is sent to, or `null` when it names none, as in `com.example.app:/callback`.",
       example: "127.0.0.1:33418",
+    }),
+    redirectAppScheme: z.string().nullable().openapi({
+      description:
+        "The private-use scheme of the redirect URI, such as `com.example.app`, when the approval goes to whichever app on the device handles that scheme, or `null` for an `https` or `http` redirect URI.",
     }),
     loopbackRedirect: z.boolean().openapi({
       description:
-        "Whether the approval goes to this device: `127.0.0.1`, `[::1]`, or `localhost`.",
+        "Whether the approval goes to this device: the redirect URI's host is `127.0.0.1`, `[::1]`, or `localhost`, whatever its scheme.",
     }),
     account: z.object({ name: z.string(), email: z.string() }),
     resource: z.enum(mcpEndpoints),
@@ -524,7 +553,7 @@ export const getOAuthConsentRoute = createRoute({
     401: unauthenticatedResponse,
     403: sessionOnlyResponse,
     404: problemResponse(
-      "The sealed request is malformed, expired, made for another person, or its client is gone.",
+      "The sealed request is malformed, expired, made in another sign-in or for another person, or its client is gone.",
     ),
   },
 });

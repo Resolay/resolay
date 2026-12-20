@@ -92,7 +92,7 @@
     "file": "packages/schema/openapi.json",
     "id": "request-parameter-max-length-set",
     "at": "GET /api/v1/auth/sso/{slug}/callback",
-    "text": "for the `path` request parameter `slug`, the maxLength was set to `63` [792794cc351f]",
+    "text": "for the `path` request parameter `slug`, the maxLength was set to `63` [1c018db59d5a]",
     "reason": "The provider slug already allowed at most 63 characters. The limit makes the existing rule explicit."
   },
   {
@@ -108,7 +108,7 @@
     "file": "packages/schema/openapi.json",
     "id": "request-parameter-max-length-set",
     "at": "POST /api/v1/me/identities/{slug}/link",
-    "text": "for the `path` request parameter `slug`, the maxLength was set to `63` [c2fceffdc9ab]",
+    "text": "for the `path` request parameter `slug`, the maxLength was set to `63` [b451ca7fe352]",
     "reason": "The provider slug already allowed at most 63 characters. The limit makes the existing rule explicit."
   },
   {
@@ -172,7 +172,7 @@
     "file": "packages/schema/openapi.json",
     "id": "request-property-max-length-set",
     "at": "POST /oauth/revoke",
-    "text": "the `client_id` request property's maxLength was set to `4096` [841e3f2ea53b]",
+    "text": "the `client_id` request property's maxLength was set to `4096` [0616fcc68908]",
     "reason": "The form value limit leaves room for issued client IDs and bounds the decoded parameter."
   },
   {
@@ -180,7 +180,7 @@
     "file": "packages/schema/openapi.json",
     "id": "request-property-max-length-set",
     "at": "POST /oauth/revoke",
-    "text": "the `client_secret` request property's maxLength was set to `4096` [841e3f2ea53b]",
+    "text": "the `client_secret` request property's maxLength was set to `4096` [0616fcc68908]",
     "reason": "The form value limit leaves room for issued client secrets and bounds the decoded parameter."
   },
   {
@@ -188,7 +188,7 @@
     "file": "packages/schema/openapi.json",
     "id": "request-property-max-length-set",
     "at": "POST /oauth/revoke",
-    "text": "the `token` request property's maxLength was set to `4096` [841e3f2ea53b]",
+    "text": "the `token` request property's maxLength was set to `4096` [0616fcc68908]",
     "reason": "The form value limit leaves room for issued access tokens and bounds the decoded parameter."
   },
   {
@@ -196,7 +196,7 @@
     "file": "packages/schema/openapi.json",
     "id": "request-property-max-length-set",
     "at": "POST /oauth/revoke",
-    "text": "the `token_type_hint` request property's maxLength was set to `4096` [841e3f2ea53b]",
+    "text": "the `token_type_hint` request property's maxLength was set to `4096` [0616fcc68908]",
     "reason": "Resolay ignores the token type hint. The limit bounds the decoded parameter."
   },
   {
@@ -204,7 +204,7 @@
     "file": "packages/schema/openapi.json",
     "id": "request-property-max-length-set",
     "at": "POST /oauth/token",
-    "text": "the `client_id` request property's maxLength was set to `4096` [bfd6dc4c936d]",
+    "text": "the `client_id` request property's maxLength was set to `4096` [c1ccc2674dce]",
     "reason": "The form value limit leaves room for issued client IDs and bounds the decoded parameter."
   },
   {
@@ -212,7 +212,7 @@
     "file": "packages/schema/openapi.json",
     "id": "request-property-max-length-set",
     "at": "POST /oauth/token",
-    "text": "the `client_secret` request property's maxLength was set to `4096` [bfd6dc4c936d]",
+    "text": "the `client_secret` request property's maxLength was set to `4096` [c1ccc2674dce]",
     "reason": "The form value limit leaves room for issued client secrets and bounds the decoded parameter."
   },
   {
@@ -220,7 +220,7 @@
     "file": "packages/schema/openapi.json",
     "id": "request-property-max-length-set",
     "at": "POST /oauth/token",
-    "text": "the `scope` request property's maxLength was set to `4096` [bfd6dc4c936d]",
+    "text": "the `scope` request property's maxLength was set to `4096` [c1ccc2674dce]",
     "reason": "The limit bounds the decoded scope list and leaves room for the scopes an agent can hold."
   },
   {

@@ -3,10 +3,19 @@ import { signedInApi } from "./api.ts";
 import { authMarkThemes, expectAuthMark, lookOf } from "./auth-mark.ts";
 import { authenticatorFor } from "./authenticator.ts";
 import { resetTwoFactorFromTheShell } from "./break-glass.ts";
-import { admin, setupToken, workspaceName } from "./instance.ts";
+import {
+  admin,
+  setupToken,
+  workspaceName,
+  workspaceSetupLock,
+} from "./instance.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, type Locator, type Page, test } from "./test.ts";
+import { unrecorded } from "./unrecorded.ts";
 import { openWorkspaceMenu } from "./workspace-menu.ts";
+
+test.use(unrecorded);
+test.describe.configure({ lock: workspaceSetupLock });
 
 for (const theme of authMarkThemes) {
   test(`the first-run setup page shows the favicon's Keystone mark ${lookOf(theme)} in the ${theme.colorScheme} theme, named Resolay for assistive technology`, async ({

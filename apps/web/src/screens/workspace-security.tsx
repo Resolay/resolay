@@ -77,7 +77,7 @@ function IdentityProviders() {
       <LoginMethods />
       <Section title="Connected identity providers">
         {providers.length === 0 ? (
-          <p className="text-[13px] text-ink-faint">No identity providers.</p>
+          <p className="text-[13px] text-ink-muted">No identity providers.</p>
         ) : (
           providers.map((provider) => (
             <ProviderCard
@@ -557,7 +557,7 @@ function RedirectUri({
           value={value ?? ""}
           placeholder="Enter a valid slug to see the redirect URI."
           aria-describedby={hint === undefined ? undefined : hintId}
-          className="h-9 min-w-0 flex-1 rounded-md border border-line bg-hover/60 px-2.5 font-mono text-xs text-ink placeholder:font-sans placeholder:text-ink-faint"
+          className="h-9 min-w-0 flex-1 rounded-md border border-field-boundary bg-hover/60 px-2.5 font-mono text-xs text-ink placeholder:font-sans placeholder:text-ink-muted"
         />
         {value === null ? null : <CopyButton label={copyLabel} value={value} />}
       </div>

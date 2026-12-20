@@ -1,7 +1,13 @@
-import { type McpEndpoint, mcpEndpoints, OAuthAccess } from "@resolay/schema";
+import {
+  type McpEndpoint,
+  mcpEndpoints,
+  OAuthAccess,
+  oauthAuthorizationRequestMaxLength,
+} from "@resolay/schema";
 import { z } from "zod";
 import { open, type SecretKey, seal } from "../../secret-box.ts";
-import { sha256 } from "../secrets.ts";
+import { sameHash, sha256 } from "../secrets.ts";
+import { sessionHashOf } from "../sessions.ts";
 import { type Access, accessOn, parseScope } from "./access.ts";
 import { type ClientRef, clientRefOf } from "./clients.ts";
 import { resourceOf } from "./metadata.ts";
@@ -20,6 +26,7 @@ type GrantRequest = { endpoint: McpEndpoint; access: Access };
 
 const PendingAuthorization = z.object({
   userId: z.string(),
+  sessionHash: z.string(),
   clientId: z.string(),
   redirectUri: z.string(),
   codeChallenge: z.string(),
@@ -30,11 +37,25 @@ const PendingAuthorization = z.object({
 
 export type PendingAuthorization = z.infer<typeof PendingAuthorization>;
 
+export type SignedIn = Pick<PendingAuthorization, "userId" | "sessionHash">;
+
+export function signedInAs(userId: string, sessionId: string): SignedIn {
+  return { userId, sessionHash: sessionHashOf(sessionId) };
+}
+
+export function madeIn(
+  pending: PendingAuthorization,
+  session: SignedIn,
+): boolean {
+  return (
+    pending.userId === session.userId &&
+    pending.sessionHash === session.sessionHash
+  );
+}
+
 const SealedConsent = PendingAuthorization.extend({ expiresAt: z.number() });
 
 export const consentLifetimeMinutes = 10;
-
-const maxStateLength = 2048;
 
 const s256Challenge = /^[A-Za-z0-9_-]{43}$/;
 
@@ -55,11 +76,17 @@ const parameterNames = [
 type ParameterName = (typeof parameterNames)[number];
 
 export function parseAuthorizationRequest(
-  query: URLSearchParams,
+  url: URL,
 ): AuthorizationRequest | null {
+  if (
+    url.pathname.length + url.search.length >
+    oauthAuthorizationRequestMaxLength
+  ) {
+    return null;
+  }
   const values = new Map<ParameterName, string>();
   for (const name of parameterNames) {
-    const given = query.getAll(name).filter((value) => value !== "");
+    const given = url.searchParams.getAll(name).filter((value) => value !== "");
     if (given.length > 1) return null;
     if (given[0] !== undefined) values.set(name, given[0]);
   }
@@ -72,8 +99,7 @@ export function parseAuthorizationRequest(
     values.get("code_challenge_method") !== "S256" ||
     !s256Challenge.test(codeChallenge) ||
     client === null ||
-    redirectUri === undefined ||
-    (state?.length ?? 0) > maxStateLength
+    redirectUri === undefined
   ) {
     return null;
   }
@@ -117,7 +143,10 @@ export function verifiesChallenge(
 ): boolean {
   return (
     codeVerifierPattern.test(verifier) &&
-    sha256(verifier).toString("base64url") === challenge
+    sameHash(
+      Buffer.from(sha256(verifier).toString("base64url")),
+      Buffer.from(challenge),
+    )
   );
 }
 

@@ -6,6 +6,7 @@ import {
   type McpEndpoint,
   OAuthError,
   OAuthTokenResponse,
+  oauthAuthorizationRequestMaxLength,
   Project,
   type ProjectRole,
   User,
@@ -310,6 +311,30 @@ export async function oauthToken(
     expiresAt: sql`now() + make_interval(secs => ${accessTokenLifetimeSeconds})`,
   });
   return { kind: "token", secret, grantId: grant.id, clientId };
+}
+
+export async function longestAuthorizationRequest({
+  pool,
+}: Pick<Workspace, "pool">): Promise<string> {
+  const clientId = randomBytes(16).toString("hex");
+  const redirectUri = "http://127.0.0.1/callback";
+  await database(pool)
+    .insert(oauthClient)
+    .values({
+      id: clientId,
+      name: "Test client",
+      redirectUris: [redirectUri],
+      authMethod: "none",
+    });
+  const path = `/oauth/authorize?${new URLSearchParams({
+    response_type: "code",
+    client_id: clientId,
+    redirect_uri: redirectUri,
+    code_challenge: randomBytes(32).toString("base64url"),
+    code_challenge_method: "S256",
+    state: "",
+  })}`;
+  return `${path}${"\\".repeat(oauthAuthorizationRequestMaxLength - path.length)}`;
 }
 
 export async function personalToken(

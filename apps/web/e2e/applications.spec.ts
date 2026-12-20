@@ -9,15 +9,28 @@ import {
   setProjectMemberRoute,
   updateTaskRoute,
 } from "@resolay/schema";
+import { moveFocusTo } from "./acceptance/keyboard.ts";
 import { agentApi, signedInApi } from "./api.ts";
 import { admin } from "./instance.ts";
+import {
+  cellsOf,
+  expectExplicitRoles,
+  keyRows,
+  namedRevokeFor,
+  onThePage,
+  rowShowing,
+  showsPrefix,
+  stacked,
+} from "./key-tables.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, type Locator, type Page, test } from "./test.ts";
+import { unrecorded } from "./unrecorded.ts";
 import { openSettings } from "./workspace-menu.ts";
 
 test.use({
+  ...unrecorded,
   locale: "en-US",
   timezoneId: "UTC",
   permissions: ["clipboard-read", "clipboard-write"],
@@ -69,9 +82,17 @@ test("an admin opens Administration > Applications after API, and creating an ag
   );
   const clientId = await copied(page, shown, "Copy client ID");
   const clientSecret = await copied(page, shown, "Copy client secret");
-  expect(clientSecret).toMatch(/^rss_\w+$/);
+  expect(
+    /^rss_\w+$/.test(clientSecret),
+    "the copied text is a client secret",
+  ).toBe(true);
   await expect(shown).toContainText(clientId);
-  await expect(shown).toContainText(clientSecret);
+  await expect
+    .poll(
+      async () => ((await shown.textContent()) ?? "").includes(clientSecret),
+      { message: "the shown secret is the copied one" },
+    )
+    .toBe(true);
   await expect(
     page
       .getByRole("list", { name: "Agents" })
@@ -84,7 +105,10 @@ test("an admin opens Administration > Applications after API, and creating an ag
   await expect(
     page.getByRole("region", { name: "New agent" }).getByRole("status"),
   ).toHaveCount(0);
-  await expect(page.getByText(clientSecret)).toHaveCount(0);
+  expect(
+    await onThePage(page, clientSecret),
+    "the reloaded page shows no secret",
+  ).toBe(false);
   await page.getByRole("link", { name: coder.displayName }).click();
   await expect(
     page.getByRole("heading", { name: coder.displayName, level: 1 }),
@@ -93,7 +117,10 @@ test("an admin opens Administration > Applications after API, and creating an ag
   await expect(page.getByRole("region", { name: "Client ID" })).toContainText(
     clientId,
   );
-  await expect(page.getByText(clientSecret)).toHaveCount(0);
+  expect(
+    await onThePage(page, clientSecret),
+    "the agent's page shows no secret",
+  ).toBe(false);
 });
 
 async function newAgent(name: string) {
@@ -137,8 +164,14 @@ test("rotating the secret revokes every listed token and the old secret stops wo
     clientSecret: await copied(page, shown, "Copy client secret"),
   };
   expect(rotated.clientId).toBe(agent.clientId);
-  expect(rotated.clientSecret).toMatch(/^rss_\w+$/);
-  expect(rotated.clientSecret).not.toBe(agent.clientSecret);
+  expect(
+    /^rss_\w+$/.test(rotated.clientSecret),
+    "the copied text is a client secret",
+  ).toBe(true);
+  expect(
+    rotated.clientSecret === agent.clientSecret,
+    "the rotated secret is the old one",
+  ).toBe(false);
   await expect(tokens.getByText("No access tokens.")).toBeVisible();
   await expect(asAgent.request(meRoute)).rejects.toMatchObject({
     status: 401,
@@ -159,13 +192,23 @@ test("revoking a token removes it from the list and the token stops authenticati
   await signIn(page, admin);
   await page.goto(`/settings/applications/${agent.id}`);
   const tokens = page.getByRole("region", { name: "Access tokens" });
+  const rows = keyRows(tokens.getByRole("table"));
   await expect(tokens.getByRole("button", revokeButtons)).toHaveCount(2);
 
-  await tokens
-    .getByRole("button", { name: `Revoke ${issued.prefix}`, exact: true })
-    .click();
+  const revoke = (await rowShowing(rows, issued.prefix)).getByRole(
+    "button",
+    revokeButtons,
+  );
+  expect(
+    await namedRevokeFor(revoke, issued.prefix),
+    "Revoke is named for its token",
+  ).toBe(true);
+  await revoke.click();
   await expect(tokens.getByRole("button", revokeButtons)).toHaveCount(1);
-  await expect(tokens.getByText(issued.prefix)).toHaveCount(0);
+  expect(
+    await onThePage(page, issued.prefix),
+    "the revoked token's prefix is gone",
+  ).toBe(false);
   await expect(first.request(meRoute)).rejects.toMatchObject({ status: 401 });
   await second.request(meRoute);
 });
@@ -176,7 +219,7 @@ const time = new Intl.DateTimeFormat("en-US", {
   timeZone: "UTC",
 });
 
-test("an agent's access token list shows prefix, scopes, created, expires and last used, and scrolls inside its own box at 390 pixels", async ({
+test("an agent's access token list shows prefix, scopes, created, expires and last used, and at 390 pixels stacks inside its own box without scrolling sideways", async ({
   page,
 }) => {
   const { api, agent } = await newAgent("Lister");
@@ -203,21 +246,21 @@ test("an agent's access token list shows prefix, scopes, created, expires and la
     "Last used",
     "Actions",
   ]);
+  const rows = keyRows(table);
+  await expect(rows).toHaveCount(listed.length);
   const shown = (at: string) => time.format(new Date(at));
   for (const token of listed) {
-    await expect(
-      table
-        .getByRole("row")
-        .filter({ hasText: token.prefix })
-        .getByRole("cell"),
-    ).toHaveText([
-      `${token.prefix}…`,
-      "read",
-      shown(token.createdAt),
-      shown(token.expiresAt),
-      token.lastUsedAt === null ? "Not yet" : shown(token.lastUsedAt),
-      "Revoke",
-    ]);
+    const row = await rowShowing(rows, token.prefix);
+    await expect
+      .poll(() => cellsOf(row, token.prefix))
+      .toEqual([
+        "its prefix",
+        "read",
+        shown(token.createdAt),
+        shown(token.expiresAt),
+        token.lastUsedAt === null ? "Not yet" : shown(token.lastUsedAt),
+        "Revoke",
+      ]);
   }
 
   await page.setViewportSize({ width: 390, height: 844 });
@@ -232,20 +275,102 @@ test("an agent's access token list shows prefix, scopes, created, expires and la
   await expect
     .poll(() =>
       table.evaluate((element) => {
-        const scrollingContainer = element.parentElement;
-        const overflowX =
-          scrollingContainer?.ownerDocument.defaultView?.getComputedStyle(
-            scrollingContainer,
-          ).overflowX;
-        return (
-          scrollingContainer !== null &&
-          scrollingContainer.scrollWidth > scrollingContainer.clientWidth &&
-          (overflowX === "auto" || overflowX === "scroll")
-        );
+        const container = element.parentElement;
+        return {
+          stacked:
+            container?.ownerDocument.defaultView?.getComputedStyle(element)
+              .display === "block",
+          fits:
+            container !== null &&
+            container.scrollWidth <= container.clientWidth,
+        };
       }),
     )
-    .toBe(true);
+    .toEqual({ stacked: true, fits: true });
 });
+
+for (const width of [390, 720]) {
+  test(`at ${width} pixels wide an agent's access token table exposes its rows and cells, and each token's Revoke shows whole, enabled and named for its token, and revokes it from the keyboard`, async ({
+    page,
+  }) => {
+    const { api, agent } = await newAgent("Stacker");
+    await agentApi(agent, "read");
+    await agentApi(agent, "read");
+    const listed = await api.requestAll(listAgentTokensRoute, {
+      params: { id: agent.id },
+    });
+    expect(listed).toHaveLength(2);
+    await page.setViewportSize({ width, height: 844 });
+    await signIn(page, admin);
+    await page.goto(`/settings/applications/${agent.id}`);
+    const table = page
+      .getByRole("region", { name: "Access tokens" })
+      .getByRole("table");
+    await expect(table.getByRole("columnheader")).toHaveText([
+      "Prefix",
+      "Scopes",
+      "Created",
+      "Expires",
+      "Last used",
+      "Actions",
+    ]);
+    await expect(table.getByRole("row")).toHaveCount(listed.length + 1);
+    expect(await stacked(table), "the table stacks below 768 pixels").toBe(
+      true,
+    );
+    await expectExplicitRoles(table, { rows: listed.length, columns: 6 });
+    expect(
+      await table.evaluate((element) => {
+        const box = element.parentElement;
+        return box !== null && box.scrollWidth <= box.clientWidth;
+      }),
+      "the table fits without scrolling sideways",
+    ).toBe(true);
+
+    const rows = keyRows(table);
+    for (const token of listed) {
+      const row = await rowShowing(rows, token.prefix);
+      await expect(row.getByRole("cell")).toHaveCount(6);
+      await expect(
+        row.getByRole("cell", { name: /^rso_[0-9A-Za-z]{8}…$/ }),
+        "the cell's accessible name leaves out its visual column label",
+      ).toHaveCount(1);
+      const revoke = row.getByRole("button", revokeButtons);
+      expect(
+        await namedRevokeFor(revoke, token.prefix),
+        "Revoke is named for its token",
+      ).toBe(true);
+      await expect(revoke).toBeEnabled();
+      await revoke.scrollIntoViewIfNeeded();
+      await expect(revoke).toBeInViewport({ ratio: 1 });
+    }
+
+    const [revoked, kept] = listed;
+    if (revoked === undefined || kept === undefined) {
+      throw new Error("The agent holds two tokens");
+    }
+    await page.evaluate("window.scrollTo(0, 0)");
+    await moveFocusTo(
+      page,
+      "Tab",
+      (await rowShowing(rows, revoked.prefix)).getByRole(
+        "button",
+        revokeButtons,
+      ),
+    );
+    await page.keyboard.press("Enter");
+    await expect
+      .poll(() => showsPrefix(rows, revoked.prefix), {
+        message: "the revoked token's row is gone",
+      })
+      .toBe(false);
+    await expect(rows).toHaveCount(1);
+    expect(
+      await showsPrefix(rows, kept.prefix),
+      "the other token's row stays",
+    ).toBe(true);
+  });
+}
 
 test("setting an agent's webhook URL shows its signing secret once", async ({
   page,

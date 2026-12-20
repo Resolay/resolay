@@ -12,7 +12,8 @@ export type PresentedRefresh = {
 export type RefreshTransition =
   | { kind: "refuse" }
   | { kind: "rotate" }
-  | { kind: "replace-successor"; successor: Buffer };
+  | { kind: "replace-successor"; successor: Buffer }
+  | { kind: "end-grant" };
 
 export function refreshTransition(
   presented: PresentedRefresh | null,
@@ -33,5 +34,5 @@ export function refreshTransition(
   if (at.getTime() <= retryEndsAt && successor && successor.usedAt === null) {
     return { kind: "replace-successor", successor: successor.hash };
   }
-  return { kind: "refuse" };
+  return { kind: "end-grant" };
 }

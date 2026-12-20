@@ -6,14 +6,20 @@ import type {
   OAuthTokens,
 } from "@modelcontextprotocol/sdk/shared/auth.js";
 import {
+  ActorId,
+  Handle,
   type McpEndpoint,
   OAuthConsent,
   type OAuthError,
   OAuthRegisteredClient,
+  oauthAuthorizationRequestMaxLength,
 } from "@resolay/schema";
 import { describe, expect, onTestFinished, test } from "vitest";
+import { endAccessOf } from "../src/auth/sessions.ts";
 import { accessTokenPrefix } from "../src/auth/tokens.ts";
-import { database } from "../src/db/client.ts";
+import { database, type Transaction } from "../src/db/client.ts";
+import { deactivateActor } from "../src/db/deactivation.ts";
+import { lockUserAccount } from "../src/db/locks.ts";
 import { pruneExpired } from "../src/events/dispatcher.ts";
 import { parseEgressAllow } from "../src/events/egress.ts";
 import {
@@ -21,13 +27,16 @@ import {
   type Credentials,
   send,
   sendForm,
+  session,
   type TestApp,
 } from "./client.ts";
+import { requestDuringChange } from "./during-lock.ts";
 import {
   addAgentCreatedBy,
   agentToken,
   basicAuthorization,
   createProject,
+  memberPassword,
   oauthRefused,
   requestToken,
   setMember,
@@ -35,7 +44,7 @@ import {
   type Workspace,
 } from "./fixtures.ts";
 import { trustLoopbackCertificate } from "./loopback-tls.ts";
-import { whoamiOver } from "./mcp-client.ts";
+import { postMcp, toolCall, whoamiOver } from "./mcp-client.ts";
 import {
   approvedCode,
   authorize,
@@ -99,6 +108,47 @@ function refusalPage(response: Response, status = 400) {
   expect(response.headers.get("content-security-policy")).toBe(frameAncestors);
 }
 
+async function endedByReuse(
+  workspace: Workspace,
+  app: TestApp,
+  personId: string,
+  client: Registered,
+  pairs: { access_token: string; refresh_token: string }[],
+) {
+  for (const table of [
+    "oauth_grant",
+    "oauth_code",
+    "oauth_refresh_token",
+    "api_token WHERE grant_id IS NOT NULL",
+  ]) {
+    expect(await count(workspace, table), table).toBe(0);
+  }
+  for (const pair of pairs) {
+    expect((await whoami(app, "/mcp", pair.access_token)).status).toBe(401);
+    oauthRefused(
+      await refresh(app, client.client_id, pair.refresh_token),
+      400,
+      "invalid_grant",
+    );
+  }
+  expect(
+    await rows(
+      workspace,
+      "SELECT actor_id, user_id, detail FROM auth_audit WHERE action = 'oauthRevoke'",
+    ),
+  ).toEqual([
+    {
+      actor_id: personId,
+      user_id: personId,
+      detail: {
+        clientId: client.client_id,
+        scopes: ["read", "write"],
+        reason: "refresh-reuse",
+      },
+    },
+  ]);
+}
+
 describe("client registration", () => {
   test("with registration on, a public client registers with no secret and a client with a secret gets an rss_ secret once, stored only as its hash", async () => {
     const { workspace, app } = await team();
@@ -115,7 +165,6 @@ describe("client registration", () => {
     for (const method of ["client_secret_basic", "client_secret_post"]) {
       const secret = await register(app, {
         token_endpoint_auth_method: method,
-        grant_types: ["authorization_code"],
         logo_uri: "https://client.example.test/logo.png",
       });
       expect(secret.status).toBe(201);
@@ -125,7 +174,7 @@ describe("client registration", () => {
         client_secret_expires_at: 0,
         client_name: "Test client",
         redirect_uris: [redirectUri],
-        grant_types: ["authorization_code"],
+        grant_types: ["authorization_code", "refresh_token"],
         response_types: ["code"],
         token_endpoint_auth_method: method,
       });
@@ -195,6 +244,53 @@ describe("client registration", () => {
     ]);
   });
 
+  test("grant_types authorization_code with refresh_token in either order, or absent, and response_types code, or absent, register a client whose answer names both grants and code", async () => {
+    const { app } = await team();
+    for (const fields of [
+      {},
+      { grant_types: ["authorization_code", "refresh_token"] },
+      {
+        grant_types: ["refresh_token", "authorization_code"],
+        response_types: ["code"],
+      },
+    ]) {
+      const sent = await register(app, fields);
+      expect(sent.status, JSON.stringify(fields)).toBe(201);
+      expect(sent.body).toMatchObject({
+        grant_types: ["authorization_code", "refresh_token"],
+        response_types: ["code"],
+      });
+    }
+  });
+
+  test.each([
+    { grant_types: ["authorization_code"] },
+    { grant_types: ["refresh_token"] },
+    { grant_types: ["authorization_code", "authorization_code"] },
+    {
+      grant_types: [
+        "authorization_code",
+        "refresh_token",
+        "client_credentials",
+      ],
+    },
+    { grant_types: [] },
+    { response_types: ["token"] },
+    { response_types: ["code", "code"] },
+    { response_types: [] },
+  ])(
+    "a registration with %o is refused with invalid_client_metadata and stores no client",
+    async (fields) => {
+      const { workspace, app } = await team();
+      const sent = await register(app, fields);
+      expect([sent.status, (sent.body as OAuthError).error]).toEqual([
+        400,
+        "invalid_client_metadata",
+      ]);
+      expect(await count(workspace, "oauth_client")).toBe(0);
+    },
+  );
+
   test("with registration off, POST /oauth/register answers 404 and stores no client", async () => {
     const { workspace } = await team();
     const sent = await register(workspace.app);
@@ -246,16 +342,17 @@ describe("the authorization request", () => {
     },
   );
 
-  test("an unknown client, or a redirect URI the client did not register exactly, shows the error page with fixed text and never redirects", async () => {
+  test("an unknown client, or a redirect URI the client did not register, shows the error page with fixed text and never redirects", async () => {
     const { workspace, app, mia } = await team();
     const client = await registered(app);
     const { challenge } = pkce();
     for (const fields of [
       { client_id: "0".repeat(32) },
-      { redirect_uri: "http://127.0.0.1:33419/callback" },
+      { redirect_uri: "http://127.0.0.1:33419/elsewhere" },
       { redirect_uri: "http://127.0.0.1:33418/callback/" },
       { redirect_uri: "http://127.0.0.1:33418/callback?next=1" },
       { redirect_uri: "http://localhost:33418/callback" },
+      { redirect_uri: "https://127.0.0.1:33418/callback" },
       { redirect_uri: "https://attacker.example.test/callback" },
     ]) {
       const response = await authorize(
@@ -264,9 +361,63 @@ describe("the authorization request", () => {
         authorizeQuery(client.client_id, challenge, fields),
       );
       refusalPage(response);
-      expect(await response.text()).not.toMatch(/attacker|33419|Test client/);
+      expect(await response.text()).not.toMatch(
+        /attacker|elsewhere|Test client/,
+      );
     }
     expect(await count(workspace, "oauth_grant")).toBe(0);
+  });
+
+  test("an http redirect URI on a loopback host matches with any port, and only the port is free: http://127.0.0.1/cb accepts http://127.0.0.1:53111/cb, whose code is exchanged only with that same URI, and refuses another path or host, while an https URI's port must match", async () => {
+    const { workspace, app, mia } = await team();
+    const client = OAuthRegisteredClient.parse(
+      (
+        await register(app, {
+          redirect_uris: [
+            "http://127.0.0.1/cb",
+            "https://app.example.test:8443/cb",
+          ],
+        })
+      ).body,
+    );
+    const requested = "http://127.0.0.1:53111/cb";
+    const first = await approvedCode(app, mia.credentials, client.client_id, {
+      redirect_uri: requested,
+    });
+    expect(`${first.back.origin}${first.back.pathname}`).toBe(requested);
+    oauthRefused(
+      await exchange(app, client.client_id, first.code, first.verifier, {
+        redirect_uri: "http://127.0.0.1:53112/cb",
+      }),
+      400,
+      "invalid_grant",
+    );
+    const second = await approvedCode(app, mia.credentials, client.client_id, {
+      redirect_uri: requested,
+    });
+    issued(
+      await exchange(app, client.client_id, second.code, second.verifier, {
+        redirect_uri: requested,
+      }),
+    );
+    const grants = await count(workspace, "oauth_grant");
+    const { challenge } = pkce();
+    for (const refused of [
+      "http://127.0.0.1:53111/other",
+      "http://localhost:53111/cb",
+      "https://app.example.test:8444/cb",
+    ]) {
+      refusalPage(
+        await authorize(
+          app,
+          mia.credentials,
+          authorizeQuery(client.client_id, challenge, {
+            redirect_uri: refused,
+          }),
+        ),
+      );
+    }
+    expect(await count(workspace, "oauth_grant")).toBe(grants);
   });
 
   test("once the client and redirect URI check out, a resource that is not an MCP endpoint redirects with invalid_target and an unknown scope with invalid_scope, each with state and iss", async () => {
@@ -296,36 +447,38 @@ describe("the authorization request", () => {
     expect(await count(workspace, "oauth_grant")).toBe(0);
   });
 
-  test("a request whose sealed consent would not fit in one form value redirects with invalid_request before the consent page, and a long state that fits reaches it", async () => {
+  test("a request whose path and query exceed 1,280 characters shows the error page before and after sign-in and never redirects, and one of 1,280 characters reaches the consent page and is approved", async () => {
     const { workspace, app, mia } = await team();
     const client = await registered(app);
-    const { challenge } = pkce();
-    const tooLong = locationOf(
-      await authorize(
+    const { challenge, verifier } = pkce();
+    const query = authorizeQuery(client.client_id, challenge, { state: "" });
+    const room =
+      oauthAuthorizationRequestMaxLength - `/oauth/authorize?${query}`.length;
+    const longest = `${query}${"\\".repeat(room)}`;
+    for (const as of [{ kind: "anonymous" } as const, mia.credentials]) {
+      refusalPage(await authorize(app, as, `${longest}\\`));
+    }
+    const consent = locationOf(await authorize(app, mia.credentials, longest));
+    expect(consent.pathname).toBe("/oauth/consent");
+    const back = locationOf(
+      await decide(app, mia.credentials, {
+        request: consent.searchParams.get("request") ?? "",
+        decision: "approve",
+        access: "full",
+      }),
+    );
+    expect(back.searchParams.get("state")).toBe(
+      new URLSearchParams(longest).get("state"),
+    );
+    issued(
+      await exchange(
         app,
-        mia.credentials,
-        authorizeQuery(client.client_id, challenge, {
-          state: "é".repeat(2048),
-        }),
+        client.client_id,
+        back.searchParams.get("code") ?? "",
+        verifier,
       ),
     );
-    expect(`${tooLong.origin}${tooLong.pathname}`).toBe(redirectUri);
-    expect([...tooLong.searchParams]).toEqual([
-      ["error", "invalid_request"],
-      ["state", "é".repeat(2048)],
-      ["iss", issuer],
-    ]);
-    const fits = locationOf(
-      await authorize(
-        app,
-        mia.credentials,
-        authorizeQuery(client.client_id, challenge, {
-          state: "s".repeat(1024),
-        }),
-      ),
-    );
-    expect(fits.pathname).toBe("/oauth/consent");
-    expect(await count(workspace, "oauth_grant")).toBe(0);
+    expect(await count(workspace, "oauth_grant")).toBe(1);
   });
 
   test("every redirect to the client carries iss: a code after approval, a code when consent is skipped, access_denied on cancel, and an error", async () => {
@@ -438,11 +591,56 @@ describe("the consent page and the decision", () => {
       expect(OAuthConsent.parse(sent.body)).toEqual({
         client: { id: client.client_id, name: "Test client", host: null },
         redirectHost: "127.0.0.1:33418",
+        redirectAppScheme: null,
         loopbackRedirect: true,
         account: { name: "mia", email: "mia@example.test" },
         ...asked,
       });
     }
+  });
+
+  test("the consent API names where the approval goes: a loopback host under any scheme is loopback, and a private-use redirect URI names its app scheme, with its authority as the host when it has one", async () => {
+    const { app, mia } = await team();
+    const cases = [
+      ["https://localhost:8443/cb", "localhost:8443", null, true],
+      ["http://127.0.0.1/cb", "127.0.0.1", null, true],
+      ["http://[::1]/cb", "[::1]", null, true],
+      ["https://client.example.test/cb", "client.example.test", null, false],
+      [
+        "com.example.app://callback.example.test/cb",
+        "callback.example.test",
+        "com.example.app",
+        false,
+      ],
+      ["com.example.app:/cb", null, "com.example.app", false],
+    ] as const;
+    const client = await registered(app, "none", {
+      redirect_uris: cases.map(([uri]) => uri),
+    });
+    const described = [];
+    for (const [uri] of cases) {
+      const { request } = await consentRequest(
+        app,
+        mia.credentials,
+        client.client_id,
+        { redirect_uri: uri },
+      );
+      const sent = await send(
+        app,
+        "GET",
+        `/api/v1/oauth/consent?request=${encodeURIComponent(request)}`,
+        { as: mia.credentials },
+      );
+      expect(sent.status).toBe(200);
+      const consent = OAuthConsent.parse(sent.body);
+      described.push([
+        uri,
+        consent.redirectHost,
+        consent.redirectAppScheme,
+        consent.loopbackRedirect,
+      ]);
+    }
+    expect(described).toEqual(cases);
   });
 
   test("another person's sealed request is refused: the consent API answers 404 and the decision shows the error page and grants nothing", async () => {
@@ -464,6 +662,119 @@ describe("the consent page and the decision", () => {
       await decide(app, workspace.admin, { request, decision: "approve" }),
     );
     expect(await count(workspace, "oauth_grant")).toBe(0);
+  });
+
+  test("a sealed request made in another sign-in of the same person is refused: the consent API answers 404, Approve and Cancel show the error page, and nothing is granted", async () => {
+    const { workspace, app, mia } = await team();
+    const client = await registered(app);
+    const { request } = await consentRequest(
+      app,
+      mia.credentials,
+      client.client_id,
+    );
+    const otherSignIn = session(
+      await send(app, "POST", "/api/v1/auth/login", {
+        body: { email: "mia@example.test", password: memberPassword },
+      }),
+    );
+    const consentFor = (as: Credentials) =>
+      send(
+        app,
+        "GET",
+        `/api/v1/oauth/consent?request=${encodeURIComponent(request)}`,
+        { as },
+      );
+    expect((await consentFor(otherSignIn)).status).toBe(404);
+    for (const decision of ["approve", "cancel"]) {
+      refusalPage(
+        await decide(app, otherSignIn, { request, decision, access: "full" }),
+      );
+    }
+    expect(await count(workspace, "oauth_grant")).toBe(0);
+    expect((await consentFor(mia.credentials)).status).toBe(200);
+  });
+
+  const accountChanges = [
+    {
+      change: "a deactivation",
+      apply: (tx: Transaction, userId: string) =>
+        deactivateActor(tx, {
+          id: ActorId.parse(userId),
+          kind: "human",
+          handle: Handle.parse("mia"),
+        }),
+    },
+    {
+      change: "a password reset that ends the person's sessions",
+      apply: (tx: Transaction, userId: string) => endAccessOf(tx, userId),
+    },
+  ];
+
+  const issuances = [
+    {
+      path: "Approve",
+      prepare: async (app: TestApp, as: Credentials, clientId: string) => {
+        const { request } = await consentRequest(app, as, clientId);
+        return async () =>
+          decide(app, as, { request, decision: "approve", access: "full" });
+      },
+    },
+    {
+      path: "an authorization request that skips the consent page",
+      prepare: async (app: TestApp, as: Credentials, clientId: string) => {
+        await signedIn(app, as, clientId);
+        const { challenge } = pkce();
+        return async () =>
+          authorize(app, as, authorizeQuery(clientId, challenge));
+      },
+    },
+  ];
+
+  test.each(
+    accountChanges.flatMap((change) =>
+      issuances.map((issuance) => ({ ...change, ...issuance })),
+    ),
+  )(
+    "$change that commits while $path waits for the account lock wins: it shows the signed-out page and leaves no grant and no code",
+    async ({ apply, prepare }) => {
+      const { workspace, app, mia } = await team();
+      const client = await registered(app);
+      const request = await prepare(app, mia.credentials, client.client_id);
+      const response = await requestDuringChange(workspace, {
+        lock: (tx) => lockUserAccount(tx, mia.id, "change"),
+        request,
+        beforeCommit: (tx) => apply(tx, mia.id),
+      });
+      refusalPage(response, 401);
+      expect(await count(workspace, "oauth_grant")).toBe(0);
+      expect(await count(workspace, "oauth_code")).toBe(0);
+    },
+  );
+
+  test("an authorization request that would skip the consent page sends the person to it instead, issuing no code, when the grant it relied on is revoked while it waits for the account lock", async () => {
+    const { workspace, app, mia } = await team();
+    const client = await registered(app);
+    const tokens = await signedIn(app, mia.credentials, client.client_id);
+    const { challenge } = pkce();
+    const response = await requestDuringChange(workspace, {
+      lock: (tx) => lockUserAccount(tx, mia.id, "change"),
+      request: async () =>
+        authorize(
+          app,
+          mia.credentials,
+          authorizeQuery(client.client_id, challenge),
+        ),
+      beforeCommit: async () => {
+        const revoked = await sendForm(app, "/oauth/revoke", {
+          token: tokens.refresh_token,
+          client_id: client.client_id,
+        });
+        expect(revoked.status).toBe(200);
+      },
+    });
+    expect(locationOf(response).pathname).toBe("/oauth/consent");
+    expect(await count(workspace, "oauth_grant")).toBe(0);
+    expect(await count(workspace, "oauth_code")).toBe(0);
   });
 
   test("POST /oauth/authorize with a foreign or missing Origin answers 403 with the error page and grants nothing", async () => {
@@ -725,7 +1036,7 @@ describe("an authorization end to end", () => {
       document: (url: string) => ({
         client_id: url,
         client_name: "Test client",
-        redirect_uris: ["http://127.0.0.1:1/callback"],
+        redirect_uris: ["http://127.0.0.1:1/elsewhere"],
       }),
       egress: undefined,
     },
@@ -763,6 +1074,109 @@ describe("an authorization end to end", () => {
       );
       expect(await count(workspace, "oauth_grant")).toBe(0);
       expect(document.received).toHaveLength(egress === "" ? 0 : 1);
+    },
+  );
+
+  test("Approve and Cancel fetch a metadata document again once it expired, and when its new version drops the redirect URI both show the error page, never redirect, and grant nothing", async () => {
+    const { workspace, app, mia } = await team();
+    const document = await startReceiver(trustLoopbackCertificate());
+    const version = (redirectUris: string[]) => ({
+      status: 200,
+      headers: {
+        "content-type": "application/json",
+        "cache-control": "max-age=3600",
+      },
+      body: JSON.stringify({
+        client_id: document.url,
+        client_name: "Test client",
+        redirect_uris: redirectUris,
+      }),
+    });
+    const elsewhere = "http://127.0.0.1:33418/elsewhere";
+    document.respondWith([
+      version([redirectUri]),
+      version([elsewhere]),
+      version([elsewhere]),
+    ]);
+    const { request } = await consentRequest(
+      app,
+      mia.credentials,
+      document.url,
+    );
+    for (const decision of ["cancel", "approve"]) {
+      await workspace.pool.query(
+        "UPDATE oauth_client SET metadata_expires_at = now() - interval '1 second'",
+      );
+      refusalPage(
+        await decide(app, mia.credentials, {
+          request,
+          decision,
+          access: "full",
+        }),
+      );
+    }
+    expect(document.received).toHaveLength(3);
+    expect(await count(workspace, "oauth_grant")).toBe(0);
+    expect(await count(workspace, "oauth_code")).toBe(0);
+  });
+
+  test("Approve and Cancel show the error page and never redirect once the registered client is gone", async () => {
+    const { workspace, app, mia } = await team();
+    const client = await registered(app);
+    const { request } = await consentRequest(
+      app,
+      mia.credentials,
+      client.client_id,
+    );
+    await workspace.pool.query("DELETE FROM oauth_client WHERE id = $1", [
+      client.client_id,
+    ]);
+    for (const decision of ["approve", "cancel"]) {
+      refusalPage(
+        await decide(app, mia.credentials, {
+          request,
+          decision,
+          access: "full",
+        }),
+      );
+    }
+    expect(await count(workspace, "oauth_grant")).toBe(0);
+  });
+
+  test.each([
+    { cacheControl: "max-age=3600", age: "3500", seconds: 100 },
+    { cacheControl: "max-age=3600", age: "3600", seconds: 0 },
+    { cacheControl: "max-age=3600", age: "4000", seconds: 0 },
+    { cacheControl: "max-age=3600", age: null, seconds: 3600 },
+    { cacheControl: "max-age=3600", age: "soon", seconds: 0 },
+    { cacheControl: "max-age=172800", age: "100", seconds: 86400 },
+  ])(
+    "a metadata document answered with Cache-Control $cacheControl and Age $age is kept for $seconds seconds: its max-age less its Age, at most 24 hours",
+    async ({ cacheControl, age, seconds }) => {
+      const { workspace, app, mia } = await team();
+      const document = await startReceiver(trustLoopbackCertificate());
+      document.respondWith([
+        {
+          status: 200,
+          headers: {
+            "content-type": "application/json",
+            "cache-control": cacheControl,
+            ...(age === null ? {} : { age }),
+          },
+          body: JSON.stringify({
+            client_id: document.url,
+            client_name: "Test client",
+            redirect_uris: [redirectUri],
+          }),
+        },
+      ]);
+      await consentRequest(app, mia.credentials, document.url);
+      expect(
+        await rows(
+          workspace,
+          "SELECT extract(epoch FROM metadata_expires_at - created_at)::int AS seconds FROM oauth_client",
+        ),
+      ).toEqual([{ seconds }]);
     },
   );
 });
@@ -989,7 +1403,7 @@ describe("the refresh chain", () => {
     issued(await refresh(app, client.client_id, retried.refresh_token));
   });
 
-  test("the used refresh token is refused more than 30 minutes after its first use, and nothing changes", async () => {
+  test("the used refresh token presented by its client more than 30 minutes after its first use ends the grant: invalid_grant, every pair of the grant stops working, and oauthRevoke records refresh-reuse", async () => {
     const { workspace, app, mia } = await team();
     const client = await registered(app);
     const first = await signedIn(app, mia.credentials, client.client_id);
@@ -1004,12 +1418,11 @@ describe("the refresh chain", () => {
       400,
       "invalid_grant",
     );
-    expect((await whoami(app, "/mcp", next.access_token)).status).toBe(200);
-    issued(await refresh(app, client.client_id, next.refresh_token));
+    await endedByReuse(workspace, app, mia.id, client, [first, next]);
   });
 
-  test("the used refresh token is refused once its successor has been used, and the newest pair keeps working", async () => {
-    const { app, mia } = await team();
+  test("the used refresh token presented by its client once its successor has been used ends the grant: invalid_grant, the newest pair stops working, and oauthRevoke records refresh-reuse", async () => {
+    const { workspace, app, mia } = await team();
     const client = await registered(app);
     const first = await signedIn(app, mia.credentials, client.client_id);
     const second = issued(
@@ -1023,8 +1436,38 @@ describe("the refresh chain", () => {
       400,
       "invalid_grant",
     );
+    await endedByReuse(workspace, app, mia.id, client, [first, second, third]);
+  });
+
+  test("a used refresh token presented by another client, or by its own once past its 25 days, gets invalid_grant and changes nothing", async () => {
+    const { workspace, app, mia } = await team();
+    const client = await registered(app);
+    const other = await registered(app);
+    const first = await signedIn(app, mia.credentials, client.client_id);
+    const second = issued(
+      await refresh(app, client.client_id, first.refresh_token),
+    );
+    const third = issued(
+      await refresh(app, client.client_id, second.refresh_token),
+    );
+    oauthRefused(
+      await refresh(app, other.client_id, first.refresh_token),
+      400,
+      "invalid_grant",
+    );
+    await workspace.pool.query(
+      "UPDATE oauth_refresh_token SET expires_at = now() - interval '1 second' WHERE used_at IS NOT NULL",
+    );
+    oauthRefused(
+      await refresh(app, client.client_id, first.refresh_token),
+      400,
+      "invalid_grant",
+    );
     expect((await whoami(app, "/mcp", third.access_token)).status).toBe(200);
     issued(await refresh(app, client.client_id, third.refresh_token));
+    expect(
+      await count(workspace, "auth_audit WHERE action = 'oauthRevoke'"),
+    ).toBe(0);
   });
 
   test("a refresh token unused for 25 days is refused", async () => {
@@ -1041,7 +1484,7 @@ describe("the refresh chain", () => {
     );
   });
 
-  test("a refresh token is refused to another client and to an unknown one, and scope on a refresh narrows the pair but never widens the grant", async () => {
+  test("a refresh token is refused to another client and to an unknown one, and nothing changes", async () => {
     const { app, mia } = await team();
     const client = await registered(app);
     const other = await registered(app);
@@ -1056,29 +1499,56 @@ describe("the refresh chain", () => {
       400,
       "invalid_grant",
     );
+    expect(
+      issued(await refresh(app, client.client_id, full.refresh_token)).scope,
+    ).toBe("read write");
+  });
+
+  test("scope on a refresh narrows the grant itself: later refreshes of the chain, a repeat within 30 minutes included, stay read without scope and get invalid_scope for read write", async () => {
+    const { workspace, app, mia, project } = await team();
+    const client = await registered(app);
+    const full = await signedIn(app, mia.credentials, client.client_id);
     const narrowed = issued(
       await refresh(app, client.client_id, full.refresh_token, {
         scope: "read",
       }),
     );
     expect(narrowed.scope).toBe("read");
-    const read = await signedIn(
-      app,
-      mia.credentials,
-      client.client_id,
-      { scope: "read" },
-      "read",
-    );
     oauthRefused(
-      await refresh(app, client.client_id, read.refresh_token, {
+      await refresh(app, client.client_id, full.refresh_token, {
         scope: "read write",
       }),
       400,
       "invalid_scope",
     );
-    expect(
-      issued(await refresh(app, client.client_id, read.refresh_token)).scope,
-    ).toBe("read");
+    const repeated = issued(
+      await refresh(app, client.client_id, full.refresh_token),
+    );
+    expect(repeated.scope).toBe("read");
+    oauthRefused(
+      await refresh(app, client.client_id, repeated.refresh_token, {
+        scope: "read write",
+      }),
+      400,
+      "invalid_scope",
+    );
+    const next = issued(
+      await refresh(app, client.client_id, repeated.refresh_token),
+    );
+    expect(next.scope).toBe("read");
+    expect(await rows(workspace, "SELECT scopes FROM oauth_grant")).toEqual([
+      { scopes: ["read"] },
+    ]);
+    const write = await postMcp(
+      app,
+      "/mcp",
+      { kind: "token", secret: next.access_token },
+      toolCall("save_task", { projectId: project.id, title: "Parse" }),
+    );
+    expect(write.status).toBe(403);
+    expect(write.headers.get("www-authenticate")).toMatch(
+      /^Bearer error="insufficient_scope"/,
+    );
   });
 
   test("a read-only grant's token reads over /mcp, and a write tool there gets 403 insufficient_scope", async () => {
@@ -1175,6 +1645,51 @@ describe("revocation and deactivation", () => {
     },
   );
 
+  test("revoking an expired access token of a grant whose refresh token is live ends the grant: the refresh token stops working", async () => {
+    const { workspace, app, mia } = await team();
+    const client = await registered(app);
+    const tokens = await signedIn(app, mia.credentials, client.client_id);
+    await workspace.pool.query(
+      "UPDATE api_token SET expires_at = now() - interval '1 second' WHERE grant_id IS NOT NULL",
+    );
+    expect((await whoami(app, "/mcp", tokens.access_token)).status).toBe(401);
+    const revoked = await sendForm(app, "/oauth/revoke", {
+      token: tokens.access_token,
+      client_id: client.client_id,
+    });
+    expect(revoked.status).toBe(200);
+    oauthRefused(
+      await refresh(app, client.client_id, tokens.refresh_token),
+      400,
+      "invalid_grant",
+    );
+    expect(await count(workspace, "oauth_grant")).toBe(0);
+    expect(
+      await count(workspace, "auth_audit WHERE action = 'oauthRevoke'"),
+    ).toBe(1);
+  });
+
+  test("revoking a used refresh token ends its grant: the pair that replaced it stops working", async () => {
+    const { workspace, app, mia } = await team();
+    const client = await registered(app);
+    const first = await signedIn(app, mia.credentials, client.client_id);
+    const next = issued(
+      await refresh(app, client.client_id, first.refresh_token),
+    );
+    const revoked = await sendForm(app, "/oauth/revoke", {
+      token: first.refresh_token,
+      client_id: client.client_id,
+    });
+    expect(revoked.status).toBe(200);
+    expect((await whoami(app, "/mcp", next.access_token)).status).toBe(401);
+    oauthRefused(
+      await refresh(app, client.client_id, next.refresh_token),
+      400,
+      "invalid_grant",
+    );
+    expect(await count(workspace, "oauth_grant")).toBe(0);
+  });
+
   test("revoking another client's token or an unknown token answers 200 and changes nothing", async () => {
     const { workspace, app, mia } = await team();
     const client = await registered(app);
@@ -1188,6 +1703,7 @@ describe("revocation and deactivation", () => {
       expect(sent.status).toBe(200);
     }
     expect((await whoami(app, "/mcp", tokens.access_token)).status).toBe(200);
+    issued(await refresh(app, client.client_id, tokens.refresh_token));
     expect(
       await count(workspace, "auth_audit WHERE action = 'oauthRevoke'"),
     ).toBe(0);

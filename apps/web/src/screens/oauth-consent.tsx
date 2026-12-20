@@ -5,6 +5,7 @@ import { Link } from "@tanstack/react-router";
 import { useId } from "react";
 import { oauthConsentQuery } from "../api.ts";
 import { accessChoices } from "../oauth-access.ts";
+import { approvalDestination } from "../oauth-consent.ts";
 import { AuthCard } from "../ui/auth-card.tsx";
 import { Button } from "../ui/button.tsx";
 import { ErrorAlert } from "../ui/form-alert.tsx";
@@ -66,7 +67,7 @@ function Consent({
           {consent.client.host ?? "registered"}
         </dd>
         <dt className="text-ink-muted">Approval goes to</dt>
-        <dd className="min-w-0 break-all">{consent.redirectHost}</dd>
+        <dd className="min-w-0 break-all">{approvalDestination(consent)}</dd>
         <dt className="text-ink-muted">Account</dt>
         <dd className="grid min-w-0 break-all">
           <span>{consent.account.name}</span>
@@ -138,7 +139,7 @@ function UnusableRequest() {
   return (
     <AuthCard
       title="This sign-in request does not work"
-      description="It expired, was made for another account, or is incomplete. Start connecting again from the app."
+      description="It expired, was made in another sign-in or for another account, or is incomplete. Start connecting again from the app."
     >
       <Link to="/" className="font-medium text-ink underline">
         Go to Resolay

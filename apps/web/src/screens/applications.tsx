@@ -26,6 +26,7 @@ import { Button } from "../ui/button.tsx";
 import { CopyButton } from "../ui/copy-button.tsx";
 import { Dialog, DialogContent, DialogTrigger } from "../ui/dialog.tsx";
 import { ErrorAlert } from "../ui/form-alert.tsx";
+import { KeyActionCell, KeyCell, KeyRow, KeyTable } from "../ui/key-table.tsx";
 import { row, rows, Section } from "../ui/section.tsx";
 import { ShownOnce } from "../ui/shown-once.tsx";
 import { TextField } from "../ui/text-field.tsx";
@@ -95,7 +96,7 @@ function Applications() {
           in the projects it joins.
         </p>
         {agents.length === 0 ? (
-          <p className="text-[13px] text-ink-faint">No agents.</p>
+          <p className="text-[13px] text-ink-muted">No agents.</p>
         ) : (
           <ul aria-label="Agents" className={rows}>
             {agents.map((agent) => (
@@ -316,8 +317,6 @@ function ClientSecretShownOnce({
   );
 }
 
-const cell = "px-3 py-1.5 font-normal";
-
 function Tokens({ agent }: { agent: Agent }) {
   const { data: tokens } = useSuspenseQuery(agentTokensQuery(agent.id));
   const revoke = useInvalidatingWrite(
@@ -328,64 +327,47 @@ function Tokens({ agent }: { agent: Agent }) {
   return (
     <Section title="Access tokens">
       {tokens.length === 0 ? (
-        <p className="text-[13px] text-ink-faint">No access tokens.</p>
+        <p className="text-[13px] text-ink-muted">No access tokens.</p>
       ) : (
-        <div className={`${rows} overflow-x-auto`}>
-          <table className="w-full whitespace-nowrap text-left text-[13px]">
-            <thead className="text-xs text-ink-muted">
-              <tr className="border-line border-b">
-                <th className={cell}>Prefix</th>
-                <th className={cell}>Scopes</th>
-                <th className={cell}>Created</th>
-                <th className={cell}>Expires</th>
-                <th className={cell}>Last used</th>
-                <th className={cell}>
-                  <span className="sr-only">Actions</span>
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {tokens.map((token) => (
-                <tr
-                  key={token.id}
-                  className="border-line border-b last:border-b-0"
+        <KeyTable
+          columns={["Prefix", "Scopes", "Created", "Expires", "Last used"]}
+        >
+          {tokens.map((token) => (
+            <KeyRow key={token.id}>
+              <KeyCell column="Prefix">
+                <code className="font-mono text-xs text-ink-muted">
+                  {token.prefix}…
+                </code>
+              </KeyCell>
+              <KeyCell column="Scopes" className="text-ink-muted">
+                {token.scopes.join(", ")}
+              </KeyCell>
+              <KeyCell column="Created">
+                <When at={token.createdAt} />
+              </KeyCell>
+              <KeyCell column="Expires">
+                <When at={token.expiresAt} />
+              </KeyCell>
+              <KeyCell column="Last used">
+                {token.lastUsedAt === null ? (
+                  <span className="text-xs text-ink-muted">Not yet</span>
+                ) : (
+                  <When at={token.lastUsedAt} />
+                )}
+              </KeyCell>
+              <KeyActionCell>
+                <Button
+                  variant="ghost"
+                  aria-label={`Revoke ${token.prefix}`}
+                  disabled={revoke.isPending}
+                  onClick={() => revoke.mutate(token.id)}
                 >
-                  <td className={cell}>
-                    <code className="font-mono text-xs text-ink-muted">
-                      {token.prefix}…
-                    </code>
-                  </td>
-                  <td className={`${cell} whitespace-normal text-ink-muted`}>
-                    {token.scopes.join(", ")}
-                  </td>
-                  <td className={cell}>
-                    <When at={token.createdAt} />
-                  </td>
-                  <td className={cell}>
-                    <When at={token.expiresAt} />
-                  </td>
-                  <td className={cell}>
-                    {token.lastUsedAt === null ? (
-                      <span className="text-xs text-ink-faint">Not yet</span>
-                    ) : (
-                      <When at={token.lastUsedAt} />
-                    )}
-                  </td>
-                  <td className={`${cell} text-right`}>
-                    <Button
-                      variant="ghost"
-                      aria-label={`Revoke ${token.prefix}`}
-                      disabled={revoke.isPending}
-                      onClick={() => revoke.mutate(token.id)}
-                    >
-                      Revoke
-                    </Button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+                  Revoke
+                </Button>
+              </KeyActionCell>
+            </KeyRow>
+          ))}
+        </KeyTable>
       )}
       <ErrorAlert error={revoke.error} />
     </Section>

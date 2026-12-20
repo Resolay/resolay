@@ -545,6 +545,59 @@ describe("request rate limits", () => {
   );
 
   test(
+    "/oauth/register counts against the address whether it carries no credential, a valid session, or a valid personal token, and each answers 429 rate-limited once the address is over",
+    slow,
+    async () => {
+      const workspace = await limitedWorkspace();
+      const app = appFor(workspace, {
+        now: workspace.now,
+        trustedProxies: parseTrustedProxies(proxy),
+        oauthClientRegistration: true,
+      });
+      const address = "203.0.113.42";
+      const ada = await personWithTwoTokens(workspace, "ada");
+      const callers: Credentials[] = [
+        { kind: "anonymous" },
+        ada.session,
+        ada.first,
+      ];
+      const register = (as: Credentials) =>
+        send(app, "POST", "/oauth/register", {
+          as,
+          ...via(address),
+          body: {
+            client_name: "Test client",
+            redirect_uris: ["http://127.0.0.1:33418/callback"],
+          },
+        });
+      const admitted = [];
+      for (const as of callers) {
+        const sent = await register(as);
+        admitted.push([sent.status, requestHeaders(sent).remaining]);
+      }
+      expect(admitted).toEqual([
+        [201, "599"],
+        [201, "598"],
+        [201, "597"],
+      ]);
+      const levels = await bucketLevels(workspace);
+      expect(levels).toContainEqual({ key: `ip:${address}/32`, level: 3 });
+      expect(levels.map(({ key }) => key)).not.toContain(`actor:${ada.id}`);
+
+      await spendRequests(workspace, addressBucket(address), 597);
+      for (const as of callers) {
+        const over = await register(as);
+        refused(over, "rate-limited");
+        expect(over.headers.get("retry-after")).toBe("6");
+      }
+      const { rows } = await workspace.pool.query(
+        "SELECT count(*)::int AS count FROM oauth_client",
+      );
+      expect(rows).toEqual([{ count: 3 }]);
+    },
+  );
+
+  test(
     "a burst of concurrent requests on one nearly full bucket never lets more through than the limit, and every refused one says 0 remaining and at least one second to wait",
     slow,
     async () => {

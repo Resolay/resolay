@@ -8,14 +8,13 @@ import {
 import type { Context } from "hono";
 import { z } from "zod";
 import { audit } from "../auth/audit.ts";
+import type { SsoFlowId } from "../auth/sso/flows.ts";
+import type { ProviderBinding } from "../auth/sso/providers.ts";
 import type { SsoClaims } from "../auth/sso/resolve.ts";
-import {
-  completeSso,
-  type FlowIntent,
-  type SsoProvider,
-} from "../auth/sso/sign-in.ts";
+import { completeSso, type FlowIntent } from "../auth/sso/sign-in.ts";
 import type { AppDependencies } from "./app.ts";
 import { type AppEnv, clientInfo, setSessionCookie } from "./caller.ts";
+import { problem } from "./problem.ts";
 
 export const ReturnPath = z.string().brand<"ReturnPath">();
 export type ReturnPath = z.infer<typeof ReturnPath>;
@@ -38,6 +37,7 @@ export type SsoAttempt =
       slug: ProviderSlug;
       userId: ActorId;
       session: "held" | "changed";
+      sessionHash: string;
     };
 
 export function ssoCompletion({
@@ -98,16 +98,28 @@ export function ssoCompletion({
   const complete = async (
     c: Context<AppEnv>,
     attempt: SsoAttempt,
-    provider: SsoProvider,
+    provider: ProviderBinding,
+    flowId: SsoFlowId | null,
     claims: SsoClaims,
   ) => {
     const result = await completeSso(db, {
       provider,
+      flowId,
       claims,
       intent: attempt,
       client: clientInfo(c),
     });
     switch (result.outcome) {
+      case "flow-used":
+        return problem(c, "sso-flow-missing");
+      case "provider-changed":
+        if (flowId === null) {
+          return showRefusal(c, attempt, "response-refused");
+        }
+        return problem(c, "sso-flow-missing", {
+          detail:
+            "The identity provider's issuer changed after this sign-in or link started. Start again.",
+        });
       case "denied":
         return showRefusal(c, attempt, result.reason);
       case "linked":

@@ -50,6 +50,9 @@ import { type AccessGate, startAccessGate } from "./access-gate.ts";
 import { authenticatorFor } from "./authenticator.ts";
 import { serverEntry } from "./instance.ts";
 import { type Instance, startInstance } from "./start-instance.ts";
+import { unrecorded } from "./unrecorded.ts";
+
+test.use(unrecorded);
 
 const repository = fileURLToPath(new URL("../../../", import.meta.url));
 const script = join(repository, "scripts/authentik-checklist.ts");

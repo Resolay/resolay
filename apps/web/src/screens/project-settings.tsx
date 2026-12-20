@@ -162,7 +162,7 @@ function NameAndKey({ project }: { project: Project }) {
         working.
       </p>
       <form
-        className="grid grid-cols-[minmax(0,1fr)_12rem] items-start gap-x-2 gap-y-3"
+        className="grid grid-cols-1 items-start md:grid-cols-[minmax(0,1fr)_12rem] gap-x-2 gap-y-3"
         onSubmit={(event) => {
           event.preventDefault();
           update.mutate(new FormData(event.currentTarget));
@@ -193,12 +193,12 @@ function NameAndKey({ project }: { project: Project }) {
               : errors.get("/key")
           }
         />
-        <div className="col-span-2">
+        <div className="md:col-span-2">
           <Button type="submit" variant="primary" disabled={update.isPending}>
             Save
           </Button>
         </div>
-        <div className="col-span-2">
+        <div className="md:col-span-2">
           <ErrorAlert error={keyTaken ? null : update.error} />
         </div>
       </form>
@@ -246,7 +246,7 @@ function Members({ project }: { project: Project }) {
                   role: event.currentTarget.value as ProjectRole,
                 })
               }
-              className="h-8 rounded-md border border-line bg-surface px-2"
+              className="h-8 rounded-md border border-field-boundary bg-surface px-2"
             >
               {Object.entries(roleLabels).map(([value, label]) => (
                 <option key={value} value={value}>
@@ -296,7 +296,7 @@ function AddMember({
   }
   return (
     <form
-      className="grid grid-cols-[minmax(0,1fr)_10rem_auto] items-end gap-2"
+      className="grid grid-cols-1 items-end md:grid-cols-[minmax(0,1fr)_10rem_auto] gap-2"
       onSubmit={(event) => {
         event.preventDefault();
         add.mutate(new FormData(event.currentTarget));
@@ -322,7 +322,7 @@ function AddMember({
       <Button type="submit" variant="primary" disabled={add.isPending}>
         Add
       </Button>
-      <div className="col-span-3">
+      <div className="md:col-span-3">
         <ErrorAlert error={add.error} />
       </div>
     </form>
@@ -433,7 +433,7 @@ function Statuses({ project }: { project: Project }) {
           type="color"
           value={pickedColor ?? defaultStatusColors[newType]}
           onChange={(event) => setPickedColor(event.target.value)}
-          className="h-9 w-full rounded-md border border-line bg-surface px-1"
+          className="h-9 w-full rounded-md border border-field-boundary bg-surface px-1"
         />
         <Button type="submit" variant="primary" disabled={create.isPending}>
           Add
@@ -551,7 +551,7 @@ function Labels({ project }: { project: Project }) {
                   : groupName.get(label.groupId)}
               </span>
               {label.projectId === null ? (
-                <span className="text-xs text-ink-faint">Workspace</span>
+                <span className="text-xs text-ink-muted">Workspace</span>
               ) : (
                 <Button
                   variant="ghost"
@@ -596,7 +596,7 @@ function Labels({ project }: { project: Project }) {
           name="color"
           type="color"
           defaultValue="#5e6ad2"
-          className="h-9 w-full rounded-md border border-line bg-surface px-1"
+          className="h-9 w-full rounded-md border border-field-boundary bg-surface px-1"
         />
         <Button
           type="submit"

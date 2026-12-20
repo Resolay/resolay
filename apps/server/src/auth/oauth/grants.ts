@@ -6,6 +6,7 @@ import {
   type Queryable,
   type Transaction,
 } from "../../db/client.ts";
+import { lockUserAccount } from "../../db/locks.ts";
 import {
   actor,
   apiToken,
@@ -16,14 +17,14 @@ import {
 } from "../../db/schema.ts";
 import { audit } from "../audit.ts";
 import { randomBase62, sha256 } from "../secrets.ts";
-import type { ClientInfo } from "../sessions.ts";
+import { type ClientInfo, holdSessionOf } from "../sessions.ts";
 import {
   freshToken,
   newRefreshToken,
   type RefreshToken,
   type TokenSecret,
 } from "../tokens.ts";
-import { type Access, grantScopesOf, tokenScopesOf } from "./access.ts";
+import { type Access, grantScopesOf, tokenScopesOf, within } from "./access.ts";
 import {
   consentLifetimeMinutes,
   type PendingAuthorization,
@@ -86,15 +87,15 @@ function grantOf({
 const liveGrant = sql`(EXISTS (SELECT 1 FROM ${oauthCode} WHERE ${oauthCode.grantId} = ${oauthGrant.id} AND ${oauthCode.expiresAt} > now())
   OR EXISTS (SELECT 1 FROM ${oauthRefreshToken} WHERE ${oauthRefreshToken.grantId} = ${oauthGrant.id} AND ${oauthRefreshToken.expiresAt} > now()))`;
 
-export async function heldAccess(
-  db: Queryable,
+async function heldAccess(
+  tx: Transaction,
   {
     userId,
     clientId,
     endpoint,
   }: Pick<Grant, "userId" | "clientId" | "endpoint">,
 ): Promise<Access | null> {
-  const held = await db
+  const held = await tx
     .select({ scopes: oauthGrant.scopes })
     .from(oauthGrant)
     .where(
@@ -104,14 +105,40 @@ export async function heldAccess(
         eq(oauthGrant.resource, endpoint),
         liveGrant,
       ),
-    );
+    )
+    .for("share", { of: oauthGrant });
   if (held.length === 0) return null;
   return held.some(({ scopes }) => accessOf(scopes) === "full")
     ? "full"
     : "read";
 }
 
-export async function grantWithCode(
+type Issuance =
+  | { outcome: "issued"; code: string }
+  | { outcome: "signed-out" | "consent-needed" };
+
+export async function issueCode(
+  tx: Transaction,
+  pending: PendingAuthorization,
+  access: Access,
+  consent: "approved" | "held",
+  from: ClientInfo,
+): Promise<Issuance> {
+  await lockUserAccount(tx, pending.userId, "share");
+  if ((await holdSessionOf(tx, pending.sessionHash, pending.userId)) === null) {
+    return { outcome: "signed-out" };
+  }
+  if (consent === "held") {
+    const held = await heldAccess(tx, pending);
+    if (held === null || !within(access, held)) {
+      return { outcome: "consent-needed" };
+    }
+  }
+  const code = await grantWithCode(tx, pending, access, from);
+  return { outcome: "issued", code };
+}
+
+async function grantWithCode(
   tx: Transaction,
   pending: PendingAuthorization,
   access: Access,
@@ -265,7 +292,10 @@ export async function lockRefresh(
 export async function applyRefresh(
   tx: Transaction,
   locked: LockedRefresh,
-  transition: Exclude<RefreshTransition, { kind: "refuse" }>,
+  transition: Extract<
+    RefreshTransition,
+    { kind: "rotate" | "replace-successor" }
+  >,
   access: Access,
 ): Promise<IssuedPair> {
   if (transition.kind === "replace-successor") {
@@ -276,6 +306,12 @@ export async function applyRefresh(
     if (replaced?.accessTokenId) {
       await tx.delete(apiToken).where(eq(apiToken.id, replaced.accessTokenId));
     }
+  }
+  if (access !== locked.grant.access) {
+    await tx
+      .update(oauthGrant)
+      .set({ scopes: grantScopesOf[access] })
+      .where(eq(oauthGrant.id, locked.grant.id));
   }
   const { refreshHash, ...pair } = await issuePair(tx, locked.grant, access);
   await tx
@@ -385,6 +421,7 @@ export async function endGrant(
   tx: Transaction,
   grant: Grant,
   from: ClientInfo,
+  reason?: "refresh-reuse",
 ): Promise<void> {
   const ended = await tx
     .delete(oauthGrant)
@@ -397,6 +434,10 @@ export async function endGrant(
     actorId: grant.userId,
     userId: grant.userId,
     client: from,
-    detail: { clientId: grant.clientId, scopes: grantScopesOf[grant.access] },
+    detail: {
+      clientId: grant.clientId,
+      scopes: grantScopesOf[grant.access],
+      ...(reason && { reason }),
+    },
   });
 }

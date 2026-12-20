@@ -35,8 +35,12 @@ export function register(app: TestApp, fields: Record<string, unknown> = {}) {
 export async function registered(
   app: TestApp,
   method: "none" | "client_secret_basic" | "client_secret_post" = "none",
+  fields: Record<string, unknown> = {},
 ): Promise<OAuthRegisteredClient> {
-  const sent = await register(app, { token_endpoint_auth_method: method });
+  const sent = await register(app, {
+    token_endpoint_auth_method: method,
+    ...fields,
+  });
   expect(sent.status, JSON.stringify(sent.body)).toBe(201);
   return OAuthRegisteredClient.parse(sent.body);
 }

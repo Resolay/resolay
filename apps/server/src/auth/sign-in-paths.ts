@@ -6,6 +6,7 @@ import {
   defaultWorkspaceSettings,
   readWorkspace,
   updateWorkspaceSettings,
+  type WorkspaceLock,
   type WorkspaceSettings,
 } from "../db/workspace.ts";
 import { audit } from "./audit.ts";
@@ -26,14 +27,18 @@ type LinkedIdentityRef = {
 
 export async function passwordSignInOf(
   db: Queryable,
-  { forUpdate = false } = {},
+  lock: WorkspaceLock = {},
 ): Promise<boolean> {
-  const workspace = await readWorkspace(db, { forUpdate });
+  const workspace = await readWorkspace(db, lock);
   return (workspace?.settings ?? defaultWorkspaceSettings).passwordSignIn;
 }
 
 export function lockPasswordSignIn(tx: Transaction): Promise<boolean> {
-  return passwordSignInOf(tx, { forUpdate: true });
+  return passwordSignInOf(tx, { lock: "update" });
+}
+
+export function holdPasswordSignIn(tx: Transaction): Promise<boolean> {
+  return passwordSignInOf(tx, { lock: "share" });
 }
 
 export async function applyPasswordSignIn(

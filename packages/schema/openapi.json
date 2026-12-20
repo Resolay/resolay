@@ -1080,13 +1080,23 @@
             "$ref": "#/components/schemas/OAuthClientSummary"
           },
           "redirectHost": {
-            "type": "string",
-            "description": "The host the approval is sent to, or the scheme of a private-use redirect URI.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The host, and port when given, of the redirect URI the approval is sent to, or `null` when it names none, as in `com.example.app:/callback`.",
             "example": "127.0.0.1:33418"
+          },
+          "redirectAppScheme": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The private-use scheme of the redirect URI, such as `com.example.app`, when the approval goes to whichever app on the device handles that scheme, or `null` for an `https` or `http` redirect URI."
           },
           "loopbackRedirect": {
             "type": "boolean",
-            "description": "Whether the approval goes to this device: `127.0.0.1`, `[::1]`, or `localhost`."
+            "description": "Whether the approval goes to this device: the redirect URI's host is `127.0.0.1`, `[::1]`, or `localhost`, whatever its scheme."
           },
           "account": {
             "type": "object",
@@ -1122,6 +1132,7 @@
         "required": [
           "client",
           "redirectHost",
+          "redirectAppScheme",
           "loopbackRedirect",
           "account",
           "resource",
@@ -10543,7 +10554,8 @@
                 "authorization_code",
                 "refresh_token"
               ]
-            }
+            },
+            "description": "Always `authorization_code` and `refresh_token`."
           },
           "response_types": {
             "type": "array",
@@ -10552,7 +10564,8 @@
               "enum": [
                 "code"
               ]
-            }
+            },
+            "description": "Always `code`."
           },
           "token_endpoint_auth_method": {
             "type": "string",
@@ -10607,7 +10620,7 @@
             },
             "minItems": 1,
             "maxItems": 20,
-            "description": "Each is `https`, `http` on `127.0.0.1`, `[::1]`, or `localhost` with any port, or a private-use scheme with a dot such as `com.example.app:/callback`, never with a fragment. The authorization request must name one of them exactly.",
+            "description": "Each is `https`, `http` on `127.0.0.1`, `[::1]`, or `localhost` with any port, or a private-use scheme with a dot such as `com.example.app:/callback`, never with a fragment. The authorization request must name one of them exactly, except for the port of an `http` URI on a loopback host, which may differ.",
             "example": [
               "http://127.0.0.1:33418/callback"
             ]
@@ -10621,7 +10634,10 @@
                 "refresh_token"
               ]
             },
-            "minItems": 1
+            "minItems": 2,
+            "maxItems": 2,
+            "description": "`authorization_code` and `refresh_token`, in any order, the grants every MCP client gets; absent means both. Any other list is `invalid_client_metadata`.",
+            "uniqueItems": true
           },
           "response_types": {
             "type": "array",
@@ -10631,7 +10647,9 @@
                 "code"
               ]
             },
-            "minItems": 1
+            "minItems": 1,
+            "maxItems": 1,
+            "description": "`code`; absent means `code`. Any other list is `invalid_client_metadata`."
           },
           "token_endpoint_auth_method": {
             "type": "string",
@@ -11307,7 +11325,7 @@
         ],
         "responses": {
           "302": {
-            "description": "A sign-in goes to the app and sets the session cookie, or, when refused, goes to `/sign-in?denied={reason}`. A link goes to `/settings/account/security?link={slug}&result={result}`, where `result` is `linked`, `failed` when the provider refused or could not be reached, or the reason it was refused. A link callback requires a session or bearer personal access token for the account that started the link. A callback with no caller or a different caller goes to `/sign-in?denied=session-changed`. The reasons are `password-only`, `link-from-settings`, `deactivated`, `invite-required`, `email-in-use`, `email-missing`, `identity-in-use`, `provider-already-linked`, `state-mismatch`, `session-changed`, `provider-disabled`, `response-refused`, `unsolicited-response`.",
+            "description": "A sign-in goes to the app and sets the session cookie, or, when refused, goes to `/sign-in?denied={reason}`. A link goes to `/settings/account/security?link={slug}&result={result}`, where `result` is `linked`, `failed` when the provider refused or could not be reached, or the reason it was refused. A link callback requires the browser session that started the link. A callback with no caller, another session, or a bearer token goes to `/sign-in?denied=session-changed`. The reasons are `password-only`, `link-from-settings`, `deactivated`, `invite-required`, `email-in-use`, `email-missing`, `identity-in-use`, `provider-already-linked`, `state-mismatch`, `session-changed`, `provider-disabled`, `response-refused`, `unsolicited-response`.",
             "headers": {
               "location": {
                 "schema": {
@@ -11319,7 +11337,7 @@
             }
           },
           "400": {
-            "description": "sso-flow-missing: no sign-in or link is in progress in this browser, or it expired. validation: the slug is malformed.",
+            "description": "sso-flow-missing: no sign-in or link is in progress in this browser, it expired, it was already completed, or the identity provider's issuer changed after the code was checked. validation: the slug is malformed.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -11522,7 +11540,7 @@
             }
           },
           "400": {
-            "description": "sso-flow-missing: no accepted response waits in this browser, or it expired after 60 seconds. validation: the slug is malformed.",
+            "description": "sso-flow-missing: no accepted response waits in this browser, it expired after 60 seconds, it was already used, or the identity provider's issuer changed since it was accepted. validation: the slug is malformed.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -11995,7 +12013,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Starts linking an identity at this provider to the caller, and sets a 10-minute cookie that ties the callback to this browser. SAML link completion requires the starting session. OpenID Connect accepts any session or bearer personal access token for the starting account.",
+            "description": "Starts linking an identity at this provider to the caller, and sets a 10-minute cookie that ties the callback to this browser. Both protocols complete a link only in the browser session that started it.",
             "content": {
               "application/json": {
                 "schema": {
@@ -12204,7 +12222,7 @@
             }
           },
           "404": {
-            "description": "The sealed request is malformed, expired, made for another person, or its client is gone.",
+            "description": "The sealed request is malformed, expired, made in another sign-in or for another person, or its client is gone.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -12429,7 +12447,7 @@
             }
           },
           "401": {
-            "description": "unauthenticated: no session. invalid-credentials: the code does not match the enrollment's secret.",
+            "description": "unauthenticated: no session, or the session ended before the change was saved. invalid-credentials: the code does not match the enrollment's secret.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -12505,7 +12523,7 @@
             }
           },
           "401": {
-            "description": "unauthenticated: no session. invalid-credentials: the code is wrong or already used.",
+            "description": "unauthenticated: no session, or the session ended before the change was saved. invalid-credentials: the code is wrong or already used.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -12697,7 +12715,7 @@
             }
           },
           "401": {
-            "description": "unauthenticated: no session. invalid-credentials: the code is wrong, already used, or a recovery code, or two-factor authentication is off.",
+            "description": "unauthenticated: no session, or the session ended before the change was saved. invalid-credentials: the code is wrong, already used, or a recovery code, or two-factor authentication is off.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -22669,7 +22687,7 @@
                   "scope": {
                     "type": "string",
                     "maxLength": 4096,
-                    "description": "Separated by spaces or commas, up to 32 entries of 128 characters each. With `client_credentials`, required: the scopes to grant. An agent holds at most `read`, `tasks:write`, and `comments:write`. A token for a different set of scopes revokes the agent's earlier tokens. With `refresh_token`, optional: `read`, or `read write` when the grant has `write`, to narrow the new pair, never wider than the grant.",
+                    "description": "Separated by spaces or commas, up to 32 entries of 128 characters each. With `client_credentials`, required: the scopes to grant. An agent holds at most `read`, `tasks:write`, and `comments:write`. A token for a different set of scopes revokes the agent's earlier tokens. With `refresh_token`, optional: `read write` when the grant has `write`, or `read`, which narrows the grant itself, so the new pair and every later refresh of it hold `read`; never wider than the grant.",
                     "example": "read tasks:write comments:write"
                   },
                   "code": {
@@ -22717,7 +22735,7 @@
         },
         "responses": {
           "200": {
-            "description": "For an agent's `client_credentials`, an access token, `rso_…`, valid for 30 days; an agent keeps at most 1,000 live tokens, and issuing one more revokes the least recently used. For a person's MCP client, an access token, `rso_…`, valid for 24 hours on the MCP endpoint of its grant only, and a refresh token. A refresh token works once; the earlier access token lives until it expires. A refresh whose answer was lost can be repeated with the same refresh token within 30 minutes of its first use, until the refresh token it issued is used, and the repeat replaces that pair.",
+            "description": "For an agent's `client_credentials`, an access token, `rso_…`, valid for 30 days; an agent keeps at most 1,000 live tokens, and issuing one more revokes the least recently used. For a person's MCP client, an access token, `rso_…`, valid for 24 hours on the MCP endpoint of its grant only, and a refresh token. A refresh token works once; the earlier access token lives until it expires. A refresh whose answer was lost can be repeated with the same refresh token within 30 minutes of its first use, until the refresh token it issued is used, and the repeat replaces that pair. Presented by its client at any other time, a used refresh token ends the grant, with every code and token of it, and gets `invalid_grant`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -22727,7 +22745,7 @@
             }
           },
           "400": {
-            "description": "`invalid_request` for a body that is not a form, a form that exceeds its parameter count, name, or value limits, a repeated parameter, both ways of client authentication, or a missing parameter. `unsupported_grant_type` for a grant the client does not have: an agent has `client_credentials`, a person's MCP client `authorization_code` and `refresh_token`. `invalid_scope` for a scope list that exceeds its entry count or length limits, an unknown scope, one that agents never hold, or one wider than the grant. `invalid_grant` for a code that is spent, expired, or issued to another client or redirect URI, a verifier that does not match the challenge, a refresh token that is unknown, another client's, older than 25 days, or already used, or a person who was deactivated. `invalid_target` for a `resource` that is not the grant's.",
+            "description": "`invalid_request` for a body that is not a form, a form that exceeds its parameter count, name, or value limits, a repeated parameter, both ways of client authentication, or a missing parameter. `unsupported_grant_type` for a grant the client does not have: an agent has `client_credentials`, a person's MCP client `authorization_code` and `refresh_token`. `invalid_scope` for a scope list that exceeds its entry count or length limits, an unknown scope, one that agents never hold, or one wider than the grant. `invalid_grant` for a code that is spent, expired, or issued to another client or redirect URI, a verifier that does not match the challenge, a refresh token that is unknown, another client's, older than 25 days, or already used (which ends the grant when its own client presents it outside the repeat), or a person who was deactivated. `invalid_target` for a `resource` that is not the grant's.",
             "content": {
               "application/json": {
                 "schema": {
@@ -22818,7 +22836,7 @@
         },
         "responses": {
           "200": {
-            "description": "The token is revoked when it is a live access token of the authenticated agent. For an MCP client, either token of one of its grants ends the whole grant, with every code and token of it. Any other token, revoked, expired, unknown, or another client's, changes nothing and gets the same answer."
+            "description": "For an agent, the token is revoked when it is a live access token of the authenticated agent; any other token, revoked, expired, unknown, or another agent's, changes nothing. For an MCP client, an access or refresh token of one of its grants ends the whole grant, with every code and token of it, also when that token itself has expired or been used; an unknown token, or another client's, changes nothing. Every case gets the same answer."
           },
           "400": {
             "description": "`invalid_request` for a body that is not a form, a form that exceeds its parameter count, name, or value limits, a repeated parameter, both ways of client authentication, or a missing `token`.",
@@ -22897,7 +22915,7 @@
             }
           },
           "400": {
-            "description": "`invalid_redirect_uri` for a missing or refused redirect URI, `invalid_client_metadata` for a body that is not JSON or any other field out of range.",
+            "description": "`invalid_redirect_uri` for a missing or refused redirect URI, `invalid_client_metadata` for a body that is not JSON, `grant_types` other than `authorization_code` with `refresh_token`, `response_types` other than `code`, or any other field out of range.",
             "content": {
               "application/json": {
                 "schema": {
@@ -22934,7 +22952,7 @@
     },
     "/oauth/authorize": {
       "get": {
-        "description": "The authorization request of an MCP client's OAuth sign-in. A `client_id` that is an `https` URL with a path names a client ID metadata document, fetched only after the person signs in, through the outbound address rule, within 5 seconds and 64 KB, following no redirect, and kept for its `Cache-Control` max-age, at most 24 hours. Every answer carries `Content-Security-Policy: frame-ancestors 'none'`.",
+        "description": "The authorization request of an MCP client's OAuth sign-in. Its path and query, percent-encoded, are at most 1,280 characters, so that the request survives single sign-on as the page to return to. A `client_id` that is an `https` URL with a path names a client ID metadata document, fetched only after the person signs in, through the outbound address rule, within 5 seconds and 64 KB, following no redirect, and kept for its `Cache-Control` max-age less its `Age`, at most 24 hours. Every answer carries `Content-Security-Policy: frame-ancestors 'none'`.",
         "parameters": [
           {
             "schema": {
@@ -22960,10 +22978,10 @@
           {
             "schema": {
               "type": "string",
-              "description": "One of the client's redirect URIs, compared exactly."
+              "description": "One of the client's redirect URIs, compared exactly, except that the port of an `http` redirect URI on `127.0.0.1`, `[::1]`, or `localhost` may differ from the registered one (RFC 8252)."
             },
             "required": true,
-            "description": "One of the client's redirect URIs, compared exactly.",
+            "description": "One of the client's redirect URIs, compared exactly, except that the port of an `http` redirect URI on `127.0.0.1`, `[::1]`, or `localhost` may differ from the registered one (RFC 8252).",
             "name": "redirect_uri",
             "in": "query"
           },
@@ -23040,7 +23058,7 @@
             }
           },
           "400": {
-            "description": "A page with a fixed explanation, never a redirect: the request is malformed, the client is unknown or its metadata document could not be read, or `redirect_uri` is not one of the client's.",
+            "description": "A page with a fixed explanation, never a redirect: the request is malformed or too long, the client is unknown or its metadata document could not be read, or `redirect_uri` is not one of the client's.",
             "content": {
               "text/html": {
                 "schema": {
@@ -23066,7 +23084,7 @@
                   "request": {
                     "type": "string",
                     "maxLength": 4096,
-                    "description": "The sealed request from the consent page's URL, valid for 10 minutes and only for the person it was made for."
+                    "description": "The sealed request from the consent page's URL, valid for 10 minutes and only in the sign-in it was made in."
                   },
                   "decision": {
                     "type": "string",
@@ -23209,7 +23227,7 @@
             }
           },
           "403": {
-            "description": "An `Origin` header other than the server's public URL. Or a `tools/call` of a tool that writes by a bearer without the `tasks:write` scope, refused before the tool runs, with `WWW-Authenticate: Bearer error=\"insufficient_scope\", scope=\"read write\", resource_metadata=\"<public url>/.well-known/oauth-protected-resource/mcp\"`.",
+            "description": "An `Origin` header other than the server's public URL. Or a `tools/call` of a tool that writes by a bearer without the scope that tool's API call checks, `tasks:write` for `save_task`, `save_task_label`, and `mark_notification`, `comments:write` for `save_comment` and `delete_comment`, refused before the tool runs, with `WWW-Authenticate: Bearer error=\"insufficient_scope\", scope=\"read write\", resource_metadata=\"<public url>/.well-known/oauth-protected-resource/mcp\"`.",
             "content": {
               "application/problem+json": {
                 "schema": {
