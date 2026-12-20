@@ -22,7 +22,7 @@ import {
 } from "../auth/sign-in-link.ts";
 import { turnOffTotp } from "../auth/totp.ts";
 import type { Config } from "../config.ts";
-import { type Database, database } from "../db/client.ts";
+import { type Database, database, type Transaction } from "../db/client.ts";
 import { deactivateActor } from "../db/deactivation.ts";
 import { appUser, userIdentity } from "../db/schema.ts";
 import {
@@ -263,9 +263,7 @@ async function breakGlass(
 ): Promise<void> {
   const email = parseOption(Email, "email", values.email);
   const token = await db.transaction(async (tx) => {
-    const [account] = await usersQuery(tx)
-      .where(eq(appUser.email, email))
-      .for("update");
+    const account = await lockAccountByEmail(tx, email);
     if (!account) throw new UsageError(`No user has the email ${email}.`);
     switch (adminRefusal(account)) {
       case "deactivated":
@@ -291,15 +289,24 @@ async function breakGlass(
   ]);
 }
 
+async function lockAccountByEmail(tx: Transaction, email: Email) {
+  const [locked] = await tx
+    .select({ id: appUser.actorId })
+    .from(appUser)
+    .where(eq(appUser.email, email))
+    .for("update");
+  if (!locked) return undefined;
+  const [account] = await usersQuery(tx).where(eq(appUser.actorId, locked.id));
+  return account;
+}
+
 async function transferBreakGlass(db: Database, values: Values): Promise<void> {
   const email = parseOption(Email, "to", values.to);
   const { result: outcome } = await transactWithEvents<string | null>(
     db,
     async (tx) => {
       const refuse = (message: string) => ({ result: message, events: [] });
-      const [target] = await usersQuery(tx)
-        .where(eq(appUser.email, email))
-        .for("update");
+      const target = await lockAccountByEmail(tx, email);
       if (!target) return refuse(`No user has the email ${email}.`);
       if (target.deactivatedAt) return refuse(`${email} is deactivated.`);
       const [withPassword] = await tx
@@ -360,7 +367,7 @@ async function transferBreakGlass(db: Database, values: Values): Promise<void> {
 async function deactivate(db: Database, values: Values): Promise<void> {
   const email = parseOption(Email, "email", values.email);
   const { result: found } = await transactWithEvents(db, async (tx) => {
-    const [row] = await usersQuery(tx).where(eq(appUser.email, email));
+    const row = await lockAccountByEmail(tx, email);
     if (!row) return { result: false, events: [] };
     const before = toUser(row);
     const returned = await deactivateActor(tx, before);

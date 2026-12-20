@@ -10,7 +10,14 @@ import {
 } from "@resolay/schema";
 import { and, desc, eq, gt, isNull, sql } from "drizzle-orm";
 import type { Database, Transaction } from "../../db/client.ts";
-import { actor, appUser, invite, userIdentity } from "../../db/schema.ts";
+import { lockUserAccount } from "../../db/locks.ts";
+import {
+  actor,
+  appUser,
+  identityProvider,
+  invite,
+  userIdentity,
+} from "../../db/schema.ts";
 import { createUser } from "../../db/users.ts";
 import { actorCreated } from "../../events/actor-events.ts";
 import { transactWithEvents, type WriteWithEvents } from "../../events/log.ts";
@@ -232,20 +239,45 @@ async function apply(
     events: [],
   });
 
+  if (decision.kind === "link-by-email") {
+    await tx
+      .select({ id: identityProvider.id })
+      .from(identityProvider)
+      .where(eq(identityProvider.id, provider.id))
+      .for("key share");
+  }
+  if (decision.kind === "known-identity" || decision.kind === "link-by-email") {
+    await lockUserAccount(tx, decision.userId);
+    const account = await accountById(tx, decision.userId);
+    const refusal = account.breakGlass
+      ? "password-only"
+      : !account.active
+        ? "deactivated"
+        : decision.kind === "link-by-email" && account.role === "admin"
+          ? "link-from-settings"
+          : null;
+    if (refusal) return noEvents(await denied(refusal, decision.userId));
+  }
+
   switch (decision.kind) {
     case "deny":
       return noEvents(await denied(decision.reason, decision.userId));
-    case "known-identity":
-      await tx
+    case "known-identity": {
+      const [linked] = await tx
         .update(userIdentity)
         .set({ lastLoginAt: sql`now()` })
         .where(
           and(
             eq(userIdentity.providerId, provider.id),
             eq(userIdentity.subject, claims.subject),
+            eq(userIdentity.userId, decision.userId),
           ),
-        );
+        )
+        .returning({ id: userIdentity.id });
+      if (!linked)
+        return noEvents(await denied("response-refused", decision.userId));
       return noEvents(await signIn(decision.userId));
+    }
     case "link-by-email": {
       const refused = await link(decision.userId, true);
       if (refused) return noEvents(await denied(refused, decision.userId));

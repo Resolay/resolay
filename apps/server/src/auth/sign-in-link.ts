@@ -1,5 +1,6 @@
 import { and, eq, gt, sql } from "drizzle-orm";
-import { one, type Queryable } from "../db/client.ts";
+import { one, type Queryable, type Transaction } from "../db/client.ts";
+import { lockUserAccount } from "../db/locks.ts";
 import { actor, signInLink } from "../db/schema.ts";
 import { type UserRow, usersQuery } from "../db/users.ts";
 import type { AuditRecord } from "./audit.ts";
@@ -94,21 +95,28 @@ export async function signInLinkAdmin(
 }
 
 export async function useSignInLink(
-  db: Queryable,
+  tx: Transaction,
   token: string,
 ): Promise<SignInLinkUse> {
-  const [link] = await db
+  const matchingToken = eq(signInLink.tokenHash, sha256(token));
+  const [owner] = await tx
+    .select({ userId: signInLink.userId })
+    .from(signInLink)
+    .where(matchingToken);
+  if (!owner) return { outcome: "unknown" };
+  await lockUserAccount(tx, owner.userId);
+  const [link] = await tx
     .delete(signInLink)
-    .where(eq(signInLink.tokenHash, sha256(token)))
+    .where(and(matchingToken, eq(signInLink.userId, owner.userId)))
     .returning({
       userId: signInLink.userId,
-      live: sql<boolean>`${signInLink.expiresAt} > now()`,
+      live: sql<boolean>`${signInLink.expiresAt} > statement_timestamp()`,
     });
   if (!link) return { outcome: "unknown" };
   if (!link.live) {
     return { outcome: "refused", userId: link.userId, reason: "expired" };
   }
-  const account = one(await usersQuery(db).where(eq(actor.id, link.userId)));
+  const account = one(await usersQuery(tx).where(eq(actor.id, link.userId)));
   const reason = adminRefusal(account);
   return reason === null
     ? { outcome: "accepted", account }
