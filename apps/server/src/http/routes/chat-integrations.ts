@@ -285,7 +285,14 @@ export function registerChatIntegrationRoutes(
     const integration = await managedBy(db, auth.caller, id);
     if (!integration) return problem(c, "not-found");
     if (integration.disabledReason === null) {
-      await db.insert(chatPing).values({ integrationId: id });
+      await db.transaction(async (tx) => {
+        await tx
+          .select({ id: chatIntegration.id })
+          .from(chatIntegration)
+          .where(eq(chatIntegration.id, id))
+          .for("key share");
+        await tx.insert(chatPing).values({ integrationId: id });
+      });
       await notifyEvents(db);
     }
     return c.body(null, 202);
