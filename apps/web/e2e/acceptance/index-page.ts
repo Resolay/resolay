@@ -1,3 +1,5 @@
+import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   type Area,
   type AreaId,
@@ -5,6 +7,11 @@ import {
   type Screen,
   type Variant,
 } from "./screens.ts";
+
+export const capturesDir = resolve(
+  fileURLToPath(new URL("../..", import.meta.url)),
+  process.env.RESOLAY_CAPTURES_DIR || "captures",
+);
 
 type IndexInput = {
   areas: Record<AreaId, Area>;

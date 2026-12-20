@@ -7,6 +7,8 @@ const acceptance = /(accessibility|acceptance-layout|keyboard-only)\.spec\.ts$/;
 
 const captures = /captures\.spec\.ts$/;
 
+const capturesOutput = /captures\.setup\.ts$/;
+
 const unrecorded = { trace: "off", screenshot: "off", video: "off" } as const;
 
 export default defineConfig({
@@ -34,9 +36,14 @@ export default defineConfig({
       use: unrecorded,
     },
     {
+      name: "captures output",
+      testMatch: capturesOutput,
+      default: false,
+    },
+    {
       name: "captures",
       testMatch: captures,
-      dependencies: ["first run"],
+      dependencies: ["first run", "captures output"],
       default: false,
       use: { channel: "chromium", ...unrecorded },
     },

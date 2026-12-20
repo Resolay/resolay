@@ -1,8 +1,11 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
-import { capturePath, indexPage } from "./acceptance/index-page.ts";
+import { join } from "node:path";
+import {
+  capturePath,
+  capturesDir,
+  indexPage,
+} from "./acceptance/index-page.ts";
 import {
   acceptanceAreas,
   appliesTo,
@@ -12,18 +15,6 @@ import {
 } from "./acceptance/screens.ts";
 import { seedAcceptanceWorld, type World } from "./acceptance/world.ts";
 import { expect, type Locator, test } from "./test.ts";
-
-const capturesDir = resolve(
-  fileURLToPath(new URL("..", import.meta.url)),
-  process.env.RESOLAY_CAPTURES_DIR || "captures",
-);
-
-function capturedCommit(): string {
-  return (
-    process.env.RESOLAY_CAPTURES_COMMIT ||
-    execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim()
-  );
-}
 
 let world: World;
 
@@ -48,7 +39,9 @@ test.afterAll(() => {
       screens,
       variants,
       captured,
-      commit: capturedCommit(),
+      commit: execFileSync("git", ["rev-parse", "HEAD"], {
+        encoding: "utf8",
+      }).trim(),
       date: new Date().toISOString().slice(0, 10),
     }),
   );
