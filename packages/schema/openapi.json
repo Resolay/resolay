@@ -10213,7 +10213,9 @@
           "totpEnable",
           "totpDisable",
           "totpReset",
-          "recoveryCodesRegenerate"
+          "recoveryCodesRegenerate",
+          "oauthAuthorize",
+          "oauthRevoke"
         ]
       },
       "AuditEntryTypeDescription": {

@@ -146,8 +146,95 @@ describe("database constraints", () => {
       /api_token_named_only_when_personal/,
     );
     await expect(insert(coder.id, "agent", null, false)).rejects.toThrow(
-      /api_token_agent_token_expires/,
+      /api_token_access_token_expires/,
     );
+  });
+
+  test("a person's OAuth access token belongs to a grant, has no name and always expires, and an agent's token never belongs to a grant", async () => {
+    const workspace = await setUpWorkspace();
+    const { pool } = workspace;
+    const coder = await addAgent(workspace, "coder");
+    const { rows } = await pool.query("SELECT actor_id FROM app_user");
+    const person = rows[0].actor_id;
+    await pool.query(
+      "INSERT INTO oauth_client (id, name, redirect_uris, auth_method) VALUES ('https://client.example.test/metadata.json', 'Test client', '{http://127.0.0.1/callback}', 'none')",
+    );
+    const {
+      rows: [grant],
+    } = await pool.query(
+      "INSERT INTO oauth_grant (user_id, client_id, resource, scopes) VALUES ($1, 'https://client.example.test/metadata.json', '/mcp', '{read,write}') RETURNING id",
+      [person],
+    );
+    const insert = (
+      actorId: string,
+      kind: string,
+      name: string | null,
+      expires: boolean,
+    ) =>
+      pool.query(
+        `INSERT INTO api_token (actor_id, kind, name, prefix, hash, scopes, expires_at, grant_id)
+         VALUES ($1, $2, $3, 'x', '\\x00', ARRAY['read'], CASE WHEN $4 THEN now() END, $5)`,
+        [actorId, kind, name, expires, grant.id],
+      );
+    await expect(insert(person, "human", "cli", true)).rejects.toThrow(
+      /api_token_named_only_when_personal/,
+    );
+    await expect(insert(person, "human", null, false)).rejects.toThrow(
+      /api_token_access_token_expires/,
+    );
+    await expect(insert(coder.id, "agent", null, true)).rejects.toThrow(
+      /api_token_grant_is_human/,
+    );
+    await insert(person, "human", null, true);
+  });
+
+  test("a grant on /mcp/readonly only reads, a grant's scopes are read or read and write, a public client has no secret and every other client has one, and a metadata document client is public", async () => {
+    const { pool } = await setUpWorkspace();
+    const { rows } = await pool.query("SELECT actor_id FROM app_user");
+    const person = rows[0].actor_id;
+    const client = (
+      id: string,
+      authMethod: string,
+      secret: boolean,
+      metadataExpires: boolean,
+    ) =>
+      pool.query(
+        `INSERT INTO oauth_client (id, name, redirect_uris, auth_method, secret_hash, metadata_expires_at)
+         VALUES ($1, 'Test client', '{https://client.example.test/callback}', $2, CASE WHEN $3 THEN '\\x01'::bytea END, CASE WHEN $4 THEN now() END)`,
+        [id, authMethod, secret, metadataExpires],
+      );
+    await expect(client("a".repeat(32), "none", true, false)).rejects.toThrow(
+      /oauth_client_secret_unless_public/,
+    );
+    await expect(
+      client("a".repeat(32), "client_secret_basic", false, false),
+    ).rejects.toThrow(/oauth_client_secret_unless_public/);
+    await expect(
+      client("a".repeat(32), "client_secret_jwt", true, false),
+    ).rejects.toThrow(/oauth_client_auth_method/);
+    await expect(
+      client("a".repeat(32), "client_secret_post", true, true),
+    ).rejects.toThrow(/oauth_client_metadata_document_is_public/);
+    await client("a".repeat(32), "none", false, false);
+    const grant = (resource: string, scopes: string) =>
+      pool.query(
+        "INSERT INTO oauth_grant (user_id, client_id, resource, scopes) VALUES ($1, $2, $3, $4)",
+        [person, "a".repeat(32), resource, scopes],
+      );
+    await expect(grant("/mcp/readonly", "{read,write}")).rejects.toThrow(
+      /oauth_grant_read_only_endpoint_reads/,
+    );
+    await expect(grant("/mcp", "{write}")).rejects.toThrow(
+      /oauth_grant_scopes/,
+    );
+    await expect(grant("/mcp", "{write,read}")).rejects.toThrow(
+      /oauth_grant_scopes/,
+    );
+    await expect(grant("/api/v1", "{read}")).rejects.toThrow(
+      /oauth_grant_resource/,
+    );
+    await grant("/mcp/readonly", "{read}");
+    await grant("/mcp", "{read,write}");
   });
 
   test("an agent's client ID is 32 lowercase hex digits", async () => {

@@ -7,7 +7,7 @@ const jsonRpcBody = {
   content: { "application/json": { schema: JsonRpcMessage } },
 };
 
-function mcpEndpointRoute(path: string, tools: string) {
+function mcpEndpointRoute<Path extends string>(path: Path, tools: string) {
   return createRoute({
     method: "post",
     path,
@@ -65,3 +65,6 @@ export const mcpReadOnlyRoute = mcpEndpointRoute(
   "/mcp/readonly",
   "the Resolay MCP tools that only read",
 );
+
+export const mcpEndpoints = [mcpRoute.path, mcpReadOnlyRoute.path] as const;
+export type McpEndpoint = (typeof mcpEndpoints)[number];
