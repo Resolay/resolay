@@ -1,7 +1,12 @@
 import type { IdentityProviderId } from "@resolay/schema";
 import { and, eq, gt, sql } from "drizzle-orm";
 import { z } from "zod";
-import { type Database, one, type Transaction } from "../../db/client.ts";
+import {
+  type Database,
+  one,
+  type Queryable,
+  type Transaction,
+} from "../../db/client.ts";
 import { ssoFlow } from "../../db/schema.ts";
 import { holdProvider } from "./providers.ts";
 
@@ -26,6 +31,13 @@ export function recordFlow(
     );
     return SsoFlowId.parse(id);
   });
+}
+
+export async function discardFlow(
+  db: Queryable,
+  flowId: SsoFlowId,
+): Promise<void> {
+  await db.delete(ssoFlow).where(eq(ssoFlow.id, flowId));
 }
 
 export async function consumeFlow(

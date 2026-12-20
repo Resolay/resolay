@@ -534,7 +534,7 @@ async function completeUnderLocks(
   const unlocked = accountsIn(after).some(
     (account) => !locked.includes(account.id),
   );
-  if (unlocked) throw new AccountsChangedBeforeLock(observed);
+  if (unlocked) throw new AccountsChangedBeforeLock(observed ?? after.identity);
   const current = decide(
     provider,
     claims,
@@ -560,6 +560,7 @@ async function completeUnderLocks(
 export async function completeSso(
   db: Database,
   request: SsoRequest,
+  onRetry: () => Promise<void> = async () => {},
 ): Promise<SsoOutcome> {
   let observed: ObservedIdentity | null = null;
   for (let attempt = 1; ; attempt += 1) {
@@ -574,6 +575,7 @@ export async function completeSso(
         attempt < completionAttempts;
       if (!retry) throw error;
       observed = error.observed;
+      await onRetry();
     }
   }
 }
