@@ -2,9 +2,11 @@ import { createHash, randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { forwardedFor, ownAddress } from "./instance.ts";
+import { OAuthRegisteredClient, OAuthTokenResponse } from "@resolay/schema";
+import { forwardedFor, ownAddress, serverUrl } from "./instance.ts";
+import type { Page } from "./test.ts";
 
-export const fromOneAddress = { [forwardedFor]: ownAddress() };
+const fromOneAddress = { [forwardedFor]: ownAddress() };
 
 const callWhoami = JSON.stringify({
   jsonrpc: "2.0",
@@ -70,4 +72,66 @@ export function pkce() {
   const verifier = randomBytes(32).toString("base64url");
   const challenge = createHash("sha256").update(verifier).digest("base64url");
   return { verifier, challenge };
+}
+
+const form = { "content-type": "application/x-www-form-urlencoded" };
+
+export async function connectedClient(
+  signedIn: Page,
+): Promise<{ clientId: string; tokens: OAuthTokenResponse }> {
+  const callback = await loopbackCallback();
+  try {
+    const client = OAuthRegisteredClient.parse(
+      await json(new URL("/oauth/register", serverUrl).href, {
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          client_name: "Test client",
+          redirect_uris: [callback.redirectUri],
+        }),
+      }),
+    );
+    const { verifier, challenge } = pkce();
+    await signedIn.goto(
+      `/oauth/authorize?${new URLSearchParams({
+        response_type: "code",
+        client_id: client.client_id,
+        redirect_uri: callback.redirectUri,
+        code_challenge: challenge,
+        code_challenge_method: "S256",
+      })}`,
+    );
+    await signedIn.getByRole("button", { name: "Approve" }).click();
+    const code = (await callback.answer).get("code");
+    if (code === null) throw new Error("The approval carries a code");
+    const tokens = OAuthTokenResponse.parse(
+      await json(new URL("/oauth/token", serverUrl).href, {
+        headers: form,
+        body: new URLSearchParams({
+          grant_type: "authorization_code",
+          code,
+          redirect_uri: callback.redirectUri,
+          client_id: client.client_id,
+          code_verifier: verifier,
+        }),
+      }),
+    );
+    return { clientId: client.client_id, tokens };
+  } finally {
+    callback.listener.close();
+  }
+}
+
+export function refreshWith(
+  clientId: string,
+  refreshToken: string,
+): Promise<Response> {
+  return fetch(new URL("/oauth/token", serverUrl), {
+    method: "POST",
+    headers: { ...fromOneAddress, ...form },
+    body: new URLSearchParams({
+      grant_type: "refresh_token",
+      refresh_token: refreshToken,
+      client_id: clientId,
+    }),
+  });
 }
