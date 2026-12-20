@@ -6,6 +6,10 @@ import {
   connectionsPerTestPool,
   positiveSafeInteger,
 } from "./connection-budget.ts";
+import {
+  retainPermitUntilBackendExit,
+  terminateBackends,
+} from "./connection-permits.ts";
 import { templateDatabase } from "./postgres.global.ts";
 
 export type TestDatabase = { url: string; pool: pg.Pool };
@@ -13,6 +17,8 @@ export type TestDatabase = { url: string; pool: pg.Pool };
 const idleConnectionKeptForMilliseconds = 1_000;
 export const poolDrainMs = 1_000;
 const forcedPoolCloseMs = 1_000;
+const realSetTimeout = setTimeout;
+const realClearTimeout = clearTimeout;
 
 type PoolScope = { name: string; pools: TestPool[]; closed: boolean };
 
@@ -51,8 +57,26 @@ class TestPool extends pg.Pool {
     this.on("release", (_, client) => this.checkedOut.delete(client));
   }
 
+  override connect(): Promise<pg.PoolClient>;
+  override connect(callback: Parameters<pg.Pool["connect"]>[0]): void;
+  override connect(callback?: Parameters<pg.Pool["connect"]>[0]) {
+    if (this.#closing) {
+      const error = new Error(
+        "Cannot use a pool after calling end on the pool",
+      );
+      return callback
+        ? callback(error, undefined, () => {})
+        : Promise.reject(error);
+    }
+    return callback ? super.connect(callback) : super.connect();
+  }
+
   close(): Promise<void> {
-    this.#closing ??= drainPool(this);
+    if (!this.#closing) {
+      const { promise, resolve, reject } = Promise.withResolvers<void>();
+      this.#closing = promise;
+      void drainPool(this).then(resolve, reject);
+    }
     return this.#closing;
   }
 }
@@ -63,11 +87,11 @@ async function withDeadline(work: Promise<unknown>, ms: number, error: Error) {
     await Promise.race([
       work,
       new Promise<never>((_, reject) => {
-        timeout = setTimeout(() => reject(error), ms);
+        timeout = realSetTimeout(() => reject(error), ms);
       }),
     ]);
   } finally {
-    clearTimeout(timeout);
+    realClearTimeout(timeout);
   }
 }
 
@@ -86,17 +110,26 @@ async function drainPool(pool: TestPool) {
     const pending = pool.waitingCount + sockets.size - checkedOut.size;
     const message = `Failed to close pool for "${scopeName}" (${checkedOut.size} checked out, ${pending} pending)`;
     const error = new Error(message, { cause });
+    const backendExit = Promise.withResolvers<void>();
+    const pids: number[] = [];
     for (const client of sockets.keys()) {
+      const pid = retainPermitUntilBackendExit(client, backendExit.promise);
+      if (pid !== undefined) pids.push(pid);
       client.end(() => {});
       client.connection.stream.destroy();
     }
     for (const request of pool._pendingQueue.splice(0)) request.callback(error);
     try {
       await withDeadline(
-        Promise.all(sockets.values()),
+        Promise.all([
+          ...sockets.values(),
+          terminateBackends(pids, AbortSignal.timeout(forcedPoolCloseMs)).then(
+            backendExit.resolve,
+          ),
+        ]),
         forcedPoolCloseMs,
         new Error(
-          `Sockets still open after ${forcedPoolCloseMs} ms of forced pool close`,
+          `Connections still open after ${forcedPoolCloseMs} ms of forced pool close`,
         ),
       );
     } catch (forceError) {
@@ -139,9 +172,18 @@ export async function runInTestPoolScope(
   const scope = { name, pools: [], closed: false };
   try {
     await testPoolScope.run(scope, run);
-  } finally {
-    await closePools(scope);
+  } catch (error) {
+    try {
+      await closePools(scope);
+    } catch (cleanupError) {
+      throw new AggregateError(
+        [error, cleanupError],
+        `Test and pool cleanup failed for "${name}"`,
+      );
+    }
+    throw error;
   }
+  await closePools(scope);
 }
 
 export function createTestPool(

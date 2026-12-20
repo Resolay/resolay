@@ -8,7 +8,7 @@ import {
 } from "./connection-budget.ts";
 import {
   ConnectionPermits,
-  connectionPermitWaitMs,
+  connectionPermitTimeoutCode,
   workerConnectionPermits,
 } from "./connection-permits.ts";
 import {
@@ -96,33 +96,108 @@ test("a failed startup releases its permit when the socket closes even if the po
   expect(workerConnectionPermits().held).toBe(0);
 });
 
-test("a worker held at its connection budget rejects a new connection after the named permit wait", async () => {
+test("the permit deadline rejects connect and queued queries with a stable code even with fake timers", async () => {
   await occupyConnections(connectionsPerWorker);
   const client = new pg.Client(inject("postgresAdminUrl"));
+  vi.useFakeTimers();
   try {
-    await expect(client.connect()).rejects.toThrow(
-      `Exceeded the test connection budget of ${connectionsPerWorker} per worker (${connectionsPerWorker} held) after waiting ${connectionPermitWaitMs} ms`,
+    const results = await Promise.allSettled([
+      client.connect(),
+      client.query("SELECT 1"),
+    ]);
+    expect(results).toEqual(
+      [0, 1].map(() => ({
+        status: "rejected",
+        reason: expect.objectContaining({ code: connectionPermitTimeoutCode }),
+      })),
     );
+    await expect(client.query("SELECT 1")).rejects.toThrow("not queryable");
   } finally {
-    await client.end();
+    try {
+      await client.end();
+    } finally {
+      vi.useRealTimers();
+    }
   }
   expect(workerConnectionPermits().waiting).toBe(0);
 });
 
-test("ending a client waiting for a permit aborts its connect and leaves the existing permits held", async () => {
-  await occupyConnections(connectionsPerWorker);
-  const client = new pg.Client(inject("postgresAdminUrl"));
-  const connecting = expect(client.connect()).rejects.toThrow(
-    "Connection closed before it was ready",
-  );
+test.each([
+  { timing: "immediate", form: "promise" },
+  { timing: "immediate", form: "callback" },
+  { timing: "queued", form: "promise" },
+  { timing: "queued", form: "callback" },
+])(
+  "$timing cancellation via $form settles queued queries and permits before end completes",
+  async ({ timing, form }) => {
+    const held = timing === "queued" ? connectionsPerWorker : 0;
+    if (held) await occupyConnections(held);
+    const permits = workerConnectionPermits();
+    const client = new pg.Client(inject("postgresAdminUrl"));
+    const onConnect = vi.fn();
+    const onEnd = vi.fn();
+    const connecting =
+      form === "callback"
+        ? new Promise<Error>((resolve) => {
+            client.connect((...args: [Error]) => {
+              onConnect(...args);
+              resolve(args[0]);
+            });
+          })
+        : client.connect().catch((error: unknown) => error);
+    const querying = client.query("SELECT 1").catch((error: unknown) => error);
+    try {
+      expect(permits.waiting).toBe(Number(timing === "queued"));
+    } finally {
+      if (form === "callback") {
+        await new Promise<void>((resolve) => {
+          client.end((...args) => {
+            onEnd(...args);
+            resolve();
+          });
+        });
+      } else {
+        await client.end();
+      }
+    }
+    expect(permits.waiting).toBe(0);
+    expect(permits.held).toBe(held);
+    const error = await connecting;
+    expect(error).toMatchObject({
+      message: "Connection closed before it was ready",
+    });
+    expect(await querying).toBe(error);
+    if (form === "callback") {
+      expect(onConnect.mock.calls).toEqual([[error]]);
+      expect(onEnd.mock.calls).toEqual([[]]);
+    }
+    await expect(client.query("SELECT 1")).rejects.toThrow("not queryable");
+  },
+);
+
+test("the cluster port counts direct and pooled connections through an alternate loopback address", async () => {
+  const url = new URL(inject("postgresAdminUrl"));
+  url.hostname = "127.0.0.1";
+  const client = new pg.Client(url.href);
+  const pool = createTestPool(url.href);
+  const onConnect = vi.fn();
+  const permits = workerConnectionPermits();
   try {
-    expect(workerConnectionPermits().waiting).toBe(1);
+    await new Promise<void>((resolve, reject) => {
+      client.connect((...args: [Error] | [null, pg.Client]) => {
+        onConnect(...args);
+        if (args[0]) reject(args[0]);
+        else resolve();
+      });
+    });
+    expect(onConnect.mock.calls).toEqual([[null, client]]);
+    expect(permits.held).toBe(1);
+    await pool.query("SELECT 1");
+    expect(permits.held).toBe(2);
   } finally {
-    await client.end();
-    await connecting;
+    await Promise.all([client.end(), closePool(pool)]);
   }
-  expect(workerConnectionPermits().waiting).toBe(0);
-  expect(workerConnectionPermits().held).toBe(connectionsPerWorker);
+  expect(permits.held).toBe(0);
 });
 
 test("an early pool close is idempotent and frees its permit once the socket disconnects", async () => {
@@ -181,34 +256,131 @@ test.each([
   },
 );
 
-test("pool drain times out by test name, force-closes sockets, and rejects queued checkouts", async () => {
+test("pool drain names its owner, closes sockets and rejects queued checkouts even with fake timers", async () => {
   const socketsClosed = vi.fn();
   const owner = "test with an outstanding checkout";
+  let results: PromiseSettledResult<unknown>[] | undefined;
   await expect(
     runInTestPoolScope(owner, async () => {
       const pool = createTestPool(inject("postgresAdminUrl"), { max: 1 });
       const client = await pool.connect();
       client.connection.stream.once("close", socketsClosed);
       const lastCheckout = pool.connect();
-      void lastCheckout.catch(() => {});
-      const closing = closePool(pool);
-      await expect(lastCheckout).rejects.toThrow(owner);
-      await expect(closing).rejects.toMatchObject({
+      vi.useFakeTimers();
+      try {
+        results = await Promise.allSettled([lastCheckout, closePool(pool)]);
+      } finally {
+        vi.useRealTimers();
+      }
+    }),
+  ).rejects.toMatchObject({
+    message: `Failed to close pool for "${owner}" (1 checked out, 1 pending)`,
+    cause: { message: `Pool drain exceeded ${poolDrainMs} ms` },
+  });
+  expect(results).toMatchObject(
+    [0, 1].map(() => ({
+      status: "rejected",
+      reason: {
         message: `Failed to close pool for "${owner}" (1 checked out, 1 pending)`,
         cause: { message: `Pool drain exceeded ${poolDrainMs} ms` },
-      });
-    }),
-  ).rejects.toThrow(owner);
+      },
+    })),
+  );
   expect(socketsClosed).toHaveBeenCalledOnce();
   expect(workerConnectionPermits().held).toBe(0);
 });
 
-test("a rejected pool end stays rejected, closes idle sockets, and waits for other pools", async () => {
+test("forced close keeps sleeping backends within the worker budget when replacements start at socket close", async () => {
+  const url = new URL(inject("postgresAdminUrl"));
+  const applicationName = "connection-budget-replacement";
+  url.searchParams.set("application_name", applicationName);
+  const observer = createTestPool(url.href, { idleTimeoutMillis: 0, max: 1 });
+  const max = connectionsPerWorker - 1;
+  const replacementPool = createTestPool(url.href, {
+    idleTimeoutMillis: 0,
+    max,
+  });
+  const activity = "FROM pg_stat_activity WHERE application_name = $1";
+  const liveBackends = `SELECT count(*)::int AS count ${activity}`;
+  let counts: number[] = [];
+  let heldAtSocketClose: number | undefined;
+  await expect(
+    runInTestPoolScope("sleeping connections", async () => {
+      const pool = createTestPool(url.href, {
+        max,
+        options: "-c client_connection_check_interval=0",
+      });
+      const clients = await Promise.all(
+        Array.from({ length: max }, () => pool.connect()),
+      );
+      const queries = Promise.allSettled(
+        clients.map((client) => client.query("SELECT pg_sleep(30)")),
+      );
+      await expect
+        .poll(async () => {
+          const { rows } = await observer.query<{ count: number }>(
+            `${liveBackends} AND wait_event = 'PgSleep'`,
+            [applicationName],
+          );
+          return rows[0]?.count;
+        })
+        .toBe(max);
+      const socketsClosed = Promise.all(
+        clients.map(
+          (client) =>
+            new Promise<void>((resolve) => {
+              client.connection.stream.once("close", resolve);
+            }),
+        ),
+      );
+      const closing = closePool(pool).catch(() => {});
+      await socketsClosed;
+      heldAtSocketClose = workerConnectionPermits().held;
+      const replacementCounts = await Promise.all(
+        Array.from({ length: max }, () =>
+          replacementPool.query<{ count: number }>(liveBackends, [
+            applicationName,
+          ]),
+        ),
+      );
+      counts = replacementCounts.flatMap(({ rows }) =>
+        rows.map(({ count }) => count),
+      );
+      await Promise.all([queries, closing]);
+    }),
+  ).rejects.toMatchObject({
+    cause: { message: `Pool drain exceeded ${poolDrainMs} ms` },
+  });
+  expect(heldAtSocketClose).toBe(connectionsPerWorker);
+  expect(counts).toHaveLength(max);
+  expect(Math.max(...counts)).toBe(connectionsPerWorker);
+});
+
+test("a scope reports the body failure before the cleanup failure when both fail", async () => {
+  const bodyFailure = new Error("test body failed");
+  const cleanupFailure = new Error("pool end rejected");
+  const result = await runInTestPoolScope(
+    "failing body and cleanup",
+    async () => {
+      const pool = createTestPool(inject("postgresAdminUrl"));
+      vi.spyOn(pool, "end").mockRejectedValueOnce(cleanupFailure);
+      throw bodyFailure;
+    },
+  ).catch((error: unknown) => error);
+  expect(result).toBeInstanceOf(AggregateError);
+  expect(result).toMatchObject({
+    errors: [bodyFailure, expect.objectContaining({ cause: cleanupFailure })],
+  });
+});
+
+test("a rejected pool end keeps checkouts closed, closes idle sockets and waits for other pools", async () => {
   const adminUrl = inject("postgresAdminUrl");
   const failure = new Error("pool end rejected");
   const failedSocketClosed = Promise.withResolvers<void>();
+  const failedPoolClosed = Promise.withResolvers<void>();
   const otherPoolEnding = Promise.withResolvers<void>();
   let otherClient: pg.PoolClient | undefined;
+  let checkouts: Promise<PromiseSettledResult<unknown>[]> | undefined;
   const scope = runInTestPoolScope(
     "test with a rejected pool end",
     async () => {
@@ -226,13 +398,22 @@ test("a rejected pool end stays rejected, closes idle sockets, and waits for oth
       });
       const closing = closePool(failedPool);
       expect(closePool(failedPool)).toBe(closing);
+      void closing.then(failedPoolClosed.resolve, failedPoolClosed.resolve);
+      checkouts = Promise.allSettled([
+        failedPool.connect().then((client) => client.release()),
+        failedPool.query("SELECT 1"),
+      ]);
     },
   );
   const reported = vi.fn();
   const result = scope.catch(reported);
   try {
     await Promise.race([
-      Promise.all([failedSocketClosed.promise, otherPoolEnding.promise]),
+      Promise.all([
+        failedPoolClosed.promise,
+        failedSocketClosed.promise,
+        otherPoolEnding.promise,
+      ]),
       result.then(() => {
         throw new Error("Cleanup reported before both pools began closing");
       }),
@@ -246,6 +427,14 @@ test("a rejected pool end stays rejected, closes idle sockets, and waits for oth
   }
   expect(reported).toHaveBeenCalledWith(
     expect.objectContaining({ cause: failure }),
+  );
+  expect(await checkouts).toEqual(
+    [0, 1].map(() => ({
+      status: "rejected",
+      reason: expect.objectContaining({
+        message: "Cannot use a pool after calling end on the pool",
+      }),
+    })),
   );
   expect(workerConnectionPermits().held).toBe(0);
 });

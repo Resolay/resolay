@@ -1,10 +1,17 @@
+import { setTimeout as delay } from "node:timers/promises";
 import pg from "pg";
 import {
+  backendControlConnectionsPerWorker,
   connectionsPerWorker,
   positiveSafeInteger,
 } from "./connection-budget.ts";
 
-export const connectionPermitWaitMs = 1_000;
+const connectionPermitWaitMs = 1_000;
+export const connectionPermitTimeoutCode = "TEST_CONNECTION_PERMIT_TIMEOUT";
+const backendExitPollMs = 10;
+const realSetTimeout = setTimeout;
+const realClearTimeout = clearTimeout;
+const realDelay = delay;
 
 export class ConnectionPermits {
   #held = 0;
@@ -29,7 +36,7 @@ export class ConnectionPermits {
 
     return new Promise((resolve, reject) => {
       const clear = () => {
-        clearTimeout(timeout);
+        realClearTimeout(timeout);
         this.#waiters.delete(grant);
         signal.removeEventListener("abort", abort);
       };
@@ -41,11 +48,14 @@ export class ConnectionPermits {
         clear();
         resolve(this.#hold());
       };
-      const timeout = setTimeout(() => {
+      const timeout = realSetTimeout(() => {
         clear();
         reject(
-          new Error(
-            `Exceeded the test connection budget of ${this.#limit} per worker (${this.#held} held) after waiting ${connectionPermitWaitMs} ms`,
+          Object.assign(
+            new Error(
+              `Exceeded the test connection budget of ${this.#limit} per worker (${this.#held} held) after waiting ${connectionPermitWaitMs} ms`,
+            ),
+            { code: connectionPermitTimeoutCode },
           ),
         );
       }, connectionPermitWaitMs);
@@ -64,10 +74,19 @@ export class ConnectionPermits {
 }
 
 const workerBudgetKey = Symbol.for("resolay.test.workerConnectionBudget");
+type ClientInternals = pg.Client & {
+  processID: number | null;
+  _queryable: boolean;
+  _errorAllQueries(error: Error): void;
+};
+
 const clientPrototype: pg.Client & {
   [workerBudgetKey]?: {
     endpoint: URL;
     permits: ConnectionPermits;
+    controlPermits: ConnectionPermits;
+    connectControl(client: pg.Client): Promise<pg.Client>;
+    clients: WeakMap<pg.Client, { backendExit?: Promise<void> }>;
   };
 } = pg.Client.prototype;
 
@@ -78,13 +97,19 @@ export function installConnectionPermits(adminUrl: string) {
     existing.endpoint = endpoint;
     return;
   }
-  const permits = new ConnectionPermits(connectionsPerWorker);
-  const budget = { endpoint, permits };
-  clientPrototype[workerBudgetKey] = budget;
   const originalConnect = clientPrototype.connect;
   const originalEnd = clientPrototype.end;
+  const budget = {
+    endpoint,
+    permits: new ConnectionPermits(connectionsPerWorker),
+    controlPermits: new ConnectionPermits(backendControlConnectionsPerWorker),
+    connectControl: (client: pg.Client) =>
+      (originalConnect as () => Promise<pg.Client>).call(client),
+    clients: new WeakMap<pg.Client, { backendExit?: Promise<void> }>(),
+  };
+  clientPrototype[workerBudgetKey] = budget;
   const attempted = new WeakSet<pg.Client>();
-  const waiting = new WeakSet<pg.Client>();
+  const waiting = new WeakMap<pg.Client, () => Promise<void>>();
 
   function connect(this: pg.Client): Promise<pg.Client>;
   function connect(
@@ -95,75 +120,103 @@ export function installConnectionPermits(adminUrl: string) {
     this: pg.Client,
     callback?: Parameters<pg.Client["connect"]>[0],
   ) {
-    if (
-      this.host !== budget.endpoint.hostname ||
-      this.port !== Number(budget.endpoint.port || 5432)
-    ) {
+    if (this.port !== Number(budget.endpoint.port || 5432)) {
       return callback
         ? originalConnect.call(this, callback)
         : (originalConnect as () => Promise<pg.Client>).call(this);
     }
 
-    const start = (done: (error: Error | null, client: pg.Client) => void) => {
+    const start = (done: (error: Error | null) => void) => {
       if (attempted.has(this)) {
-        queueMicrotask(() =>
-          done(new Error("Cannot reconnect a client"), this),
-        );
+        queueMicrotask(() => done(new Error("Cannot reconnect a client")));
         return;
       }
       attempted.add(this);
-      waiting.add(this);
       const stream = this.connection.stream;
       const abort = new AbortController();
       const closed = new Error("Connection closed before it was ready");
-      let release: (() => void) | undefined;
+      const clientState: { backendExit?: Promise<void> } = {};
+      let permit: (() => void) | undefined;
       let finished = false;
       const finish = (error: Error | null) => {
         if (finished) return;
         finished = true;
         if (error) this.connection.stream.destroy();
-        done(error, this);
+        done(error);
       };
       stream.once("close", () => {
-        release?.();
+        budget.clients.delete(this);
+        if (clientState.backendExit && permit) {
+          void clientState.backendExit.then(permit);
+        } else {
+          permit?.();
+        }
         abort.abort(closed);
-        queueMicrotask(() => finish(closed));
+        if (permit) queueMicrotask(() => finish(closed));
       });
-      permits.acquire(abort.signal).then(
-        (permit) => {
-          waiting.delete(this);
+      const failBeforeConnect = (error: Error) => {
+        const client = this as ClientInternals;
+        client._queryable = false;
+        client._errorAllQueries(error);
+        finish(error);
+        return new Promise<void>((resolve) => {
+          process.nextTick(() => {
+            waiting.delete(this);
+            resolve();
+          });
+        });
+      };
+      const started = budget.permits
+        .acquire(abort.signal)
+        .then(async (release) => {
           if (stream.destroyed) {
-            permit();
-            finish(closed);
+            release();
+            await failBeforeConnect(closed);
             return;
           }
-          release = permit;
+          waiting.delete(this);
+          permit = release;
+          budget.clients.set(this, clientState);
           try {
             originalConnect.call(this, finish);
           } catch (error) {
             finish(error as Error);
           }
-        },
-        (error: Error) => {
-          waiting.delete(this);
-          finish(error);
-        },
-      );
+        }, failBeforeConnect);
+      waiting.set(this, () => {
+        abort.abort(closed);
+        stream.destroy();
+        return started;
+      });
     };
 
     if (callback) {
-      start(callback as (error: Error | null, client: pg.Client) => void);
+      start((error) => {
+        if (error) {
+          (callback as (error: Error) => void)(error);
+        } else {
+          (callback as (error: null, client: pg.Client) => void)(null, this);
+        }
+      });
       return;
     }
     return new Promise<pg.Client>((resolve, reject) => {
-      start((error, client) => (error ? reject(error) : resolve(client)));
+      start((error) => (error ? reject(error) : resolve(this)));
     });
   }
 
   function end(this: pg.Client): Promise<void>;
   function end(this: pg.Client, callback: (error: Error) => void): void;
   function end(this: pg.Client, callback?: (error: Error) => void) {
-    if (waiting.has(this)) this.connection.stream.destroy();
+    const cancel = waiting.get(this);
+    if (cancel) {
+      const cancelled = cancel();
+      if (callback) {
+        void cancelled.then(() => (callback as () => void)());
+        return;
+      }
+      return cancelled;
+    }
     return callback
       ? originalEnd.call(this, callback)
       : (originalEnd as () => Promise<void>).call(this);
@@ -173,8 +226,62 @@ export function installConnectionPermits(adminUrl: string) {
   clientPrototype.end = end;
 }
 
-export function workerConnectionPermits() {
+function workerBudget() {
   const budget = clientPrototype[workerBudgetKey];
   if (!budget) throw new Error("Test connection permits were not installed");
-  return budget.permits;
+  return budget;
+}
+
+export function workerConnectionPermits() {
+  return workerBudget().permits;
+}
+
+export function retainPermitUntilBackendExit(
+  client: pg.Client,
+  backendExit: Promise<void>,
+) {
+  const state = workerBudget().clients.get(client);
+  const pid = (client as ClientInternals).processID;
+  if (!state || !pid) return;
+  state.backendExit = backendExit;
+  return pid;
+}
+
+export async function terminateBackends(pids: number[], signal: AbortSignal) {
+  if (!pids.length) return;
+  const { endpoint, controlPermits, connectControl } = workerBudget();
+  const release = await controlPermits.acquire(signal);
+  if (signal.aborted) {
+    release();
+    signal.throwIfAborted();
+  }
+  const client = new pg.Client(endpoint.href);
+  const stream = client.connection.stream;
+  const destroy = () => stream.destroy();
+  stream.once("close", release);
+  signal.addEventListener("abort", destroy, { once: true });
+  client.on("error", destroy);
+  try {
+    await connectControl(client);
+    await client.query(
+      "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE pid = ANY($1::int[])",
+      [pids],
+    );
+    while (
+      (
+        await client.query(
+          "SELECT pid FROM pg_stat_activity WHERE pid = ANY($1::int[])",
+          [pids],
+        )
+      ).rows.length
+    ) {
+      await realDelay(backendExitPollMs, undefined, { signal });
+    }
+  } finally {
+    try {
+      await client.end();
+    } finally {
+      signal.removeEventListener("abort", destroy);
+    }
+  }
 }

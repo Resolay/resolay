@@ -13,6 +13,7 @@ import {
 } from "./connection-budget.ts";
 
 export const templateDatabase = "resolay_template";
+const clientConnectionCheckIntervalMs = 100;
 
 declare module "vitest" {
   export interface ProvidedContext {
@@ -51,6 +52,8 @@ export default async function startPostgres(project: TestProject) {
       `max_connections=${maxConnections}`,
       "-c",
       `superuser_reserved_connections=${superuserReservedConnections}`,
+      "-c",
+      `client_connection_check_interval=${clientConnectionCheckIntervalMs}`,
     ],
     onLog: () => {},
   });
