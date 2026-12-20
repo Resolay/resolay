@@ -202,6 +202,7 @@ export function TaskDescription({
   return (
     <section aria-label="Description">
       <MarkdownEditor
+        taskEnter
         ref={editor}
         label={{ "aria-label": "Description" }}
         variant="bare"

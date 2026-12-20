@@ -36,6 +36,9 @@ jobs:
     needs: build
     if: (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')))
     runs-on: ubuntu-latest
+    environment:
+      name: docs
+      url: https://docs.resolay.com
     concurrency:
       group: docs-deploy
       cancel-in-progress: false

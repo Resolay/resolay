@@ -13,6 +13,22 @@ export function safeHref(href: string): string | null {
   }
 }
 
+export function linkDestination(url: string, original: string): string {
+  return url === original
+    ? url
+    : Array.from(url, (char) => {
+        const code = char.charCodeAt(0);
+        return code <= 32 ||
+          (code >= 127 && code <= 159) ||
+          "()<>\\".includes(char)
+          ? encodeURIComponent(char).replace(
+              /[()]/g,
+              (value) => `%${value.charCodeAt(0).toString(16).toUpperCase()}`,
+            )
+          : char;
+      }).join("");
+}
+
 export function taskUrl(origin: string, identifier: string): string {
   return new URL(`/tasks/${identifier}`, origin).toString();
 }
