@@ -64,38 +64,43 @@ jobs:
         run: pnpm --filter @resolay/web exec playwright install --with-deps chromium
       - name: Install Chromium and its system libraries without root
         if: runner.environment != 'github-hosted'
-        run: |
-          pnpm --filter @resolay/web exec playwright install chromium
-          libs=$RUNNER_TEMP/chromium-libs
-          mkdir -p "$libs/lists/partial" "$libs/cache/archives/partial" "$libs/root"
-          export APT_CONFIG=$libs/apt.conf
-          printf 'Dir::State::Lists "%s/lists";\nDir::Cache "%s/cache";\nDebug::NoLocking "true";\n' "$libs" "$libs" > "$APT_CONFIG"
-          apt-get update
-          report=$(pnpm --filter @resolay/web exec playwright install-deps --dry-run chromium 2>&1) || true
-          echo "$report"
-          grep -qE '^(All system dependencies are installed|Missing system dependencies)' <<<"$report"
-          packages=$(grep -oP '^  \K[^ ]+$' <<<"$report" || true)
-          if [ -n "$packages" ]; then
-            apt-get install --download-only --yes --no-install-recommends $packages
-          fi
-          shopt -s nullglob
-          for deb in "$libs"/cache/archives/*.deb; do dpkg-deb --extract "$deb" "$libs/root"; done
-          arch=$(uname -m)-linux-gnu
-          export LD_LIBRARY_PATH=$libs/root/usr/lib/$arch:$libs/root/lib/$arch
-          browsers=$HOME/.cache/ms-playwright
-          if ldd "$browsers"/chromium-*/chrome-linux64/chrome "$browsers"/chromium_headless_shell-*/chrome-headless-shell-linux64/chrome-headless-shell | grep 'not found'; then
-            exit 1
-          fi
-          printf '<?xml version="1.0"?>\n<fontconfig><dir>%s/root/usr/share/fonts</dir><cachedir>%s/fontconfig</cachedir></fontconfig>\n' "$libs" "$libs" > "$libs/fonts.conf"
-          {
-            echo "LD_LIBRARY_PATH=$LD_LIBRARY_PATH"
-            echo "FONTCONFIG_FILE=$libs/fonts.conf"
-          } >> "$GITHUB_ENV"
+        run: scripts/install-browsers-without-root.sh "$RUNNER_TEMP/browser-libraries" chromium
       - run: pnpm e2e
       - uses: actions/upload-artifact@v7
         if: failure()
         with:
           name: playwright-report
+          path: |
+            apps/web/playwright-report
+            apps/web/test-results
+          retention-days: 14
+
+  e2e-browsers:
+    name: e2e (${{ matrix.browser }})
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [firefox, webkit]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+      - run: npm install --global pnpm@12.26.0
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - name: Install Chromium, ${{ matrix.browser }}, and their system libraries
+        if: runner.environment == 'github-hosted'
+        run: pnpm --filter @resolay/web exec playwright install --with-deps chromium ${{ matrix.browser }}
+      - name: Install Chromium, ${{ matrix.browser }}, and their system libraries without root
+        if: runner.environment != 'github-hosted'
+        run: scripts/install-browsers-without-root.sh "$RUNNER_TEMP/browser-libraries" chromium ${{ matrix.browser }}
+      - run: pnpm --filter @resolay/web exec playwright test --project ${{ matrix.browser }}
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: playwright-report-${{ matrix.browser }}
           path: |
             apps/web/playwright-report
             apps/web/test-results
@@ -221,7 +226,7 @@ jobs:
 
   publish:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [check, e2e, image]
+    needs: [check, e2e, e2e-browsers, image]
     runs-on: ${{ vars.CI_RUNNER_DOCKER || 'ubuntu-latest' }}
     permissions:
       contents: read
