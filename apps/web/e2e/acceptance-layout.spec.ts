@@ -79,34 +79,18 @@ for (const size of sizes) {
             ).toBe(true);
           }
         }).toPass();
+        const row = table.locator("tbody tr").first();
+        const keyName = (await row.locator("td").first().textContent())?.trim();
+        const revoke = row
+          .locator("td")
+          .last()
+          .getByRole("button", { name: `Revoke ${keyName}`, exact: true });
+        await expect(revoke).toBeVisible();
+        await expect(revoke).toBeEnabled();
       },
     );
   });
 }
-
-test("narrow project task titles use the full row width", async ({
-  browser,
-}) => {
-  await showScreen(
-    browser,
-    {
-      viewport: { width: 390, height: 844 },
-      deviceScaleFactor: 1,
-      colorScheme: "light",
-    },
-    screen("project-list"),
-    world,
-    async (page) => {
-      const title = page.getByText("Compress the hero images", { exact: true });
-      await expect(title).toBeVisible();
-      expect(
-        await title.evaluate(
-          (element) => element.scrollWidth <= element.clientWidth,
-        ),
-      ).toBe(true);
-    },
-  );
-});
 
 test("display menu stays inside the viewport and scrolls to its actions", async ({
   browser,
@@ -202,7 +186,48 @@ test("at 200% zoom of a 1440x900 window a status menu longer than the window sta
   }
 });
 
+function titleAndUsableWidth(title: Element) {
+  let row = title.parentElement;
+  while (row !== null && getComputedStyle(row).paddingLeft === "0px") {
+    row = row.parentElement;
+  }
+  if (row === null) throw new Error("The title sits in a padded row");
+  const style = getComputedStyle(row);
+  const rowBox = row.getBoundingClientRect();
+  const contentLeft =
+    rowBox.left + row.clientLeft + Number.parseFloat(style.paddingLeft);
+  const contentRight =
+    rowBox.left +
+    row.clientLeft +
+    row.clientWidth -
+    Number.parseFloat(style.paddingRight);
+  const box = title.getBoundingClientRect();
+  const beforeOnItsLine = [...row.children]
+    .filter((child) => !child.contains(title))
+    .map((child) => child.getBoundingClientRect())
+    .filter(
+      (other) =>
+        other.width > 0 &&
+        other.top < box.bottom &&
+        box.top < other.bottom &&
+        other.right <= box.left + 1,
+    );
+  const gap = Number.parseFloat(style.columnGap) || 0;
+  return {
+    title: { left: box.left, right: box.right },
+    usable: {
+      left:
+        beforeOnItsLine.length === 0
+          ? contentLeft
+          : Math.max(...beforeOnItsLine.map((other) => other.right)) + gap,
+      right: contentRight,
+    },
+    fits: title.scrollWidth <= title.clientWidth,
+  };
+}
+
 for (const [id, title] of [
+  ["project-list", "Compress the hero images"],
   ["my-tasks-created", "Compress the hero images"],
   ["inbox", "Write the launch announcement"],
 ] as const) {
@@ -219,11 +244,18 @@ for (const [id, title] of [
       async (page) => {
         const text = page.getByText(title, { exact: true }).first();
         await expect(text).toBeVisible();
-        expect(
-          await text.evaluate(
-            (element) => element.scrollWidth <= element.clientWidth,
-          ),
-        ).toBe(true);
+        await expect(async () => {
+          const measured = await text.evaluate(titleAndUsableWidth);
+          expect(measured.fits, "the title fits its box").toBe(true);
+          expect(
+            Math.abs(measured.title.left - measured.usable.left),
+            `the title starts where the row's usable width starts: ${JSON.stringify(measured)}`,
+          ).toBeLessThanOrEqual(1);
+          expect(
+            Math.abs(measured.title.right - measured.usable.right),
+            `the title ends where the row's usable width ends: ${JSON.stringify(measured)}`,
+          ).toBeLessThanOrEqual(1);
+        }).toPass();
       },
     );
   });
@@ -347,7 +379,32 @@ test("at 390 pixels an Inbox notification's link reads its title, activity, iden
   });
 });
 
-test("the selected task tab has a two pixel accent indicator", async ({
+function accentOf(element: Element) {
+  const canvas = document.createElement("canvas");
+  canvas.width = 1;
+  canvas.height = 1;
+  const pixel = canvas.getContext("2d", { willReadFrequently: true });
+  if (pixel === null) throw new Error("A canvas draws in two dimensions");
+  const inSrgb = (color: string) => {
+    pixel.clearRect(0, 0, 1, 1);
+    pixel.fillStyle = color;
+    pixel.fillRect(0, 0, 1, 1);
+    return [...pixel.getImageData(0, 0, 1, 1).data];
+  };
+  const probe = document.createElement("span");
+  probe.style.backgroundColor = "var(--primary)";
+  document.body.append(probe);
+  const primary = getComputedStyle(probe).backgroundColor;
+  probe.remove();
+  const indicator = getComputedStyle(element, "::before");
+  return {
+    height: indicator.height,
+    indicator: inSrgb(indicator.backgroundColor),
+    primary: inSrgb(primary),
+  };
+}
+
+test("the selected task tab has a two pixel accent indicator in the primary color, in the light and the dark theme", async ({
   browser,
 }) => {
   await showScreen(
@@ -364,18 +421,23 @@ test("the selected task tab has a two pixel accent indicator", async ({
         .getByRole("navigation", { name: "My tasks" })
         .locator('[aria-current="page"]');
       await expect(selected).toHaveCount(1);
-      const indicator = await selected.evaluate((element) => {
-        const style = getComputedStyle(element, "::before");
-        return {
-          height: style.height,
-          color: style.backgroundColor,
-          primary: getComputedStyle(element)
-            .getPropertyValue("--primary")
-            .trim(),
-        };
-      });
-      expect(indicator.height).toBe("2px");
-      expect(indicator.color).not.toBe("rgba(0, 0, 0, 0)");
+      const primaries: number[][] = [];
+      for (const colorScheme of ["light", "dark"] as const) {
+        await page.emulateMedia({ colorScheme });
+        await expect(async () => {
+          const accent = await selected.evaluate(accentOf);
+          expect(accent.height).toBe("2px");
+          expect(accent.primary[3], "the primary color is opaque").toBe(255);
+          expect(
+            accent.indicator,
+            `the indicator has the ${colorScheme} primary color`,
+          ).toEqual(accent.primary);
+          primaries.push(accent.primary);
+        }).toPass();
+      }
+      expect(primaries[0], "each theme has its own primary color").not.toEqual(
+        primaries[1],
+      );
     },
   );
 });
