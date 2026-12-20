@@ -6,26 +6,30 @@ The Resolay server serves its MCP tools at `POST /mcp`, over the MCP Streamable 
 
 Each valid tool call makes one API call. Its input is the call's path parameters, query, and body in one object, with the route's own schemas. A tool answers with the JSON of the API's response. A problem from the API comes back as a tool error that carries the problem document. Input that the tool's own validation refuses comes back as a tool error and makes no API call. Tool calls count toward the API rate limits when they reach the API.
 
-| Tool                 | API call                                                                                                                                                          |
-| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `get_task`           | `GET /api/v1/tasks/{ref}`. `id` is the task's identifier, such as `ENG-42`, or its UUID. `include` is the query parameter.                                        |
-| `list_tasks`         | `GET /api/v1/tasks`, with the same filters.                                                                                                                       |
-| `save_task`          | `POST /api/v1/tasks` without `id`. `PATCH /api/v1/tasks/{ref}` with `id`.                                                                                         |
-| `list_comments`      | `GET /api/v1/tasks/{ref}/comments`, with the task in `taskId`.                                                                                                    |
-| `save_comment`       | `POST /api/v1/tasks/{ref}/comments` without `id`, with `taskId`, `body`, `type`, and `parentId`. `PATCH /api/v1/comments/{id}` with `id` and `body`.              |
-| `delete_comment`     | `DELETE /api/v1/comments/{id}`.                                                                                                                                   |
-| `list_projects`      | `GET /api/v1/projects`.                                                                                                                                           |
-| `get_project`        | `GET /api/v1/projects/{key}`, with the key in `query`.                                                                                                            |
-| `list_task_statuses` | `GET /api/v1/projects/{key}/statuses`, with the key in `project`.                                                                                                 |
-| `get_task_status`    | `GET /api/v1/projects/{key}/statuses`, with the key in `project`. Answers the status whose ID is `id` or whose name is `name`, or a tool error when none matches. |
-| `list_task_labels`   | `GET /api/v1/labels`.                                                                                                                                             |
-| `save_task_label`    | `POST /api/v1/labels` without `id`. `PATCH /api/v1/labels/{id}` with `id`.                                                                                        |
-| `list_users`         | `GET /api/v1/actors`.                                                                                                                                             |
-| `get_user`           | `GET /api/v1/actors/{id}`, with the ID in `query`.                                                                                                                |
-| `whoami`             | `GET /api/v1/me`.                                                                                                                                                 |
-| `get_workspace`      | `GET /api/v1/workspace`.                                                                                                                                          |
-| `get_notifications`  | `GET /api/v1/notifications`, with `cursor`, `limit`, and `unreadOnly`, a boolean.                                                                                 |
-| `mark_notification`  | `PATCH /api/v1/notifications/{id}`, with `read` and `snoozedUntilAt`. A `snoozedUntilAt` of `null` unsnoozes the notification.                                    |
+| Tool                 | API call                                                                                                                                                                         |
+| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `get_task`           | `GET /api/v1/tasks/{ref}`. `id` is the task's identifier, such as `ENG-42`, or its UUID. `include` is the query parameter.                                                       |
+| `list_tasks`         | `GET /api/v1/tasks`, with the same filters. Use `team` or `project` for a Team key.                                                                                              |
+| `save_task`          | `POST /api/v1/tasks` without `id`. `PATCH /api/v1/tasks/{ref}` with `id`. Use `teamId` or `projectId` to set the Team.                                                           |
+| `list_comments`      | `GET /api/v1/tasks/{ref}/comments`, with the task in `taskId`.                                                                                                                   |
+| `save_comment`       | `POST /api/v1/tasks/{ref}/comments` without `id`, with `taskId`, `body`, `type`, and `parentId`. `PATCH /api/v1/comments/{id}` with `id` and `body`.                             |
+| `delete_comment`     | `DELETE /api/v1/comments/{id}`.                                                                                                                                                  |
+| `list_teams`         | `GET /api/v1/teams`.                                                                                                                                                             |
+| `get_team`           | `GET /api/v1/teams/{key}`, with the Team key in `query`.                                                                                                                         |
+| `list_projects`      | `GET /api/v1/projects`.                                                                                                                                                          |
+| `get_project`        | `GET /api/v1/projects/{key}`, with the key in `query`.                                                                                                                           |
+| `list_task_statuses` | `GET /api/v1/projects/{key}/statuses`, with the Team key in `team` or `project`.                                                                                                 |
+| `get_task_status`    | `GET /api/v1/projects/{key}/statuses`, with the Team key in `team` or `project`. Answers the status whose ID is `id` or whose name is `name`, or a tool error when none matches. |
+| `list_task_labels`   | `GET /api/v1/labels`. Use `team` or `project` to include one Team's labels.                                                                                                      |
+| `save_task_label`    | `POST /api/v1/labels` without `id`. `PATCH /api/v1/labels/{id}` with `id`. On create, use `teamId` or `projectId` for a Team label.                                              |
+| `list_users`         | `GET /api/v1/actors`.                                                                                                                                                            |
+| `get_user`           | `GET /api/v1/actors/{id}`, with the ID in `query`.                                                                                                                               |
+| `whoami`             | `GET /api/v1/me`.                                                                                                                                                                |
+| `get_workspace`      | `GET /api/v1/workspace`.                                                                                                                                                         |
+| `get_notifications`  | `GET /api/v1/notifications`, with `cursor`, `limit`, and `unreadOnly`, a boolean.                                                                                                |
+| `mark_notification`  | `PATCH /api/v1/notifications/{id}`, with `read` and `snoozedUntilAt`. A `snoozedUntilAt` of `null` unsnoozes the notification.                                                   |
+
+`list_projects` and `get_project` return the same Teams as `list_teams` and `get_team`. Use one name per input pair. Sending both names returns a tool error.
 
 `get_notifications` needs `read`, and `mark_notification` needs `tasks:write`. With an agent's token that lacks the required scope, the tool answers with the API's `forbidden` problem, except that `/mcp` refuses `mark_notification` with `403` before it runs, as it does every tool that writes (see [Answers](#answers)). If the token has the scope, the tool answers with `humans-only`.
 
@@ -35,7 +39,7 @@ A successful `delete_comment` returns empty `content`. The API answers `204` wit
 
 MCP has no administrative tools or workspace administrative authority over HTTP or stdio. This applies to OAuth, personal API keys (including an admin's), and agent credentials. An MCP request keeps only the scopes it holds from `read`, `tasks:write`, and `comments:write`. Requests that need `admin` or `webhooks:manage` answer `403 forbidden`, or `403 session-required` on the routes that need a browser session.
 
-With the `read` scope, an admin's MCP client can still read every project and task the admin can read, and `whoami` shows the admin's role. Task and comment writes follow their usual rules. Project management requires a project role of `admin`. Through MCP, an admin cannot manage the workspace, workspace-wide labels or label groups, webhooks, users, agents, identity providers, invites, or the audit log. Use the REST API for [administrative automation](api.md#administrative-automation).
+With the `read` scope, an admin's MCP client can still read every Team and task the admin can read, and `whoami` shows the admin's role. Task and comment writes follow their usual rules. Team management requires a Team role of `admin`. Through MCP, an admin cannot manage the workspace, workspace-wide labels or label groups, webhooks, users, agents, identity providers, invites, or the audit log. Use the REST API for [administrative automation](api.md#administrative-automation).
 
 The server marks API requests forwarded from either HTTP endpoint as MCP requests. The stdio client sends `Resolay-Client: mcp` on every request. The header only removes authority. A client calling the REST API directly without the header uses the same key as a plain API client.
 
@@ -171,13 +175,13 @@ Three kinds of token work:
 
 A client secret, `rss_…`, of an agent or an MCP client does not work as a bearer token. A browser session does not work either, because `/mcp` reads only the `Authorization` header and never the session cookie.
 
-Each tool call that reaches the API is made with the token. On `/mcp`, a tool that writes answers `403` before it runs when the caller lacks the scope its API call needs. An agent sees only the projects it has joined. See [Answers](#answers).
+Each tool call that reaches the API is made with the token. On `/mcp`, a tool that writes answers `403` before it runs when the caller lacks the scope its API call needs. An agent sees only the Teams it has joined. See [Answers](#answers).
 
 ### Read-only endpoint
 
 `POST /mcp/readonly` serves only the tools that read:
 
-`get_task`, `list_tasks`, `list_comments`, `list_projects`, `get_project`, `list_task_statuses`, `get_task_status`, `list_task_labels`, `list_users`, `get_user`, `whoami`, `get_workspace`, and `get_notifications`.
+`get_task`, `list_tasks`, `list_comments`, `list_teams`, `get_team`, `list_projects`, `get_project`, `list_task_statuses`, `get_task_status`, `list_task_labels`, `list_users`, `get_user`, `whoami`, `get_workspace`, and `get_notifications`.
 
 A client connected there cannot change workspace content, whatever its token's scopes. Authentication still updates the token's `lastUsedAt` at most once a minute.
 

@@ -8,7 +8,7 @@
 | Scripts | `Authorization: Bearer rsp_…`, a personal access token. From a signed-in session, create a token with `POST /api/v1/me/tokens` and revoke one with `DELETE /api/v1/me/tokens/{id}`. A token expires after 90 days unless set otherwise. |
 | Agents  | `Authorization: Bearer rso_…`, an access token the agent gets from `POST /oauth/token` with its client ID and secret. See [Agents](agents.md).                                                                                          |
 
-Token scopes are `read`, `tasks:write`, `comments:write`, `webhooks:manage`, and `admin`. A token never holds a scope its user lacks. `GET /api/v1/me` answers the caller, a person or an agent, with the `scopes` of the credentials it sent and the `projects` it has joined. Failed sign-ins are limited within any 15 minutes: 10 for one email from one address, 30 for one email from any address, and 100 from one address across all emails. For these limits, an IPv6 address stands for its whole /64. Client authentications at `/oauth/token` have the same three limits for a client ID, counted apart from sign-ins. Past a limit the server answers `429` with `Retry-After` until the oldest counted failure is 15 minutes old, without checking the password or secret.
+Token scopes are `read`, `tasks:write`, `comments:write`, `webhooks:manage`, and `admin`. A token never holds a scope its user lacks. `GET /api/v1/me` answers the caller, a person or an agent, with the `scopes` of the credentials it sent and the `teams` it has joined. Failed sign-ins are limited within any 15 minutes: 10 for one email from one address, 30 for one email from any address, and 100 from one address across all emails. For these limits, an IPv6 address stands for its whole /64. Client authentications at `/oauth/token` have the same three limits for a client ID, counted apart from sign-ins. Past a limit the server answers `429` with `Retry-After` until the oldest counted failure is 15 minutes old, without checking the password or secret.
 
 ### Administrative automation
 
@@ -21,6 +21,16 @@ These administrative actions require a signed-in browser session and answer `403
 - Revoke an agent's access token with `DELETE /api/v1/agents/{id}/tokens/{tokenId}`.
 
 The same session requirement applies to creating or revoking a personal key, opening OAuth consent or listing or revoking authorized applications, starting an identity link or unlinking an identity, changing your own two-factor authentication or regenerating recovery codes, and creating or testing a push subscription. Every key gets `403 session-required`.
+
+## Teams
+
+In API version 1, `project` names a Team. A Team owns its task identifiers, statuses, members, and settings.
+
+Every route under `/api/v1/projects` has the same method, access rules, and response under `/api/v1/teams`. This includes paths for a Team's members, statuses, and chat integrations. A key the Team used before still resolves to the Team, and responses carry its current key. A person with `tasks:write` can create a Team with `POST /api/v1/teams`. The creator becomes a Team admin and the Team starts with its default statuses.
+
+When an input accepts `projectId`, `project`, or `projectIds` to name a Team, you can use `teamId`, `team`, or `teamIds` respectively. Use one name per pair. If a request sends both, it gets `400 validation` with a pointer to the second name in request order. When the Team is required, supply one of the two names.
+
+Responses carry the same values under `teamId` and `projectId`, `teamIds` and `projectIds`, and `teams` and `projects` where those fields describe Teams. This includes task records, statuses, labels, label groups, view preferences, Team chat integration scopes, `GET /api/v1/me`, webhook subscriptions, and event envelopes. Task moves use `projectId` in task history. Event types, subject types, problem identifiers, schema names, and `replaceProjectLabels` keep their original spelling.
 
 ## Rate limits
 

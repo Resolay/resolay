@@ -47,3 +47,19 @@ if (
   });
 }
 ```
+
+## Teams
+
+Use the Team route exports from `@resolay/schema` with the same `request` and `requestAll` methods. `Team`, `TeamId`, and `TeamKey` are aliases of `Project`, `ProjectId`, and `ProjectKey`. The existing route exports continue to work.
+
+```ts
+import { createTaskRoute, getTeamRoute, listTeamsRoute } from "@resolay/schema";
+
+const teams = await resolay.requestAll(listTeamsRoute);
+const team = await resolay.request(getTeamRoute, { params: { key: "ENG" } });
+await resolay.request(createTaskRoute, {
+  body: { teamId: team.id, title: "Prepare the release notes" },
+});
+```
+
+Use the same [Team input rules](api.md#teams) as in REST. When reading from a server that predates Team names, read `projectId`, `projectIds`, or `projects` if its Team field is absent.
