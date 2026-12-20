@@ -201,7 +201,7 @@ function TaskDetailView({
       </div>
       <div className="grid min-w-0 content-start gap-6 lg:col-start-2 lg:row-span-3 lg:row-start-1">
         <Properties task={task} project={project} mentions={mentions} />
-        <RelayTrail relay={task.relay ?? []} names={names} />
+        <RelayTrail key={task.id} relay={task.relay ?? []} names={names} />
       </div>
       <div className="min-w-0 pt-4 lg:col-start-1 lg:row-start-3">
         <Activity identifier={task.identifier} names={names} />
@@ -238,12 +238,55 @@ function TaskHeader({ task, project }: { task: TaskDetail; project: Project }) {
             </li>
           </ol>
         </nav>
-        <MoveTask task={task} project={project} />
+        <TaskActions task={task} project={project} />
       </div>
       <h1 className="text-xl font-semibold tracking-tight break-words">
         {task.title}
       </h1>
     </header>
+  );
+}
+
+function DetailDisclosure({
+  label,
+  expanded,
+  onToggle,
+  error = null,
+  children,
+}: {
+  label: string;
+  expanded: boolean;
+  onToggle: () => void;
+  error?: Error | null;
+  children: ReactNode;
+}) {
+  const regionId = useId();
+  return (
+    <div className="grid gap-2">
+      <h2 className="text-[13px] font-medium">
+        <button
+          type="button"
+          aria-expanded={expanded}
+          aria-controls={regionId}
+          onClick={onToggle}
+          className="flex min-h-11 w-full items-center justify-between gap-2 rounded-md border border-line bg-surface px-3 hover:bg-hover lg:hidden"
+        >
+          {label}
+          <span aria-hidden className="text-ink-muted">
+            {expanded ? "▴" : "▾"}
+          </span>
+        </button>
+        <span className="text-ink-muted max-lg:hidden">{label}</span>
+      </h2>
+      <ErrorAlert error={error} />
+      <section
+        id={regionId}
+        aria-label={label}
+        className={`grid gap-1 ${expanded ? "" : "max-lg:hidden"}`}
+      >
+        {children}
+      </section>
+    </div>
   );
 }
 
@@ -270,7 +313,6 @@ function Properties({
 }) {
   const [expanded, setExpanded] = useState(false);
   const [picker, setPicker] = useState<"status" | "priority" | null>(null);
-  const regionId = useId();
   const write = useTaskWrite(task);
   usePageCommands(task.identifier, () =>
     (
@@ -304,169 +346,185 @@ function Properties({
   const assignee =
     task.assigneeId === null ? "No assignee" : actorText(task.assigneeId);
   return (
-    <div className="grid gap-2">
-      <h2 className="text-[13px] font-medium">
-        <button
-          type="button"
-          aria-expanded={expanded}
-          aria-controls={regionId}
-          onClick={() => setExpanded(!expanded)}
-          className="flex min-h-11 w-full items-center justify-between gap-2 rounded-md border border-line bg-surface px-3 hover:bg-hover lg:hidden"
-        >
-          Properties
-          <span aria-hidden className="text-ink-muted">
-            {expanded ? "▴" : "▾"}
-          </span>
-        </button>
-        <span className="text-ink-muted max-lg:hidden">Properties</span>
-      </h2>
-      <ErrorAlert error={write.error} />
-      <section
-        id={regionId}
-        aria-label="Properties"
-        className={`grid gap-1 ${expanded ? "" : "max-lg:hidden"}`}
-      >
-        <Property label="Status">
-          <Menu {...pickerState("status")}>
-            <MenuTrigger
-              className={pickerTrigger}
-              aria-label={`Status: ${statusName}`}
-            >
-              <StatusDot status={status} />
-              {statusName}
-            </MenuTrigger>
-            <MenuContent align="start">
-              {[...statuses]
-                .sort((a, b) => a.position - b.position)
-                .map((each) => (
-                  <MenuItem
-                    key={each.id}
-                    onSelect={() => write.mutate(() => ({ statusId: each.id }))}
-                  >
-                    <StatusDot status={each} />
-                    {each.name}
-                  </MenuItem>
-                ))}
-            </MenuContent>
-          </Menu>
-        </Property>
-        <Property label="Priority">
-          <Menu {...pickerState("priority")}>
-            <MenuTrigger
-              className={pickerTrigger}
-              aria-label={`Priority: ${priorityLabel}`}
-            >
-              <PriorityIcon priority={task.priority} decorative />
-              {priorityLabel}
-            </MenuTrigger>
-            <MenuContent align="start">
-              {priorities.map((each) => (
+    <DetailDisclosure
+      label="Properties"
+      expanded={expanded}
+      onToggle={() => setExpanded((wasExpanded) => !wasExpanded)}
+      error={write.error}
+    >
+      <Property label="Status">
+        <Menu {...pickerState("status")}>
+          <MenuTrigger
+            className={pickerTrigger}
+            aria-label={`Status: ${statusName}`}
+          >
+            <StatusDot status={status} />
+            {statusName}
+          </MenuTrigger>
+          <MenuContent align="start">
+            {[...statuses]
+              .sort((a, b) => a.position - b.position)
+              .map((each) => (
                 <MenuItem
-                  key={each.value}
-                  onSelect={() =>
-                    write.mutate(() => ({ priority: each.value }))
-                  }
+                  key={each.id}
+                  onSelect={() => write.mutate(() => ({ statusId: each.id }))}
                 >
-                  <PriorityIcon priority={each.value} decorative />
-                  {each.label}
+                  <StatusDot status={each} />
+                  {each.name}
                 </MenuItem>
               ))}
-            </MenuContent>
-          </Menu>
-        </Property>
-        <Property label="Assignee">
-          <Menu>
-            <MenuTrigger
-              className={pickerTrigger}
-              aria-label={`Assignee: ${assignee}`}
-            >
-              <span className="truncate">
-                {task.assigneeId === null ? (
-                  assignee
-                ) : (
-                  <ActorName id={task.assigneeId} />
-                )}
-              </span>
-            </MenuTrigger>
-            <MenuContent align="start">
+          </MenuContent>
+        </Menu>
+      </Property>
+      <Property label="Priority">
+        <Menu {...pickerState("priority")}>
+          <MenuTrigger
+            className={pickerTrigger}
+            aria-label={`Priority: ${priorityLabel}`}
+          >
+            <PriorityIcon priority={task.priority} decorative />
+            {priorityLabel}
+          </MenuTrigger>
+          <MenuContent align="start">
+            {priorities.map((each) => (
               <MenuItem
-                onSelect={() => write.mutate(() => ({ assigneeId: null }))}
+                key={each.value}
+                onSelect={() => write.mutate(() => ({ priority: each.value }))}
               >
-                No assignee
+                <PriorityIcon priority={each.value} decorative />
+                {each.label}
               </MenuItem>
-              {activeMembers.map(({ actor }) => (
-                <MenuItem
-                  key={actor.id}
-                  onSelect={() =>
-                    write.mutate(() => ({ assigneeId: actor.id }))
-                  }
-                >
-                  {actor.displayName}
-                </MenuItem>
-              ))}
-            </MenuContent>
-          </Menu>
-        </Property>
-        <Property label="Delegate">
-          <div className="flex items-center gap-1">
-            <span className="min-w-0 flex-1 truncate px-2 text-[13px]">
-              {task.delegateId === null ? (
-                "None"
+            ))}
+          </MenuContent>
+        </Menu>
+      </Property>
+      <Property label="Assignee">
+        <Menu>
+          <MenuTrigger
+            className={pickerTrigger}
+            aria-label={`Assignee: ${assignee}`}
+          >
+            <span className="truncate">
+              {task.assigneeId === null ? (
+                assignee
               ) : (
-                <ActorName id={task.delegateId} />
+                <ActorName id={task.assigneeId} />
               )}
             </span>
-            {task.delegateId === null ? null : (
-              <Handoff
-                task={task}
-                mentions={mentions}
-                title="Hand back"
-                description={`The task goes back to ${task.assigneeId === null ? "nobody" : actorName(task.assigneeId)}.`}
-                delegateId={null}
-              />
+          </MenuTrigger>
+          <MenuContent align="start">
+            <MenuItem
+              onSelect={() => write.mutate(() => ({ assigneeId: null }))}
+            >
+              No assignee
+            </MenuItem>
+            {activeMembers.map(({ actor }) => (
+              <MenuItem
+                key={actor.id}
+                onSelect={() => write.mutate(() => ({ assigneeId: actor.id }))}
+              >
+                {actor.displayName}
+              </MenuItem>
+            ))}
+          </MenuContent>
+        </Menu>
+      </Property>
+      <Property label="Delegate">
+        <div className="flex items-center gap-1">
+          <span className="min-w-0 flex-1 truncate px-2 text-[13px]">
+            {task.delegateId === null ? (
+              "None"
+            ) : (
+              <ActorName id={task.delegateId} />
             )}
-          </div>
-        </Property>
-        <Property label="Labels">
-          <LabelPicker task={task} project={project} write={write} />
-        </Property>
-        <div className="mt-2 flex flex-wrap gap-2">
-          <Handoff
-            task={task}
-            mentions={mentions}
-            title="Delegate to…"
-            candidates={activeMembers
-              .map(({ actor }) => actor)
-              .filter(
-                (actor) =>
-                  actor.id !== task.assigneeId && actor.id !== task.delegateId,
-              )}
-          />
+          </span>
+          {task.delegateId === null ? null : (
+            <Handoff
+              task={task}
+              mentions={mentions}
+              title="Hand back"
+              description={`The task goes back to ${task.assigneeId === null ? "nobody" : actorName(task.assigneeId)}.`}
+              delegateId={null}
+            />
+          )}
         </div>
-      </section>
-    </div>
+      </Property>
+      <Property label="Labels">
+        <LabelPicker task={task} project={project} write={write} />
+      </Property>
+      <div className="mt-2 flex flex-wrap gap-2">
+        <Handoff
+          task={task}
+          mentions={mentions}
+          title="Delegate to…"
+          candidates={activeMembers
+            .map(({ actor }) => actor)
+            .filter(
+              (actor) =>
+                actor.id !== task.assigneeId && actor.id !== task.delegateId,
+            )}
+        />
+      </div>
+    </DetailDisclosure>
   );
 }
 
-function MoveTask({ task, project }: { task: TaskDetail; project: Project }) {
+function TaskActions({
+  task,
+  project,
+}: {
+  task: TaskDetail;
+  project: Project;
+}) {
+  const trigger = useRef<HTMLButtonElement>(null);
+  const moveSelected = useRef(false);
   const [open, setOpen] = useState(false);
   const { data: projects } = useSuspenseQuery(projectsQuery);
   const targets = projects.filter((each) => each.id !== project.id);
   if (targets.length === 0) return null;
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger asChild>
-        <Button>Move to project…</Button>
-      </DialogTrigger>
-      {open ? (
-        <MoveTaskForm
-          task={task}
-          project={project}
-          targets={targets}
-          onDone={() => setOpen(false)}
-        />
-      ) : null}
-    </Dialog>
+    <>
+      <Menu>
+        <MenuTrigger
+          ref={trigger}
+          aria-label="Task actions"
+          className="grid size-8 place-items-center rounded-md text-base text-ink-muted hover:bg-hover hover:text-ink"
+        >
+          <span aria-hidden>⋯</span>
+        </MenuTrigger>
+        <MenuContent
+          align="end"
+          onCloseAutoFocus={(event) => {
+            if (!moveSelected.current) return;
+            event.preventDefault();
+            moveSelected.current = false;
+            setOpen(true);
+          }}
+        >
+          <MenuItem
+            onSelect={() => {
+              moveSelected.current = true;
+            }}
+          >
+            Move to project…
+          </MenuItem>
+        </MenuContent>
+      </Menu>
+      <Dialog open={open} onOpenChange={setOpen}>
+        {open ? (
+          <MoveTaskForm
+            task={task}
+            project={project}
+            targets={targets}
+            onDone={() => setOpen(false)}
+            onCloseAutoFocus={(event) => {
+              event.preventDefault();
+              trigger.current?.focus();
+            }}
+          />
+        ) : null}
+      </Dialog>
+    </>
   );
 }
 
@@ -475,11 +533,13 @@ function MoveTaskForm({
   project,
   targets,
   onDone,
+  onCloseAutoFocus,
 }: {
   task: TaskDetail;
   project: Project;
   targets: Project[];
   onDone: () => void;
+  onCloseAutoFocus: (event: Event) => void;
 }) {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
@@ -507,6 +567,7 @@ function MoveTaskForm({
   return (
     <DialogContent
       title={`Move ${task.identifier}`}
+      onCloseAutoFocus={onCloseAutoFocus}
       description={`The task takes the next number of the project you choose, and ${task.identifier} keeps opening it. Labels of ${project.name} come off, and an assignee or delegate who is not a member there is cleared. Its sub-tasks move with it when all of them are in ${project.name}.`}
     >
       <form
@@ -704,7 +765,7 @@ function HandoffForm(props: HandoffProps & { onDone: () => void }) {
 function HandoffNote({ item }: { item: ChangeTimelineItem }) {
   if (item.handoff === null) return null;
   return item.handoff.deletedAt === null ? (
-    <div className="mt-1.5 rounded-md border-line border-l-2 bg-hover/60 px-3 py-2 text-[13px]">
+    <div className="mt-1.5 rounded-md border-line border-l-2 bg-hover/60 px-3 py-2 text-[13px] max-lg:[&_.markdown]:wrap-anywhere">
       <Markdown source={item.handoff.body} />
     </div>
   ) : (
@@ -719,13 +780,17 @@ function RelayTrail({
   relay: ChangeTimelineItem[];
   names: Names;
 }) {
+  const [expanded, setExpanded] = useState(false);
   return (
-    <section aria-label="Relay trail">
-      <h2 className="text-[13px] font-medium text-ink-muted">Relay trail</h2>
+    <DetailDisclosure
+      label="Relay trail"
+      expanded={expanded}
+      onToggle={() => setExpanded((wasExpanded) => !wasExpanded)}
+    >
       {relay.length === 0 ? (
-        <p className="mt-2 text-[13px] text-ink-muted">No hand-offs yet.</p>
+        <p className="text-[13px] text-ink-muted">No hand-offs yet.</p>
       ) : (
-        <ol className="mt-2 grid gap-3 border-line border-l pl-3">
+        <ol className="grid gap-3 border-line border-l pl-3">
           {relay.map((item) => (
             <li key={item.change.id} className="text-[13px]">
               <ChangeLine item={item} names={names} />
@@ -734,7 +799,7 @@ function RelayTrail({
           ))}
         </ol>
       )}
-    </section>
+    </DetailDisclosure>
   );
 }
 
@@ -963,17 +1028,19 @@ function CommentForm({
         onSubmit={send}
         mentions={mentions}
         placeholder="Leave a comment…"
+        footer={
+          <div className="flex justify-end px-2.5 pb-2">
+            <Button
+              type="submit"
+              variant="primary"
+              disabled={comment.isPending || body.trim() === ""}
+            >
+              Comment
+            </Button>
+          </div>
+        }
       />
       <ErrorAlert error={comment.error} />
-      <div className="flex justify-end">
-        <Button
-          type="submit"
-          variant="primary"
-          disabled={comment.isPending || body.trim() === ""}
-        >
-          Comment
-        </Button>
-      </div>
     </form>
   );
 }

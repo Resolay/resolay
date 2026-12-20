@@ -14,6 +14,7 @@ import {
 } from "@resolay/schema";
 import type { Client } from "@resolay/sdk";
 import { agentApi } from "./api.ts";
+import { expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, type Reader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, type Locator, type Page, test } from "./test.ts";
@@ -112,7 +113,10 @@ test("a direct link and a previous identifier open the task under its project, i
     header(page).getByText(identifier, { exact: true }),
   ).toHaveAttribute("aria-current", "page");
   await expect(
-    page.getByRole("button", { name: "Move to project…" }),
+    page
+      .locator("header")
+      .filter({ has: header(page) })
+      .getByRole("button", { name: "Task actions" }),
   ).toBeVisible();
 
   await page.goto("/my-tasks/assigned");
@@ -142,6 +146,22 @@ test("a direct link and a previous identifier open the task under its project, i
   await page.goBack();
   await expect(page).toHaveURL(`/projects/${after.key}`);
   await expect(page.getByRole("link", { name: identifier })).toBeFocused();
+});
+
+test("Task actions is absent for a member with no other project to move the task to", async ({
+  page,
+}) => {
+  const { api } = await workspace();
+  const project = await newProject(api, "Greenhouse");
+  const reader = await newReader(api, project);
+  const task = await newTask(api, project, `Water the seedlings ${suffix()}`);
+
+  await signIn(page, reader.credentials);
+  await page.goto(`/tasks/${task.identifier}`);
+  await expect(header(page)).toContainText(task.identifier);
+  await expect(page.getByRole("button", { name: "Task actions" })).toHaveCount(
+    0,
+  );
 });
 
 test("a notification opens its task from the Inbox with the comment in Activity, and Back returns focus to that notification", async ({
@@ -184,7 +204,7 @@ test("a notification opens its task from the Inbox with the comment in Activity,
   await expect(notification).toBeFocused();
 });
 
-test("Activity lists changes and comments oldest first, keeps each hand-off note with its change, folds only adjacent progress updates, and the Relay trail stands apart under Properties", async ({
+test("Activity lists changes and comments oldest first, keeps each hand-off note with its change, folds only adjacent progress updates, and at 1440 pixels the Relay trail is open under Properties without a toggle", async ({
   page,
 }) => {
   const { api } = await workspace();
@@ -227,6 +247,7 @@ test("Activity lists changes and comments oldest first, keeps each hand-off note
     body: { body: "Thanks, starting tonight." },
   });
 
+  await page.setViewportSize({ width: 1440, height: 900 });
   await signIn(page, reader.credentials);
   await page.goto(`/tasks/${task.identifier}`);
   await expect(entries(page)).toHaveCount(8);
@@ -262,23 +283,70 @@ test("Activity lists changes and comments oldest first, keeps each hand-off note
   await expect(activity(page).getByRole("article")).toHaveCount(4);
 
   const relay = page.getByRole("region", { name: "Relay trail" });
+  await expect(page.getByRole("button", { name: "Relay trail" })).toBeHidden();
   await expect(relay.getByRole("listitem")).toHaveCount(3);
   await expect(relay).toContainText("Plan it first.");
   await expect(relay).toContainText("Over to you.");
+  await expect(relay.getByText("Plan it first.")).toBeVisible();
+  await expect(relay.getByText("Over to you.")).toBeVisible();
   await expect(
     activity(page).getByRole("region", { name: "Relay trail" }),
   ).toHaveCount(0);
   await expect(
     properties(page).getByRole("region", { name: "Relay trail" }),
   ).toHaveCount(0);
-  expect(await top(relay)).toBeGreaterThan(await top(properties(page)));
-  expect(await left(relay)).toBe(await left(properties(page)));
-  expect(await left(properties(page))).toBeGreaterThan(
-    await left(activity(page)),
-  );
-
   const composer = page.getByLabel("Comment", { exact: true });
-  expect(await top(composer)).toBeGreaterThan(await top(entries(page).last()));
+  await expect(async () => {
+    expect(await top(relay)).toBeGreaterThan(await top(properties(page)));
+    expect(await left(relay)).toBe(await left(properties(page)));
+    expect(await left(properties(page))).toBeGreaterThan(
+      await left(activity(page)),
+    );
+    expect(await top(composer)).toBeGreaterThan(
+      await top(entries(page).last()),
+    );
+  }).toPass();
+});
+
+test("the Comment button sits below the editor inside the field at 1440 and 390 pixels, follows the editor in tab order, and the editor shortcut posts the comment", async ({
+  page,
+}) => {
+  const { api } = await workspace();
+  const project = await newProject(api, "Pottery");
+  const reader = await newReader(api, project);
+  const task = await newTask(api, project, `Glaze the bowls ${suffix()}`);
+  await signIn(page, reader.credentials);
+  await page.goto(`/tasks/${task.identifier}`);
+
+  const editor = page.getByRole("textbox", { name: "Comment", exact: true });
+  const submit = page.getByRole("button", { name: "Comment", exact: true });
+  const field = page.locator(".border-field-boundary").filter({ has: editor });
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect(async () => {
+      const [frame, text, button] = await Promise.all([
+        box(field),
+        box(editor),
+        box(submit),
+      ]);
+      expect(button.x).toBeGreaterThan(frame.x);
+      expect(button.x + button.width).toBeLessThan(frame.x + frame.width);
+      expect(button.y).toBeGreaterThanOrEqual(text.y + text.height);
+      expect(button.y + button.height).toBeLessThan(frame.y + frame.height);
+      expect(frame.x + frame.width - (button.x + button.width)).toBeLessThan(
+        button.x - frame.x,
+      );
+    }).toPass();
+  }
+
+  await editor.fill("The blue glaze is ready.");
+  await page.keyboard.press("Tab");
+  await expect(submit).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await expect(editor).toBeFocused();
+  await page.keyboard.press("ControlOrMeta+Enter");
+  await expect(activity(page)).toContainText("The blue glaze is ready.");
+  await expect(editor).toHaveText("");
 });
 
 test("while the server is slow, a description save, a status change and two label toggles all save in turn: none is refused and no label is lost", async ({
@@ -419,13 +487,18 @@ test("a property change waits for the server: two quick changes both save, a cha
   expect((await serverTask(api, task)).priority).toBe(1);
 });
 
-test("below 1024 pixels the page is one column: a labeled Properties section after the description opens and closes from the keyboard before Activity, and nothing scrolls sideways at 390 pixels", async ({
+test("below 1024 pixels Properties and Relay trail are collapsed keyboard disclosures before Activity in one column, with no horizontal scrolling at 390 pixels even when the trail shows a long hand-off note", async ({
   page,
 }) => {
   const { api } = await workspace();
   const project = await newProject(api, "Garden");
   const reader = await newReader(api, project);
   const task = await newTask(api, project, `Prune the roses ${suffix()}`);
+  const handoffNote = `Use the sharp shears and follow the pruning sequence marked on the garden plan. The reference for the climbing roses is ${"RoseBedPruningReference".repeat(8)}.`;
+  await api.request(updateTaskRoute, {
+    params: { ref: task.identifier },
+    body: { delegateId: reader.user.id, handoffNote },
+  });
   await api.request(createCommentRoute, {
     params: { ref: task.identifier },
     body: { body: "Start with the climbers." },
@@ -435,11 +508,27 @@ test("below 1024 pixels the page is one column: a labeled Properties section aft
   await page.goto(`/tasks/${task.identifier}`);
 
   const toggle = page.getByRole("button", { name: "Properties" });
+  const trailToggle = page.getByRole("button", { name: "Relay trail" });
+  const relay = page.getByRole("region", {
+    name: "Relay trail",
+    includeHidden: true,
+  });
+  const handoff = relay.getByText(handoffNote, { exact: true });
+  const activityHeading = activity(page).getByRole("heading", {
+    name: "Activity",
+  });
   await expect(toggle).toHaveAttribute("aria-expanded", "false");
   await expect(properties(page)).toBeHidden();
+  await expect(trailToggle).toHaveAttribute("aria-expanded", "false");
+  await expect(handoff).toBeAttached();
+  await expect(handoff).toBeHidden();
+  await expect(activityHeading).toBeInViewport({ ratio: 1 });
   const description = page.getByRole("region", { name: "Description" });
-  expect(await top(toggle)).toBeGreaterThan(await top(description));
-  expect(await top(activity(page))).toBeGreaterThan(await top(toggle));
+  await expect(async () => {
+    expect(await top(toggle)).toBeGreaterThan(await top(description));
+    expect(await top(trailToggle)).toBeGreaterThan(await top(toggle));
+    expect(await top(activityHeading)).toBeGreaterThan(await top(trailToggle));
+  }).toPass();
 
   await toggle.focus();
   await page.keyboard.press("Enter");
@@ -447,18 +536,15 @@ test("below 1024 pixels the page is one column: a labeled Properties section aft
   await expect(
     properties(page).getByRole("button", { name: "Status: Backlog" }),
   ).toBeVisible();
-  expect(await top(activity(page))).toBeGreaterThan(
-    await top(properties(page)),
-  );
+  await expect(trailToggle).toHaveAttribute("aria-expanded", "false");
+  await expect
+    .poll(() => top(activity(page)))
+    .toBeGreaterThan(await top(properties(page)));
   await page.keyboard.press("Tab");
   await expect(
     properties(page).getByRole("button", { name: "Status: Backlog" }),
   ).toBeFocused();
-  expect(
-    await page.evaluate<boolean>(
-      "document.documentElement.scrollWidth <= window.innerWidth",
-    ),
-  ).toBe(true);
+  await expectNoHorizontalScroll(page);
 
   await toggle.focus();
   await page.keyboard.press("Space");
@@ -466,13 +552,29 @@ test("below 1024 pixels the page is one column: a labeled Properties section aft
   await expect(properties(page)).toBeHidden();
   await expect(activity(page)).toContainText("Start with the climbers.");
 
-  await page.setViewportSize({ width: 1280, height: 800 });
+  await trailToggle.focus();
+  const collapsedActivityTop = await top(activityHeading);
+  await page.keyboard.press("Enter");
+  await expect(trailToggle).toHaveAttribute("aria-expanded", "true");
+  await expect(handoff).toBeVisible();
+  await expectNoHorizontalScroll(page);
+  await expect
+    .poll(() => top(activityHeading))
+    .toBeGreaterThan(collapsedActivityTop);
+  await page.keyboard.press("Space");
+  await expect(handoff).toBeHidden();
+
+  await page.setViewportSize({ width: 1024, height: 800 });
   await expect(page.getByRole("navigation", { name: "Main" })).toBeVisible();
   await expect(toggle).toBeHidden();
+  await expect(trailToggle).toBeHidden();
+  await expect(handoff).toBeVisible();
   await expect(
     properties(page).getByRole("button", { name: "Status: Backlog" }),
   ).toBeVisible();
-  expect(await left(properties(page))).toBeGreaterThan(
-    await left(activity(page)),
-  );
+  await expect(async () => {
+    expect(await left(properties(page))).toBeGreaterThan(
+      await left(activity(page)),
+    );
+  }).toPass();
 });

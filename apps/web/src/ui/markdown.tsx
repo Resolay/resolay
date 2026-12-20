@@ -1,6 +1,6 @@
 import type { Project } from "@resolay/schema";
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
-import { lazy, type Ref, Suspense } from "react";
+import { lazy, type ReactNode, type Ref, Suspense } from "react";
 import {
   actorsQuery,
   membersQuery,
@@ -69,6 +69,7 @@ export type MarkdownEditorProps = {
   onBlur?: () => void;
   onSubmit?: () => void;
   taskEnter?: boolean;
+  footer?: ReactNode;
   ref?: Ref<MarkdownEditorHandle>;
 };
 
@@ -87,11 +88,18 @@ export function MarkdownEditor(props: MarkdownEditorProps) {
         <div
           className={
             props.variant === "bare"
-              ? "min-h-16"
-              : "min-h-20 rounded-md border border-field-boundary bg-surface px-2.5 py-2 text-ink-muted"
+              ? ""
+              : "rounded-md border border-field-boundary bg-surface text-ink-muted"
           }
         >
-          {props.defaultValue || props.placeholder}
+          <div
+            className={
+              props.variant === "bare" ? "min-h-16" : "min-h-20 px-2.5 py-2"
+            }
+          >
+            {props.defaultValue || props.placeholder}
+          </div>
+          {props.footer}
         </div>
       }
     >
