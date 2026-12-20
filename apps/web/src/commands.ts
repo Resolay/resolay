@@ -1,12 +1,28 @@
-export type Command = { id: string; label: string; run: () => void };
+export type CommandIcon =
+  | "navigate"
+  | "create"
+  | "settings"
+  | { projectName: string };
+
+export type Command = {
+  id: string;
+  label: string;
+  icon?: CommandIcon;
+  shortcut?: string | undefined;
+  run: () => void;
+};
 
 export type CommandGroup = { label: string; commands: Command[] };
+
+export function commandSearchTerms(query: string): string[] {
+  return query.toLowerCase().split(/\s+/).filter(Boolean);
+}
 
 export function matchingCommands(
   groups: readonly CommandGroup[],
   query: string,
 ): CommandGroup[] {
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const words = commandSearchTerms(query);
   return groups
     .map((group) => ({
       ...group,

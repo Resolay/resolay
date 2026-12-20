@@ -1,4 +1,5 @@
 export type ShellKey = "commandMenu" | "createTask";
+export const createTaskKey = "C";
 
 export type KeyPress = Pick<
   KeyboardEvent,
@@ -63,5 +64,7 @@ export function shellKeyOf(
       ? "commandMenu"
       : null;
   }
-  return key === "c" && singleKeys() ? "createTask" : null;
+  return key === createTaskKey.toLowerCase() && singleKeys()
+    ? "createTask"
+    : null;
 }

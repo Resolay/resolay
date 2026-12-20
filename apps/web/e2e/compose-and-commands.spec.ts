@@ -82,7 +82,7 @@ async function blur(page: Page) {
 
 async function pressInTheMenu(page: Page, query: string, option: string) {
   await commandMenu(page).getByRole("combobox").fill(query);
-  await expect(activeOption(page)).toHaveText(option);
+  await expect(activeOption(page)).toHaveAccessibleName(option);
   await page.keyboard.press("Enter");
 }
 
@@ -136,6 +136,67 @@ test("the command menu opens from its button by pointer and by keyboard and with
   await trigger.click();
   await pressInTheMenu(page, "settings", "Go to Settings");
   await expect(page).toHaveURL(/\/settings\/notifications$/);
+});
+
+test("each command has a leading icon, Create new task alone describes its C shortcut, and matching letters keep the command's name", async ({
+  page,
+}) => {
+  const { api } = await workspace();
+  const project = await newProject(api, "Garden");
+  const reader = await newReader(api, project);
+  const task = await newTask(api, project, `Prepare beds ${suffix()}`);
+  await signIn(page, reader.credentials);
+  await visit(page, `/tasks/${task.identifier}`);
+  await page.getByRole("button", { name: "Command menu" }).click();
+
+  const menu = commandMenu(page);
+  const create = menu.getByRole("option", {
+    name: "Create new task",
+    exact: true,
+  });
+  const projectOption = menu.getByRole("option", {
+    name: `Go to ${project.name}`,
+    exact: true,
+  });
+  await expect(
+    menu.getByRole("option", { name: "Change status…" }),
+  ).toBeVisible();
+  for (const option of await menu.getByRole("option").all()) {
+    const icon = option.locator(':scope > svg[aria-hidden="true"]:first-child');
+    await expect(icon).toHaveCount(1);
+    await expect(icon).toHaveCSS("width", "16px");
+    await expect(icon).toHaveCSS("height", "16px");
+  }
+  await expect(projectOption.locator("svg text")).toHaveText("G");
+  await expect(menu.locator("kbd")).toHaveCount(1);
+  await expect(create.locator("kbd")).toHaveText("C");
+  await expect(create).toHaveAccessibleDescription("Shortcut: C");
+
+  await menu.getByRole("combobox").fill("rEaT");
+  await expect(create.locator("mark")).toHaveText("reat");
+  await expect(create).toHaveAccessibleName("Create new task");
+});
+
+test("a task title search highlights the typed text, keeps the option's name and leads with its status icon", async ({
+  page,
+}) => {
+  const { api } = await workspace();
+  const project = await newProject(api, "Garden");
+  const reader = await newReader(api, project);
+  const query = `zinnia${suffix()}`;
+  const task = await newTask(api, project, `Plant ${query} this week`, "Todo");
+  await signIn(page, reader.credentials);
+  await page.getByRole("button", { name: "Command menu" }).click();
+
+  const menu = commandMenu(page);
+  await menu.getByRole("combobox").fill(query);
+  const option = menu.getByRole("group", { name: "Tasks" }).getByRole("option");
+  await expect(option.locator("mark")).toHaveText(query);
+  await expect(option).toHaveAccessibleName(`${task.identifier} ${task.title}`);
+  const icon = option.locator(':scope > svg[aria-hidden="true"]:first-child');
+  await expect(icon).toHaveAttribute("data-status-type", "unstarted");
+  await expect(icon).toHaveCSS("width", "16px");
+  await expect(icon).toHaveCSS("height", "16px");
 });
 
 test("C and Ctrl+K are left to fields, editors, input methods, key repeats and open menus, and Escape closes an editor's suggestions before the dialog", async ({
@@ -732,6 +793,13 @@ test("single-key shortcuts turn off and on from the command menu and stay so aft
   await page.keyboard.press("Escape");
   await blur(page);
   await page.keyboard.press("Control+k");
+  await expect(
+    commandMenu(page).getByRole("option", {
+      name: "Create new task",
+      exact: true,
+    }),
+  ).toBeVisible();
+  await expect(commandMenu(page).locator("kbd")).toHaveCount(0);
   await pressInTheMenu(page, "single-key", "Turn on single-key shortcuts");
   await blur(page);
   await page.keyboard.press("c");

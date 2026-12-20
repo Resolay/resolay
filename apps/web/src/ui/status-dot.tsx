@@ -58,15 +58,21 @@ const shapes: Record<StatusType, (maskId: string) => ReactNode> = {
     discWithout(maskId, "M4.75 4.75l4.5 4.5m0-4.5l-4.5 4.5"),
 };
 
-export function StatusDot({ status }: { status: Status | undefined }) {
+export function StatusDot({
+  status,
+  muted = false,
+}: {
+  status: Status | undefined;
+  muted?: boolean;
+}) {
   const maskId = useId();
   return (
     <svg
       aria-hidden
       viewBox="0 0 14 14"
       data-status-type={status?.type ?? "unknown"}
-      className="size-3 shrink-0"
-      style={{ color: status?.color ?? "var(--line)" }}
+      className={muted ? "size-4 shrink-0 text-ink-muted" : "size-3 shrink-0"}
+      style={muted ? undefined : { color: status?.color ?? "var(--line)" }}
     >
       {status === undefined ? disc : shapes[status.type](maskId)}
     </svg>

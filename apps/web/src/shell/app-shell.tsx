@@ -38,6 +38,7 @@ import {
 } from "../api.ts";
 import { renewPushAtStart } from "../browser-push.ts";
 import { forgetComposeDraft } from "../compose-draft.ts";
+import { createTaskKey } from "../shell-keys.ts";
 import { showsTwoFactorBanner } from "../two-factor.ts";
 import { Chevron } from "../ui/chevron.tsx";
 import { Dialog, DialogTrigger, DrawerContent } from "../ui/dialog.tsx";
@@ -51,6 +52,7 @@ import {
   MenuTrigger,
 } from "../ui/menu.tsx";
 import { Banner } from "../ui/offline-banner.tsx";
+import { ProjectTile } from "../ui/project-tile.tsx";
 import { CommandHost, useCommandHost } from "./command-host.tsx";
 
 export function AppShell() {
@@ -199,7 +201,7 @@ function ShellActions() {
       <button
         type="button"
         aria-label="Create new task"
-        aria-keyshortcuts="C"
+        aria-keyshortcuts={createTaskKey}
         title="Create new task (C)"
         disabled={!host.canCreate}
         onClick={() => host.openComposer()}
@@ -377,12 +379,7 @@ function ProjectNav() {
 function ProjectName({ project }: { project: Project }) {
   return (
     <>
-      <span
-        aria-hidden
-        className="grid size-4.5 shrink-0 place-items-center rounded border border-line text-[10px] font-semibold"
-      >
-        {Array.from(project.name)[0]?.toUpperCase()}
-      </span>
+      <ProjectTile name={project.name} />
       <span className="truncate">{project.name}</span>
     </>
   );

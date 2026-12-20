@@ -1,14 +1,29 @@
 import { listTasksRoute } from "@resolay/schema";
-import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
+import { useQueries, useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useId, useState } from "react";
-import { api, meQuery } from "../api.ts";
-import { type CommandGroup, matchingCommands } from "../commands.ts";
+import { api, meQuery, projectsQuery, statusesQuery } from "../api.ts";
+import {
+  type CommandGroup,
+  type CommandIcon,
+  commandSearchTerms,
+  matchingCommands,
+} from "../commands.ts";
+import { projectKeysOf } from "../my-tasks.ts";
 import { composing } from "../shell-keys.ts";
 import { DialogContent } from "./dialog.tsx";
+import { splitHighlights } from "./highlight-matches.ts";
+import { ProjectTile } from "./project-tile.tsx";
+import { StatusDot } from "./status-dot.tsx";
 
 export const taskSearchLimit = 10;
 
-type Option = { key: string; label: ReactNode; run: () => void };
+type Option = {
+  key: string;
+  label: ReactNode;
+  icon: ReactNode;
+  shortcut?: string | undefined;
+  run: () => void;
+};
 
 type OptionGroup = { label: string; options: Option[] };
 
@@ -46,6 +61,59 @@ function useTaskSearch(query: string) {
   };
 }
 
+const commandPaths = {
+  navigate: "M2.75 8h10.5m-4-4 4 4-4 4",
+  create: "M8 3v10M3 8h10",
+  settings: "M3 3v5m0 3v2M8 3v2m0 3v5m5-10v6m0 3v1M1.5 8h3m2-3h3m2 4h3",
+};
+
+function LeadingCommandIcon({
+  icon = "settings",
+}: {
+  icon?: CommandIcon | undefined;
+}) {
+  if (typeof icon === "object")
+    return <ProjectTile name={icon.projectName} compact />;
+  return (
+    <svg
+      aria-hidden
+      viewBox="0 0 16 16"
+      className="size-4 shrink-0 text-ink-muted"
+    >
+      <path
+        d={commandPaths[icon]}
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+function HighlightedLabel({
+  text,
+  terms,
+}: {
+  text: string;
+  terms: readonly string[];
+}) {
+  return (
+    <span className="min-w-0 truncate">
+      {splitHighlights(text, terms).map(({ start, text, matched }) =>
+        matched ? (
+          <mark key={start} className="bg-tint font-semibold text-ink">
+            {text}
+          </mark>
+        ) : (
+          text
+        ),
+      )}
+    </span>
+  );
+}
+
 export function CommandPalette({
   groups,
   onOpenTask,
@@ -59,14 +127,23 @@ export function CommandPalette({
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
   const listId = useId();
-  const search = useTaskSearch(query.trim());
+  const taskQuery = query.trim();
+  const commandTerms = commandSearchTerms(query);
+  const search = useTaskSearch(taskQuery);
+  const { data: projects } = useSuspenseQuery(projectsQuery);
+  const statuses = useQueries({
+    queries: projectKeysOf(search.tasks, projects).map(statusesQuery),
+    combine: (results) => results.flatMap((result) => result.data ?? []),
+  });
 
   const shown: OptionGroup[] = [
     ...matchingCommands(commands, query).map(({ label, commands }) => ({
       label,
       options: commands.map((command) => ({
         key: command.id,
-        label: command.label,
+        label: <HighlightedLabel text={command.label} terms={commandTerms} />,
+        icon: <LeadingCommandIcon icon={command.icon} />,
+        shortcut: command.shortcut,
         run: command.run,
       })),
     })),
@@ -77,12 +154,20 @@ export function CommandPalette({
             label: "Tasks",
             options: search.tasks.map((task) => ({
               key: task.id,
+              icon: (
+                <StatusDot
+                  status={statuses.find(
+                    (status) => status.id === task.statusId,
+                  )}
+                  muted
+                />
+              ),
               label: (
                 <>
                   <span className="w-20 shrink-0 font-mono text-xs text-ink-muted">
                     {task.identifier}
                   </span>
-                  <span className="min-w-0 truncate">{task.title}</span>
+                  <HighlightedLabel text={task.title} terms={[taskQuery]} />
                 </>
               ),
               run: () => onOpenTask(task.identifier),
@@ -163,12 +248,16 @@ export function CommandPalette({
             {group.options.map((option) => {
               index += 1;
               const at = index;
+              const id = optionId(at);
+              const shortcutId =
+                option.shortcut === undefined ? undefined : `${id}-shortcut`;
               return (
                 <div
                   key={option.key}
-                  id={optionId(at)}
+                  id={id}
                   role="option"
                   tabIndex={-1}
+                  aria-describedby={shortcutId}
                   aria-selected={at === activeIndex}
                   onMouseDown={(event) => {
                     event.preventDefault();
@@ -177,7 +266,21 @@ export function CommandPalette({
                   onMouseMove={() => setActive(at)}
                   className="relative flex h-9 cursor-default items-center gap-2 rounded-md px-2.5 text-[13px] text-ink aria-selected:bg-tint aria-selected:before:absolute aria-selected:before:inset-y-1.5 aria-selected:before:left-0 aria-selected:before:w-0.5 aria-selected:before:rounded-full aria-selected:before:bg-primary"
                 >
+                  {option.icon}
                   {option.label}
+                  {option.shortcut === undefined ? null : (
+                    <>
+                      <kbd
+                        aria-hidden
+                        className="ml-auto shrink-0 rounded border border-line px-1.5 font-mono text-xs text-ink-muted"
+                      >
+                        {option.shortcut}
+                      </kbd>
+                      <span id={shortcutId} hidden>
+                        Shortcut: {option.shortcut}
+                      </span>
+                    </>
+                  )}
                 </div>
               );
             })}

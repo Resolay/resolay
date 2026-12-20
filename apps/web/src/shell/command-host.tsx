@@ -15,6 +15,7 @@ import { projectsQuery } from "../api.ts";
 import { type Command, type CommandGroup, mergedByLabel } from "../commands.ts";
 import type { ComposeContext } from "../compose-draft.ts";
 import {
+  createTaskKey,
   setSingleKeyShortcuts,
   shellKeyOf,
   singleKeyShortcutsOn,
@@ -194,34 +195,40 @@ export function CommandHost({ children }: { children: ReactNode }) {
       })),
     );
     const shortcutsOn = singleKeyShortcutsOn();
+    const create: CommandGroup = {
+      label: "Create",
+      commands: [
+        {
+          id: "create-task",
+          label: "Create new task",
+          icon: "create",
+          shortcut: shortcutsOn ? createTaskKey : undefined,
+          run: () => host.openComposer(),
+        },
+      ],
+    };
     return [
       ...fromPage,
-      ...(canCreate
-        ? [
-            {
-              label: "Create",
-              commands: [
-                {
-                  id: "create-task",
-                  label: "Create new task",
-                  run: () => host.openComposer(),
-                },
-              ],
-            },
-          ]
-        : []),
+      ...(canCreate ? [create] : []),
       {
         label: "Navigate",
         commands: [
-          { id: "inbox", label: "Go to Inbox", run: go("/inbox") },
+          {
+            id: "inbox",
+            label: "Go to Inbox",
+            icon: "navigate",
+            run: go("/inbox"),
+          },
           {
             id: "my-tasks",
             label: "Go to My tasks",
+            icon: "navigate",
             run: go("/my-tasks/assigned"),
           },
           ...projects.map((project) => ({
             id: `project-${project.id}`,
             label: `Go to ${project.name}`,
+            icon: { projectName: project.name },
             run: () =>
               closeAndNavigate(() =>
                 navigate({
@@ -233,6 +240,7 @@ export function CommandHost({ children }: { children: ReactNode }) {
           {
             id: "settings",
             label: "Go to Settings",
+            icon: "settings",
             run: go("/settings/notifications"),
           },
         ],
