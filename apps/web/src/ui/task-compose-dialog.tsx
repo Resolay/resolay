@@ -311,6 +311,8 @@ export function TaskComposeDialog({
               />
             </Suspense>
           )}
+        </div>
+        <div className="px-4 empty:hidden">
           <ErrorAlert error={unplacedError} />
         </div>
         <div className="flex flex-wrap items-center gap-2 px-4">

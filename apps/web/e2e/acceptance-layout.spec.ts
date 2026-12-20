@@ -548,6 +548,89 @@ test("at 200% zoom of a 1280x800 window, Tab through a New task draft long enoug
   );
 });
 
+test("at 200% zoom of a 1280x800 window, when the server fails to create a New task draft long enough to scroll, Enter in Title shows the reason as an alert whole, uncovered and in view beside the footer, and keeps the typed text", async ({
+  browser,
+}) => {
+  await showScreen(
+    browser,
+    { ...zoomedWindows["1280x800"], colorScheme: "light" },
+    screen("composer"),
+    world,
+    async (page) => {
+      const dialog = page.getByRole("dialog", { name: "New task" });
+      const title = dialog.getByRole("textbox", { name: "Title" });
+      const description = dialog.getByRole("textbox", { name: "Description" });
+      await expect(title).toBeFocused();
+      await expect(dialog.getByLabel("Status", { exact: true })).toBeEnabled();
+      let attempts = 0;
+      await page.context().route("**/api/v1/tasks", (route) => {
+        if (route.request().method() !== "POST") return route.fallback();
+        attempts++;
+        return route.fulfill({
+          status: 500,
+          contentType: "application/problem+json",
+          json: {
+            type: "about:blank",
+            title: "Internal Server Error",
+            status: 500,
+          },
+        });
+      });
+      const typedTitle = "Plan the image cutover";
+      const lines = [
+        "Step 1: check the hero images",
+        "Step 2: compress them",
+        "Step 3: compare the page weight",
+      ];
+      await page.keyboard.type(typedTitle);
+      await page.keyboard.press("Tab");
+      await expect(description).toBeFocused();
+      for (const [index, line] of lines.entries()) {
+        if (index > 0) await page.keyboard.press("Enter");
+        await page.keyboard.type(line);
+      }
+      await expect
+        .poll(
+          () =>
+            title.evaluate((field) => {
+              let scroller = field.parentElement;
+              while (
+                scroller !== null &&
+                scroller.scrollHeight <= scroller.clientHeight
+              ) {
+                scroller = scroller.parentElement;
+              }
+              return scroller?.closest('[role="dialog"]')
+                ? scroller.scrollHeight - scroller.clientHeight
+                : 0;
+            }),
+          { message: "the draft scrolls inside the dialog" },
+        )
+        .toBeGreaterThan(40);
+      await page.keyboard.press("Shift+Tab");
+      await expect(title).toBeFocused();
+      await page.keyboard.press("Enter");
+
+      const alert = dialog.getByRole("alert");
+      await expect(alert).toHaveText("Internal Server Error");
+      expect(attempts, "Enter sent one create request").toBe(1);
+      await expect(alert).toBeInViewport({ ratio: 1 });
+      await expect(async () => {
+        expect(await alert.evaluate(uncoveredWhole)).toBeNull();
+        for (const name of ["Cancel", "Create task"]) {
+          expect(
+            await dialog
+              .getByRole("button", { name, exact: true })
+              .evaluate(uncoveredWhole),
+          ).toBeNull();
+        }
+      }).toPass();
+      await expect(title).toHaveValue(typedTitle);
+      for (const line of lines) await expect(description).toContainText(line);
+    },
+  );
+});
+
 test("board lane and status reorder buttons have 24 pixel targets", async ({
   browser,
 }) => {
