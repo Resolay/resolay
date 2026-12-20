@@ -83,10 +83,7 @@ export function DisplayMenu({ options }: { options: DisplayOptions }) {
         </svg>
         Display
       </MenuTrigger>
-      <MenuContent
-        align="end"
-        className="max-h-[var(--radix-dropdown-menu-content-available-height)] w-60 overflow-y-auto"
-      >
+      <MenuContent align="end" className="w-60">
         {choices.layout === null ? null : (
           <ChoiceGroup
             label="Layout"

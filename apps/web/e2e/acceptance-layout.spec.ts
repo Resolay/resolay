@@ -1,11 +1,23 @@
+import { randomBytes } from "node:crypto";
 import { expect, type Locator, test } from "@playwright/test";
 import {
+  createProjectRoute,
+  createStatusRoute,
+  createTaskRoute,
+} from "@resolay/schema";
+import {
+  openPageAs,
   screens,
   showScreen,
   sizes,
   zoomedWindows,
 } from "./acceptance/screens.ts";
-import { seedAcceptanceWorld, type World } from "./acceptance/world.ts";
+import {
+  personas,
+  seedAcceptanceWorld,
+  type World,
+} from "./acceptance/world.ts";
+import { signedInApi } from "./api.ts";
 
 let world: World;
 test.beforeAll(async () => {
@@ -117,6 +129,70 @@ test("display menu stays inside the viewport and scrolls to its actions", async 
       ).toBeInViewport();
     },
   );
+});
+
+test("at 200% zoom of a 1440x900 window a status menu longer than the window stays inside it, and End reaches the last status, which shows whole and Enter sets", async ({
+  browser,
+}) => {
+  const api = await signedInApi(personas.viewer);
+  const key = `M${randomBytes(3).toString("hex").toUpperCase()}`;
+  const project = await api.request(createProjectRoute, {
+    body: { key, name: `Long menus ${key}` },
+  });
+  const last = "Review round 24";
+  for (let round = 1; round <= 24; round++) {
+    await api.request(createStatusRoute, {
+      params: { key },
+      body: {
+        name: `Review round ${round}`,
+        type: "started",
+        color: "#5e6ad2",
+      },
+    });
+  }
+  const { task } = await api.request(createTaskRoute, {
+    body: { projectId: project.id, title: "Walk the review rounds" },
+  });
+  const { context, page } = await openPageAs(
+    browser,
+    { ...zoomedWindows["1440x900"], colorScheme: "light" },
+    "viewer",
+  );
+  try {
+    await page.goto(`/tasks/${task.identifier}`);
+    await expect(
+      page.getByRole("heading", { level: 1, name: "Walk the review rounds" }),
+    ).toBeVisible();
+    await page.keyboard.press("Control+k");
+    const commands = page.getByRole("dialog", { name: "Command menu" });
+    await commands.getByRole("combobox").fill("status");
+    await expect(commands.getByRole("option", { selected: true })).toHaveText(
+      "Change status…",
+    );
+    await page.keyboard.press("Enter");
+    const menu = page.getByRole("menu");
+    await expect(menu).toBeVisible();
+    expect(
+      await menu.evaluate((element) => {
+        const box = element.getBoundingClientRect();
+        return {
+          scrolls: element.scrollHeight > element.clientHeight,
+          inside: box.top >= 0 && box.bottom <= window.innerHeight,
+        };
+      }),
+    ).toEqual({ scrolls: true, inside: true });
+    await page.keyboard.press("End");
+    const lastStatus = menu.getByRole("menuitem", { name: last });
+    await expect(lastStatus).toBeFocused();
+    await expect(lastStatus).toBeInViewport({ ratio: 1 });
+    await page.keyboard.press("Enter");
+    await expect(menu).toHaveCount(0);
+    await expect(
+      page.getByRole("button", { name: `Status: ${last}` }),
+    ).toBeAttached();
+  } finally {
+    await context.close();
+  }
 });
 
 for (const [id, title] of [
