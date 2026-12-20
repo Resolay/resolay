@@ -725,11 +725,22 @@ async function seedAccessResources(
     "member",
     "member@example.test",
   );
+  const memberToRemove = await addUser(
+    workspace,
+    "remove",
+    "member",
+    "remove@example.test",
+  );
   const userToPromote = await addUser(
     workspace,
     "promote",
     "member",
     "promote@example.test",
+  );
+  const notificationReaders = await Promise.all(
+    ["read-all", "archive-read"].map((name) =>
+      addUser(workspace, name, "member", `${name}@example.test`),
+    ),
   );
   const agent = await addAgent(workspace, "probe-agent");
   const managedAgent = await addAgent(workspace, "managed-agent");
@@ -748,10 +759,22 @@ async function seedAccessResources(
 
   const project = await createProject(workspace, admin, "ACCESS");
   await setMember(workspace, project.key, member.id);
+  await setMember(workspace, project.key, memberToRemove.id);
+  for (const recipient of notificationReaders) {
+    await setMember(workspace, project.key, recipient.id);
+  }
   await setMember(workspace, project.key, agent.id, "admin");
   const task = await newTask(workspace, admin, {
     projectId: project.id,
     title: "Access task",
+  });
+  const taskToArchive = await newTask(workspace, admin, {
+    projectId: project.id,
+    title: "Task to archive",
+  });
+  const taskToUnsubscribe = await newTask(workspace, admin, {
+    projectId: project.id,
+    title: "Task to unsubscribe",
   });
   const blocker = await newTask(workspace, admin, {
     projectId: project.id,
@@ -783,7 +806,36 @@ async function seedAccessResources(
       assigneeId: operatorId,
     });
   }
+  for (const recipient of notificationReaders) {
+    await newTask(workspace, member.credentials, {
+      projectId: project.id,
+      title: `Notification for ${recipient.id}`,
+      assigneeId: recipient.id,
+    });
+  }
   await fanOut(database(pool));
+  const bulkNotifications = await Promise.all(
+    notificationReaders.map(async (recipient) => {
+      const [notification] = await inboxOf(workspace, recipient.credentials);
+      if (!notification) throw new Error("Expected an assignment notification");
+      return {
+        notification,
+        credentials: await personalToken(workspace, recipient.credentials, [
+          "tasks:write",
+        ]),
+      };
+    }),
+  );
+  const [readAllNotification, archiveReadNotification] = bulkNotifications;
+  if (!readAllNotification || !archiveReadNotification)
+    throw new Error("Expected bulk notification fixtures");
+  const markedRead = await send(
+    app,
+    "PATCH",
+    `/api/v1/notifications/${archiveReadNotification.notification.id}`,
+    { as: archiveReadNotification.credentials, body: { read: true } },
+  );
+  expect(markedRead.status, JSON.stringify(markedRead.body)).toBe(200);
   const [archive, inbox] = await inboxOf(workspace, admin);
   if (!archive || !inbox)
     throw new Error("Expected two assignment notifications");
@@ -1006,12 +1058,15 @@ async function seedAccessResources(
     operatorId,
     member,
     userToPromote,
+    memberToRemove,
     managedAgent,
     rotatingAgent,
     agentCredential,
     managedToken,
     project,
     task,
+    taskToArchive,
+    taskToUnsubscribe,
     archived,
     blocker,
     existingBlocker,
@@ -1019,6 +1074,8 @@ async function seedAccessResources(
     commentToDelete,
     inbox,
     archive,
+    readAllNotification,
+    archiveReadNotification,
     status,
     statusToDelete,
     moveTo,
@@ -1084,39 +1141,64 @@ export async function accessWorkspace(
   }
   const approvalAdmin = exact.get("admin");
   if (!approvalAdmin) throw new Error("Expected an admin key");
-  const clientId = new URL("/client.json", receiver.url).href;
-  const metadataReply = {
-    status: 200,
-    headers: { "cache-control": "max-age=3600" },
-    body: JSON.stringify({
-      client_id: clientId,
-      client_name: "Access contract client",
-      redirect_uris: ["https://client.example.test/callback"],
-    }),
-  };
-  receiver.respondWith([metadataReply, metadataReply]);
-  const preview = await send(
-    workspace.app,
-    "POST",
-    "/api/v1/admin/oauth-client-approvals/preview",
-    {
-      as: approvalAdmin,
-      body: { clientId },
-    },
-  );
-  expect(preview.status, JSON.stringify(preview.body)).toBe(200);
-  const document = OAuthClientDocumentPreview.parse(preview.body);
-  const approved = await send(
-    workspace.app,
-    "POST",
-    "/api/v1/admin/oauth-client-approvals",
-    {
-      as: approvalAdmin,
-      body: { preview: document.preview },
-    },
-  );
-  expect(approved.status, JSON.stringify(approved.body)).toBe(201);
-  const approval = OAuthClientApproval.parse(approved.body);
+  const adminKey: Credentials = approvalAdmin;
+  async function previewClient(name: string) {
+    const clientId = new URL(`/${name}.json`, receiver.url).href;
+    receiver.respondWith([
+      {
+        status: 200,
+        headers: { "cache-control": "max-age=3600" },
+        body: JSON.stringify({
+          client_id: clientId,
+          client_name: "Access contract client",
+          redirect_uris: ["https://client.example.test/callback"],
+        }),
+      },
+    ]);
+    const preview = await send(
+      workspace.app,
+      "POST",
+      "/api/v1/admin/oauth-client-approvals/preview",
+      {
+        as: adminKey,
+        body: { clientId },
+      },
+    );
+    expect(preview.status, JSON.stringify(preview.body)).toBe(200);
+    return {
+      clientId,
+      document: OAuthClientDocumentPreview.parse(preview.body),
+    };
+  }
+  async function approvedClient(name: string) {
+    const { document } = await previewClient(name);
+    const approved = await send(
+      workspace.app,
+      "POST",
+      "/api/v1/admin/oauth-client-approvals",
+      {
+        as: adminKey,
+        body: { preview: document.preview },
+      },
+    );
+    expect(approved.status, JSON.stringify(approved.body)).toBe(201);
+    return OAuthClientApproval.parse(approved.body);
+  }
+  const approval = await approvedClient("get-client");
+  const approvalToDisable = await approvedClient("disable-client");
+  const { document } = await previewClient("approve-client");
+  const clientId = new URL("/preview-client.json", receiver.url).href;
+  const preparePreview = () =>
+    receiver.respondWith([
+      {
+        status: 200,
+        body: JSON.stringify({
+          client_id: clientId,
+          client_name: "Access contract client",
+          redirect_uris: ["https://client.example.test/callback"],
+        }),
+      },
+    ]);
   const enableSession = (
     await addUser(
       workspace,
@@ -1159,6 +1241,7 @@ export async function accessWorkspace(
   passSteps(clock, 1);
   const fixtures = requestFixtures(resources, {
     approval,
+    approvalToDisable,
     document,
     clientId,
     enableTotp: {
@@ -1184,6 +1267,11 @@ export async function accessWorkspace(
     missing,
     fixtures,
     probeSessions,
+    preparePreview,
+    probeTokens: {
+      readAllNotifications: resources.readAllNotification.credentials,
+      archiveReadNotifications: resources.archiveReadNotification.credentials,
+    } as Partial<Record<OperationId, Credentials>>,
   };
 }
 
@@ -1191,6 +1279,7 @@ function requestFixtures(
   r: Awaited<ReturnType<typeof seedAccessResources>>,
   {
     approval,
+    approvalToDisable,
     document,
     clientId,
     enableTotp,
@@ -1198,6 +1287,7 @@ function requestFixtures(
     regenerateRecoveryCodes,
   }: {
     approval: OAuthClientApproval;
+    approvalToDisable: OAuthClientApproval;
     document: OAuthClientDocumentPreview;
     clientId: string;
     enableTotp: RequestFixtures["enableTotp"]["body"];
@@ -1282,7 +1372,7 @@ function requestFixtures(
     updateAuthPolicy: { body: validBodies.updateAuthPolicy },
     approveOAuthClientDocument: { body: { preview: document.preview } },
     disableOAuthClientApproval: {
-      params: approvalParams,
+      params: { id: approvalToDisable.id },
       body: validBodies.disableOAuthClientApproval,
     },
     getOAuthClientApproval: { params: approvalParams },
@@ -1324,7 +1414,7 @@ function requestFixtures(
       params: { key, actorId: r.member.id },
       body: { role: "member" },
     },
-    removeProjectMember: { params: { key, actorId: r.member.id } },
+    removeProjectMember: { params: { key, actorId: r.memberToRemove.id } },
     listStatuses: { params: { key } },
     createStatus: {
       params: { key },
@@ -1359,7 +1449,7 @@ function requestFixtures(
       headers: {},
       body: { title: "Renamed task" },
     },
-    archiveTask: { params: { ref }, headers: {} },
+    archiveTask: { params: { ref: r.taskToArchive.id }, headers: {} },
     restoreTask: { params: { ref: r.archived.id }, headers: {} },
     createDependency: {
       params: { ref },
@@ -1385,12 +1475,18 @@ function requestFixtures(
     deleteComment: { params: { id: r.commentToDelete.id } },
     listTaskSubscribers: { params: { ref }, query: {} },
     subscribeToTask: { params: { ref, userId: r.operatorId } },
-    unsubscribeFromTask: { params: { ref, userId: r.operatorId } },
+    unsubscribeFromTask: {
+      params: { ref: r.taskToUnsubscribe.id, userId: r.operatorId },
+    },
     listNotifications: { query: {} },
     updateNotification: { params: { id: r.inbox.id }, body: { read: true } },
     archiveNotification: { params: { id: r.archive.id } },
-    readAllNotifications: { body: { upToId: r.inbox.id } },
-    archiveReadNotifications: { body: { upToId: r.inbox.id } },
+    readAllNotifications: {
+      body: { upToId: r.readAllNotification.notification.id },
+    },
+    archiveReadNotifications: {
+      body: { upToId: r.archiveReadNotification.notification.id },
+    },
     getNotificationSettings: {},
     updateNotificationSettings: {
       body: { notificationChannelPreferences: { email: true } },

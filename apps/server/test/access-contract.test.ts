@@ -222,7 +222,7 @@ function callers(
   const allowed =
     access.credentials === "session"
       ? (workspace.probeSessions[operationId] ?? workspace.admin)
-      : key;
+      : (workspace.probeTokens[operationId] ?? key);
   if (administrative) callers.push({ name: "MCP", as: allowed });
   callers.push({ name: "allowed", as: allowed });
   return callers;
@@ -333,6 +333,8 @@ describe("REST operations", () => {
     }`;
     test(name, async () => {
       stubAccessDns();
+      if (route.operationId === "previewOAuthClientApproval")
+        workspace.preparePreview();
       const violations: string[] = [];
       for (const caller of callers(route.operationId, workspace)) {
         const observed = await observe(
