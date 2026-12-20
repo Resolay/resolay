@@ -16,6 +16,7 @@ import {
   handleAuditQueryError,
 } from "./audit-access.ts";
 import { serviceWorkerOn } from "./browser-push.ts";
+import { connectivity } from "./connectivity.ts";
 import { createAppRouter } from "./router.tsx";
 import "./styles.css";
 
@@ -53,6 +54,10 @@ const queryClient: QueryClient = new QueryClient({
 });
 
 const router = createAppRouter(queryClient);
+
+window.addEventListener("online", () =>
+  connectivity.observe({ kind: "browser-online" }),
+);
 
 if (serviceWorkerOn) void navigator.serviceWorker.register("/sw.js");
 

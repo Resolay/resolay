@@ -2,6 +2,7 @@ import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { and, eq, lt, sql } from "drizzle-orm";
 import { z } from "zod";
 import { one, type Transaction } from "../db/client.ts";
+import { lockUserAccount } from "../db/locks.ts";
 import {
   appUser,
   userRecoveryCode,
@@ -138,14 +139,20 @@ export function otpauthUri(email: string, secret: TotpSecret): string {
   return `otpauth://totp/${issuer}:${encodeURIComponent(email)}?secret=${base32Encode(secret)}&issuer=${issuer}`;
 }
 
-function newRecoveryCodes(): string[] {
-  return Array.from({ length: recoveryCodeCount }, () =>
-    Array.from(randomBytes(recoveryCodeLength), (byte) =>
-      base32Alphabet.charAt(byte & 31),
-    )
-      .join("")
-      .toLowerCase(),
-  );
+function newRecoveryCode(): string {
+  return Array.from(randomBytes(recoveryCodeLength), (byte) =>
+    base32Alphabet.charAt(byte & 31),
+  )
+    .join("")
+    .toLowerCase();
+}
+
+export function newRecoveryCodes(generate = newRecoveryCode): string[] {
+  const codes = new Set<string>();
+  while (codes.size < recoveryCodeCount) {
+    codes.add(generate());
+  }
+  return [...codes];
 }
 
 const base32SecretLength = Math.ceil((totpSecretBytes * 8) / base32Bits);
@@ -261,22 +268,11 @@ export function enrollmentCountOf(userId: string) {
   return sql<number>`coalesce((SELECT ${userTotpEnrollment.completedCount} FROM ${userTotpEnrollment} WHERE ${userTotpEnrollment.userId} = ${userId}), 0)`;
 }
 
-export async function lockTotpAccount(
-  tx: Transaction,
-  userId: string,
-): Promise<void> {
-  await tx
-    .select({ userId: appUser.actorId })
-    .from(appUser)
-    .where(eq(appUser.actorId, userId))
-    .for("no key update");
-}
-
 export async function lockEnrollmentState(
   tx: Transaction,
   userId: string,
 ): Promise<{ person: EnrollingPerson; enabled: boolean }> {
-  await lockTotpAccount(tx, userId);
+  await lockUserAccount(tx, userId);
   const { enrollmentCount, enabled } = one(
     await tx
       .select({
@@ -301,7 +297,7 @@ export async function turnOffTotp(
   tx: Transaction,
   userId: string,
 ): Promise<boolean> {
-  await lockTotpAccount(tx, userId);
+  await lockUserAccount(tx, userId);
   const deleted = await tx
     .delete(userTotp)
     .where(eq(userTotp.userId, userId))
