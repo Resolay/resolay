@@ -1,5 +1,6 @@
 import {
   AgentToken,
+  accessOf,
   type McpEndpoint,
   PersonalAccessToken,
   type Scope,
@@ -29,6 +30,8 @@ import {
   oauthClient,
   oauthGrant,
 } from "../db/schema.ts";
+import { tokenScopesOf } from "./oauth/access.ts";
+import { readOAuthClientPolicy, type StoredPolicy } from "./oauth/policy.ts";
 import { base62Length, randomBase62, sha256 } from "./secrets.ts";
 
 export const personalTokenPrefix = "rsp_";
@@ -67,6 +70,7 @@ export type TokenBearer = { id: string; actorId: string; scopes: Scope[] } & (
       grantId: string;
       endpoint: McpEndpoint;
       redirectUri: string | null;
+      policy: StoredPolicy;
       client: {
         id: string;
         registration: OAuthClientSource;
@@ -324,6 +328,7 @@ export async function bearerOfToken(
           endpoint: oauthGrant.resource,
           clientId: oauthGrant.clientId,
           redirectUri: oauthGrant.redirectUri,
+          scopes: oauthGrant.scopes,
         },
       })
       .from(apiToken)
@@ -342,6 +347,7 @@ export async function bearerOfToken(
   const { grant, ...bearer } = row;
   if (!grant)
     return { ...bearer, kind: family === "personal" ? "personal" : "agent" };
+  const policy = await readOAuthClientPolicy(db, { lock: "share" });
   const [held] = await db
     .select({ id: oauthGrant.id })
     .from(oauthGrant)
@@ -357,19 +363,21 @@ export async function bearerOfToken(
     .from(oauthClient)
     .where(eq(oauthClient.id, grant.clientId))
     .for("share");
+  if (!client) return null;
   const [current] = await token();
-  return client && current
-    ? {
-        id: current.id,
-        actorId: current.actorId,
-        scopes: current.scopes,
-        kind: "oauth",
-        grantId: grant.id,
-        endpoint: grant.endpoint,
-        redirectUri: current.grant?.redirectUri ?? null,
-        client,
-      }
-    : null;
+  if (!current?.grant) return null;
+  const granted = tokenScopesOf[accessOf(current.grant.scopes)];
+  return {
+    id: current.id,
+    actorId: current.actorId,
+    scopes: current.scopes.filter((scope) => granted.includes(scope)),
+    kind: "oauth",
+    grantId: current.grant.id,
+    endpoint: current.grant.endpoint,
+    redirectUri: current.grant.redirectUri,
+    policy,
+    client,
+  };
 }
 
 export async function markBearerUsed(

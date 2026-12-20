@@ -108,11 +108,17 @@ export async function connectOAuthClient(
     clientAuthorization(clientId, redirectUri, challenge, endpoint, baseUrl)
       .href,
   );
-  await page.getByRole("button", { name: "Approve" }).click();
-  await page.waitForURL(
-    (url) => `${url.origin}${url.pathname}` === redirectUri,
-  );
-  const code = new URL(page.url()).searchParams.get("code");
+  const [callback] = await Promise.all([
+    page.waitForResponse((response) => {
+      const url = new URL(response.url());
+      return (
+        response.request().isNavigationRequest() &&
+        `${url.origin}${url.pathname}` === redirectUri
+      );
+    }),
+    page.getByRole("button", { name: "Approve" }).click(),
+  ]);
+  const code = new URL(callback.url()).searchParams.get("code");
   if (code === null) throw new Error("The approval carries a code");
   return OAuthTokenResponse.parse(
     await json(new URL("/oauth/token", baseUrl).href, {

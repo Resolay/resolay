@@ -3,9 +3,11 @@ import {
   type RegisterAdminOAuthClient,
   registerAdminOAuthClientRoute,
   rotateAdminOAuthClientSecretRoute,
+  type UpdateOAuthClientPolicy,
   updateAdminOAuthClientRoute,
   updateOAuthClientPolicyRoute,
 } from "@resolay/schema";
+import { isProblem } from "@resolay/sdk";
 import {
   type QueryClient,
   useMutation,
@@ -60,8 +62,6 @@ const NewClientSecret = createContext<RefObject<PendingSecret | null> | null>(
   null,
 );
 
-const registrationHint =
-  "MCP clients may register themselves at /oauth/register without signing in. Turning it off stops new registrations; clients that already registered keep working.";
 const redirectHint =
   "Exact URIs. Each is https, http on 127.0.0.1, [::1] or localhost, or an app scheme such as com.example.app:/callback.";
 const secretMethodLabels = {
@@ -95,7 +95,7 @@ export function OAuthClientsSection() {
         are under Applications, and personal API keys under each person's
         Security &amp; access.
       </p>
-      <DynamicRegistration />
+      <DynamicRegistrationStatus />
       <AllowedClientsMode />
       {clients.length === 0 ? (
         <p className="text-[13px] text-ink-muted">
@@ -151,42 +151,26 @@ export function OAuthClientsSection() {
   );
 }
 
-function DynamicRegistration() {
-  const { data: policy } = useSuspenseQuery(oauthClientPolicyQuery);
-  const update = useInvalidatingWrite(
-    [oauthClientPolicyQuery.queryKey],
-    (dynamicRegistration: boolean) =>
-      api.request(updateOAuthClientPolicyRoute, {
-        body: { dynamicRegistration },
-      }),
-  );
-  const hintId = useId();
-  const [chosen, choose] = useState<boolean | null>(null);
-  const checked = chosen ?? policy.dynamicRegistration;
+function DynamicRegistrationStatus() {
+  const {
+    data: { dynamicRegistration },
+  } = useSuspenseQuery(oauthClientPolicyQuery);
+  const on = dynamicRegistration.accepting;
+  const paused = dynamicRegistration.configured && !on;
+  const status = on ? "On" : paused ? "Paused" : "Off";
   return (
     <div className="grid gap-1">
-      <label className="flex items-center gap-2 text-[13px] font-medium">
-        <input
-          type="checkbox"
-          role="switch"
-          checked={checked}
-          aria-checked={checked}
-          aria-describedby={hintId}
-          disabled={chosen !== null || policy.registeredClientsOnly}
-          onChange={(event) => {
-            const on = event.currentTarget.checked;
-            choose(on);
-            update.mutate(on, { onSettled: () => choose(null) });
-          }}
-        />
-        Dynamic client registration
-      </label>
-      <p id={hintId} className="text-xs text-ink-muted">
-        {policy.registeredClientsOnly
-          ? "Off while only OAuth clients allowed by an admin may sign in. Turning that off does not turn registration back on."
-          : registrationHint}
+      <dl className="flex items-center gap-2 text-[13px]">
+        <dt className="font-medium">Dynamic client registration</dt>
+        <dd>{status}</dd>
+      </dl>
+      <p className="text-xs text-ink-muted">
+        {on
+          ? "On. MCP clients may register themselves at /oauth/register without signing in, because the server sets RESOLAY_OAUTH_CLIENT_REGISTRATION=on. Dynamic client registration is deprecated in the MCP authorization specification revision 2026-07-28. To turn it off, remove the variable and restart the server; clients that already registered keep working."
+          : paused
+            ? "Paused. The server sets RESOLAY_OAUTH_CLIENT_REGISTRATION=on, but registration does not accept while only OAuth clients allowed by an admin may sign in. Dynamic client registration is deprecated in the MCP authorization specification revision 2026-07-28."
+            : "Off. MCP clients cannot register themselves at /oauth/register. Dynamic client registration is deprecated in the MCP authorization specification revision 2026-07-28; MCP clients use a client ID metadata document instead. To turn it on, set RESOLAY_OAUTH_CLIENT_REGISTRATION=on and restart the server."}
       </p>
-      <ErrorAlert error={update.error} />
     </div>
   );
 }
@@ -206,12 +190,11 @@ function AllowedClientsMode() {
   });
   const update = useInvalidatingWrite(
     [oauthClientPolicyQuery.queryKey, oauthGrantsQuery.queryKey],
-    (registeredClientsOnly: boolean) =>
-      api.request(updateOAuthClientPolicyRoute, {
-        body: { registeredClientsOnly },
-      }),
+    (body: UpdateOAuthClientPolicy) =>
+      api.request(updateOAuthClientPolicyRoute, { body }),
   );
   const current = counts.data;
+  const resumes = current?.dynamicRegistration.configured ?? false;
   const affected = current ? grantCount(current.refusedInMode) : "";
   return (
     <div className="grid gap-1">
@@ -256,7 +239,7 @@ function AllowedClientsMode() {
               : {
                   description: choice
                     ? `${affected} use clients that an admin did not register or approve, or redirect URIs that an approval does not list. They stop working at once. They are kept, and work again if you turn this off before they expire.`
-                    : `Clients whose metadata document is not approved, approved documents through redirect URIs their approval does not list, and clients that registered themselves while registration was on, can sign in again. ${affected} that have not expired work again. Dynamic client registration stays off.`,
+                    : `Clients whose metadata document is not approved, approved documents through redirect URIs their approval does not list, and clients that registered themselves can sign in again. ${affected} that have not expired work again.`,
                 })}
             onOpenAutoFocus={(event) => {
               event.preventDefault();
@@ -268,8 +251,17 @@ function AllowedClientsMode() {
             }}
           >
             {counts.isPending && <p>Checking connections…</p>}
-            {choice && current?.dynamicRegistration && (
-              <p>Dynamic client registration turns off.</p>
+            {choice && current?.dynamicRegistration.accepting && (
+              <p>
+                Dynamic client registration stops accepting while this is on.
+              </p>
+            )}
+            {!choice && current && (
+              <p>
+                {resumes
+                  ? "Dynamic client registration accepts again, because the server sets RESOLAY_OAUTH_CLIENT_REGISTRATION=on. To keep it off, remove the variable and restart the server."
+                  : "Dynamic client registration stays off."}
+              </p>
             )}
             {choice &&
               current?.allowList.registeredClients === 0 &&
@@ -292,10 +284,30 @@ function AllowedClientsMode() {
                 variant="primary"
                 disabled={current === undefined || update.isPending}
                 onClick={() =>
-                  update.mutate(choice, { onSuccess: () => choose(null) })
+                  update.mutate(
+                    choice
+                      ? { registeredClientsOnly: true }
+                      : {
+                          registeredClientsOnly: false,
+                          dynamicRegistrationResumes: resumes,
+                        },
+                    {
+                      onSuccess: () => choose(null),
+                      onError: (error) => {
+                        if (isProblem(error, "oauth-registration-changed")) {
+                          counts.reset();
+                          counts.mutate();
+                        }
+                      },
+                    },
+                  )
                 }
               >
-                {choice ? "Turn on" : "Turn off"}
+                {choice
+                  ? "Turn on"
+                  : resumes
+                    ? "Turn off and allow registration"
+                    : "Turn off"}
               </Button>
             </div>
           </DialogContent>
@@ -627,8 +639,12 @@ function ClientStatus({ client }: { client: AdminOAuthClient }) {
   const queryClient = useQueryClient();
   const counts = useMutation({
     mutationFn: async () =>
-      (await queryClient.fetchQuery(adminOAuthClientQuery(id)))?.connections ??
-      null,
+      (
+        await queryClient.fetchQuery({
+          ...adminOAuthClientQuery(id),
+          staleTime: 0,
+        })
+      )?.connections ?? null,
   });
   const update = useInvalidatingWrite(
     [adminOAuthClientQuery(id).queryKey, adminOAuthClientsQuery.queryKey],

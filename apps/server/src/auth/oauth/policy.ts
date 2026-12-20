@@ -22,7 +22,8 @@ import type { ClientInfo } from "../sessions.ts";
 import { liveGrant } from "./clients.ts";
 import { isRegisteredRedirectUri } from "./redirect-uri.ts";
 
-type StoredPolicy = WorkspaceSettings["oauthClientPolicy"];
+export type StoredPolicy = WorkspaceSettings["oauthClientPolicy"];
+type RegistrationConfig = { oauthClientRegistration: boolean };
 type PolicyClient = { registration: OAuthClientSource; disabled: boolean };
 type Approval = { disabledAt: Date | null; redirectUris: readonly string[] };
 
@@ -71,8 +72,8 @@ export async function clientAllowedInTransaction(
   tx: Queryable,
   client: PolicyClient & { id: string },
   redirectUri: string | null,
+  policy: StoredPolicy,
 ): Promise<boolean> {
-  const policy = await readOAuthClientPolicy(tx, { lock: "share" });
   const approval =
     policy === "registeredOnly" && client.registration === "document"
       ? await readApproval(tx, client.id, { lock: "share" })
@@ -90,30 +91,17 @@ export async function readOAuthClientPolicy(
   );
 }
 
-export function nextOAuthClientPolicy(
-  current: StoredPolicy,
-  change: UpdateOAuthClientPolicy,
-): StoredPolicy | "registered-clients-only" {
-  const registeredOnly =
-    change.registeredClientsOnly ?? current === "registeredOnly";
-  const registration =
-    change.dynamicRegistration ??
-    (!registeredOnly && current === "anyWithRegistration");
-  if (registeredOnly)
-    return registration ? "registered-clients-only" : "registeredOnly";
-  return registration ? "anyWithRegistration" : "any";
-}
-
-function policySwitches(policy: StoredPolicy) {
-  return {
-    dynamicRegistration: policy === "anyWithRegistration",
-    registeredClientsOnly: policy === "registeredOnly",
-  };
+export function registrationOpen(
+  config: RegistrationConfig,
+  policy: StoredPolicy,
+): boolean {
+  return config.oauthClientRegistration && policy === "any";
 }
 
 export async function describeOAuthClientPolicy(
   db: Queryable,
   policy: StoredPolicy,
+  config: RegistrationConfig,
 ): Promise<OAuthClientPolicy> {
   const candidates = await db
     .select({
@@ -162,7 +150,11 @@ export async function describeOAuthClientPolicy(
       !clientAllowed(client, redirectUri, "registeredOnly", approval),
   );
   return {
-    ...policySwitches(policy),
+    registeredClientsOnly: policy === "registeredOnly",
+    dynamicRegistration: {
+      configured: config.oauthClientRegistration,
+      accepting: registrationOpen(config, policy),
+    },
     refusedInMode: {
       grants: refused.length,
       people: new Set(refused.map(({ userId }) => userId)).size,
@@ -177,14 +169,18 @@ export async function describeOAuthClientPolicy(
 export async function applyOAuthClientPolicy(
   tx: Transaction,
   change: UpdateOAuthClientPolicy,
+  config: RegistrationConfig,
   by: OAuthAdmin,
-): Promise<OAuthClientPolicy | "registered-clients-only"> {
+): Promise<OAuthClientPolicy | "oauth-registration-changed"> {
   const current = await readOAuthClientPolicy(tx, { lock: "update" });
-  const next = nextOAuthClientPolicy(current, change);
-  if (next === "registered-clients-only") return next;
+  if (
+    !change.registeredClientsOnly &&
+    change.dynamicRegistrationResumes !== config.oauthClientRegistration
+  ) {
+    return "oauth-registration-changed";
+  }
+  const next = change.registeredClientsOnly ? "registeredOnly" : "any";
   if (current !== next) {
-    const from = policySwitches(current);
-    const to = policySwitches(next);
     await updateWorkspaceSettings(tx, { oauthClientPolicy: next });
     await audit(tx, {
       action: "oauthClientPolicyChange",
@@ -193,16 +189,15 @@ export async function applyOAuthClientPolicy(
       userId: by.userId,
       client: by.client,
       detail: {
-        dynamicRegistration: {
-          from: from.dynamicRegistration,
-          to: to.dynamicRegistration,
-        },
         registeredClientsOnly: {
-          from: from.registeredClientsOnly,
-          to: to.registeredClientsOnly,
+          from: current === "registeredOnly",
+          to: change.registeredClientsOnly,
         },
+        ...(!change.registeredClientsOnly && {
+          dynamicRegistrationResumes: change.dynamicRegistrationResumes,
+        }),
       },
     });
   }
-  return describeOAuthClientPolicy(tx, next);
+  return describeOAuthClientPolicy(tx, next, config);
 }

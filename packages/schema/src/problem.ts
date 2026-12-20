@@ -44,9 +44,9 @@ export const problemCatalog = {
   },
   "humans-only": { status: 403, title: "Only a person can do this" },
   "sso-denied": { status: 403, title: "Single sign-on refused" },
-  "registered-clients-only": {
+  "oauth-registration-changed": {
     status: 409,
-    title: "Only OAuth clients allowed by an admin may sign in",
+    title: "Dynamic client registration changed since the dialog opened",
   },
   "client-document-invalid": {
     status: 422,

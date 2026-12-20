@@ -191,6 +191,7 @@ export async function callerOfBearer(
         connection,
         bearer.client,
         bearer.redirectUri,
+        bearer.policy,
       ))
     ) {
       return null;

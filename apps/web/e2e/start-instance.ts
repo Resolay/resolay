@@ -77,6 +77,7 @@ function startServer(
       RESOLAY_EGRESS_ALLOW: "127.0.0.1",
       RESOLAY_TRUSTED_PROXIES: publicUrl.hostname,
       RESOLAY_SECRET_KEY: secretKey,
+      RESOLAY_OAUTH_CLIENT_REGISTRATION: "on",
       PORT: String(port),
     },
     stdio: ["ignore", "pipe", "pipe"],

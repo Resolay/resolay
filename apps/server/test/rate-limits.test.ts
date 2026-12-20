@@ -33,7 +33,6 @@ import {
   requestToken,
   setUpWorkspace,
 } from "./fixtures.ts";
-import { setDynamicRegistration } from "./oauth-flow.ts";
 import { refused } from "./task-fixtures.ts";
 
 const slow = { timeout: 120_000 };
@@ -553,8 +552,8 @@ describe("request rate limits", () => {
       const app = appFor(workspace, {
         now: workspace.now,
         trustedProxies: parseTrustedProxies(proxy),
+        oauthClientRegistration: true,
       });
-      await setDynamicRegistration(app, workspace.admin, true);
       const address = "203.0.113.42";
       const ada = await personWithTwoTokens(workspace, "ada");
       const callers: Credentials[] = [

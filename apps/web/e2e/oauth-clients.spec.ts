@@ -9,18 +9,11 @@ import {
   CreatedAdminOAuthClient,
   OAuthTokenResponse,
   setupRoute,
-  updateOAuthClientPolicyRoute,
 } from "@resolay/schema";
 import { createClient } from "@resolay/sdk";
 import { loopbackTls } from "../../server/test/loopback-certificate.ts";
-import { answered, signedInApi } from "./api.ts";
-import {
-  admin,
-  ownAddress,
-  serverUrl,
-  setupToken,
-  workspaceName,
-} from "./instance.ts";
+import { answered } from "./api.ts";
+import { admin, serverUrl, setupToken, workspaceName } from "./instance.ts";
 import {
   callMcp,
   clientAuthorization,
@@ -43,29 +36,26 @@ const policyEndpoint = /^\/api\/v1\/admin\/oauth-client-policy$/;
 const localRedirectWarning =
   "This redirect URI reaches any app on the person's device. Approve connections only from apps you trust.";
 
-test("an admin saves the dynamic registration switch and sees each setting after reload", async ({
+test("an admin sees that dynamic client registration is on and cannot change it here", async ({
   page,
 }) => {
-  const { api } = await workspace();
-  await api.request(updateOAuthClientPolicyRoute, {
-    body: { dynamicRegistration: false },
-  });
   await signIn(page, admin);
+  const status = answered(page, "GET", policyEndpoint);
   await page.goto("/settings/api");
-  const setting = page.getByRole("switch", {
-    name: "Dynamic client registration",
-  });
-  await expect(setting).not.toBeChecked();
-  for (const on of [true, false]) {
-    const saved = answered(page, "PATCH", policyEndpoint);
-    const readBack = answered(page, "GET", policyEndpoint);
-    await setting.click();
-    expect((await saved).status()).toBe(200);
-    expect((await readBack).status()).toBe(200);
-    await expect(setting).toBeEnabled();
-    await page.reload();
-    await expect(setting).toBeChecked({ checked: on });
-  }
+  expect((await status).status()).toBe(200);
+  await expect(
+    page.getByText("Dynamic client registration", { exact: true }),
+  ).toBeVisible();
+  await expect(page.getByText("On", { exact: true })).toBeVisible();
+  await expect(
+    page.getByText(
+      "On. MCP clients may register themselves at /oauth/register without signing in, because the server sets RESOLAY_OAUTH_CLIENT_REGISTRATION=on. Dynamic client registration is deprecated in the MCP authorization specification revision 2026-07-28. To turn it off, remove the variable and restart the server; clients that already registered keep working.",
+      { exact: true },
+    ),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("switch", { name: "Dynamic client registration" }),
+  ).toHaveCount(0);
 });
 
 test("an admin copies a new client secret once, sees its connection, and disables it", async ({
@@ -158,6 +148,7 @@ test("an admin copies a new client secret once, sees its connection, and disable
     const row = page.getByRole("row").filter({ hasText: name });
     await expect(row).toContainText("1 grants, 1 people");
     await row.getByRole("link", { name }).click();
+    await expect(page.getByRole("heading", { name })).toBeVisible();
     const counts = answered(page, "GET", clientEndpoint);
     await page.getByRole("button", { name: "Disable client" }).click();
     expect((await counts).status()).toBe(200);
@@ -283,10 +274,6 @@ test("an admin limits MCP sign-in, scopes a metadata approval, and ends its conn
     await setup.request(setupRoute, {
       body: { token: setupToken, workspaceName, admin },
     });
-    const api = await signedInApi(admin, ownAddress(), base);
-    await api.request(updateOAuthClientPolicyRoute, {
-      body: { dynamicRegistration: true },
-    });
     const page = await context.newPage();
     await signIn(page, admin);
     dynamic = await testClient("Self-registered client", base);
@@ -298,8 +285,8 @@ test("an admin limits MCP sign-in, scopes a metadata approval, and ends its conn
     const mode = page.getByRole("switch", {
       name: "Only OAuth clients allowed by an admin",
     });
-    const registration = page.getByRole("switch", {
-      name: "Dynamic client registration",
+    const registration = page.getByRole("definition").filter({
+      hasText: /^(On|Off|Paused)$/,
     });
     const readPolicy = answered(page, "GET", policyEndpoint);
     await mode.click();
@@ -309,14 +296,18 @@ test("an admin limits MCP sign-in, scopes a metadata approval, and ends its conn
     });
     await expect(turnOn.getByText(/^1 grant of 1 person/)).toBeVisible();
     await expect(
+      turnOn.getByText(
+        "Dynamic client registration stops accepting while this is on.",
+      ),
+    ).toBeVisible();
+    await expect(
       turnOn.getByText(/^No OAuth client is registered/),
     ).toBeVisible();
     await expect(turnOn.getByRole("button", { name: "Cancel" })).toBeFocused();
     const enabled = answered(page, "PATCH", policyEndpoint);
     await turnOn.getByRole("button", { name: "Turn on" }).click();
     expect((await enabled).status()).toBe(200);
-    await expect(registration).not.toBeChecked();
-    await expect(registration).toBeDisabled();
+    await expect(registration).toHaveText("Paused");
     expect((await callMcp(mcp, `Bearer ${old.access_token}`)).status).toBe(401);
 
     await page.goto("/settings/account/security");
@@ -437,18 +428,26 @@ test("an admin limits MCP sign-in, scopes a metadata approval, and ends its conn
 
     await page.goto("/settings/api");
     await expect(mode).toBeChecked();
+    const readBeforeLift = answered(page, "GET", policyEndpoint);
     await mode.click();
+    expect((await readBeforeLift).status()).toBe(200);
     const turnOff = page.getByRole("dialog", {
       name: "Allow any MCP client again?",
     });
     await expect(
       turnOff.getByText(/1 grant of 1 person that have not expired work again/),
     ).toBeVisible();
+    await expect(
+      turnOff.getByText(
+        /^Dynamic client registration accepts again, because the server sets RESOLAY_OAUTH_CLIENT_REGISTRATION=on/,
+      ),
+    ).toBeVisible();
     const reopened = answered(page, "PATCH", policyEndpoint);
-    await turnOff.getByRole("button", { name: "Turn off" }).click();
+    await turnOff
+      .getByRole("button", { name: "Turn off and allow registration" })
+      .click();
     expect((await reopened).status()).toBe(200);
-    await expect(registration).toBeEnabled();
-    await expect(registration).not.toBeChecked();
+    await expect(registration).toHaveText("On");
     expect((await callMcp(mcp, `Bearer ${old.access_token}`)).status).toBe(200);
   } finally {
     dynamic?.close();

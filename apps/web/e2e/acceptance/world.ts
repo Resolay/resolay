@@ -1,4 +1,4 @@
-import { expect } from "@playwright/test";
+import { type Browser, expect } from "@playwright/test";
 import {
   type ActorId,
   createAgentRoute,
@@ -13,6 +13,7 @@ import {
   listInvitesRoute,
   listLabelsRoute,
   listNotificationsRoute,
+  listOAuthGrantsRoute,
   listProjectsRoute,
   listStatusesRoute,
   listTasksRoute,
@@ -30,9 +31,12 @@ import {
 } from "@resolay/schema";
 import type { Client } from "@resolay/sdk";
 import { agentApi, signedInApi } from "../api.ts";
-import { admin, databaseUrlVariable } from "../instance.ts";
+import { admin, databaseUrlVariable, serverUrl } from "../instance.ts";
+import { testClient } from "../mcp-client.ts";
 import { passphrases } from "../passphrases.ts";
 import { joinByInvite, type Person } from "../people.ts";
+import { signIn } from "../sign-in.ts";
+import { fromItsOwnAddress } from "../test.ts";
 
 export const personas = {
   viewer: {
@@ -273,6 +277,8 @@ const personalApiKey = {
   scopes: ["read", "tasks:write"] satisfies Scope[],
 };
 
+const unusedMcpClient = "Test client";
+
 export const frozenNow = new Date("2026-03-06T17:00:00Z");
 
 const firstMoment = new Date("2026-03-02T08:00:00Z");
@@ -287,7 +293,7 @@ export type World = {
   unreadInbox: Record<PersonaId, number>;
 };
 
-export async function seedAcceptanceWorld(): Promise<World> {
+export async function seedAcceptanceWorld(browser: Browser): Promise<World> {
   const adminApi = await signedInApi(admin);
   const ids = await ensurePeople(adminApi);
   const viewerApi = await signedInApi(personas.viewer);
@@ -430,6 +436,7 @@ export async function seedAcceptanceWorld(): Promise<World> {
       body: { ...personalApiKey, expiresInDays: null },
     });
   }
+  await ensureUnusedGrant(browser, viewerApi);
 
   await withDatabase(async (database) => {
     await expect
@@ -507,6 +514,21 @@ async function ensureAgent(api: Client) {
   }
   const created = await api.request(createAgentRoute, { body: agent });
   return { id: created.id, credentials: async () => created };
+}
+
+async function ensureUnusedGrant(browser: Browser, viewerApi: Client) {
+  const { data: grants } = await viewerApi.request(listOAuthGrantsRoute);
+  if (grants.some((grant) => grant.client.name === unusedMcpClient)) return;
+  const context = await browser.newContext({ baseURL: serverUrl.origin });
+  try {
+    await fromItsOwnAddress(context);
+    const page = await context.newPage();
+    await signIn(page, personas.viewer);
+    const client = await testClient(unusedMcpClient);
+    await client.connect(page).finally(client.close);
+  } finally {
+    await context.close();
+  }
 }
 
 async function ensureLabels(
@@ -651,6 +673,11 @@ const shownMoments: MomentColumn[] = [
     table: "api_token",
     column: "created_at",
     owner: { key: "actor_id", kind: "person" },
+  },
+  {
+    table: "oauth_grant",
+    column: "created_at",
+    owner: { key: "user_id", kind: "person" },
   },
 ];
 

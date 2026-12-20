@@ -10,13 +10,11 @@ import {
   Problem,
   page,
 } from "@resolay/schema";
+import { sql } from "drizzle-orm";
 import { expect, test } from "vitest";
 import { openConsent } from "../src/auth/oauth/authorization.ts";
 import { issueCode, pruneOAuthSignIn } from "../src/auth/oauth/grants.ts";
-import {
-  clientAllowed,
-  nextOAuthClientPolicy,
-} from "../src/auth/oauth/policy.ts";
+import { clientAllowed, registrationOpen } from "../src/auth/oauth/policy.ts";
 import { sha256 } from "../src/auth/secrets.ts";
 import { database } from "../src/db/client.ts";
 import {
@@ -27,14 +25,15 @@ import {
   send,
   type TestApp,
 } from "./client.ts";
-import { requestDuringChange } from "./during-lock.ts";
+import { requestDuringChange, waitersOnLocks } from "./during-lock.ts";
 import {
   addAgent,
   addUser,
   agentToken,
+  setUpWorkspace as createWorkspace,
   personalToken,
-  setUpWorkspace,
   type Workspace,
+  adminId as workspaceAdminId,
 } from "./fixtures.ts";
 import { trustLoopbackCertificate } from "./loopback-tls.ts";
 import { whoamiOver } from "./mcp-client.ts";
@@ -45,26 +44,39 @@ import {
   consentRequest,
   decide,
   exchange,
-  oauthPolicyPath,
   pkce,
   redirectUri,
   refresh,
   register,
   registered,
-  setDynamicRegistration,
 } from "./oauth-flow.ts";
 import { startReceiver } from "./receiver.ts";
 
 const approvals = "/api/v1/admin/oauth-client-approvals";
+const oauthPolicyPath = "/api/v1/admin/oauth-client-policy";
 const cb1 = redirectUri;
 const cb2 = "https://client.example.test/other";
 const loopback = "http://127.0.0.1/callback";
 const blocked = "A workspace admin has not allowed this client.";
 
-function policy(workspace: Workspace, registeredClientsOnly: boolean) {
+async function setUpWorkspace(): Promise<Workspace> {
+  const workspace = await createWorkspace();
+  return {
+    ...workspace,
+    app: appFor(workspace, { oauthClientRegistration: true }),
+  };
+}
+
+function policy(
+  workspace: Workspace,
+  registeredClientsOnly: boolean,
+  dynamicRegistrationResumes = true,
+) {
   return send(workspace.app, "PATCH", oauthPolicyPath, {
     as: workspace.admin,
-    body: { registeredClientsOnly },
+    body: registeredClientsOnly
+      ? { registeredClientsOnly }
+      : { registeredClientsOnly, dynamicRegistrationResumes },
   });
 }
 
@@ -184,11 +196,7 @@ function view(workspace: Workspace, id: string) {
 }
 
 test("clientAllowed requires an enabled client and scopes document approvals to matching redirect URIs", () => {
-  for (const policy of [
-    "any",
-    "anyWithRegistration",
-    "registeredOnly",
-  ] as const) {
+  for (const policy of ["any", "registeredOnly"] as const) {
     for (const registration of ["dynamic", "admin", "document"] as const) {
       for (const disabled of [false, true]) {
         const approvals = [
@@ -218,98 +226,38 @@ test("clientAllowed requires an enabled client and scopes document approvals to 
   }
 });
 
-test("every pair of settings changes maps to a single policy or a conflict", () => {
-  const conflict = "registered-clients-only";
-  const cases = [
-    [
-      "any",
-      [
-        "any",
-        "any",
-        "anyWithRegistration",
-        "any",
-        "any",
-        "anyWithRegistration",
-        "registeredOnly",
-        "registeredOnly",
-        conflict,
-      ],
-    ],
-    [
-      "anyWithRegistration",
-      [
-        "anyWithRegistration",
-        "any",
-        "anyWithRegistration",
-        "anyWithRegistration",
-        "any",
-        "anyWithRegistration",
-        "registeredOnly",
-        "registeredOnly",
-        conflict,
-      ],
-    ],
-    [
-      "registeredOnly",
-      [
-        "registeredOnly",
-        "registeredOnly",
-        conflict,
-        "any",
-        "any",
-        "anyWithRegistration",
-        "registeredOnly",
-        "registeredOnly",
-        conflict,
-      ],
-    ],
-  ] as const;
-  for (const [current, expected] of cases) {
-    const actual = [undefined, false, true].flatMap((mode) =>
-      [undefined, false, true].map((dcr) =>
-        nextOAuthClientPolicy(current, {
-          registeredClientsOnly: mode,
-          dynamicRegistration: dcr,
-        }),
-      ),
-    );
-    expect(actual).toEqual(expected);
+test("registration opens only when configured and the stored mode is any", () => {
+  for (const oauthClientRegistration of [false, true]) {
+    for (const mode of ["any", "registeredOnly"] as const) {
+      expect(registrationOpen({ oauthClientRegistration }, mode)).toBe(
+        oauthClientRegistration && mode === "any",
+      );
+    }
   }
 });
 
-test("two-settings: the mode turns registration off on every instance and leaving the mode keeps it off", async () => {
+async function metadata(instance: TestApp) {
+  return AuthorizationServerMetadata.parse(
+    (await send(instance, "GET", "/.well-known/oauth-authorization-server"))
+      .body,
+  );
+}
+
+test("variable-only and cache: both instances pause registration and refuse an existing refresh until the mode is lifted", async () => {
   const workspace = await setUpWorkspace();
-  const { app, admin, pool } = workspace;
-  const second = appFor(workspace);
-  const metadata = async (instance: TestApp) =>
-    AuthorizationServerMetadata.parse(
-      (await send(instance, "GET", "/.well-known/oauth-authorization-server"))
-        .body,
-    );
-  await setDynamicRegistration(app, admin, true);
+  const app = appFor(workspace, { oauthClientRegistration: true });
+  const second = appFor(workspace, { oauthClientRegistration: true });
+  const { admin } = workspace;
+  const id = (await registered(app)).client_id;
+  const tokens = await connect(app, admin, id);
   expect((await metadata(second)).registration_endpoint).toBeDefined();
-  expect(
-    OAuthClientPolicy.parse((await policy(workspace, true)).body),
-  ).toMatchObject({
-    dynamicRegistration: false,
+
+  const enabled = await policy({ ...workspace, app }, true);
+  expect(enabled.status).toBe(200);
+  expect(OAuthClientPolicy.parse(enabled.body)).toMatchObject({
+    dynamicRegistration: { configured: true, accepting: false },
     registeredClientsOnly: true,
     allowList: { registeredClients: 0, approvedDocuments: 0 },
-  });
-  const conflict = await send(app, "PATCH", oauthPolicyPath, {
-    as: admin,
-    body: { dynamicRegistration: true },
-  });
-  expect(conflict.status).toBe(409);
-  expect(Problem.parse(conflict.body).type).toBe(
-    "urn:resolay:problem:registered-clients-only",
-  );
-  const changes = await pool.query(
-    "SELECT detail FROM auth_audit WHERE action = 'oauthClientPolicyChange' ORDER BY id",
-  );
-  expect(changes.rows).toHaveLength(2);
-  expect(changes.rows[1]?.detail).toEqual({
-    dynamicRegistration: { from: true, to: false },
-    registeredClientsOnly: { from: false, to: true },
   });
   for (const instance of [app, second]) {
     expect((await register(instance)).status).toBe(404);
@@ -317,25 +265,128 @@ test("two-settings: the mode turns registration off on every instance and leavin
     expect(answer.registration_endpoint).toBeUndefined();
     expect(answer.client_id_metadata_document_supported).toBe(true);
   }
+  expectInvalidGrant(await refresh(second, id, tokens.refresh), true);
   const doc = await document(workspace);
   doc.serve([cb1]);
   await approve(workspace, doc.clientId);
   expect((await metadata(second)).client_id_metadata_document_supported).toBe(
     true,
   );
-  expect((await policy(workspace, false)).status).toBe(200);
-  expect((await metadata(second)).registration_endpoint).toBeUndefined();
-  expect((await register(second)).status).toBe(404);
-  await policy(workspace, true);
-  const explicit = await send(second, "PATCH", oauthPolicyPath, {
-    as: admin,
-    body: { registeredClientsOnly: false, dynamicRegistration: true },
-  });
-  expect(OAuthClientPolicy.parse(explicit.body)).toMatchObject({
-    registeredClientsOnly: false,
-    dynamicRegistration: true,
-  });
-  expect((await register(second)).status).toBe(201);
+
+  expect((await policy({ ...workspace, app: second }, false)).status).toBe(200);
+  expect((await metadata(app)).registration_endpoint).toBeDefined();
+  expect((await register(app)).status).toBe(201);
+  expect((await refresh(app, id, tokens.refresh)).status).toBe(200);
+});
+
+test.each([false, true])(
+  "lift-unchecked: with registration configured as %s, a lift requires confirmation of the current value",
+  async (oauthClientRegistration) => {
+    const workspace = await setUpWorkspace();
+    const { admin, pool } = workspace;
+    const app = appFor(workspace, { oauthClientRegistration });
+    const instance = { ...workspace, app };
+    expect((await policy(instance, true)).status).toBe(200);
+    const changes = () =>
+      pool.query(
+        "SELECT actor_id, detail FROM auth_audit WHERE action = 'oauthClientPolicyChange' ORDER BY id",
+      );
+    const original = (await changes()).rows;
+    const adminId = await workspaceAdminId(workspace);
+    expect(original).toEqual([
+      {
+        actor_id: adminId,
+        detail: { registeredClientsOnly: { from: false, to: true } },
+      },
+    ]);
+    expect((await policy(instance, true)).status).toBe(200);
+    for (const body of [
+      { registeredClientsOnly: false },
+      {
+        registeredClientsOnly: true,
+        dynamicRegistrationResumes: oauthClientRegistration,
+      },
+      {
+        registeredClientsOnly: true,
+        dynamicRegistration: oauthClientRegistration,
+      },
+      { dynamicRegistration: oauthClientRegistration },
+    ]) {
+      const invalid = await send(app, "PATCH", oauthPolicyPath, {
+        as: admin,
+        body,
+      });
+      expect(invalid.status).toBe(400);
+      expect(Problem.parse(invalid.body).type).toBe(
+        "urn:resolay:problem:validation",
+      );
+    }
+
+    const conflict = await policy(instance, false, !oauthClientRegistration);
+    expect(conflict.status).toBe(409);
+    expect(Problem.parse(conflict.body).type).toBe(
+      "urn:resolay:problem:oauth-registration-changed",
+    );
+    expect(
+      OAuthClientPolicy.parse(
+        (await send(app, "GET", oauthPolicyPath, { as: admin })).body,
+      ).registeredClientsOnly,
+    ).toBe(true);
+    expect((await changes()).rows).toEqual(original);
+
+    const lifted = await policy(instance, false, oauthClientRegistration);
+    expect(lifted.status).toBe(200);
+    expect(OAuthClientPolicy.parse(lifted.body)).toMatchObject({
+      registeredClientsOnly: false,
+      dynamicRegistration: {
+        configured: oauthClientRegistration,
+        accepting: oauthClientRegistration,
+      },
+    });
+    expect((await register(app)).status).toBe(
+      oauthClientRegistration ? 201 : 404,
+    );
+    expect(
+      (await policy(instance, false, oauthClientRegistration)).status,
+    ).toBe(200);
+    expect((await changes()).rows).toEqual([
+      ...original,
+      {
+        actor_id: adminId,
+        detail: {
+          registeredClientsOnly: { from: true, to: false },
+          dynamicRegistrationResumes: oauthClientRegistration,
+        },
+      },
+    ]);
+  },
+);
+
+test("no-register-lock: a mode change waits for a registration that read the open policy", async () => {
+  const workspace = await setUpWorkspace();
+  const { pool } = workspace;
+  const app = appFor(workspace, { oauthClientRegistration: true });
+  let changed: Promise<Sent> | undefined;
+  try {
+    const registered = await requestDuringChange(workspace, {
+      lock: (tx) => tx.execute(sql`LOCK TABLE oauth_client IN SHARE MODE`),
+      request: () => register(app),
+      beforeCommit: async (_tx, registrationPid) => {
+        changed = policy({ ...workspace, app }, true);
+        await waitersOnLocks(pool, 2);
+        const { rowCount } = await pool.query(
+          "SELECT pid FROM pg_stat_activity WHERE datname = current_database() AND $1 = ANY(pg_blocking_pids(pid))",
+          [registrationPid],
+        );
+        expect(rowCount).toBe(1);
+      },
+    });
+    expect(registered.status).toBe(201);
+    expect((await changed)?.status).toBe(200);
+    expect((await register(app)).status).toBe(404);
+  } finally {
+    await changed;
+  }
 });
 
 test("fetch-first: unknown, differently spelled and disabled metadata document URLs send no outbound request", async () => {
@@ -649,7 +700,7 @@ test.each(["dynamic", "document"] as const)(
   async (kind) => {
     const workspace = await setUpWorkspace();
     const { app, admin, pool } = workspace;
-    await setDynamicRegistration(app, admin, true);
+
     const doc = kind === "document" ? await document(workspace) : null;
     doc?.serve([cb1]);
     const id = doc?.clientId ?? (await registered(app)).client_id;
@@ -726,7 +777,7 @@ test("allowed admin registrations and approved documents connect in the mode whi
   const { app, admin, pool } = workspace;
   const name = "Shared client name";
   const id = await adminClient(workspace, name);
-  await setDynamicRegistration(app, admin, true);
+
   const dynamic = await registered(app, "none", { client_name: name });
   const doc = await document(workspace, name);
   const another = await document(workspace, name);
@@ -776,22 +827,29 @@ test("allowed admin registrations and approved documents connect in the mode whi
 
 test("an empty allow list refuses OAuth grants while agent client credentials and personal API keys still work", async () => {
   const workspace = await setUpWorkspace();
-  const { app, admin } = workspace;
+  const { admin } = workspace;
+  const app = appFor(workspace, { oauthClientRegistration: false });
   const agent = await addAgent(workspace, "agent");
   const existing = await agentToken(workspace, agent, ["read"]);
   const personal = await personalToken(workspace, admin, ["read"]);
-  await setDynamicRegistration(app, admin, true);
-  const dynamic = await registered(app);
+
+  const dynamic = await registered(workspace.app);
   const oauth = await connect(app, admin, dynamic.client_id);
-  await setDynamicRegistration(app, admin, false);
   expect((await use(app, oauth.access)).status).toBe(200);
-  const enabled = OAuthClientPolicy.parse((await policy(workspace, true)).body);
+  const enabled = OAuthClientPolicy.parse(
+    (await policy({ ...workspace, app }, true)).body,
+  );
   expect(enabled.allowList).toEqual({
     registeredClients: 0,
     approvedDocuments: 0,
   });
   expect(enabled.refusedInMode).toEqual({ grants: 1, people: 1 });
   expect((await use(app, oauth.access)).status).toBe(401);
+  await authorizationRefused(app, admin, dynamic.client_id);
+  expectInvalidGrant(
+    await refresh(app, dynamic.client_id, oauth.refresh),
+    true,
+  );
   const newAgent = await agentToken(workspace, agent, ["read"]);
   expect((await whoamiOver(app, "/mcp", existing)).status).toBe(200);
   expect((await whoamiOver(app, "/mcp", newAgent)).status).toBe(200);
@@ -807,7 +865,7 @@ test("policy counts live disallowed grants and distinct people across all client
     "member",
     "other@example.test",
   );
-  await setDynamicRegistration(app, admin, true);
+
   const dynamic = await registered(app);
   const configured = await adminClient(workspace, "Configured");
   const unknown = await document(workspace);

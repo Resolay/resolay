@@ -14,20 +14,6 @@ import {
   type TestApp,
 } from "./client.ts";
 
-export const oauthPolicyPath = "/api/v1/admin/oauth-client-policy";
-
-export async function setDynamicRegistration(
-  app: TestApp,
-  as: Credentials,
-  dynamicRegistration: boolean,
-) {
-  const sent = await send(app, "PATCH", oauthPolicyPath, {
-    as,
-    body: { dynamicRegistration },
-  });
-  expect(sent.status).toBe(200);
-}
-
 export const redirectUri = "http://127.0.0.1:33418/callback";
 
 export function cookieOf(as: Credentials): Record<string, string> {

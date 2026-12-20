@@ -1195,7 +1195,7 @@
                 "write"
               ]
             },
-            "description": "`read` for **Read only**, `read` and `write` for **Full access**.",
+            "description": "`read` for **Read only**, `read` and `write` for **Full access**. A refresh with `scope` `read` narrows a grant to `read` and deletes the grant's earlier access tokens that can write.",
             "example": [
               "read",
               "write"
@@ -1721,7 +1721,20 @@
         "type": "object",
         "properties": {
           "dynamicRegistration": {
-            "type": "boolean"
+            "type": "object",
+            "properties": {
+              "configured": {
+                "type": "boolean"
+              },
+              "accepting": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "configured",
+              "accepting"
+            ],
+            "additionalProperties": false
           },
           "registeredClientsOnly": {
             "type": "boolean"
@@ -1770,17 +1783,42 @@
         "additionalProperties": false
       },
       "UpdateOAuthClientPolicy": {
-        "type": "object",
-        "properties": {
-          "dynamicRegistration": {
-            "type": "boolean"
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "registeredClientsOnly": {
+                "type": "boolean",
+                "enum": [
+                  true
+                ]
+              }
+            },
+            "required": [
+              "registeredClientsOnly"
+            ],
+            "additionalProperties": false
           },
-          "registeredClientsOnly": {
-            "type": "boolean"
+          {
+            "type": "object",
+            "properties": {
+              "registeredClientsOnly": {
+                "type": "boolean",
+                "enum": [
+                  false
+                ]
+              },
+              "dynamicRegistrationResumes": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "registeredClientsOnly",
+              "dynamicRegistrationResumes"
+            ],
+            "additionalProperties": false
           }
-        },
-        "additionalProperties": false,
-        "minProperties": 1
+        ]
       },
       "AdminOAuthClient": {
         "allOf": [
@@ -11104,7 +11142,7 @@
           "registration_endpoint": {
             "type": "string",
             "format": "uri",
-            "description": "Present only while an admin has turned on dynamic client registration."
+            "description": "Present only while the server sets RESOLAY_OAUTH_CLIENT_REGISTRATION=on and Only OAuth clients allowed by an admin is off."
           },
           "scopes_supported": {
             "type": "array",
@@ -12616,7 +12654,7 @@
         ],
         "responses": {
           "200": {
-            "description": "The caller's grants, newest first. A grant is listed while it holds an unexpired code or refresh token, so up to 25 days after its newest refresh token was issued.",
+            "description": "The caller's grants, newest first. A grant is listed while it holds an unexpired code or refresh token, so up to 25 days after its newest refresh token was issued. A grant whose code the client never exchanged leaves the list when the code expires, 10 minutes after it was issued.",
             "content": {
               "application/json": {
                 "schema": {
@@ -14507,7 +14545,7 @@
             }
           },
           "409": {
-            "description": "Only OAuth clients allowed by an admin may sign in.",
+            "description": "Dynamic client registration changed since the dialog opened.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -24241,7 +24279,7 @@
         },
         "responses": {
           "200": {
-            "description": "For an agent, the token is revoked when it is a live access token of the authenticated agent; any other token, revoked, expired, unknown, or another agent's, changes nothing. For an MCP client, an access or refresh token of one of its grants that Resolay still stores ends the whole grant, with every code and token of it, also when that token itself has expired or been used. Resolay stores an access token as long as its grant lasts, and a refresh token until the hourly pruning after its 25 days, on a server with the `all` or `worker` role; a pair that a repeated refresh replaced is deleted at once. A token no longer stored, an unknown token, or another client's changes nothing. Every case gets the same answer."
+            "description": "For an agent, the token is revoked when it is a live access token of the authenticated agent; any other token, revoked, expired, unknown, or another agent's, changes nothing. For an MCP client, an access or refresh token of one of its grants that Resolay still stores ends the whole grant, with every code and token of it, also when that token itself has expired or been used. Resolay stores an access token as long as its grant lasts, and a refresh token until the hourly pruning after its 25 days, on a server with the `all` or `worker` role; a pair that a repeated refresh replaced is deleted at once, and so are the grant's earlier access tokens that can write once a refresh narrows the grant to `read`. A token no longer stored, an unknown token, or another client's changes nothing. Every case gets the same answer."
           },
           "400": {
             "description": "`invalid_request` for a body that is not a form, a form that exceeds its parameter count, name, or value limits, a repeated parameter, both ways of client authentication, or a missing `token`.",
@@ -24297,7 +24335,7 @@
     },
     "/oauth/register": {
       "post": {
-        "description": "Dynamic client registration (RFC 7591) for MCP clients. Served only while an admin has turned on dynamic client registration in the workspace settings. It takes no credential. Other client metadata is ignored, and a client that needs other settings registers again. A registered client with no grant is deleted 30 days after it registered or was last granted.",
+        "description": "Dynamic client registration (RFC 7591) for MCP clients, deprecated in the MCP authorization specification revision 2026-07-28. Served only while the server sets RESOLAY_OAUTH_CLIENT_REGISTRATION=on and Only OAuth clients allowed by an admin is off, and otherwise answers 404. It takes no credential. Other client metadata is ignored, and a client that needs other settings registers again. A registered client with no grant is deleted 30 days after it registered or was last granted.",
         "requestBody": {
           "required": true,
           "content": {

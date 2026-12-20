@@ -129,13 +129,12 @@ describe("the web app", () => {
   });
 
   test("no path under /.well-known/ gets the app's index.html: the OAuth metadata documents answer JSON and any other path a 404 problem", async () => {
-    const withDatabase = appFor(await createDatabase(), { webApp });
     for (const path of [
       "/.well-known/oauth-protected-resource/mcp",
       "/.well-known/oauth-protected-resource/mcp/readonly",
       "/.well-known/oauth-authorization-server",
     ]) {
-      const response = await withDatabase.request(path);
+      const response = await app.request(path);
       expect([path, response.status]).toEqual([path, 200]);
       expect(response.headers.get("content-type")).toMatch(
         /^application\/json/,
@@ -146,7 +145,7 @@ describe("the web app", () => {
       "/.well-known/openid-configuration",
       "/.well-known/",
     ]) {
-      const response = await withDatabase.request(path);
+      const response = await app.request(path);
       expect([path, response.status]).toEqual([path, 404]);
       expect(response.headers.get("content-type")).toBe(problemMediaType);
     }

@@ -321,15 +321,21 @@ export const liveGrant = sql`(EXISTS (SELECT 1 FROM ${oauthCode} WHERE ${oauthCo
 
 const adminClient = eq(oauthClient.registration, "admin");
 
-function adminClientsQuery(db: Queryable) {
-  const connections = db
+function liveConnections(
+  db: Queryable,
+  clientId: string | typeof oauthClient.id,
+) {
+  return db
     .select({
       grants: count().as("grants"),
       people: countDistinct(oauthGrant.userId).as("people"),
     })
     .from(oauthGrant)
-    .where(and(eq(oauthGrant.clientId, oauthClient.id), liveGrant))
-    .as("connections");
+    .where(and(eq(oauthGrant.clientId, clientId), liveGrant));
+}
+
+function adminClientsQuery(db: Queryable) {
+  const connections = liveConnections(db, oauthClient.id).as("connections");
   const lastUsedAt = db
     .select({ at: max(oauthGrant.lastUsedAt) })
     .from(oauthGrant)
@@ -469,14 +475,12 @@ export async function disableAdminClient(
   const [client] = await adminClientRow(tx, id);
   if (!client) return null;
   if (client.disabledAt === null) {
+    const { grants, people } = one(await liveConnections(tx, id));
     await tx
       .update(oauthClient)
       .set({ disabledAt: sql`now()` })
       .where(eq(oauthClient.id, id));
-    const ended = await tx
-      .delete(oauthGrant)
-      .where(eq(oauthGrant.clientId, id))
-      .returning({ userId: oauthGrant.userId });
+    await tx.delete(oauthGrant).where(eq(oauthGrant.clientId, id));
     await audit(tx, {
       action: "oauthClientDisable",
       outcome: "success",
@@ -486,8 +490,8 @@ export async function disableAdminClient(
       detail: {
         clientId: id,
         name: client.name,
-        grantsEnded: ended.length,
-        people: new Set(ended.map(({ userId }) => userId)).size,
+        grantsEnded: grants,
+        people,
       },
     });
   }

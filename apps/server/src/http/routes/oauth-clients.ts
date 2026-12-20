@@ -52,7 +52,11 @@ export function registerOAuthClientRoutes(
     const auth = authorizeHuman(c, "admin");
     if ("denied" in auth) return auth.denied;
     return c.json(
-      await describeOAuthClientPolicy(db, await readOAuthClientPolicy(db)),
+      await describeOAuthClientPolicy(
+        db,
+        await readOAuthClientPolicy(db),
+        dependencies,
+      ),
       200,
     );
   });
@@ -63,12 +67,12 @@ export function registerOAuthClientRoutes(
     const change = c.req.valid("json");
     const by = { userId: auth.user.id, client: clientInfo(c) };
     const policy = await db.transaction((tx) =>
-      applyOAuthClientPolicy(tx, change, by),
+      applyOAuthClientPolicy(tx, change, dependencies, by),
     );
-    return policy === "registered-clients-only"
+    return policy === "oauth-registration-changed"
       ? problem(c, policy, {
           detail:
-            "Turn off Only OAuth clients allowed by an admin in the same change to turn on dynamic client registration.",
+            "The server restarted with another RESOLAY_OAUTH_CLIENT_REGISTRATION value. Check what happens to dynamic client registration and confirm again.",
         })
       : c.json(policy, 200);
   });

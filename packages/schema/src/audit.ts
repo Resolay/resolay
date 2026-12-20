@@ -43,7 +43,7 @@ export const auditEntryTypes = {
   oauthAuthorize:
     "A person approved an MCP client's OAuth sign-in, on the consent page or again without it after approving as much before, which lets the client act for them. Records the client ID and the scopes.",
   oauthClientPolicyChange:
-    "An admin changed which MCP clients may sign in with OAuth: dynamic client registration, or only clients an admin allowed.",
+    "An admin turned Only OAuth clients allowed by an admin on or off.",
   oauthClientDocumentApprove:
     "An admin approved an OAuth client's metadata document, or approved it again, for MCP sign-in.",
   oauthClientDocumentDisable:

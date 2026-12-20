@@ -19,13 +19,14 @@ import { requestDuringChange } from "./during-lock.ts";
 import {
   addAgentCreatedBy,
   agentToken,
+  createProject,
   oauthRefused,
   personalToken,
   setUpWorkspace,
   type Workspace,
 } from "./fixtures.ts";
 import { trustLoopbackCertificate } from "./loopback-tls.ts";
-import { whoamiOver } from "./mcp-client.ts";
+import { postMcp, toolCall, whoamiOver } from "./mcp-client.ts";
 import {
   approvedCode,
   exchange,
@@ -33,7 +34,6 @@ import {
   redirectUri,
   refresh,
   registered,
-  setDynamicRegistration,
   signedIn,
 } from "./oauth-flow.ts";
 import { startReceiver } from "./receiver.ts";
@@ -45,8 +45,7 @@ async function team() {
   const workspace = await setUpWorkspace();
   const mia = await person(workspace, "mia");
   const coder = await addAgentCreatedBy(workspace, mia, "coder");
-  const { app } = workspace;
-  await setDynamicRegistration(app, workspace.admin, true);
+  const app = appFor(workspace, { oauthClientRegistration: true });
   return { workspace, app, mia, coder };
 }
 
@@ -357,6 +356,33 @@ describe("a person's authorized applications", () => {
       status: 200,
       id: mia.id,
     });
+  });
+
+  test("an OAuth access token acts only with the scopes its grant still holds: a write-capable token left live on a grant already narrowed to read reads over /mcp, and a write tool gets 403 insufficient_scope and creates nothing", async () => {
+    const { workspace, app, mia } = await team();
+    const project = await createProject(workspace, workspace.admin, "ENG");
+    const client = await registered(app);
+    const full = await signedIn(app, mia.credentials, client.client_id);
+    await workspace.pool.query("UPDATE oauth_grant SET scopes = '{read}'");
+
+    expect(await whoamiOver(app, "/mcp", bearerOf(full))).toMatchObject({
+      status: 200,
+      id: mia.id,
+    });
+    const write = await postMcp(
+      app,
+      "/mcp",
+      bearerOf(full),
+      toolCall("save_task", { projectId: project.id, title: "Parse" }),
+    );
+    expect(write.status).toBe(403);
+    expect(write.headers.get("www-authenticate")).toBe(
+      `Bearer error="insufficient_scope", scope="read write", resource_metadata="${publicUrl.origin}/.well-known/oauth-protected-resource/mcp"`,
+    );
+    const tasks = await send(app, "GET", "/api/v1/tasks", {
+      as: workspace.admin,
+    });
+    expect((tasks.body as { data: unknown[] }).data).toEqual([]);
   });
 
   test("lastUsedAt never moves backward: a refresh repeated within 30 minutes deletes the successor pair whose access token was used, and the grant keeps that use as its lastUsedAt", async () => {
