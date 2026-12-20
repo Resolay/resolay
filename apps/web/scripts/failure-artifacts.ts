@@ -5,11 +5,7 @@ import { parseArgs } from "node:util";
 import { inflateRawSync } from "node:zlib";
 import { passphrases } from "../e2e/passphrases.ts";
 
-type KeyMaterial = { kind: string; foundIn: (text: string) => boolean };
-
-function matching(kind: string, pattern: RegExp): KeyMaterial {
-  return { kind, foundIn: (text) => pattern.test(text) };
-}
+type KeyMaterial = { kind: string; pattern: RegExp };
 
 const seededPassphrases = [
   ...new Set(
@@ -22,22 +18,41 @@ const seededPassphrases = [
 ];
 
 export const keyMaterial: readonly KeyMaterial[] = [
-  matching("a personal API key or its prefix", /rsp_[0-9A-Za-z]{8}/),
-  matching("an agent access token or its prefix", /rso_[0-9A-Za-z]{8}/),
-  matching("an agent client secret", /rss_[0-9A-Za-z]{8}/),
-  matching("a webhook signing secret", /whsec_[A-Za-z0-9+/]{16}/),
-  matching("a single sign-on client secret", /"clientSecret"\s*:\s*"[^"]+"/),
-  matching(
-    "an authenticator setup key",
-    /otpauth:\/\/totp\/[^\s"?]*\?secret=|"secret"\s*:\s*"[A-Z2-7]{16,}"|\b[A-Z2-7]{4}(?: [A-Z2-7]{4}){7}\b/,
-  ),
-  matching("recovery codes", /"recoveryCodes"\s*:\s*\[\s*"/),
-  matching("an invite, sign-in or setup link", /[#?&]token=[\w.%-]{16,}/),
+  { kind: "a personal API key or its prefix", pattern: /rsp_[0-9A-Za-z]{8}/ },
+  {
+    kind: "an agent access token or its prefix",
+    pattern: /rso_[0-9A-Za-z]{8}/,
+  },
+  { kind: "an agent client secret", pattern: /rss_[0-9A-Za-z]{8}/ },
+  { kind: "a webhook signing secret", pattern: /whsec_[A-Za-z0-9+/]{16}/ },
+  {
+    kind: "a single sign-on client secret",
+    pattern: /"clientSecret"\s*:\s*"[^"]+"/,
+  },
+  {
+    kind: "an authenticator setup key",
+    pattern:
+      /otpauth:\/\/totp\/[^\s"?]*\?secret=|"secret"\s*:\s*"[A-Z2-7]{16,}"|\b[A-Z2-7]{4}(?: [A-Z2-7]{4}){7}\b/,
+  },
+  { kind: "recovery codes", pattern: /"recoveryCodes"\s*:\s*\[\s*"/ },
+  {
+    kind: "an invite, sign-in or setup link",
+    pattern: /[#?&]token=[\w.%-]{16,}/,
+  },
   {
     kind: "a seeded test passphrase",
-    foundIn: (text) => seededPassphrases.some((each) => text.includes(each)),
+    pattern: new RegExp(seededPassphrases.map(RegExp.escape).join("|")),
   },
 ];
+
+export function withoutKeyMaterial(text: string, length = 60): string {
+  const shown = keyMaterial.reduce(
+    (each, { kind, pattern }) =>
+      each.replace(new RegExp(`(?:${pattern.source})\\S*`, "g"), `[${kind}]`),
+    text,
+  );
+  return shown.length > length ? `${shown.slice(0, length - 1)}…` : shown;
+}
 
 type Entry = { name: string; data: Buffer };
 
@@ -110,7 +125,7 @@ export function keyMaterialIn(
     if (publicFiles.has(digest(data))) return [];
     const text = data.toString("latin1");
     return keyMaterial
-      .filter((material) => material.foundIn(text))
+      .filter(({ pattern }) => pattern.test(text))
       .map(({ kind }) => ({ file, kind }));
   };
   return paths.flatMap(filesUnder).flatMap((file) => {

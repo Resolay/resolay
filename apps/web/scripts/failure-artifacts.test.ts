@@ -4,7 +4,12 @@ import { join } from "node:path";
 import { crc32, deflateRawSync } from "node:zlib";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { passphrases } from "../e2e/passphrases.ts";
-import { keyMaterialIn, zipEntries } from "./failure-artifacts.ts";
+import {
+  keyMaterial,
+  keyMaterialIn,
+  withoutKeyMaterial,
+  zipEntries,
+} from "./failure-artifacts.ts";
 
 let scratch: string;
 
@@ -212,6 +217,27 @@ describe("the failure artifact check", () => {
     put("test-results/.last-run.json", '{"status":"failed"}');
     expect(keyMaterialIn([join(scratch, "test-results")])).toEqual([]);
     expect(keyMaterialIn([join(scratch, "missing")])).toEqual([]);
+  });
+
+  test("a label loses each kind of key material to the name of its kind, a whole key with it, before it is cut to its length", () => {
+    for (const [kind, text] of samples) {
+      const label = withoutKeyMaterial(`Revoke ${text} now`, 500);
+      expect(label, kind).toContain(`[${kind}]`);
+      expect(
+        keyMaterial
+          .filter(({ pattern }) => pattern.test(label))
+          .map((each) => each.kind),
+        kind,
+      ).toEqual([]);
+    }
+    expect(withoutKeyMaterial("Revoke rsp_A1b2C3d4E5f6G7h8I9j0K1l2 now")).toBe(
+      "Revoke [a personal API key or its prefix] now",
+    );
+    expect(withoutKeyMaterial(`${"x".repeat(50)} rsp_A1b2C3d4`)).toBe(
+      `${"x".repeat(50)} [a perso…`,
+    );
+    expect(withoutKeyMaterial("y".repeat(100))).toBe(`${"y".repeat(59)}…`);
+    expect(withoutKeyMaterial("Create task")).toBe("Create task");
   });
 
   test("passes a file the built app already publishes, such as its bundle with example keys, and fails the same file once it holds more", () => {

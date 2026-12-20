@@ -123,7 +123,7 @@ class KeyboardOnly {
       scope.kind === "page"
         ? `${key} moves out of the page past its ${key === "Tab" ? "last" : "first"} control`
         : `${key} cycles inside ${where}`;
-    const controls = await this.#page.evaluate(tabbableControls, within);
+    const controls = await tabbableControls(this.#page, within);
     const limit = 2 * controls.length + 4;
     const forward = await this.#walk("Tab", limit);
     expect(forward.ended, endsRight("Tab")).toBe(ending);
@@ -136,7 +136,7 @@ class KeyboardOnly {
         : `stops outside ${where}`,
     ).toEqual([]);
     expect(
-      (await this.#page.evaluate(tabbableControls, within))
+      (await tabbableControls(this.#page, within))
         .filter(({ visited }) => !visited)
         .map(({ element }) => element),
       `controls Tab never reached; it went ${path(forward.stops).join(", ")}`,
@@ -163,12 +163,12 @@ class KeyboardOnly {
   }
 
   async #walk(key: "Tab" | "Shift+Tab", limit: number): Promise<Walk> {
-    const start = await this.#page.evaluate(activeFocusStop);
+    const start = await activeFocusStop(this.#page);
     const stops = start.id === null ? [] : [start];
     for (let press = 0; press < limit; press++) {
       const seen = await this.#page.evaluate(tabPressesSeen);
       await this.press(key);
-      const stop = await this.#page.evaluate(activeFocusStop);
+      const stop = await activeFocusStop(this.#page);
       if (stop.id === null) {
         const boundary = await this.#page.evaluate(tabPressAfter, seen);
         return {
@@ -913,7 +913,7 @@ test("the focus check accepts a focus ring on a control or on its drawn ::after 
     const before = await page.evaluate(
       () => document.activeElement?.outerHTML ?? null,
     );
-    missing.push((await page.evaluate(activeFocusStop)).missingIndicator);
+    missing.push((await activeFocusStop(page)).missingIndicator);
     stillFocused.push(
       await page.evaluate(
         (was) =>

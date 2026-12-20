@@ -1,4 +1,5 @@
 import { expect, type Locator, type Page } from "@playwright/test";
+import { withoutKeyMaterial } from "../../scripts/failure-artifacts.ts";
 
 export type FocusStop = {
   id: number | null;
@@ -7,14 +8,23 @@ export type FocusStop = {
   missingIndicator: string | null;
 };
 
-export function activeFocusStop(): FocusStop {
+type Control = { tag: string; name: string };
+
+type SeenStop = {
+  id: number | null;
+  control: Control | null;
+  dialog: string | null;
+  problem: string | null;
+};
+
+function seenFocusStop(): SeenStop {
   const focused = document.activeElement;
   if (focused === null || focused === document.body) {
     return {
       id: null,
-      element: "the page",
+      control: null,
       dialog: null,
-      missingIndicator: "nothing has focus",
+      problem: "nothing has focus",
     };
   }
   const registry = window as Window & { focusStops?: Map<Element, number> };
@@ -22,14 +32,15 @@ export function activeFocusStop(): FocusStop {
   if (!registry.focusStops.has(focused)) {
     registry.focusStops.set(focused, registry.focusStops.size);
   }
-  const name =
-    focused.getAttribute("aria-label") ??
-    (focused.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 60);
-  const element = `<${focused.tagName.toLowerCase()}> "${name}"`;
   const dialog = focused.closest('[role="dialog"]');
   const stop = {
     id: registry.focusStops.get(focused) ?? null,
-    element,
+    control: {
+      tag: focused.tagName.toLowerCase(),
+      name:
+        focused.getAttribute("aria-label") ??
+        (focused.textContent ?? "").replace(/\s+/g, " ").trim(),
+    },
     dialog:
       dialog === null
         ? null
@@ -39,10 +50,7 @@ export function activeFocusStop(): FocusStop {
           ""),
   };
   if (!focused.matches(":focus-visible")) {
-    return {
-      ...stop,
-      missingIndicator: `${element} does not match :focus-visible`,
-    };
+    return { ...stop, problem: "does not match :focus-visible" };
   }
   const box = focused.getBoundingClientRect();
   if (
@@ -57,10 +65,7 @@ export function activeFocusStop(): FocusStop {
     box.left >= innerWidth ||
     box.top >= innerHeight
   ) {
-    return {
-      ...stop,
-      missingIndicator: `${element} is not visible in the viewport`,
-    };
+    return { ...stop, problem: "is not visible in the viewport" };
   }
 
   function alpha(color: string): number {
@@ -165,15 +170,35 @@ export function activeFocusStop(): FocusStop {
   if (document.activeElement !== target || !target.matches(":focus-visible")) {
     return {
       ...stop,
-      missingIndicator: `${element} lost its focus or :focus-visible while the check looked at it without focus`,
+      problem:
+        "lost its focus or :focus-visible while the check looked at it without focus",
     };
   }
   return whenFocused.some((each) => !withoutFocus.includes(each))
-    ? { ...stop, missingIndicator: null }
+    ? { ...stop, problem: null }
     : {
         ...stop,
-        missingIndicator: `${element} shows no visible outline or box-shadow that it lacks without focus`,
+        problem:
+          "shows no visible outline or box-shadow that it lacks without focus",
       };
+}
+
+function described(control: Control | null): string {
+  return control === null
+    ? "the page"
+    : `<${control.tag}> "${withoutKeyMaterial(control.name)}"`;
+}
+
+export async function activeFocusStop(page: Page): Promise<FocusStop> {
+  const { id, control, dialog, problem } = await page.evaluate(seenFocusStop);
+  const element = described(control);
+  return {
+    id,
+    element,
+    dialog: dialog === null ? null : withoutKeyMaterial(dialog),
+    missingIndicator:
+      problem === null || control === null ? problem : `${element} ${problem}`,
+  };
 }
 
 export function tabPressesSeen(): number {
@@ -202,7 +227,9 @@ export function tabPressAfter(seen: number): "unseen" | "cancelled" | "done" {
 
 type Tabbable = { element: string; visited: boolean };
 
-export function tabbableControls(within: string): Tabbable[] {
+function seenTabbableControls(
+  within: string,
+): { control: Control; visited: boolean }[] {
   const visited =
     (window as Window & { focusStops?: Map<Element, number> }).focusStops ??
     new Map<Element, number>();
@@ -230,15 +257,24 @@ export function tabbableControls(within: string): Tabbable[] {
         ) &&
         control.checkVisibility({ visibilityProperty: true }),
     )
-    .map((control) => {
-      const name =
-        control.getAttribute("aria-label") ??
-        (control.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 60);
-      return {
-        element: `<${control.tagName.toLowerCase()}> "${name}"`,
-        visited: visited.has(control),
-      };
-    });
+    .map((control) => ({
+      control: {
+        tag: control.tagName.toLowerCase(),
+        name:
+          control.getAttribute("aria-label") ??
+          (control.textContent ?? "").replace(/\s+/g, " ").trim(),
+      },
+      visited: visited.has(control),
+    }));
+}
+
+export async function tabbableControls(
+  page: Page,
+  within: string,
+): Promise<Tabbable[]> {
+  return (await page.evaluate(seenTabbableControls, within)).map(
+    ({ control, visited }) => ({ element: described(control), visited }),
+  );
 }
 
 export type FocusKey =
@@ -254,19 +290,19 @@ export async function moveFocusTo(page: Page, key: FocusKey, target: Locator) {
   const focused = () =>
     target.evaluate((element) => element === document.activeElement);
   while (!(await focused())) {
-    const limit = (await page.evaluate(tabbableControls, "body")).length + 2;
+    const limit = (await tabbableControls(page, "body")).length + 2;
     expect(
       stops.length,
       `${key} pressed ${limit} times never reached ${target}; focus went to ${stops.map(({ element }) => element).join(", ")}`,
     ).toBeLessThan(limit);
-    const before = (await page.evaluate(activeFocusStop)).id;
+    const before = (await activeFocusStop(page)).id;
     await page.keyboard.press(key);
     await expect
-      .poll(async () => (await page.evaluate(activeFocusStop)).id, {
+      .poll(async () => (await activeFocusStop(page)).id, {
         message: `${key} moves focus on the way to ${target}`,
       })
       .not.toBe(before);
-    stops.push(await page.evaluate(activeFocusStop));
+    stops.push(await activeFocusStop(page));
   }
   expect(
     stops.flatMap(({ missingIndicator }) => missingIndicator ?? []),
@@ -278,7 +314,7 @@ export async function moveFocusTo(page: Page, key: FocusKey, target: Locator) {
 export async function expectFocusShown(page: Page, target: Locator) {
   await expect(target).toBeFocused();
   expect(
-    (await page.evaluate(activeFocusStop)).missingIndicator,
+    (await activeFocusStop(page)).missingIndicator,
     `${target} shows a focus indicator`,
   ).toBeNull();
 }
