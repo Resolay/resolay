@@ -173,3 +173,39 @@ test("the break-glass banner disappears when two-factor authentication is enable
   await expect(shown).toBeVisible();
   await expect(page).toHaveURL("/inbox");
 });
+
+test("a visible break-glass banner refreshes two-factor status after a minute and stops polling when it disappears", async ({
+  page,
+}) => {
+  await page.clock.install();
+  let checks = 0;
+  await page.route("**/api/v1/me/totp", (route) => {
+    checks++;
+    return route.fulfill({
+      json:
+        checks === 1
+          ? { enabled: false, createdAt: null, recoveryCodesRemaining: 0 }
+          : {
+              enabled: true,
+              createdAt: "2026-12-20T12:00:00.000Z",
+              recoveryCodesRemaining: 10,
+            },
+    });
+  });
+  await signIn(page, admin);
+  const shown = page.getByText(banner);
+  await expect(shown).toBeVisible();
+  expect(checks).toBe(1);
+  const now = await page.evaluate(() => Date.now());
+  await page.clock.pauseAt(now + 1000);
+  await page.clock.runFor(60_000);
+  await expect.poll(() => checks, { timeout: 5000 }).toBe(2);
+  await expect
+    .poll(async () => {
+      await page.clock.runFor(1);
+      return shown.count();
+    })
+    .toBe(0);
+  await page.clock.runFor(120_000);
+  expect(checks).toBe(2);
+});
