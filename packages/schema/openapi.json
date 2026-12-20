@@ -10546,7 +10546,7 @@
             },
             "minItems": 1,
             "maxItems": 20,
-            "description": "Each is `https`, `http` on `127.0.0.1`, `[::1]`, or `localhost` with any port, or a private-use scheme with a dot such as `com.example.app:/callback`, never with a fragment. The authorization request must name one of them exactly.",
+            "description": "Each is `https`, `http` on `127.0.0.1`, `[::1]`, or `localhost` with any port, or a private-use scheme with a dot such as `com.example.app:/callback`, never with a fragment. The authorization request must name one of them exactly, except for the port of an `http` URI on a loopback host, which may differ.",
             "example": [
               "http://127.0.0.1:33418/callback"
             ]
@@ -22780,10 +22780,10 @@
           {
             "schema": {
               "type": "string",
-              "description": "One of the client's redirect URIs, compared exactly."
+              "description": "One of the client's redirect URIs, compared exactly, except that the port of an `http` redirect URI on `127.0.0.1`, `[::1]`, or `localhost` may differ from the registered one (RFC 8252)."
             },
             "required": true,
-            "description": "One of the client's redirect URIs, compared exactly.",
+            "description": "One of the client's redirect URIs, compared exactly, except that the port of an `http` redirect URI on `127.0.0.1`, `[::1]`, or `localhost` may differ from the registered one (RFC 8252).",
             "name": "redirect_uri",
             "in": "query"
           },

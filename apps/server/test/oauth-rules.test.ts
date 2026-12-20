@@ -5,7 +5,10 @@ import {
   verifiesChallenge,
 } from "../src/auth/oauth/authorization.ts";
 import { clientRefOf } from "../src/auth/oauth/clients.ts";
-import { redirectTargetOf } from "../src/auth/oauth/redirect-uri.ts";
+import {
+  isRegisteredRedirectUri,
+  redirectTargetOf,
+} from "../src/auth/oauth/redirect-uri.ts";
 import {
   type PresentedRefresh,
   refreshTransition,
@@ -181,6 +184,42 @@ describe("redirect URIs", () => {
   ])("%s is refused", (uri) => {
     expect(redirectTargetOf(uri)).toBeNull();
   });
+});
+
+describe("a requested redirect URI against the registered ones", () => {
+  test.each([
+    ["http://127.0.0.1/cb", "http://127.0.0.1:53111/cb"],
+    ["http://127.0.0.1:8080/cb", "http://127.0.0.1:53111/cb"],
+    ["http://127.0.0.1:8080/cb", "http://127.0.0.1/cb"],
+    ["http://[::1]/cb", "http://[::1]:53111/cb"],
+    ["http://localhost/cb?app=1", "http://localhost:53111/cb?app=1"],
+    ["https://app.example.test:8443/cb", "https://app.example.test:8443/cb"],
+    ["com.example.app:/cb", "com.example.app:/cb"],
+  ])(
+    "registered %s matches %s: an http loopback URI on any port, any other exactly",
+    (registered, requested) => {
+      expect(isRegisteredRedirectUri([registered], requested)).toBe(true);
+    },
+  );
+
+  test.each([
+    ["http://127.0.0.1/cb", "http://127.0.0.1:53111/other"],
+    ["http://127.0.0.1/cb", "http://127.0.0.1:53111/cb/"],
+    ["http://127.0.0.1/cb", "http://127.0.0.1:53111/cb?app=1"],
+    ["http://127.0.0.1/cb", "http://localhost:53111/cb"],
+    ["http://127.0.0.1/cb", "http://[::1]:53111/cb"],
+    ["http://127.0.0.1/cb", "https://127.0.0.1:53111/cb"],
+    ["http://127.0.0.1/cb", "http://127.0.0.1:53111/./cb"],
+    ["http://127.0.0.1/cb", "HTTP://127.0.0.1:53111/cb"],
+    ["https://app.example.test:8443/cb", "https://app.example.test:8444/cb"],
+    ["https://app.example.test/cb", "https://app.example.test:443/cb"],
+    ["https://localhost:8443/cb", "https://localhost:8444/cb"],
+  ])(
+    "registered %s does not match %s: scheme, host, path, and query match exactly, and the port too unless the URI is http on a loopback host",
+    (registered, requested) => {
+      expect(isRegisteredRedirectUri([registered], requested)).toBe(false);
+    },
+  );
 });
 
 describe("client IDs", () => {

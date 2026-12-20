@@ -75,6 +75,7 @@ import {
   protectedResourceMetadata,
 } from "../../auth/oauth/metadata.ts";
 import {
+  isRegisteredRedirectUri,
   redirectTargetOf,
   redirectWith,
 } from "../../auth/oauth/redirect-uri.ts";
@@ -611,7 +612,7 @@ export function registerOAuthRoutes(
     const client = await resolveClient(request.client);
     if (!client) return refusalPage(c, "unknown-client");
     if (
-      !client.redirectUris.includes(request.redirectUri) ||
+      !isRegisteredRedirectUri(client.redirectUris, request.redirectUri) ||
       redirectTargetOf(request.redirectUri) === null
     ) {
       return refusalPage(c, "redirect-uri");

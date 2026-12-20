@@ -297,7 +297,7 @@ export const OAuthClientRegistration = z
       .max(20)
       .openapi({
         description:
-          "Each is `https`, `http` on `127.0.0.1`, `[::1]`, or `localhost` with any port, or a private-use scheme with a dot such as `com.example.app:/callback`, never with a fragment. The authorization request must name one of them exactly.",
+          "Each is `https`, `http` on `127.0.0.1`, `[::1]`, or `localhost` with any port, or a private-use scheme with a dot such as `com.example.app:/callback`, never with a fragment. The authorization request must name one of them exactly, except for the port of an `http` URI on a loopback host, which may differ.",
         example: ["http://127.0.0.1:33418/callback"],
       }),
     grant_types: z
@@ -415,7 +415,8 @@ export const oauthAuthorizeRoute = createRoute({
           "A registered client's ID, or the `https` URL of the client's metadata document.",
       }),
       redirect_uri: z.string().openapi({
-        description: "One of the client's redirect URIs, compared exactly.",
+        description:
+          "One of the client's redirect URIs, compared exactly, except that the port of an `http` redirect URI on `127.0.0.1`, `[::1]`, or `localhost` may differ from the registered one (RFC 8252).",
       }),
       code_challenge: z.string().openapi({
         description: "The S256 PKCE challenge, 43 base64url characters.",

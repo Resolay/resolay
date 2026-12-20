@@ -36,6 +36,32 @@ export function redirectTargetOf(value: string): RedirectTarget | null {
   return rule ? { kind: rule.kind, host: rule.host(url) } : null;
 }
 
+function loopbackHttpWithoutPort(value: string): string | null {
+  if (!URL.canParse(value)) return null;
+  const url = new URL(value);
+  if (
+    url.href !== value ||
+    url.protocol !== "http:" ||
+    !loopbackHosts.has(url.hostname)
+  ) {
+    return null;
+  }
+  url.port = "";
+  return url.href;
+}
+
+export function isRegisteredRedirectUri(
+  registered: readonly string[],
+  requested: string,
+): boolean {
+  const portless = loopbackHttpWithoutPort(requested);
+  return registered.some(
+    (uri) =>
+      uri === requested ||
+      (portless !== null && loopbackHttpWithoutPort(uri) === portless),
+  );
+}
+
 export function redirectWith(
   redirectUri: string,
   parameters: Record<string, string | null>,

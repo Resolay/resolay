@@ -484,16 +484,17 @@ describe("the authorization request", () => {
     },
   );
 
-  test("an unknown client, or a redirect URI the client did not register exactly, shows the error page with fixed text and never redirects", async () => {
+  test("an unknown client, or a redirect URI the client did not register, shows the error page with fixed text and never redirects", async () => {
     const { workspace, app, mia } = await team();
     const client = await registered(app);
     const { challenge } = pkce();
     for (const fields of [
       { client_id: "0".repeat(32) },
-      { redirect_uri: "http://127.0.0.1:33419/callback" },
+      { redirect_uri: "http://127.0.0.1:33419/elsewhere" },
       { redirect_uri: "http://127.0.0.1:33418/callback/" },
       { redirect_uri: "http://127.0.0.1:33418/callback?next=1" },
       { redirect_uri: "http://localhost:33418/callback" },
+      { redirect_uri: "https://127.0.0.1:33418/callback" },
       { redirect_uri: "https://attacker.example.test/callback" },
     ]) {
       const response = await authorize(
@@ -502,9 +503,63 @@ describe("the authorization request", () => {
         authorizeQuery(client.client_id, challenge, fields),
       );
       refusalPage(response);
-      expect(await response.text()).not.toMatch(/attacker|33419|Test client/);
+      expect(await response.text()).not.toMatch(
+        /attacker|elsewhere|Test client/,
+      );
     }
     expect(await count(workspace, "oauth_grant")).toBe(0);
+  });
+
+  test("an http redirect URI on a loopback host matches with any port, and only the port is free: http://127.0.0.1/cb accepts http://127.0.0.1:53111/cb, whose code is exchanged only with that same URI, and refuses another path or host, while an https URI's port must match", async () => {
+    const { workspace, app, mia } = await team();
+    const client = OAuthRegisteredClient.parse(
+      (
+        await register(app, {
+          redirect_uris: [
+            "http://127.0.0.1/cb",
+            "https://app.example.test:8443/cb",
+          ],
+        })
+      ).body,
+    );
+    const requested = "http://127.0.0.1:53111/cb";
+    const first = await approvedCode(app, mia.credentials, client.client_id, {
+      redirect_uri: requested,
+    });
+    expect(`${first.back.origin}${first.back.pathname}`).toBe(requested);
+    oauthRefused(
+      await exchange(app, client.client_id, first.code, first.verifier, {
+        redirect_uri: "http://127.0.0.1:53112/cb",
+      }),
+      400,
+      "invalid_grant",
+    );
+    const second = await approvedCode(app, mia.credentials, client.client_id, {
+      redirect_uri: requested,
+    });
+    issued(
+      await exchange(app, client.client_id, second.code, second.verifier, {
+        redirect_uri: requested,
+      }),
+    );
+    const grants = await count(workspace, "oauth_grant");
+    const { challenge } = pkce();
+    for (const refused of [
+      "http://127.0.0.1:53111/other",
+      "http://localhost:53111/cb",
+      "https://app.example.test:8444/cb",
+    ]) {
+      refusalPage(
+        await authorize(
+          app,
+          mia.credentials,
+          authorizeQuery(client.client_id, challenge, {
+            redirect_uri: refused,
+          }),
+        ),
+      );
+    }
+    expect(await count(workspace, "oauth_grant")).toBe(grants);
   });
 
   test("once the client and redirect URI check out, a resource that is not an MCP endpoint redirects with invalid_target and an unknown scope with invalid_scope, each with state and iss", async () => {

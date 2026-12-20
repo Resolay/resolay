@@ -84,7 +84,7 @@ The page is skipped when the person already holds a grant of the same client on 
 
 #### Redirect URIs
 
-A client's redirect URI is `https`, `http` on `127.0.0.1`, `[::1]`, or `localhost` with any port, or a private-use scheme with a dot, such as `com.example.app:/callback`. It never has a fragment. The authorization request must name one of the client's redirect URIs exactly. Until the client and the redirect URI check out, an error shows a page in the browser and never redirects.
+A client's redirect URI is `https`, `http` on `127.0.0.1`, `[::1]`, or `localhost` with any port, or a private-use scheme with a dot, such as `com.example.app:/callback`. It never has a fragment. The authorization request must name one of the client's redirect URIs exactly, except that the port of an `http` redirect URI on `127.0.0.1`, `[::1]`, or `localhost` is not compared, as RFC 8252 asks for loopback redirects: a client registered with `http://127.0.0.1/callback` can ask for `http://127.0.0.1:53111/callback`. The token request must then name the redirect URI the authorization request named, port included. Until the client and the redirect URI check out, an error shows a page in the browser and never redirects.
 
 #### Tokens of a grant
 
@@ -107,7 +107,7 @@ The client revokes a grant at `POST /oauth/revoke` with either of its tokens, al
 
 A client can name itself with the `https` URL of a JSON document instead of registering. The URL is the client ID and has a path. Resolay fetches the document only after the person signs in. The fetch follows the [outbound address rule](webhooks.md#outbound-address-rule), so a document on a private or loopback address needs an entry in `RESOLAY_EGRESS_ALLOW`. The fetch times out after 5 seconds, reads at most 64 KB, and follows no redirect.
 
-The document's `client_id` must equal its URL, its `redirect_uris` must contain the request's `redirect_uri`, and it must have a `client_name`. Resolay keeps the document for its `Cache-Control` max-age, at most 24 hours. The consent page shows the document's host.
+The document's `client_id` must equal its URL, its `redirect_uris` must contain the request's `redirect_uri`, compared as for [redirect URIs](#redirect-uris), and it must have a `client_name`. Resolay keeps the document for its `Cache-Control` max-age, at most 24 hours. The consent page shows the document's host.
 
 #### Registration
 
