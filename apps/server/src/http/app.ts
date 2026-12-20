@@ -14,11 +14,14 @@ import type { SecretKey } from "../secret-box.ts";
 import {
   type AppEnv,
   originCheck,
+  refuseUnknownCredentials,
+  renewSession,
   resolveCaller,
   resolveClient,
 } from "./caller.ts";
 import type { TrustedProxies } from "./client-address.ts";
 import { problem, validationHook } from "./problem.ts";
+import type { Clock } from "./rate-limit.ts";
 import { requestBodyLimit } from "./request-body-limit.ts";
 import { registerAgentRoutes } from "./routes/agents.ts";
 import { registerAuditRoutes } from "./routes/audit.ts";
@@ -33,6 +36,7 @@ import { registerNotificationRoutes } from "./routes/notifications.ts";
 import { registerOAuthRoutes } from "./routes/oauth.ts";
 import { registerProjectRoutes } from "./routes/projects.ts";
 import { registerPushSubscriptionRoutes } from "./routes/push-subscriptions.ts";
+import { registerSamlRoutes } from "./routes/saml.ts";
 import { registerSsoRoutes } from "./routes/sso.ts";
 import { registerStatusRoutes } from "./routes/statuses.ts";
 import { registerTaskRoutes } from "./routes/tasks.ts";
@@ -53,11 +57,11 @@ export type AppDependencies = {
   egressAllow: EgressAllowList;
   webApp: WebApp | null;
   emailConfigured: boolean;
-  now: () => Date;
+  now: Clock;
 };
 
 export function createApp(dependencies: AppDependencies) {
-  const { pool, db, publicUrl, trustedProxies } = dependencies;
+  const { pool, db, publicUrl, trustedProxies, now } = dependencies;
   const app = new OpenAPIHono<AppEnv>({ defaultHook: validationHook });
   app.onError((error, c) => {
     if (error instanceof HTTPException && error.status < 500) {
@@ -74,6 +78,7 @@ export function createApp(dependencies: AppDependencies) {
     c.header("Cache-Control", "no-store");
     c.header("Pragma", "no-cache");
   });
+  app.use(resolveClient(trustedProxies), resolveCaller(db, now));
   app.use(requestBodyLimit);
 
   app.openapi(healthzRoute, (c) => c.json({ status: "ok" as const }, 200));
@@ -91,18 +96,17 @@ export function createApp(dependencies: AppDependencies) {
     return c.json({ status: "ready" as const }, 200);
   });
 
-  const document = openApiDocument();
-  app.openapi(openApiDocumentRoute, (c) => c.json(document, 200));
-
   registerOAuthRoutes(app, dependencies);
   registerMcpRoutes(app, dependencies);
 
   app.use(
     "/api/v1/*",
     originCheck(publicUrl),
-    resolveClient(trustedProxies),
-    resolveCaller(db, publicUrl),
+    refuseUnknownCredentials,
+    renewSession(db, publicUrl),
   );
+  const document = openApiDocument();
+  app.openapi(openApiDocumentRoute, (c) => c.json(document, 200));
   registerAuthRoutes(app, dependencies);
   registerTokenRoutes(app, dependencies);
   registerTotpRoutes(app, dependencies);
@@ -121,6 +125,7 @@ export function createApp(dependencies: AppDependencies) {
   registerPushSubscriptionRoutes(app, dependencies);
   registerViewPreferencesRoutes(app, dependencies);
   registerSsoRoutes(app, dependencies);
+  registerSamlRoutes(app, dependencies);
   registerIdentityProviderRoutes(app, dependencies);
   registerAuditRoutes(app, dependencies);
   app.all("/api/*", (c) => problem(c, "not-found"));

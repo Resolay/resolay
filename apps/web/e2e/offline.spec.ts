@@ -1,5 +1,4 @@
 import { randomBytes } from "node:crypto";
-import { expect, type Page, test } from "@playwright/test";
 import {
   createCommentRoute,
   createProjectRoute,
@@ -13,6 +12,7 @@ import { signedInApi } from "./api.ts";
 import { admin, serverUrl } from "./instance.ts";
 import { newReader, type Reader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
+import { expect, type Page, test } from "./test.ts";
 import { openWorkspaceMenu } from "./workspace-menu.ts";
 
 const offlineMessage = "You're offline. Showing saved data.";

@@ -1,5 +1,4 @@
 import { randomBytes } from "node:crypto";
-import { expect, type Page, test } from "@playwright/test";
 import {
   createInviteRoute,
   deleteIdentityProviderRoute,
@@ -13,6 +12,7 @@ import { withEnabledProvider } from "./enabled-provider.ts";
 import { admin } from "./instance.ts";
 import { signIn } from "./sign-in.ts";
 import { holdingSignInPolicy } from "./sign-in-policy-lock.ts";
+import { expect, fromItsOwnAddress, type Page, test } from "./test.ts";
 import { openSettings } from "./workspace-menu.ts";
 
 async function openSecurity(page: Page) {
@@ -51,6 +51,7 @@ test("an admin turns password sign-in off, the choice survives a reload, invites
 
       const suffix = randomBytes(4).toString("hex");
       const visitor = await browser.newPage();
+      await fromItsOwnAddress(visitor.context());
       try {
         for (const role of ["member", "admin"] as const) {
           const invite = await api.request(createInviteRoute, {
@@ -229,6 +230,7 @@ test("a break-glass link opens a page naming the admin, signs in only when its b
       ).toBeVisible();
 
       const again = await browser.newPage();
+      await fromItsOwnAddress(again.context());
       try {
         await again.goto(link);
         await expect(

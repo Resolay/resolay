@@ -558,6 +558,7 @@ test.describe("the Authentik checklist script", () => {
     const providers = await admin.requestAll(listIdentityProvidersRoute);
     expect(printed.stdout.trim().split("\n")).toEqual(
       providers
+        .filter((provider) => provider.protocol === "oidc")
         .filter((provider) => provider.slug !== "extra-provider")
         .map((provider) => provider.redirectUri),
     );
@@ -1042,6 +1043,7 @@ test.describe("the Authentik checklist script", () => {
       ({ slug, displayName }) => ({
         slug,
         displayName,
+        protocol: "oidc" as const,
       }),
     );
     const first =
@@ -1061,6 +1063,7 @@ test.describe("the Authentik checklist script", () => {
     const duplicateName = SsoProviderSummary.parse({
       slug: "extra-provider",
       displayName: "Authentik\n checklist",
+      protocol: "oidc",
     });
     await page.setContent(
       `<main>${both}<a href="/api/v1/auth/sso/extra-provider/start">Continue with Authentik checklist</a></main>`,
@@ -1071,6 +1074,21 @@ test.describe("the Authentik checklist script", () => {
       [...providers, duplicateName],
       2_000,
     );
+    const saml = SsoProviderSummary.parse({
+      slug: "extra-provider",
+      displayName: "Extra provider",
+      protocol: "saml",
+    });
+    await page.setContent(
+      `<main>${both}<a href="/api/v1/auth/saml/extra-provider/start">Continue with Extra provider</a></main>`,
+    );
+    await expectProviderLinksOnly(page, origin, [...providers, saml], 2_000);
+    await page.setContent(
+      `<main>${both}<a href="/api/v1/auth/sso/extra-provider/start">Continue with Extra provider</a></main>`,
+    );
+    await expect(
+      expectProviderLinksOnly(page, origin, [...providers, saml], 2_000),
+    ).rejects.toThrow("toBeVisible");
     await expect(
       expectProviderLinksOnly(page, origin, providers.slice(0, 1), 2_000),
     ).rejects.toThrow(

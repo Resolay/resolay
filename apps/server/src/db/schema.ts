@@ -43,6 +43,7 @@ import {
   check,
   customType,
   date,
+  doublePrecision,
   foreignKey,
   index,
   inet,
@@ -363,6 +364,26 @@ export const userIdentity = pgTable(
     ),
     index("user_identity_user").on(table.userId),
   ],
+);
+
+export const samlRequest = pgTable("saml_request", {
+  id: text().primaryKey(),
+  providerId: uuid()
+    .notNull()
+    .references(() => identityProvider.id, { onDelete: "cascade" }),
+  expiresAt: instant().notNull(),
+});
+
+export const samlAssertion = pgTable(
+  "saml_assertion",
+  {
+    providerId: uuid()
+      .notNull()
+      .references(() => identityProvider.id, { onDelete: "cascade" }),
+    assertionId: text().notNull(),
+    expiresAt: instant().notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.providerId, table.assertionId] })],
 );
 
 export const userTotp = pgTable(
@@ -1075,6 +1096,7 @@ export const notification = pgTable(
     snoozedUntilAt: instant(),
     archivedAt: instant(),
     emailedAt: instant(),
+    emailSkippedAt: instant(),
   },
   (table) => [
     unique("notification_user_event").on(table.userId, table.eventSeq),
@@ -1088,7 +1110,7 @@ export const notification = pgTable(
     index("notification_unemailed")
       .on(table.userId, table.createdAt)
       .where(
-        sql`${table.readAt} IS NULL AND ${table.emailedAt} IS NULL AND ${table.archivedAt} IS NULL`,
+        sql`${table.readAt} IS NULL AND ${table.emailedAt} IS NULL AND ${table.emailSkippedAt} IS NULL AND ${table.archivedAt} IS NULL`,
       ),
   ],
 );
@@ -1179,6 +1201,15 @@ export const notificationEmail = pgTable(
       .on(table.nextAttemptAt)
       .where(sql`${table.state} = 'pending'`),
   ],
+);
+
+export const instanceEmail = pgTable(
+  "instance_email",
+  {
+    id: boolean().primaryKey().default(true),
+    configured: boolean().notNull(),
+  },
+  (table) => [check("instance_email_singleton", sql`${table.id}`)],
 );
 
 export const pushVapid = pgTable(
@@ -1291,5 +1322,17 @@ export const pushTestRequest = pgTable(
   },
   (table) => [
     index("push_test_request_user").on(table.userId, table.requestedAt),
+  ],
+);
+
+export const rateLimitBucket = pgTable(
+  "rate_limit_bucket",
+  {
+    key: text().primaryKey(),
+    level: doublePrecision().notNull(),
+    updatedAt: instant().notNull(),
+  },
+  (table) => [
+    check("rate_limit_bucket_level_not_negative", sql`${table.level} >= 0`),
   ],
 );

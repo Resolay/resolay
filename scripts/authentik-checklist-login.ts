@@ -4,7 +4,7 @@ import {
   type Instance,
   loginRoute,
   problemFields,
-  ssoStartRoute,
+  ssoStartPath,
 } from "@resolay/schema";
 import {
   type AuthentikUser,
@@ -268,7 +268,7 @@ export async function expectProviderLinksOnly(
     }
   }
   for (const provider of providers) {
-    const href = ssoStartRoute.path.replace("{slug}", provider.slug);
+    const href = ssoStartPath(provider);
     const link = panel
       .getByRole("link")
       .and(panel.locator(`a[href="${href}"]`));

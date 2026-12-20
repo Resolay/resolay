@@ -1,7 +1,7 @@
-import { expect, type Locator, test } from "@playwright/test";
 import { admin } from "./instance.ts";
 import { workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
+import { expect, type Locator, test } from "./test.ts";
 import { openWorkspaceMenu } from "./workspace-menu.ts";
 
 const navy = "rgb(8, 45, 90)";

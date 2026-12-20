@@ -21,6 +21,7 @@ import {
   listUsersRoute,
   loginRoute,
   logoutRoute,
+  type OidcIdentityProvider,
   sessionCookieName,
   type User,
   unlinkIdentityRoute,
@@ -326,6 +327,11 @@ async function convergedProvider(
       },
     });
   }
+  if (found.protocol !== "oidc") {
+    throw new PreflightFailed(
+      `The checklist provider ${spec.slug} uses SAML; it must use OIDC.`,
+    );
+  }
   return admin.request(updateIdentityProviderRoute, {
     params: { id: found.id },
     body: {
@@ -337,7 +343,7 @@ async function convergedProvider(
         issuer: issuerOf(
           url,
           applicationSlug,
-        ) as IdentityProvider["config"]["issuer"],
+        ) as OidcIdentityProvider["config"]["issuer"],
         clientId,
         clientSecret,
       },
@@ -349,6 +355,9 @@ function redirectUriProblemOf(
   config: ChecklistConfig,
   provider: IdentityProvider,
 ): string | null {
+  if (provider.protocol !== "oidc") {
+    return `The checklist provider ${provider.slug} uses SAML; it must use OIDC.`;
+  }
   const derived = redirectUriOf(config.resolayUrl, provider.slug);
   return provider.redirectUri === derived
     ? null
@@ -362,6 +371,9 @@ function existingProviderProblems(
   return Object.values(checklistProviders).flatMap((spec) => {
     const found = existing.find((provider) => provider.slug === spec.slug);
     if (found === undefined) return [];
+    if (found.protocol !== "oidc") {
+      return `The checklist provider ${spec.slug} uses SAML; it must use OIDC.`;
+    }
     if (found.preset !== spec.preset) {
       return [
         `The identity provider ${spec.slug} exists with the preset ${found.preset}, not ${spec.preset}. Delete it under Settings > Security, then run again.`,

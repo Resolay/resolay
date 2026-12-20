@@ -26,7 +26,13 @@ import { liveSession } from "../auth/sessions.ts";
 import { type ChatNotice, connectedLine } from "../chat/content.ts";
 import { chatNoticeOf } from "../chat/notice.ts";
 import { type ChatTargetRules, chatTargets } from "../chat/targets.ts";
-import type { Database, Queryable, Transaction } from "../db/client.ts";
+import {
+  type Database,
+  type Queryable,
+  type Transaction,
+  transactOnWatchedConnection,
+} from "../db/client.ts";
+import { holdEmailConfiguration, lockEmailOfPerson } from "../db/locks.ts";
 import {
   actor,
   authAudit,
@@ -40,12 +46,15 @@ import {
   pushSubscription,
   pushTest,
   pushTestRequest,
+  samlAssertion,
+  samlRequest,
   webhookDelivery,
   webhookSubscription,
   webSession,
 } from "../db/schema.ts";
 import { readWorkspace } from "../db/workspace.ts";
 import {
+  type Digest,
   digestsOf,
   type EmailDelivery,
   queueEmailDigests,
@@ -130,6 +139,7 @@ type ClaimedDelivery = {
   key: string;
   prev_seq: string | null;
   attempt: number;
+  claimed_until: string;
 };
 
 export type Outcome =
@@ -176,6 +186,7 @@ type Queue<Pass extends DispatcherDependencies = DispatcherDependencies> = {
   prunable: SQL;
   retryDelays: readonly number[];
   retryAfterCapSeconds: number;
+  outcomeOnlyWhile?: (delivery: ClaimedDelivery) => SQL | undefined;
   prepare(deps: DispatcherDependencies): Promise<Pass | null>;
   readBatch(pass: Pass, claimed: readonly ClaimedDelivery[]): Promise<SendOne>;
   receiver: Receiver;
@@ -344,6 +355,127 @@ const chatPingQueue: Queue = {
 
 type EmailPass = DispatcherDependencies & { email: EmailDelivery };
 
+function stillClaimedBy(delivery: ClaimedDelivery): SQL | undefined {
+  return and(
+    eq(notificationEmail.state, "pending"),
+    sql`${notificationEmail.nextAttemptAt} = ${delivery.claimed_until}::timestamptz`,
+  );
+}
+
+const acceptedDigestWriteTries = 3;
+
+type Accepted = Extract<Outcome, { kind: "succeeded" }>;
+
+async function sendClaimedDigest(
+  pass: EmailPass,
+  delivery: ClaimedDelivery,
+  digest: Digest,
+): Promise<void> {
+  const attempt = delivery.attempt + 1;
+  const send: { accepted?: Accepted } = {};
+  try {
+    await transactOnWatchedConnection(pass.db, async (tx, connectionLost) => {
+      await holdEmailConfiguration(tx);
+      await lockEmailOfPerson(tx, digest.userId);
+      const [stillClaimedHere] = await tx
+        .select({ id: notificationEmail.id })
+        .from(notificationEmail)
+        .where(
+          and(
+            eq(notificationEmail.id, Number(delivery.key)),
+            stillClaimedBy(delivery),
+          ),
+        )
+        .for("update");
+      if (!stillClaimedHere) return;
+      const underLock = { ...pass, db: tx };
+      const outcome = await sendDigest(
+        underLock,
+        pass.email,
+        digest,
+        AbortSignal.any([
+          AbortSignal.timeout(deliveryTimeoutMs),
+          connectionLost,
+        ]),
+      );
+      if (outcome.kind !== "succeeded") {
+        await record(underLock, emailQueue, delivery, attempt, outcome);
+        return;
+      }
+      send.accepted = outcome;
+      await recordAcceptedUnderTheSendLocks(tx, delivery, attempt, outcome);
+    });
+  } catch (error) {
+    if (!send.accepted) throw error;
+    await recordAcceptedAfterTheSendLocks(
+      pass,
+      delivery,
+      attempt,
+      send.accepted,
+    );
+  }
+}
+
+function writeAccepted(
+  db: Queryable,
+  delivery: ClaimedDelivery,
+  attempt: number,
+  accepted: Accepted,
+): Promise<boolean> {
+  return setDelivery(db, emailQueue, delivery, {
+    state: "succeeded",
+    attempt,
+    lastStatus: accepted.status,
+    lastError: null,
+  });
+}
+
+async function recordAcceptedUnderTheSendLocks(
+  tx: Transaction,
+  delivery: ClaimedDelivery,
+  attempt: number,
+  accepted: Accepted,
+): Promise<void> {
+  let failure: unknown;
+  for (let tries = 0; tries < acceptedDigestWriteTries; tries += 1) {
+    try {
+      await tx.transaction(async (savepoint) => {
+        if (!(await writeAccepted(savepoint, delivery, attempt, accepted))) {
+          throw new Error("The locked digest did not take the sent outcome");
+        }
+      });
+      return;
+    } catch (error) {
+      failure = error;
+    }
+  }
+  throw failure;
+}
+
+async function recordAcceptedAfterTheSendLocks(
+  pass: EmailPass,
+  delivery: ClaimedDelivery,
+  attempt: number,
+  accepted: Accepted,
+): Promise<void> {
+  let failure: unknown;
+  for (let tries = 0; tries < acceptedDigestWriteTries; tries += 1) {
+    try {
+      if (!(await writeAccepted(pass.db, delivery, attempt, accepted))) {
+        process.stderr.write(
+          `dispatcher: email digest ${delivery.key} was accepted, and its claim was lost before that was recorded\n`,
+        );
+      }
+      return;
+    } catch (error) {
+      failure = error;
+    }
+  }
+  process.stderr.write(
+    `dispatcher: email digest ${delivery.key} was accepted and not recorded: ${String(failure)}\n`,
+  );
+}
+
 const emailQueue: Queue<EmailPass> = {
   deliveries: notificationEmail,
   ownerIdColumn: notificationEmail.userId,
@@ -354,22 +486,22 @@ const emailQueue: Queue<EmailPass> = {
   prunable: sql`${notificationEmail.state} <> 'pending'`,
   retryDelays: chatRetryDelaysSeconds,
   retryAfterCapSeconds: Math.max(...chatRetryDelaysSeconds),
+  outcomeOnlyWhile: stillClaimedBy,
   prepare: async (deps) => (deps.email ? { ...deps, email: deps.email } : null),
   readBatch: async (pass, claimed) => {
     const digests = await digestsOf(
       pass.db,
       claimed.map((delivery) => Number(delivery.key)),
     );
-    return async (delivery) => {
+    let earlierSends: Promise<void> = Promise.resolve();
+    return (delivery) => {
       const digest = digests.get(Number(delivery.key));
-      if (!digest) return;
-      await record(
-        pass,
-        emailQueue,
-        delivery,
-        delivery.attempt + 1,
-        await sendDigest(pass, pass.email, digest, deliveryTimeoutMs),
+      if (!digest) return Promise.resolve();
+      const sent = earlierSends.then(() =>
+        sendClaimedDigest(pass, delivery, digest),
       );
+      earlierSends = sent.catch(() => undefined);
+      return sent;
     };
   },
   receiver: { disabledColumn: "absent", disable: async () => [] },
@@ -521,6 +653,7 @@ async function setDelivery(
       and(
         eq(queue.ownerIdColumn, delivery.owner_id),
         eq(queue.keyColumn, Number(delivery.key)),
+        queue.outcomeOnlyWhile?.(delivery),
       ),
     );
   return rowCount === 1;
@@ -705,7 +838,8 @@ async function claimDue(
     WHERE ${owner} = chosen.owner_id AND ${key} = chosen.key
       AND ${state} = 'pending' AND next_attempt_at <= now()
     RETURNING ${owner} AS owner_id, ${key} AS key,
-      ${queue.prevSeqColumn} AS prev_seq, attempt`);
+      ${queue.prevSeqColumn} AS prev_seq, attempt,
+      next_attempt_at::text AS claimed_until`);
   return result.rows;
 }
 
@@ -884,7 +1018,7 @@ async function postToChat(
 }
 
 async function record(
-  deps: DispatcherDependencies,
+  deps: { db: Queryable; random: () => number },
   queue: Queue,
   delivery: ClaimedDelivery,
   attempt: number,
@@ -914,7 +1048,7 @@ async function record(
         attempt,
         lastStatus: outcome.status,
         lastError: outcome.error,
-        nextAttemptAt: sql`now() + make_interval(secs => ${wait})`,
+        nextAttemptAt: sql`clock_timestamp() + make_interval(secs => ${wait})`,
       });
       return;
     }
@@ -977,6 +1111,10 @@ export async function pruneExpired(db: Database): Promise<void> {
       sql`${notification.archivedAt} < now() - make_interval(days => ${workspace.settings.eventRetentionDays})`,
     );
   await db.delete(webSession).where(not(liveSession));
+  await db.delete(samlRequest).where(lte(samlRequest.expiresAt, sql`now()`));
+  await db
+    .delete(samlAssertion)
+    .where(lte(samlAssertion.expiresAt, sql`now()`));
   await db
     .delete(pushTestRequest)
     .where(

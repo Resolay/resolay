@@ -24,6 +24,7 @@ import {
 import {
   callbackUrl,
   clientSecretOf,
+  enabledWith,
   findProvider,
   type OidcProvider,
 } from "../src/auth/sso/providers.ts";
@@ -81,7 +82,10 @@ async function providerAt(
     },
   );
   expect(created.status).toBe(201);
-  const provider = await findProvider(database(workspace.pool), corp);
+  const provider = enabledWith(
+    await findProvider(database(workspace.pool), corp),
+    "oidc",
+  );
   if (!provider) throw new Error("The provider was not stored");
   return { provider, clientSecret: clientSecretOf(provider, secretKey) };
 }

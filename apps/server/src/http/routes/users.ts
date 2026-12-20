@@ -23,6 +23,8 @@ import {
 } from "../../auth/sign-in-paths.ts";
 import { one, type Queryable } from "../../db/client.ts";
 import { deactivateActor } from "../../db/deactivation.ts";
+import { lockNotificationFanOut } from "../../db/locks.ts";
+import { skipEmailNotYetSent } from "../../db/notifications.ts";
 import { actor, appUser, invite, userTotp } from "../../db/schema.ts";
 import { createUser, toUser, userColumns, usersQuery } from "../../db/users.ts";
 import { actorChanged, actorCreated } from "../../events/actor-events.ts";
@@ -254,6 +256,7 @@ export function registerUserRoutes(
       | { outcome: "not-found" | "break-glass-protected" }
       | { outcome: "updated"; user: User }
     >(db, async (tx) => {
+      if (change.deactivated === false) await lockNotificationFanOut(tx);
       const [row] = await usersQuery(tx)
         .where(eq(actor.id, id))
         .for("no key update", { of: actor });
@@ -275,6 +278,9 @@ export function registerUserRoutes(
           .update(actor)
           .set({ deactivatedAt: null })
           .where(eq(actor.id, id));
+        if (target.deactivatedAt !== null) {
+          await skipEmailNotYetSent(tx, { userId: id });
+        }
       }
       await audit(tx, {
         action: "userUpdate",

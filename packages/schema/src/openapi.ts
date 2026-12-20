@@ -71,7 +71,7 @@ import {
   updateNotificationSettingsRoute,
 } from "./notifications.ts";
 import { oauthRevokeRoute, oauthTokenRoute } from "./oauth.ts";
-import { bodyTooLargeResponse } from "./problem.ts";
+import { bodyTooLargeResponse, problemMediaType } from "./problem.ts";
 import {
   createProjectRoute,
   getProjectRoute,
@@ -94,6 +94,11 @@ import {
   listIdentitiesRoute,
   listIdentityProviderPresetsRoute,
   listIdentityProvidersRoute,
+  refreshIdentityProviderMetadataRoute,
+  samlAcsRoute,
+  samlLinkRoute,
+  samlMetadataRoute,
+  samlStartRoute,
   ssoCallbackRoute,
   ssoStartRoute,
   unlinkIdentityRoute,
@@ -187,6 +192,10 @@ export const contractRoutes = [
   signInWithLinkRoute,
   ssoStartRoute,
   ssoCallbackRoute,
+  samlStartRoute,
+  samlAcsRoute,
+  samlLinkRoute,
+  samlMetadataRoute,
   meRoute,
   listTokensRoute,
   createTokenRoute,
@@ -295,6 +304,7 @@ export const contractRoutes = [
   listIdentityProvidersRoute,
   createIdentityProviderRoute,
   updateIdentityProviderRoute,
+  refreshIdentityProviderMetadataRoute,
   deleteIdentityProviderRoute,
   listAuditEntriesRoute,
   listAuditEntryTypesRoute,
@@ -306,6 +316,66 @@ export const openApiDocumentConfig = {
   openapi: "3.1.0",
   info: { title: "Resolay API", version: "1" },
 } satisfies Parameters<OpenApiGeneratorV31["generateDocument"]>[0];
+
+const integerHeader = (description: string) => ({
+  description,
+  required: true,
+  schema: { type: "integer" as const },
+});
+
+const rateLimitedResponse = {
+  description:
+    "`rate-limited`: the caller is over its hourly request limit. Every answer to a request with a token or without credentials carries the three `X-RateLimit-Requests-*` headers.",
+  headers: {
+    "Retry-After": integerHeader(
+      "Seconds to wait until one more request fits.",
+    ),
+    "X-RateLimit-Requests-Limit": integerHeader(
+      "Requests the caller may make in an hour.",
+    ),
+    "X-RateLimit-Requests-Remaining": integerHeader(
+      "Requests the caller has left now.",
+    ),
+    "X-RateLimit-Requests-Reset": integerHeader(
+      "When the caller has the whole limit again, in UTC epoch milliseconds.",
+    ),
+  },
+  content: {
+    [problemMediaType]: { schema: { $ref: "#/components/schemas/Problem" } },
+  },
+};
+
+const overHourlyLimit = [
+  { prefix: "/api/v1/", description: rateLimitedResponse.description },
+  {
+    prefix: "/oauth/",
+    description:
+      "`invalid_request` with `error_description` `Rate limited`: the address is over its hourly request limit. Every answer carries the three `X-RateLimit-Requests-*` headers.",
+  },
+];
+
+type ContractRoute = Parameters<OpenAPIRegistry["registerPath"]>[0];
+
+function withRateLimitedResponse(route: ContractRoute): ContractRoute {
+  const counted = overHourlyLimit.find(({ prefix }) =>
+    route.path.startsWith(prefix),
+  );
+  if (!counted) return route;
+  const own = route.responses[429];
+  return {
+    ...route,
+    responses: {
+      ...route.responses,
+      429:
+        own && "description" in own
+          ? {
+              ...own,
+              description: `${own.description} Or ${counted.description}`,
+            }
+          : { $ref: "#/components/responses/RateLimited" },
+    },
+  };
+}
 
 export function openApiDocument(): ReturnType<
   OpenApiGeneratorV31["generateDocument"]
@@ -322,17 +392,20 @@ export function openApiDocument(): ReturnType<
     in: "cookie",
     name: sessionCookieName,
   });
+  registry.registerComponent("responses", "RateLimited", rateLimitedResponse);
   for (const [name, schema] of Object.entries(componentsSeenNullableFirst)) {
     registry.register(name, schema);
   }
   for (const route of [...contractRoutes, oauthTokenRoute, oauthRevokeRoute]) {
     registry.registerPath(
-      "request" in route && "body" in route.request
-        ? {
-            ...route,
-            responses: { ...route.responses, 413: bodyTooLargeResponse },
-          }
-        : route,
+      withRateLimitedResponse(
+        "request" in route && "body" in route.request
+          ? {
+              ...route,
+              responses: { ...route.responses, 413: bodyTooLargeResponse },
+            }
+          : route,
+      ),
     );
   }
   for (const route of [mcpRoute, mcpReadOnlyRoute]) {

@@ -66,6 +66,7 @@ function startServer(
       RESOLAY_PUBLIC_URL: publicUrl.origin,
       RESOLAY_SETUP_TOKEN: setupToken,
       RESOLAY_EGRESS_ALLOW: "127.0.0.1",
+      RESOLAY_TRUSTED_PROXIES: publicUrl.hostname,
       RESOLAY_SECRET_KEY: secretKey,
       PORT: String(port),
     },

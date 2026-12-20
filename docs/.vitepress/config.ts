@@ -21,6 +21,7 @@ const sidebar = [
       { text: "Authentik", link: "/sso/authentik" },
       { text: "Okta", link: "/sso/okta" },
       { text: "Generic OIDC", link: "/sso/generic-oidc" },
+      { text: "SAML", link: "/sso/saml" },
     ],
   },
   {
@@ -53,6 +54,10 @@ const sidebar = [
       { text: "Backup and restore", link: "/operating/backup-and-restore" },
       { text: "Verifying images", link: "/verifying-images" },
     ],
+  },
+  {
+    text: "Security",
+    items: [{ text: "Threat model", link: "/security/threat-model" }],
   },
 ];
 

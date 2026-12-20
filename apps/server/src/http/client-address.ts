@@ -10,7 +10,7 @@ export function parseTrustedProxies(value: string | undefined): TrustedProxies {
     .filter((entry) => entry !== "");
   for (const entry of entries) {
     const [address = "", prefix, ...extra] = entry.split("/");
-    const version = isIP(address);
+    const version = address.includes("%") ? 0 : isIP(address);
     const family = version === 4 ? "ipv4" : "ipv6";
     const maxBits = version === 4 ? 32 : 128;
     if (version !== 0 && prefix === undefined) {
@@ -29,11 +29,21 @@ export function parseTrustedProxies(value: string | undefined): TrustedProxies {
   return proxies;
 }
 
+const optionalWhitespaceAround = /^[ \t]+|[ \t]+$/g;
+
+const interfaceName = /^[A-Za-z0-9._-]{1,32}$/;
+
+function withoutZone(text: string): string | null {
+  const [address = "", ...zones] = text.split("%");
+  if (zones.length === 0) return isIP(address) === 0 ? null : address;
+  const [zone = ""] = zones;
+  const scopedIPv6 =
+    zones.length === 1 && interfaceName.test(zone) && isIP(address) === 6;
+  return scopedIPv6 ? address : null;
+}
+
 function isTrusted(proxies: TrustedProxies, address: string): boolean {
-  const version = isIP(address);
-  return (
-    version !== 0 && proxies.check(address, version === 4 ? "ipv4" : "ipv6")
-  );
+  return proxies.check(address, isIP(address) === 4 ? "ipv4" : "ipv6");
 }
 
 export function clientAddress(
@@ -41,13 +51,19 @@ export function clientAddress(
   peer: string | null,
   forwardedFor: string | undefined,
 ): string | null {
-  if (peer === null || !isTrusted(proxies, peer) || !forwardedFor) return peer;
-  const hops = forwardedFor
-    .split(",")
-    .map((hop) => hop.trim())
-    .filter((hop) => isIP(hop) !== 0);
-  for (const hop of hops.toReversed()) {
-    if (!isTrusted(proxies, hop)) return hop;
+  const peerAddress = peer === null ? null : withoutZone(peer);
+  if (peerAddress === null || !isTrusted(proxies, peerAddress)) {
+    return peerAddress;
   }
-  return hops[0] ?? peer;
+  let lastTrusted = peerAddress;
+  const hops = (forwardedFor ?? "")
+    .split(",")
+    .map((hop) => hop.replace(optionalWhitespaceAround, ""));
+  for (const hop of hops.toReversed()) {
+    const address = withoutZone(hop);
+    if (address === null) return lastTrusted;
+    if (!isTrusted(proxies, address)) return address;
+    lastTrusted = address;
+  }
+  return lastTrusted;
 }
