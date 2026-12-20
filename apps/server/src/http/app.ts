@@ -81,9 +81,6 @@ export function createApp(dependencies: AppDependencies) {
     await next();
     c.header("Cache-Control", "no-store");
     c.header("Pragma", "no-cache");
-  });
-  app.use("/oauth/*", async (c, next) => {
-    await next();
     c.header("Content-Security-Policy", "frame-ancestors 'none'");
   });
   app.use(resolveClient(trustedProxies), resolveCaller(db, now));
