@@ -37,6 +37,11 @@ const statusTypeGrouping = { value: "statusType", label: "Status" } as const;
 const priorityGrouping = { value: "priority", label: "Priority" } as const;
 const noGrouping = { value: "none", label: "No grouping" } as const;
 
+export const projectLayouts = [
+  { value: "list", label: "List" },
+  { value: "board", label: "Board" },
+] as const satisfies Choices<Layout>;
+
 const orderings = [
   { value: "priority", label: "Priority" },
   { value: "dateUpdated", label: "Recently updated" },
@@ -74,10 +79,7 @@ export const displayViews: Record<
       ...shownFields,
     },
     choices: {
-      layout: [
-        { value: "list", label: "List" },
-        { value: "board", label: "Board" },
-      ],
+      layout: projectLayouts,
       taskGrouping: [
         { value: "status", label: "Status" },
         priorityGrouping,

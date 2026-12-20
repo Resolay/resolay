@@ -46,6 +46,7 @@ import { DisplayMenu } from "../ui/display-menu.tsx";
 import { EmptyState } from "../ui/empty-state.tsx";
 import { LoadError } from "../ui/load-error.tsx";
 import { LoadingRows } from "../ui/loading-rows.tsx";
+import { PageHeader } from "../ui/page-header.tsx";
 import { TaskList } from "../ui/task-views.tsx";
 import { useDisplayOptions } from "../ui/use-display-options.ts";
 import { useOnline } from "../ui/use-online.ts";
@@ -87,29 +88,40 @@ export function MyTasksLayout() {
 
   return (
     <div className="mx-auto max-w-5xl px-4 py-6">
-      <header className="flex items-baseline gap-1.5 px-2">
-        <h1 className="text-base font-semibold">My tasks</h1>
-        <span aria-hidden className="text-ink-faint">
-          ›
-        </span>
-        <span className="text-ink-muted">{current?.label}</span>
-      </header>
-      <nav aria-label="My tasks" className="mt-3 flex flex-wrap gap-1 px-1">
-        {myTasksTabs.map(({ tab, label, path }) => (
-          <Link
-            key={tab}
-            ref={tab === "assigned" ? assignedTab : undefined}
-            to={path}
-            activeOptions={{ includeSearch: false }}
-            className="relative rounded-md px-2 py-1 text-[13px] font-medium text-ink-muted hover:bg-hover hover:text-ink aria-[current=page]:bg-tint aria-[current=page]:text-ink aria-[current=page]:before:absolute aria-[current=page]:before:inset-x-2 aria-[current=page]:before:bottom-0 aria-[current=page]:before:h-0.5 aria-[current=page]:before:bg-primary"
-          >
-            {label}
-          </Link>
-        ))}
-      </nav>
-      <AssignedTab.Provider value={assignedTab}>
-        <Outlet />
-      </AssignedTab.Provider>
+      <PageHeader
+        title="My tasks"
+        details={
+          <>
+            <span aria-hidden className="text-ink-faint">
+              ›
+            </span>
+            <span className="text-ink-muted">{current?.label}</span>
+          </>
+        }
+      />
+      <div className="mt-3 grid items-center gap-x-2 md:grid-cols-[minmax(0,1fr)_auto]">
+        <nav
+          aria-label="My tasks"
+          className="flex min-h-8 flex-wrap items-center gap-1 px-1 md:max-lg:px-0"
+        >
+          {myTasksTabs.map(({ tab, label, path }) => (
+            <Link
+              key={tab}
+              ref={tab === "assigned" ? assignedTab : undefined}
+              to={path}
+              activeOptions={{ includeSearch: false }}
+              className="relative rounded-md px-2 py-1 text-[13px] font-medium text-ink-muted hover:bg-hover hover:text-ink aria-[current=page]:bg-tint aria-[current=page]:text-ink aria-[current=page]:before:absolute aria-[current=page]:before:inset-x-2 aria-[current=page]:before:bottom-0 aria-[current=page]:before:h-0.5 aria-[current=page]:before:bg-primary md:max-lg:px-0.5"
+            >
+              {label}
+            </Link>
+          ))}
+        </nav>
+        <AssignedTab.Provider value={assignedTab}>
+          <div className="contents [&>:last-child]:col-span-full">
+            <Outlet />
+          </div>
+        </AssignedTab.Provider>
+      </div>
     </div>
   );
 }
@@ -171,15 +183,15 @@ export function MyTasksList({ view }: { view: MyTasksView }) {
   const options = useDisplayOptions({ viewType: myTasksViews[view].viewType });
   return (
     <>
-      <div className="mt-3 flex min-h-8 flex-wrap items-center gap-2 px-1">
+      <div className="mt-2 flex flex-wrap items-center justify-end gap-2 px-1 md:mt-0">
         {view === "holder" ? <HolderIsMe /> : null}
-        <div className="ml-auto">
-          <DisplayMenu options={options} />
-        </div>
+        <DisplayMenu options={options} />
       </div>
-      <Suspense fallback={<LoadingRows />}>
-        <MyTasksResults view={view} display={options.display} />
-      </Suspense>
+      <div>
+        <Suspense fallback={<LoadingRows />}>
+          <MyTasksResults view={view} display={options.display} />
+        </Suspense>
+      </div>
     </>
   );
 }

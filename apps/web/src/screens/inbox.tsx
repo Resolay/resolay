@@ -13,6 +13,7 @@ import {
   useSuspenseQuery,
 } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
+import { DropdownMenu } from "radix-ui";
 import {
   type MouseEvent,
   useEffect,
@@ -28,12 +29,16 @@ import {
   inboxCommandOf,
   inboxSentence,
   newestShownId,
+  notificationIconPath,
   snoozeChoices,
 } from "../inbox.ts";
 import { Button } from "../ui/button.tsx";
 import { Dialog, DialogContent } from "../ui/dialog.tsx";
+import { DisplayMenuTrigger } from "../ui/display-menu.tsx";
 import { EmptyState } from "../ui/empty-state.tsx";
 import { ErrorAlert } from "../ui/form-alert.tsx";
+import { Menu, MenuContent, MenuItemCheck, menuItem } from "../ui/menu.tsx";
+import { PageHeader } from "../ui/page-header.tsx";
 import { rows } from "../ui/section.tsx";
 import { TextField } from "../ui/text-field.tsx";
 import { useReturnFocus } from "../ui/use-return-focus.ts";
@@ -168,18 +173,25 @@ export function InboxScreen() {
 
   return (
     <div className="mx-auto max-w-5xl px-4 py-6">
-      <div className="flex items-baseline gap-2 px-2">
-        <h1 className="text-base font-semibold">Inbox</h1>
-        <span className="text-ink-muted">{items.length}</span>
-        <label className="ml-auto flex min-h-6 items-center gap-2 text-[13px] text-ink-muted">
-          <input
-            type="checkbox"
-            checked={showSnoozed}
-            onChange={(event) => setShowSnoozed(event.currentTarget.checked)}
-          />
-          Show snoozed
-        </label>
-      </div>
+      <PageHeader
+        title="Inbox"
+        details={<span className="text-ink-muted">{items.length}</span>}
+        actions={
+          <Menu modal={false}>
+            <DisplayMenuTrigger />
+            <MenuContent align="end">
+              <DropdownMenu.CheckboxItem
+                checked={showSnoozed}
+                onCheckedChange={setShowSnoozed}
+                className={menuItem}
+              >
+                <MenuItemCheck />
+                Show snoozed
+              </DropdownMenu.CheckboxItem>
+            </MenuContent>
+          </Menu>
+        }
+      />
       <div className="mt-2 empty:hidden">
         <ErrorAlert error={inbox.error} />
       </div>
@@ -250,6 +262,18 @@ function InboxRow({
             </>
           ) : null}
         </span>
+        <svg
+          viewBox="0 0 16 16"
+          aria-hidden
+          className="mt-0.5 size-4 shrink-0 text-ink-muted"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.5"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        >
+          <path d={notificationIconPath(item.type)} />
+        </svg>
         <span className="flex min-w-0 flex-1 flex-col gap-0.5 md:grid md:grid-cols-[minmax(0,1fr)_auto] md:items-baseline md:gap-x-3">
           <span className={`min-w-0 truncate ${unread ? "font-medium" : ""}`}>
             {item.task.title}

@@ -25,6 +25,27 @@ export function inboxSentence({
   return `${actor?.displayName ?? "Resolay"} ${inboxPhrases[type]}`;
 }
 
+export function notificationIconPath(type: NotificationType): string {
+  switch (type) {
+    case "taskAssignedToYou":
+    case "taskDelegatedToYou":
+    case "taskReturnedToYou":
+    case "taskUnassignedFromYou":
+      return "M10.5 5a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0ZM3 13.5v-1a3 3 0 0 1 3-3h4a3 3 0 0 1 3 3v1";
+    case "taskMention":
+    case "taskCommentMention":
+      return "M10.5 8a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0Zm0-2.5V9a1.5 1.5 0 0 0 3 0V8A5.5 5.5 0 1 0 8 13.5h2";
+    case "taskNewComment":
+      return "M5 3h6a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2H7l-4 2V5a2 2 0 0 1 2-2Z";
+    case "taskStatusChanged":
+      return "M13.5 8a5.5 5.5 0 1 1-11 0 5.5 5.5 0 0 1 11 0ZM5.5 8l1.75 1.75L10.5 6.5";
+    case "taskPriorityUrgent":
+      return "M8 2.5v7M8 12.5v1";
+    case "taskUnblocked":
+      return "M5 7V5a3 3 0 0 1 5.83-1M5 7h6a1.5 1.5 0 0 1 1.5 1.5V12a1.5 1.5 0 0 1-1.5 1.5H5A1.5 1.5 0 0 1 3.5 12V8.5A1.5 1.5 0 0 1 5 7Z";
+  }
+}
+
 export type InboxCommand =
   | "toggleRead"
   | "readAll"

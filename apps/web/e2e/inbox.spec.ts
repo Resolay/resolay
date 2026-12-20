@@ -117,7 +117,7 @@ test("U marks the selected notification read, and U again marks it unread", asyn
   await expect(item).toContainText("Unread");
 });
 
-test("H then 1 hour hides the notification, Show snoozed shows it with its wake time, and Unsnooze brings it back", async ({
+test("H then 1 hour hides the notification, Display's Show snoozed shows its wake time by keyboard, and Unsnooze brings it back", async ({
   page,
 }) => {
   const { reader, assign } = await setUp();
@@ -139,14 +139,26 @@ test("H then 1 hour hides the notification, Show snoozed shows it with its wake 
   await expect(badges).toHaveCount(0);
   await expect(row("Book the venue")).toBeFocused();
 
-  await page.getByLabel("Show snoozed").check();
+  const display = page.getByRole("button", { name: "Display options" });
+  const showSnoozed = page.getByRole("menuitemcheckbox", {
+    name: "Show snoozed",
+  });
+  await page.keyboard.press("Shift+Tab");
+  await expect(display).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(showSnoozed).toBeFocused();
+  await expect(showSnoozed).toHaveAttribute("aria-checked", "false");
+  await page.keyboard.press("Space");
+  await expect(display).toBeFocused();
   await expect(badges).toContainText("Snoozed until");
 
   await badges.focus();
   await page.keyboard.press("h");
   await dialog.getByRole("button", { name: "Unsnooze" }).click();
   await expect(badges).not.toContainText("Snoozed until");
-  await page.getByLabel("Show snoozed").uncheck();
+  await display.click();
+  await expect(showSnoozed).toHaveAttribute("aria-checked", "true");
+  await showSnoozed.click();
   await expect(badges).toBeVisible();
 });
 

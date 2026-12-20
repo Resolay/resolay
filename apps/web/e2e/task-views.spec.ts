@@ -12,6 +12,7 @@ import {
   type ViewType,
 } from "@resolay/schema";
 import type { Client } from "@resolay/sdk";
+import { expectFocusShown, moveFocusTo } from "./acceptance/keyboard.ts";
 import { serverUrl } from "./instance.ts";
 import { newReader, type Reader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
@@ -240,6 +241,69 @@ test("the Display menu switches layout, grouping, ordering and the priority and 
     "true",
   );
   await elsewhere.close();
+});
+
+test("Tab reaches List and Board in order, Enter and Space switch layouts, and Display and the saved layout follow the switch", async ({
+  page,
+}) => {
+  const { api } = await workspace();
+  const project = await newProject(api, "Layout choices");
+  const reader = await newReader(api, project);
+  const task = await newTask(api, project, "Review the layout");
+  const path = `/projects/${project.key}`;
+  await signIn(page, reader.credentials);
+  await page.goto(`${path}?view=list`);
+  const layout = main(page).getByRole("group", { name: "Layout" });
+  const list = layout.getByRole("button", { name: "List", exact: true });
+  const boardButton = layout.getByRole("button", {
+    name: "Board",
+    exact: true,
+  });
+  const display = main(page).getByRole("button", { name: "Display options" });
+  await expect(list).toHaveAttribute("aria-pressed", "true");
+  await moveFocusTo(page, "Tab", list);
+  await page.keyboard.press("Space");
+  await expect(page).toHaveURL(`${path}?view=list`);
+  await page.keyboard.press("Tab");
+  await expectFocusShown(page, boardButton);
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(path);
+  await expect(
+    board(page).getByRole("link", { name: task.identifier }),
+  ).toBeVisible();
+  await expect(boardButton).toHaveAttribute("aria-pressed", "true");
+  await expect(list).toHaveAttribute("aria-pressed", "false");
+  await page.keyboard.press("Tab");
+  await expectFocusShown(page, display);
+  let menu = await openDisplay(page);
+  await expect(option(menu, "Layout", "Board")).toHaveAttribute(
+    "aria-checked",
+    "true",
+  );
+  await page.keyboard.press("Escape");
+  await expect
+    .poll(() => personalOptions(reader, "allTasks", project))
+    .toEqual({ layout: "board" });
+
+  await page.reload();
+  await expect(board(page)).toBeVisible();
+  await expect(boardButton).toHaveAttribute("aria-pressed", "true");
+  await moveFocusTo(page, "Tab", list);
+  await page.keyboard.press("Space");
+  await expect(list).toHaveAttribute("aria-pressed", "true");
+  await expect(board(page)).toHaveCount(0);
+  await expect(
+    main(page).getByRole("link", { name: task.identifier }),
+  ).toBeVisible();
+  menu = await openDisplay(page);
+  await expect(option(menu, "Layout", "List")).toHaveAttribute(
+    "aria-checked",
+    "true",
+  );
+  await option(menu, "Layout", "Board").click();
+  await page.keyboard.press("Escape");
+  await expect(boardButton).toHaveAttribute("aria-pressed", "true");
+  await expect(board(page)).toBeVisible();
 });
 
 test("Set as default gives another member without options of their own the same view, and Reset to default drops a person's own options for the shared default", async ({
@@ -651,8 +715,10 @@ test("each My tasks tab has its own Display options without a layout, saved for 
   ).toBeVisible();
 
   const tabs = page.getByRole("navigation", { name: "My tasks" });
+  const createdEmpty = page.getByText("No tasks you created", { exact: true });
   await tabs.getByRole("link", { name: "Created" }).click();
   await expect(page).toHaveURL("/my-tasks/created");
+  await expect(createdEmpty).toBeVisible();
   const created = await openDisplay(page);
   await expect(option(created, "Grouping", "No grouping")).toHaveAttribute(
     "aria-checked",
@@ -661,6 +727,7 @@ test("each My tasks tab has its own Display options without a layout, saved for 
   await page.keyboard.press("Escape");
   await tabs.getByRole("link", { name: "Activity" }).click();
   await expect(page).toHaveURL("/my-tasks/activity");
+  await expect(createdEmpty).toHaveCount(0);
   const activity = await openDisplay(page);
   await expect(option(activity, "Grouping", "Activity date")).toHaveAttribute(
     "aria-checked",

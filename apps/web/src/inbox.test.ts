@@ -1,4 +1,9 @@
-import { ActorId, Handle, NotificationId } from "@resolay/schema";
+import {
+  ActorId,
+  Handle,
+  NotificationId,
+  NotificationType,
+} from "@resolay/schema";
 import { describe, expect, test } from "vitest";
 import {
   firstWakeAt,
@@ -7,9 +12,17 @@ import {
   inboxSentence,
   type KeyPress,
   newestShownId,
+  notificationIconPath,
   snoozeChoices,
   unreadBadgeOf,
 } from "./inbox.ts";
+
+test.each(NotificationType.options)(
+  "Inbox notifications of type %s have an icon",
+  (type) => {
+    expect(notificationIconPath(type)).toMatch(/^M[\d.]/);
+  },
+);
 
 function press(code: string, modifiers: Partial<KeyPress> = {}): KeyPress {
   return {

@@ -68,21 +68,7 @@ export function DisplayMenu({ options }: { options: DisplayOptions }) {
     : choices.taskGrouping;
   return (
     <Menu modal={false}>
-      <MenuTrigger
-        aria-label="Display options"
-        className={buttonStyles("secondary")}
-      >
-        <svg viewBox="0 0 16 16" aria-hidden className="size-3.5">
-          <path
-            d="M2.5 4.5h11M4.5 8h7M6.5 11.5h3"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.5"
-            strokeLinecap="round"
-          />
-        </svg>
-        Display
-      </MenuTrigger>
+      <DisplayMenuTrigger />
       <MenuContent align="end" className="w-60">
         {choices.layout === null ? null : (
           <ChoiceGroup
@@ -145,5 +131,25 @@ export function DisplayMenu({ options }: { options: DisplayOptions }) {
         </MenuItem>
       </MenuContent>
     </Menu>
+  );
+}
+
+export function DisplayMenuTrigger() {
+  return (
+    <MenuTrigger
+      aria-label="Display options"
+      className={buttonStyles("secondary")}
+    >
+      <svg viewBox="0 0 16 16" aria-hidden className="size-3.5">
+        <path
+          d="M2.5 4.5h11M4.5 8h7M6.5 11.5h3"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.5"
+          strokeLinecap="round"
+        />
+      </svg>
+      Display
+    </MenuTrigger>
   );
 }

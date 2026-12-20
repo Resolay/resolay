@@ -9,6 +9,7 @@ import {
   setProjectMemberRoute,
   updateNotificationRoute,
 } from "@resolay/schema";
+import { expectFocusShown, moveFocusTo } from "./acceptance/keyboard.ts";
 import {
   openPageAs,
   screens,
@@ -18,6 +19,7 @@ import {
 } from "./acceptance/screens.ts";
 import { seedAcceptanceWorld, type World } from "./acceptance/world.ts";
 import { signedInApi } from "./api.ts";
+import { expectNoHorizontalScroll } from "./layout.ts";
 import { passphrases } from "./passphrases.ts";
 import { joinByInvite, newReader, workspace } from "./people.ts";
 import { expect, type Locator, test } from "./test.ts";
@@ -291,6 +293,181 @@ const narrow = {
   colorScheme: "light",
 } as const;
 
+const desktop = {
+  ...narrow,
+  viewport: { width: 1440, height: 900 },
+};
+
+test("work pages share heading typography and height, keep header controls on the heading row at 1440, and fit at 390", async ({
+  browser,
+}) => {
+  const headings: {
+    fontSize: string;
+    fontWeight: string;
+    height: number | undefined;
+  }[] = [];
+  for (const [id, title, buttons] of [
+    ["inbox", "Inbox", ["Display options"]],
+    ["my-tasks-assigned", "My tasks", []],
+    [
+      "project-list",
+      world.project.name,
+      ["List", "Board", "Display options", "New task"],
+    ],
+  ] as const) {
+    await showScreen(browser, desktop, screen(id), world, async (page) => {
+      const heading = page.getByRole("heading", {
+        name: title,
+        level: 1,
+        exact: true,
+      });
+      const header = heading.locator("xpath=ancestor::header");
+      const controls = [
+        ...buttons.map((name) =>
+          header.getByRole("button", { name, exact: true }),
+        ),
+        ...(id === "project-list"
+          ? [header.getByRole("link", { name: "Settings" })]
+          : []),
+      ];
+      await expect(async () => {
+        const headingBox = await heading.boundingBox();
+        if (headingBox === null) throw new Error("The heading is visible");
+        for (const control of controls) {
+          const box = await control.boundingBox();
+          if (box === null) throw new Error("The header control is visible");
+          expect(box.y).toBeLessThan(headingBox.y + headingBox.height);
+          expect(box.y + box.height).toBeGreaterThan(headingBox.y);
+        }
+      }).toPass();
+      headings.push(
+        await heading.evaluate((element) => {
+          const { fontSize, fontWeight } = getComputedStyle(element);
+          return {
+            fontSize,
+            fontWeight,
+            height: element.closest("header")?.getBoundingClientRect().height,
+          };
+        }),
+      );
+      await page.setViewportSize(narrow.viewport);
+      await expect(
+        page.getByRole("button", { name: "Open navigation" }),
+      ).toBeVisible();
+      await expectNoHorizontalScroll(page, expect);
+      for (const control of controls) {
+        await expect(control).toBeInViewport({ ratio: 1 });
+      }
+    });
+  }
+  expect(headings).toEqual([headings[0], headings[0], headings[0]]);
+});
+
+test("My tasks tabs, Holder is me and Display share a row from 768 pixels and keep their Tab order without overflow at 390", async ({
+  browser,
+}) => {
+  await showScreen(
+    browser,
+    desktop,
+    screen("my-tasks-assigned"),
+    world,
+    async (page) => {
+      const tabs = page.getByRole("navigation", { name: "My tasks" });
+      const links = ["Assigned", "Created", "Subscribed", "Activity"].map(
+        (name) => tabs.getByRole("link", { name, exact: true }),
+      );
+      const chip = page
+        .getByRole("group", { name: "Filters" })
+        .getByText("Holder is me");
+      const remove = page.getByRole("button", {
+        name: "Remove filter Holder is me",
+      });
+      const display = page.getByRole("button", { name: "Display options" });
+      for (const width of [1440, 768]) {
+        await page.setViewportSize({ width, height: 900 });
+        await expect(
+          page.getByRole("navigation", { name: "Main" }),
+        ).toBeVisible();
+        await expect(async () => {
+          const boxes = await Promise.all(
+            [...links, chip, display].map(async (control) => {
+              const box = await control.boundingBox();
+              if (box === null) throw new Error("The control is visible");
+              return box;
+            }),
+          );
+          expect(
+            Math.max(...boxes.map(({ y }) => y)),
+            `The controls share a row at ${width} pixels`,
+          ).toBeLessThan(Math.min(...boxes.map(({ y, height }) => y + height)));
+          for (const [index, box] of boxes.entries()) {
+            const previous = boxes[index - 1];
+            expect(box.x).toBeGreaterThanOrEqual(
+              previous === undefined ? 0 : previous.x + previous.width,
+            );
+          }
+        }).toPass();
+      }
+      await page.setViewportSize(narrow.viewport);
+      await expect(
+        page.getByRole("button", { name: "Open navigation" }),
+      ).toBeVisible();
+      await expectNoHorizontalScroll(page, expect);
+      const [first, ...remaining] = links;
+      if (first === undefined) throw new Error("Assigned is the first tab");
+      await moveFocusTo(page, "Tab", first);
+      await expect(first).toHaveAttribute("aria-current", "page");
+      for (const control of [...remaining, remove, display]) {
+        await page.keyboard.press("Tab");
+        await expectFocusShown(page, control);
+        await expect(control).toBeInViewport({ ratio: 1 });
+      }
+    },
+  );
+});
+
+test("Inbox and My tasks have aligned 16 pixel icons and keep their link names in the sidebar and drawer", async ({
+  browser,
+}) => {
+  await showScreen(browser, desktop, screen("inbox"), world, async (page) => {
+    const nav = page.getByRole("navigation", { name: "Main" });
+    const project = nav.getByRole("link", {
+      name: world.project.name,
+      exact: true,
+    });
+    const unread = world.unreadInbox.viewer;
+    const inbox = unread === 0 ? "Inbox" : `Inbox ${unread} unread`;
+    async function checkIcons() {
+      for (const name of [inbox, "My tasks"]) {
+        const link = nav.getByRole("link", { name, exact: true });
+        const icon = link.locator("svg");
+        await expect(icon).toHaveAttribute("aria-hidden", "true");
+        await expect(icon.locator("path")).toHaveAttribute(
+          "stroke",
+          "currentColor",
+        );
+        await expect(async () => {
+          const tile = await project
+            .locator('[aria-hidden="true"]')
+            .boundingBox();
+          const box = await icon.boundingBox();
+          if (box === null || tile === null)
+            throw new Error("The icon and tile are visible");
+          expect([box.width, box.height]).toEqual([16, 16]);
+          expect(box.x + box.width / 2).toBeCloseTo(tile.x + tile.width / 2, 0);
+        }).toPass();
+      }
+    }
+    await checkIcons();
+    await page.setViewportSize(narrow.viewport);
+    await page.getByRole("button", { name: "Open navigation" }).click();
+    await expect(
+      page.getByRole("dialog").getByRole("navigation", { name: "Main" }),
+    ).toBeVisible();
+    await checkIcons();
+  });
+});
+
 test("at 390 pixels Tab visits a task row's priority, status and title in the order they show", async ({
   browser,
 }) => {
@@ -535,7 +712,10 @@ for (const width of [768, 1440, 390]) {
       await expect(
         page.getByRole("heading", { name: "Inbox", level: 1 }),
       ).toBeVisible();
-      await page.getByRole("checkbox", { name: "Show snoozed" }).check();
+      await page.getByRole("button", { name: "Display options" }).click();
+      await page
+        .getByRole("menuitemcheckbox", { name: "Show snoozed" })
+        .click();
       await expect(row).toBeVisible();
       await expect(row).toContainText(commenter.displayName);
       await expect(row).toContainText("Snoozed until");

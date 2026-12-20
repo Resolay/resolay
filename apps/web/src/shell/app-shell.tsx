@@ -309,6 +309,7 @@ function MyTasksLink() {
       aria-current={onAnyTab ? "page" : undefined}
       className={sidebarItem}
     >
+      <WorkNavIcon path="M8 2.5a5.5 5.5 0 1 1 0 11 5.5 5.5 0 0 1 0-11ZM5.25 8l1.75 1.75 3.75-3.5" />
       My tasks
     </Link>
   );
@@ -324,6 +325,7 @@ function InboxLink() {
   const { data: badge = null } = useQuery(unreadInboxBadgeQuery);
   return (
     <Link to="/inbox" className={sidebarItem}>
+      <WorkNavIcon path="M2 9l2-5.5h8L14 9v3.5H2V9Zm0 0h3.5L7 10.5h2L10.5 9H14" />
       Inbox{" "}
       {badge === null ? null : (
         <span className="ml-auto min-w-5 rounded-full bg-focus px-1.5 text-center text-[11px] font-semibold text-primary-ink tabular-nums">
@@ -332,6 +334,23 @@ function InboxLink() {
         </span>
       )}
     </Link>
+  );
+}
+
+function WorkNavIcon({ path }: { path: string }) {
+  return (
+    <span className="grid size-4.5 shrink-0 place-items-center">
+      <svg viewBox="0 0 16 16" aria-hidden className="size-4">
+        <path
+          d={path}
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.5"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </svg>
+    </span>
   );
 }
 

@@ -18,6 +18,7 @@ import {
   type Display,
   type Grouping,
   type Layout,
+  projectLayouts,
   resolveDisplay,
   sortOf,
   storedDisplay,
@@ -35,6 +36,7 @@ import { DisplayMenu } from "../ui/display-menu.tsx";
 import { EmptyState } from "../ui/empty-state.tsx";
 import { LoadError } from "../ui/load-error.tsx";
 import { LoadingRows } from "../ui/loading-rows.tsx";
+import { PageHeader } from "../ui/page-header.tsx";
 import { TaskBoard, TaskList } from "../ui/task-views.tsx";
 import {
   type DisplayOptions,
@@ -147,25 +149,58 @@ function ProjectTaskHeader({
 }) {
   const { data: me } = useSuspenseQuery(meQuery);
   return (
-    <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-2 px-2">
-      <span className="font-mono text-xs text-ink-muted">{project.key}</span>
-      <h1 className="text-base font-semibold">{project.name}</h1>
-      {count === undefined ? null : (
-        <span className="text-ink-muted">{count}</span>
-      )}
-      <div className="ml-auto flex gap-2">
-        {managesProject(project, me) ? (
-          <Link
-            to="/projects/$key/settings"
-            params={{ key: project.key }}
-            className={buttonStyles("ghost")}
-          >
-            Settings
-          </Link>
-        ) : null}
-        <DisplayMenu options={options} />
-        <NewTask project={project} />
-      </div>
+    <div className="mx-auto max-w-6xl">
+      <PageHeader
+        title={project.name}
+        prefix={
+          <span className="font-mono text-xs text-ink-muted">
+            {project.key}
+          </span>
+        }
+        details={
+          count === undefined ? null : (
+            <span className="text-ink-muted">{count}</span>
+          )
+        }
+        actions={
+          <>
+            {managesProject(project, me) ? (
+              <Link
+                to="/projects/$key/settings"
+                params={{ key: project.key }}
+                className={buttonStyles("ghost")}
+              >
+                Settings
+              </Link>
+            ) : null}
+            <fieldset
+              aria-label="Layout"
+              className="flex items-center gap-0.5 rounded-md bg-surface ring-1 ring-line ring-inset"
+            >
+              {projectLayouts.map(({ value, label }) => {
+                const selected = options.display.layout === value;
+                return (
+                  <Button
+                    key={value}
+                    variant="ghost"
+                    aria-pressed={selected}
+                    className="aria-pressed:bg-tint aria-pressed:text-ink"
+                    onClick={
+                      selected
+                        ? undefined
+                        : () => options.change("layout", value)
+                    }
+                  >
+                    {label}
+                  </Button>
+                );
+              })}
+            </fieldset>
+            <DisplayMenu options={options} />
+            <NewTask project={project} />
+          </>
+        }
+      />
     </div>
   );
 }
