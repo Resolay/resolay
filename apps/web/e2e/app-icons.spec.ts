@@ -1,4 +1,4 @@
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page, test } from "./test.ts";
 
 function pngSize(body: Buffer) {
   return `${body.readUInt32BE(16)}x${body.readUInt32BE(20)}`;

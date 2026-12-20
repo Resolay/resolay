@@ -19,7 +19,9 @@ const sidebar = [
       { text: "Break-glass", link: "/sign-in/break-glass" },
       { text: "Single sign-on", link: "/sso/" },
       { text: "Authentik", link: "/sso/authentik" },
+      { text: "Okta", link: "/sso/okta" },
       { text: "Generic OIDC", link: "/sso/generic-oidc" },
+      { text: "SAML", link: "/sso/saml" },
     ],
   },
   {
@@ -40,6 +42,7 @@ const sidebar = [
       { text: "SDK", link: "/sdk" },
       { text: "CLI", link: "/cli" },
       { text: "API", link: "/api" },
+      { text: "API stability check", link: "/api-stability" },
     ],
   },
   {
@@ -51,6 +54,10 @@ const sidebar = [
       { text: "Backup and restore", link: "/operating/backup-and-restore" },
       { text: "Verifying images", link: "/verifying-images" },
     ],
+  },
+  {
+    text: "Security",
+    items: [{ text: "Threat model", link: "/security/threat-model" }],
   },
 ];
 

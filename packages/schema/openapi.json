@@ -17,6 +17,48 @@
         "name": "resolay_session"
       }
     },
+    "responses": {
+      "RateLimited": {
+        "description": "`rate-limited`: the caller is over its hourly request limit. Every answer to a request with a token or without credentials carries the three `X-RateLimit-Requests-*` headers.",
+        "headers": {
+          "Retry-After": {
+            "description": "Seconds to wait until one more request fits.",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          "X-RateLimit-Requests-Limit": {
+            "description": "Requests the caller may make in an hour.",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          "X-RateLimit-Requests-Remaining": {
+            "description": "Requests the caller has left now.",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          "X-RateLimit-Requests-Reset": {
+            "description": "When the caller has the whole limit again, in UTC epoch milliseconds.",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        },
+        "content": {
+          "application/problem+json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            }
+          }
+        }
+      }
+    },
     "schemas": {
       "ActorRef": {
         "type": "object",
@@ -274,7 +316,7 @@
             "items": {
               "$ref": "#/components/schemas/SsoProviderSummary"
             },
-            "description": "Enabled single sign-on providers. Sign in at `/api/v1/auth/sso/{slug}/start`."
+            "description": "Enabled single sign-on providers. Sign in at `/api/v1/auth/sso/{slug}/start` for an `oidc` provider and at `/api/v1/auth/saml/{slug}/start` for a `saml` provider."
           },
           "passwordSignIn": {
             "type": "boolean",
@@ -309,17 +351,28 @@
           },
           "displayName": {
             "type": "string"
+          },
+          "protocol": {
+            "$ref": "#/components/schemas/SsoProtocol"
           }
         },
         "required": [
           "slug",
-          "displayName"
+          "displayName",
+          "protocol"
         ]
       },
       "ProviderSlug": {
         "type": "string",
         "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
         "example": "authentik"
+      },
+      "SsoProtocol": {
+        "type": "string",
+        "enum": [
+          "oidc",
+          "saml"
+        ]
       },
       "User": {
         "type": "object",
@@ -565,6 +618,12 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 1024
+          },
+          "code": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "For an account with two-factor authentication on: the six-digit code from the authenticator app, or a recovery code. Six digits are a code, and anything else is a recovery code. Spaces and hyphens are ignored."
           }
         },
         "required": [
@@ -944,6 +1003,131 @@
           "authorizationUrl"
         ]
       },
+      "TotpStatus": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Whether the caller has two-factor authentication on."
+          },
+          "createdAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When two-factor authentication was turned on. Null while it is off."
+          },
+          "recoveryCodesRemaining": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "How many of the caller's recovery codes are still unused."
+          }
+        },
+        "required": [
+          "enabled",
+          "createdAt",
+          "recoveryCodesRemaining"
+        ]
+      },
+      "TotpEnrollment": {
+        "type": "object",
+        "properties": {
+          "secret": {
+            "type": "string",
+            "description": "The new secret in base32, to type into an authenticator app by hand."
+          },
+          "otpauthUri": {
+            "type": "string",
+            "description": "The `otpauth://totp/` URI of the secret, to show as a QR code."
+          },
+          "enrollmentToken": {
+            "type": "string",
+            "description": "Send it with a code from the authenticator app to `PUT /api/v1/me/totp` within 10 minutes."
+          }
+        },
+        "required": [
+          "secret",
+          "otpauthUri",
+          "enrollmentToken"
+        ]
+      },
+      "StartTotpEnrollment": {
+        "type": "object",
+        "properties": {
+          "password": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          }
+        },
+        "required": [
+          "password"
+        ]
+      },
+      "RecoveryCodes": {
+        "type": "object",
+        "properties": {
+          "recoveryCodes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Ten recovery codes. Each one signs in once in place of a code from the authenticator app."
+          }
+        },
+        "required": [
+          "recoveryCodes"
+        ]
+      },
+      "EnableTotp": {
+        "type": "object",
+        "properties": {
+          "enrollmentToken": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          },
+          "code": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "The current six-digit code from the authenticator app for the enrollment's secret."
+          }
+        },
+        "required": [
+          "enrollmentToken",
+          "code"
+        ]
+      },
+      "DisableTotp": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "The current six-digit code from the authenticator app, or a recovery code. Spaces and hyphens are ignored."
+          }
+        },
+        "required": [
+          "code"
+        ]
+      },
+      "RegenerateRecoveryCodes": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "The current six-digit code from the authenticator app. A recovery code is not accepted."
+          }
+        },
+        "required": [
+          "code"
+        ]
+      },
       "Invite": {
         "type": "object",
         "properties": {
@@ -1059,6 +1243,25 @@
           "handle",
           "displayName",
           "password"
+        ]
+      },
+      "ListedUser": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/User"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "totpEnabled": {
+                "type": "boolean",
+                "description": "Whether the user has two-factor authentication on."
+              }
+            },
+            "required": [
+              "totpEnabled"
+            ]
+          }
         ]
       },
       "UpdateUser": {
@@ -9158,16 +9361,27 @@
         ]
       },
       "IdentityProviderPreset": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/OidcIdentityProviderPreset"
+          },
+          {
+            "$ref": "#/components/schemas/SamlIdentityProviderPreset"
+          }
+        ],
+        "discriminator": {
+          "propertyName": "protocol",
+          "mapping": {
+            "oidc": "#/components/schemas/OidcIdentityProviderPreset",
+            "saml": "#/components/schemas/SamlIdentityProviderPreset"
+          }
+        }
+      },
+      "OidcIdentityProviderPreset": {
         "type": "object",
         "properties": {
           "id": {
             "$ref": "#/components/schemas/IdentityProviderPresetId"
-          },
-          "protocol": {
-            "type": "string",
-            "enum": [
-              "oidc"
-            ]
           },
           "label": {
             "type": "string"
@@ -9178,11 +9392,23 @@
               "$ref": "#/components/schemas/IdentityProviderPresetField"
             }
           },
+          "notes": {
+            "type": "string"
+          },
+          "protocol": {
+            "type": "string",
+            "enum": [
+              "oidc"
+            ]
+          },
           "defaults": {
             "type": "object",
             "properties": {
               "emailTrust": {
                 "$ref": "#/components/schemas/EmailTrust"
+              },
+              "tokenEndpointAuthMethod": {
+                "$ref": "#/components/schemas/TokenEndpointAuthMethod"
               },
               "scopes": {
                 "$ref": "#/components/schemas/OidcScopes"
@@ -9193,28 +9419,28 @@
             },
             "required": [
               "emailTrust",
+              "tokenEndpointAuthMethod",
               "scopes",
               "claims"
             ]
-          },
-          "notes": {
-            "type": "string"
           }
         },
         "required": [
           "id",
-          "protocol",
           "label",
           "fields",
-          "defaults",
-          "notes"
+          "notes",
+          "protocol",
+          "defaults"
         ]
       },
       "IdentityProviderPresetId": {
         "type": "string",
         "enum": [
           "authentik-oidc",
-          "generic-oidc"
+          "okta-oidc",
+          "generic-oidc",
+          "generic-saml"
         ]
       },
       "IdentityProviderPresetField": {
@@ -9231,13 +9457,18 @@
           },
           "secret": {
             "type": "boolean"
+          },
+          "required": {
+            "type": "boolean",
+            "description": "A field that is not required may be left blank."
           }
         },
         "required": [
           "name",
           "label",
           "help",
-          "secret"
+          "secret",
+          "required"
         ]
       },
       "EmailTrust": {
@@ -9248,6 +9479,14 @@
           "never"
         ],
         "description": "`claim` trusts an email when the mapped verified-email claim is true, `always` trusts every email this provider sends, and `never` trusts none."
+      },
+      "TokenEndpointAuthMethod": {
+        "type": "string",
+        "enum": [
+          "client_secret_basic",
+          "client_secret_post"
+        ],
+        "description": "How Resolay sends the client secret to the token endpoint. `client_secret_basic` uses HTTP Basic and `client_secret_post` sends it in the request body."
       },
       "OidcScopes": {
         "type": "array",
@@ -9303,7 +9542,110 @@
           "groups"
         ]
       },
+      "SamlIdentityProviderPreset": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/IdentityProviderPresetId"
+          },
+          "label": {
+            "type": "string"
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/IdentityProviderPresetField"
+            }
+          },
+          "notes": {
+            "type": "string"
+          },
+          "protocol": {
+            "type": "string",
+            "enum": [
+              "saml"
+            ]
+          },
+          "defaults": {
+            "type": "object",
+            "properties": {
+              "emailTrust": {
+                "type": "string",
+                "enum": [
+                  "always",
+                  "never"
+                ]
+              },
+              "attributes": {
+                "$ref": "#/components/schemas/SamlAttributeMapping"
+              },
+              "allowIdpInitiated": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "emailTrust",
+              "attributes",
+              "allowIdpInitiated"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "fields",
+          "notes",
+          "protocol",
+          "defaults"
+        ]
+      },
+      "SamlAttributeMapping": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "groups": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1,
+            "maxLength": 100
+          }
+        },
+        "required": [
+          "email",
+          "name",
+          "groups"
+        ],
+        "description": "Names of the assertion attributes that carry the person's email and display name."
+      },
       "IdentityProvider": {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/OidcIdentityProvider"
+          },
+          {
+            "$ref": "#/components/schemas/SamlIdentityProvider"
+          }
+        ],
+        "discriminator": {
+          "propertyName": "protocol",
+          "mapping": {
+            "oidc": "#/components/schemas/OidcIdentityProvider",
+            "saml": "#/components/schemas/SamlIdentityProvider"
+          }
+        }
+      },
+      "OidcIdentityProvider": {
         "type": "object",
         "properties": {
           "id": {
@@ -9321,6 +9663,12 @@
           "preset": {
             "$ref": "#/components/schemas/IdentityProviderPresetId"
           },
+          "emailTrust": {
+            "$ref": "#/components/schemas/EmailTrust"
+          },
+          "jit": {
+            "$ref": "#/components/schemas/JitProvisioning"
+          },
           "protocol": {
             "type": "string",
             "enum": [
@@ -9329,12 +9677,6 @@
           },
           "config": {
             "$ref": "#/components/schemas/OidcSettings"
-          },
-          "emailTrust": {
-            "$ref": "#/components/schemas/EmailTrust"
-          },
-          "jit": {
-            "$ref": "#/components/schemas/JitProvisioning"
           },
           "redirectUri": {
             "type": "string",
@@ -9348,42 +9690,12 @@
           "displayName",
           "enabled",
           "preset",
-          "protocol",
-          "config",
           "emailTrust",
           "jit",
+          "protocol",
+          "config",
           "redirectUri"
         ]
-      },
-      "OidcSettings": {
-        "type": "object",
-        "properties": {
-          "issuer": {
-            "$ref": "#/components/schemas/IssuerUrl"
-          },
-          "clientId": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 500
-          },
-          "scopes": {
-            "$ref": "#/components/schemas/OidcScopes"
-          },
-          "claims": {
-            "$ref": "#/components/schemas/ClaimMapping"
-          }
-        },
-        "required": [
-          "issuer",
-          "clientId",
-          "scopes",
-          "claims"
-        ]
-      },
-      "IssuerUrl": {
-        "type": "string",
-        "format": "uri",
-        "example": "https://auth.example.com/application/o/resolay/"
       },
       "JitProvisioning": {
         "type": "object",
@@ -9406,6 +9718,172 @@
           "allowedDomains"
         ],
         "description": "Create a member account on first sign-in for a person with no account and no invite."
+      },
+      "OidcSettings": {
+        "type": "object",
+        "properties": {
+          "issuer": {
+            "$ref": "#/components/schemas/IssuerUrl"
+          },
+          "clientId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          },
+          "scopes": {
+            "$ref": "#/components/schemas/OidcScopes"
+          },
+          "claims": {
+            "$ref": "#/components/schemas/ClaimMapping"
+          },
+          "tokenEndpointAuthMethod": {
+            "$ref": "#/components/schemas/TokenEndpointAuthMethod"
+          }
+        },
+        "required": [
+          "issuer",
+          "clientId",
+          "scopes",
+          "claims",
+          "tokenEndpointAuthMethod"
+        ]
+      },
+      "IssuerUrl": {
+        "type": "string",
+        "format": "uri",
+        "example": "https://auth.example.com/application/o/resolay/"
+      },
+      "SamlIdentityProvider": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/IdentityProviderId"
+          },
+          "slug": {
+            "$ref": "#/components/schemas/ProviderSlug"
+          },
+          "displayName": {
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "preset": {
+            "$ref": "#/components/schemas/IdentityProviderPresetId"
+          },
+          "emailTrust": {
+            "$ref": "#/components/schemas/EmailTrust"
+          },
+          "jit": {
+            "$ref": "#/components/schemas/JitProvisioning"
+          },
+          "protocol": {
+            "type": "string",
+            "enum": [
+              "saml"
+            ]
+          },
+          "config": {
+            "$ref": "#/components/schemas/SamlSettings"
+          },
+          "acsUrl": {
+            "type": "string",
+            "format": "uri",
+            "description": "Register this URL at the identity provider as the assertion consumer service, with the HTTP-POST binding."
+          },
+          "metadataUrl": {
+            "type": "string",
+            "format": "uri",
+            "description": "Serves the service provider metadata. Register the stored config.spEntityId as the entity ID and audience at the identity provider. It equals this URL until RESOLAY_PUBLIC_URL changes."
+          }
+        },
+        "required": [
+          "id",
+          "slug",
+          "displayName",
+          "enabled",
+          "preset",
+          "emailTrust",
+          "jit",
+          "protocol",
+          "config",
+          "acsUrl",
+          "metadataUrl"
+        ]
+      },
+      "SamlSettings": {
+        "type": "object",
+        "properties": {
+          "idpMetadata": {
+            "$ref": "#/components/schemas/SamlMetadataSource"
+          },
+          "spEntityId": {
+            "type": "string",
+            "format": "uri"
+          },
+          "attributes": {
+            "$ref": "#/components/schemas/SamlAttributeMapping"
+          },
+          "allowIdpInitiated": {
+            "type": "boolean",
+            "description": "Accept a response that answers no request, as sent when a person starts from the identity provider. Nothing ties such a response to the browser that posts it."
+          },
+          "idpEntityId": {
+            "type": "string"
+          },
+          "idpCerts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The identity provider's signing certificates, base64 DER, read from its metadata."
+          },
+          "idpSsoUrl": {
+            "type": "string",
+            "format": "uri"
+          }
+        },
+        "required": [
+          "idpMetadata",
+          "spEntityId",
+          "attributes",
+          "allowIdpInitiated",
+          "idpEntityId",
+          "idpCerts",
+          "idpSsoUrl"
+        ]
+      },
+      "SamlMetadataSource": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "url": {
+                "$ref": "#/components/schemas/SamlMetadataUrl"
+              }
+            },
+            "required": [
+              "url"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "xml": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "xml"
+            ]
+          }
+        ],
+        "description": "Where the identity provider's metadata came from: a URL that Resolay fetches when the provider is saved or refreshed, or the pasted XML."
+      },
+      "SamlMetadataUrl": {
+        "type": "string",
+        "format": "uri",
+        "example": "https://auth.example.com/saml/metadata"
       },
       "CreateIdentityProvider": {
         "type": "object",
@@ -9442,11 +9920,28 @@
               }
             ]
           },
+          "tokenEndpointAuthMethod": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TokenEndpointAuthMethod"
+              },
+              {
+                "description": "Defaults to the preset's choice."
+              }
+            ]
+          },
           "jit": {
             "$ref": "#/components/schemas/JitProvisioning"
           },
           "scopes": {
-            "$ref": "#/components/schemas/OidcScopes"
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/OidcScopes"
+              },
+              {
+                "description": "For an OpenID Connect preset only."
+              }
+            ]
           },
           "claims": {
             "type": "object",
@@ -9479,7 +9974,36 @@
                 "minLength": 1,
                 "maxLength": 100
               }
-            }
+            },
+            "description": "For an OpenID Connect preset only."
+          },
+          "attributes": {
+            "type": "object",
+            "properties": {
+              "email": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100
+              },
+              "groups": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "minLength": 1,
+                "maxLength": 100
+              }
+            },
+            "description": "For a SAML preset only."
+          },
+          "allowIdpInitiated": {
+            "type": "boolean",
+            "description": "For a SAML preset only. Defaults to true."
           },
           "passwordSignIn": {
             "type": "boolean",
@@ -9561,8 +10085,44 @@
                     "maxLength": 100
                   }
                 }
+              },
+              "tokenEndpointAuthMethod": {
+                "$ref": "#/components/schemas/TokenEndpointAuthMethod"
+              },
+              "metadata": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 262144,
+                "description": "The identity provider's metadata: its URL, or the metadata XML itself. A value that starts with `<` is read as XML."
+              },
+              "attributes": {
+                "type": "object",
+                "properties": {
+                  "email": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 100
+                  },
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 100
+                  },
+                  "groups": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "minLength": 1,
+                    "maxLength": 100
+                  }
+                }
+              },
+              "allowIdpInitiated": {
+                "type": "boolean"
               }
-            }
+            },
+            "description": "`issuer`, `clientId`, `clientSecret`, `scopes`, `claims`, and `tokenEndpointAuthMethod` belong to an OpenID Connect provider. `metadata`, `attributes`, and `allowIdpInitiated` belong to a SAML provider. A field of the other protocol is refused."
           }
         }
       },
@@ -9600,7 +10160,7 @@
           "metadata": {
             "type": "object",
             "additionalProperties": {},
-            "description": "What the entry recorded. Its keys depend on the type. `outcome` is `success`, `failure`, or `denied`. `userId` names the person acted on when they are not the actor, and `providerId` the identity provider."
+            "description": "What the entry recorded. Its keys depend on the type. `outcome` is `success`, `failure`, or `denied`. `userId` names the person acted on when they are not the actor, and `providerId` the identity provider. A successful `login` with a second factor records `secondFactor` as `totp` for an authenticator code or `recoveryCode` for a recovery code."
           },
           "requestInformation": {
             "type": [
@@ -9783,6 +10343,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         }
       }
@@ -9800,6 +10363,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         }
       }
@@ -9867,6 +10433,16 @@
                 }
               }
             }
+          },
+          "429": {
+            "description": "Too many wrong setup tokens from this address. The `Retry-After` header gives the number of seconds to wait. Or `rate-limited`: the caller is over its hourly request limit. Every answer to a request with a token or without credentials carries the three `X-RateLimit-Requests-*` headers.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
         }
       }
@@ -9906,7 +10482,7 @@
             }
           },
           "401": {
-            "description": "The email or password is wrong.",
+            "description": "invalid-credentials: the email, password, or code is wrong, or the account may not sign in with a password. totp-required: the account has two-factor authentication on, so send the request again with `code`.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -9936,7 +10512,7 @@
             }
           },
           "429": {
-            "description": "Too many failed sign-ins from this address. Retry after the `Retry-After` header.",
+            "description": "Too many failed sign-ins from this address or for this email, or too many wrong codes for this account. Retry after the `Retry-After` header. Or `rate-limited`: the caller is over its hourly request limit. Every answer to a request with a token or without credentials carries the three `X-RateLimit-Requests-*` headers.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -9964,6 +10540,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         }
       }
@@ -10002,6 +10581,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         }
       },
@@ -10048,6 +10630,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         }
       }
@@ -10097,6 +10682,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           },
           "502": {
             "description": "The identity provider's discovery document or keys could not be fetched.",
@@ -10166,7 +10754,7 @@
         ],
         "responses": {
           "302": {
-            "description": "A sign-in goes to the app and sets the session cookie, or, when refused, goes to `/sign-in?denied={reason}`. A link goes to `/settings/account/security?link={slug}&result={result}`, where `result` is `linked`, `failed` when the provider refused or could not be reached, or the reason it was refused. A link whose callback arrives without the session that started it goes to `/sign-in?denied=session-changed`. The reasons are `password-only`, `link-from-settings`, `deactivated`, `invite-required`, `email-in-use`, `email-missing`, `identity-in-use`, `provider-already-linked`, `state-mismatch`, `session-changed`, `provider-disabled`.",
+            "description": "A sign-in goes to the app and sets the session cookie, or, when refused, goes to `/sign-in?denied={reason}`. A link goes to `/settings/account/security?link={slug}&result={result}`, where `result` is `linked`, `failed` when the provider refused or could not be reached, or the reason it was refused. A link whose callback arrives without the session that started it goes to `/sign-in?denied=session-changed`. The reasons are `password-only`, `link-from-settings`, `deactivated`, `invite-required`, `email-in-use`, `email-missing`, `identity-in-use`, `provider-already-linked`, `state-mismatch`, `session-changed`, `provider-disabled`, `response-refused`, `unsolicited-response`.",
             "headers": {
               "location": {
                 "schema": {
@@ -10197,6 +10785,9 @@
               }
             }
           },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
           "502": {
             "description": "The identity provider's discovery document or keys could not be fetched.",
             "content": {
@@ -10206,6 +10797,228 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/saml/{slug}/start": {
+      "get": {
+        "operationId": "startSamlSignOn",
+        "parameters": [
+          {
+            "schema": {
+              "$ref": "#/components/schemas/ProviderSlug"
+            },
+            "required": true,
+            "name": "slug",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "302": {
+            "description": "Redirects to the identity provider with an authentication request and sets a 10-minute cookie that ties the callback to this browser.",
+            "headers": {
+              "location": {
+                "schema": {
+                  "type": "string",
+                  "format": "uri"
+                },
+                "required": true
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No enabled SAML identity provider has this slug.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/api/v1/auth/saml/{slug}/acs": {
+      "post": {
+        "operationId": "finishSamlSignOn",
+        "description": "The assertion consumer service accepts a cross-origin browser POST. Resolay checks both signatures, the assertion, issuer, audience, destination, recipient, timing, and replay. Responses to pending requests must match the browser that started them. See the [SAML guide](https://github.com/Resolay/resolay/blob/main/docs/sso/saml.md#what-resolay-checks-on-each-response) for the full list.",
+        "parameters": [
+          {
+            "schema": {
+              "$ref": "#/components/schemas/ProviderSlug"
+            },
+            "required": true,
+            "name": "slug",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "SAMLResponse": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "The base64 SAML response, signed by the provider."
+                  },
+                  "RelayState": {
+                    "type": "string",
+                    "description": "Ignored."
+                  }
+                },
+                "required": [
+                  "SAMLResponse"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "302": {
+            "description": "An accepted sign-in sets the session cookie and redirects to the app. An accepted link response with the starting session intact goes to `/api/v1/auth/saml/{slug}/link`. Refusals go to `/sign-in?denied={reason}` or, for a link with its starting session intact, to `/settings/account/security?link={slug}&result={reason}`.",
+            "headers": {
+              "location": {
+                "schema": {
+                  "type": "string",
+                  "format": "uri"
+                },
+                "required": true
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is larger than the server reads.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BodyTooLargeProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/api/v1/auth/saml/{slug}/link": {
+      "get": {
+        "operationId": "finishSamlIdentityLink",
+        "description": "The assertion consumer service sends the browser here after it accepts a response that answers a link. The identity provider's cross-site post carries no session cookie, and this same-site request does.",
+        "parameters": [
+          {
+            "schema": {
+              "$ref": "#/components/schemas/ProviderSlug"
+            },
+            "required": true,
+            "name": "slug",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "302": {
+            "description": "Goes to `/settings/account/security?link={slug}&result={result}`, where `result` is `linked` or the reason the link was refused. A request without the session that started the link goes to `/sign-in?denied=session-changed`.",
+            "headers": {
+              "location": {
+                "schema": {
+                  "type": "string",
+                  "format": "uri"
+                },
+                "required": true
+              }
+            }
+          },
+          "400": {
+            "description": "sso-flow-missing: no accepted response waits in this browser, or it expired after 60 seconds. validation: the slug is malformed.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/api/v1/auth/saml/{slug}/metadata": {
+      "get": {
+        "operationId": "getSamlServiceProviderMetadata",
+        "parameters": [
+          {
+            "schema": {
+              "$ref": "#/components/schemas/ProviderSlug"
+            },
+            "required": true,
+            "name": "slug",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Unsigned service provider metadata with the stored config.spEntityId, the current assertion consumer service with the HTTP-POST binding, and the persistent NameID format.",
+            "content": {
+              "application/samlmetadata+xml": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No SAML identity provider has this slug.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         }
       }
@@ -10251,6 +11064,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         }
       }
@@ -10346,6 +11162,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         }
       },
@@ -10416,6 +11235,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         }
       }
@@ -10481,6 +11303,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         }
       }
@@ -10576,6 +11401,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         }
       }
@@ -10651,6 +11479,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           },
           "502": {
             "description": "The identity provider's discovery document or keys could not be fetched.",
@@ -10732,6 +11563,387 @@
           },
           "409": {
             "description": "The caller has no other identity at an enabled provider, and no password while password sign-in is on, so unlinking would lock the account out.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/api/v1/me/totp": {
+      "get": {
+        "operationId": "getTotp",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Whether the caller has two-factor authentication on, and how many recovery codes remain.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TotpStatus"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is an agent, or the credentials lack the scope this needs.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      },
+      "put": {
+        "operationId": "enableTotp",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EnableTotp"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Two-factor authentication is on. The recovery codes appear only in this response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecoveryCodes"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation, or the enrollment token is expired, damaged, or another person's, with the pointer `/enrollmentToken`.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "unauthenticated: no session. invalid-credentials: the code does not match the enrollment's secret.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is an agent or used a token instead of a session, or the origin does not match.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "totp-enabled: two-factor authentication is already on.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is larger than the server reads.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BodyTooLargeProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "disableTotp",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DisableTotp"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Two-factor authentication is off, and the recovery codes are deleted. Also the answer when it was already off."
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "unauthenticated: no session. invalid-credentials: the code is wrong or already used.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is an agent or used a token instead of a session, the origin does not match, or the caller is the break-glass admin, who keeps two-factor authentication on (`break-glass-protected`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is larger than the server reads.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BodyTooLargeProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many wrong codes for this account. Retry after the `Retry-After` header. Or `rate-limited`: the caller is over its hourly request limit. Every answer to a request with a token or without credentials carries the three `X-RateLimit-Requests-*` headers.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/me/totp/enrollment": {
+      "post": {
+        "operationId": "startTotpEnrollment",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StartTotpEnrollment"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "A new secret for an authenticator app. Nothing is stored until `PUT /api/v1/me/totp` confirms a code from it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TotpEnrollment"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "unauthenticated: no session. invalid-credentials: the password is wrong, or the caller has no password and signs in only through single sign-on.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is an agent or used a token instead of a session, or the origin does not match.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "totp-enabled: two-factor authentication is already on.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is larger than the server reads.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BodyTooLargeProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many wrong passwords for this account. Retry after the `Retry-After` header. Or `rate-limited`: the caller is over its hourly request limit. Every answer to a request with a token or without credentials carries the three `X-RateLimit-Requests-*` headers.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/me/totp/recovery-codes": {
+      "post": {
+        "operationId": "regenerateRecoveryCodes",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RegenerateRecoveryCodes"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Ten new recovery codes, which replace all the previous ones. They appear only in this response.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecoveryCodes"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "unauthenticated: no session. invalid-credentials: the code is wrong, already used, or a recovery code, or two-factor authentication is off.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is an agent or used a token instead of a session, or the origin does not match.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is larger than the server reads.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BodyTooLargeProblem"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many wrong codes for this account. Retry after the `Retry-After` header. Or `rate-limited`: the caller is over its hourly request limit. Every answer to a request with a token or without credentials carries the three `X-RateLimit-Requests-*` headers.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -10834,6 +12046,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         }
       },
@@ -10917,6 +12132,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         }
       }
@@ -10985,6 +12203,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         }
       }
@@ -11023,6 +12244,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         }
       }
@@ -11111,6 +12335,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         }
       }
@@ -11159,7 +12386,7 @@
                     "data": {
                       "type": "array",
                       "items": {
-                        "$ref": "#/components/schemas/User"
+                        "$ref": "#/components/schemas/ListedUser"
                       }
                     },
                     "nextCursor": {
@@ -11206,6 +12433,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         }
       }
@@ -11301,6 +12531,77 @@
                 }
               }
             }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/api/v1/users/{id}/totp": {
+      "delete": {
+        "operationId": "resetUserTotp",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "$ref": "#/components/schemas/ActorId"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The user's two-factor authentication is off and their recovery codes are deleted, so they sign in with their password alone and can turn it on again. Also the answer when it was already off."
+          },
+          "400": {
+            "description": "The request failed validation.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidationProblem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is not a workspace admin or used a token instead of a session, the origin does not match, the target is the caller, who turns their own off with `DELETE /api/v1/me/totp`, or the target is the break-glass admin, whose two-factor authentication only the server CLI resets (`break-glass-protected`).",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such user.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         }
       }
@@ -11346,6 +12647,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         }
       },
@@ -11429,6 +12733,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         }
       }
@@ -11474,6 +12781,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         }
       },
@@ -11547,6 +12857,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         }
       }
@@ -11642,6 +12955,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         }
       },
@@ -11725,6 +13041,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         }
       }
@@ -11800,6 +13119,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         }
       },
@@ -11893,6 +13215,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         }
       }
@@ -11965,6 +13290,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         }
       }
@@ -12078,6 +13406,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         }
       }
@@ -12151,6 +13482,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         }
       }
@@ -12226,6 +13560,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         }
       },
@@ -12339,6 +13676,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         }
       },
@@ -12405,6 +13745,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         }
       }
@@ -12500,6 +13843,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         }
       }
@@ -12575,6 +13921,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         }
       }
@@ -12670,6 +14019,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         }
       },
@@ -12753,6 +14105,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         }
       }
@@ -12836,6 +14191,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         }
       },
@@ -12947,6 +14305,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         }
       }
@@ -13068,6 +14429,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         }
       }
@@ -13199,6 +14563,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         }
       },
@@ -13281,6 +14648,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         }
       }
@@ -13375,6 +14745,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         }
       },
@@ -13486,6 +14859,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         }
       }
@@ -13591,6 +14967,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         }
       },
@@ -13693,6 +15072,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         }
       }
@@ -13814,6 +15196,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         }
       },
@@ -13907,6 +15292,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         }
       }
@@ -14012,6 +15400,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         }
       }
@@ -14133,6 +15524,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         }
       },
@@ -14236,6 +15630,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         }
       }
@@ -14351,6 +15748,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         }
       },
@@ -14417,6 +15817,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         }
       }
@@ -14825,6 +16228,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         }
       },
@@ -14950,6 +16356,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         }
       }
@@ -15052,6 +16461,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         }
       },
@@ -15214,6 +16626,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         }
       }
@@ -15337,6 +16752,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         }
       }
@@ -15460,6 +16878,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         }
       }
@@ -15605,6 +17026,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         }
       }
@@ -15729,6 +17153,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         }
       }
@@ -15826,6 +17253,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         }
       }
@@ -15954,6 +17384,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         }
       }
@@ -16084,6 +17517,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         }
       },
@@ -16217,6 +17653,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         }
       }
@@ -16322,6 +17761,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         }
       },
@@ -16388,6 +17830,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         }
       }
@@ -16509,6 +17954,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         }
       }
@@ -16615,6 +18063,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         }
       },
@@ -16709,6 +18160,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         }
       }
@@ -16832,6 +18286,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         }
       }
@@ -16927,6 +18384,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         }
       }
@@ -16995,6 +18455,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         }
       }
@@ -17073,6 +18536,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         }
       }
@@ -17151,6 +18617,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         }
       }
@@ -17196,6 +18665,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         }
       },
@@ -17269,6 +18741,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         }
       }
@@ -17323,6 +18798,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         }
       }
@@ -17418,6 +18896,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         }
       },
@@ -17519,6 +19000,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         }
       }
@@ -17587,6 +19071,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         }
       }
@@ -17594,7 +19081,7 @@
     "/api/v1/me/push-subscriptions/test": {
       "post": {
         "operationId": "testPushSubscriptions",
-        "description": "Queues a test push to each of the caller's push subscriptions. At most three requests a minute.",
+        "description": "Queues a test push to each of the caller's push subscriptions. At most three requests a minute. The answer carries `X-RateLimit-Endpoint-Requests-Limit`, `X-RateLimit-Endpoint-Requests-Remaining`, `X-RateLimit-Endpoint-Requests-Reset` in UTC epoch milliseconds, and `X-RateLimit-Endpoint-Name: pushSubscriptionTest`.",
         "security": [
           {
             "sessionCookie": []
@@ -17625,7 +19112,7 @@
             }
           },
           "429": {
-            "description": "Three test requests in the last minute. Retry after the `Retry-After` header.",
+            "description": "Three test requests in the last minute. Retry after the `Retry-After` header. Or `rate-limited`: the caller is over its hourly request limit. Every answer to a request with a token or without credentials carries the three `X-RateLimit-Requests-*` headers.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -17736,6 +19223,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         }
       },
@@ -17820,6 +19310,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         }
       }
@@ -17915,6 +19408,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         }
       },
@@ -17982,6 +19478,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         }
       }
@@ -18084,6 +19583,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         }
       }
@@ -18179,6 +19681,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         }
       },
@@ -18262,6 +19767,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         }
       }
@@ -18337,6 +19845,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         }
       },
@@ -18440,6 +19951,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         }
       },
@@ -18506,6 +20020,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         }
       }
@@ -18581,6 +20098,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         }
       }
@@ -18687,6 +20207,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         }
       }
@@ -18792,6 +20315,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         }
       }
@@ -18875,6 +20401,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         }
       }
@@ -18996,6 +20525,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         }
       },
@@ -19107,6 +20639,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         }
       }
@@ -19202,6 +20737,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         }
       },
@@ -19285,6 +20823,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         }
       }
@@ -19390,6 +20931,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         }
       },
@@ -19456,6 +21000,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         }
       }
@@ -19524,6 +21071,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         }
       }
@@ -19569,6 +21119,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         }
       }
@@ -19664,6 +21217,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         }
       },
@@ -19747,6 +21303,19 @@
                 }
               }
             }
+          },
+          "422": {
+            "description": "egress-blocked: the issuer URL is not https, or it resolves to a private address that `RESOLAY_EGRESS_ALLOW` does not list. saml-metadata-invalid: the SAML identity provider's metadata could not be fetched or read. `detail` says why.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         }
       }
@@ -19834,7 +21403,7 @@
             }
           },
           "409": {
-            "description": "identity-provider-in-use: identities are linked to the provider, so its issuer cannot change. sign-in-lockout: disabling the only enabled provider while password sign-in is off would leave members no way to sign in.",
+            "description": "identity-provider-in-use: identities are linked to the provider, so its issuer, or for SAML its entity ID, cannot change. sign-in-lockout: disabling the only enabled provider while password sign-in is off would leave members no way to sign in.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -19852,6 +21421,19 @@
                 }
               }
             }
+          },
+          "422": {
+            "description": "egress-blocked: the issuer URL is not https, or it resolves to a private address that `RESOLAY_EGRESS_ALLOW` does not list. saml-metadata-invalid: the SAML identity provider's metadata could not be fetched or read. `detail` says why.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         }
       },
@@ -19928,6 +21510,107 @@
                 }
               }
             }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/identity-providers/{id}/refresh-metadata": {
+      "post": {
+        "operationId": "refreshIdentityProviderMetadata",
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "$ref": "#/components/schemas/IdentityProviderId"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The SAML provider, with the signing certificates and sign-on URL read again from its metadata. A metadata URL is fetched again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IdentityProvider"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The ID is malformed, or the provider is not a SAML provider.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is not a workspace admin, lacks the `admin` scope, or the origin does not match.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such provider.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "identity-provider-in-use: identities are linked to the provider, and the metadata now names another entity ID.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "saml-metadata-invalid: the SAML identity provider's metadata could not be fetched or read. `detail` says why.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         }
       }
@@ -20097,6 +21780,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         }
       }
@@ -20153,6 +21839,9 @@
                 }
               }
             }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         }
       }
@@ -20237,7 +21926,7 @@
             }
           },
           "429": {
-            "description": "`invalid_client` after too many failed client authentications for this client ID from this address. Retry after the `Retry-After` header.",
+            "description": "`invalid_client` after too many failed client authentications for this client ID from this address. Retry after the `Retry-After` header. Or `invalid_request` with `error_description` `Rate limited`: the address is over its hourly request limit. Every answer carries the three `X-RateLimit-Requests-*` headers.",
             "content": {
               "application/json": {
                 "schema": {
@@ -20318,7 +22007,7 @@
             }
           },
           "429": {
-            "description": "`invalid_client` after too many failed client authentications for this client ID from this address. Retry after the `Retry-After` header.",
+            "description": "`invalid_client` after too many failed client authentications for this client ID from this address. Retry after the `Retry-After` header. Or `invalid_request` with `error_description` `Rate limited`: the address is over its hourly request limit. Every answer carries the three `X-RateLimit-Requests-*` headers.",
             "content": {
               "application/json": {
                 "schema": {

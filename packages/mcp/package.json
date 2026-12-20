@@ -1,6 +1,6 @@
 {
   "name": "@resolay/mcp",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
   "license": "Apache-2.0",
   "type": "module",
@@ -14,6 +14,9 @@
   "files": [
     "dist"
   ],
+  "scripts": {
+    "tools": "node --conditions=@resolay/source src/write-tools.ts"
+  },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.2",
     "@resolay/schema": "workspace:*",

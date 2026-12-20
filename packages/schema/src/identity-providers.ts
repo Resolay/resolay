@@ -24,7 +24,7 @@ export function isLoopbackHostname(hostname: string): boolean {
 }
 
 export const IssuerUrl = z
-  .url({ protocol: /^https?$/ })
+  .url({ protocol: /^https?$/, abort: true })
   .refine(
     (value) => {
       const url = new URL(value);
@@ -48,7 +48,7 @@ export const IssuerUrl = z
 export type IssuerUrl = z.infer<typeof IssuerUrl>;
 
 export const PresetId = z
-  .enum(["authentik-oidc", "generic-oidc"])
+  .enum(["authentik-oidc", "okta-oidc", "generic-oidc", "generic-saml"])
   .openapi("IdentityProviderPresetId");
 export type PresetId = z.infer<typeof PresetId>;
 
@@ -59,6 +59,14 @@ export const EmailTrust = z
       "`claim` trusts an email when the mapped verified-email claim is true, `always` trusts every email this provider sends, and `never` trusts none.",
   });
 export type EmailTrust = z.infer<typeof EmailTrust>;
+
+export const TokenEndpointAuthMethod = z
+  .enum(["client_secret_basic", "client_secret_post"])
+  .openapi("TokenEndpointAuthMethod", {
+    description:
+      "How Resolay sends the client secret to the token endpoint. `client_secret_basic` uses HTTP Basic and `client_secret_post` sends it in the request body.",
+  });
+export type TokenEndpointAuthMethod = z.infer<typeof TokenEndpointAuthMethod>;
 
 const ClaimName = z.string().trim().min(1).max(100);
 
@@ -111,27 +119,135 @@ export const OidcSettings = z
     clientId: z.string().trim().min(1).max(500),
     scopes: OidcScopes,
     claims: ClaimMapping,
+    tokenEndpointAuthMethod: TokenEndpointAuthMethod,
   })
   .openapi("OidcSettings");
 export type OidcSettings = z.infer<typeof OidcSettings>;
 
 export const ClientSecret = z.string().min(1).max(2000);
 
-export const IdentityProvider = z
+export const SsoProtocol = z.enum(["oidc", "saml"]).openapi("SsoProtocol");
+export type SsoProtocol = z.infer<typeof SsoProtocol>;
+
+export const samlMetadataMaxBytes = 256 * 1024;
+
+export const SamlMetadataUrl = z
+  .url({ protocol: /^https?$/ })
+  .refine(
+    (value) => {
+      const url = new URL(value);
+      return url.protocol === "https:" || isLoopbackHostname(url.hostname);
+    },
+    { error: "Use https. Plain http works only for localhost and 127.0.0.1." },
+  )
+  .refine(
+    (value) => {
+      const url = new URL(value);
+      return !url.hash && !url.username && !url.password;
+    },
+    { error: "Remove the fragment and credentials from the URL." },
+  )
+  .brand<"SamlMetadataUrl">()
+  .openapi("SamlMetadataUrl", {
+    type: "string",
+    format: "uri",
+    example: "https://auth.example.com/saml/metadata",
+  });
+export type SamlMetadataUrl = z.infer<typeof SamlMetadataUrl>;
+
+export const SamlMetadataInput = z
+  .string()
+  .trim()
+  .min(1)
+  .max(samlMetadataMaxBytes)
+  .openapi({
+    description:
+      "The identity provider's metadata: its URL, or the metadata XML itself. A value that starts with `<` is read as XML.",
+  });
+
+export const SamlMetadataSource = z
+  .union([z.object({ url: SamlMetadataUrl }), z.object({ xml: z.string() })])
+  .openapi("SamlMetadataSource", {
+    description:
+      "Where the identity provider's metadata came from: a URL that Resolay fetches when the provider is saved or refreshed, or the pasted XML.",
+  });
+export type SamlMetadataSource = z.infer<typeof SamlMetadataSource>;
+
+export const SamlAttributeMapping = z
   .object({
-    id: IdentityProviderId,
-    slug: ProviderSlug,
-    displayName: z.string(),
-    enabled: z.boolean(),
-    preset: PresetId,
+    email: ClaimName,
+    name: ClaimName,
+    groups: ClaimName.nullable(),
+  })
+  .openapi("SamlAttributeMapping", {
+    description:
+      "Names of the assertion attributes that carry the person's email and display name.",
+  });
+export type SamlAttributeMapping = z.infer<typeof SamlAttributeMapping>;
+
+export const SamlEmailTrust = EmailTrust.exclude(["claim"]);
+export type SamlEmailTrust = z.infer<typeof SamlEmailTrust>;
+
+export const SamlSettings = z
+  .object({
+    idpMetadata: SamlMetadataSource,
+    spEntityId: z.url(),
+    attributes: SamlAttributeMapping,
+    allowIdpInitiated: z.boolean().openapi({
+      description:
+        "Accept a response that answers no request, as sent when a person starts from the identity provider. Nothing ties such a response to the browser that posts it.",
+    }),
+    idpEntityId: z.string(),
+    idpCerts: z.array(z.string()).openapi({
+      description:
+        "The identity provider's signing certificates, base64 DER, read from its metadata.",
+    }),
+    idpSsoUrl: z.url(),
+  })
+  .openapi("SamlSettings");
+export type SamlSettings = z.infer<typeof SamlSettings>;
+
+const providerBase = {
+  id: IdentityProviderId,
+  slug: ProviderSlug,
+  displayName: z.string(),
+  enabled: z.boolean(),
+  preset: PresetId,
+  emailTrust: EmailTrust,
+  jit: JitProvisioning,
+};
+
+export const OidcIdentityProvider = z
+  .object({
+    ...providerBase,
     protocol: z.literal("oidc"),
     config: OidcSettings,
-    emailTrust: EmailTrust,
-    jit: JitProvisioning,
     redirectUri: z.url().openapi({
       description: "Register this URL as the redirect URI at the provider.",
     }),
   })
+  .openapi("OidcIdentityProvider");
+export type OidcIdentityProvider = z.infer<typeof OidcIdentityProvider>;
+
+export const SamlIdentityProvider = z
+  .object({
+    ...providerBase,
+    protocol: z.literal("saml"),
+    config: SamlSettings,
+    acsUrl: z.url().openapi({
+      description:
+        "Register this URL at the identity provider as the assertion consumer service, with the HTTP-POST binding.",
+    }),
+    metadataUrl: z.url().openapi({
+      description:
+        "Serves the service provider metadata. Register the stored config.spEntityId as the entity ID and audience at the identity provider. It equals this URL until RESOLAY_PUBLIC_URL changes.",
+    }),
+  })
+  .openapi("SamlIdentityProvider");
+export type SamlIdentityProvider = z.infer<typeof SamlIdentityProvider>;
+
+export const IdentityProvider = z
+  .discriminatedUnion("protocol", [OidcIdentityProvider, SamlIdentityProvider])
   .openapi("IdentityProvider");
 export type IdentityProvider = z.infer<typeof IdentityProvider>;
 
@@ -148,9 +264,22 @@ export const CreateIdentityProvider = z
     emailTrust: EmailTrust.optional().openapi({
       description: "Defaults to the preset's choice.",
     }),
+    tokenEndpointAuthMethod: TokenEndpointAuthMethod.optional().openapi({
+      description: "Defaults to the preset's choice.",
+    }),
     jit: JitProvisioning.default({ enabled: false, allowedDomains: [] }),
-    scopes: OidcScopes.optional(),
-    claims: ClaimMapping.partial().optional(),
+    scopes: OidcScopes.optional().openapi({
+      description: "For an OpenID Connect preset only.",
+    }),
+    claims: ClaimMapping.partial().optional().openapi({
+      description: "For an OpenID Connect preset only.",
+    }),
+    attributes: SamlAttributeMapping.partial().optional().openapi({
+      description: "For a SAML preset only.",
+    }),
+    allowIdpInitiated: z.boolean().optional().openapi({
+      description: "For a SAML preset only. Defaults to true.",
+    }),
     passwordSignIn: z.boolean().optional().openapi({
       description:
         "Turns password sign-in on or off together with adding the provider. Turning it off needs an enabled provider, which may be this one. Omit it to keep the current setting.",
@@ -172,8 +301,16 @@ export const UpdateIdentityProvider = z
         clientSecret: ClientSecret,
         scopes: OidcScopes,
         claims: ClaimMapping.partial(),
+        tokenEndpointAuthMethod: TokenEndpointAuthMethod,
+        metadata: SamlMetadataInput,
+        attributes: SamlAttributeMapping.partial(),
+        allowIdpInitiated: z.boolean(),
       })
-      .partial(),
+      .partial()
+      .openapi({
+        description:
+          "`issuer`, `clientId`, `clientSecret`, `scopes`, `claims`, and `tokenEndpointAuthMethod` belong to an OpenID Connect provider. `metadata`, `attributes`, and `allowIdpInitiated` belong to a SAML provider. A field of the other protocol is refused.",
+      }),
   })
   .partial()
   .openapi("UpdateIdentityProvider");
@@ -185,32 +322,63 @@ export const PresetField = z
     label: z.string(),
     help: z.string(),
     secret: z.boolean(),
+    required: z.boolean().openapi({
+      description: "A field that is not required may be left blank.",
+    }),
   })
   .openapi("IdentityProviderPresetField");
 export type PresetField = z.infer<typeof PresetField>;
 
+const presetBase = {
+  id: PresetId,
+  label: z.string(),
+  fields: z.array(PresetField),
+  notes: z.string(),
+};
+
 export const IdentityProviderPreset = z
-  .object({
-    id: PresetId,
-    protocol: z.literal("oidc"),
-    label: z.string(),
-    fields: z.array(PresetField),
-    defaults: z.object({
-      emailTrust: EmailTrust,
-      scopes: OidcScopes,
-      claims: ClaimMapping,
-    }),
-    notes: z.string(),
-  })
+  .discriminatedUnion("protocol", [
+    z
+      .object({
+        ...presetBase,
+        protocol: z.literal("oidc"),
+        defaults: z.object({
+          emailTrust: EmailTrust,
+          tokenEndpointAuthMethod: TokenEndpointAuthMethod,
+          scopes: OidcScopes,
+          claims: ClaimMapping,
+        }),
+      })
+      .openapi("OidcIdentityProviderPreset"),
+    z
+      .object({
+        ...presetBase,
+        protocol: z.literal("saml"),
+        defaults: z.object({
+          emailTrust: SamlEmailTrust,
+          attributes: SamlAttributeMapping,
+          allowIdpInitiated: z.boolean(),
+        }),
+      })
+      .openapi("SamlIdentityProviderPreset"),
+  ])
   .openapi("IdentityProviderPreset");
 export type IdentityProviderPreset = z.infer<typeof IdentityProviderPreset>;
+export type OidcIdentityProviderPreset = Extract<
+  IdentityProviderPreset,
+  { protocol: "oidc" }
+>;
 
 export const IdentityProviderPresetList = z
   .object({ data: z.array(IdentityProviderPreset) })
   .openapi("IdentityProviderPresetList");
 
 export const SsoProviderSummary = z
-  .object({ slug: ProviderSlug, displayName: z.string() })
+  .object({
+    slug: ProviderSlug,
+    displayName: z.string(),
+    protocol: SsoProtocol,
+  })
   .openapi("SsoProviderSummary");
 export type SsoProviderSummary = z.infer<typeof SsoProviderSummary>;
 
@@ -249,6 +417,8 @@ export const SsoDenyReason = z
     "state-mismatch",
     "session-changed",
     "provider-disabled",
+    "response-refused",
+    "unsolicited-response",
   ])
   .openapi("SsoDenyReason");
 export type SsoDenyReason = z.infer<typeof SsoDenyReason>;
@@ -273,6 +443,10 @@ export const ssoDenyDetail: Record<SsoDenyReason, string> = {
     "The account that started linking is no longer signed in to this browser. Sign in to it, then link the provider again in Settings → Security & access.",
   "provider-disabled":
     "This identity provider is no longer enabled. Sign in another way, or ask an admin.",
+  "response-refused":
+    "The identity provider's answer was not accepted. Try signing in again. If it keeps failing, ask an admin to check the provider's settings.",
+  "unsolicited-response":
+    "This provider does not accept sign-in started at the identity provider. Start from the sign-in page.",
 };
 
 export const linkFromSettingsReasons: ReadonlySet<SsoDenyReason> = new Set([

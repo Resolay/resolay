@@ -1,10 +1,17 @@
 import { randomBytes } from "node:crypto";
-import { expect, type Locator, type Page, test } from "@playwright/test";
 import { createInviteRoute, updateUserRoute } from "@resolay/schema";
 import { admin, serverUrl } from "./instance.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
+import {
+  expect,
+  fetchFromItsOwnAddress,
+  fromItsOwnAddress,
+  type Locator,
+  type Page,
+  test,
+} from "./test.ts";
 
 test.use({ permissions: ["clipboard-read", "clipboard-write"] });
 
@@ -76,6 +83,7 @@ test("an admin invites a member and copies the link shown once, and after the pe
     "Name",
     "Role",
     "Status",
+    "Two-factor",
     "Joined",
     "Actions",
   ]);
@@ -104,6 +112,7 @@ test("an admin invites a member and copies the link shown once, and after the pe
   await expect(roleOf(pending)).toHaveText("Member");
 
   const elsewhere = await browser.newContext({ baseURL: serverUrl.origin });
+  await fromItsOwnAddress(elsewhere);
   const invitee = await elsewhere.newPage();
   await invitee.goto(link);
   await invitee.getByLabel("Your name").fill(`Invitee ${id}`);
@@ -146,6 +155,7 @@ test("revoking an invite removes it from the list and its link stops working", a
   await expect(row).toHaveCount(0);
 
   const elsewhere = await browser.newContext({ baseURL: serverUrl.origin });
+  await fromItsOwnAddress(elsewhere);
   const invitee = await elsewhere.newPage();
   await invitee.goto(invite.url);
   await expect(
@@ -353,7 +363,7 @@ test.describe("with password sign-in off", () => {
   }) => {
     await signIn(page, admin);
     await page.route("**/api/v1/workspace", async (route) => {
-      const response = await route.fetch();
+      const response = await fetchFromItsOwnAddress(route, page.context());
       await route.fulfill({
         response,
         json: { ...(await response.json()), passwordSignIn: false },
@@ -380,7 +390,7 @@ test("with password sign-in on, the invite dialog adds no sign-in note", async (
   await expect(dialog.getByText("Password sign-in is off")).toHaveCount(0);
 });
 
-test("at 390 pixels wide the Members page does not scroll sideways, shows each person's email under their name, and a row's actions open", async ({
+test("at 390 pixels wide the Members page does not scroll sideways, shows each person's email and two-factor state under their name, and a row's actions open", async ({
   page,
 }) => {
   const { api, project } = await workspace();
@@ -407,6 +417,7 @@ test("at 390 pixels wide the Members page does not scroll sideways, shows each p
     "Actions",
   ]);
   await expect(row.getByText(reader.user.email, { exact: true })).toBeVisible();
+  await expect(row.getByText("Two-factor off", { exact: true })).toBeVisible();
   await expectNoHorizontalScroll(page);
   expect(
     await table.evaluate(

@@ -8,6 +8,10 @@ export const problemCatalog = {
   },
   unauthenticated: { status: 401, title: "Authentication required" },
   "invalid-credentials": { status: 401, title: "Invalid email or password" },
+  "totp-required": {
+    status: 401,
+    title: "Two-factor authentication code required",
+  },
   "sso-failed": {
     status: 401,
     title: "The identity provider's answer was rejected",
@@ -47,6 +51,10 @@ export const problemCatalog = {
   "last-sign-in-method": {
     status: 409,
     title: "The account has no other way to sign in",
+  },
+  "totp-enabled": {
+    status: 409,
+    title: "Two-factor authentication is already on",
   },
   "identity-provider-in-use": {
     status: 409,
@@ -95,6 +103,10 @@ export const problemCatalog = {
   "egress-blocked": {
     status: 422,
     title: "The URL is not an allowed destination",
+  },
+  "saml-metadata-invalid": {
+    status: 422,
+    title: "The identity provider's metadata could not be read",
   },
   "actor-not-eligible": {
     status: 422,
@@ -149,6 +161,7 @@ export const problemCatalog = {
     status: 429,
     title: "Too many attempts in a short time",
   },
+  "rate-limited": { status: 429, title: "Too many requests" },
   internal: { status: 500, title: "Internal server error" },
   "sso-provider-unavailable": {
     status: 502,

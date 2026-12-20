@@ -8,7 +8,12 @@ import {
   OidcScopes,
   PresetId,
   ProviderSlug,
+  SamlSettings,
+  type SsoProtocol,
+  samlAcsRoute,
+  samlMetadataRoute,
   ssoCallbackRoute,
+  TokenEndpointAuthMethod,
 } from "@resolay/schema";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
@@ -34,34 +39,72 @@ const StoredOidcConfig = z.object({
   clientSecret: SealedClientSecret,
   scopes: OidcScopes,
   claims: ClaimMapping,
+  tokenEndpointAuthMethod:
+    TokenEndpointAuthMethod.default("client_secret_post"),
 });
 export type StoredOidcConfig = z.infer<typeof StoredOidcConfig>;
 
-const ProviderRow = z.object({
+const providerColumns = {
   id: IdentityProviderId,
   slug: ProviderSlug,
   displayName: z.string(),
   enabled: z.boolean(),
   preset: PresetId,
-  protocol: z.literal("oidc"),
-  config: StoredOidcConfig,
   emailTrust: EmailTrust,
   jit: JitProvisioning,
-});
-export type OidcProvider = z.infer<typeof ProviderRow>;
+};
 
-export function parseProviderRow(row: unknown): OidcProvider {
+const OidcProviderRow = z.object({
+  ...providerColumns,
+  protocol: z.literal("oidc"),
+  config: StoredOidcConfig,
+});
+export type OidcProvider = z.infer<typeof OidcProviderRow>;
+
+const SamlProviderRow = z.object({
+  ...providerColumns,
+  protocol: z.literal("saml"),
+  config: SamlSettings,
+});
+export type SamlProvider = z.infer<typeof SamlProviderRow>;
+
+const ProviderRow = z.discriminatedUnion("protocol", [
+  OidcProviderRow,
+  SamlProviderRow,
+]);
+export type Provider = z.infer<typeof ProviderRow>;
+
+export function parseProviderRow(row: unknown): Provider {
   return ProviderRow.parse(row);
 }
 
+function providerUrl(path: string, publicUrl: URL, slug: ProviderSlug): URL {
+  return new URL(path.replace("{slug}", slug), publicUrl);
+}
+
 export function callbackUrl(publicUrl: URL, slug: ProviderSlug): URL {
-  return new URL(ssoCallbackRoute.path.replace("{slug}", slug), publicUrl);
+  return providerUrl(ssoCallbackRoute.path, publicUrl, slug);
+}
+
+export function samlAcsUrl(publicUrl: URL, slug: ProviderSlug): URL {
+  return providerUrl(samlAcsRoute.path, publicUrl, slug);
+}
+
+export function samlMetadataUrl(publicUrl: URL, slug: ProviderSlug): URL {
+  return providerUrl(samlMetadataRoute.path, publicUrl, slug);
 }
 
 export function toIdentityProvider(
-  provider: OidcProvider,
+  provider: Provider,
   publicUrl: URL,
 ): IdentityProvider {
+  if (provider.protocol === "saml") {
+    return {
+      ...provider,
+      acsUrl: samlAcsUrl(publicUrl, provider.slug).href,
+      metadataUrl: samlMetadataUrl(publicUrl, provider.slug).href,
+    };
+  }
   const { clientSecret: _secret, ...config } = provider.config;
   return {
     ...provider,
@@ -84,7 +127,7 @@ export function clientSecretOf(provider: OidcProvider, key: SecretKey): string {
 export async function findProvider(
   db: Queryable,
   slug: ProviderSlug,
-): Promise<OidcProvider | null> {
+): Promise<Provider | null> {
   const [row] = await db
     .select()
     .from(identityProvider)
@@ -92,10 +135,11 @@ export async function findProvider(
   return row ? parseProviderRow(row) : null;
 }
 
-export async function findEnabledProvider(
-  db: Queryable,
-  slug: ProviderSlug,
-): Promise<OidcProvider | null> {
-  const provider = await findProvider(db, slug);
-  return provider?.enabled ? provider : null;
+export function enabledWith<Protocol extends SsoProtocol>(
+  provider: Provider | null,
+  protocol: Protocol,
+): Extract<Provider, { protocol: Protocol }> | null {
+  return provider?.enabled && provider.protocol === protocol
+    ? (provider as Extract<Provider, { protocol: Protocol }>)
+    : null;
 }

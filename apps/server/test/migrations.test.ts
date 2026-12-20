@@ -11,6 +11,7 @@ import { failureLimits } from "../src/auth/throttle.ts";
 import { send } from "./client.ts";
 import { createDatabase, type TestDatabase } from "./database.ts";
 import {
+  adminPassword,
   createProject,
   oauthRefused,
   requestToken,
@@ -41,6 +42,27 @@ function migrationsUpTo(lastTag: string): string {
   journal.entries = journal.entries.slice(0, last + 1);
   writeFileSync(journalPath, JSON.stringify(journal));
   return folder;
+}
+
+const rateLimitBucketTable = readFileSync(
+  join(migrationsFolder, "0026_rate_limit_bucket.sql"),
+  "utf8",
+);
+
+async function databaseOfThePreviousReleaseServedByThisOne(lastTag: string) {
+  const previous = await createDatabase("empty");
+  await migrate(drizzle({ client: previous.pool }), {
+    migrationsFolder: migrationsUpTo(lastTag),
+  });
+  await previous.pool.query(rateLimitBucketTable);
+  return previous;
+}
+
+async function migrateToThisRelease({
+  pool,
+}: Awaited<ReturnType<typeof createDatabase>>): Promise<void> {
+  await pool.query("DROP TABLE rate_limit_bucket");
+  await migrate(drizzle({ client: pool }), { migrationsFolder });
 }
 
 async function acceptAuditRowsOfThisRelease({ pool }: TestDatabase) {
@@ -305,10 +327,8 @@ test("the client credentials migration deletes agent tokens, gives each existing
 });
 
 test("the task list filters migration indexes tasks by creator and assignee, and changes and comments by author and time, and a database written by the previous release then lists by creator and activity", async () => {
-  const previous = await createDatabase("empty");
-  await migrate(drizzle({ client: previous.pool }), {
-    migrationsFolder: migrationsUpTo("0015_web_push"),
-  });
+  const previous =
+    await databaseOfThePreviousReleaseServedByThisOne("0015_web_push");
   await acceptAuditRowsOfThisRelease(previous);
   const workspace = await setUpWorkspace(previous);
   const ada = await person(workspace, "ada");
@@ -340,7 +360,7 @@ test("the task list filters migration indexes tasks by creator and assignee, and
   );
   await restorePreviousAuditColumns(previous);
 
-  await migrate(drizzle({ client: previous.pool }), { migrationsFolder });
+  await migrateToThisRelease(previous);
 
   const indexes = await previous.pool.query(
     "SELECT indexname, indexdef FROM pg_indexes WHERE indexname IN ('task_creator', 'task_assignee', 'task_change_actor', 'comment_author') ORDER BY indexname",
@@ -384,10 +404,9 @@ test("the task list filters migration indexes tasks by creator and assignee, and
 });
 
 test("the view preferences migration adds an empty table to a database written by the previous release, which then saves and reads view preferences", async () => {
-  const previous = await createDatabase("empty");
-  await migrate(drizzle({ client: previous.pool }), {
-    migrationsFolder: migrationsUpTo("0016_task_list_filters"),
-  });
+  const previous = await databaseOfThePreviousReleaseServedByThisOne(
+    "0016_task_list_filters",
+  );
   await acceptAuditRowsOfThisRelease(previous);
   const workspace = await setUpWorkspace(previous);
   const ada = await person(workspace, "ada");
@@ -399,7 +418,7 @@ test("the view preferences migration adds an empty table to a database written b
   });
   await restorePreviousAuditColumns(previous);
 
-  await migrate(drizzle({ client: previous.pool }), { migrationsFolder });
+  await migrateToThisRelease(previous);
 
   const indexes = await previous.pool.query(
     "SELECT indexname FROM pg_indexes WHERE tablename = 'view_preferences' ORDER BY indexname",
@@ -1001,4 +1020,21 @@ test("the audit log migration succeeds on a by that is not a UUID, a by that nam
     },
     { ...unreadable[2], has_actor_column: true, actor_id: null },
   ]);
+});
+
+test("the two-factor authentication migration adds empty tables, and a preexisting account still signs in with its password alone", async () => {
+  const previous =
+    await databaseOfThePreviousReleaseServedByThisOne("0023_audit_log");
+  const workspace = await setUpWorkspace(previous);
+
+  await migrateToThisRelease(previous);
+
+  const { rows } = await previous.pool.query(
+    "SELECT (SELECT count(*)::int FROM user_totp) AS totp, (SELECT count(*)::int FROM user_totp_enrollment) AS enrollments, (SELECT count(*)::int FROM user_recovery_code) AS recovery_codes",
+  );
+  expect(rows).toEqual([{ totp: 0, enrollments: 0, recovery_codes: 0 }]);
+  const signedIn = await send(workspace.app, "POST", "/api/v1/auth/login", {
+    body: { email: "root@example.com", password: adminPassword },
+  });
+  expect(signedIn.status, JSON.stringify(signedIn.body)).toBe(200);
 });

@@ -1,3 +1,4 @@
+import { randomInt } from "node:crypto";
 import { fileURLToPath } from "node:url";
 
 export const serverEntry = fileURLToPath(
@@ -7,6 +8,17 @@ export const serverEntry = fileURLToPath(
 export const serverUrl = new URL(
   `http://127.0.0.1:${process.env.RESOLAY_E2E_PORT ?? "4319"}`,
 );
+
+export const trustedProxy = serverUrl.hostname;
+
+export const forwardedFor = "x-forwarded-for";
+
+export function ownAddress(): string {
+  const group = () => randomInt(1, 0x10000).toString(16);
+  return `2001:db8:${group()}:${group()}::1`;
+}
+
+export const anAddressOfItsOwn = /^2001:db8:[0-9a-f]{1,4}:[0-9a-f]{1,4}::1$/;
 
 export const setupToken = "e2e-setup-token-0123456789";
 

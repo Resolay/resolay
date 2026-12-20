@@ -28,7 +28,12 @@ export function appFor(
   overrides: Partial<
     Pick<
       AppDependencies,
-      "egressAllow" | "webApp" | "emailConfigured" | "trustedProxies"
+      | "egressAllow"
+      | "webApp"
+      | "emailConfigured"
+      | "trustedProxies"
+      | "publicUrl"
+      | "now"
     >
   > = {},
 ): TestApp {
@@ -41,6 +46,7 @@ export function appFor(
     egressAllow: loopbackAllowed,
     webApp: null,
     emailConfigured: false,
+    now: () => new Date(),
     ...overrides,
   });
 }

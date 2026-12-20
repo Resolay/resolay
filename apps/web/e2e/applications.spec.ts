@@ -1,5 +1,4 @@
 import { randomBytes } from "node:crypto";
-import { expect, type Locator, type Page, test } from "@playwright/test";
 import {
   createAgentRoute,
   createCommentRoute,
@@ -15,6 +14,7 @@ import { admin } from "./instance.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
+import { expect, type Locator, type Page, test } from "./test.ts";
 import { openSettings } from "./workspace-menu.ts";
 
 test.use({
@@ -49,6 +49,7 @@ test("an admin opens Administration > Applications after API, and creating an ag
     "Security",
     "API",
     "Applications",
+    "Audit log",
   ]);
   await nav.getByRole("link", { name: "Applications" }).click();
   await expect(page).toHaveURL("/settings/applications");

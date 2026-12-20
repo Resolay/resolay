@@ -6,6 +6,7 @@ import pg from "pg";
 import { beforeAll, describe, expect, test } from "vitest";
 import { loadWebApp, type WebApp } from "../src/http/web-app.ts";
 import { appFor, type TestApp } from "./client.ts";
+import { createDatabase } from "./database.ts";
 
 const indexHtml =
   '<!doctype html><title>Resolay</title><div id="root"></div><script type="module" src="/assets/index-3f2a1b.js"></script>';
@@ -13,6 +14,7 @@ const script = 'document.title = "Resolay";\n'.repeat(100);
 const serviceWorker = 'self.addEventListener("fetch", () => {});';
 
 let app: TestApp;
+let webApp: WebApp;
 
 beforeAll(async () => {
   const directory = await mkdtemp(join(tmpdir(), "resolay-web-"));
@@ -24,7 +26,7 @@ beforeAll(async () => {
   await writeFile(join(root, "manifest.webmanifest"), '{"name":"Resolay"}');
   await writeFile(join(root, "sw.js"), serviceWorker);
   await writeFile(join(directory, "secret.txt"), "outside the web app");
-  const webApp = (await loadWebApp(join(root, "index.html"))) as WebApp;
+  webApp = (await loadWebApp(join(root, "index.html"))) as WebApp;
   const unreachable = new pg.Pool({
     connectionString: "postgres://nobody@127.0.0.1:1/none",
   });
@@ -102,8 +104,10 @@ describe("the web app", () => {
   });
 
   test("an unknown API path answers a 404 problem, not the app", async () => {
+    const testDatabase = await createDatabase();
+    const withDatabase = appFor(testDatabase, { webApp });
     for (const path of ["/api/v1/nothing-here", "/api/v2/tasks"]) {
-      const response = await app.request(path);
+      const response = await withDatabase.request(path);
       expect(response.status).toBe(404);
       expect(response.headers.get("content-type")).toBe(problemMediaType);
       expect(await response.json()).toMatchObject({

@@ -10,20 +10,30 @@ import { templateDatabase } from "./postgres.global.ts";
 
 export type TestDatabase = { url: string; pool: pg.Pool };
 
-const idleConnectionLifetimeMs = 500;
+const idleConnectionKeptForMilliseconds = 1_000;
 const connectionsPerDatabaseCreation = 1;
 
-type PoolScope = { cleanups: Array<() => Promise<void>>; closed: boolean };
-const filePoolScope: PoolScope = { cleanups: [], closed: false };
+type PoolScope = { pools: pg.Pool[]; closed: boolean };
+const filePoolScope: PoolScope = { pools: [], closed: false };
 const testPoolScope = new AsyncLocalStorage<PoolScope>();
+const poolConnectionCleanups = new WeakMap<pg.Pool, () => Promise<void>>();
+const closingPools = new WeakMap<pg.Pool, Promise<void>>();
+
+export function closePool(pool: pg.Pool): Promise<void> {
+  const closing = closingPools.get(pool);
+  if (closing) return closing;
+  const closed = pool.end().then(poolConnectionCleanups.get(pool));
+  closingPools.set(pool, closed);
+  return closed;
+}
 
 async function closePools(scope: PoolScope) {
   scope.closed = true;
-  await Promise.all(scope.cleanups.splice(0).map((close) => close()));
+  await Promise.all(scope.pools.splice(0).map(closePool));
 }
 
 aroundEach(async (runTest) => {
-  const scope: PoolScope = { cleanups: [], closed: false };
+  const scope: PoolScope = { pools: [], closed: false };
   try {
     await testPoolScope.run(scope, runTest);
   } finally {
@@ -71,7 +81,7 @@ export function createTestPool(
     throw new Error("Cannot open a pool after its test scope closes");
   const pool = new pg.Pool({
     connectionString: url,
-    idleTimeoutMillis: idleConnectionLifetimeMs,
+    idleTimeoutMillis: idleConnectionKeptForMilliseconds,
     max: connectionsPerTestPool,
     ...options,
   });
@@ -84,11 +94,11 @@ export function createTestPool(
     pendingDisconnects.add(disconnected);
     void disconnected.then(() => pendingDisconnects.delete(disconnected));
   });
-  scope.cleanups.push(async () => {
-    await pool.end();
+  poolConnectionCleanups.set(pool, async () => {
     await Promise.all(pendingDisconnects);
     releaseConnections();
   });
+  scope.pools.push(pool);
   return pool;
 }
 

@@ -3,9 +3,15 @@ const timeFormat = new Intl.DateTimeFormat(undefined, {
   timeStyle: "short",
 });
 
-export function When({ at }: { at: string }) {
+export function When({
+  at,
+  className = "text-ink-faint",
+}: {
+  at: string;
+  className?: string;
+}) {
   return (
-    <time dateTime={at} className="text-xs text-ink-faint">
+    <time dateTime={at} className={`text-xs ${className}`}>
       {timeFormat.format(new Date(at))}
     </time>
   );

@@ -5,7 +5,7 @@ import {
   sessionCookieName,
 } from "@resolay/schema";
 import { type Client, createClient } from "@resolay/sdk";
-import { serverUrl } from "./instance.ts";
+import { forwardedFor, ownAddress, serverUrl } from "./instance.ts";
 
 export function answered(page: Page, method: string, path: RegExp) {
   return page.waitForResponse(
@@ -15,14 +15,15 @@ export function answered(page: Page, method: string, path: RegExp) {
   );
 }
 
-export async function signedInApi(credentials: {
-  email: string;
-  password: string;
-}): Promise<Client> {
+export async function signedInApi(
+  credentials: { email: string; password: string; code?: string },
+  address: string = ownAddress(),
+): Promise<Client> {
   let session: string | null = null;
   const fetchAsBrowser: typeof fetch = async (input, init) => {
     const headers = new Headers(init?.headers);
     headers.set("origin", serverUrl.origin);
+    headers.set(forwardedFor, address);
     if (session !== null) headers.set("cookie", session);
     const response = await fetch(input, { ...init, headers });
     const issued = response.headers
@@ -43,9 +44,11 @@ export async function agentApi(
   { clientId, clientSecret }: { clientId: string; clientSecret: string },
   scope = "read tasks:write comments:write",
 ): Promise<Client> {
+  const fromOneAddress = { [forwardedFor]: ownAddress() };
   const response = await fetch(new URL("/oauth/token", serverUrl), {
     method: "POST",
     headers: {
+      ...fromOneAddress,
       authorization: `Basic ${btoa(`${clientId}:${clientSecret}`)}`,
       "content-type": "application/x-www-form-urlencoded",
     },
@@ -55,5 +58,9 @@ export async function agentApi(
     throw new Error(`POST /oauth/token answered ${response.status}`);
   }
   const { access_token } = OAuthTokenResponse.parse(await response.json());
-  return createClient({ baseUrl: serverUrl.origin, token: access_token });
+  return createClient({
+    baseUrl: serverUrl.origin,
+    token: access_token,
+    headers: fromOneAddress,
+  });
 }

@@ -1,5 +1,4 @@
 import { randomBytes } from "node:crypto";
-import { expect, type Page, test } from "@playwright/test";
 import {
   createIdentityProviderRoute,
   ssoDenyDetail,
@@ -15,6 +14,7 @@ import { signedInApi } from "./api.ts";
 import { admin } from "./instance.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
+import { expect, fromItsOwnAddress, type Page, test } from "./test.ts";
 
 let idp: FakeOidcProvider;
 test.beforeAll(async () => {
@@ -136,6 +136,23 @@ test("a person whose only way in is one provider sees why its Unlink is disabled
   });
 });
 
+test("a person without a password sees no two-factor authentication section, since it adds a code to password sign-in", async ({
+  page,
+}) => {
+  await withProvider(async ({ displayName }) => {
+    idp.signInAs(newcomer());
+    await continueWith(page, displayName);
+    await expect(page.getByRole("heading", { name: "My tasks" })).toBeVisible();
+    await openSignInMethods(page);
+    await expect(
+      page.getByRole("heading", { name: "Personal API keys" }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("region", { name: "Two-factor authentication" }),
+    ).toHaveCount(0);
+  });
+});
+
 test("linking an identity that already belongs to another account returns to Security & access with the reason", async ({
   page,
   browser,
@@ -144,6 +161,7 @@ test("linking an identity that already belongs to another account returns to Sec
   const reader = await newReader(api, project);
   await withProvider(async ({ displayName }) => {
     const owner = await browser.newContext();
+    await fromItsOwnAddress(owner);
     try {
       const ownerPage = await owner.newPage();
       idp.signInAs(newcomer());

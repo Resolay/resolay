@@ -4,6 +4,7 @@ import {
   connectionsPerWorker,
 } from "./connection-budget.ts";
 import {
+  closePool,
   createDatabase,
   createTestPool,
   type TestDatabase,
@@ -38,6 +39,29 @@ test("a worker rejects pools that would exceed its connection budget", () => {
   expect(pools.map((pool) => pool.options.max)).toEqual(
     pools.map(() => connectionsPerTestPool),
   );
+  expect(() => createTestPool(adminUrl, { max: 1 })).toThrow(
+    "test connection budget",
+  );
+});
+
+test("an early pool close frees its reservation once all clients disconnect", async () => {
+  const adminUrl = inject("postgresAdminUrl");
+  const pool = createTestPool(adminUrl, { max: 1 });
+  createTestPool(adminUrl, { max: connectionsPerWorker - 1 });
+  const client = await pool.connect();
+  const closing = closePool(pool);
+  try {
+    expect(closePool(pool)).toBe(closing);
+    expect(() => createTestPool(adminUrl, { max: 1 })).toThrow(
+      "test connection budget",
+    );
+  } finally {
+    client.release();
+    await closing;
+  }
+
+  createTestPool(adminUrl, { max: 1 });
+  await closePool(pool);
   expect(() => createTestPool(adminUrl, { max: 1 })).toThrow(
     "test connection budget",
   );

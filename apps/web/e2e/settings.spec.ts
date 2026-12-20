@@ -1,10 +1,10 @@
 import { randomBytes, randomUUID } from "node:crypto";
-import { expect, test } from "@playwright/test";
 import { createProjectRoute, setProjectMemberRoute } from "@resolay/schema";
 import { admin } from "./instance.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
+import { expect, test } from "./test.ts";
 import { openWorkspaceMenu } from "./workspace-menu.ts";
 
 function suffix() {
@@ -19,6 +19,7 @@ const administrationRoutes = [
   `/settings/api/webhooks/${randomUUID()}`,
   "/settings/applications",
   `/settings/applications/${randomUUID()}`,
+  "/settings/audit-log",
 ];
 
 test("a member's settings list their account pages and only the projects they administer, with no Administration in the settings, the workspace menu or the command menu, no command menu or create buttons while Ctrl+K and C still open them, and the pages they may not manage or that do not exist are refused inside the settings", async ({
@@ -119,7 +120,7 @@ test("a member's settings list their account pages and only the projects they ad
   );
 });
 
-test("a workspace admin's settings add Administration > Workspace, Members, Security, API and Applications in that order and every project, each opens at its own URL, and Back to app returns to the page Settings was opened from", async ({
+test("a workspace admin's settings add Administration > Workspace, Members, Security, API, Applications and Audit log in that order and every project, each opens at its own URL, and Back to app returns to the page Settings was opened from", async ({
   page,
 }) => {
   const { project } = await workspace();
@@ -144,6 +145,7 @@ test("a workspace admin's settings add Administration > Workspace, Members, Secu
     "Security",
     "API",
     "Applications",
+    "Audit log",
   ]);
   await expect(nav.getByRole("link", { name: project.name })).toBeVisible();
 
@@ -154,6 +156,7 @@ test("a workspace admin's settings add Administration > Workspace, Members, Secu
     ["Security", "/settings/security", "Security"],
     ["API", "/settings/api", "API"],
     ["Applications", "/settings/applications", "Applications"],
+    ["Audit log", "/settings/audit-log", "Audit log"],
     [project.name, `/projects/${project.key}/settings`, "Settings"],
     ["Notifications", "/settings/notifications", "Notifications"],
   ] as const) {

@@ -1,6 +1,6 @@
 {
   "name": "@resolay/server",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
   "license": "Apache-2.0",
   "type": "module",
@@ -19,10 +19,12 @@
     "@hono/zod-openapi": "1.6.4",
     "@modelcontextprotocol/sdk": "1.32.2",
     "@node-rs/argon2": "2.2.2",
+    "@node-saml/node-saml": "5.2.0",
     "@resolay/mcp": "workspace:*",
     "@resolay/schema": "workspace:*",
     "@resolay/sdk": "workspace:*",
     "@resolay/web": "workspace:*",
+    "@xmldom/xmldom": "0.8.15",
     "drizzle-orm": "0.45.4",
     "hono": "4.13.23",
     "nodemailer": "10.6.4",
@@ -37,6 +39,7 @@
     "embedded-postgres": "18.7.0-beta.19",
     "fast-check": "4.11.0",
     "jose": "6.2.19",
-    "smtp-server": "3.21.9"
+    "smtp-server": "3.21.9",
+    "xml-crypto": "6.4.0"
   }
 }

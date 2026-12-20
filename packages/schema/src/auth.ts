@@ -27,7 +27,7 @@ export const Instance = z
     workspaceName: z.string().nullable(),
     ssoProviders: z.array(SsoProviderSummary).openapi({
       description:
-        "Enabled single sign-on providers. Sign in at `/api/v1/auth/sso/{slug}/start`.",
+        "Enabled single sign-on providers. Sign in at `/api/v1/auth/sso/{slug}/start` for an `oidc` provider and at `/api/v1/auth/saml/{slug}/start` for a `saml` provider.",
     }),
     passwordSignIn: PasswordSignIn,
     emailConfigured: z.boolean().openapi({
@@ -59,8 +59,19 @@ export const SetupRequest = z
   .openapi("SetupRequest");
 export type SetupRequest = z.infer<typeof SetupRequest>;
 
+export const SignInPassword = z.string().min(1).max(1024);
+
+export const SecondFactorCode = z.string().min(1).max(64);
+
 export const LoginRequest = z
-  .object({ email: Email, password: z.string().min(1).max(1024) })
+  .object({
+    email: Email,
+    password: SignInPassword,
+    code: SecondFactorCode.optional().openapi({
+      description:
+        "For an account with two-factor authentication on: the six-digit code from the authenticator app, or a recovery code. Six digits are a code, and anything else is a recovery code. Spaces and hyphens are ignored.",
+    }),
+  })
   .openapi("LoginRequest");
 export type LoginRequest = z.infer<typeof LoginRequest>;
 
@@ -107,6 +118,9 @@ export const setupRoute = createRoute({
     400: validationResponse,
     403: problemResponse("The setup token is wrong."),
     404: problemResponse("Setup is already complete."),
+    429: problemResponse(
+      "Too many wrong setup tokens from this address. The `Retry-After` header gives the number of seconds to wait.",
+    ),
   },
 });
 
@@ -126,10 +140,12 @@ export const loginRoute = createRoute({
       ...userBody,
     },
     400: validationResponse,
-    401: problemResponse("The email or password is wrong."),
+    401: problemResponse(
+      "invalid-credentials: the email, password, or code is wrong, or the account may not sign in with a password. totp-required: the account has two-factor authentication on, so send the request again with `code`.",
+    ),
     403: problemResponse("The origin does not match."),
     429: problemResponse(
-      "Too many failed sign-ins from this address. Retry after the `Retry-After` header.",
+      "Too many failed sign-ins from this address or for this email, or too many wrong codes for this account. Retry after the `Retry-After` header.",
     ),
   },
 });

@@ -17,7 +17,7 @@ async function addEnabledProvider(api: Client) {
       slug: `enabled-${suffix}`,
       displayName,
       fields: {
-        issuer: "https://enabled-sso.example.test",
+        issuer: "https://203.0.113.21",
         clientId: "enabled-sso",
         clientSecret: "enabled-sso-secret",
       },

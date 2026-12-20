@@ -1,6 +1,6 @@
 {
   "name": "resolay",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
   "license": "Apache-2.0",
   "type": "module",
@@ -20,6 +20,7 @@
     "format": "biome check --write .",
     "typecheck": "tsc -b",
     "test": "vitest run",
+    "api:check": "node scripts/api-check.ts",
     "build": "tsc -b packages/schema packages/sdk packages/mcp packages/cli apps/server && pnpm --filter @resolay/web build",
     "e2e": "pnpm --filter @resolay/web e2e",
     "docs:dev": "vitepress dev docs",

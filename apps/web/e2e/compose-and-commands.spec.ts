@@ -1,5 +1,4 @@
 import { randomBytes } from "node:crypto";
-import { expect, type Locator, type Page, test } from "@playwright/test";
 import {
   createProjectRoute,
   createTaskRoute,
@@ -15,6 +14,7 @@ import {
 import type { Client } from "@resolay/sdk";
 import { newReader, type Reader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
+import { expect, type Locator, type Page, test } from "./test.ts";
 import { openWorkspaceMenu } from "./workspace-menu.ts";
 
 function suffix() {
@@ -307,7 +307,7 @@ test("a refused creation keeps everything typed and says why at the field, a sec
   });
   await page.route("**/api/v1/tasks", async (route) => {
     await new Promise((resolve) => setTimeout(resolve, 500));
-    await route.continue();
+    await route.fallback();
   });
   const create = dialog.getByRole("button", { name: "Create task" });
   await create.click();
@@ -544,6 +544,7 @@ test("on a task, the command menu opens the status and priority pickers, subscri
   await expect(trigger).toBeFocused();
 
   await page.setViewportSize({ width: 390, height: 844 });
+  await page.reload();
   await expect(
     page.getByRole("button", { name: "Properties" }),
   ).toHaveAttribute("aria-expanded", "false");

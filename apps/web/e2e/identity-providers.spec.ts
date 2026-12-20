@@ -1,10 +1,10 @@
 import { randomBytes } from "node:crypto";
-import { expect, type Page, type Request, test } from "@playwright/test";
 import { createIdentityProviderRoute } from "@resolay/schema";
 import { signedInApi } from "./api.ts";
 import { admin, serverUrl } from "./instance.ts";
 import { newReader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
+import { expect, type Page, type Request, test } from "./test.ts";
 import { openSettings, openWorkspaceMenu } from "./workspace-menu.ts";
 
 test.use({ permissions: ["clipboard-read", "clipboard-write"] });
@@ -80,7 +80,7 @@ test("an admin adds an identity provider with its redirect URI known before savi
   );
   await form
     .getByLabel("Authentik URL", { exact: true })
-    .fill("https://idp.example.test");
+    .fill("https://203.0.113.22");
   await form.getByLabel("Application slug", { exact: true }).fill("resolay");
   await form.getByLabel("Client ID", { exact: true }).fill(`client-${suffix}`);
   await form.getByLabel("Client secret", { exact: true }).fill(clientSecret);
@@ -106,7 +106,7 @@ test("an admin adds an identity provider with its redirect URI known before savi
   const edit = provider.getByRole("form", { name: "Edit configuration" });
   await provider.getByRole("button", { name: "Edit configuration" }).click();
   await expect(edit.getByLabel("Issuer URL", { exact: true })).toHaveValue(
-    "https://idp.example.test/application/o/resolay/",
+    "https://203.0.113.22/application/o/resolay/",
   );
   await expect(edit.getByLabel("Client ID", { exact: true })).toHaveValue(
     `client-${suffix}`,
@@ -169,7 +169,7 @@ test("deleting an identity provider asks first, then removes it from the list", 
       slug: `retired-${suffix}`,
       displayName,
       fields: {
-        issuer: "https://retired.example.test",
+        issuer: "https://203.0.113.23",
         clientId: "retired",
         clientSecret: "retired-secret",
       },
