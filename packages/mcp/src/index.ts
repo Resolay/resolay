@@ -24,6 +24,7 @@ import {
   listStatusesRoute,
   listTasksRoute,
   meRoute,
+  type Scope,
   StatusId,
   UpdateComment,
   UpdateLabel,
@@ -86,33 +87,34 @@ const NewComment = CreateComment.extend({
   taskId: createCommentRoute.request.params.shape.ref,
 });
 
-const toolAccess = {
+const toolScopes = {
   get_task: "read",
   list_tasks: "read",
-  save_task: "write",
+  save_task: "tasks:write",
   list_comments: "read",
-  save_comment: "write",
-  delete_comment: "write",
+  save_comment: "comments:write",
+  delete_comment: "comments:write",
   list_projects: "read",
   get_project: "read",
   list_task_statuses: "read",
   get_task_status: "read",
   list_task_labels: "read",
-  save_task_label: "write",
+  save_task_label: "tasks:write",
   list_users: "read",
   get_user: "read",
   whoami: "read",
   get_workspace: "read",
   get_notifications: "read",
-  mark_notification: "write",
-} as const satisfies Record<string, "read" | "write">;
+  mark_notification: "tasks:write",
+} as const satisfies Record<
+  string,
+  Extract<Scope, "read" | "tasks:write" | "comments:write">
+>;
 
-type ToolName = keyof typeof toolAccess;
+type ToolName = keyof typeof toolScopes;
 
-export const writeTools: ReadonlySet<string> = new Set(
-  Object.entries(toolAccess).flatMap(([name, access]) =>
-    access === "write" ? [name] : [],
-  ),
+export const writeToolScopes: ReadonlyMap<string, Scope> = new Map(
+  Object.entries(toolScopes).filter(([, scope]) => scope !== "read"),
 );
 
 type ToolDefinition<Input extends z.ZodObject | undefined> = {
@@ -131,7 +133,7 @@ export function createMcpServer(
     definition: ToolDefinition<Input>,
     callback: ToolCallback<Input>,
   ): void {
-    if (readOnly && writeTools.has(name)) return;
+    if (readOnly && writeToolScopes.has(name)) return;
     server.registerTool(name, definition, callback);
   }
 
