@@ -3,7 +3,11 @@ import { serverUrl } from "./e2e/instance.ts";
 
 const firstRun = /first-run\.spec\.ts$/;
 
+const acceptance = /(accessibility|acceptance-layout|keyboard-only)\.spec\.ts$/;
+
 const captures = /captures\.spec\.ts$/;
+
+const unrecorded = { trace: "off", screenshot: "off", video: "off" } as const;
 
 export default defineConfig({
   testDir: "e2e",
@@ -20,15 +24,21 @@ export default defineConfig({
     { name: "first run", testMatch: firstRun },
     {
       name: "workspace",
-      testIgnore: [firstRun, captures],
+      testIgnore: [firstRun, acceptance, captures],
       dependencies: ["first run"],
+    },
+    {
+      name: "acceptance",
+      testMatch: acceptance,
+      dependencies: ["first run"],
+      use: unrecorded,
     },
     {
       name: "captures",
       testMatch: captures,
       dependencies: ["first run"],
       default: false,
-      use: { channel: "chromium" },
+      use: { channel: "chromium", ...unrecorded },
     },
   ],
 });

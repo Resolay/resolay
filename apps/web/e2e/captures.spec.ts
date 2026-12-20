@@ -11,7 +11,7 @@ import {
   variants,
 } from "./acceptance/screens.ts";
 import { seedAcceptanceWorld, type World } from "./acceptance/world.ts";
-import { test } from "./test.ts";
+import { expect, type Locator, test } from "./test.ts";
 
 const capturesDir = resolve(
   fileURLToPath(new URL("..", import.meta.url)),
@@ -62,11 +62,25 @@ for (const variant of variants) {
       const file = join(capturesDir, capturePath(screen, variant));
       rmSync(file, { force: true });
       await showScreen(browser, variant, screen, world, async (page) => {
+        await expect(
+          page.getByText("You will not see it again"),
+          "no secret that is shown once is on the screen",
+        ).toHaveCount(0);
+        const mask: Locator[] = [];
+        if (screen.masked !== undefined) {
+          const masked = screen.masked.locate(page);
+          await expect(masked, "every masked element is found").toHaveCount(
+            screen.masked.count,
+          );
+          for (const each of await masked.all())
+            await expect(each).toBeVisible();
+          mask.push(masked);
+        }
         await page.screenshot({
           path: file,
           animations: "disabled",
           caret: "hide",
-          mask: screen.masked?.(page) ?? [],
+          mask,
           maskColor: "#808080",
         });
       });

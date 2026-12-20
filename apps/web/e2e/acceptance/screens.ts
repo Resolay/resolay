@@ -108,7 +108,7 @@ export type Screen = {
   viewer: Viewer;
   onlyBelowWidth?: number;
   open(page: Page, world: World): Promise<void>;
-  masked?(page: Page): Locator[];
+  masked?: { count: number; locate(page: Page): Locator };
 };
 
 export function appliesTo(
@@ -329,11 +329,11 @@ async function openSecurityAndAccess(page: Page): Promise<Locator> {
   return keys;
 }
 
-function keyPrefixes(page: Page): Locator[] {
-  return [
+const keyPrefixes = {
+  count: 1,
+  locate: (page: Page) =>
     page.getByRole("region", { name: "Personal API keys" }).locator("code"),
-  ];
-}
+};
 
 async function openSettingsDrawer(page: Page) {
   await visit(page, "/settings/notifications", "Notifications");
