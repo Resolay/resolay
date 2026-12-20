@@ -121,6 +121,13 @@ function pushSection(page: Page) {
   return page.getByRole("region", { name: "Push notifications" });
 }
 
+async function expectPushNotAvailable(page: Page) {
+  const push = pushSection(page);
+  await expect(push).toContainText("Push notifications are not available.");
+  await expect(push.getByRole("button")).toHaveCount(0);
+  await expect(push.getByRole("list")).toHaveCount(0);
+}
+
 async function turnOnPush(page: Page) {
   const push = pushSection(page);
   await expect(push).toContainText(
@@ -138,7 +145,7 @@ test.describe("with notifications allowed", () => {
   test.use({ permissions: ["notifications"] });
   test.skip(
     ({ browserName }) => browserName === "webkit",
-    "Playwright's WebKit does not apply the notifications grant, so Notification.requestPermission() answers denied",
+    "Playwright's WebKit ignores the notifications grant: Notification.permission stays default and Notification.requestPermission() answers denied",
   );
 
   test("Turn on push notifications subscribes with the instance's key and registers this browser, which the list shows as This device", async ({
@@ -221,7 +228,7 @@ test.describe("with notifications allowed", () => {
   }) => {
     test.skip(
       browserName !== "chromium",
-      "Only Chromium can deliver a push message to a service worker, through ServiceWorker.deliverPushMessage of the Chrome DevTools Protocol",
+      "The test injects a push message with ServiceWorker.deliverPushMessage, and Playwright opens Chrome DevTools Protocol sessions only on Chromium",
     );
     await openPushSettings(page);
     await page.waitForFunction("navigator.serviceWorker.controller !== null");
@@ -304,7 +311,10 @@ test("when the browser refuses notifications, the page says they are blocked in 
     browserName === "firefox",
     "Firefox holds Notification.requestPermission() behind a prompt that Playwright cannot answer, so the firefox project starts with notifications blocked and the next test covers it",
   );
-  test.skip(browserName === "webkit", webkitPushManagerNeverAnswers);
+  test.skip(
+    browserName === "webkit",
+    "Playwright's WebKit answers Notification.requestPermission() with denied but leaves Notification.permission at default, which is what the page reads",
+  );
   await stubPushService(page);
   const reader = await openPushSettings(page);
 
@@ -315,17 +325,43 @@ test("when the browser refuses notifications, the page says they are blocked in 
   await expectBlockedWithNothingRegistered(page, reader);
 });
 
+async function blockNotificationsInChromium(page: Page) {
+  const chromium = await page.context().newCDPSession(page);
+  const { browserContextId } = (await chromium.send("Target.getTargetInfo"))
+    .targetInfo;
+  if (browserContextId === undefined) {
+    throw new Error("A Playwright page belongs to a browser context");
+  }
+  await chromium.send("Browser.setPermission", {
+    permission: { name: "notifications" },
+    setting: "denied",
+    origin: serverUrl.origin,
+    browserContextId,
+  });
+}
+
 test("when notifications are already blocked in the browser's settings, the page says so without offering the button and registers nothing", async ({
   page,
   browserName,
 }) => {
   test.skip(
-    browserName !== "firefox",
-    "Only Firefox can start with notifications blocked, through the permissions.default.desktop-notification preference of the firefox project",
+    browserName === "webkit",
+    "Playwright can grant or clear a permission but not deny one. Chromium is denied through Browser.setPermission and Firefox through the permissions.default.desktop-notification preference of the firefox project, and Playwright's WebKit has neither",
   );
+  if (browserName === "chromium") await blockNotificationsInChromium(page);
   const reader = await openPushSettings(page);
 
   await expectBlockedWithNothingRegistered(page, reader);
+});
+
+test("in a browser without PushManager, Settings > Notifications says push is not available and shows no push controls", async ({
+  page,
+  browserName,
+}) => {
+  test.skip(browserName !== "webkit", webkitPushManagerNeverAnswers);
+  await openPushSettings(page);
+
+  await expectPushNotAvailable(page);
 });
 
 test.describe("in iPhone Safari outside the installed app", () => {
@@ -364,9 +400,6 @@ test.describe("while the server has push off", () => {
     });
     await openPushSettings(page);
 
-    const push = pushSection(page);
-    await expect(push).toContainText("Push notifications are not available.");
-    await expect(push.getByRole("button")).toHaveCount(0);
-    await expect(push.getByRole("list")).toHaveCount(0);
+    await expectPushNotAvailable(page);
   });
 });

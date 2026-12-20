@@ -17,10 +17,10 @@ import { openWorkspaceMenu } from "./workspace-menu.ts";
 
 const offlineMessage = "You're offline. Showing saved data.";
 
-function skipWhereTheWorkerStaysOnline(browserName: string) {
+function skipWhereOfflineBypassesTheWorker(browserName: string) {
   test.skip(
     browserName === "firefox",
-    "Playwright's Firefox keeps the service worker's own requests online under context.setOffline(true), so the worker never falls back to its saved answers",
+    "Under context.setOffline(true), Playwright's Firefox fails the page's requests itself, with NetworkError or NS_ERROR_OFFLINE, even when the service worker holds a saved answer for them, so the worker never gets to answer",
   );
 }
 
@@ -130,6 +130,10 @@ test("the production build serves an installable app: a manifest with its icons,
   expect(await worker.text()).toContain(entry);
 
   await page.goto("/sign-in");
+  await expect(page.locator('link[rel="manifest"]')).toHaveAttribute(
+    "href",
+    "/manifest.webmanifest",
+  );
   await untilControlled(page);
   expect(
     await page.evaluate<boolean>(
@@ -138,13 +142,13 @@ test("the production build serves an installable app: a manifest with its icons,
   ).toBe(true);
 });
 
-test("the browser reads the manifest the sign-in page links to without errors", async ({
+test("the browser parses the manifest the sign-in page links to without errors", async ({
   page,
   browserName,
 }) => {
   test.skip(
     browserName !== "chromium",
-    "Only Chromium reports how it parsed the manifest, through Page.getAppManifest of the Chrome DevTools Protocol",
+    "The browser's own manifest parse diagnostics are read through Page.getAppManifest, and Playwright opens Chrome DevTools Protocol sessions only on Chromium",
   );
   await page.goto("/sign-in");
   const chromium = await page.context().newCDPSession(page);
@@ -159,7 +163,7 @@ test("after one online visit, My tasks and the Inbox open offline with their sav
   context,
   browserName,
 }) => {
-  skipWhereTheWorkerStaysOnline(browserName);
+  skipWhereOfflineBypassesTheWorker(browserName);
   const title = `Pack the tent ${randomBytes(4).toString("hex")}`;
   const reader = await readerHolding(title);
   await signInWithTheWorker(page, reader.credentials);
@@ -189,7 +193,7 @@ test("offline, My tasks > Assigned opens from its saved list, and the tabs that 
   context,
   browserName,
 }) => {
-  skipWhereTheWorkerStaysOnline(browserName);
+  skipWhereOfflineBypassesTheWorker(browserName);
   const title = `Stake the tomatoes ${randomBytes(4).toString("hex")}`;
   const reader = await readerHolding(title);
   await signInWithTheWorker(page, reader.credentials);
@@ -221,7 +225,7 @@ test("a recently opened task page opens offline with its comments", async ({
   context,
   browserName,
 }) => {
-  skipWhereTheWorkerStaysOnline(browserName);
+  skipWhereOfflineBypassesTheWorker(browserName);
   const title = `Fold the map ${randomBytes(4).toString("hex")}`;
   const task = await newTask(title);
   await (await signedInApi(admin)).request(createCommentRoute, {
@@ -269,12 +273,7 @@ test("a comment written offline fails with the offline message, and nothing is s
   expect(timeline.filter((item) => item.kind === "comment")).toEqual([]);
 });
 
-test("signing out clears the person's saved data, so the next visit offline shows none of their tasks", async ({
-  page,
-  context,
-  browserName,
-}) => {
-  skipWhereTheWorkerStaysOnline(browserName);
+async function signOutLeavingNothingOfThePersonSaved(page: Page) {
   const title = `Water the plants ${randomBytes(4).toString("hex")}`;
   const reader = await readerHolding(title);
   await signInWithTheWorker(page, reader.credentials);
@@ -289,6 +288,20 @@ test("signing out clears the person's saved data, so the next visit offline show
   await expect
     .poll(() => savedOutsideTheAppShell(page))
     .toEqual(["/api/v1/instance"]);
+  return title;
+}
+
+test("signing out clears the person's saved data", async ({ page }) => {
+  await signOutLeavingNothingOfThePersonSaved(page);
+});
+
+test("after signing out, the next visit offline shows none of the person's tasks", async ({
+  page,
+  context,
+  browserName,
+}) => {
+  skipWhereOfflineBypassesTheWorker(browserName);
+  const title = await signOutLeavingNothingOfThePersonSaved(page);
 
   await context.setOffline(true);
   await page.goto("/");
@@ -299,20 +312,15 @@ test("signing out clears the person's saved data, so the next visit offline show
   await expect(page.getByText(title)).toHaveCount(0);
 });
 
-test("when a second person's session replaces the first person's, the first person's saved data is cleared before the second person's is saved", async ({
-  page,
-  context,
-  browserName,
-}) => {
-  skipWhereTheWorkerStaysOnline(browserName);
+async function replaceTheFirstPersonsSession(page: Page) {
   const suffix = randomBytes(4).toString("hex");
-  const first = await readerHolding(`Book the ferry ${suffix}`);
-  const second = await readerHolding(`Rent the bikes ${suffix}`);
+  const firstTitle = `Book the ferry ${suffix}`;
+  const secondTitle = `Rent the bikes ${suffix}`;
+  const first = await readerHolding(firstTitle);
+  const second = await readerHolding(secondTitle);
   await signInWithTheWorker(page, first.credentials);
-  await page.getByRole("link", { name: `Book the ferry ${suffix}` }).click();
-  await expect(
-    page.getByRole("heading", { name: `Book the ferry ${suffix}` }),
-  ).toBeVisible();
+  await page.getByRole("link", { name: firstTitle }).click();
+  await expect(page.getByRole("heading", { name: firstTitle })).toBeVisible();
   const firstTaskPath = new URL(page.url()).pathname;
   await expect
     .poll(() => savedOutsideTheAppShell(page))
@@ -329,23 +337,63 @@ test("when a second person's session replaces the first person's, the first pers
     .poll(() => savedOutsideTheAppShell(page))
     .not.toContain(`/api/v1${firstTaskPath}`);
   await page.goto("/");
-  await expect(
-    page.getByRole("link", { name: `Rent the bikes ${suffix}` }),
-  ).toBeVisible();
+  await expect(page.getByRole("link", { name: secondTitle })).toBeVisible();
   await expect
     .poll(() => savedOutsideTheAppShell(page))
     .toEqual(expect.arrayContaining(["/api/v1/me", "/api/v1/tasks"]));
+  return { firstTitle, firstTaskPath, secondTitle };
+}
+
+test("when a second person's session replaces the first person's, the first person's saved data is cleared before the second person's is saved", async ({
+  page,
+}) => {
+  await replaceTheFirstPersonsSession(page);
+});
+
+test("after a second person's session replaced the first person's, the first person's task does not open offline", async ({
+  page,
+  context,
+  browserName,
+}) => {
+  skipWhereOfflineBypassesTheWorker(browserName);
+  const { firstTitle, firstTaskPath, secondTitle } =
+    await replaceTheFirstPersonsSession(page);
 
   await context.setOffline(true);
   await page.reload();
-  await expect(
-    page.getByRole("link", { name: `Rent the bikes ${suffix}` }),
-  ).toBeVisible();
+  await expect(page.getByRole("link", { name: secondTitle })).toBeVisible();
   await page.goto(firstTaskPath);
   await expect(
     page.getByRole("heading", { name: "Something went wrong" }),
   ).toBeVisible();
-  await expect(page.getByText(`Book the ferry ${suffix}`)).toHaveCount(0);
+  await expect(page.getByText(firstTitle)).toHaveCount(0);
+});
+
+test("the worker keeps saving after a sign-in while the browser's push subscription lookup never answers", async ({
+  page,
+  context,
+  browserName,
+}) => {
+  test.skip(
+    browserName !== "chromium",
+    "Making the worker's own push subscription lookup hang needs worker.evaluate, and Playwright exposes service workers only on Chromium",
+  );
+  const title = `Oil the chain ${randomBytes(4).toString("hex")}`;
+  const reader = await readerHolding(title);
+  await page.goto("/sign-in");
+  await untilControlled(page);
+  const worker =
+    context.serviceWorkers()[0] ??
+    (await context.waitForEvent("serviceworker"));
+  await worker.evaluate(
+    "PushManager.prototype.getSubscription = () => new Promise(() => {})",
+  );
+
+  await signIn(page, reader.credentials);
+  await expect(page.getByRole("link", { name: title })).toBeVisible();
+  await expect
+    .poll(() => savedOutsideTheAppShell(page))
+    .toEqual(expect.arrayContaining(["/api/v1/me", "/api/v1/tasks"]));
 });
 
 test("the worker keeps the 50 most recently opened tasks, so reopening the first task keeps it and the 51st drops every saved answer of the task opened longest ago", async ({
@@ -353,7 +401,10 @@ test("the worker keeps the 50 most recently opened tasks, so reopening the first
 }) => {
   const api = await signedInApi(admin);
   const project = await api.request(createProjectRoute, {
-    body: { key: "TRIP", name: "Road trip" },
+    body: {
+      key: `TRIP${randomBytes(3).toString("hex").toUpperCase()}`,
+      name: "Road trip",
+    },
   });
   const refs: string[] = [];
   for (let stop = 1; stop <= 51; stop++) {

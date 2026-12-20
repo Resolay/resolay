@@ -40,7 +40,7 @@ export function fetchFromItsOwnAddress(
 }
 
 export const webkitPushManagerNeverAnswers =
-  "Playwright's WebKit exposes PushManager without a push service: getSubscription() never returns and blocks the page, so every WebKit context removes PushManager and the page reports push as not available";
+  "Playwright's WebKit has PushManager but no push service: a page that calls PushManager.getSubscription(), as the signed-in app does at start, stops answering script evaluation and navigation. Every WebKit context therefore runs without PushManager, and only there can this state be tested";
 
 export const test = base.extend({
   context: async ({ context, browserName }, use) => {
