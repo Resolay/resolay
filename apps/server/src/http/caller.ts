@@ -248,13 +248,14 @@ export function clientInfo(c: Context<AppEnv>): ClientInfo {
 }
 
 export function authorizeSession(c: Context<AppEnv>, scope: Scope) {
-  const auth = authorizeHuman(c, scope);
-  if (!auth.caller) return auth;
-  const { credential } = auth.caller;
-  if (credential.kind !== "session") {
+  const caller = c.get("caller");
+  if (!caller) return { denied: problem(c, "unauthenticated") } as const;
+  if (caller.credential.kind !== "session") {
     return { denied: problem(c, "session-required") } as const;
   }
-  return { ...auth, sessionId: credential.sessionId } as const;
+  const auth = authorizeHuman(c, scope);
+  if (!auth.caller) return auth;
+  return { ...auth, sessionId: caller.credential.sessionId } as const;
 }
 
 export function setSessionCookie(

@@ -456,14 +456,14 @@ describe("a person's authorized applications", () => {
     expect(await oauthRevokes(workspace)).toHaveLength(1);
   });
 
-  test("an agent gets 403 humans-only and a personal access token 403 session-required from listing and revoking, and an OAuth token gets 401", async () => {
+  test("session-only grant routes require a session for agents and personal keys, while a direct OAuth token is unauthenticated", async () => {
     const { workspace, app, mia, coder } = await team();
     const client = await registered(app);
     const tokens = await signedIn(app, mia.credentials, client.client_id);
     const [grant] = await grantsOf(app, mia.credentials);
     if (grant === undefined) throw new Error("The approval is listed");
     const callers = [
-      [await agentToken(workspace, coder), "humans-only"],
+      [await agentToken(workspace, coder), "session-required"],
       [
         await personalToken(workspace, mia.credentials, ["read"]),
         "session-required",

@@ -20,7 +20,7 @@ These administrative actions require a signed-in browser session and answer `403
 - Rotate an agent's client secret with `POST /api/v1/agents/{id}/rotate-secret`.
 - Revoke an agent's access token with `DELETE /api/v1/agents/{id}/tokens/{tokenId}`.
 
-The same session requirement applies to creating or revoking a personal key, opening OAuth consent or listing or revoking authorized applications, starting an identity link or unlinking an identity, changing your own two-factor authentication or regenerating recovery codes, and creating or testing a push subscription. A personal key with the route's required scope gets `403 session-required`.
+The same session requirement applies to creating or revoking a personal key, opening OAuth consent or listing or revoking authorized applications, starting an identity link or unlinking an identity, changing your own two-factor authentication or regenerating recovery codes, and creating or testing a push subscription. Every key gets `403 session-required`.
 
 ## Rate limits
 
