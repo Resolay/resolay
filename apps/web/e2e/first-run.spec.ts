@@ -136,7 +136,7 @@ test("set up the workspace and turn on two-factor authentication for its first a
   ).toBeVisible();
 });
 
-test("the banner leads the break-glass admin to Security & access, and it is gone as soon as two-factor authentication is on", async ({
+test("the break-glass banner disappears when two-factor authentication is enabled and returns on focus after a shell reset", async ({
   page,
 }) => {
   await signIn(page, admin);
@@ -158,8 +158,18 @@ test("the banner leads the break-glass admin to Security & access, and it is gon
     .getByRole("button", { name: "I saved my recovery codes" })
     .click();
   await expect(twoFactor).toContainText("10 recovery codes left");
+  const status = page.waitForResponse(
+    (response) =>
+      new URL(response.url()).pathname === "/api/v1/me/totp" &&
+      response.request().method() === "GET" &&
+      response.ok(),
+  );
   await page.goto("/inbox");
+  expect(await (await status).json()).toMatchObject({ enabled: true });
   await expect(page.getByRole("heading", { name: "Inbox" })).toBeVisible();
   await expect(shown).toHaveCount(0);
   await resetTwoFactorFromTheShell(admin.email);
+  await page.evaluate('window.dispatchEvent(new Event("visibilitychange"))');
+  await expect(shown).toBeVisible();
+  await expect(page).toHaveURL("/inbox");
 });
