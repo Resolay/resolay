@@ -140,20 +140,22 @@ export async function answerNetworkFirst(
   return { response, savable: true };
 }
 
-export async function forgetSavedAnswers({
+export async function forgetSavedAnswers<LiveCache>({
   forgetThePersonsAnswers,
   forgetEveryAnswer,
   unsubscribeFromPush,
+  openTheLiveCache,
 }: {
   forgetThePersonsAnswers: () => Promise<void>;
   forgetEveryAnswer: () => Promise<unknown>;
   unsubscribeFromPush: () => Promise<void>;
-}): Promise<void> {
-  const [forgotten] = await Promise.allSettled([
-    forgetThePersonsAnswers(),
-    unsubscribeFromPush(),
-  ]);
-  if (forgotten.status === "rejected") await forgetEveryAnswer();
+  openTheLiveCache: () => Promise<LiveCache>;
+}): Promise<LiveCache> {
+  void Promise.resolve()
+    .then(unsubscribeFromPush)
+    .catch(() => {});
+  await forgetThePersonsAnswers().catch(() => forgetEveryAnswer());
+  return openTheLiveCache();
 }
 
 export function openTask(

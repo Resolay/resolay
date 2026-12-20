@@ -376,6 +376,7 @@ describe("forgetting the person's saved answers", () => {
         }),
       forgetEveryAnswer: done,
       unsubscribeFromPush: refused("The push service is unreachable"),
+      openTheLiveCache: done,
     });
     let over = false;
     void forgotten.then(() => {
@@ -395,9 +396,66 @@ describe("forgetting the person's saved answers", () => {
         forgetThePersonsAnswers: done,
         forgetEveryAnswer,
         unsubscribeFromPush: refused("The push service is unreachable"),
+        openTheLiveCache: async () => "the live cache",
       }),
-    ).resolves.toBeUndefined();
+    ).resolves.toBe("the live cache");
     expect(forgetEveryAnswer).not.toHaveBeenCalled();
+  });
+
+  test("a push unsubscription that never finishes does not hold it", async () => {
+    await expect(
+      forgetSavedAnswers({
+        forgetThePersonsAnswers: done,
+        forgetEveryAnswer: done,
+        unsubscribeFromPush: () => new Promise<void>(() => {}),
+        openTheLiveCache: async () => "the live cache",
+      }),
+    ).resolves.toBe("the live cache");
+  });
+
+  test("when deleting the person's answers fails, deleting every saved answer starts at once, without waiting for the push unsubscription, and it is not over until that deletion is", async () => {
+    let finishDeletingEverything = () => {};
+    const forgetEveryAnswer = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          finishDeletingEverything = resolve;
+        }),
+    );
+    const forgotten = forgetSavedAnswers({
+      forgetThePersonsAnswers: refused("The cache cannot be read"),
+      forgetEveryAnswer,
+      unsubscribeFromPush: () => new Promise<void>(() => {}),
+      openTheLiveCache: done,
+    });
+    let over = false;
+    void forgotten.then(() => {
+      over = true;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(forgetEveryAnswer).toHaveBeenCalledTimes(1);
+    expect(over).toBe(false);
+    finishDeletingEverything();
+    await forgotten;
+  });
+
+  test("it hands back a cache opened after the forgetting, so a save that follows lands in the live cache and not in a deleted one", async () => {
+    const caches = new Map([["resolay-api", new Map<string, string>()]]);
+    const open = async () => {
+      const live = caches.get("resolay-api") ?? new Map<string, string>();
+      caches.set("resolay-api", live);
+      return live;
+    };
+    const heldBeforeForgetting = await open();
+    const liveCache = await forgetSavedAnswers({
+      forgetThePersonsAnswers: refused("The cache cannot be read"),
+      forgetEveryAnswer: async () => caches.delete("resolay-api"),
+      unsubscribeFromPush: done,
+      openTheLiveCache: open,
+    });
+    liveCache.set("/api/v1/me", "the new person");
+    expect(liveCache).not.toBe(heldBeforeForgetting);
+    expect((await open()).get("/api/v1/me")).toBe("the new person");
+    expect(heldBeforeForgetting.size).toBe(0);
   });
 
   test("when deleting the person's answers fails, every saved answer is deleted, so none is served to the next session", async () => {
@@ -406,6 +464,7 @@ describe("forgetting the person's saved answers", () => {
       forgetThePersonsAnswers: refused("The cache cannot be read"),
       forgetEveryAnswer,
       unsubscribeFromPush: done,
+      openTheLiveCache: done,
     });
     expect(forgetEveryAnswer).toHaveBeenCalledTimes(1);
   });

@@ -208,19 +208,21 @@ async function saveSignedInUser(
   const anotherPerson =
     user.kind !== "human" ||
     (saved !== undefined && (await saved.json()).id !== user.id);
+  let liveCache = cache;
   if (anotherPerson) {
     session += 1;
-    await forgetThePerson(cache);
+    liveCache = await forgetThePerson(cache);
   }
-  if (user.kind === "human") await cache.put(request, response);
+  if (user.kind === "human") await liveCache.put(request, response);
 }
 
-async function forgetThePerson(cache: Cache): Promise<void> {
-  await forgetSavedAnswers({
+function forgetThePerson(cache: Cache): Promise<Cache> {
+  return forgetSavedAnswers({
     forgetThePersonsAnswers: () =>
       forgetWhere(cache, (rule) => rule?.kind !== "public"),
     forgetEveryAnswer: () => caches.delete(apiCacheName),
     unsubscribeFromPush,
+    openTheLiveCache: () => caches.open(apiCacheName),
   });
 }
 
