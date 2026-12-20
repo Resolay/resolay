@@ -99,10 +99,10 @@ export function MyTasksLayout() {
           </>
         }
       />
-      <div className="mt-3 grid items-center gap-x-2 md:grid-cols-[minmax(0,1fr)_auto]">
+      <div className="mt-3 flex flex-wrap items-center gap-x-2">
         <nav
           aria-label="My tasks"
-          className="flex min-h-8 flex-wrap items-center gap-1 px-1 md:max-lg:px-0"
+          className="flex min-h-8 flex-wrap items-center gap-1 px-1 max-md:w-full md:max-lg:gap-0.5 md:max-lg:px-0"
         >
           {myTasksTabs.map(({ tab, label, path }) => (
             <Link
@@ -117,7 +117,7 @@ export function MyTasksLayout() {
           ))}
         </nav>
         <AssignedTab.Provider value={assignedTab}>
-          <div className="contents [&>:last-child]:col-span-full">
+          <div className="contents [&>:last-child]:w-full">
             <Outlet />
           </div>
         </AssignedTab.Provider>
@@ -183,7 +183,7 @@ export function MyTasksList({ view }: { view: MyTasksView }) {
   const options = useDisplayOptions({ viewType: myTasksViews[view].viewType });
   return (
     <>
-      <div className="mt-2 flex flex-wrap items-center justify-end gap-2 px-1 md:mt-0">
+      <div className="ml-auto flex flex-wrap items-center justify-end gap-2 px-1 max-md:mt-2 md:max-lg:px-0">
         {view === "holder" ? <HolderIsMe /> : null}
         <DisplayMenu options={options} />
       </div>

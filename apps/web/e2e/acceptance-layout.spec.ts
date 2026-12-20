@@ -426,6 +426,72 @@ test("My tasks tabs, Holder is me and Display share a row from 768 pixels and ke
   );
 });
 
+test("My tasks keeps all four tabs on one line at 768x600 with a vertical scrollbar", async ({
+  browser,
+}) => {
+  const { api, project } = await workspace();
+  const reader = await newReader(api, project);
+  for (let number = 1; number <= 20; number++) {
+    await api.request(createTaskRoute, {
+      body: {
+        projectId: project.id,
+        title: `Review item ${number}`,
+        assigneeId: reader.user.id,
+      },
+    });
+  }
+  const withScrollbars = await browser.browserType().launch({
+    ignoreDefaultArgs: ["--hide-scrollbars"],
+  });
+  try {
+    const { page } = await openPageAs(
+      withScrollbars,
+      { ...desktop, viewport: { width: 768, height: 600 } },
+      reader.credentials,
+    );
+    await page.goto("/my-tasks/assigned");
+    await page.addStyleTag({
+      content:
+        "html { scrollbar-gutter: stable; } html::-webkit-scrollbar { width: 17px; }",
+    });
+    await expect(
+      page.getByRole("main").getByText("Review item 20"),
+    ).toBeVisible();
+    await expect
+      .poll(() =>
+        page.evaluate(() => {
+          const { clientHeight, clientWidth, scrollHeight } =
+            document.documentElement;
+          return {
+            scrolls: scrollHeight > clientHeight,
+            gutter: window.innerWidth - clientWidth,
+          };
+        }),
+      )
+      .toEqual({ scrolls: true, gutter: 17 });
+    const tabs = page
+      .getByRole("navigation", { name: "My tasks" })
+      .getByRole("link");
+    await expect(tabs).toHaveText([
+      "Assigned",
+      "Created",
+      "Subscribed",
+      "Activity",
+    ]);
+    await expect
+      .poll(() =>
+        tabs.evaluateAll(
+          (links) =>
+            new Set(links.map((link) => link.getBoundingClientRect().top)).size,
+        ),
+      )
+      .toBe(1);
+    await expectNoHorizontalScroll(page, expect);
+  } finally {
+    await withScrollbars.close();
+  }
+});
+
 test("Inbox and My tasks have aligned 16 pixel icons and keep their link names in the sidebar and drawer", async ({
   browser,
 }) => {
@@ -810,6 +876,41 @@ test("the selected task tab has a two pixel accent indicator in the primary colo
       expect(primaries[0], "each theme has its own primary color").not.toEqual(
         primaries[1],
       );
+    },
+  );
+});
+
+test("only the pressed layout button has a two pixel primary indicator, including on hover in both themes", async ({
+  browser,
+}) => {
+  await showScreen(
+    browser,
+    desktop,
+    screen("project-list"),
+    world,
+    async (page) => {
+      const layout = page.getByRole("group", { name: "Layout" });
+      const list = layout.getByRole("button", { name: "List", pressed: true });
+      const board = layout.getByRole("button", {
+        name: "Board",
+        pressed: false,
+      });
+      for (const colorScheme of ["light", "dark"] as const) {
+        await page.emulateMedia({ colorScheme });
+        for (const hovered of [board, list]) {
+          await hovered.hover();
+          await expect(async () => {
+            const accent = await list.evaluate(accentOf);
+            expect(accent.height).toBe("2px");
+            expect(accent.primary[3]).toBe(255);
+            expect(accent.indicator).toEqual(accent.primary);
+            const inactiveContent = await board.evaluate(
+              (element) => getComputedStyle(element, "::before").content,
+            );
+            expect(inactiveContent).toBe("none");
+          }).toPass();
+        }
+      }
     },
   );
 });

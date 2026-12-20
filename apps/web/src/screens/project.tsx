@@ -177,24 +177,17 @@ function ProjectTaskHeader({
               aria-label="Layout"
               className="flex items-center gap-0.5 rounded-md bg-surface ring-1 ring-line ring-inset"
             >
-              {projectLayouts.map(({ value, label }) => {
-                const selected = options.display.layout === value;
-                return (
-                  <Button
-                    key={value}
-                    variant="ghost"
-                    aria-pressed={selected}
-                    className="aria-pressed:bg-tint aria-pressed:text-ink"
-                    onClick={
-                      selected
-                        ? undefined
-                        : () => options.change("layout", value)
-                    }
-                  >
-                    {label}
-                  </Button>
-                );
-              })}
+              {projectLayouts.map(({ value, label }) => (
+                <Button
+                  key={value}
+                  variant="ghost"
+                  aria-pressed={options.display.layout === value}
+                  className="relative aria-pressed:bg-tint aria-pressed:text-ink aria-pressed:before:absolute aria-pressed:before:inset-x-2 aria-pressed:before:bottom-0 aria-pressed:before:h-0.5 aria-pressed:before:bg-primary"
+                  onClick={() => options.change("layout", value)}
+                >
+                  {label}
+                </Button>
+              ))}
             </fieldset>
             <DisplayMenu options={options} />
             <NewTask project={project} />

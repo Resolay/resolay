@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import {
   createProjectRoute,
   createTaskRoute,
+  createViewPreferencesRoute,
   listStatusesRoute,
   listViewPreferencesRoute,
   type Priority,
@@ -263,7 +264,7 @@ test("Tab reaches List and Board in order, Enter and Space switch layouts, and D
   await expect(list).toHaveAttribute("aria-pressed", "true");
   await moveFocusTo(page, "Tab", list);
   await page.keyboard.press("Space");
-  await expect(page).toHaveURL(`${path}?view=list`);
+  await expect(page).toHaveURL(path);
   await page.keyboard.press("Tab");
   await expectFocusShown(page, boardButton);
   await page.keyboard.press("Enter");
@@ -305,6 +306,44 @@ test("Tab reaches List and Board in order, Enter and Space switch layouts, and D
   await expect(boardButton).toHaveAttribute("aria-pressed", "true");
   await expect(board(page)).toBeVisible();
 });
+
+for (const control of ["the Layout switch", "Display"] as const) {
+  test(`reselecting the shown Board in ${control} saves it over List and removes the URL override`, async ({
+    page,
+  }) => {
+    const { api } = await workspace();
+    const project = await newProject(api, "Layout override");
+    const reader = await newReader(api, project);
+    await reader.api.request(createViewPreferencesRoute, {
+      body: {
+        viewType: "allTasks",
+        project: project.key,
+        type: "user",
+        preferences: { layout: "list" },
+      },
+    });
+    const path = `/projects/${project.key}`;
+    await signIn(page, reader.credentials);
+    await page.goto(`${path}?view=board`);
+    await expect(board(page)).toBeVisible();
+    const selection =
+      control === "Display"
+        ? option(await openDisplay(page), "Layout", "Board")
+        : main(page)
+            .getByRole("group", { name: "Layout" })
+            .getByRole("button", { name: "Board", exact: true });
+    await expect(selection).toHaveAttribute(
+      control === "Display" ? "aria-checked" : "aria-pressed",
+      "true",
+    );
+    await selection.click();
+    await expect(page).toHaveURL(path);
+    await expect(board(page)).toBeVisible();
+    await expect
+      .poll(() => personalOptions(reader, "allTasks", project))
+      .toEqual({ layout: "board" });
+  });
+}
 
 test("Set as default gives another member without options of their own the same view, and Reset to default drops a person's own options for the shared default", async ({
   page,
