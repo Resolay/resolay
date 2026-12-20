@@ -1,53 +1,63 @@
-import type { TaskId } from "@resolay/schema";
 import {
   type Edge,
-  pathAlong,
   topologicalOrder,
 } from "../apps/server/src/domain/graph.ts";
+import {
+  blockingCycle,
+  dependencyKey,
+  type Parent,
+  parentKey,
+  tasks,
+  type Vertex,
+  vertices,
+} from "./graph-inputs.ts";
 
-export type Vertex = "alpha" | "beta" | "gamma";
 type Connection = "first" | "second";
-type Link = { from: Vertex; to: Vertex | "none" };
-type Request = Link & { phase: "located" | "accepted" | "refused" };
+type Kind = "blocking" | "parent";
+type Link = { from: Vertex; to: Parent };
 
-export const tasks = {
-  alpha: "00000000-0000-7000-8000-000000000001" as TaskId,
-  beta: "00000000-0000-7000-8000-000000000002" as TaskId,
-  gamma: "00000000-0000-7000-8000-000000000003" as TaskId,
+type Refusal = { problem: string; cycle?: Vertex[] };
+export type DependencyCase =
+  | Refusal
+  | { from: Vertex; to: Vertex; created: boolean };
+export type ParentCase = Refusal | { parent: Parent };
+type Result = DependencyCase | ParentCase;
+type Request = Link & { result: Result | null; existing: boolean };
+type Cases = {
+  dependency: Record<string, DependencyCase>;
+  parent: Record<string, ParentCase>;
 };
+
 const taskIds = Object.values(tasks);
-type Decisions = {
-  dependency: {
-    self: boolean;
-    existing: boolean;
-    cycle: boolean;
-    new: boolean;
-  };
-  parent: { clear: boolean; cycle: boolean; new: boolean };
-};
+const realWrites: Cases = { dependency: {}, parent: {} };
 
-const realDecisions: Decisions | null = null;
-const decisions: Decisions = realDecisions ?? {
-  dependency: { self: false, existing: true, cycle: false, "new": true },
-  parent: { clear: true, cycle: false, "new": true },
+const mutation = {};
+const graphOptions = {
+  onlyGraph: "either" as Kind | "either",
+  lockBlockingGraph: true,
+  lockParentGraph: true,
+  immediateParentOnly: false,
+  wrongParent: false,
+  wrongCreated: false,
+  omitFromOrder: false,
+  ...mutation,
 };
-const vertices = Object.keys(tasks) as Vertex[];
-
-export const graphOptions = { lockBlockingGraph: true };
 
 let refusalMismatch = false;
-let kind: "unselected" | "blocking" | "parent" = "unselected";
+let resultMismatch = false;
+let kind: Kind | "unselected" = "unselected";
 const links: Record<Vertex, Vertex[]> = { alpha: [], beta: [], gamma: [] };
 const pending: Record<Connection, Request | "finished" | null> = {
   first: null,
   second: null,
 };
 
-export const chooseGraph = (
-  graph: "blocking" | "parent",
-  existingLink: boolean,
-) => {
-  if (kind !== "unselected") return;
+export const chooseGraph = (graph: Kind, existingLink: boolean) => {
+  if (
+    kind !== "unselected" ||
+    (graphOptions.onlyGraph !== "either" && graphOptions.onlyGraph !== graph)
+  )
+    return;
   kind = graph;
   if (existingLink) links.alpha = ["beta"];
 };
@@ -55,7 +65,7 @@ export const chooseGraph = (
 export const requestLink = (
   connection: Connection,
   from: Vertex,
-  to: Vertex | "none",
+  to: Parent,
 ) => {
   if (
     kind === "unselected" ||
@@ -64,7 +74,7 @@ export const requestLink = (
     (kind === "blocking" && to === "none")
   )
     return;
-  pending[connection] = { from, to, phase: "located" };
+  pending[connection] = { from, to, result: null, existing: false };
 };
 
 function edges(): Edge[] {
@@ -85,64 +95,109 @@ function reaches(from: Vertex, to: Vertex): boolean {
   return false;
 }
 
-function permitsBlockingLink(from: Vertex, to: Vertex): boolean {
-  if (from === to) return decisions.dependency.self;
-  if (links[from].includes(to)) return decisions.dependency.existing;
-  return pathAlong(edges(), tasks[to], tasks[from]) === null
-    ? decisions.dependency.new
-    : decisions.dependency.cycle;
+function blockingResult(
+  from: Vertex,
+  to: Vertex,
+  existing: boolean,
+): DependencyCase {
+  const cycle =
+    existing || from === to ? null : blockingCycle(edges(), from, to);
+  const blockers = vertices.filter((vertex) => links[vertex].includes(to));
+  const result =
+    realWrites.dependency[dependencyKey(from, to, existing, cycle, blockers)];
+  if (!result) throw new Error("Missing dependency case. Run pnpm formal.");
+  if (graphOptions.wrongCreated && "created" in result && result.created) {
+    return { ...result, created: false };
+  }
+  return result;
 }
 
-function permitsParentLink(from: Vertex, to: Vertex | "none"): boolean {
-  if (to === "none") return decisions.parent.clear;
+function parentResult(from: Vertex, to: Parent): ParentCase {
   const line: Vertex[] = [];
-  for (
-    let next: Vertex | undefined = to;
-    next !== undefined;
-    next = links[next][0]
-  ) {
+  for (let next = to; next !== "none"; next = links[next][0] ?? "none") {
     if (line.includes(next)) break;
     line.push(next);
   }
-  return line.includes(from) ? decisions.parent.cycle : decisions.parent.new;
+  const ancestors =
+    graphOptions.immediateParentOnly && line.length === 3
+      ? line.slice(0, 2)
+      : line;
+  const current = links[from][0] ?? "none";
+  const result = realWrites.parent[parentKey(from, to, current, ancestors)];
+  if (!result) throw new Error("Missing parent case. Run pnpm formal.");
+  if (
+    graphOptions.wrongParent &&
+    "parent" in result &&
+    result.parent !== current
+  ) {
+    return { parent: current };
+  }
+  return result;
 }
 
 export const checkLink = (connection: Connection) => {
   const request = pending[connection];
-  if (!request || request === "finished" || request.phase !== "located") return;
+  if (!request || request === "finished" || request.result) return;
   const other = pending[connection === "first" ? "second" : "first"];
-  if (
-    (kind === "parent" || graphOptions.lockBlockingGraph) &&
-    other &&
-    other !== "finished" &&
-    other.phase !== "located"
-  )
-    return;
+  const locked =
+    kind === "parent"
+      ? graphOptions.lockParentGraph
+      : graphOptions.lockBlockingGraph;
+  if (locked && other && other !== "finished" && other.result) return;
   const { from, to } = request;
-  const allowed =
-    kind === "parent"
-      ? permitsParentLink(from, to)
-      : to !== "none" && permitsBlockingLink(from, to);
+  const existing = to !== "none" && links[from].includes(to);
   const expected =
+    to === "none"
+      ? null
+      : from === to || (!existing && reaches(to, from))
+        ? kind === "parent"
+          ? "task-tree-cycle"
+          : from === to
+            ? "dependency-on-itself"
+            : "dependency-cycle"
+        : null;
+  if (kind === "blocking" && to === "none")
+    throw new Error("Missing blocker endpoint");
+  const result =
     kind === "parent"
-      ? to === "none" || (from !== to && !reaches(to, from))
-      : to !== "none" &&
-        from !== to &&
-        (links[from].includes(to) || !reaches(to, from));
-  refusalMismatch ||= allowed !== expected;
-  request.phase = allowed ? "accepted" : "refused";
+      ? parentResult(from, to)
+      : blockingResult(from, to as Vertex, existing);
+  refusalMismatch ||=
+    ("problem" in result ? result.problem : null) !== expected;
+  if ("cycle" in result && result.cycle) {
+    const cycle = result.cycle;
+    refusalMismatch ||=
+      cycle[0] !== from ||
+      cycle[1] !== to ||
+      cycle.at(-1) !== from ||
+      new Set(cycle.slice(1)).size !== cycle.length - 1 ||
+      cycle
+        .slice(1, -1)
+        .some(
+          (vertex, index) =>
+            !links[vertex].includes(cycle[index + 2] as Vertex),
+        );
+  } else if (expected === "dependency-cycle") {
+    refusalMismatch = true;
+  }
+  request.existing = existing;
+  request.result = result;
 };
 
 export const commitLink = (connection: Connection) => {
   const request = pending[connection];
-  if (!request || request === "finished" || request.phase === "located") return;
-  const { from, to } = request;
-  if (request.phase === "accepted") {
-    if (kind === "parent") {
-      links[from] = to === "none" ? [] : [to];
-    } else if (to !== "none" && !links[from].includes(to)) {
-      links[from] = [...links[from], to].sort();
+  if (!request || request === "finished" || !request.result) return;
+  const { from, to, existing, result } = request;
+  if ("parent" in result) {
+    links[from] = result.parent === "none" ? [] : [result.parent];
+    resultMismatch ||= result.parent !== to;
+  }
+  if ("created" in result) {
+    if (result.created && !links[result.from].includes(result.to)) {
+      links[result.from] = [...links[result.from], result.to].sort();
     }
+    resultMismatch ||=
+      result.from !== from || result.to !== to || result.created === existing;
   }
   pending[connection] = "finished";
 };
@@ -155,12 +210,15 @@ export const blockingGraphAcyclic = () => kind !== "blocking" || acyclic();
 
 export const linkRefusalsMatchGraph = () => !refusalMismatch;
 
+export const linkWritesMatchRequest = () => !resultMismatch;
+
 export const parentGraphAcyclic = () => kind !== "parent" || acyclic();
 
 export const topologicalOrderCoversTasks = () => {
   if (!acyclic()) return true;
   const graph = edges();
   const order = topologicalOrder(taskIds, graph);
+  if (graphOptions.omitFromOrder && graph.length > 1) order.pop();
   return (
     order.length === taskIds.length &&
     taskIds.every((id) => order.includes(id)) &&

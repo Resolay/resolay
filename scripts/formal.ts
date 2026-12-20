@@ -8,56 +8,396 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { registerHooks } from "node:module";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { basename, join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { stripVTControlCharacters } from "node:util";
-import type {
-  ActorId,
-  CommentId,
-  DependencyId,
-  Handle,
-  ProjectId,
-  StatusId,
-  Task,
-  TaskChangeId,
-  TaskId,
-  TaskIdentifier,
-} from "@resolay/schema";
-import type {
-  TaskContext,
-  TaskPatch,
-  TaskWrite,
-} from "../apps/server/src/domain/tasks.ts";
-import type { Actor, Operation, PatchCase } from "../formal/handoff.tla.ts";
+import { domainCases } from "./formal-projections.ts";
 
-type Expected =
+type Inventory = { actions: readonly string[]; invariants: readonly string[] };
+type Expected = { inventory: Inventory } & (
   | { minimumStates: number }
-  | { status: number; invariant: string };
+  | {
+      model: keyof typeof inventory;
+      status: number;
+      invariant: string;
+      trace: readonly string[];
+    }
+);
 
-const checks = {
-  "formal/handoff.tla.ts": { minimumStates: 5000 },
-  "formal/event-log.tla.ts": { minimumStates: 1000 },
-  "formal/graph.tla.ts": { minimumStates: 900 },
-  "formal/inbox.tla.ts": { minimumStates: 3000 },
-  "formal/mutants/handoff-keep-delegate.tla.ts": {
-    status: 12,
-    invariant: "delegateDiffersFromAssignee",
+function mutant(
+  model: keyof typeof inventory,
+  invariant: string,
+  trace: string[],
+): Expected {
+  return { model, inventory: inventory[model], status: 12, invariant, trace };
+}
+const inventory = {
+  handoff: {
+    actions: [
+      "requestPatch",
+      "lockPatchMembers",
+      "lockTaskForPatch",
+      "commitPatch",
+      "beginDeparture",
+      "commitDeparture",
+    ],
+    invariants: [
+      "holderMatchesAssignment",
+      "delegateDiffersFromAssignee",
+      "departedDelegateCleared",
+      "assignmentEventsMatchChanges",
+      "handoffNoteRequiresChange",
+      "patchResultMatchesRequest",
+    ],
   },
-  "formal/mutants/event-log-no-head-lock.tla.ts": {
-    status: 12,
-    invariant: "gaplessCommitOrder",
+  "event-log": {
+    actions: [
+      "beginWrite",
+      "allocateSeq",
+      "insertEvents",
+      "commitWrite",
+      "rollbackWrite",
+      "beginPoll",
+      "finishPoll",
+      "beginFanOut",
+      "commitFanOut",
+      "rollbackFanOut",
+      "startDeliverySearch",
+      "claimDelivery",
+      "sendDelivery",
+      "receiveResponse",
+      "expireClaim",
+      "makeRetryDue",
+      "recordDelivery",
+    ],
+    invariants: [
+      "gaplessCommitOrder",
+      "pollingReadsEachEligibleEventOnce",
+      "noCommittedEventLost",
+      "predecessorsMatchCommittedEvents",
+      "staleOutcomePreservesCurrentClaim",
+      "failedDeliveryReturnsToRetry",
+      "acknowledgedDeliveryIsRecorded",
+      "retryKeepsEventIdentity",
+      "deliveredOnlyWithRetry",
+    ],
   },
-  "formal/mutants/graph-no-advisory-lock.tla.ts": {
-    status: 12,
-    invariant: "blockingGraphAcyclic",
+  graph: {
+    actions: ["chooseGraph", "requestLink", "checkLink", "commitLink"],
+    invariants: [
+      "blockingGraphAcyclic",
+      "parentGraphAcyclic",
+      "linkRefusalsMatchGraph",
+      "linkWritesMatchRequest",
+      "topologicalOrderCoversTasks",
+    ],
   },
-  "formal/mutants/inbox-unbounded-read.tla.ts": {
-    status: 12,
-    invariant: "newArrivalsStayUnread",
+  inbox: {
+    actions: [
+      "appendEvent",
+      "beginNotificationFanOut",
+      "commitNotificationFanOut",
+      "viewInbox",
+      "resolveNotificationId",
+      "applyInboxChange",
+      "expireSnoozes",
+    ],
+    invariants: [
+      "newArrivalsStayUnread",
+      "readAllLeavesSnoozedGroups",
+      "readMatchesView",
+      "snoozeMatchesView",
+      "viewUsesNewestShown",
+      "unreadCountMatchesRows",
+      "newestNotificationPerTask",
+      "snoozedGroupsFollowAwakeRows",
+    ],
   },
-} satisfies Record<string, Expected>;
+} satisfies Record<string, Inventory>;
+
+const checks: Record<string, Expected> = {
+  "formal/handoff.tla.ts": {
+    inventory: inventory.handoff,
+    minimumStates: 5000,
+  },
+  "formal/event-log.tla.ts": {
+    inventory: inventory["event-log"],
+    minimumStates: 1000,
+  },
+  "formal/graph.tla.ts": { inventory: inventory.graph, minimumStates: 900 },
+  "formal/inbox.tla.ts": { inventory: inventory.inbox, minimumStates: 3000 },
+  "formal/mutants/handoff-keep-delegate.tla.ts": mutant(
+    "handoff",
+    "delegateDiffersFromAssignee",
+    [
+      "requestPatch",
+      "lockPatchMembers",
+      "lockTaskForPatch",
+      "commitPatch",
+      "commitPatch",
+    ],
+  ),
+  "formal/mutants/handoff-wrong-holder.tla.ts": mutant(
+    "handoff",
+    "holderMatchesAssignment",
+    ["requestPatch", "lockPatchMembers", "lockTaskForPatch", "commitPatch"],
+  ),
+  "formal/mutants/handoff-skip-departure.tla.ts": mutant(
+    "handoff",
+    "departedDelegateCleared",
+    ["commitPatch", "commitDeparture"],
+  ),
+  "formal/mutants/handoff-drop-note.tla.ts": mutant(
+    "handoff",
+    "handoffNoteRequiresChange",
+    ["requestPatch", "lockPatchMembers", "lockTaskForPatch", "commitPatch"],
+  ),
+  "formal/mutants/handoff-wrong-assignment.tla.ts": mutant(
+    "handoff",
+    "patchResultMatchesRequest",
+    ["requestPatch", "lockPatchMembers", "lockTaskForPatch", "commitPatch"],
+  ),
+  "formal/mutants/handoff-drop-embedded-handoff.tla.ts": mutant(
+    "handoff",
+    "assignmentEventsMatchChanges",
+    ["requestPatch", "lockPatchMembers", "lockTaskForPatch", "commitPatch"],
+  ),
+  "formal/mutants/handoff-wrong-deactivation-message.tla.ts": mutant(
+    "handoff",
+    "assignmentEventsMatchChanges",
+    ["commitPatch", "commitDeparture"],
+  ),
+  "formal/mutants/event-log-no-head-lock.tla.ts": mutant(
+    "event-log",
+    "gaplessCommitOrder",
+    ["allocateSeq", "allocateSeq", "insertEvents", "commitWrite"],
+  ),
+  "formal/mutants/event-log-poll-full-page-head.tla.ts": mutant(
+    "event-log",
+    "pollingReadsEachEligibleEventOnce",
+    ["commitWrite", "beginPoll", "finishPoll"],
+  ),
+  "formal/mutants/event-log-drop-delivery.tla.ts": mutant(
+    "event-log",
+    "noCommittedEventLost",
+    ["beginFanOut", "commitFanOut"],
+  ),
+  "formal/mutants/event-log-scan-predecessor.tla.ts": mutant(
+    "event-log",
+    "predecessorsMatchCommittedEvents",
+    ["beginFanOut", "commitFanOut", "beginFanOut", "commitFanOut"],
+  ),
+  "formal/mutants/event-log-stale-record.tla.ts": mutant(
+    "event-log",
+    "staleOutcomePreservesCurrentClaim",
+    [
+      "startDeliverySearch",
+      "beginFanOut",
+      "commitFanOut",
+      "claimDelivery",
+      "sendDelivery",
+      "expireClaim",
+      "claimDelivery",
+      "sendDelivery",
+      "recordDelivery",
+    ],
+  ),
+  "formal/mutants/event-log-no-receipt.tla.ts": mutant(
+    "event-log",
+    "acknowledgedDeliveryIsRecorded",
+    [
+      "startDeliverySearch",
+      "beginFanOut",
+      "commitFanOut",
+      "claimDelivery",
+      "sendDelivery",
+      "receiveResponse",
+      "recordDelivery",
+    ],
+  ),
+  "formal/mutants/event-log-drop-observation.tla.ts": mutant(
+    "event-log",
+    "acknowledgedDeliveryIsRecorded",
+    ["commitFanOut", "claimDelivery", "sendDelivery", "receiveResponse"],
+  ),
+  "formal/mutants/event-log-no-predecessor-header.tla.ts": mutant(
+    "event-log",
+    "predecessorsMatchCommittedEvents",
+    ["commitFanOut", "commitFanOut", "claimDelivery", "sendDelivery"],
+  ),
+  "formal/mutants/event-log-failed-stays-claimed.tla.ts": mutant(
+    "event-log",
+    "failedDeliveryReturnsToRetry",
+    [
+      "startDeliverySearch",
+      "beginFanOut",
+      "commitFanOut",
+      "claimDelivery",
+      "sendDelivery",
+      "receiveResponse",
+      "recordDelivery",
+    ],
+  ),
+  "formal/mutants/event-log-ignore-failure.tla.ts": mutant(
+    "event-log",
+    "failedDeliveryReturnsToRetry",
+    [
+      "startDeliverySearch",
+      "beginFanOut",
+      "commitFanOut",
+      "claimDelivery",
+      "sendDelivery",
+      "receiveResponse",
+      "recordDelivery",
+    ],
+  ),
+  "formal/mutants/event-log-retry-changes-id.tla.ts": mutant(
+    "event-log",
+    "retryKeepsEventIdentity",
+    [
+      "startDeliverySearch",
+      "claimDelivery",
+      "sendDelivery",
+      "receiveResponse",
+      "recordDelivery",
+      "makeRetryDue",
+      "claimDelivery",
+      "sendDelivery",
+    ],
+  ),
+  "formal/mutants/event-log-send-twice.tla.ts": mutant(
+    "event-log",
+    "deliveredOnlyWithRetry",
+    [
+      "startDeliverySearch",
+      "beginFanOut",
+      "commitFanOut",
+      "claimDelivery",
+      "sendDelivery",
+      "sendDelivery",
+    ],
+  ),
+  "formal/mutants/graph-no-advisory-lock.tla.ts": mutant(
+    "graph",
+    "blockingGraphAcyclic",
+    [
+      "chooseGraph",
+      "requestLink",
+      "checkLink",
+      "checkLink",
+      "commitLink",
+      "commitLink",
+    ],
+  ),
+  "formal/mutants/graph-no-parent-lock.tla.ts": mutant(
+    "graph",
+    "parentGraphAcyclic",
+    [
+      "chooseGraph",
+      "requestLink",
+      "checkLink",
+      "checkLink",
+      "commitLink",
+      "commitLink",
+    ],
+  ),
+  "formal/mutants/graph-immediate-parent-only.tla.ts": mutant(
+    "graph",
+    "linkRefusalsMatchGraph",
+    ["chooseGraph", "requestLink", "checkLink", "commitLink", "checkLink"],
+  ),
+  "formal/mutants/graph-wrong-parent.tla.ts": mutant(
+    "graph",
+    "linkWritesMatchRequest",
+    ["chooseGraph", "requestLink", "checkLink", "commitLink"],
+  ),
+  "formal/mutants/graph-wrong-created.tla.ts": mutant(
+    "graph",
+    "linkWritesMatchRequest",
+    ["chooseGraph", "requestLink", "checkLink", "commitLink"],
+  ),
+  "formal/mutants/graph-omit-task-from-order.tla.ts": mutant(
+    "graph",
+    "topologicalOrderCoversTasks",
+    ["chooseGraph", "requestLink", "checkLink", "commitLink"],
+  ),
+  "formal/mutants/inbox-unbounded-read.tla.ts": mutant(
+    "inbox",
+    "newArrivalsStayUnread",
+    [
+      "commitNotificationFanOut",
+      "viewInbox",
+      "commitNotificationFanOut",
+      "applyInboxChange",
+    ],
+  ),
+  "formal/mutants/inbox-latest-lookup.tla.ts": mutant(
+    "inbox",
+    "newArrivalsStayUnread",
+    [
+      "commitNotificationFanOut",
+      "viewInbox",
+      "commitNotificationFanOut",
+      "resolveNotificationId",
+      "applyInboxChange",
+    ],
+  ),
+  "formal/mutants/inbox-no-op-read.tla.ts": mutant("inbox", "readMatchesView", [
+    "commitNotificationFanOut",
+    "viewInbox",
+    "resolveNotificationId",
+    "applyInboxChange",
+  ]),
+  "formal/mutants/inbox-unbounded-snooze.tla.ts": mutant(
+    "inbox",
+    "snoozeMatchesView",
+    [
+      "commitNotificationFanOut",
+      "viewInbox",
+      "commitNotificationFanOut",
+      "applyInboxChange",
+    ],
+  ),
+  "formal/mutants/inbox-oldest-view.tla.ts": mutant(
+    "inbox",
+    "viewUsesNewestShown",
+    ["commitNotificationFanOut", "viewInbox"],
+  ),
+  "formal/mutants/inbox-read-hidden.tla.ts": mutant(
+    "inbox",
+    "readAllLeavesSnoozedGroups",
+    [
+      "commitNotificationFanOut",
+      "viewInbox",
+      "resolveNotificationId",
+      "applyInboxChange",
+      "viewInbox",
+      "resolveNotificationId",
+      "applyInboxChange",
+    ],
+  ),
+  "formal/mutants/inbox-omit-badge.tla.ts": mutant(
+    "inbox",
+    "unreadCountMatchesRows",
+    ["beginNotificationFanOut", "commitNotificationFanOut"],
+  ),
+  "formal/mutants/inbox-oldest-group.tla.ts": mutant(
+    "inbox",
+    "newestNotificationPerTask",
+    ["beginNotificationFanOut", "commitNotificationFanOut"],
+  ),
+  "formal/mutants/inbox-show-hidden.tla.ts": mutant(
+    "inbox",
+    "snoozedGroupsFollowAwakeRows",
+    [
+      "commitNotificationFanOut",
+      "viewInbox",
+      "resolveNotificationId",
+      "applyInboxChange",
+    ],
+  ),
+};
 
 type CheckerResult = {
   status: number | null;
@@ -68,32 +408,108 @@ type CheckerResult = {
 const timeoutMs = 180_000;
 const stateLine =
   /^([\d,]+) states generated, ([\d,]+) distinct states found, ([\d,]+) states left on queue\.$/m;
+const realmPreparation =
+  /^tla-ts prepares JS\.tla for this Node's realm(?: on Node \d+\.\d+\.\d+, which takes several seconds; the prebuilt runtime holds another realm)?$/;
 const skippedOrUnsupported =
-  /^(?:\s*(?:warning\b|tla-ts\b)|.*\b(?:skipped|skipping|unsupported)\b)/im;
+  /^(?:\s*(?:warning\b|tla-ts\b)|.*\b(?:skipped|skipping|unsupported)\b)/i;
 
 function stateCount(count: string | undefined): number | null {
   return count === undefined ? null : Number(count.replaceAll(",", ""));
 }
 
+function inventoryFailure(
+  expected: Inventory,
+  output: string,
+): string | undefined {
+  const frame =
+    /^---- MODULE Frame ----\r?\n([\s\S]*?)^====\r?\n([\s\S]*?)(?=^TLC2 |^Checking |^tla-ts |(?![\s\S]))/m.exec(
+      output,
+    );
+  const next = /^Next ==([^\r\n]*(?:\r?\n[ \t]+[^\r\n]*)*)/m.exec(
+    frame?.[1] ?? "",
+  )?.[1];
+  if (next === undefined || !frame?.[2]?.includes("SPECIFICATION Spec")) {
+    return "checker frame is missing or unreadable";
+  }
+  const actions = next
+    .trim()
+    .split(/\r?\n/)
+    .flatMap((line) => {
+      const name = /(?:^|:\s*)([A-Za-z_]\w*)(?:\(.*\))?$/.exec(
+        line.trim().replace(/^\\\/\s*/, ""),
+      )?.[1];
+      return name && name !== "FALSE" ? [name] : [];
+    });
+  const invariants =
+    /^INVARIANTS?\s*\r?\n((?:[ \t]+\w+[ \t]*(?:\r?\n|$))*)/m
+      .exec(frame[2])?.[1]
+      ?.trim()
+      .split(/\s+/)
+      .filter(Boolean) ?? [];
+  for (const [category, actual] of [
+    ["actions", actions],
+    ["invariants", invariants],
+  ] as const) {
+    const wanted = expected[category];
+    const missing = wanted.filter((name) => !actual.includes(name));
+    const unexpected = actual.filter(
+      (name, index) => !wanted.includes(name) || actual.indexOf(name) !== index,
+    );
+    if (missing.length || unexpected.length) {
+      return `checker ${category} differ (missing ${missing.join(", ") || "none"}; unexpected ${unexpected.join(", ") || "none"})`;
+    }
+  }
+  return undefined;
+}
+
 export function classifyCheck(expected: Expected, run: CheckerResult) {
   const output = stripVTControlCharacters(run.output);
+  const lines = output.split(/\r?\n/);
   const states = stateLine.exec(output);
   const distinct = stateCount(states?.[2]);
+  const actions = [
+    ...output.matchAll(/^State \d+: <([A-Za-z_]\w*)(?=\(| line |>|\s)/gm),
+  ]
+    .map((match) => match[1])
+    .filter((name) => name !== "Initial");
+  const frameFailure = inventoryFailure(expected.inventory, output);
   let failure: string | undefined;
   let result = "PASS";
   if (run.error?.code === "ETIMEDOUT") {
     failure = "timed out";
   } else if (run.error) {
     failure = run.error.message;
-  } else if (skippedOrUnsupported.test(output)) {
+  } else if (
+    lines.some(
+      (line) => skippedOrUnsupported.test(line) && !realmPreparation.test(line),
+    )
+  ) {
     failure = "checker reported an export or support issue";
+  } else if (frameFailure) {
+    failure = frameFailure;
   } else if ("invariant" in expected) {
-    const violation = `Error: Invariant ${expected.invariant} is violated.`;
+    const violations = [
+      ...output.matchAll(
+        /^(?:Error: )?Invariant (\S+) is violated(?:\.| by the initial state:)\r?$/gm,
+      ),
+    ].map((match) => match[1]);
+    let matched = 0;
+    for (const action of actions) {
+      if (expected.trace[matched] === action) matched += 1;
+    }
     if (
       run.status !== expected.status ||
-      !output.split(/\r?\n/).includes(violation)
+      violations.length !== 1 ||
+      violations[0] !== expected.invariant
     ) {
-      failure = `expected exit ${expected.status} and ${expected.invariant}, got exit ${run.status}`;
+      failure = `expected exit ${expected.status} and only ${expected.invariant}, got exit ${run.status} with ${violations.join(", ") || "no violation"}`;
+    } else if (
+      distinct === null ||
+      distinct < 3 ||
+      actions.length < 2 ||
+      matched !== expected.trace.length
+    ) {
+      failure = `expected a nontrivial trace containing ${expected.trace.join(" → ")}`;
     } else {
       result = `REJECTED (exit ${run.status}, ${expected.invariant})`;
     }
@@ -107,292 +523,88 @@ export function classifyCheck(expected: Expected, run: CheckerResult) {
   } else if (distinct === null || distinct < expected.minimumStates) {
     failure = `expected at least ${expected.minimumStates} distinct states`;
   }
-  return { distinct, result, failure };
+  return { distinct, result, failure, actions };
 }
 
-const actorIds = [
-  null,
-  "00000000-0000-7000-8000-000000000011" as ActorId,
-  "00000000-0000-7000-8000-000000000012" as ActorId,
-] as const;
-const human = { id: actorIds[1], kind: "human" } as const;
-const system = {
-  id: "00000000-0000-7000-8000-000000000013" as ActorId,
-  kind: "system",
-} as const;
-const projectId = "00000000-0000-7000-8000-000000000014" as ProjectId;
-
-function actorNumber(id: ActorId | null): Actor {
-  if (id === null) return 0;
-  if (id === actorIds[1]) return 1;
-  if (id === actorIds[2]) return 2;
-  throw new Error(`Unexpected actor ${id}`);
+function entryPath(file: string): string {
+  return `formal/${basename(file)}`;
 }
 
-async function domainCases() {
-  const hook = registerHooks({
-    resolve(specifier, context, resolve) {
-      if (specifier !== "@resolay/schema") return resolve(specifier, context);
-      return resolve(specifier, {
-        ...context,
-        conditions: [...context.conditions, "@resolay/source"],
-      });
-    },
-  });
-  try {
-    const [
-      { applyTaskPatch, departurePatch, noGraph },
-      { addDependency },
-      { tasks },
-      { targets },
-    ] = await Promise.all([
-      import("../apps/server/src/domain/tasks.ts"),
-      import("../apps/server/src/domain/dependencies.ts"),
-      import("../formal/graph.tla.ts"),
-      import("../formal/handoff.tla.ts"),
-    ]);
-
-    const context: TaskContext = {
-      statuses: [
-        {
-          id: "00000000-0000-7000-8000-000000000015" as StatusId,
-          projectId,
-          name: "Backlog",
-          type: "backlog",
-        },
-      ],
-      labels: new Map(),
-      actors: new Map([
-        [
-          actorIds[1],
-          { ...human, handle: "ada" as Handle, displayName: "Ada" },
-        ],
-        [
-          actorIds[2],
-          {
-            id: actorIds[2],
-            kind: "human",
-            handle: "bob" as Handle,
-            displayName: "Bob",
-          },
-        ],
-      ]),
-      handoffMentions: [],
-      newDescriptionMentions: [],
-      graph: noGraph,
-      at: "2026-01-01T00:00:00.000Z",
-      ids: {
-        change: "00000000-0000-7000-8000-000000000016" as TaskChangeId,
-        comment: "00000000-0000-7000-8000-000000000017" as CommentId,
-      },
-    };
-    const createTask = (id: TaskId, number: number) => {
-      const write = applyTaskPatch(
-        {
-          kind: "create",
-          seed: {
-            id,
-            projectId,
-            creatorId: human.id,
-            number,
-            identifier: `MODEL-${number}` as TaskIdentifier,
-          },
-        },
-        { title: "Model task" },
-        human,
-        new Set(),
-        context,
-      );
-      if ("problem" in write) throw new Error(write.problem);
-      return write.task;
-    };
-    const alpha = createTask(tasks.alpha, 1);
-    const beta = createTask(tasks.beta, 2);
-
-    const patches: Record<Operation, TaskPatch> = {
-      "assign-ada": { assigneeId: actorIds[1] },
-      "assign-bob": { assigneeId: actorIds[2] },
-      "clear-assignee": { assigneeId: null },
-      "delegate-ada": { delegateId: actorIds[1] },
-      "delegate-bob": { delegateId: actorIds[2] },
-      "clear-delegate": { delegateId: null },
-      "hand-back": { delegateId: null, handoffNote: "Back to you." },
-      left: departurePatch("left", "bob"),
-      deactivated: departurePatch("deactivated", "bob"),
-    };
-    const taskWrites: Record<string, PatchCase> = {};
-    for (const assignee of [0, 1, 2] as const) {
-      for (const delegate of [0, 1, 2] as const) {
-        for (const operation of Object.keys(patches) as Operation[]) {
-          const patch = patches[operation];
-          const departure = operation === "left" || operation === "deactivated";
-          const target = departure ? 0 : targets[operation];
-          for (const member of new Set<Actor>([0, target])) {
-            const task = {
-              ...alpha,
-              assigneeId: actorIds[assignee],
-              delegateId: actorIds[delegate],
-              holderId: actorIds[delegate] ?? actorIds[assignee],
-            };
-            const write = applyTaskPatch(
-              { kind: "update", task },
-              patch,
-              departure ? system : human,
-              new Set(member ? [actorIds[member]] : []),
-              context,
-            );
-            const key = `${assignee}/${delegate}/${operation}/${member}`;
-            taskWrites[key] =
-              "problem" in write
-                ? { problem: write.problem }
-                : projectWrite(task, patch, write);
-          }
-        }
-      }
-    }
-    const draft = {
-      id: "00000000-0000-7000-8000-000000000018" as DependencyId,
-      at: context.at,
-    };
-    const existing = {
-      id: draft.id,
-      blockerId: alpha.id,
-      blockedId: beta.id,
-      createdById: human.id,
-      createdAt: draft.at,
-    };
-    const blocker = { ...alpha, statusType: "backlog" } as const;
-    const self = { task: alpha, statusType: "backlog", blockers: [] } as const;
-    const other = { task: beta, statusType: "backlog", blockers: [] } as const;
-    const cycle = [alpha.identifier, beta.identifier, alpha.identifier];
-    const parentAllows = (parentId: TaskId | null, parentLine: TaskId[]) =>
-      !(
-        "problem" in
-        applyTaskPatch(
-          { kind: "update", task: { ...alpha, parentId: beta.id } },
-          { parentId },
-          human,
-          new Set(),
-          { ...context, graph: { ...noGraph, parentLine } },
-        )
-      );
-    return {
-      taskWrites,
-      graph: {
-        dependency: {
-          self: !(
-            "problem" in addDependency(blocker, self, null, null, draft, human)
-          ),
-          existing: !(
-            "problem" in
-            addDependency(blocker, other, existing, null, draft, human)
-          ),
-          cycle: !(
-            "problem" in
-            addDependency(blocker, other, null, cycle, draft, human)
-          ),
-          new: !(
-            "problem" in addDependency(blocker, other, null, null, draft, human)
-          ),
-        },
-        parent: {
-          clear: parentAllows(null, []),
-          cycle: parentAllows(beta.id, [beta.id, alpha.id]),
-          new: parentAllows(tasks.gamma, [tasks.gamma]),
-        },
-      },
-    };
-  } finally {
-    hook.deregister();
-  }
-}
-
-function projectWrite(
-  before: Task,
-  patch: TaskPatch,
-  write: TaskWrite,
-): PatchCase {
-  const { task, change, handoff, events } = write;
-  const assignmentReferencesMatch = events.every((event) => {
-    if (event.type === "task.assigned") {
-      return (
-        (event.data.assignee.previous?.id ?? null) === before.assigneeId &&
-        (event.data.assignee.current?.id ?? null) === task.assigneeId &&
-        (event.data.delegate?.id ?? null) === task.delegateId
-      );
-    }
-    if (event.type === "task.delegated") {
-      return (
-        (event.data.delegate.previous?.id ?? null) === before.delegateId &&
-        (event.data.delegate.current?.id ?? null) === task.delegateId &&
-        (event.data.assignee?.id ?? null) === task.assigneeId
-      );
-    }
-    return true;
-  });
-  return {
-    assignment: {
-      assignee: actorNumber(task.assigneeId),
-      delegate: actorNumber(task.delegateId),
-      holder: actorNumber(task.holderId),
-    },
-    relay: change?.relay ?? false,
-    events: events.map((event) => event.type),
-    assignmentReferencesMatch,
-    hasNote: handoff !== null,
-    noteMatches:
-      handoff !== null &&
-      handoff.body === patch.handoffNote &&
-      handoff.changeId === change?.id &&
-      events.some(
-        (event) =>
-          event.type === "comment.created" &&
-          event.data.object.id === handoff.id &&
-          event.data.object.type === "handoff" &&
-          event.data.object.body === handoff.body,
-      ),
-  };
+function fillDeclaration(
+  source: string,
+  marker: string,
+  declaration: string,
+  value: object,
+): string {
+  if (source.split(marker).length !== 2)
+    throw new Error(`Missing model declaration: ${marker}`);
+  return source.replace(
+    marker,
+    () => `${declaration} ${JSON.stringify(value)};`,
+  );
 }
 
 async function stageModels(
   root: string,
   cwd: string,
-  files: string[],
-): Promise<void> {
+  entries: [string, Expected][],
+): Promise<unknown[]> {
   const cases = await domainCases();
   const projections = {
     "formal/handoff.tla.ts": {
+      marker: "const taskWrites: Record<string, PatchCase> = {};",
       declaration: "const taskWrites: Record<string, PatchCase> =",
-      placeholder: "{}",
       value: cases.taskWrites,
     },
     "formal/graph.tla.ts": {
-      declaration: "const realDecisions: Decisions | null =",
-      placeholder: "null",
+      marker: "const realWrites: Cases = { dependency: {}, parent: {} };",
+      declaration: "const realWrites: Cases =",
       value: cases.graph,
     },
   } as const;
-  mkdirSync(join(cwd, "formal", "mutants"), { recursive: true });
+  mkdirSync(join(cwd, "formal"));
   symlinkSync(join(root, "apps"), join(cwd, "apps"), "dir");
   writeFileSync(join(cwd, "package.json"), '{"type":"module"}');
-  for (const file of files) {
-    let source = readFileSync(join(root, file), "utf8");
-    const projection = projections[file as keyof typeof projections];
+  for (const helper of ["graph-inputs.ts", "handoff-payload.ts"]) {
+    const path = `formal/${helper}`;
+    writeFileSync(join(cwd, path), readFileSync(join(root, path)));
+  }
+  for (const [file, expected] of entries) {
+    const base = "model" in expected ? `formal/${expected.model}.tla.ts` : file;
+    let source = readFileSync(join(root, base), "utf8");
+    const projection = projections[base as keyof typeof projections];
     if (projection) {
-      const marker = `${projection.declaration} ${projection.placeholder};`;
-      if (source.split(marker).length !== 2)
-        throw new Error(`Missing case declaration in ${file}`);
-      source = source.replace(
-        marker,
-        `${projection.declaration} ${JSON.stringify(projection.value)};`,
+      source = fillDeclaration(
+        source,
+        projection.marker,
+        projection.declaration,
+        projection.value,
       );
     }
-    writeFileSync(join(cwd, file), source);
+    if ("model" in expected) {
+      const { default: mutation } = await import(
+        pathToFileURL(join(root, file)).href
+      );
+      source = fillDeclaration(
+        source,
+        "const mutation = {};",
+        "const mutation =",
+        mutation,
+      );
+    }
+    writeFileSync(join(cwd, entryPath(file)), source);
   }
+  return cases.payloads;
 }
 
-async function main(): Promise<number> {
+async function main(args: string[]): Promise<number> {
   const started = performance.now();
+  const trace =
+    args[0] === "--trace" && args.length === 2 ? args[1] : undefined;
+  if (args.length && (!trace || !Object.hasOwn(checks, trace))) {
+    console.error("Usage: pnpm formal [--trace <formal/file.tla.ts>]");
+    return 1;
+  }
   const root = fileURLToPath(new URL("..", import.meta.url));
   const files = readdirSync(join(root, "formal"), {
     recursive: true,
@@ -400,26 +612,36 @@ async function main(): Promise<number> {
   })
     .filter((file) => file.endsWith(".tla.ts"))
     .map((file) => `formal/${file}`);
-  const entries = Object.entries(checks);
-  const missing = entries
-    .map(([file]) => file)
-    .filter((file) => !files.includes(file));
+  const missing = Object.keys(checks).filter((file) => !files.includes(file));
   const unexpected = files.filter((file) => !Object.hasOwn(checks, file));
-  if (missing.length || unexpected.length) {
+  const witnessed = new Set(
+    Object.values(checks).flatMap((check) =>
+      "invariant" in check ? [check.invariant] : [],
+    ),
+  );
+  const unwitnessed = Object.values(inventory).flatMap((entry) =>
+    entry.invariants.filter((name) => !witnessed.has(name)),
+  );
+  if (missing.length || unexpected.length || unwitnessed.length) {
     for (const file of missing) console.error(`Missing model ${file}`);
     for (const file of unexpected) console.error(`Unexpected model ${file}`);
+    for (const name of unwitnessed)
+      console.error(`Missing witness for ${name}`);
     return 1;
   }
 
+  const entries = Object.entries(checks).filter(
+    ([file]) => !trace || file === trace,
+  );
   const cwd = mkdtempSync(join(tmpdir(), "resolay-formal-"));
   let passed = 0;
   try {
-    await stageModels(root, cwd, files);
+    const payloads = await stageModels(root, cwd, entries);
     for (const [file, expected] of entries) {
       const fileStarted = performance.now();
       const run = spawnSync(
         join(root, "node_modules", ".bin", "tla"),
-        [file, "-noTE", "-strictThrows"],
+        [entryPath(file), "-frame", "-noTE", "-strictThrows", "-workers", "4"],
         {
           cwd,
           encoding: "utf8",
@@ -429,22 +651,37 @@ async function main(): Promise<number> {
         },
       );
       const output = [run.stdout, run.stderr].filter(Boolean).join("\n");
-      const { distinct, result, failure } = classifyCheck(expected, {
+      const { distinct, result, failure, actions } = classifyCheck(expected, {
         status: run.status,
         output,
         error: run.error,
       });
       const seconds = (performance.now() - fileStarted) / 1000;
+      const witness =
+        "invariant" in expected && actions.length
+          ? ` | ${actions.join(" → ")}`
+          : "";
       console.log(
-        `${file} | ${failure ? `FAIL (${failure})` : result} | ${distinct ?? "unknown"} distinct states | ${seconds.toFixed(2)} s`,
+        `${file} | ${failure ? `FAIL (${failure})` : result} | ${distinct ?? "unknown"} distinct states | ${seconds.toFixed(2)} s${witness}`,
       );
-      if (failure) console.error(output.trim());
-      else passed += 1;
+      if (failure || trace) {
+        console.error(output.trim());
+        for (const label of ["actualPayloadId", "expectedPayloadId"]) {
+          const index = [
+            ...output.matchAll(new RegExp(`^.*\\b${label} = (\\d+)$`, "gm")),
+          ].at(-1)?.[1];
+          if (index !== undefined)
+            console.error(
+              label,
+              JSON.stringify(payloads[Number(index)], null, 2),
+            );
+        }
+      }
+      if (!failure) passed += 1;
     }
   } finally {
     rmSync(cwd, { recursive: true, force: true });
   }
-
   const wallTime = ((performance.now() - started) / 1000).toFixed(2);
   console.log(
     `Total | ${passed}/${entries.length} checks passed | ${wallTime} s wall time`,
@@ -452,4 +689,4 @@ async function main(): Promise<number> {
   return passed === entries.length ? 0 : 1;
 }
 
-if (import.meta.main) process.exitCode = await main();
+if (import.meta.main) process.exitCode = await main(process.argv.slice(2));
