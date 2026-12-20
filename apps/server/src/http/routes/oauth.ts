@@ -91,8 +91,6 @@ type Refusal =
 
 type Form = ReadonlyMap<string, string>;
 
-type PresentedClient = { clientId: string; clientSecret: string };
-
 const refusalStatus = {
   invalid_request: 400,
   invalid_client: 401,
@@ -138,7 +136,9 @@ function formDecoded(value: string): string | null {
   }
 }
 
-function basicClient(authorization: string): PresentedClient | null {
+function basicClient(
+  authorization: string,
+): { clientId: string; secret: string } | null {
   const [, encoded] =
     /^Basic ([A-Za-z0-9+/]+={0,2})$/i.exec(authorization) ?? [];
   if (encoded === undefined) return null;
@@ -146,16 +146,14 @@ function basicClient(authorization: string): PresentedClient | null {
   const colon = decoded.indexOf(":");
   if (colon < 0) return null;
   const clientId = formDecoded(decoded.slice(0, colon));
-  const clientSecret = formDecoded(decoded.slice(colon + 1));
-  return clientId === null || clientSecret === null
-    ? null
-    : { clientId, clientSecret };
+  const secret = formDecoded(decoded.slice(colon + 1));
+  return clientId === null || secret === null ? null : { clientId, secret };
 }
 
-function presentedClient(
+function presentationOf(
   authorization: string | undefined,
   form: Form,
-): PresentedClient | Refusal {
+): ClientPresentation | Refusal {
   const clientId = form.get("client_id");
   const clientSecret = form.get("client_secret");
   if (authorization !== undefined) {
@@ -166,11 +164,26 @@ function presentedClient(
           "Authenticate with HTTP Basic or with client_id and client_secret, not both.",
       };
     }
-    return basicClient(authorization) ?? { error: "invalid_client" };
+    const basic = basicClient(authorization);
+    return basic ? { ...basic, via: "basic" } : { error: "invalid_client" };
   }
-  return clientId === undefined || clientSecret === undefined
+  return clientId === undefined
     ? { error: "invalid_client" }
-    : { clientId, clientSecret };
+    : { clientId, via: "post", secret: clientSecret ?? null };
+}
+
+async function clientRequestOf(
+  c: Context<AppEnv>,
+): Promise<{ form: Form; presented: ClientPresentation } | Refusal> {
+  const form = await formOf(c);
+  if (!form) {
+    return {
+      error: "invalid_request",
+      description: `Send a ${formMediaType} body that names each parameter once.`,
+    };
+  }
+  const presented = presentationOf(c.req.header("authorization"), form);
+  return "error" in presented ? presented : { form, presented };
 }
 
 function attemptedClientId(presented: string): string {
@@ -179,14 +192,17 @@ function attemptedClientId(presented: string): string {
     : `sha256:${sha256(presented).toString("hex")}`;
 }
 
-async function authenticateClient(
+type Authentication<T> = { authenticated: T } | { refusedFor: string | null };
+
+async function failureLimited<T>(
   tx: Transaction,
-  presented: PresentedClient,
+  clientId: string,
   from: ClientInfo,
-): Promise<{ agentId: string } | Refusal> {
+  authenticate: () => Promise<Authentication<T>>,
+): Promise<{ authenticated: T } | Refusal> {
   const attempt: Attempt = {
     action: "clientAuth",
-    detail: { clientId: attemptedClientId(presented.clientId) },
+    detail: { clientId: attemptedClientId(clientId) },
   };
   const blockedFor = await enforceFailureLimits(tx, attempt, from);
   if (blockedFor !== null) {
@@ -196,52 +212,75 @@ async function authenticateClient(
       retryAfter: blockedFor,
     };
   }
-  const [client] = await tx
-    .select({
-      id: agent.actorId,
-      secretHash: agent.clientSecretHash,
-      deactivatedAt: actor.deactivatedAt,
-    })
-    .from(agent)
-    .innerJoin(actor, eq(actor.id, agent.actorId))
-    .where(eq(agent.clientId, presented.clientId))
-    .for("no key update", { of: agent });
-  const secretMatches = sameHash(
-    sha256(presented.clientSecret),
-    client?.secretHash ?? unknownClientSecretHash,
-  );
-  if (client && secretMatches && client.deactivatedAt === null) {
-    return { agentId: client.id };
-  }
+  const result = await authenticate();
+  if ("authenticated" in result) return result;
   await audit(tx, {
     action: "clientAuth",
     outcome: "failure",
-    userId: client?.id ?? null,
+    userId: result.refusedFor,
     client: from,
     detail: attempt.detail,
   });
   return { error: "invalid_client" };
 }
 
+function authenticateClient(
+  tx: Transaction,
+  clientId: string,
+  secret: string,
+  from: ClientInfo,
+): Promise<{ authenticated: string } | Refusal> {
+  return failureLimited(tx, clientId, from, async () => {
+    const [client] = await tx
+      .select({
+        id: agent.actorId,
+        secretHash: agent.clientSecretHash,
+        deactivatedAt: actor.deactivatedAt,
+      })
+      .from(agent)
+      .innerJoin(actor, eq(actor.id, agent.actorId))
+      .where(eq(agent.clientId, clientId))
+      .for("no key update", { of: agent });
+    const secretMatches = sameHash(
+      sha256(secret),
+      client?.secretHash ?? unknownClientSecretHash,
+    );
+    return client && secretMatches && client.deactivatedAt === null
+      ? { authenticated: client.id }
+      : { refusedFor: client?.id ?? null };
+  });
+}
+
+function authenticateMcpClient(
+  tx: Transaction,
+  client: OAuthClient,
+  presented: ClientPresentation,
+  from: ClientInfo,
+): Promise<{ authenticated: true } | Refusal> {
+  return failureLimited(tx, presented.clientId, from, async () =>
+    authenticates(client, presented)
+      ? { authenticated: true }
+      : { refusedFor: null },
+  );
+}
+
 async function asClient(
   c: Context<AppEnv>,
   db: Database,
-  work: (tx: Transaction, agentId: string, form: Form) => Promise<Response>,
+  { clientId, secret }: ClientPresentation,
+  work: (tx: Transaction, agentId: string) => Promise<Response>,
 ): Promise<Response> {
-  const form = await formOf(c);
-  if (!form) {
-    return refuse(c, {
-      error: "invalid_request",
-      description: `Send a ${formMediaType} body that names each parameter once.`,
-    });
-  }
-  const presented = presentedClient(c.req.header("authorization"), form);
-  if ("error" in presented) return refuse(c, presented);
+  if (secret === null) return refuse(c, { error: "invalid_client" });
   return db.transaction(async (tx) => {
-    const client = await authenticateClient(tx, presented, clientInfo(c));
+    const client = await authenticateClient(
+      tx,
+      clientId,
+      secret,
+      clientInfo(c),
+    );
     return "error" in client
       ? refuse(c, client)
-      : work(tx, client.agentId, form);
+      : work(tx, client.authenticated);
   });
 }
 
@@ -274,66 +313,6 @@ function requestedScopes(form: Form): Scope[] | Refusal {
   return grant.scopes;
 }
 
-function presentationOf(
-  authorization: string | undefined,
-  form: Form,
-): ClientPresentation | Refusal {
-  const clientId = form.get("client_id");
-  const clientSecret = form.get("client_secret");
-  if (authorization !== undefined) {
-    if (clientId !== undefined || clientSecret !== undefined) {
-      return {
-        error: "invalid_request",
-        description:
-          "Authenticate with HTTP Basic or with the form fields, not both.",
-      };
-    }
-    const basic = basicClient(authorization);
-    return basic
-      ? { clientId: basic.clientId, via: "basic", secret: basic.clientSecret }
-      : { error: "invalid_client" };
-  }
-  return clientId === undefined
-    ? { error: "invalid_client" }
-    : { clientId, via: "post", secret: clientSecret ?? null };
-}
-
-function presentedClientId(
-  authorization: string | undefined,
-  form: Form,
-): string | null {
-  if (authorization === undefined) return form.get("client_id") ?? null;
-  return basicClient(authorization)?.clientId ?? null;
-}
-
-async function authenticateMcpClient(
-  tx: Transaction,
-  client: OAuthClient,
-  presented: ClientPresentation,
-  from: ClientInfo,
-): Promise<true | Refusal> {
-  const attempt: Attempt = {
-    action: "clientAuth",
-    detail: { clientId: attemptedClientId(presented.clientId) },
-  };
-  const blockedFor = await enforceFailureLimits(tx, attempt, from);
-  if (blockedFor !== null) {
-    return {
-      error: "invalid_client",
-      description: "Too many failed attempts",
-      retryAfter: blockedFor,
-    };
-  }
-  if (authenticates(client, presented)) return true;
-  await audit(tx, {
-    action: "clientAuth",
-    outcome: "failure",
-    client: from,
-    detail: attempt.detail,
-  });
-  return { error: "invalid_client" };
-}
-
 const invalidGrant: Refusal = { error: "invalid_grant" };
 
 function tokenAnswer(
@@ -353,11 +332,25 @@ function tokenAnswer(
   );
 }
 
-type McpClientWork = (
-  tx: Transaction,
+type McpClientWork = (tx: Transaction) => Promise<Response>;
+
+function asMcpClient(
+  c: Context<AppEnv>,
+  db: Database,
   client: OAuthClient,
-  form: Form,
-) => Promise<Response>;
+  presented: ClientPresentation,
+  work: McpClientWork,
+): Promise<Response> {
+  return db.transaction(async (tx) => {
+    const authenticated = await authenticateMcpClient(
+      tx,
+      client,
+      presented,
+      clientInfo(c),
+    );
+    return "error" in authenticated ? refuse(c, authenticated) : work(tx);
+  });
+}
 
 const pageTexts = {
   malformed:
@@ -402,35 +395,6 @@ export function registerOAuthRoutes(
   }: AppDependencies,
 ): void {
   const issuer = issuerOf(publicUrl);
-
-  const mcpClientOf = async (
-    c: Context<AppEnv>,
-    form: Form | null,
-  ): Promise<OAuthClient | null> => {
-    const id = form && presentedClientId(c.req.header("authorization"), form);
-    return id ? findClient(db, id) : null;
-  };
-
-  const asMcpClient = async (
-    c: Context<AppEnv>,
-    client: OAuthClient,
-    form: Form,
-    work: McpClientWork,
-  ): Promise<Response> => {
-    const presented = presentationOf(c.req.header("authorization"), form);
-    if ("error" in presented) return refuse(c, presented);
-    return db.transaction(async (tx) => {
-      const authenticated = await authenticateMcpClient(
-        tx,
-        client,
-        presented,
-        clientInfo(c),
-      );
-      return authenticated === true
-        ? work(tx, client, form)
-        : refuse(c, authenticated);
-    });
-  };
 
   const isGrantResource = (form: Form, grant: Grant) => {
     const resource = form.get("resource");
@@ -678,10 +642,12 @@ export function registerOAuthRoutes(
   });
 
   app.post(oauthTokenRoute.path, async (c) => {
-    const form = await formOf(c);
-    const client = await mcpClientOf(c, form);
-    if (client && form) {
-      return asMcpClient(c, client, form, async (tx, client, form) => {
+    const request = await clientRequestOf(c);
+    if ("error" in request) return refuse(c, request);
+    const { form, presented } = request;
+    const client = await findClient(db, presented.clientId);
+    if (client) {
+      return asMcpClient(c, db, client, presented, async (tx) => {
         switch (form.get("grant_type")) {
           case undefined:
             return refuse(c, {
@@ -701,7 +667,7 @@ export function registerOAuthRoutes(
         }
       });
     }
-    return asClient(c, db, async (tx, agentId, form) => {
+    return asClient(c, db, presented, async (tx, agentId) => {
       const scopes = requestedScopes(form);
       if ("error" in scopes) return refuse(c, scopes);
       const { secret, expiresIn } = await issueAccessToken(tx, agentId, scopes);
@@ -718,10 +684,12 @@ export function registerOAuthRoutes(
   });
 
   app.post(oauthRevokeRoute.path, async (c) => {
-    const form = await formOf(c);
-    const client = await mcpClientOf(c, form);
-    if (client && form) {
-      return asMcpClient(c, client, form, async (tx, client, form) => {
+    const request = await clientRequestOf(c);
+    if ("error" in request) return refuse(c, request);
+    const { form, presented } = request;
+    const client = await findClient(db, presented.clientId);
+    if (client) {
+      return asMcpClient(c, db, client, presented, async (tx) => {
         const token = form.get("token");
         if (token === undefined) {
           return refuse(c, {
@@ -736,7 +704,7 @@ export function registerOAuthRoutes(
         return c.body(null, 200);
       });
     }
-    return asClient(c, db, async (tx, agentId, form) => {
+    return asClient(c, db, presented, async (tx, agentId) => {
       const token = form.get("token");
       if (token === undefined) {
         return refuse(c, {
