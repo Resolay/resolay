@@ -1,4 +1,4 @@
-export type Tokens = Map<string, string>;
+type Tokens = Map<string, string>;
 
 export function declarations(block: string): Tokens {
   return new Map(

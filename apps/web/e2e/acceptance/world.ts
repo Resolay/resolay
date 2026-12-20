@@ -75,9 +75,9 @@ const agent = {
   description: "Plans and carries out routine site work.",
 };
 
-export const acceptanceProject = { key: "WEB", name: "Website Relaunch" };
+const acceptanceProject = { key: "WEB", name: "Website Relaunch" };
 
-export const emptyProject = { key: "RES", name: "Research" };
+const emptyProject = { key: "RES", name: "Research" };
 
 const labelColors = {
   Design: "#8b5cf6",
@@ -242,8 +242,8 @@ const stories = [
     readByViewer: true,
   },
   {
-    id: "androidCheckout",
-    title: "Test checkout on older Android phones",
+    id: "mobileCheckout",
+    title: "Test checkout on older phones",
     createdBy: "member",
     opening: { status: "Canceled", priority: 3, assignee: "member" },
   },
@@ -259,7 +259,7 @@ const stories = [
   },
 ] as const satisfies readonly Story[];
 
-export type StoryId = (typeof stories)[number]["id"];
+type StoryId = (typeof stories)[number]["id"];
 
 const personalApiKey = {
   name: "Release automation",

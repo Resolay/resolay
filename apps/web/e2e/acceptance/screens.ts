@@ -54,7 +54,7 @@ export const acceptanceAreas: Record<AreaId, Area> = {
   },
 };
 
-export type ColorScheme = "light" | "dark";
+type ColorScheme = "light" | "dark";
 
 export type Look = {
   viewport: { width: number; height: number };

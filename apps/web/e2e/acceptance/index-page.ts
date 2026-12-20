@@ -6,7 +6,7 @@ import {
   type Variant,
 } from "./screens.ts";
 
-export type IndexInput = {
+type IndexInput = {
   areas: Record<AreaId, Area>;
   screens: readonly Screen[];
   variants: readonly Variant[];

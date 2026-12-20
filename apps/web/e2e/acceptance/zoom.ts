@@ -1,4 +1,4 @@
-export type ReflowRule =
+type ReflowRule =
   | "a region that scrolls sideways lies within the viewport"
   | "sideways overflow stays inside a region that scrolls"
   | "no action label is truncated"

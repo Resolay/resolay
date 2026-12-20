@@ -62,7 +62,7 @@ export function activeFocusStop(): FocusStop {
   };
 }
 
-export type Tabbable = { element: string; visited: boolean };
+type Tabbable = { element: string; visited: boolean };
 
 export function tabbableControls(within: string): Tabbable[] {
   const visited =
