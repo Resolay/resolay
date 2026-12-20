@@ -26,7 +26,7 @@ export function splitHighlights(
     for (
       let start = lower.indexOf(needle);
       start !== -1;
-      start = lower.indexOf(needle, start + needle.length)
+      start = lower.indexOf(needle, start + 1)
     ) {
       const end = start + needle.length;
       matches.push({

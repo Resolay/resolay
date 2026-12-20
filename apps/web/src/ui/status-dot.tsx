@@ -3,7 +3,7 @@ import { type ReactNode, useId } from "react";
 
 const disc = <circle cx="7" cy="7" r="7" fill="currentColor" />;
 
-function ring(dashed: boolean) {
+function ring(pathLength?: number) {
   return (
     <circle
       cx="7"
@@ -12,8 +12,8 @@ function ring(dashed: boolean) {
       fill="none"
       stroke="currentColor"
       strokeWidth="1.5"
-      pathLength={dashed ? 16 : undefined}
-      strokeDasharray={dashed ? "1 1" : undefined}
+      pathLength={pathLength}
+      strokeDasharray={pathLength === undefined ? undefined : "1 1"}
     />
   );
 }
@@ -45,11 +45,11 @@ function discWithout(maskId: string, glyph: string) {
 
 const shapes: Record<StatusType, (maskId: string) => ReactNode> = {
   triage: () => disc,
-  backlog: () => ring(true),
-  unstarted: () => ring(false),
+  backlog: () => ring(16),
+  unstarted: () => ring(),
   started: () => (
     <>
-      {ring(false)}
+      {ring()}
       <path d="M7 3.5a3.5 3.5 0 0 1 0 7z" fill="currentColor" />
     </>
   ),
@@ -72,9 +72,9 @@ export function StatusDot({
       viewBox="0 0 14 14"
       data-status-type={status?.type ?? "unknown"}
       className={muted ? "size-4 shrink-0 text-ink-muted" : "size-3 shrink-0"}
-      style={muted ? undefined : { color: status?.color ?? "var(--line)" }}
+      style={muted ? undefined : { color: status?.color ?? "var(--ink-muted)" }}
     >
-      {status === undefined ? disc : shapes[status.type](maskId)}
+      {status === undefined ? ring(8) : shapes[status.type](maskId)}
     </svg>
   );
 }

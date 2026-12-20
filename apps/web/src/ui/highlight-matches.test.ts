@@ -1,4 +1,5 @@
 import { expect, test } from "vitest";
+import { paletteSearchTerms } from "../commands.ts";
 import { splitHighlights } from "./highlight-matches.ts";
 
 test("a case-insensitive match preserves the label's spelling", () => {
@@ -16,6 +17,25 @@ test("repeated matches and overlapping terms highlight each matching part", () =
   ]);
 });
 
+test("whitespace separates case-insensitive terms that can match apart in the title", () => {
+  const terms = paletteSearchTerms("  pLaNt\tBEDS\n");
+  expect(splitHighlights("Plant new beds", terms)).toEqual([
+    { start: 0, text: "Plant", matched: true },
+    { start: 5, text: " new ", matched: false },
+    { start: 10, text: "beds", matched: true },
+  ]);
+});
+
+test("overlapping occurrences merge, adjacent terms stay separate, and repeated terms mark each occurrence once", () => {
+  const terms = paletteSearchTerms("ana BAN * * anA");
+  expect(splitHighlights("Banana* *", terms)).toEqual([
+    { start: 0, text: "Banana", matched: true },
+    { start: 6, text: "*", matched: true },
+    { start: 7, text: " ", matched: false },
+    { start: 8, text: "*", matched: true },
+  ]);
+});
+
 test("an unmatched query leaves the whole label unmarked", () => {
   expect(splitHighlights("Go to Inbox", ["settings"])).toEqual([
     { start: 0, text: "Go to Inbox", matched: false },
@@ -23,7 +43,8 @@ test("an unmatched query leaves the whole label unmarked", () => {
 });
 
 test("parentheses, asterisks and backslashes are matched literally", () => {
-  expect(splitHighlights("Find (*\\) today", ["(", "*", "\\"])).toEqual([
+  const terms = paletteSearchTerms("( * \\");
+  expect(splitHighlights("Find (*\\) today", terms)).toEqual([
     { start: 0, text: "Find ", matched: false },
     { start: 5, text: "(", matched: true },
     { start: 6, text: "*", matched: true },

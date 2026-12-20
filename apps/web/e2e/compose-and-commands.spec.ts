@@ -71,6 +71,23 @@ function activeOption(page: Page): Locator {
   return commandMenu(page).getByRole("option", { selected: true });
 }
 
+function leadingIcon(option: Locator): Locator {
+  return option.locator(':scope > svg[aria-hidden="true"]:first-child');
+}
+
+async function expectUnresolvedStatus(icon: Locator) {
+  await expect(icon).toBeVisible();
+  await expect(icon).toHaveAttribute("data-status-type", "unknown");
+  await expect(icon).toHaveCSS("width", "16px");
+  await expect(icon).toHaveCSS("height", "16px");
+  const ring = icon.locator("circle");
+  await expect(ring).toBeVisible();
+  await expect(ring).toHaveAttribute("fill", "none");
+  await expect(ring).toHaveAttribute("stroke", "currentColor");
+  await expect(ring).toHaveAttribute("stroke-dasharray", "1 1");
+  await expect(ring).toHaveAttribute("pathLength", "8");
+}
+
 async function visit(page: Page, path: string) {
   await page.goto(path);
   await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
@@ -162,18 +179,22 @@ test("each command has a leading icon, Create new task alone describes its C sho
     menu.getByRole("option", { name: "Change status…" }),
   ).toBeVisible();
   for (const option of await menu.getByRole("option").all()) {
-    const icon = option.locator(':scope > svg[aria-hidden="true"]:first-child');
+    const icon = leadingIcon(option);
     await expect(icon).toHaveCount(1);
+    await expect(icon).toBeVisible();
     await expect(icon).toHaveCSS("width", "16px");
     await expect(icon).toHaveCSS("height", "16px");
   }
   await expect(projectOption.locator("svg text")).toHaveText("G");
   await expect(menu.locator("kbd")).toHaveCount(1);
+  await expect(create.locator("kbd")).toBeVisible();
   await expect(create.locator("kbd")).toHaveText("C");
   await expect(create).toHaveAccessibleDescription("Shortcut: C");
 
-  await menu.getByRole("combobox").fill("rEaT");
-  await expect(create.locator("mark")).toHaveText("reat");
+  await menu.getByRole("combobox").fill("rEaT TaSk");
+  const marks = create.locator("mark");
+  await expect(marks).toHaveText(["reat", "task"]);
+  for (const mark of await marks.all()) await expect(mark).toBeVisible();
   await expect(create).toHaveAccessibleName("Create new task");
 });
 
@@ -192,11 +213,96 @@ test("a task title search highlights the typed text, keeps the option's name and
   await menu.getByRole("combobox").fill(query);
   const option = menu.getByRole("group", { name: "Tasks" }).getByRole("option");
   await expect(option.locator("mark")).toHaveText(query);
+  await expect(option.locator("mark")).toBeVisible();
   await expect(option).toHaveAccessibleName(`${task.identifier} ${task.title}`);
-  const icon = option.locator(':scope > svg[aria-hidden="true"]:first-child');
+  const icon = leadingIcon(option);
+  await expect(icon).toBeVisible();
   await expect(icon).toHaveAttribute("data-status-type", "unstarted");
   await expect(icon).toHaveCSS("width", "16px");
   await expect(icon).toHaveCSS("height", "16px");
+});
+
+test("a task title search highlights non-adjacent words and keeps the option's name", async ({
+  page,
+}) => {
+  const { api } = await workspace();
+  const project = await newProject(api, "Garden");
+  const reader = await newReader(api, project);
+  const word = `zinnia${suffix()}`;
+  const task = await newTask(api, project, `Plant new ${word}`);
+  await signIn(page, reader.credentials);
+  await page.getByRole("button", { name: "Command menu" }).click();
+
+  const menu = commandMenu(page);
+  await menu.getByRole("combobox").fill(`plant ${word}`);
+  const option = menu.getByRole("group", { name: "Tasks" }).getByRole("option");
+  const marks = option.locator("mark");
+  await expect(marks).toHaveText(["Plant", word]);
+  for (const mark of await marks.all()) await expect(mark).toBeVisible();
+  await expect(option).toHaveAccessibleName(`${task.identifier} ${task.title}`);
+});
+
+test.describe("status requests in the command menu", () => {
+  test.use({ serviceWorkers: "block" });
+
+  test("a task result shows an empty dashed ring until its status loads", async ({
+    page,
+  }) => {
+    const { api } = await workspace();
+    const project = await newProject(api, "Garden");
+    const reader = await newReader(api, project);
+    const task = await newTask(api, project, `zinnia${suffix()}`, "Backlog");
+    await signIn(page, reader.credentials);
+    const statuses = `**/api/v1/projects/${project.key}/statuses`;
+    const release = Promise.withResolvers<void>();
+    await page.route(statuses, async (route) => {
+      await release.promise;
+      await route.fallback();
+    });
+    await page.getByRole("button", { name: "Command menu" }).click();
+
+    const menu = commandMenu(page);
+    const icon = leadingIcon(
+      menu.getByRole("option", { name: `${task.identifier} ${task.title}` }),
+    );
+    try {
+      await Promise.all([
+        page.waitForRequest(statuses),
+        menu.getByRole("combobox").fill(task.title),
+      ]);
+      await expectUnresolvedStatus(icon);
+    } finally {
+      release.resolve();
+    }
+    await expect(icon).toHaveAttribute("data-status-type", "backlog");
+    await expect(icon.locator("circle")).toHaveAttribute("pathLength", "16");
+  });
+
+  test("a task result keeps its empty dashed ring when its status request fails", async ({
+    page,
+  }) => {
+    const { api } = await workspace();
+    const project = await newProject(api, "Garden");
+    const reader = await newReader(api, project);
+    const task = await newTask(api, project, `zinnia${suffix()}`, "Todo");
+    await signIn(page, reader.credentials);
+    const statuses = `**/api/v1/projects/${project.key}/statuses`;
+    await page.route(statuses, (route) => route.fulfill({ status: 404 }));
+    await page.getByRole("button", { name: "Command menu" }).click();
+
+    const menu = commandMenu(page);
+    const [response] = await Promise.all([
+      page.waitForResponse(statuses),
+      menu.getByRole("combobox").fill(task.title),
+    ]);
+    expect(response.status()).toBe(404);
+    await response.finished();
+    await expectUnresolvedStatus(
+      leadingIcon(
+        menu.getByRole("option", { name: `${task.identifier} ${task.title}` }),
+      ),
+    );
+  });
 });
 
 test("C and Ctrl+K are left to fields, editors, input methods, key repeats and open menus, and Escape closes an editor's suggestions before the dialog", async ({

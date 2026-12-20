@@ -14,7 +14,7 @@ export type Command = {
 
 export type CommandGroup = { label: string; commands: Command[] };
 
-export function commandSearchTerms(query: string): string[] {
+export function paletteSearchTerms(query: string): string[] {
   return query.toLowerCase().split(/\s+/).filter(Boolean);
 }
 
@@ -22,7 +22,7 @@ export function matchingCommands(
   groups: readonly CommandGroup[],
   query: string,
 ): CommandGroup[] {
-  const words = commandSearchTerms(query);
+  const words = paletteSearchTerms(query);
   return groups
     .map((group) => ({
       ...group,

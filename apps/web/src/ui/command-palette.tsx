@@ -5,8 +5,8 @@ import { api, meQuery, projectsQuery, statusesQuery } from "../api.ts";
 import {
   type CommandGroup,
   type CommandIcon,
-  commandSearchTerms,
   matchingCommands,
+  paletteSearchTerms,
 } from "../commands.ts";
 import { projectKeysOf } from "../my-tasks.ts";
 import { composing } from "../shell-keys.ts";
@@ -128,7 +128,7 @@ export function CommandPalette({
   const [active, setActive] = useState(0);
   const listId = useId();
   const taskQuery = query.trim();
-  const commandTerms = commandSearchTerms(query);
+  const terms = paletteSearchTerms(taskQuery);
   const search = useTaskSearch(taskQuery);
   const { data: projects } = useSuspenseQuery(projectsQuery);
   const statuses = useQueries({
@@ -141,7 +141,7 @@ export function CommandPalette({
       label,
       options: commands.map((command) => ({
         key: command.id,
-        label: <HighlightedLabel text={command.label} terms={commandTerms} />,
+        label: <HighlightedLabel text={command.label} terms={terms} />,
         icon: <LeadingCommandIcon icon={command.icon} />,
         shortcut: command.shortcut,
         run: command.run,
@@ -167,7 +167,7 @@ export function CommandPalette({
                   <span className="w-20 shrink-0 font-mono text-xs text-ink-muted">
                     {task.identifier}
                   </span>
-                  <HighlightedLabel text={task.title} terms={[taskQuery]} />
+                  <HighlightedLabel text={task.title} terms={terms} />
                 </>
               ),
               run: () => onOpenTask(task.identifier),
