@@ -21,8 +21,8 @@ export type AuditRecord = {
 
 export async function audit(db: Queryable, entry: AuditRecord): Promise<void> {
   await db.insert(authAudit).values({
+    at: entry.at ?? sql`clock_timestamp()`,
     action: entry.action,
-    at: entry.at,
     outcome: entry.outcome,
     actorId: entry.actorId ?? null,
     userId: entry.userId ?? null,

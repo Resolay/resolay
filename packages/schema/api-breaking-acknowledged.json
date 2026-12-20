@@ -28,7 +28,7 @@
     "file": "packages/schema/openapi.json",
     "id": "response-body-wrapped-in-one-of",
     "at": "PATCH /api/v1/admin/identity-providers/{id}",
-    "text": "the response body was restructured into a oneOf, so a field that was previously guaranteed may no longer be present [2d16653eac3c]",
+    "text": "the response body was restructured into a oneOf, so a field that was previously guaranteed may no longer be present [b6d0f393eaa9]",
     "reason": "The answer is the updated provider, which is a SAML provider only when the provider updated is one. Updating an OpenID Connect provider answers every field v0.4.0 guaranteed."
   }
 ]
