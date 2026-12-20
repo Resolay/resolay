@@ -7,11 +7,7 @@ import {
   oauthTokenRoute,
   type ProtectedResourceMetadata,
 } from "@resolay/schema";
-
-const scopesOf: Record<
-  McpEndpoint,
-  ProtectedResourceMetadata["scopes_supported"]
-> = { "/mcp": ["read", "write"], "/mcp/readonly": ["read"] };
+import { accessOn, grantScopesOf, scopeAnswerOf } from "./access.ts";
 
 export function issuerOf(publicUrl: URL): string {
   return publicUrl.origin;
@@ -30,7 +26,7 @@ export function resourceMetadataUrl(
 }
 
 export function scopeChallengeOf(endpoint: McpEndpoint): string {
-  return scopesOf[endpoint].join(" ");
+  return scopeAnswerOf(accessOn(endpoint, "full"));
 }
 
 export function protectedResourceMetadata(
@@ -40,7 +36,7 @@ export function protectedResourceMetadata(
   return {
     resource: resourceOf(publicUrl, endpoint),
     authorization_servers: [issuerOf(publicUrl)],
-    scopes_supported: scopesOf[endpoint],
+    scopes_supported: grantScopesOf[accessOn(endpoint, "full")],
     bearer_methods_supported: ["header"],
   };
 }

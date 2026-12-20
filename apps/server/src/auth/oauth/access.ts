@@ -13,9 +13,8 @@ export const tokenScopesOf: Record<Access, Scope[]> = {
   read: ["read"],
 };
 
-export function accessOf(scopes: OAuthGrantScopes): Access {
-  const names: readonly string[] = scopes;
-  return names.includes("write") ? "full" : "read";
+export function accessOf(scopes: readonly string[]): Access {
+  return scopes.includes("write") ? "full" : "read";
 }
 
 export function scopeAnswerOf(access: Access): string {
@@ -35,5 +34,5 @@ const scopeNames = new Set(["read", "write"]);
 export function parseScope(value: string): Access | null {
   const names = value.split(/[ ,]+/).filter((name) => name !== "");
   if (names.some((name) => !scopeNames.has(name))) return null;
-  return names.includes("write") ? "full" : "read";
+  return accessOf(names);
 }
