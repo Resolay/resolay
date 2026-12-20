@@ -112,7 +112,7 @@ const samples = [
   ["recovery codes", '{"recoveryCodes":["abcdefghij","klmnopqrst"]}'],
   [
     "an invite, sign-in or setup link",
-    "http://127.0.0.1:4319/invite#token=Q2xhc3NpY2FsbHkgcmFuZG9t",
+    "https://resolay.example.test/invite#token=Q2xhc3NpY2FsbHkgcmFuZG9t",
   ],
   [
     "an invite, sign-in or setup link",
