@@ -144,18 +144,22 @@ export async function forgetSavedAnswers<LiveCache>({
   forgetThePersonsAnswers,
   forgetEveryAnswer,
   unsubscribeFromPush,
+  keepAlive,
   openTheLiveCache,
 }: {
   forgetThePersonsAnswers: () => Promise<void>;
   forgetEveryAnswer: () => Promise<unknown>;
   unsubscribeFromPush: () => Promise<void>;
+  keepAlive: (unsubscription: Promise<void>) => void;
   openTheLiveCache: () => Promise<LiveCache>;
 }): Promise<LiveCache> {
-  const [forgotten] = await Promise.allSettled([
-    forgetThePersonsAnswers().catch(() => forgetEveryAnswer()),
-    Promise.resolve().then(unsubscribeFromPush),
-  ]);
-  if (forgotten.status === "rejected") throw forgotten.reason;
+  const forgotten = forgetThePersonsAnswers().catch(() => forgetEveryAnswer());
+  keepAlive(
+    Promise.resolve()
+      .then(unsubscribeFromPush)
+      .catch(() => {}),
+  );
+  await forgotten;
   return openTheLiveCache();
 }
 

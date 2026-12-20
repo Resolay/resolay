@@ -14,17 +14,35 @@ export async function transactOnWatchedConnection<Result>(
   db: Database,
   work: (tx: Transaction, connectionLost: AbortSignal) => Promise<Result>,
 ): Promise<Result> {
+  return onWatchedConnection(db, (connection, lost) =>
+    connection.transaction((tx) => work(tx, lost)),
+  );
+}
+
+export type Connection = NodePgDatabase<typeof schema>;
+
+export async function onWatchedConnection<Result>(
+  db: Database,
+  work: (
+    connection: Connection,
+    connectionLost: AbortSignal,
+  ) => Promise<Result>,
+): Promise<Result> {
   const client = await db.$client.connect();
   const lost = new AbortController();
   const abort = (error: Error) => lost.abort(error);
   client.on("error", abort);
+  let completed = false;
   try {
-    return await drizzle({ client, schema, casing: "snake_case" }).transaction(
-      (tx) => work(tx, lost.signal),
+    const result = await work(
+      drizzle({ client, schema, casing: "snake_case" }),
+      lost.signal,
     );
+    completed = true;
+    return result;
   } finally {
     client.off("error", abort);
-    client.release(lost.signal.aborted);
+    client.release(!completed || lost.signal.aborted);
   }
 }
 

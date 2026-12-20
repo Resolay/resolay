@@ -362,6 +362,7 @@ describe("answering from the network first", () => {
 describe("forgetting the person's saved answers", () => {
   const done = async () => {};
   const refused = (what: string) => () => Promise.reject(new Error(what));
+  const unwatched = () => {};
 
   test("it is not over until the answers are deleted, even when the push unsubscription fails first", async () => {
     let answersDeleted = false;
@@ -376,6 +377,7 @@ describe("forgetting the person's saved answers", () => {
         }),
       forgetEveryAnswer: done,
       unsubscribeFromPush: refused("The push service is unreachable"),
+      keepAlive: unwatched,
       openTheLiveCache: done,
     });
     let over = false;
@@ -396,6 +398,7 @@ describe("forgetting the person's saved answers", () => {
         forgetThePersonsAnswers: done,
         forgetEveryAnswer,
         unsubscribeFromPush: refused("The push service is unreachable"),
+        keepAlive: unwatched,
         openTheLiveCache: async () => "the live cache",
       }),
     ).resolves.toBe("the live cache");
@@ -419,17 +422,34 @@ describe("forgetting the person's saved answers", () => {
     return over;
   }
 
-  test("the step is not over until the push unsubscription has settled", async () => {
+  test("the step is over once the answers are deleted, while a push unsubscription that never settles is handed to the caller to keep alive", async () => {
     const push = held();
+    const keptAlive: Promise<void>[] = [];
     const forgotten = forgetSavedAnswers({
       forgetThePersonsAnswers: done,
       forgetEveryAnswer: done,
       unsubscribeFromPush: push.start,
+      keepAlive: (unsubscription) => keptAlive.push(unsubscription),
       openTheLiveCache: async () => "the live cache",
     });
-    expect(await isOver(forgotten)).toBe(false);
-    push.settle();
     expect(await forgotten).toBe("the live cache");
+    expect(push.start).toHaveBeenCalledTimes(1);
+    expect(keptAlive).toHaveLength(1);
+    expect(await isOver(Promise.all(keptAlive))).toBe(false);
+    push.settle();
+    await Promise.all(keptAlive);
+  });
+
+  test("the unsubscription handed to the caller settles without an error when the push service refuses", async () => {
+    const keptAlive: Promise<void>[] = [];
+    await forgetSavedAnswers({
+      forgetThePersonsAnswers: done,
+      forgetEveryAnswer: done,
+      unsubscribeFromPush: refused("The push service is unreachable"),
+      keepAlive: (unsubscription) => keptAlive.push(unsubscription),
+      openTheLiveCache: done,
+    });
+    await expect(Promise.all(keptAlive)).resolves.toEqual([undefined]);
   });
 
   test("the deletion and the push unsubscription start at the same time, neither waiting for the other", async () => {
@@ -439,6 +459,7 @@ describe("forgetting the person's saved answers", () => {
       forgetThePersonsAnswers: deletion.start,
       forgetEveryAnswer: done,
       unsubscribeFromPush: push.start,
+      keepAlive: unwatched,
       openTheLiveCache: done,
     });
     await isOver(forgotten);
@@ -456,6 +477,7 @@ describe("forgetting the person's saved answers", () => {
       forgetThePersonsAnswers: refused("The cache cannot be read"),
       forgetEveryAnswer: everything.start,
       unsubscribeFromPush: push.start,
+      keepAlive: unwatched,
       openTheLiveCache: done,
     });
     expect(await isOver(forgotten)).toBe(false);
@@ -472,6 +494,7 @@ describe("forgetting the person's saved answers", () => {
         forgetThePersonsAnswers: refused("The cache cannot be read"),
         forgetEveryAnswer: refused("The cache cannot be deleted"),
         unsubscribeFromPush: refused("The push service is unreachable"),
+        keepAlive: unwatched,
         openTheLiveCache: done,
       }),
     ).rejects.toThrow("The cache cannot be deleted");
@@ -489,6 +512,7 @@ describe("forgetting the person's saved answers", () => {
       forgetThePersonsAnswers: refused("The cache cannot be read"),
       forgetEveryAnswer: async () => caches.delete("resolay-api"),
       unsubscribeFromPush: done,
+      keepAlive: unwatched,
       openTheLiveCache: open,
     });
     liveCache.set("/api/v1/me", "the new person");
@@ -503,6 +527,7 @@ describe("forgetting the person's saved answers", () => {
       forgetThePersonsAnswers: refused("The cache cannot be read"),
       forgetEveryAnswer,
       unsubscribeFromPush: done,
+      keepAlive: unwatched,
       openTheLiveCache: done,
     });
     expect(forgetEveryAnswer).toHaveBeenCalledTimes(1);

@@ -282,25 +282,32 @@ export function registerWebhookRoutes(
         subscriptionMatches(matchable, row),
       );
       if (matching.length === 0) continue;
-      await db
-        .insert(webhookDelivery)
-        .values(
-          matching.map((row) => ({
-            subscriptionId: id,
-            eventSeq: row.seq,
-            prevSeq: null,
-          })),
-        )
-        .onConflictDoUpdate({
-          target: [webhookDelivery.subscriptionId, webhookDelivery.eventSeq],
-          set: {
-            state: "pending",
-            attempt: 0,
-            nextAttemptAt: sql`now()`,
-            lastStatus: null,
-            lastError: null,
-          },
-        });
+      await db.transaction(async (tx) => {
+        await tx
+          .select({ id: webhookSubscription.id })
+          .from(webhookSubscription)
+          .where(eq(webhookSubscription.id, id))
+          .for("key share");
+        await tx
+          .insert(webhookDelivery)
+          .values(
+            matching.map((row) => ({
+              subscriptionId: id,
+              eventSeq: row.seq,
+              prevSeq: null,
+            })),
+          )
+          .onConflictDoUpdate({
+            target: [webhookDelivery.subscriptionId, webhookDelivery.eventSeq],
+            set: {
+              state: "pending",
+              attempt: 0,
+              nextAttemptAt: sql`now()`,
+              lastStatus: null,
+              lastError: null,
+            },
+          });
+      });
       queued += matching.length;
     }
     if (queued > 0) await notifyEvents(db);

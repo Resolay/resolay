@@ -142,7 +142,7 @@ async function openAt(url: string): Promise<void> {
 async function fetchThenForgetThePerson(event: FetchEvent): Promise<Response> {
   const response = await fromTheNetwork(event.request);
   session += 1;
-  event.waitUntil(afterPendingWrites(forgetThePerson));
+  event.waitUntil(afterPendingWrites((cache) => forgetThePerson(event, cache)));
   return response;
 }
 
@@ -169,21 +169,22 @@ async function networkFirst(
       }),
   );
   if (savable) {
-    event.waitUntil(save(request, response.clone(), rule, startedIn));
+    event.waitUntil(save(event, response.clone(), rule, startedIn));
   }
   return response;
 }
 
 function save(
-  request: Request,
+  event: FetchEvent,
   response: Response,
   rule: OfflineRule,
   startedIn: number,
 ): Promise<void> {
+  const { request } = event;
   return afterPendingWrites(async (cache) => {
     if (startedIn !== session) return;
     if (rule.kind === "owner") {
-      await saveSignedInUser(cache, request, response);
+      await saveSignedInUser(event, cache, response);
       return;
     }
     if (!response.ok) return;
@@ -193,13 +194,14 @@ function save(
 }
 
 async function saveSignedInUser(
+  event: FetchEvent,
   cache: Cache,
-  request: Request,
   response: Response,
 ): Promise<void> {
+  const { request } = event;
   if (response.status === 401) {
     session += 1;
-    await forgetThePerson(cache);
+    await forgetThePerson(event, cache);
     return;
   }
   if (!response.ok) return;
@@ -211,17 +213,18 @@ async function saveSignedInUser(
   let liveCache = cache;
   if (anotherPerson) {
     session += 1;
-    liveCache = await forgetThePerson(cache);
+    liveCache = await forgetThePerson(event, cache);
   }
   if (user.kind === "human") await liveCache.put(request, response);
 }
 
-function forgetThePerson(cache: Cache): Promise<Cache> {
+function forgetThePerson(event: FetchEvent, cache: Cache): Promise<Cache> {
   return forgetSavedAnswers({
     forgetThePersonsAnswers: () =>
       forgetWhere(cache, (rule) => rule?.kind !== "public"),
     forgetEveryAnswer: () => caches.delete(apiCacheName),
     unsubscribeFromPush,
+    keepAlive: (work) => event.waitUntil(work),
     openTheLiveCache: () => caches.open(apiCacheName),
   });
 }
