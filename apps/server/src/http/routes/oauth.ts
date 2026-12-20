@@ -65,10 +65,10 @@ import {
   applyRefresh,
   endGrant,
   type Grant,
-  grantOfToken,
   type IssuedPair,
   issueCode,
   issuePair,
+  lockGrantOfToken,
   lockRefresh,
   spendCode,
 } from "../../auth/oauth/grants.ts";
@@ -769,7 +769,7 @@ export function registerOAuthRoutes(
             description: "token is missing.",
           });
         }
-        const grant = await grantOfToken(tx, token);
+        const grant = await lockGrantOfToken(tx, token);
         if (grant?.clientId === client.id) {
           await endGrant(tx, grant, clientInfo(c));
         }

@@ -18,6 +18,16 @@ import {
   sessionCookieName,
 } from "@resolay/schema";
 import { describe, expect, onTestFinished, test } from "vitest";
+import {
+  applyRefresh,
+  endGrant,
+  type IssuedPair,
+  issuePair,
+  type LockedRefresh,
+  lockGrantOfToken,
+  lockRefresh,
+  spendCode,
+} from "../src/auth/oauth/grants.ts";
 import { endAccessOf } from "../src/auth/sessions.ts";
 import { accessTokenPrefix } from "../src/auth/tokens.ts";
 import { database, type Transaction } from "../src/db/client.ts";
@@ -1896,6 +1906,139 @@ describe("revocation and deactivation", () => {
     expect(deactivated.status).toBe(200);
     expect(await count(workspace, "oauth_grant")).toBe(0);
     expect((await whoami(app, "/mcp", tokens.access_token)).status).toBe(401);
+  });
+});
+
+describe("requests that overlap on one grant", () => {
+  const from = { ip: null, userAgent: null };
+
+  async function noTokenOfAGrant(workspace: Workspace) {
+    for (const table of [
+      "oauth_grant",
+      "oauth_code",
+      "oauth_refresh_token",
+      "api_token WHERE grant_id IS NOT NULL",
+    ]) {
+      expect(await count(workspace, table), table).toBe(0);
+    }
+  }
+
+  test("a refresh without scope that waits while a narrowing refresh of the same token holds the grant answers read once the narrowing commits: it replaces the narrowed pair, and its token cannot write", async () => {
+    const { workspace, app, mia, project } = await team();
+    const client = await registered(app);
+    const full = await signedIn(app, mia.credentials, client.client_id);
+    let narrowed: IssuedPair | undefined;
+    const retried = await requestDuringChange(workspace, {
+      lock: async (tx) => {
+        const locked = await lockRefresh(tx, full.refresh_token);
+        if (!locked) throw new Error("The refresh token is gone");
+        narrowed = await applyRefresh(tx, locked, { kind: "rotate" }, "read");
+      },
+      request: () => refresh(app, client.client_id, full.refresh_token),
+    });
+    if (!narrowed) throw new Error("The narrowing refresh issued no pair");
+    const retry = issued(retried);
+    expect(retry.scope).toBe("read");
+    expect(await rows(workspace, "SELECT scopes FROM oauth_grant")).toEqual([
+      { scopes: ["read"] },
+    ]);
+    expect((await whoami(app, "/mcp", narrowed.accessToken)).status).toBe(401);
+    const write = await postMcp(
+      app,
+      "/mcp",
+      { kind: "token", secret: retry.access_token },
+      toolCall("save_task", { projectId: project.id, title: "Parse" }),
+    );
+    expect(write.status).toBe(403);
+  });
+
+  test("a revoke that holds the grant when a refresh of its token arrives wins: the refresh answers invalid_grant and no token of the grant remains", async () => {
+    const { workspace, app, mia } = await team();
+    const client = await registered(app);
+    const tokens = await signedIn(app, mia.credentials, client.client_id);
+    const refreshed = await requestDuringChange(workspace, {
+      lock: async (tx) => {
+        const grant = await lockGrantOfToken(tx, tokens.refresh_token);
+        if (!grant) throw new Error("The grant is gone");
+        await endGrant(tx, grant, from);
+      },
+      request: () => refresh(app, client.client_id, tokens.refresh_token),
+    });
+    oauthRefused(refreshed, 400, "invalid_grant");
+    await noTokenOfAGrant(workspace);
+  });
+
+  test("a refresh that holds the grant when a revoke of its token arrives commits its pair, then the revoke answers 200 and ends the grant with that pair", async () => {
+    const { workspace, app, mia } = await team();
+    const client = await registered(app);
+    const tokens = await signedIn(app, mia.credentials, client.client_id);
+    let locked: LockedRefresh | null = null;
+    let pair: IssuedPair | undefined;
+    const revoked = await requestDuringChange(workspace, {
+      lock: async (tx) => {
+        locked = await lockRefresh(tx, tokens.refresh_token);
+      },
+      request: () =>
+        sendForm(app, "/oauth/revoke", {
+          token: tokens.access_token,
+          client_id: client.client_id,
+        }),
+      beforeCommit: async (tx) => {
+        if (!locked) throw new Error("The refresh token is gone");
+        pair = await applyRefresh(tx, locked, { kind: "rotate" }, "full");
+      },
+    });
+    if (!pair) throw new Error("The refresh issued no pair");
+    expect(revoked.status).toBe(200);
+    expect((await whoami(app, "/mcp", pair.accessToken)).status).toBe(401);
+    oauthRefused(
+      await refresh(app, client.client_id, pair.refreshToken),
+      400,
+      "invalid_grant",
+    );
+    await noTokenOfAGrant(workspace);
+    expect(
+      await count(workspace, "auth_audit WHERE action = 'oauthRevoke'"),
+    ).toBe(1);
+  });
+
+  test("a code exchange that holds the grant when the person is deactivated commits its pair, then the deactivation answers 200 and ends the grant with that pair", async () => {
+    const { workspace, app, mia } = await team();
+    const client = await registered(app);
+    const { code } = await approvedCode(app, mia.credentials, client.client_id);
+    let spent: Awaited<ReturnType<typeof spendCode>> = null;
+    const deactivated = await requestDuringChange(workspace, {
+      lock: async (tx) => {
+        spent = await spendCode(tx, code);
+      },
+      request: () =>
+        send(workspace.app, "PATCH", `/api/v1/users/${mia.id}`, {
+          as: workspace.admin,
+          body: { deactivated: true },
+        }),
+      beforeCommit: async (tx) => {
+        if (!spent) throw new Error("The code is gone");
+        await issuePair(tx, spent.grant, spent.grant.access);
+      },
+    });
+    expect(deactivated.status).toBe(200);
+    await noTokenOfAGrant(workspace);
+  });
+
+  test("a code exchange that arrives while a password reset ends the person's grants answers invalid_grant and leaves no grant", async () => {
+    const { workspace, app, mia } = await team();
+    const client = await registered(app);
+    const { code, verifier } = await approvedCode(
+      app,
+      mia.credentials,
+      client.client_id,
+    );
+    const exchanged = await requestDuringChange(workspace, {
+      lock: (tx) => endAccessOf(tx, mia.id),
+      request: () => exchange(app, client.client_id, code, verifier),
+    });
+    oauthRefused(exchanged, 400, "invalid_grant");
+    await noTokenOfAGrant(workspace);
   });
 });
 
