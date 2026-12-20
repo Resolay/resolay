@@ -170,7 +170,6 @@ test("C and Ctrl+K are left to fields, editors, input methods, key repeats and o
   `);
   await expect(page.getByRole("dialog")).toHaveCount(0);
 
-  await page.setViewportSize({ width: 390, height: 844 });
   await page.keyboard.press("c");
   const dialog = composer(page);
   const title = dialog.getByRole("textbox", { name: "Title" });
@@ -217,6 +216,7 @@ test("C opens New task in the project the page shows with the title focused, a b
   );
   await expect(dialog.getByRole("textbox", { name: "Title" })).toBeFocused();
   await expect(dialog.getByLabel("Status", { exact: true })).toHaveValue("");
+  await page.setViewportSize({ width: 390, height: 844 });
   await page.keyboard.type("Water the ferns");
   const description = dialog.getByRole("textbox", { name: "Description" });
   await description.fill("Water slowly.");
@@ -245,6 +245,7 @@ test("C opens New task in the project the page shows with the title focused, a b
     );
   }
   await dialog.getByRole("button", { name: "Remove link" }).click();
+  await page.setViewportSize({ width: 1280, height: 720 });
   await description.press("ControlOrMeta+Enter");
   await expect(page).toHaveURL(new RegExp(`/tasks/${garden.key}-\\d+$`));
   await expect(

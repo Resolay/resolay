@@ -646,6 +646,21 @@ export function MarkdownEditor({
           className="absolute z-40 flex max-w-full rounded-md border border-line bg-surface p-1 text-sm shadow-lg"
           style={{ top: bar.top, left: bar.left }}
           onKeyDown={(event) => {
+            if (
+              (event.ctrlKey || event.metaKey) &&
+              !event.altKey &&
+              !event.shiftKey &&
+              event.key.toLowerCase() === "k"
+            ) {
+              event.preventDefault();
+              event.stopPropagation();
+              const editor = view.current;
+              if (editor) {
+                editor.focus();
+                openLinkRef.current(editor);
+              }
+              return;
+            }
             if (event.key === "Escape") {
               event.preventDefault();
               event.stopPropagation();
@@ -721,6 +736,7 @@ export function MarkdownEditor({
       ) : null}
       {link === null ? null : (
         <fieldset
+          data-link-popover
           className="absolute z-50 w-72 max-w-full rounded-md border border-line bg-surface p-2 text-sm shadow-lg"
           style={{ top: link.top, left: link.left }}
           onKeyDown={(event) => {

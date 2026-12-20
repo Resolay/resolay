@@ -7,7 +7,7 @@ import {
   type Transaction,
 } from "prosemirror-state";
 import { CellSelection } from "prosemirror-tables";
-import { marks } from "./schema.ts";
+import { marks, nodes } from "./schema.ts";
 
 export function supportsLinkSelection(selection: Selection): boolean {
   return !selection.empty && !(selection instanceof CellSelection);
@@ -30,7 +30,7 @@ export function linkSelection(
   const existing =
     marks.link.isInSet($start.marks()) ??
     marks.link.isInSet($start.nodeAfter?.marks ?? []);
-  let wholeLink = existing != null;
+  let wholeLink = existing != null && $start.sameParent(doc.resolve(to));
   doc.nodesBetween(selectionFrom, selectionTo, (node) => {
     if (node.isInline && !existing?.isInSet(node.marks)) wholeLink = false;
   });
@@ -68,7 +68,11 @@ export function linkTransaction(
   const tr = state.tr.removeMark(range.from, range.to, marks.link);
   if (href !== "") {
     state.doc.nodesBetween(range.from, range.to, (node, pos) => {
-      if (node.isText)
+      if (
+        node.isInline &&
+        node.type !== nodes.mention &&
+        state.doc.resolve(pos).parent.type.allowsMarkType(marks.link)
+      )
         tr.addMark(
           Math.max(pos, range.from),
           Math.min(pos + node.nodeSize, range.to),

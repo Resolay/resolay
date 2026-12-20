@@ -316,10 +316,23 @@ test("keyboard shortcuts in a comment save their documented Markdown", async ({
   await expect(field).toHaveText("text");
   await page.keyboard.press("ControlOrMeta+Shift+Z");
   await expect(field.locator("strong")).toHaveText("text");
+  const redoCount = (await commentBodies(api, task.identifier)).length;
   await page.keyboard.press("ControlOrMeta+Enter");
   await expect
     .poll(() => commentBodies(api, task.identifier))
-    .toContain("**text**");
+    .toHaveLength(redoCount + 1);
+  expect((await commentBodies(api, task.identifier)).at(-1)).toBe("**text**");
+  await field.click();
+  await page.keyboard.type("text");
+  await page.keyboard.press("ArrowLeft");
+  await page.keyboard.press("Shift+Enter");
+  await expect(field.locator("br")).toHaveCount(1);
+  const breakCount = (await commentBodies(api, task.identifier)).length;
+  await page.keyboard.press("ControlOrMeta+Enter");
+  await expect
+    .poll(() => commentBodies(api, task.identifier))
+    .toHaveLength(breakCount + 1);
+  expect((await commentBodies(api, task.identifier)).at(-1)).toBe("tex\\\nt");
 });
 
 test("the selection toolbar applies marks and the link editor validates and edits links", async ({
@@ -762,4 +775,26 @@ test("a destination refused after encoding leaves the link editor open", async (
     await expect(input).toBeVisible();
     await expect(field.locator("a")).toHaveCount(0);
   }
+});
+
+test("Control or Command K opens links from the focused formatting toolbar", async ({
+  page,
+}) => {
+  const api = await signedInApi(admin);
+  const task = await newTask(api, "Toolbar link shortcut", "selected text");
+  await signIn(page, admin);
+  await page.goto(`/tasks/${task.identifier}`);
+  const field = page.getByRole("textbox", { name: "Description" });
+  await field.click();
+  await field.press("ControlOrMeta+A");
+  await field.press("Alt+F10");
+  await expect(page.getByRole("button", { name: "Bold" })).toBeFocused();
+  await page.keyboard.press("ControlOrMeta+K");
+  const input = page.getByLabel("Link", { exact: true });
+  await expect(input).toBeFocused();
+  await input.fill("https://example.test");
+  await input.press("Enter");
+  await expect
+    .poll(() => descriptionOf(api, task.identifier))
+    .toBe("[selected text](https://example.test)");
 });

@@ -15,7 +15,7 @@ export type KeyPress = Pick<
 >;
 
 const ownsKeys =
-  'input, textarea, select, [contenteditable="true"], [role="menu"], [role="dialog"]';
+  'input, textarea, select, [contenteditable="true"], [role="menu"], [role="dialog"], [role="toolbar"], [data-link-popover]';
 
 export function insideKeyOwner(target: EventTarget | null): boolean {
   return (

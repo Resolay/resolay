@@ -463,5 +463,146 @@ test("a typed URL with an entity-shaped query keeps the query", () => {
 
 test("a typed unsupported URL remains text", () => {
   const text = "ftp://example.test/path";
-  expect(parseMarkdown(type(text)).textContent).toBe(text);
+  const loaded = parseMarkdown(type(text));
+  expect(loaded.textContent).toBe(text);
+  expect(
+    loaded.firstChild?.firstChild?.marks.some(
+      (mark) => mark.type === marks.link,
+    ),
+  ).toBe(false);
+});
+
+test("linking before a plain at-sign keeps it plain after reload", () => {
+  const instance = editor("person@ada.example", 1, 7);
+  const state = instance.state;
+  const tr = linkTransaction(
+    state,
+    { doc: state.doc, from: 1, to: 7 },
+    "/person",
+    null,
+  );
+  if (!tr) throw new Error("Missing transaction");
+  const saved = serializeMarkdown(state.apply(tr).doc);
+  const loaded = parseMarkdown(saved);
+  expect(loaded.textContent).toBe("person@ada.example");
+  expect(loaded.firstChild?.childCount).toBe(2);
+  expect(loaded.firstChild?.child(1).type).toBe(schema.nodes.text);
+});
+
+test("plain mentions keep their at-sign in Markdown", () => {
+  const saved = type("ask @ada");
+  expect(saved).toBe("ask @ada");
+  const loaded = parseMarkdown(saved);
+  expect(loaded.firstChild?.child(0).text).toBe("ask ");
+  expect(loaded.firstChild?.child(1).type).toBe(nodes.mention);
+  expect(loaded.firstChild?.child(1).attrs.handle).toBe("ada");
+});
+
+test("email addresses keep their at-sign in Markdown", () => {
+  expect(type("mail person@example.test")).toBe("mail person@example.test");
+});
+
+test("protocol-relative text reloads without angle brackets", () => {
+  const text = "//example.test/path";
+  const saved = type(text);
+  expect(saved).not.toContain("<");
+  expect(parseMarkdown(saved).textContent).toBe(text);
+});
+
+test("code shortcut preserves enclosing spaces after reload", () => {
+  const instance = editor("a red car", 2, 7);
+  instance.press("e", mod);
+  expect(parseMarkdown(instance.markdown).textContent).toBe("a red car");
+  const state = EditorState.create({ doc: parseMarkdown("a red car") });
+  const marked = state.apply(state.tr.addMark(2, 7, marks.code.create()));
+  expect(parseMarkdown(serializeMarkdown(marked.doc)).textContent).toBe(
+    "a red car",
+  );
+  const backticks = EditorState.create({ doc: parseMarkdown("a red car") });
+  const withBacktick = backticks.apply(backticks.tr.insertText("`", 4));
+  const markedBacktick = withBacktick.apply(
+    withBacktick.tr.addMark(2, 8, marks.code.create()),
+  );
+  expect(parseMarkdown(serializeMarkdown(markedBacktick.doc)).textContent).toBe(
+    "a r`ed car",
+  );
+});
+
+test("link selection across paragraphs does not expand either link", () => {
+  const doc = parseMarkdown("[one](/same)\n\n[two](/same)");
+  const range = linkSelection(doc, 2, 8);
+  expect(range).toEqual({ from: 2, to: 8, existing: null });
+  if (!range) throw new Error("Missing range");
+  const state = EditorState.create({ doc });
+  const tr = linkTransaction(state, { doc, ...range }, "/new", null);
+  if (!tr) throw new Error("Missing transaction");
+  const loaded = parseMarkdown(serializeMarkdown(state.apply(tr).doc));
+  expect(loaded.child(0).child(0).marks[0]?.attrs.href).toBe("/same");
+  expect(loaded.child(1).lastChild?.marks[0]?.attrs.href).toBe("/same");
+});
+
+test.each(["/old", "/new"])(
+  "editing an image link to %s keeps the image linked",
+  (href) => {
+    const doc = parseMarkdown('[Open ![details](/file)](/old "Guide")');
+    const range = linkSelection(doc, 1, doc.content.size - 1);
+    if (!range) throw new Error("Missing range");
+    const state = EditorState.create({ doc });
+    const tr = linkTransaction(
+      state,
+      { doc, ...range },
+      href,
+      range.existing?.attrs.title,
+    );
+    if (!tr) throw new Error("Missing transaction");
+    const loaded = parseMarkdown(serializeMarkdown(state.apply(tr).doc));
+    const image = loaded.firstChild?.lastChild;
+    expect(image?.type).toBe(nodes.image);
+    expect(
+      image?.marks.find((mark) => mark.type === marks.link)?.attrs,
+    ).toMatchObject({ href, title: "Guide" });
+  },
+);
+
+test.each([
+  ["person@example.test", true],
+  ["https://example.test", true],
+  ["See https://example.test for details", false],
+])("only an entire address is locked: %s", (label, locked) => {
+  expect(textLinksAgain(label)).toBe(locked);
+});
+
+test("a tab in a destination is encoded and survives reload", () => {
+  const href = linkDestination("https://example.test/a\tb", "");
+  expect(href).toBe("https://example.test/a%09b");
+  const state = editor("label", 1, 6).state;
+  const tr = linkTransaction(
+    state,
+    { doc: state.doc, from: 1, to: 6 },
+    href,
+    null,
+  );
+  if (!tr) throw new Error("Missing transaction");
+  expect(
+    parseMarkdown(serializeMarkdown(state.apply(tr).doc)).firstChild?.firstChild
+      ?.marks[0]?.attrs.href,
+  ).toBe(href);
+});
+
+test("an entity-shaped ampersand in a title survives changing the URL", () => {
+  const doc = parseMarkdown(
+    '[label](https://example.test "literal &amp;copy;")',
+  );
+  const state = EditorState.create({ doc });
+  const tr = linkTransaction(
+    state,
+    { doc, from: 1, to: 6 },
+    "https://other.test",
+    doc.firstChild?.firstChild?.marks[0]?.attrs.title,
+  );
+  if (!tr) throw new Error("Missing transaction");
+  expect(
+    parseMarkdown(serializeMarkdown(state.apply(tr).doc)).firstChild?.firstChild
+      ?.marks[0]?.attrs.title,
+  ).toBe("literal &copy;");
 });

@@ -136,12 +136,27 @@ const parser = new MarkdownParser(schema, tokenizer, {
 });
 
 export function textLinksAgain(text: string): boolean {
-  let linked = false;
-  parseMarkdown(text).descendants((node) => {
-    if (node.isText && node.marks.some((mark) => mark.type.name === "link"))
-      linked = true;
-  });
-  return linked;
+  if (/^[^\s<>@]+@[^\s<>@]+$/.test(text)) {
+    const email = parseMarkdown(`<${text}>`).firstChild?.firstChild;
+    if (
+      email?.text === text &&
+      email.marks.some(
+        (mark) =>
+          mark.type.name === "link" &&
+          String(mark.attrs.href).startsWith("mailto:"),
+      )
+    )
+      return true;
+  }
+  const doc = parseMarkdown(text);
+  const paragraph = doc.childCount === 1 ? doc.firstChild : null;
+  return (
+    paragraph?.isTextblock === true &&
+    paragraph.childCount === 1 &&
+    paragraph.firstChild?.isText === true &&
+    paragraph.textContent === text &&
+    paragraph.firstChild.marks.some((mark) => mark.type.name === "link")
+  );
 }
 
 export function parseMarkdown(markdown: string): Node {
@@ -180,9 +195,19 @@ const serializer: MarkdownSerializer = new MarkdownSerializer(
         defaultText(state, node, parent, index);
         return;
       }
+      const previous = index > 0 ? parent.child(index - 1) : null;
+      const escapeLeadingAt =
+        text.startsWith("@") &&
+        previous?.isInline === true &&
+        previous.marks.some((mark) => mark.type.name === "link");
       let start = 0;
+      if (escapeLeadingAt) {
+        state.text("&#64;", false);
+        start = 1;
+      }
       for (const match of tokenizer.linkify.match(text) ?? []) {
         if (safeHref(match.url) === null) continue;
+        if (!/^[a-z][a-z0-9+.-]*:[^\s<>]*$/i.test(match.raw)) continue;
         state.text(text.slice(start, match.index));
         state.text(`<${match.raw}>`, false);
         start = match.lastIndex;
@@ -264,11 +289,32 @@ const serializer: MarkdownSerializer = new MarkdownSerializer(
         );
         const title =
           mark.attrs.title != null
-            ? ` "${String(mark.attrs.title).replace(/[\\"]/g, "\\$&")}"`
+            ? ` "${String(mark.attrs.title).replace(/&(?=#?[0-9A-Za-z]+;)|[\\"]/g, (char) => (char === "&" ? "&amp;" : `\\${char}`))}"`
             : "";
         return `](${href}${title})`;
       },
       mixable: true,
+    },
+    code: {
+      ...defaultMarkdownSerializer.marks.code,
+      open(state, mark, parent, index) {
+        const open = defaultMarkdownSerializer.marks.code?.open;
+        const delimiter =
+          typeof open === "function"
+            ? open(state, mark, parent, index)
+            : (open ?? "`");
+        const text = parent.child(index).text ?? "";
+        return `${delimiter}${/^ .* $/s.test(text) && /[^ ]/.test(text) && !delimiter.endsWith(" ") ? " " : ""}`;
+      },
+      close(state, mark, parent, index) {
+        const close = defaultMarkdownSerializer.marks.code?.close;
+        const delimiter =
+          typeof close === "function"
+            ? close(state, mark, parent, index)
+            : (close ?? "`");
+        const text = parent.child(index - 1).text ?? "";
+        return `${/^ .* $/s.test(text) && /[^ ]/.test(text) && !delimiter.startsWith(" ") ? " " : ""}${delimiter}`;
+      },
     },
     strike: {
       open: "~~",
