@@ -62,7 +62,12 @@ import {
 } from "../two-factor.ts";
 import { Button } from "../ui/button.tsx";
 import { CopyButton } from "../ui/copy-button.tsx";
-import { Dialog, DialogContent, DialogTrigger } from "../ui/dialog.tsx";
+import {
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogTrigger,
+} from "../ui/dialog.tsx";
 import { SelectField } from "../ui/fields.tsx";
 import { ErrorAlert, FormAlert } from "../ui/form-alert.tsx";
 import { KeyActionCell, KeyCell, KeyRow, KeyTable } from "../ui/key-table.tsx";
@@ -124,61 +129,88 @@ export function SecurityAndAccessScreen({
         <NewKey />
         <Keys />
       </Section>
-      <Section title="Authorized applications">
-        <p className="-mt-2 text-[13px] text-ink-muted">
-          MCP clients you approved to use your account.
-        </p>
-        <AuthorizedApplications />
-      </Section>
+      <AuthorizedApplications />
     </div>
   );
 }
 
 function AuthorizedApplications() {
   const { data: grants } = useSuspenseQuery(oauthGrantsQuery);
-  if (grants.length === 0) {
-    return (
-      <p className="text-[13px] text-ink-muted">No authorized applications.</p>
-    );
-  }
+  const heading = useRef<HTMLHeadingElement>(null);
+  const list = useRef<HTMLUListElement>(null);
+  const revoked = useRef<{ id: string; index: number } | null>(null);
+  useLayoutEffect(() => {
+    const gone = revoked.current;
+    if (gone === null || grants.some((grant) => grant.id === gone.id)) return;
+    revoked.current = null;
+    if (document.activeElement !== document.body) return;
+    const remaining = list.current?.children;
+    const next = remaining?.[gone.index] ?? remaining?.[gone.index - 1];
+    (next?.querySelector("button") ?? heading.current)?.focus();
+  }, [grants]);
   return (
-    <ul className={rows} aria-label="Authorized applications">
-      {grants.map((grant) => (
-        <li key={grant.id} className={`${row} flex-wrap`}>
-          <div className="grid min-w-0 flex-1 basis-56 gap-0.5">
-            <span className="break-words font-medium">{grant.client.name}</span>
-            <span className="flex flex-wrap gap-x-3 text-xs text-ink-muted">
-              <span className="break-all">
-                {grant.client.host ?? "registered"}
-              </span>
-              <code className="font-mono">{grant.resource}</code>
-              <span>{accessChoices[accessOf(grant.scopes)].label}</span>
-              <span>
-                Authorized <When at={grant.createdAt} />
-              </span>
-              <span>
-                Last used{" "}
-                {grant.lastUsedAt === null ? (
-                  <span className="text-ink-muted">Not yet</span>
-                ) : (
-                  <When at={grant.lastUsedAt} />
-                )}
-              </span>
-            </span>
-          </div>
-          <RevokeGrant grant={grant} />
-        </li>
-      ))}
-    </ul>
+    <Section title="Authorized applications" headingRef={heading}>
+      <p className="-mt-2 text-[13px] text-ink-muted">
+        MCP clients you approved to use your account.
+      </p>
+      {grants.length === 0 ? (
+        <p className="text-[13px] text-ink-muted">
+          No authorized applications.
+        </p>
+      ) : (
+        <ul ref={list} className={rows} aria-label="Authorized applications">
+          {grants.map((grant, index) => (
+            <li key={grant.id} className={`${row} flex-wrap`}>
+              <div className="grid min-w-0 flex-1 basis-56 gap-0.5">
+                <span className="break-words font-medium">
+                  {grant.client.name}
+                </span>
+                <span className="flex flex-wrap gap-x-3 text-xs text-ink-muted">
+                  <span className="break-all">
+                    {grant.client.host ?? "registered"}
+                  </span>
+                  <code className="font-mono">{grant.resource}</code>
+                  <span>{accessChoices[accessOf(grant.scopes)].label}</span>
+                  <span>
+                    Authorized <When at={grant.createdAt} />
+                  </span>
+                  <span>
+                    Last used{" "}
+                    {grant.lastUsedAt === null ? (
+                      <span className="text-ink-muted">Not yet</span>
+                    ) : (
+                      <When at={grant.lastUsedAt} />
+                    )}
+                  </span>
+                </span>
+              </div>
+              <RevokeGrant
+                grant={grant}
+                onRevoked={() => {
+                  revoked.current = { id: grant.id, index };
+                }}
+              />
+            </li>
+          ))}
+        </ul>
+      )}
+    </Section>
   );
 }
 
-function RevokeGrant({ grant }: { grant: OAuthGrant }) {
+function RevokeGrant({
+  grant,
+  onRevoked,
+}: {
+  grant: OAuthGrant;
+  onRevoked: () => void;
+}) {
   const [confirming, setConfirming] = useState(false);
   const name = grant.client.name;
-  const revoke = useInvalidatingWrite([oauthGrantsQuery.queryKey], () =>
-    api.request(revokeOAuthGrantRoute, { params: { id: grant.id } }),
-  );
+  const revoke = useInvalidatingWrite([oauthGrantsQuery.queryKey], async () => {
+    await api.request(revokeOAuthGrantRoute, { params: { id: grant.id } });
+    onRevoked();
+  });
   return (
     <ConfirmRevoke
       confirming={confirming}
@@ -231,13 +263,18 @@ function ConfirmRevoke({
         <DialogContent title={title} description={description}>
           <div className="grid gap-4">
             <ErrorAlert error={revoke.error} />
-            <Button
-              variant="primary"
-              disabled={revoke.isPending}
-              onClick={onRevoke}
-            >
-              {action}
-            </Button>
+            <div className="flex justify-end gap-2">
+              <DialogClose asChild>
+                <Button variant="ghost">Cancel</Button>
+              </DialogClose>
+              <Button
+                variant="primary"
+                disabled={revoke.isPending}
+                onClick={onRevoke}
+              >
+                {action}
+              </Button>
+            </div>
           </div>
         </DialogContent>
       ) : null}
