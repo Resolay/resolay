@@ -17,6 +17,7 @@ import {
   type Expected,
   type Inventory,
   inventory,
+  type RecordingPath,
 } from "./formal-checks.ts";
 import { domainCases } from "./formal-projections.ts";
 import { formatCall, orderedCalls, traceSteps } from "./formal-witness.ts";
@@ -160,15 +161,24 @@ export function classifyCheck(expected: Expected, run: CheckerResult) {
   return { distinct, result, failure, actions: actions.map(formatCall) };
 }
 
-function entryPath(file: string): string {
-  return `formal/${file.slice("formal/".length).replaceAll("/", "-")}`;
+type RunEntry = [
+  file: string,
+  expected: Expected,
+  recordingPath?: RecordingPath,
+];
+
+function entryPath(file: string, recordingPath?: RecordingPath): string {
+  const path = `formal/${file.slice("formal/".length).replaceAll("/", "-")}`;
+  return recordingPath
+    ? path.replace(".tla.ts", `-${recordingPath}.tla.ts`)
+    : path;
 }
 
 function fillDeclaration(
   source: string,
   marker: string,
   declaration: string,
-  value: object,
+  value: object | boolean | string,
 ): string {
   if (source.split(marker).length !== 2)
     throw new Error(`Missing model declaration: ${marker}`);
@@ -181,7 +191,7 @@ function fillDeclaration(
 async function stageModels(
   root: string,
   cwd: string,
-  entries: [string, Expected][],
+  entries: RunEntry[],
 ): Promise<unknown[]> {
   const cases = await domainCases();
   const projections = {
@@ -203,7 +213,7 @@ async function stageModels(
     const path = `formal/${helper}`;
     writeFileSync(join(cwd, path), readFileSync(join(root, path)));
   }
-  for (const [file, expected] of entries) {
+  for (const [file, expected, recordingPath] of entries) {
     const search = expected.search;
     const model = "model" in expected ? expected.model : search?.model;
     const base = model ? `formal/${model}.tla.ts` : file;
@@ -212,7 +222,7 @@ async function stageModels(
       const marker = 'const search = "all" as Search;';
       if (
         file !== base &&
-        "minimumStates" in expected &&
+        ("minimumStates" in expected || expected.kind === "counterexample") &&
         readFileSync(join(root, file), "utf8").trim() !==
           `export * from "../${search.model}.tla.ts";`
       ) {
@@ -245,7 +255,26 @@ async function stageModels(
         mutation,
       );
     }
-    if ("kind" in expected && expected.kind !== "mutant") {
+    if (
+      "allowPauseBeyondMargin" in expected &&
+      expected.allowPauseBeyondMargin
+    ) {
+      source = fillDeclaration(
+        source,
+        "const allowPauseBeyondMargin = false;",
+        "const allowPauseBeyondMargin =",
+        true,
+      );
+    }
+    if (recordingPath) {
+      source = fillDeclaration(
+        source,
+        'const firstRecordingPath = "all" as RecordingPath;',
+        "const firstRecordingPath: RecordingPath =",
+        recordingPath,
+      );
+    }
+    if ("kind" in expected && expected.kind === "coverage") {
       const modelImport = `../${expected.model}.tla.ts`;
       const getter =
         expected.model === "event-log"
@@ -261,7 +290,7 @@ async function stageModels(
       }
       source += `\n${imports.reduce((body, line) => body.replace(line, ""), probe)}`;
     }
-    writeFileSync(join(cwd, entryPath(file)), source);
+    writeFileSync(join(cwd, entryPath(file, recordingPath)), source);
   }
   return cases.payloads;
 }
@@ -299,8 +328,25 @@ async function main(args: string[]): Promise<number> {
     return 1;
   }
 
-  const entries: [string, Expected][] = Object.entries(checks).filter(
-    ([file]) => !trace || file === trace,
+  const entries = Object.entries<Expected>(checks).flatMap<RunEntry>(
+    ([file, expected]) => {
+      if (trace && file !== trace) return [];
+      const runs: RunEntry[] = [[file, expected]];
+      if ("recordingWitnesses" in expected && expected.recordingWitnesses) {
+        for (const recordingPath of ["http", "post-connect"] as const) {
+          runs.push([
+            file,
+            {
+              ...expected,
+              ...expected.recordingWitnesses[recordingPath],
+              search: { model: "event-log", branch: "first-replay" },
+            },
+            recordingPath,
+          ]);
+        }
+      }
+      return runs;
+    },
   );
   const cwd = mkdtempSync(join(tmpdir(), "resolay-formal-"));
   let passed = 0;
@@ -309,7 +355,7 @@ async function main(args: string[]): Promise<number> {
     const execute = promisify(execFile);
 
     async function runFile(
-      [file, expected]: [string, Expected],
+      [file, expected, recordingPath]: RunEntry,
       workers: number,
     ) {
       const fileStarted = performance.now();
@@ -318,7 +364,7 @@ async function main(args: string[]): Promise<number> {
         const result = await execute(
           join(root, "node_modules", ".bin", "tla"),
           [
-            entryPath(file),
+            entryPath(file, recordingPath),
             "-frame",
             "-noTE",
             "-strictThrows",
@@ -368,7 +414,8 @@ async function main(args: string[]): Promise<number> {
         "invariant" in expected && actions.length
           ? ` | ${actions.join(" → ")}`
           : "";
-      const line = `${file} | ${failure ? `FAIL (${failure})` : result} | ${distinct ?? "unknown"} distinct states | ${seconds.toFixed(2)} s${witness}`;
+      const label = recordingPath ? `${file} [${recordingPath}]` : file;
+      const line = `${label} | ${failure ? `FAIL (${failure})` : result} | ${distinct ?? "unknown"} distinct states | ${seconds.toFixed(2)} s${witness}`;
       let details = "";
       if (failure || trace) {
         details = output.trim();
@@ -385,11 +432,14 @@ async function main(args: string[]): Promise<number> {
       if (!failure) passed += 1;
     }
     const parallelism = Math.min(4, availableParallelism());
-    const singleWorker: [string, Expected][] = [];
+    const singleWorker: RunEntry[] = [];
     for (const entry of entries) {
       const expected = entry[1];
-      if ("minimumStates" in expected && !expected.singleWorker) {
-        await runFile(entry, parallelism);
+      if (
+        "minimumStates" in expected &&
+        (expected.isolated || !expected.singleWorker)
+      ) {
+        await runFile(entry, expected.singleWorker ? 1 : parallelism);
       } else {
         singleWorker.push(entry);
       }
