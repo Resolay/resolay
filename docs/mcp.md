@@ -33,7 +33,7 @@ A successful `delete_comment` returns empty `content`. The API answers `204` wit
 
 ## Administrative access
 
-MCP has no administrative tools or workspace administrative authority over HTTP or stdio. This applies to OAuth, personal API keys (including an admin's), and agent credentials. An MCP request keeps only the scopes it holds from `read`, `tasks:write`, and `comments:write`. Requests that need `admin` or `webhooks:manage` answer `403 forbidden`.
+MCP has no administrative tools or workspace administrative authority over HTTP or stdio. This applies to OAuth, personal API keys (including an admin's), and agent credentials. An MCP request keeps only the scopes it holds from `read`, `tasks:write`, and `comments:write`. Requests that need `admin` or `webhooks:manage` answer `403 forbidden`, or `403 session-required` on the routes that need a browser session.
 
 With the `read` scope, an admin's MCP client can still read every project and task the admin can read, and `whoami` shows the admin's role. Task and comment writes follow their usual rules. Project management requires a project role of `admin`. Through MCP, an admin cannot manage the workspace, workspace-wide labels or label groups, webhooks, users, agents, identity providers, invites, or the audit log. Use the REST API for [administrative automation](api.md#administrative-automation).
 
