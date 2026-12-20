@@ -3,10 +3,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { problemMediaType } from "@resolay/schema";
 import pg from "pg";
-import { beforeAll, describe, expect, onTestFinished, test } from "vitest";
+import { beforeAll, describe, expect, test } from "vitest";
 import { loadWebApp, type WebApp } from "../src/http/web-app.ts";
 import { appFor, type TestApp } from "./client.ts";
-import { closePool, createDatabase } from "./database.ts";
+import { createDatabase } from "./database.ts";
 
 const indexHtml =
   '<!doctype html><title>Resolay</title><div id="root"></div><script type="module" src="/assets/index-3f2a1b.js"></script>';
@@ -105,7 +105,6 @@ describe("the web app", () => {
 
   test("the consent page at /oauth/consent is the app's index.html, never cached and never framed", async () => {
     const testDatabase = await createDatabase();
-    onTestFinished(() => closePool(testDatabase.pool));
     const withDatabase = appFor(testDatabase, { webApp });
     const response = await withDatabase.request("/oauth/consent?request=x");
     expect(response.status).toBe(200);
@@ -118,7 +117,6 @@ describe("the web app", () => {
 
   test("an unknown API path answers a 404 problem, not the app", async () => {
     const testDatabase = await createDatabase();
-    onTestFinished(() => closePool(testDatabase.pool));
     const withDatabase = appFor(testDatabase, { webApp });
     for (const path of ["/api/v1/nothing-here", "/api/v2/tasks"]) {
       const response = await withDatabase.request(path);

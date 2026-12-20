@@ -7,7 +7,6 @@ import {
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import * as secrets from "../src/auth/secrets.ts";
 import { type Credentials, publicUrl, send } from "./client.ts";
-import { closePool } from "./database.ts";
 import {
   type FakeOidcProvider,
   type FakeUser,
@@ -690,11 +689,8 @@ describe.each(presetsUnderTest)("single sign-on with $name", (subject) => {
     expect(await ssoAttempts(workspace)).toEqual([refusal, refusal]);
   });
 
-  test("an OIDC link started in a browser session can finish with a personal access token of that account", async ({
-    onTestFinished,
-  }) => {
+  test("an OIDC link started in a browser session can finish with a personal access token of that account", async () => {
     const workspace = await workspaceWithSso();
-    onTestFinished(() => closePool(workspace.pool));
     const ada = await addUser(workspace, "ada", "admin");
     const token = await personalToken(workspace, ada.credentials, ["read"]);
     idp.signInAs({ sub: "idp-ada", email: "ada@example.com" });
@@ -817,11 +813,8 @@ describe.each(presetsUnderTest)("single sign-on with $name", (subject) => {
     ]);
   });
 
-  test("unlinking the counted identity at a provider makes the earliest identity kept from before the one-per-provider rule the counted one", async ({
-    onTestFinished,
-  }) => {
+  test("unlinking the counted identity at a provider makes the earliest identity kept from before the one-per-provider rule the counted one", async () => {
     const workspace = await workspaceWithSso();
-    onTestFinished(() => closePool(workspace.pool));
     const ada = await addUser(workspace, "ada", "admin");
     const adaSession = await passwordSession(
       workspace,

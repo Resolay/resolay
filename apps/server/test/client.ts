@@ -2,6 +2,7 @@ import { once } from "node:events";
 import type { AddressInfo } from "node:net";
 import { serve } from "@hono/node-server";
 import { type McpEndpoint, sessionCookieName } from "@resolay/schema";
+import type pg from "pg";
 import { onTestFinished } from "vitest";
 import { database } from "../src/db/client.ts";
 import type { EmailDelivery } from "../src/email/digest.ts";
@@ -13,7 +14,6 @@ import {
 import { type AppDependencies, createApp } from "../src/http/app.ts";
 import { parseTrustedProxies } from "../src/http/client-address.ts";
 import { parseSecretKey, type SecretKey } from "../src/secret-box.ts";
-import type { TestDatabase } from "./database.ts";
 
 export const publicUrl = new URL("https://resolay.test");
 export const secretKey = parseSecretKey(
@@ -24,7 +24,7 @@ export const loopbackAllowed = parseEgressAllow("127.0.0.1");
 export type TestApp = ReturnType<typeof createApp>;
 
 export function appFor(
-  { pool }: Pick<TestDatabase, "pool">,
+  { pool }: { pool: pg.Pool },
   overrides: Partial<
     Pick<
       AppDependencies,
@@ -54,7 +54,7 @@ export function appFor(
 }
 
 export function dispatcherFor(
-  { pool }: Pick<TestDatabase, "pool">,
+  { pool }: { pool: pg.Pool },
   egressAllow: EgressAllowList = loopbackAllowed,
   email: EmailDelivery | null = null,
 ): DispatcherDependencies {
