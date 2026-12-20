@@ -40,6 +40,17 @@ Filter by `type=setup` to see completed setup, wrong setup tokens (`failure`), a
 
 A successful `login` that used two-factor authentication includes `metadata.secondFactor`. Its value is `totp` for an authenticator code or `recoveryCode` for a recovery code. The same field records which code a person used to turn off two-factor authentication.
 
+## OAuth sign-in for MCP clients
+
+| Type             | Records                                                                                                                                |
+| ---------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `oauthAuthorize` | A person approved an MCP client on the consent page, or the client signed in again without it because the person had approved as much. |
+| `oauthRevoke`    | An MCP client's access to a person's account ended because the client revoked one of its tokens.                                       |
+
+Both record `metadata.clientId`, the client's registered ID or the URL of its metadata document, and `metadata.scopes`, `["read"]` or `["read", "write"]`. The person is the entry's actor.
+
+The server also writes `oauthRevoke` when it ends a grant because the client presented a used refresh token outside its 30-minute repeat, a sign that someone else may hold a copy. That entry adds `metadata.reason`, `refresh-reuse`.
+
 ## Retention
 
 The API never lists entries older than 90 days (2,160 hours). A server running the `all` or `worker` role periodically deletes them. If every server runs the `api` role, expired entries remain in the database.

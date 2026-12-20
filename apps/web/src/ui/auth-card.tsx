@@ -14,7 +14,9 @@ export function AuthCard({
     <main className="grid min-h-dvh place-items-center px-4 py-12">
       <div className="w-full max-w-sm">
         <KeystoneMark className="size-8" label="Resolay" />
-        <h1 className="mt-6 text-lg font-semibold tracking-tight">{title}</h1>
+        <h1 className="mt-6 text-lg font-semibold tracking-tight break-words">
+          {title}
+        </h1>
         {description === undefined ? null : (
           <p className="mt-1 text-ink-muted">{description}</p>
         )}

@@ -17,15 +17,16 @@ Every request to a path under `/api/v1/` or `/oauth/` counts against an hourly l
 | Caller                                                     | Requests per hour | Counted per                                          |
 | ---------------------------------------------------------- | ----------------- | ---------------------------------------------------- |
 | A person with a personal access token                      | 2,500             | person, across all of the person's tokens            |
+| A person with OAuth tokens from MCP clients                | 5,000             | person, across all of the person's MCP clients       |
 | An agent with an access token                              | 5,000             | agent                                                |
 | No credentials, or credentials the server does not accept  | 600               | client address, an IPv6 address standing for its /64 |
 | A person signed in to the web app, with the session cookie | not limited       |                                                      |
 
-- **Refill.** The allowance refills continuously, not at the top of the hour: one request every 1.44 seconds for a person, every 0.72 seconds for an agent, and every 6 seconds for an address.
+- **Refill.** The allowance refills continuously, not at the top of the hour: one request every 1.44 seconds for a person's personal access tokens, every 0.72 seconds for a person's OAuth tokens or an agent, and every 6 seconds for an address.
 - **Headers.** Each counted answer carries `X-RateLimit-Requests-Limit`, `X-RateLimit-Requests-Remaining`, and `X-RateLimit-Requests-Reset`, the time at which the whole limit is available again, in UTC epoch milliseconds.
 - **Over the limit.** The server answers `429` with the problem type `urn:resolay:problem:rate-limited` and `Retry-After`, the seconds until one request fits.
-- **Token endpoints.** `/oauth/token` and `/oauth/revoke` count per client address, also when the client ID and secret are right, because the request carries no access token. Over the limit they answer `429` with `{ "error": "invalid_request", "error_description": "Rate limited" }` and `Retry-After`. Any other path under `/oauth/` counts like a path under `/api/v1/`.
-- **Not counted.** Requests with a valid session cookie, the web app's pages and static files, `/healthz`, and `/readyz`.
+- **Token endpoints.** `/oauth/token` and `/oauth/revoke` count per client address, also when the client ID and secret are right, because the request carries no access token. Over the limit they answer `429` with `{ "error": "invalid_request", "error_description": "Rate limited" }` and `Retry-After`. `/oauth/register` also counts per client address, whatever session cookie or token the request carries, and over the limit answers `429 rate-limited`. Any other path under `/oauth/` counts like a path under `/api/v1/`.
+- **Not counted.** Requests with a valid session cookie, except at `/oauth/register`, the web app's pages and static files, `/healthz`, and `/readyz`.
 - **Client address.** Behind a reverse proxy, set `RESOLAY_TRUSTED_PROXIES`, as [Put a reverse proxy with TLS in front](install/reverse-proxy.md) describes. Without it, every client shares the proxy's address and its 600 requests an hour.
 - **Cleanup.** Every process that serves the API deletes, once a minute, the counters of callers that sent nothing for an hour and five minutes. The five minutes allow for server clocks that differ. Each API process refills buckets by its own clock, so a process whose clock runs ahead refills them early; keep the clocks of several API processes in sync, for example with NTP. It needs no process with the role `worker`.
 - **Test push.** `POST /api/v1/me/push-subscriptions/test` allows three requests a minute. Its answers carry `X-RateLimit-Endpoint-Requests-Limit`, `X-RateLimit-Endpoint-Requests-Remaining`, `X-RateLimit-Endpoint-Requests-Reset` in UTC epoch milliseconds, and `X-RateLimit-Endpoint-Name: pushSubscriptionTest`.
@@ -36,7 +37,7 @@ The failed sign-in limits under [Authentication](#authentication) apply as well,
 
 The server serves its contract as an OpenAPI 3.1 document at `GET /api/v1/openapi.json`. The request needs no credentials. The same document is in the repository at [`packages/schema/openapi.json`](https://github.com/Resolay/resolay/blob/main/packages/schema/openapi.json). It is generated from the route definitions in `packages/schema`, and CI fails when the file differs from the code.
 
-The document describes the routes under `/api/v1`, `POST /oauth/token`, `POST /oauth/revoke`, `GET /healthz`, and `GET /readyz`. The [SDK](sdk.md) is a typed client for the same routes.
+The document describes the routes under `/api/v1`, the routes under `/oauth/`, the MCP endpoints and their OAuth metadata under `/.well-known/`, `GET /healthz`, and `GET /readyz`. The [SDK](sdk.md) is a typed client for the routes under `/api/v1` and the health endpoints.
 
 ## Errors
 
@@ -55,7 +56,7 @@ An error answer carries a problem document with the media type `application/prob
 - `detail` is an optional sentence about this occurrence.
 - Some problems add fields. `validation` adds `errors`, a list of objects with `in`, `pointer`, and `detail`. `in` is `body`, `query`, `path`, `header`, or `cookie`, and `pointer` is a JSON Pointer to the refused value. `migrations-pending` adds `pendingMigrations`, `events-pruned` adds `oldestSeq`, `sso-denied` adds `reason`, `scope-exceeds-caller` adds `missing`, `precondition-failed` adds `version`, and `dependency-cycle` adds `cycle`. The OpenAPI document gives a schema for some of these fields and not for all of them, so read an added field that it does not describe as it comes.
 
-An unknown path under `/api/` answers `404 not-found`. `POST /oauth/token` and `POST /oauth/revoke` answer OAuth 2.0 errors instead, a JSON object with `error`, such as `invalid_client`.
+An unknown path under `/api/` answers `404 not-found`. `POST /oauth/token`, `POST /oauth/revoke`, and `POST /oauth/register` answer OAuth 2.0 errors instead, a JSON object with `error`, such as `invalid_client`. `GET /oauth/authorize` and `POST /oauth/authorize` answer a page for the person in the browser, or redirect to the MCP client with `error`.
 
 The server defines these problems in [`packages/schema/src/problem.ts`](https://github.com/Resolay/resolay/blob/main/packages/schema/src/problem.ts):
 

@@ -50,7 +50,12 @@ import {
 } from "../caller.ts";
 import { decodeCursor, pageOf } from "../pagination.ts";
 import { problem } from "../problem.ts";
-import { type SsoAttempt, ssoCompletion } from "../sso-completion.ts";
+import {
+  ReturnPath,
+  returnPathOf,
+  type SsoAttempt,
+  ssoCompletion,
+} from "../sso-completion.ts";
 import { type FlowStart, SessionLink, samlFlow } from "./saml.ts";
 
 const flowLifetimeSeconds = 10 * 60;
@@ -59,6 +64,7 @@ const FlowCookie = OidcFlow.extend({
   slug: z.string(),
   flowId: SsoFlowId,
   link: SessionLink.nullable(),
+  returnTo: ReturnPath.nullable().default(null),
   expiresAt: z.number(),
 });
 type FlowCookie = z.infer<typeof FlowCookie>;
@@ -193,6 +199,7 @@ export function registerSsoRoutes(
               sessionHash: sessionHashOf(intent.sessionId),
             }
           : null,
+      returnTo: intent.kind === "sign-in" ? intent.returnTo : null,
       expiresAt: Date.now() + flowLifetimeSeconds * 1000,
     };
     setCookie(c, ssoFlowCookieName, sealFlowCookie(secretKey, cookie), {
@@ -207,9 +214,13 @@ export function registerSsoRoutes(
 
   app.openapi(ssoStartRoute, async (c) => {
     const { slug } = c.req.valid("param");
+    const { redirect } = c.req.valid("query");
     const provider = enabledWith(await findProvider(db, slug), "oidc");
     if (!provider) return problem(c, "not-found");
-    const url = await startFlow(c, provider, { kind: "sign-in" });
+    const url = await startFlow(c, provider, {
+      kind: "sign-in",
+      returnTo: returnPathOf(publicUrl, redirect),
+    });
     if (url === "gone") return problem(c, "not-found");
     if (url === "unavailable") return problem(c, "sso-provider-unavailable");
     return c.redirect(url.href, 302);
@@ -272,7 +283,7 @@ export function registerSsoRoutes(
               : "changed",
           sessionHash: flow.link.sessionHash,
         }
-      : { kind: "sign-in", slug };
+      : { kind: "sign-in", slug, returnTo: flow.returnTo };
     const found = await findProvider(db, slug);
     const provider = enabledWith(found, "oidc");
     const refuseAttempt = (reason: SsoDenyReason) =>

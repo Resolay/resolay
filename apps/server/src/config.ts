@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isLoopback } from "./auth/oauth/redirect-uri.ts";
 import type { DatabaseConnectRetry } from "./db/startup-connection.ts";
 import {
   type EgressAllowList,
@@ -44,6 +45,7 @@ const Environment = z.object({
       .optional(),
   ),
   RESOLAY_EMAIL_FROM: unsetWhenEmpty(z.string().trim().min(1).optional()),
+  RESOLAY_OAUTH_CLIENT_REGISTRATION: z.enum(["on", "off"]).default("off"),
   PORT: z.coerce.number().int().min(1).max(65535).default(3000),
 });
 
@@ -62,8 +64,14 @@ export type Config = {
   migrateOnStart: boolean;
   databaseConnectRetry: DatabaseConnectRetry;
   email: EmailConfig | null;
+  oauthSignIn: boolean;
+  oauthClientRegistration: boolean;
   port: number;
 };
+
+export function offersOAuthSignIn(publicUrl: URL): boolean {
+  return publicUrl.protocol === "https:" || isLoopback(publicUrl);
+}
 
 function emailConfigOf(
   smtpUrl: string | undefined,
@@ -103,9 +111,10 @@ export function parseConfig(environment: NodeJS.ProcessEnv): Config {
     }
     throw error;
   }
+  const publicUrl = new URL(parsed.data.RESOLAY_PUBLIC_URL);
   return {
     databaseUrl: parsed.data.DATABASE_URL,
-    publicUrl: new URL(parsed.data.RESOLAY_PUBLIC_URL),
+    publicUrl,
     secretKey,
     setupToken: parsed.data.RESOLAY_SETUP_TOKEN ?? null,
     trustedProxies: parseTrustedProxies(parsed.data.RESOLAY_TRUSTED_PROXIES),
@@ -120,6 +129,9 @@ export function parseConfig(environment: NodeJS.ProcessEnv): Config {
       parsed.data.RESOLAY_SMTP_URL,
       parsed.data.RESOLAY_EMAIL_FROM,
     ),
+    oauthSignIn: offersOAuthSignIn(publicUrl),
+    oauthClientRegistration:
+      parsed.data.RESOLAY_OAUTH_CLIENT_REGISTRATION === "on",
     port: parsed.data.PORT,
   };
 }

@@ -71,7 +71,17 @@ import {
   updateNotificationRoute,
   updateNotificationSettingsRoute,
 } from "./notifications.ts";
-import { oauthRevokeRoute, oauthTokenRoute } from "./oauth.ts";
+import {
+  authorizationServerMetadataRoute,
+  getOAuthConsentRoute,
+  mcpReadOnlyResourceMetadataRoute,
+  mcpResourceMetadataRoute,
+  oauthAuthorizeRoute,
+  oauthDecisionRoute,
+  oauthRegisterRoute,
+  oauthRevokeRoute,
+  oauthTokenRoute,
+} from "./oauth.ts";
 import {
   bodyTooLargeResponse,
   problemMediaType,
@@ -209,6 +219,7 @@ export const contractRoutes = [
   listIdentitiesRoute,
   linkIdentityRoute,
   unlinkIdentityRoute,
+  getOAuthConsentRoute,
   getTotpRoute,
   startTotpEnrollmentRoute,
   enableTotpRoute,
@@ -349,13 +360,14 @@ const rateLimitedResponse = {
   },
 };
 
+const overHourlyLimitAtTokenEndpoint =
+  "`invalid_request` with `error_description` `Rate limited`: the address is over its hourly request limit. Every answer carries the three `X-RateLimit-Requests-*` headers.";
+
 const overHourlyLimit = [
   { prefix: "/api/v1/", description: rateLimitedResponse.description },
-  {
-    prefix: "/oauth/",
-    description:
-      "`invalid_request` with `error_description` `Rate limited`: the address is over its hourly request limit. Every answer carries the three `X-RateLimit-Requests-*` headers.",
-  },
+  { prefix: "/oauth/token", description: overHourlyLimitAtTokenEndpoint },
+  { prefix: "/oauth/revoke", description: overHourlyLimitAtTokenEndpoint },
+  { prefix: "/oauth/", description: rateLimitedResponse.description },
 ];
 
 type ContractRoute = Parameters<OpenAPIRegistry["registerPath"]>[0];
@@ -389,7 +401,7 @@ export function openApiDocument(): ReturnType<
     type: "http",
     scheme: "bearer",
     description:
-      "A personal access token, `rsp_…`, or an agent's access token, `rso_…`, from `POST /oauth/token`.",
+      "A personal access token, `rsp_…`, or an agent's access token, `rso_…`, from `POST /oauth/token`. A person's OAuth access token, also `rso_…`, works only on the MCP endpoint its grant names.",
   });
   registry.registerComponent("securitySchemes", "sessionCookie", {
     type: "apiKey",
@@ -403,7 +415,14 @@ export function openApiDocument(): ReturnType<
   registry.register("OidcScopesInput", OidcScopesInput);
   registry.register("JitProvisioningInput", JitProvisioningInput);
   registry.register("WebhookFilterInput", WebhookFilterInput);
-  for (const route of [...contractRoutes, oauthTokenRoute, oauthRevokeRoute]) {
+  for (const route of [
+    ...contractRoutes,
+    oauthTokenRoute,
+    oauthRevokeRoute,
+    oauthRegisterRoute,
+    oauthAuthorizeRoute,
+    oauthDecisionRoute,
+  ]) {
     registry.registerPath(
       withRateLimitedResponse(
         "request" in route && "body" in route.request
@@ -415,7 +434,13 @@ export function openApiDocument(): ReturnType<
       ),
     );
   }
-  for (const route of [mcpRoute, mcpReadOnlyRoute]) {
+  for (const route of [
+    mcpRoute,
+    mcpReadOnlyRoute,
+    mcpResourceMetadataRoute,
+    mcpReadOnlyResourceMetadataRoute,
+    authorizationServerMetadataRoute,
+  ]) {
     registry.registerPath(route);
   }
   return new OpenApiGeneratorV31(registry.definitions).generateDocument(

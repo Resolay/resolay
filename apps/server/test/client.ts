@@ -1,9 +1,10 @@
 import { once } from "node:events";
 import type { AddressInfo } from "node:net";
 import { serve } from "@hono/node-server";
-import { sessionCookieName } from "@resolay/schema";
+import { type McpEndpoint, sessionCookieName } from "@resolay/schema";
 import type pg from "pg";
 import { onTestFinished } from "vitest";
+import { offersOAuthSignIn } from "../src/config.ts";
 import { database } from "../src/db/client.ts";
 import type { EmailDelivery } from "../src/email/digest.ts";
 import type { DispatcherDependencies } from "../src/events/dispatcher.ts";
@@ -31,6 +32,7 @@ export function appFor(
       | "egressAllow"
       | "webApp"
       | "emailConfigured"
+      | "oauthClientRegistration"
       | "trustedProxies"
       | "publicUrl"
       | "now"
@@ -46,6 +48,8 @@ export function appFor(
     egressAllow: loopbackAllowed,
     webApp: null,
     emailConfigured: false,
+    oauthSignIn: offersOAuthSignIn(overrides.publicUrl ?? publicUrl),
+    oauthClientRegistration: false,
     now: () => new Date(),
     ...overrides,
   });
@@ -104,6 +108,7 @@ export async function send(
     origin?: string | null;
     headers?: Record<string, string>;
     peer?: string;
+    mcpEndpoint?: McpEndpoint;
   } = {},
 ): Promise<Sent> {
   const as = options.as ?? { kind: "anonymous" };
@@ -126,7 +131,7 @@ export async function send(
         ? {}
         : { body: JSON.stringify(options.body) }),
     },
-    fromPeer(options.peer),
+    { ...fromPeer(options.peer), mcpEndpoint: options.mcpEndpoint },
   );
   const text = await response.text();
   const cookie = new RegExp(`${sessionCookieName}=([^;]*)`).exec(

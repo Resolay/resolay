@@ -211,6 +211,13 @@
       "when": 1797736107540,
       "tag": "0029_sso_flow",
       "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1797749150675,
+      "tag": "0030_oauth_sign_in",
+      "breakpoints": true
     }
   ]
 }

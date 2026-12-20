@@ -12,6 +12,7 @@ import {
 import { createMcpServer } from "@resolay/mcp";
 import {
   ListedTask,
+  type McpEndpoint,
   page,
   problemType,
   sessionCookieName,
@@ -31,6 +32,7 @@ import {
   setMember,
   setUpWorkspace,
 } from "./fixtures.ts";
+import { toolCall } from "./mcp-client.ts";
 import { person } from "./task-fixtures.ts";
 
 const readTools = [
@@ -51,7 +53,15 @@ const readTools = [
 
 const mcpEndpoints = ["/mcp", "/mcp/readonly"] as const;
 
-const mcpChallenge = 'Bearer realm="resolay"';
+const mcpChallenge: Record<McpEndpoint, string> = {
+  "/mcp":
+    'Bearer realm="resolay", resource_metadata="https://resolay.test/.well-known/oauth-protected-resource/mcp", scope="read write"',
+  "/mcp/readonly":
+    'Bearer realm="resolay", resource_metadata="https://resolay.test/.well-known/oauth-protected-resource/mcp/readonly", scope="read"',
+};
+
+const insufficientScopeChallenge =
+  'Bearer error="insufficient_scope", scope="read write", resource_metadata="https://resolay.test/.well-known/oauth-protected-resource/mcp"';
 
 const initialize = {
   jsonrpc: "2.0",
@@ -188,6 +198,21 @@ async function mcpRequestFixture() {
   return { app: workspace.app, authorization: bearer(token.secret) };
 }
 
+const personScopes = ["read", "tasks:write", "comments:write"];
+
+const missingId = "00000000-0000-7000-8000-000000000000";
+
+type WriteTarget = { projectId: string; taskId: string };
+
+async function taskOf({ workspace, mia, project }: Team): Promise<string> {
+  const created = await send(workspace.app, "POST", "/api/v1/tasks", {
+    as: mia.credentials,
+    body: { projectId: project.id, title: "Parse the fixtures" },
+  });
+  expect(created.status).toBe(201);
+  return TaskWriteResult.parse(created.body).task.identifier;
+}
+
 async function tasksOf({ workspace }: Team): Promise<ListedTask[]> {
   const sent = await send(workspace.app, "GET", "/api/v1/tasks", {
     as: workspace.admin,
@@ -270,13 +295,15 @@ describe("the MCP tools over Streamable HTTP", { timeout: 20_000 }, () => {
     },
   );
 
-  test.each(["/mcp", "/mcp/readonly"])(
-    "a POST to %s without an Authorization header gets 401 with a Bearer challenge that names no error",
+  test.each<McpEndpoint>(["/mcp", "/mcp/readonly"])(
+    "a POST to %s without an Authorization header gets 401 with a Bearer challenge that names the endpoint's resource metadata and scopes and no error",
     async (endpoint) => {
       const { workspace } = await team();
       const response = await post(workspace.app, endpoint, {});
       expect(response.status).toBe(401);
-      expect(response.headers.get("www-authenticate")).toBe(mcpChallenge);
+      expect(response.headers.get("www-authenticate")).toBe(
+        mcpChallenge[endpoint],
+      );
       expect(await response.json()).toMatchObject({
         type: problemType("unauthenticated"),
       });
@@ -330,7 +357,7 @@ describe("the MCP tools over Streamable HTTP", { timeout: 20_000 }, () => {
       );
       expect(response.status).toBe(401);
       expect(response.headers.get("www-authenticate")).toBe(
-        `${mcpChallenge}, error="invalid_token"`,
+        `${mcpChallenge[endpoint]}, error="invalid_token"`,
       );
       expect(await response.json()).toMatchObject({
         type: problemType("unauthenticated"),
@@ -346,7 +373,7 @@ describe("the MCP tools over Streamable HTTP", { timeout: 20_000 }, () => {
       origin: publicUrl.origin,
     });
     expect(response.status).toBe(401);
-    expect(response.headers.get("www-authenticate")).toBe(mcpChallenge);
+    expect(response.headers.get("www-authenticate")).toBe(mcpChallenge["/mcp"]);
   });
 
   test.each(
@@ -403,7 +430,7 @@ describe("the MCP tools over Streamable HTTP", { timeout: 20_000 }, () => {
       const mcp = await post(workspace.app, endpoint, headers);
       expect(mcp.status).toBe(401);
       expect(mcp.headers.get("www-authenticate")).toBe(
-        `${mcpChallenge}, error="invalid_token"`,
+        `${mcpChallenge[endpoint]}, error="invalid_token"`,
       );
     },
   );
@@ -928,26 +955,171 @@ describe("the MCP tools over Streamable HTTP", { timeout: 20_000 }, () => {
     ).toEqual([null, null, null, null, null]);
   });
 
-  test("save_task over /mcp with a read-only personal token answers isError with the API's forbidden problem and creates nothing", async () => {
+  test("save_task over /mcp with a read-only personal token gets 403 with an insufficient_scope challenge for read and write before the tool runs, and creates nothing", async () => {
     const crew = await team();
     const readOnly = await personalToken(crew.workspace, crew.mia.credentials, [
       "read",
     ]);
-    const http = await overHttp(
-      await listen(crew.workspace.app),
-      readOnly.secret,
+    const response = await post(
+      crew.workspace.app,
+      "/mcp",
+      bearer(readOnly.secret),
+      {
+        ...callWhoami,
+        params: {
+          name: "save_task",
+          arguments: {
+            projectId: crew.project.id,
+            title: "Parse the fixtures",
+          },
+        },
+      },
     );
-    const refused = await call(http, "save_task", {
-      projectId: crew.project.id,
-      title: "Parse the fixtures",
-    });
-    expect(refused.isError).toBe(true);
-    expect(refused.structuredContent).toMatchObject({
+    expect(response.status).toBe(403);
+    expect(response.headers.get("www-authenticate")).toBe(
+      insufficientScopeChallenge,
+    );
+    expect(await response.json()).toMatchObject({
       type: problemType("forbidden"),
-      status: 403,
     });
     expect(await tasksOf(crew)).toEqual([]);
   });
+
+  test("save_comment over /mcp with a comments:write-only personal token posts the comment, and save_task with that token gets 403 with an insufficient_scope challenge before the tool runs and creates nothing", async () => {
+    const crew = await team();
+    const taskId = await taskOf(crew);
+    const commentsOnly = await personalToken(
+      crew.workspace,
+      crew.mia.credentials,
+      ["comments:write"],
+    );
+    const commented = await post(
+      crew.workspace.app,
+      "/mcp",
+      bearer(commentsOnly.secret),
+      toolCall("save_comment", { taskId, body: "Done" }),
+    );
+    expect(commented.status).toBe(200);
+    expect(await commented.json()).toMatchObject({
+      result: { structuredContent: { body: "Done" } },
+    });
+    const refused = await post(
+      crew.workspace.app,
+      "/mcp",
+      bearer(commentsOnly.secret),
+      toolCall("save_task", {
+        projectId: crew.project.id,
+        title: "Parse the fixtures again",
+      }),
+    );
+    expect(refused.status).toBe(403);
+    expect(refused.headers.get("www-authenticate")).toBe(
+      insufficientScopeChallenge,
+    );
+    expect((await tasksOf(crew)).map((task) => task.identifier)).toEqual([
+      taskId,
+    ]);
+  });
+
+  test("save_comment over /mcp with a token that holds tasks:write but not comments:write gets 403 with an insufficient_scope challenge before the tool runs, and posts nothing", async () => {
+    const crew = await team();
+    const taskId = await taskOf(crew);
+    const tasksOnly = await personalToken(
+      crew.workspace,
+      crew.mia.credentials,
+      ["read", "tasks:write"],
+    );
+    const refused = await post(
+      crew.workspace.app,
+      "/mcp",
+      bearer(tasksOnly.secret),
+      toolCall("save_comment", { taskId, body: "Done" }),
+    );
+    expect(refused.status).toBe(403);
+    expect(refused.headers.get("www-authenticate")).toBe(
+      insufficientScopeChallenge,
+    );
+    const comments = await send(
+      crew.workspace.app,
+      "GET",
+      `/api/v1/tasks/${taskId}/comments`,
+      { as: crew.workspace.admin },
+    );
+    expect(comments.body).toMatchObject({ data: [] });
+  });
+
+  test.each([
+    {
+      tool: "save_task",
+      scope: "tasks:write",
+      args: ({ projectId }: WriteTarget) => ({
+        projectId,
+        title: "Parse the fixtures again",
+      }),
+      result: {
+        structuredContent: { task: { title: "Parse the fixtures again" } },
+      },
+    },
+    {
+      tool: "save_task_label",
+      scope: "tasks:write",
+      args: () => ({ id: missingId, name: "Bug" }),
+      result: { isError: true, structuredContent: { status: 404 } },
+    },
+    {
+      tool: "mark_notification",
+      scope: "tasks:write",
+      args: () => ({ id: missingId, read: true }),
+      result: { isError: true, structuredContent: { status: 404 } },
+    },
+    {
+      tool: "save_comment",
+      scope: "comments:write",
+      args: ({ taskId }: WriteTarget) => ({ taskId, body: "Done" }),
+      result: { structuredContent: { body: "Done" } },
+    },
+    {
+      tool: "delete_comment",
+      scope: "comments:write",
+      args: () => ({ id: missingId }),
+      result: { isError: true, structuredContent: { status: 404 } },
+    },
+  ])(
+    "$tool over /mcp needs exactly $scope, the scope its API call checks: a token with only $scope reaches the API's own answer, and a token with every other scope gets 403 insufficient_scope",
+    async ({ tool, scope, args, result }) => {
+      const crew = await team();
+      const target = {
+        projectId: crew.project.id,
+        taskId: await taskOf(crew),
+      };
+      const only = await personalToken(crew.workspace, crew.mia.credentials, [
+        scope,
+      ]);
+      const reached = await post(
+        crew.workspace.app,
+        "/mcp",
+        bearer(only.secret),
+        toolCall(tool, args(target)),
+      );
+      expect(reached.status).toBe(200);
+      expect(await reached.json()).toMatchObject({ result });
+      const others = await personalToken(
+        crew.workspace,
+        crew.mia.credentials,
+        personScopes.filter((held) => held !== scope),
+      );
+      const refused = await post(
+        crew.workspace.app,
+        "/mcp",
+        bearer(others.secret),
+        toolCall(tool, args(target)),
+      );
+      expect(refused.status).toBe(403);
+      expect(refused.headers.get("www-authenticate")).toBe(
+        insufficientScopeChallenge,
+      );
+    },
+  );
 
   test("/mcp/readonly does not list save_task, and calling it there answers a tool-not-found error and creates nothing", async () => {
     const crew = await team();
@@ -996,45 +1168,55 @@ describe("the MCP tools over Streamable HTTP", { timeout: 20_000 }, () => {
     expect(await lastUsedAt()).toBeInstanceOf(Date);
   });
 
-  test.each([
-    {
-      name: "get_notifications",
-      args: {},
-      scope: "read",
-      otherScope: "tasks:write",
-    },
-    {
-      name: "mark_notification",
-      args: { id: "00000000-0000-7000-8000-000000000000", read: true },
-      scope: "tasks:write",
-      otherScope: "read",
-    },
-  ])(
-    "$name checks the $scope scope before the humans-only rule",
-    async ({ name, args, otherScope }) => {
-      const { workspace, coder, asCoder } = await team();
-      const url = await listen(workspace.app);
-      const withScope = await call(
-        await overHttp(url, asCoder.secret),
-        name,
-        args,
-      );
-      expect(withScope).toMatchObject({
-        isError: true,
-        structuredContent: { type: problemType("humans-only"), status: 403 },
-      });
-      const limited = await agentToken(workspace, coder, [otherScope]);
-      const withoutScope = await call(
-        await overHttp(url, limited.secret),
-        name,
-        args,
-      );
-      expect(withoutScope).toMatchObject({
-        isError: true,
-        structuredContent: { type: problemType("forbidden"), status: 403 },
-      });
-    },
-  );
+  test("get_notifications checks the read scope before the humans-only rule", async () => {
+    const { workspace, coder, asCoder } = await team();
+    const url = await listen(workspace.app);
+    const withScope = await call(
+      await overHttp(url, asCoder.secret),
+      "get_notifications",
+    );
+    expect(withScope).toMatchObject({
+      isError: true,
+      structuredContent: { type: problemType("humans-only"), status: 403 },
+    });
+    const limited = await agentToken(workspace, coder, ["tasks:write"]);
+    const withoutScope = await call(
+      await overHttp(url, limited.secret),
+      "get_notifications",
+    );
+    expect(withoutScope).toMatchObject({
+      isError: true,
+      structuredContent: { type: problemType("forbidden"), status: 403 },
+    });
+  });
+
+  test("mark_notification checks the tasks:write scope its API call needs before the humans-only rule, so an agent without it, even holding comments:write, gets 403 with an insufficient_scope challenge before the tool runs", async () => {
+    const { workspace, coder, asCoder } = await team();
+    const args = { id: missingId, read: true };
+    const withScope = await call(
+      await overHttp(await listen(workspace.app), asCoder.secret),
+      "mark_notification",
+      args,
+    );
+    expect(withScope).toMatchObject({
+      isError: true,
+      structuredContent: { type: problemType("humans-only"), status: 403 },
+    });
+    const limited = await agentToken(workspace, coder, [
+      "read",
+      "comments:write",
+    ]);
+    const withoutScope = await post(
+      workspace.app,
+      "/mcp",
+      bearer(limited.secret),
+      { ...callWhoami, params: { name: "mark_notification", arguments: args } },
+    );
+    expect(withoutScope.status).toBe(403);
+    expect(withoutScope.headers.get("www-authenticate")).toBe(
+      insufficientScopeChallenge,
+    );
+  });
 
   test("a task created over /mcp is in the task's history as a change by the token's person", async () => {
     const crew = await team();
