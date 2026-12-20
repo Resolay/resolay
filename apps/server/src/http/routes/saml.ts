@@ -12,7 +12,6 @@ import {
   samlStartRoute,
 } from "@resolay/schema";
 import type { Context } from "hono";
-import { bodyLimit } from "hono/body-limit";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { z } from "zod";
 import { sessionHashOf, sessionIsHeldBy } from "../../auth/sessions.ts";
@@ -36,8 +35,6 @@ import type { AppDependencies } from "../app.ts";
 import type { AppEnv } from "../caller.ts";
 import { problem } from "../problem.ts";
 import { type SsoAttempt, ssoCompletion } from "../sso-completion.ts";
-
-const acsBodyMaxBytes = 256 * 1024;
 
 const SessionLink = z.object({ userId: ActorId, sessionHash: z.string() });
 
@@ -169,23 +166,6 @@ export function registerSamlRoutes(
     const url = await flows.start(c, provider, { kind: "sign-in" });
     return c.redirect(url.href, 302);
   });
-
-  app.use(
-    samlAcsRoute.getRoutingPath(),
-    bodyLimit({
-      maxSize: acsBodyMaxBytes,
-      onError: (c) =>
-        problem(c, "validation", {
-          errors: [
-            {
-              in: "body",
-              pointer: "",
-              detail: `The body is larger than ${acsBodyMaxBytes / 1024} KB.`,
-            },
-          ],
-        }),
-    }),
-  );
 
   app.openapi(samlAcsRoute, async (c) => {
     const { slug } = c.req.valid("param");

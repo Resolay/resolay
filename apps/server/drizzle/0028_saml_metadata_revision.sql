@@ -1,0 +1,1 @@
+ALTER TABLE "identity_provider" ADD COLUMN "metadata_revision" bigint DEFAULT 0 NOT NULL;

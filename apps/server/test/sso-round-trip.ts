@@ -104,8 +104,15 @@ async function startedFlow(app: TestApp, options: RoundTripOptions) {
     expect(authorized.status).toBe(302);
     return new URL(authorized.headers.get("location") ?? "");
   };
-  const finish = (callbackUrl: URL) => () =>
-    finishAtCallback(app, cookies, start, authorizeUrl, callbackUrl);
+  const finish = (callbackUrl: URL, callbackToken?: string) => () =>
+    finishAtCallback(
+      app,
+      cookies,
+      start,
+      authorizeUrl,
+      callbackUrl,
+      callbackToken,
+    );
   return { cookies, codeAtCallback, finish };
 }
 
@@ -118,7 +125,11 @@ export async function authorizedAtProvider(
   options.alterCallback?.(callbackUrl);
   if (options.dropFlowCookie) cookies.delete(ssoFlowCookieName);
   if ("callbackAs" in options) sessionCookie(cookies, options.callbackAs);
-  return finish(callbackUrl);
+  const callbackToken =
+    options.callbackAs?.kind === "token"
+      ? options.callbackAs.secret
+      : undefined;
+  return finish(callbackUrl, callbackToken);
 }
 
 export async function twoCodesForOneStart(
@@ -135,10 +146,16 @@ async function finishAtCallback(
   start: Response,
   authorizeUrl: URL,
   callbackUrl: URL,
+  callbackToken: string | undefined,
 ): Promise<RoundTrip> {
   const callback = await app.request(
     `${callbackUrl.pathname}${callbackUrl.search}`,
-    { headers: { cookie: cookieHeader(cookies) } },
+    {
+      headers: {
+        cookie: cookieHeader(cookies),
+        ...(callbackToken ? { authorization: `Bearer ${callbackToken}` } : {}),
+      },
+    },
   );
   const sessionId = callback.headers
     .getSetCookie()
