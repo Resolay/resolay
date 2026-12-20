@@ -27,7 +27,7 @@ Each tool makes one API call. Its input is the call's path parameters, query, an
 | `get_notifications`  | `GET /api/v1/notifications`, with `cursor`, `limit`, and `unreadOnly`, a boolean.                                                                                 |
 | `mark_notification`  | `PATCH /api/v1/notifications/{id}`, with `read` and `snoozedUntilAt`. A `snoozedUntilAt` of `null` unsnoozes the notification.                                    |
 
-`get_notifications` and `mark_notification` work with a person's token. With an agent's credentials, they answer the API's `humans-only` problem.
+`get_notifications` needs `read`, and `mark_notification` needs `tasks:write`. With an agent's token, the tool answers with the API's `forbidden` problem if the token lacks the required scope. If the token has the scope, the tool answers with `humans-only`.
 
 ## Over HTTP
 
@@ -63,7 +63,7 @@ Each tool call is an API call made with the token. The token's scopes and the ca
 
 `get_task`, `list_tasks`, `list_comments`, `list_projects`, `get_project`, `list_task_statuses`, `get_task_status`, `list_task_labels`, `list_users`, `get_user`, `whoami`, `get_workspace`, and `get_notifications`.
 
-A client connected there cannot change anything, whatever its token's scopes.
+A client connected there cannot change any data, whatever its token's scopes. Its calls still update the token's `lastUsedAt`, at most once a minute.
 
 ### Answers
 
@@ -73,13 +73,13 @@ A client connected there cannot change anything, whatever its token's scopes.
 | `202`  | The body was a notification or a response, such as `notifications/initialized`. There is no answer body.                                                                                                                                                                                                      |
 | `400`  | The body is not JSON, is not a JSON-RPC message, or is a batch: send one message per request. Also a request other than `initialize` whose `MCP-Protocol-Version` header names a revision the server does not support; only this error lists the supported revisions. `initialize` does not check the header. |
 | `401`  | No `Authorization` header, or a token that is unknown, expired, revoked, or not an `rsp_` or `rso_` token. The body is the `unauthenticated` problem document.                                                                                                                                                |
-| `403`  | The request has an `Origin` header that is not the origin of `RESOLAY_PUBLIC_URL`. A request without `Origin` passes. The same host on another port is another origin.                                                                                                                                        |
-| `405`  | `GET`, `DELETE`, or any method other than `POST`. The answer carries `Allow: POST` and a JSON-RPC error.                                                                                                                                                                                                      |
-| `406`  | The `Accept` header does not name both `application/json` and `text/event-stream`.                                                                                                                                                                                                                            |
+| `403`  | The request has an `Origin` header that is not the origin of `RESOLAY_PUBLIC_URL`. A request without `Origin` passes this check. The same host on another port is another origin. The server checks `Origin` before the method.                                                                               |
+| `405`  | `GET`, `DELETE`, or any method other than `POST`. The answer carries `Allow: POST` and a JSON-RPC error. A `HEAD` answer carries `Allow: POST` and has no body.                                                                                                                                               |
+| `406`  | The `Accept` header must list `application/json` and `text/event-stream` explicitly, each with a positive quality value. The quality defaults to `1`.                                                                                                                                                         |
 | `413`  | The body is larger than 4 MiB.                                                                                                                                                                                                                                                                                |
 | `415`  | The `Content-Type` is not `application/json`.                                                                                                                                                                                                                                                                 |
 
-The `400`, `405`, `406`, `413`, and `415` answers carry a JSON-RPC error with a null `id`. `406` and `415` are decided before the body is read.
+The `400`, `405`, `406`, `413`, and `415` answers carry a JSON-RPC error with a null `id` when they have a body. `406` and `415` are decided before the body is read.
 
 A `401` carries the header `WWW-Authenticate: Bearer realm="resolay"`. When the request sent a credential, the header adds `error="invalid_token"`.
 

@@ -3,6 +3,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import {
   type CallToolResult,
   LATEST_PROTOCOL_VERSION,
@@ -18,7 +19,7 @@ import {
   Timeline,
 } from "@resolay/schema";
 import { createClient } from "@resolay/sdk";
-import { describe, expect, onTestFinished, test } from "vitest";
+import { describe, expect, onTestFinished, test, vi } from "vitest";
 import { base62Length, sha256 } from "../src/auth/secrets.ts";
 import { listen, publicUrl, send, sendForm, type TestApp } from "./client.ts";
 import {
@@ -240,6 +241,11 @@ describe("the MCP tools over Streamable HTTP", { timeout: 20_000 }, () => {
       ];
       expect(overMcp.isError).toBeFalsy();
       expect(inProcess.isError).toBeFalsy();
+      for (const result of [overMcp, inProcess]) {
+        expect(result.content).toEqual([
+          { type: "text", text: JSON.stringify(result.structuredContent) },
+        ]);
+      }
       const created = TaskWriteResult.parse(overMcp.structuredContent);
       TaskWriteResult.parse(inProcess.structuredContent);
       expect(fieldsGeneratedPerTask).toEqual(
@@ -331,7 +337,52 @@ describe("the MCP tools over Streamable HTTP", { timeout: 20_000 }, () => {
     expect(response.headers.get("www-authenticate")).toBe(mcpChallenge);
   });
 
-  test.each(["https://elsewhere.example.test", "https://resolay.test:8443"])(
+  test.each(["bearer ", "BEARER ", "Bearer   "])(
+    "the Authorization prefix %j is accepted on /mcp and /api/v1",
+    async (prefix) => {
+      const { workspace, mia, asMia } = await team();
+      const headers = { authorization: `${prefix}${asMia.secret}` };
+      const api = await workspace.app.request("/api/v1/me", { headers });
+      expect(api.status).toBe(200);
+      const identity: unknown = await api.json();
+      const mcp = await post(workspace.app, "/mcp", headers, callWhoami);
+      expect(mcp.status).toBe(200);
+      expect(identity).toMatchObject({ id: mia.id });
+      expect(await mcp.json()).toMatchObject({
+        id: callWhoami.id,
+        result: { structuredContent: identity },
+      });
+    },
+  );
+
+  test.each([
+    { reason: "no token", header: () => "Bearer" },
+    { reason: "another scheme", header: (secret: string) => `Basic ${secret}` },
+    {
+      reason: "a tab after the scheme",
+      header: (secret: string) => `Bearer\t${secret}`,
+    },
+    {
+      reason: "a tab inside the token",
+      header: (secret: string) =>
+        `Bearer ${secret.slice(0, 8)}\t${secret.slice(8)}`,
+    },
+  ])(
+    "Authorization with $reason gets 401 on /mcp and /api/v1",
+    async ({ header }) => {
+      const { workspace, asMia } = await team();
+      const headers = { authorization: header(asMia.secret) };
+      const api = await workspace.app.request("/api/v1/me", { headers });
+      expect(api.status).toBe(401);
+      const mcp = await post(workspace.app, "/mcp", headers);
+      expect(mcp.status).toBe(401);
+      expect(mcp.headers.get("www-authenticate")).toBe(
+        `${mcpChallenge}, error="invalid_token"`,
+      );
+    },
+  );
+
+  test.each(["https://elsewhere.example.test", `${publicUrl.origin}:8443`])(
     "an Origin of %s gets 403 even with a valid token, with no CORS header",
     async (origin) => {
       const { workspace, asMia } = await team();
@@ -348,6 +399,34 @@ describe("the MCP tools over Streamable HTTP", { timeout: 20_000 }, () => {
           name.startsWith("access-control-allow-"),
         ),
       ).toEqual([]);
+    },
+  );
+
+  test.each(["GET", "DELETE"])(
+    "%s /mcp with a foreign Origin gets 403 before method or credential checks",
+    async (method) => {
+      const { workspace } = await team();
+      const response = await workspace.app.request("/mcp", {
+        method,
+        headers: { origin: "https://elsewhere.example.test" },
+      });
+      expect(response.status).toBe(403);
+      expect(await response.json()).toMatchObject({
+        type: problemType("origin-mismatch"),
+      });
+    },
+  );
+
+  test.each(["/mcp", "/mcp/readonly"])(
+    "HEAD %s gets 405 with Allow: POST and no body",
+    async (endpoint) => {
+      const { workspace } = await team();
+      const response = await workspace.app.request(endpoint, {
+        method: "HEAD",
+      });
+      expect(response.status).toBe(405);
+      expect(response.headers.get("allow")).toBe("POST");
+      expect(response.body).toBeNull();
     },
   );
 
@@ -430,6 +509,81 @@ describe("the MCP tools over Streamable HTTP", { timeout: 20_000 }, () => {
     expect(await response.json()).toMatchObject({ error: { code: -32700 } });
   });
 
+  test("invalid UTF-8 in a JSON string gets 400 with a JSON-RPC parse error", async () => {
+    const { workspace, asMia } = await team();
+    const message = JSON.stringify(initialize).replace('"test"', '"\u00ff"');
+    const response = await workspace.app.request("/mcp", {
+      method: "POST",
+      headers: {
+        ...bearer(asMia.secret),
+        accept: "application/json, text/event-stream",
+        "content-type": "application/json",
+      },
+      body: Buffer.from(message, "latin1"),
+    });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({
+      jsonrpc: "2.0",
+      error: { code: -32700, message: "Parse error: Invalid JSON" },
+      id: null,
+    });
+  });
+
+  test("aborting a partially read body cancels the reader and skips the MCP request", async () => {
+    const { workspace, asMia } = await team();
+    const abort = new AbortController();
+    const cancel = vi.fn();
+    let sentMessage = false;
+    const body = new ReadableStream<Uint8Array>(
+      {
+        pull(controller) {
+          if (!sentMessage) {
+            controller.enqueue(
+              new TextEncoder().encode(JSON.stringify(initialize)),
+            );
+            sentMessage = true;
+            return;
+          }
+          abort.abort();
+          if (cancel.mock.calls.length === 0) controller.close();
+        },
+        cancel,
+      },
+      { highWaterMark: 0 },
+    );
+    const response = await workspace.app.request("/mcp", {
+      method: "POST",
+      headers: {
+        ...bearer(asMia.secret),
+        accept: "application/json, text/event-stream",
+        "content-type": "application/json",
+      },
+      body,
+      duplex: "half",
+      signal: abort.signal,
+    });
+    expect(cancel).toHaveBeenCalledExactlyOnceWith(abort.signal.reason);
+    expect(body.locked).toBe(false);
+    expect(response.status).toBe(400);
+  });
+
+  test("the MCP transport is closed even if connecting it fails", async () => {
+    const { workspace, asMia } = await team();
+    workspace.app.onError(() => new Response(null, { status: 500 }));
+    const transport = WebStandardStreamableHTTPServerTransport.prototype;
+    const start = vi
+      .spyOn(transport, "start")
+      .mockRejectedValue(new Error("Start failed"));
+    const close = vi.spyOn(transport, "close");
+    onTestFinished(() => {
+      start.mockRestore();
+      close.mockRestore();
+    });
+    const response = await post(workspace.app, "/mcp", bearer(asMia.secret));
+    expect(response.status).toBe(500);
+    expect(close).toHaveBeenCalledTimes(1);
+  });
+
   test("a POST that does not accept both application/json and text/event-stream gets 406, even with a body that is not JSON", async () => {
     const { workspace, asMia } = await team();
     const response = await workspace.app.request("/mcp", {
@@ -451,6 +605,50 @@ describe("the MCP tools over Streamable HTTP", { timeout: 20_000 }, () => {
       },
       id: null,
     });
+  });
+
+  test("POST accepts both required media types in mixed case with positive quality values", async () => {
+    const { workspace, asMia } = await team();
+    const response = await post(workspace.app, "/mcp", {
+      ...bearer(asMia.secret),
+      accept:
+        'Application/JSON; profile="v1, v2"; q=0.5, TEXT/Event-Stream; Q=0.001',
+    });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      id: initialize.id,
+      result: { serverInfo: { name: "resolay" } },
+    });
+  });
+
+  test.each([
+    {
+      reason: "application/json with zero quality",
+      accept: "application/json;q=0, text/event-stream",
+    },
+    {
+      reason: "text/event-stream with zero quality",
+      accept: "application/json, text/event-stream; Q=0.000, */*",
+    },
+    {
+      reason: "application/json-seq in place of application/json",
+      accept: "application/json-seq, text/event-stream",
+    },
+    {
+      reason: "application/json only inside a quoted parameter",
+      accept: 'text/event-stream; profile="v1, application/json, v2"',
+    },
+    {
+      reason: "wildcards in place of the required media types",
+      accept: "application/*, text/*, */*",
+    },
+  ])("POST gets 406 with $reason in Accept", async ({ accept }) => {
+    const { workspace, asMia } = await team();
+    const response = await post(workspace.app, "/mcp", {
+      ...bearer(asMia.secret),
+      accept,
+    });
+    expect(response.status).toBe(406);
   });
 
   test("a POST with Content-Type text/plain gets 415, even with a body that is not JSON", async () => {
@@ -613,6 +811,70 @@ describe("the MCP tools over Streamable HTTP", { timeout: 20_000 }, () => {
     ]);
     expect(await tasksOf(crew)).toEqual([]);
   });
+
+  test("a tool call over /mcp/readonly updates the token's lastUsedAt", async () => {
+    const { workspace, asMia } = await team();
+    const lastUsedAt = async () => {
+      const { rows } = await workspace.pool.query<{
+        last_used_at: Date | null;
+      }>("SELECT last_used_at FROM api_token WHERE hash = $1", [
+        sha256(asMia.secret),
+      ]);
+      return rows[0]?.last_used_at;
+    };
+    expect(await lastUsedAt()).toBeNull();
+    const response = await post(
+      workspace.app,
+      "/mcp/readonly",
+      bearer(asMia.secret),
+      callWhoami,
+    );
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      result: { structuredContent: { kind: "human" } },
+    });
+    expect(await lastUsedAt()).toBeInstanceOf(Date);
+  });
+
+  test.each([
+    {
+      name: "get_notifications",
+      args: {},
+      scope: "read",
+      otherScope: "tasks:write",
+    },
+    {
+      name: "mark_notification",
+      args: { id: "00000000-0000-7000-8000-000000000000", read: true },
+      scope: "tasks:write",
+      otherScope: "read",
+    },
+  ])(
+    "$name checks the $scope scope before the humans-only rule",
+    async ({ name, args, otherScope }) => {
+      const { workspace, coder, asCoder } = await team();
+      const url = await listen(workspace.app);
+      const withScope = await call(
+        await overHttp(url, asCoder.secret),
+        name,
+        args,
+      );
+      expect(withScope).toMatchObject({
+        isError: true,
+        structuredContent: { type: problemType("humans-only"), status: 403 },
+      });
+      const limited = await agentToken(workspace, coder, [otherScope]);
+      const withoutScope = await call(
+        await overHttp(url, limited.secret),
+        name,
+        args,
+      );
+      expect(withoutScope).toMatchObject({
+        isError: true,
+        structuredContent: { type: problemType("forbidden"), status: 403 },
+      });
+    },
+  );
 
   test("a task created over /mcp is in the task's history as a change by the token's person", async () => {
     const crew = await team();
