@@ -94,7 +94,7 @@ A client's redirect URI is `https`, `http` on `127.0.0.1`, `[::1]`, or `localhos
 | Refresh token, `rsr_…` | 25 days from its issue |
 
 - **Rotation.** A refresh at `POST /oauth/token` with `grant_type=refresh_token` returns a new pair, and the used refresh token stops working. A refresh whose answer was lost can be repeated with the same refresh token within 30 minutes of its first use, until the client uses the new refresh token. A used refresh token that the client presents at any other time ends the grant: every token of the grant stops working, and the person signs in again. The earlier access token keeps working until it expires or the grant ends.
-- **Scope.** A refresh can narrow the new pair to `read` with `scope`. It never widens the grant.
+- **Scope.** A refresh with `scope` `read` narrows the grant itself to `read`: the new pair and every later refresh of the grant hold `read`, and asking for `read write` again gets `invalid_scope`. Full access takes a new sign-in.
 - **Bound to its endpoint.** A token works only on the MCP endpoint of its grant. The other MCP endpoint and every `/api/v1` route answer it `401` with `error="invalid_token"`.
 - **Apart from API keys.** `GET /api/v1/me/tokens` does not list a person's OAuth tokens, and `DELETE /api/v1/me/tokens/{id}` does not revoke them.
 - **Rate limit.** Requests with a person's OAuth tokens count against an allowance of their own: 5,000 an hour per person, across all of the person's MCP clients. The person's personal access tokens keep their own 2,500 an hour. See [Rate limits](api.md#rate-limits).

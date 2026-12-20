@@ -279,6 +279,12 @@ export async function applyRefresh(
       await tx.delete(apiToken).where(eq(apiToken.id, replaced.accessTokenId));
     }
   }
+  if (access !== locked.grant.access) {
+    await tx
+      .update(oauthGrant)
+      .set({ scopes: grantScopesOf[access] })
+      .where(eq(oauthGrant.id, locked.grant.id));
+  }
   const { refreshHash, ...pair } = await issuePair(tx, locked.grant, access);
   await tx
     .update(oauthRefreshToken)

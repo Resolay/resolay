@@ -40,7 +40,7 @@ import {
   type Workspace,
 } from "./fixtures.ts";
 import { trustLoopbackCertificate } from "./loopback-tls.ts";
-import { whoamiOver } from "./mcp-client.ts";
+import { postMcp, toolCall, whoamiOver } from "./mcp-client.ts";
 import { startReceiver } from "./receiver.ts";
 import { person } from "./task-fixtures.ts";
 
@@ -1262,7 +1262,7 @@ describe("the refresh chain", () => {
     );
   });
 
-  test("a refresh token is refused to another client and to an unknown one, and scope on a refresh narrows the pair but never widens the grant", async () => {
+  test("a refresh token is refused to another client and to an unknown one, and nothing changes", async () => {
     const { app, mia } = await team();
     const client = await registered(app);
     const other = await registered(app);
@@ -1277,29 +1277,56 @@ describe("the refresh chain", () => {
       400,
       "invalid_grant",
     );
+    expect(
+      issued(await refresh(app, client.client_id, full.refresh_token)).scope,
+    ).toBe("read write");
+  });
+
+  test("scope on a refresh narrows the grant itself: later refreshes of the chain, a repeat within 30 minutes included, stay read without scope and get invalid_scope for read write", async () => {
+    const { workspace, app, mia, project } = await team();
+    const client = await registered(app);
+    const full = await signedIn(app, mia.credentials, client.client_id);
     const narrowed = issued(
       await refresh(app, client.client_id, full.refresh_token, {
         scope: "read",
       }),
     );
     expect(narrowed.scope).toBe("read");
-    const read = await signedIn(
-      app,
-      mia.credentials,
-      client.client_id,
-      { scope: "read" },
-      "read",
-    );
     oauthRefused(
-      await refresh(app, client.client_id, read.refresh_token, {
+      await refresh(app, client.client_id, full.refresh_token, {
         scope: "read write",
       }),
       400,
       "invalid_scope",
     );
-    expect(
-      issued(await refresh(app, client.client_id, read.refresh_token)).scope,
-    ).toBe("read");
+    const repeated = issued(
+      await refresh(app, client.client_id, full.refresh_token),
+    );
+    expect(repeated.scope).toBe("read");
+    oauthRefused(
+      await refresh(app, client.client_id, repeated.refresh_token, {
+        scope: "read write",
+      }),
+      400,
+      "invalid_scope",
+    );
+    const next = issued(
+      await refresh(app, client.client_id, repeated.refresh_token),
+    );
+    expect(next.scope).toBe("read");
+    expect(await rows(workspace, "SELECT scopes FROM oauth_grant")).toEqual([
+      { scopes: ["read"] },
+    ]);
+    const write = await postMcp(
+      app,
+      "/mcp",
+      { kind: "token", secret: next.access_token },
+      toolCall("save_task", { projectId: project.id, title: "Parse" }),
+    );
+    expect(write.status).toBe(403);
+    expect(write.headers.get("www-authenticate")).toMatch(
+      /^Bearer error="insufficient_scope"/,
+    );
   });
 
   test("a read-only grant's token reads over /mcp, and a write tool there gets 403 insufficient_scope", async () => {
