@@ -1,0 +1,109 @@
+import { setTimeout as sleep } from "node:timers/promises";
+import { onTestFinished } from "vitest";
+import type { Workspace } from "./fixtures.ts";
+
+type HeldTransaction = {
+  pid: number;
+  query: (text: string, values?: unknown[]) => Promise<unknown>;
+  end: (ending: "COMMIT" | "ROLLBACK") => Promise<void>;
+};
+
+export async function heldTransaction(
+  workspace: Workspace,
+): Promise<HeldTransaction> {
+  const client = await workspace.pool.connect();
+  let open = true;
+  const end = async (ending: "COMMIT" | "ROLLBACK") => {
+    if (!open) return;
+    open = false;
+    let failure: Error | undefined;
+    try {
+      await client.query(ending);
+    } catch (error) {
+      failure = error as Error;
+      throw error;
+    } finally {
+      client.release(failure);
+    }
+  };
+  raceOfThisTest().barriers.push(() => end("ROLLBACK"));
+  try {
+    const {
+      rows: [backend],
+    } = await client.query<{ pid: number }>("SELECT pg_backend_pid() AS pid");
+    if (!backend) throw new Error("The held connection has no backend");
+    await client.query("BEGIN");
+    return {
+      pid: backend.pid,
+      query: (text, values) => client.query(text, values),
+      end,
+    };
+  } catch (error) {
+    open = false;
+    client.release(error as Error);
+    throw error;
+  }
+}
+
+type Race = {
+  barriers: (() => void | Promise<void>)[];
+  work: Promise<unknown>[];
+};
+
+let raceInProgress: Race | null = null;
+
+export function raceOfThisTest(): Race {
+  if (raceInProgress) return raceInProgress;
+  const race: Race = { barriers: [], work: [] };
+  raceInProgress = race;
+  onTestFinished(async () => {
+    raceInProgress = null;
+    try {
+      await Promise.allSettled(race.barriers.map((lift) => lift()));
+    } finally {
+      await Promise.allSettled(race.work);
+    }
+  });
+  return race;
+}
+
+export function settledBeforeTeardown(work: Promise<unknown>): void {
+  work.catch(() => undefined);
+  raceOfThisTest().work.push(work);
+}
+
+export async function untilWaitingOnALock(
+  workspace: Workspace,
+  {
+    waiters,
+    atLeast = 1,
+    blockedBy = null,
+  }: {
+    waiters: Promise<unknown>[];
+    atLeast?: number;
+    blockedBy?: number | null;
+  },
+): Promise<void> {
+  let settled = false;
+  const markSettled = () => {
+    settled = true;
+  };
+  for (const waiter of waiters) waiter.then(markSettled, markSettled);
+  const deadline = Date.now() + 5000;
+  while (Date.now() < deadline) {
+    if (settled) {
+      throw new Error("The work finished without waiting on the held lock");
+    }
+    const {
+      rows: [found],
+    } = await workspace.pool.query<{ waiting: number }>(
+      `SELECT count(*)::int AS waiting FROM pg_stat_activity
+       WHERE datname = current_database() AND wait_event_type = 'Lock'
+         AND ($1::int IS NULL OR $1 = ANY(pg_blocking_pids(pid)))`,
+      [blockedBy],
+    );
+    if ((found?.waiting ?? 0) >= atLeast) return;
+    await sleep(5);
+  }
+  throw new Error("The work did not wait on the held lock within 5 seconds");
+}
