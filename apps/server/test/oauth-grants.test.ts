@@ -286,6 +286,28 @@ describe("a person's authorized applications", () => {
     expect(await oauthRevokes(workspace)).toEqual([]);
   });
 
+  test("with a public URL that offers no OAuth sign-in, a person still lists a grant made earlier and revokes it with Revoke access, and its access token stops working", async () => {
+    const { workspace, app, mia } = await team();
+    const client = await registered(app);
+    const tokens = await signedIn(app, mia.credentials, client.client_id);
+    const plainHttp = new URL("http://resolay.example.test");
+    const plain = appFor(workspace, { publicUrl: plainHttp });
+    const [grant] = await grantsOf(plain, mia.credentials);
+    if (grant === undefined) throw new Error("The earlier approval is listed");
+
+    const revoked = await send(plain, "DELETE", `${grantsPath}/${grant.id}`, {
+      as: mia.credentials,
+      origin: plainHttp.origin,
+    });
+
+    expect(revoked.status).toBe(204);
+    expect((await whoamiOver(plain, "/mcp", bearerOf(tokens))).status).toBe(
+      401,
+    );
+    expect(await grantsOf(plain, mia.credentials)).toEqual([]);
+    expect(await oauthRevokes(workspace)).toHaveLength(1);
+  });
+
   test("an agent gets 403 humans-only and a personal access token 403 session-required from listing and revoking, and an OAuth token gets 401", async () => {
     const { workspace, app, mia, coder } = await team();
     const client = await registered(app);

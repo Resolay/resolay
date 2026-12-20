@@ -69,7 +69,7 @@ Resolay offers OAuth sign-in when `RESOLAY_PUBLIC_URL` is `https`, or `http` on 
 - `POST /oauth/token` answers `authorization_code` and `refresh_token` with `400 unsupported_grant_type`.
 - The challenges of `/mcp` and `/mcp/readonly` name no protected resource metadata and no scope: `401` carries `WWW-Authenticate: Bearer realm="resolay"`, with `error="invalid_token"` added when the request sent a credential, and the `403` of a tool that writes carries `Bearer error="insufficient_scope"`.
 
-An agent's client credentials, the revocation of its tokens, and bearer tokens on `/mcp` and `/mcp/readonly` work the same either way.
+An agent's client credentials, the revocation of its tokens, and bearer tokens on `/mcp` and `/mcp/readonly` work the same either way. So do **Authorized applications** and `/api/v1/me/oauth-grants`, where a person sees and [revokes](#revoking) the grants made while the public URL offered OAuth sign-in.
 
 #### The consent page
 
