@@ -1,8 +1,13 @@
 import { asc, eq, sql } from "drizzle-orm";
 import type { Transaction } from "./client.ts";
-import { projectMember } from "./schema.ts";
+import { actor, notificationFanout, projectMember } from "./schema.ts";
 
-const lockSpace = { taskGraph: 1, labelNames: 2, pushEndpoints: 3 } as const;
+const lockSpace = {
+  taskGraph: 1,
+  labelNames: 2,
+  pushEndpoints: 3,
+  emailConfiguration: 4,
+} as const;
 
 export async function lockTaskGraph(tx: Transaction): Promise<void> {
   await tx.execute(
@@ -51,4 +56,37 @@ export async function tryLockIdempotencyKey(
     sql`SELECT pg_try_advisory_xact_lock(hashtextextended(${actorId} || ':' || ${key}, 0)) AS locked`,
   );
   return rows[0]?.locked === true;
+}
+
+export async function lockNotificationFanOut(
+  tx: Transaction,
+): Promise<number | null> {
+  const [cursor] = await tx
+    .select({ fanoutSeq: notificationFanout.fanoutSeq })
+    .from(notificationFanout)
+    .for("update");
+  return cursor?.fanoutSeq ?? null;
+}
+
+export async function holdEmailConfiguration(tx: Transaction): Promise<void> {
+  await tx.execute(
+    sql`SELECT pg_advisory_xact_lock_shared(${lockSpace.emailConfiguration}::integer, 0)`,
+  );
+}
+
+export async function lockEmailConfiguration(tx: Transaction): Promise<void> {
+  await tx.execute(
+    sql`SELECT pg_advisory_xact_lock(${lockSpace.emailConfiguration}::integer, 0)`,
+  );
+}
+
+export async function lockEmailOfPerson(
+  tx: Transaction,
+  userId: string,
+): Promise<void> {
+  await tx
+    .select({ id: actor.id })
+    .from(actor)
+    .where(eq(actor.id, userId))
+    .for("no key update");
 }
