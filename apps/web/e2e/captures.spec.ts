@@ -2,7 +2,6 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { test } from "@playwright/test";
 import { capturePath, indexPage } from "./acceptance/index-page.ts";
 import {
   acceptanceAreas,
@@ -12,6 +11,7 @@ import {
   variants,
 } from "./acceptance/screens.ts";
 import { seedAcceptanceWorld, type World } from "./acceptance/world.ts";
+import { test } from "./test.ts";
 
 const capturesDir = resolve(
   fileURLToPath(new URL("..", import.meta.url)),

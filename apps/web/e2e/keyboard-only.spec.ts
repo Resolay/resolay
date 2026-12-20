@@ -1,11 +1,5 @@
 import { randomBytes } from "node:crypto";
 import {
-  test as base,
-  expect,
-  type Locator,
-  type Page,
-} from "@playwright/test";
-import {
   createProjectRoute,
   createTaskRoute,
   listNotificationsRoute,
@@ -36,6 +30,7 @@ import {
 } from "./acceptance/world.ts";
 import { signedInApi } from "./api.ts";
 import { workspaceName } from "./instance.ts";
+import { test as base, expect, type Locator, type Page } from "./test.ts";
 
 type TabScope = { kind: "page" } | { kind: "dialog"; name: string };
 

@@ -7,6 +7,7 @@ import {
 } from "@playwright/test";
 import { serverUrl } from "../instance.ts";
 import { signIn } from "../sign-in.ts";
+import { fromItsOwnAddress } from "../test.ts";
 import { frozenNow, type PersonaId, personas, type World } from "./world.ts";
 
 export type AreaId =
@@ -179,6 +180,7 @@ export async function openPageAs(
       ? {}
       : { storageState: await signedInState(browser, viewer) }),
   });
+  await fromItsOwnAddress(context);
   return { context, page: await context.newPage() };
 }
 

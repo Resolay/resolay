@@ -1,5 +1,4 @@
 import { randomBytes } from "node:crypto";
-import { expect, type Locator, test } from "@playwright/test";
 import {
   createProjectRoute,
   createStatusRoute,
@@ -18,6 +17,7 @@ import {
   type World,
 } from "./acceptance/world.ts";
 import { signedInApi } from "./api.ts";
+import { expect, type Locator, test } from "./test.ts";
 
 let world: World;
 test.beforeAll(async () => {
