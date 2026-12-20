@@ -48,9 +48,14 @@ export const inventory = {
       "replayDelivery",
       "claimDelivery",
       "renewDelivery",
+      "checkSendBudget",
       "sendDelivery",
       "receiveResponse",
+      "spendSendBudget",
+      "destroyUnwrittenRequest",
+      "handleSendRefusal",
       "expireClaim",
+      "pauseBeyondMargin",
       "makeRetryDue",
       "recordDelivery",
     ],
@@ -66,6 +71,7 @@ export const inventory = {
       "acknowledgedDeliveryIsRecorded",
       "retryKeepsEventIdentity",
       "distinctAttemptsRequireRetryOrReplay",
+      "deliveredOnlyWithRetry",
     ],
   },
   graph: {
@@ -118,7 +124,10 @@ type Search =
       model: "inbox";
       branch: "alpha-alpha" | "alpha-beta" | "beta-alpha" | "beta-beta";
     };
-export type Expected = { inventory: Inventory } & (
+export type Expected = {
+  inventory: Inventory;
+  allowPauseBeyondMargin?: true;
+} & (
   | {
       minimumStates: number;
       search?: Search;
@@ -146,6 +155,7 @@ const eventLogWitnessSearch: Record<
   notFirstSendReached: "first",
   notRefusedRenewalReached: "first-replay",
   notSendAfterRenewalExpiryReached: "later-replay",
+  notExpiredBudgetRefusedReached: "later-replay",
   notStaleRecordReached: "first-replay",
   notExpiryDuringHttpReached: "first-replay",
   notRetryReached: "first-replay",
@@ -172,9 +182,9 @@ function witness(
     status: 12,
     invariant,
     inventory:
-      kind === "mutant"
-        ? base
-        : { ...base, invariants: [...base.invariants, invariant] },
+      kind === "coverage"
+        ? { ...base, invariants: [...base.invariants, invariant] }
+        : base,
     trace: calls.split(" "),
     evidence,
     ...(branch ? ({ search: { model: "event-log", branch } } as const) : {}),
@@ -282,11 +292,35 @@ function arrivalRows(before: Step, last: Step) {
 }
 
 const initialClaim = "startDeliverySearch(*) claimDelivery(0) renewDelivery(0)";
-const initialSend = `${initialClaim} sendDelivery(0)`;
-const staleInterleaving = `${initialSend} expireClaim(0) claimDelivery(1) renewDelivery(1) sendDelivery(1) recordDelivery(0)`;
+const initialSend = `${initialClaim} checkSendBudget(0) sendDelivery(0)`;
+const nextSend =
+  "claimDelivery(1) renewDelivery(1) checkSendBudget(1) sendDelivery(1)";
+const staleInterleaving = `${initialSend} expireClaim(0) ${nextSend} recordDelivery(0)`;
 const expiredBeforeRenewal =
   "startDeliverySearch(*) claimDelivery(0) expireClaim(0) renewDelivery(0)";
-const retry = `${initialSend} receiveResponse(0,"failed") recordDelivery(0) makeRetryDue claimDelivery(1) renewDelivery(1) sendDelivery(1)`;
+const retry = `${initialSend} receiveResponse(0,"failed") recordDelivery(0) makeRetryDue ${nextSend}`;
+const expiredWorkerSendsSecond = [
+  valueIs("sent", 1, 0, "worker"),
+  lastWire("worker", 0),
+  lastWire("expiredAtSend", true),
+  valueIs("sent", 1, 0, "attempt"),
+  lastWire("attempt", 1),
+  valueIs("liveOwner", 1),
+  valueIs("received", [null, null]),
+  describes(
+    "both workers wrote the same event ID",
+    (last) =>
+      at(field(last, "sent"), 0, "id") === at(field(last, "sent"), 1, "id"),
+  ),
+  describes(
+    "the pending row retains worker 1's token and has no recorded attempt",
+    (last) =>
+      at(rowOf(last), "state") === "pending" &&
+      at(rowOf(last), "attempt") === 0 &&
+      at(rowOf(last), "nextAttemptAt") ===
+        at(field(last, "claims"), 1, "token"),
+  ),
+];
 const mixedPatch =
   'chooseGraph("mixed",true) requestLink("first","alpha",*) checkLink("first") checkMixedBlocking("first") commitLink("first")';
 
@@ -517,14 +551,14 @@ export const checks = {
   "formal/mutants/event-log-no-predecessor-header.tla.ts": mutant(
     "event-log",
     "predecessorsMatchCommittedEvents",
-    "startDeliverySearch(3) beginFanOut commitFanOut beginFanOut commitFanOut claimDelivery(0) renewDelivery(0) sendDelivery(0)",
+    "startDeliverySearch(3) beginFanOut commitFanOut beginFanOut commitFanOut claimDelivery(0) renewDelivery(0) checkSendBudget(0) sendDelivery(0)",
     valueIs("claims", "1", 0, "prevSeq"),
     lastWire("prevSeq", null),
   ),
   "formal/mutants/event-log-replay-zero-predecessor.tla.ts": mutant(
     "event-log",
     "predecessorsMatchCommittedEvents",
-    "startDeliverySearch(*) replayDelivery claimDelivery(0) renewDelivery(0) sendDelivery(0)",
+    "startDeliverySearch(*) replayDelivery claimDelivery(0) renewDelivery(0) checkSendBudget(0) sendDelivery(0)",
     valueIs("claims", null, 0, "prevSeq"),
     lastWire("prevSeq", "0"),
   ),
@@ -551,7 +585,7 @@ export const checks = {
   "formal/mutants/event-log-retry-changes-id.tla.ts": mutant(
     "event-log",
     "retryKeepsEventIdentity",
-    `${initialSend} receiveResponse(0,*) recordDelivery(0) makeRetryDue claimDelivery(1) renewDelivery(1) sendDelivery(1)`,
+    `${initialSend} receiveResponse(0,*) recordDelivery(0) makeRetryDue ${nextSend}`,
     lastWire("attempt", 2),
     describes(
       "the retry uses a different committed row's sequence and identity",
@@ -577,6 +611,12 @@ export const checks = {
     valueIs("sent", 0, 0, "worker"),
     lastWire("worker", 0),
     lastWire("attempt", 1),
+  ),
+  "formal/mutants/event-log-skip-send-budget-check.tla.ts": mutant(
+    "event-log",
+    "deliveredOnlyWithRetry",
+    `${initialClaim} expireClaim(0) claimDelivery(1) renewDelivery(1) sendDelivery(1) sendDelivery(0)`,
+    ...expiredWorkerSendsSecond,
   ),
 
   "formal/mutants/graph-no-advisory-lock.tla.ts": mutant(
@@ -779,7 +819,7 @@ export const checks = {
   "formal/coverage/event-log-first-send.tla.ts": cover(
     "event-log",
     "FirstSend",
-    "startDeliverySearch(1) beginFanOut commitFanOut claimDelivery(0) renewDelivery(0) sendDelivery(0)",
+    "startDeliverySearch(1) beginFanOut commitFanOut claimDelivery(0) renewDelivery(0) checkSendBudget(0) sendDelivery(0)",
     lastWire("prevSeq", "0"),
     lastWire("id", "event-1"),
   ),
@@ -791,13 +831,29 @@ export const checks = {
     valueIs("sent", []),
     claimed,
   ),
-  "formal/coverage/event-log-send-after-renewal-expiry.tla.ts": cover(
+  "formal/coverage/event-log-send-after-renewal-expiry.tla.ts": {
+    ...cover(
+      "event-log",
+      "SendAfterRenewalExpiry",
+      `${initialClaim} checkSendBudget(0) pauseBeyondMargin(0) sendDelivery(0)`,
+      lastWire("expiredAtSend", true),
+      valueIs("renewed", true, 0),
+      valueIs("liveOwner", null),
+    ),
+    allowPauseBeyondMargin: true,
+  },
+  "formal/coverage/event-log-expired-budget-refused.tla.ts": cover(
     "event-log",
-    "SendAfterRenewalExpiry",
-    `${initialClaim} expireClaim(0) sendDelivery(0)`,
-    lastWire("expiredAtSend", true),
+    "ExpiredBudgetRefused",
+    `${initialClaim} expireClaim(0) checkSendBudget(0) destroyUnwrittenRequest(0) handleSendRefusal(0) recordDelivery(0)`,
+    valueIs("claims", "recorded", 0, "phase"),
+    valueIs("claims", "failed", 0, "outcome"),
+    valueIs("expired", true, 0),
     valueIs("renewed", true, 0),
+    valueIs("sent", []),
     valueIs("liveOwner", null),
+    claimed,
+    unchangedClaim,
   ),
   "formal/coverage/event-log-stale-record.tla.ts": cover(
     "event-log",
@@ -844,7 +900,7 @@ export const checks = {
   "formal/coverage/event-log-replay-before-fanout.tla.ts": cover(
     "event-log",
     "ReplayBeforeFanOut",
-    "startDeliverySearch(*) replayDelivery beginFanOut commitFanOut sendDelivery(0)",
+    "startDeliverySearch(*) replayDelivery beginFanOut commitFanOut claimDelivery(0) renewDelivery(0) checkSendBudget(0) sendDelivery(0)",
     lastWire("prevSeq", null),
     describes(
       "fan-out retained the replay row's null predecessor",
@@ -979,15 +1035,16 @@ export const checks = {
       },
     ),
   ),
-  "formal/counterexamples/event-log-reversed-send-order.tla.ts": witness(
-    "counterexample",
-    "event-log",
-    "deliveredOnlyWithRetry",
-    `${initialClaim} expireClaim(0) claimDelivery(1) renewDelivery(1) sendDelivery(1) sendDelivery(0)`,
-    valueIs("sent", 1, 0, "worker"),
-    lastWire("worker", 0),
-    lastWire("expiredAtSend", true),
-  ),
+  "formal/counterexamples/event-log-pause-after-budget-check.tla.ts": {
+    ...witness(
+      "counterexample",
+      "event-log",
+      "deliveredOnlyWithRetry",
+      `${initialClaim} checkSendBudget(0) pauseBeyondMargin(0) ${nextSend} sendDelivery(0)`,
+      ...expiredWorkerSendsSecond,
+    ),
+    allowPauseBeyondMargin: true,
+  },
 } satisfies Record<string, Expected>;
 
 function edgeCount(step: Step, graph: "parents" | "blocking"): number {

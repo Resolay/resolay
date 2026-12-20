@@ -322,6 +322,7 @@ describe("formal witness arguments and state", () => {
         "startDeliverySearch(3)",
         "claimDelivery(0)",
         "renewDelivery(0)",
+        "checkSendBudget(0)",
         "sendDelivery(0)",
         'receiveResponse(0,"failed")',
         "recordDelivery(0)",

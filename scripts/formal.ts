@@ -168,7 +168,7 @@ function fillDeclaration(
   source: string,
   marker: string,
   declaration: string,
-  value: object,
+  value: object | boolean,
 ): string {
   if (source.split(marker).length !== 2)
     throw new Error(`Missing model declaration: ${marker}`);
@@ -212,7 +212,7 @@ async function stageModels(
       const marker = 'const search = "all" as Search;';
       if (
         file !== base &&
-        "minimumStates" in expected &&
+        ("minimumStates" in expected || expected.kind === "counterexample") &&
         readFileSync(join(root, file), "utf8").trim() !==
           `export * from "../${search.model}.tla.ts";`
       ) {
@@ -245,7 +245,18 @@ async function stageModels(
         mutation,
       );
     }
-    if ("kind" in expected && expected.kind !== "mutant") {
+    if (
+      "allowPauseBeyondMargin" in expected &&
+      expected.allowPauseBeyondMargin
+    ) {
+      source = fillDeclaration(
+        source,
+        "const allowPauseBeyondMargin = false;",
+        "const allowPauseBeyondMargin =",
+        true,
+      );
+    }
+    if ("kind" in expected && expected.kind === "coverage") {
       const modelImport = `../${expected.model}.tla.ts`;
       const getter =
         expected.model === "event-log"
