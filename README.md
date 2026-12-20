@@ -12,7 +12,7 @@ You need Docker with the compose plugin and a checkout of this repository.
 
 Read these two points before you run the commands:
 
-- **The commands are for a trial on your own machine.** The compose file publishes port 3000 as plain HTTP on every interface of the host. On a host that others can reach, follow [Put a reverse proxy with TLS in front](docs/install/reverse-proxy.md) before the first `docker compose up`.
+- **The commands are for a trial on your own machine.** The compose file publishes port 3000 as plain HTTP on every interface of the host. On a host that others can reach, follow [Put a reverse proxy with TLS in front](https://docs.resolay.com/install/reverse-proxy) before the first `docker compose up`.
 - **Keep both generated values.** Every later `docker compose` command needs `POSTGRES_PASSWORD` and `RESOLAY_SECRET_KEY` in its environment, and a restore needs `RESOLAY_SECRET_KEY`. Store the key in a secret store, separate from the database dumps.
 
 ```sh
@@ -29,20 +29,20 @@ Until the workspace exists, the server prints a setup line on start. Read it wit
 Setup: http://localhost:3000/setup#token=…
 ```
 
-Open that URL to create the workspace and its first admin. [Install with Docker Compose](docs/install/docker-compose.md) and [First run](docs/install/first-run.md) have the details. To serve Resolay on your own host name, [put a reverse proxy with TLS in front](docs/install/reverse-proxy.md).
+Open that URL to create the workspace and its first admin. [Install with Docker Compose](https://docs.resolay.com/install/docker-compose) and [First run](https://docs.resolay.com/install/first-run) have the details. To serve Resolay on your own host name, [put a reverse proxy with TLS in front](https://docs.resolay.com/install/reverse-proxy).
 
 ## Documentation
 
-The documentation is in [`docs/`](docs/index.md).
+The documentation is at https://docs.resolay.com; its source is in [`docs/`](docs/).
 
-| Topic                   | Pages                                                                                                                                                                                                                                                                   |
-| ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Install                 | [Docker Compose](docs/install/docker-compose.md), [reverse proxy and TLS](docs/install/reverse-proxy.md), [configuration](docs/install/configuration.md), [first run](docs/install/first-run.md)                                                                        |
-| Sign-in                 | [Password sign-in](docs/sign-in/password.md), [break-glass](docs/sign-in/break-glass.md), [single sign-on](docs/sso/index.md) with [Authentik](docs/sso/authentik.md), [Okta](docs/sso/okta.md), [Generic OIDC](docs/sso/generic-oidc.md), and [SAML](docs/sso/saml.md) |
-| Use Resolay             | [Web app](docs/guide/web-app.md), [projects](docs/guide/projects.md), [tasks](docs/guide/tasks.md)                                                                                                                                                                      |
-| Agents and integrations | [Agents](docs/agents.md), [events and webhooks](docs/webhooks.md), [chat notifications](docs/chat-notifications.md), [MCP](docs/mcp.md), [SDK](docs/sdk.md), [CLI](docs/cli.md), [API](docs/api.md), [API stability check](docs/api-stability.md)                       |
-| Operate                 | [Server commands](docs/operating/server-commands.md), [audit log](docs/operating/audit-log.md), [upgrade](docs/operating/upgrade.md), [backup and restore](docs/operating/backup-and-restore.md), [verifying images](docs/verifying-images.md)                          |
-| Security                | [Threat model](docs/security/threat-model.md)                                                                                                                                                                                                                           |
+| Topic                   | Pages                                                                                                                                                                                                                                                                                                                                                                                     |
+| ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Install                 | [Docker Compose](https://docs.resolay.com/install/docker-compose), [reverse proxy and TLS](https://docs.resolay.com/install/reverse-proxy), [configuration](https://docs.resolay.com/install/configuration), [first run](https://docs.resolay.com/install/first-run)                                                                                                                      |
+| Sign-in                 | [Password sign-in](https://docs.resolay.com/sign-in/password), [break-glass](https://docs.resolay.com/sign-in/break-glass), [single sign-on](https://docs.resolay.com/sso/) with [Authentik](https://docs.resolay.com/sso/authentik), [Okta](https://docs.resolay.com/sso/okta), [Generic OIDC](https://docs.resolay.com/sso/generic-oidc), and [SAML](https://docs.resolay.com/sso/saml) |
+| Use Resolay             | [Web app](https://docs.resolay.com/guide/web-app), [projects](https://docs.resolay.com/guide/projects), [tasks](https://docs.resolay.com/guide/tasks)                                                                                                                                                                                                                                     |
+| Agents and integrations | [Agents](https://docs.resolay.com/agents), [events and webhooks](https://docs.resolay.com/webhooks), [chat notifications](https://docs.resolay.com/chat-notifications), [MCP](https://docs.resolay.com/mcp), [SDK](https://docs.resolay.com/sdk), [CLI](https://docs.resolay.com/cli), [API](https://docs.resolay.com/api), [API stability check](https://docs.resolay.com/api-stability) |
+| Operate                 | [Server commands](https://docs.resolay.com/operating/server-commands), [audit log](https://docs.resolay.com/operating/audit-log), [upgrade](https://docs.resolay.com/operating/upgrade), [backup and restore](https://docs.resolay.com/operating/backup-and-restore), [verifying images](https://docs.resolay.com/verifying-images)                                                       |
+| Security                | [Threat model](https://docs.resolay.com/security/threat-model)                                                                                                                                                                                                                                                                                                                            |
 
 ## Project
 

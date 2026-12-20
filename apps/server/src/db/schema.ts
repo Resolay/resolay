@@ -434,6 +434,7 @@ export const identityProvider = pgTable(
     preset: text().notNull(),
     protocol: text().notNull(),
     config: jsonb().notNull().$type<unknown>(),
+    metadataRevision: bigint({ mode: "bigint" }).notNull().default(sql`0`),
     emailTrust: text().notNull(),
     jit: jsonb().notNull().$type<unknown>(),
   },

@@ -1,5 +1,5 @@
 {
-  "id": "97b976d2-89c6-4584-98b9-c5a38f32a5dc",
+  "id": "9f265a97-89d7-4eb4-a72b-237d7dcf8bf9",
   "prevId": "7e7558a6-e3d4-483e-ac89-3abe0c6d1715",
   "version": "7",
   "dialect": "postgresql",
@@ -300,12 +300,6 @@
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
-        },
-        "grant_id": {
-          "name": "grant_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
         }
       },
       "indexes": {
@@ -314,21 +308,6 @@
           "columns": [
             {
               "expression": "actor_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "api_token_grant": {
-          "name": "api_token_grant",
-          "columns": [
-            {
-              "expression": "grant_id",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
@@ -368,21 +347,6 @@
           ],
           "onDelete": "no action",
           "onUpdate": "no action"
-        },
-        "api_token_grant_held_by_actor": {
-          "name": "api_token_grant_held_by_actor",
-          "tableFrom": "api_token",
-          "tableTo": "oauth_grant",
-          "columnsFrom": [
-            "grant_id",
-            "actor_id"
-          ],
-          "columnsTo": [
-            "id",
-            "user_id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -403,15 +367,11 @@
         },
         "api_token_named_only_when_personal": {
           "name": "api_token_named_only_when_personal",
-          "value": "(\"api_token\".\"name\" IS NOT NULL) = (\"api_token\".\"kind\" = 'human' AND \"api_token\".\"grant_id\" IS NULL)"
+          "value": "(\"api_token\".\"kind\" = 'human') = (\"api_token\".\"name\" IS NOT NULL)"
         },
-        "api_token_access_token_expires": {
-          "name": "api_token_access_token_expires",
-          "value": "(\"api_token\".\"kind\" = 'human' AND \"api_token\".\"grant_id\" IS NULL) OR \"api_token\".\"expires_at\" IS NOT NULL"
-        },
-        "api_token_grant_is_human": {
-          "name": "api_token_grant_is_human",
-          "value": "\"api_token\".\"grant_id\" IS NULL OR \"api_token\".\"kind\" = 'human'"
+        "api_token_agent_token_expires": {
+          "name": "api_token_agent_token_expires",
+          "value": "\"api_token\".\"kind\" = 'human' OR \"api_token\".\"expires_at\" IS NOT NULL"
         }
       },
       "isRLSEnabled": false
@@ -760,7 +720,7 @@
       "checkConstraints": {
         "auth_audit_known_action": {
           "name": "auth_audit_known_action",
-          "value": "\"auth_audit\".\"action\" IN ('setup', 'login', 'logout', 'inviteAccept', 'adminCreate', 'resetPassword', 'setPolicy', 'transferBreakGlass', 'breakGlass', 'deactivate', 'userUpdate', 'ssoLogin', 'ssoLink', 'ssoUnlink', 'identityProviderChange', 'clientAuth', 'totpEnable', 'totpDisable', 'totpReset', 'recoveryCodesRegenerate', 'oauthAuthorize', 'oauthRevoke')"
+          "value": "\"auth_audit\".\"action\" IN ('setup', 'login', 'logout', 'inviteAccept', 'adminCreate', 'resetPassword', 'setPolicy', 'transferBreakGlass', 'breakGlass', 'deactivate', 'userUpdate', 'ssoLogin', 'ssoLink', 'ssoUnlink', 'identityProviderChange', 'clientAuth', 'totpEnable', 'totpDisable', 'totpReset', 'recoveryCodesRegenerate')"
         },
         "auth_audit_known_outcome": {
           "name": "auth_audit_known_outcome",
@@ -1802,6 +1762,13 @@
           "primaryKey": false,
           "notNull": true
         },
+        "metadata_revision": {
+          "name": "metadata_revision",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "0"
+        },
         "email_trust": {
           "name": "email_trust",
           "type": "text",
@@ -2513,434 +2480,6 @@
             "actor_id"
           ],
           "onDelete": "no action",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.oauth_client": {
-      "name": "oauth_client",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "name": {
-          "name": "name",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "redirect_uris": {
-          "name": "redirect_uris",
-          "type": "text[]",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "auth_method": {
-          "name": "auth_method",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "secret_hash": {
-          "name": "secret_hash",
-          "type": "bytea",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "metadata_expires_at": {
-          "name": "metadata_expires_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "last_granted_at": {
-          "name": "last_granted_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {},
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {
-        "oauth_client_secret_hash_unique": {
-          "name": "oauth_client_secret_hash_unique",
-          "nullsNotDistinct": false,
-          "columns": [
-            "secret_hash"
-          ]
-        }
-      },
-      "policies": {},
-      "checkConstraints": {
-        "oauth_client_auth_method": {
-          "name": "oauth_client_auth_method",
-          "value": "\"oauth_client\".\"auth_method\" IN ('none', 'client_secret_basic', 'client_secret_post')"
-        },
-        "oauth_client_secret_unless_public": {
-          "name": "oauth_client_secret_unless_public",
-          "value": "(\"oauth_client\".\"auth_method\" = 'none') = (\"oauth_client\".\"secret_hash\" IS NULL)"
-        },
-        "oauth_client_metadata_document_is_public": {
-          "name": "oauth_client_metadata_document_is_public",
-          "value": "\"oauth_client\".\"metadata_expires_at\" IS NULL OR \"oauth_client\".\"auth_method\" = 'none'"
-        }
-      },
-      "isRLSEnabled": false
-    },
-    "public.oauth_code": {
-      "name": "oauth_code",
-      "schema": "",
-      "columns": {
-        "code_hash": {
-          "name": "code_hash",
-          "type": "bytea",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "grant_id": {
-          "name": "grant_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "redirect_uri": {
-          "name": "redirect_uri",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "code_challenge": {
-          "name": "code_challenge",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "expires_at": {
-          "name": "expires_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true
-        }
-      },
-      "indexes": {
-        "oauth_code_grant": {
-          "name": "oauth_code_grant",
-          "columns": [
-            {
-              "expression": "grant_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "oauth_code_grant_id_oauth_grant_id_fk": {
-          "name": "oauth_code_grant_id_oauth_grant_id_fk",
-          "tableFrom": "oauth_code",
-          "tableTo": "oauth_grant",
-          "columnsFrom": [
-            "grant_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.oauth_grant": {
-      "name": "oauth_grant",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true,
-          "default": "uuidv7()"
-        },
-        "user_id": {
-          "name": "user_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "client_id": {
-          "name": "client_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "resource": {
-          "name": "resource",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "scopes": {
-          "name": "scopes",
-          "type": "text[]",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {
-        "oauth_grant_user": {
-          "name": "oauth_grant_user",
-          "columns": [
-            {
-              "expression": "user_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "client_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "oauth_grant_client": {
-          "name": "oauth_grant_client",
-          "columns": [
-            {
-              "expression": "client_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "oauth_grant_user_id_app_user_actor_id_fk": {
-          "name": "oauth_grant_user_id_app_user_actor_id_fk",
-          "tableFrom": "oauth_grant",
-          "tableTo": "app_user",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "actor_id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "oauth_grant_client_id_oauth_client_id_fk": {
-          "name": "oauth_grant_client_id_oauth_client_id_fk",
-          "tableFrom": "oauth_grant",
-          "tableTo": "oauth_client",
-          "columnsFrom": [
-            "client_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {
-        "oauth_grant_id_user": {
-          "name": "oauth_grant_id_user",
-          "nullsNotDistinct": false,
-          "columns": [
-            "id",
-            "user_id"
-          ]
-        }
-      },
-      "policies": {},
-      "checkConstraints": {
-        "oauth_grant_resource": {
-          "name": "oauth_grant_resource",
-          "value": "\"oauth_grant\".\"resource\" IN ('/mcp', '/mcp/readonly')"
-        },
-        "oauth_grant_scopes": {
-          "name": "oauth_grant_scopes",
-          "value": "\"oauth_grant\".\"scopes\" IN ('{read}', '{read,write}')"
-        },
-        "oauth_grant_read_only_endpoint_reads": {
-          "name": "oauth_grant_read_only_endpoint_reads",
-          "value": "\"oauth_grant\".\"resource\" = '/mcp' OR \"oauth_grant\".\"scopes\" = '{read}'"
-        }
-      },
-      "isRLSEnabled": false
-    },
-    "public.oauth_refresh_token": {
-      "name": "oauth_refresh_token",
-      "schema": "",
-      "columns": {
-        "hash": {
-          "name": "hash",
-          "type": "bytea",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "grant_id": {
-          "name": "grant_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "access_token_id": {
-          "name": "access_token_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "expires_at": {
-          "name": "expires_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "used_at": {
-          "name": "used_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "replaced_by": {
-          "name": "replaced_by",
-          "type": "bytea",
-          "primaryKey": false,
-          "notNull": false
-        }
-      },
-      "indexes": {
-        "oauth_refresh_token_grant": {
-          "name": "oauth_refresh_token_grant",
-          "columns": [
-            {
-              "expression": "grant_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "oauth_refresh_token_access_token": {
-          "name": "oauth_refresh_token_access_token",
-          "columns": [
-            {
-              "expression": "access_token_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "oauth_refresh_token_replaced_by": {
-          "name": "oauth_refresh_token_replaced_by",
-          "columns": [
-            {
-              "expression": "replaced_by",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "oauth_refresh_token_grant_id_oauth_grant_id_fk": {
-          "name": "oauth_refresh_token_grant_id_oauth_grant_id_fk",
-          "tableFrom": "oauth_refresh_token",
-          "tableTo": "oauth_grant",
-          "columnsFrom": [
-            "grant_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "oauth_refresh_token_access_token_id_api_token_id_fk": {
-          "name": "oauth_refresh_token_access_token_id_api_token_id_fk",
-          "tableFrom": "oauth_refresh_token",
-          "tableTo": "api_token",
-          "columnsFrom": [
-            "access_token_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        },
-        "oauth_refresh_token_replaced_by_oauth_refresh_token_hash_fk": {
-          "name": "oauth_refresh_token_replaced_by_oauth_refresh_token_hash_fk",
-          "tableFrom": "oauth_refresh_token",
-          "tableTo": "oauth_refresh_token",
-          "columnsFrom": [
-            "replaced_by"
-          ],
-          "columnsTo": [
-            "hash"
-          ],
-          "onDelete": "set null",
           "onUpdate": "no action"
         }
       },

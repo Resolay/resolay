@@ -10,7 +10,19 @@ import {
   mcpReadOnlyRoute,
   mcpRoute,
 } from "./mcp.ts";
-import { problemResponse, validationResponse } from "./problem.ts";
+import {
+  problemResponse,
+  retryAfterHeader,
+  validationResponse,
+} from "./problem.ts";
+
+export const oauthFormMaxFields = 32;
+export const oauthFormFieldNameMaxLength = 128;
+export const oauthFormFieldValueMaxLength = 4096;
+export const oauthScopeMaxItems = 32;
+export const oauthScopeMaxLength = 128;
+
+const FormValue = z.string().max(oauthFormFieldValueMaxLength);
 
 const formMediaType = "application/x-www-form-urlencoded";
 
@@ -31,7 +43,7 @@ export type OAuthError = z.infer<typeof OAuthError>;
 
 export const OAuthTokenResponse = z
   .object({
-    access_token: z.string().openapi({
+    access_token: FormValue.openapi({
       example: "rso_7pQ2wN4cXk9vB3mR8tY1zL5hD6fJ0sA2qE4uW7iO9gH",
     }),
     token_type: z.literal("Bearer"),
@@ -55,18 +67,17 @@ export const OAuthTokenResponse = z
 export type OAuthTokenResponse = z.infer<typeof OAuthTokenResponse>;
 
 const clientFields = {
-  client_id: z.string().optional().openapi({
+  client_id: FormValue.optional().openapi({
     description:
       "The client ID, when the client skips HTTP Basic. A public MCP client sends only this.",
   }),
-  client_secret: z.string().optional().openapi({
+  client_secret: FormValue.optional().openapi({
     description:
       "The client secret, when the client authenticates with `client_secret_post`.",
   }),
 };
 
-const clientAuthentication =
-  "An agent authenticates with HTTP Basic, `base64(client_id:client_secret)` with each part form-urlencoded, or with the `client_id` and `client_secret` fields, never both. A person's MCP client registered with a secret authenticates with the method it registered, `client_secret_basic` or `client_secret_post`; a public client, and every client ID metadata document client, sends `client_id` alone. A `client_id` of an MCP client takes the MCP client's grants; any other takes the agent's. Every answer carries `Cache-Control: no-store` and `Pragma: no-cache`.";
+const clientAuthentication = `An agent authenticates with HTTP Basic, \`base64(client_id:client_secret)\` with each part form-urlencoded, or with the \`client_id\` and \`client_secret\` fields, never both. A person's MCP client registered with a secret authenticates with the method it registered, \`client_secret_basic\` or \`client_secret_post\`; a public client, and every client ID metadata document client, sends \`client_id\` alone. A \`client_id\` of an MCP client takes the MCP client's grants; any other takes the agent's. Every answer carries \`Cache-Control: no-store\` and \`Pragma: no-cache\`. The form accepts up to ${oauthFormMaxFields} parameters, with names up to ${oauthFormFieldNameMaxLength} characters and values up to ${oauthFormFieldValueMaxLength} characters.`;
 
 function oauthErrorResponse(description: string) {
   return {
@@ -79,9 +90,12 @@ const unauthenticatedClientResponse = oauthErrorResponse(
   '`invalid_client`: no client authentication, an unknown client ID, a wrong secret, or a deactivated agent. The answer carries `WWW-Authenticate: Basic realm="resolay"`.',
 );
 
-const throttledClientResponse = oauthErrorResponse(
-  "`invalid_client` after too many failed client authentications for this client ID from this address. Retry after the `Retry-After` header.",
-);
+const throttledClientResponse = {
+  ...oauthErrorResponse(
+    "`invalid_client` after too many failed client authentications for this client ID from this address. Retry after the `Retry-After` header.",
+  ),
+  headers: { "Retry-After": retryAfterHeader },
+};
 
 export const oauthTokenRoute = createRoute({
   method: "post",
@@ -98,28 +112,27 @@ export const oauthTokenRoute = createRoute({
               "authorization_code",
               "refresh_token",
             ]),
-            scope: z.string().optional().openapi({
-              description:
-                "With `client_credentials`, required: the scopes to grant, separated by spaces or commas. An agent holds at most `read`, `tasks:write`, and `comments:write`. A token for a different set of scopes revokes the agent's earlier tokens. With `refresh_token`, optional: `read`, or `read write` when the grant has `write`, to narrow the new pair, never wider than the grant.",
+            scope: FormValue.optional().openapi({
+              description: `Separated by spaces or commas, up to ${oauthScopeMaxItems} entries of ${oauthScopeMaxLength} characters each. With \`client_credentials\`, required: the scopes to grant. An agent holds at most \`read\`, \`tasks:write\`, and \`comments:write\`. A token for a different set of scopes revokes the agent's earlier tokens. With \`refresh_token\`, optional: \`read\`, or \`read write\` when the grant has \`write\`, to narrow the new pair, never wider than the grant.`,
               example: "read tasks:write comments:write",
             }),
-            code: z.string().optional().openapi({
+            code: FormValue.optional().openapi({
               description:
                 "With `authorization_code`, required: the code from the redirect, valid once and for 10 minutes.",
             }),
-            redirect_uri: z.string().optional().openapi({
+            redirect_uri: FormValue.optional().openapi({
               description:
                 "With `authorization_code`, required: the `redirect_uri` of the authorization request.",
             }),
-            code_verifier: z.string().optional().openapi({
+            code_verifier: FormValue.optional().openapi({
               description:
                 "With `authorization_code`, required: the PKCE verifier whose S256 challenge the authorization request carried.",
             }),
-            refresh_token: z.string().optional().openapi({
+            refresh_token: FormValue.optional().openapi({
               description:
                 "With `refresh_token`, required: the client's latest `rsr_…` refresh token.",
             }),
-            resource: z.string().optional().openapi({
+            resource: FormValue.optional().openapi({
               description:
                 "With `authorization_code` or `refresh_token`, when present: the resource of the grant, `<public url>/mcp` or `<public url>/mcp/readonly`; any other is `invalid_target`.",
             }),
@@ -136,7 +149,7 @@ export const oauthTokenRoute = createRoute({
       content: { "application/json": { schema: OAuthTokenResponse } },
     },
     400: oauthErrorResponse(
-      "`invalid_request` for a body that is not a form, a repeated parameter, both ways of client authentication, or a missing parameter. `unsupported_grant_type` for a grant the client does not have: an agent has `client_credentials`, a person's MCP client `authorization_code` and `refresh_token`. `invalid_scope` for an unknown scope, one that agents never hold, or one wider than the grant. `invalid_grant` for a code that is spent, expired, or issued to another client or redirect URI, a verifier that does not match the challenge, a refresh token that is unknown, another client's, older than 25 days, or already used, or a person who was deactivated. `invalid_target` for a `resource` that is not the grant's.",
+      "`invalid_request` for a body that is not a form, a form that exceeds its parameter count, name, or value limits, a repeated parameter, both ways of client authentication, or a missing parameter. `unsupported_grant_type` for a grant the client does not have: an agent has `client_credentials`, a person's MCP client `authorization_code` and `refresh_token`. `invalid_scope` for a scope list that exceeds its entry count or length limits, an unknown scope, one that agents never hold, or one wider than the grant. `invalid_grant` for a code that is spent, expired, or issued to another client or redirect URI, a verifier that does not match the challenge, a refresh token that is unknown, another client's, older than 25 days, or already used, or a person who was deactivated. `invalid_target` for a `resource` that is not the grant's.",
     ),
     401: unauthenticatedClientResponse,
     429: throttledClientResponse,
@@ -153,11 +166,11 @@ export const oauthRevokeRoute = createRoute({
       content: {
         [formMediaType]: {
           schema: z.object({
-            token: z.string().openapi({
+            token: FormValue.openapi({
               description:
                 "An access token of the authenticated agent, or an access or refresh token of the authenticated MCP client.",
             }),
-            token_type_hint: z.string().optional().openapi({
+            token_type_hint: FormValue.optional().openapi({
               description: "Ignored.",
             }),
             ...clientFields,
@@ -172,7 +185,7 @@ export const oauthRevokeRoute = createRoute({
         "The token is revoked when it is a live access token of the authenticated agent. For an MCP client, either token of one of its grants ends the whole grant, with every code and token of it. Any other token, revoked, expired, unknown, or another client's, changes nothing and gets the same answer.",
     },
     400: oauthErrorResponse(
-      "`invalid_request` for a body that is not a form, a repeated parameter, both ways of client authentication, or a missing `token`.",
+      "`invalid_request` for a body that is not a form, a form that exceeds its parameter count, name, or value limits, a repeated parameter, both ways of client authentication, or a missing `token`.",
     ),
     401: unauthenticatedClientResponse,
     429: throttledClientResponse,
@@ -420,7 +433,7 @@ export const oauthDecisionRoute = createRoute({
       content: {
         [formMediaType]: {
           schema: z.object({
-            request: z.string().openapi({
+            request: FormValue.openapi({
               description:
                 "The sealed request from the consent page's URL, valid for 10 minutes and only for the person it was made for.",
             }),

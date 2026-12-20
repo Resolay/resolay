@@ -46,6 +46,7 @@ import {
 import { getActorRoute, listActorsRoute } from "./directory.ts";
 import { listEventsRoute } from "./events.ts";
 import { healthzRoute, readyzRoute } from "./health.ts";
+import { JitProvisioningInput, OidcScopesInput } from "./identity-providers.ts";
 import {
   createLabelGroupRoute,
   createLabelRoute,
@@ -81,7 +82,11 @@ import {
   oauthRevokeRoute,
   oauthTokenRoute,
 } from "./oauth.ts";
-import { bodyTooLargeResponse, problemMediaType } from "./problem.ts";
+import {
+  bodyTooLargeResponse,
+  problemMediaType,
+  retryAfterHeader,
+} from "./problem.ts";
 import {
   createProjectRoute,
   getProjectRoute,
@@ -170,6 +175,7 @@ import {
   replayWebhookRoute,
   rotateWebhookSecretRoute,
   updateWebhookRoute,
+  WebhookFilterInput,
 } from "./webhooks.ts";
 import { getWorkspaceRoute, updateWorkspaceRoute } from "./workspace.ts";
 
@@ -338,9 +344,7 @@ const rateLimitedResponse = {
   description:
     "`rate-limited`: the caller is over its hourly request limit. Every answer to a request with a token or without credentials carries the three `X-RateLimit-Requests-*` headers.",
   headers: {
-    "Retry-After": integerHeader(
-      "Seconds to wait until one more request fits.",
-    ),
+    "Retry-After": retryAfterHeader,
     "X-RateLimit-Requests-Limit": integerHeader(
       "Requests the caller may make in an hour.",
     ),
@@ -408,6 +412,9 @@ export function openApiDocument(): ReturnType<
   for (const [name, schema] of Object.entries(componentsSeenNullableFirst)) {
     registry.register(name, schema);
   }
+  registry.register("OidcScopesInput", OidcScopesInput);
+  registry.register("JitProvisioningInput", JitProvisioningInput);
+  registry.register("WebhookFilterInput", WebhookFilterInput);
   for (const route of [
     ...contractRoutes,
     oauthTokenRoute,

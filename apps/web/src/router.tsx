@@ -24,7 +24,7 @@ import {
   pushSubscriptionsQuery,
   signedInUser,
 } from "./api.ts";
-import { auditEntriesQueryOf, auditLogSearchOf } from "./audit-log.ts";
+import { auditLogSearchOf } from "./audit-log.ts";
 import type { Layout } from "./display-options.ts";
 import { returnAfterSignIn } from "./forms.ts";
 import {
@@ -418,9 +418,9 @@ const auditLogRoute = createRoute({
   getParentRoute: () => settingsRoute,
   path: "/settings/audit-log",
   validateSearch: auditLogSearchOf,
-  loaderDeps: ({ search }) => ({ query: auditEntriesQueryOf(search) }),
+  loaderDeps: ({ search }) => ({ search }),
   loader: ({ context: { queryClient }, deps }) =>
-    loadAuditLog(queryClient, deps.query),
+    loadAuditLog(queryClient, deps.search),
   component: function AuditLogRoute() {
     return <AuditLogScreen search={auditLogRoute.useSearch()} />;
   },

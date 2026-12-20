@@ -19,7 +19,7 @@ Send one report for each issue, and include:
 
 You get an acknowledgment within 7 days. Within 90 days of the report, the project releases a fix or publishes a security advisory.
 
-The threat model is in [docs/security/threat-model.md](docs/security/threat-model.md).
+The [threat model](https://docs.resolay.com/security/threat-model) lists what Resolay protects and which risks remain for operators.
 
 ## In scope
 
@@ -62,7 +62,7 @@ These known issues are not vulnerabilities:
 
 ## Verify an image
 
-A [GitHub release](https://github.com/Resolay/resolay/releases) with a **Verify** section has an image that the release workflow signed with cosign. [Verifying images](docs/verifying-images.md) shows how to check the signature, the SBOM, and the provenance. The releases `0.1.0` to `0.3.0` are not signed.
+A [GitHub release](https://github.com/Resolay/resolay/releases) with a **Verify** section has an image that the release workflow signed with cosign. [Verifying images](https://docs.resolay.com/verifying-images) shows how to check the signature, the SBOM, and the provenance. The releases `0.1.0` to `0.3.0` are not signed.
 
 Each release has an **Image** section that names the image with its digest:
 

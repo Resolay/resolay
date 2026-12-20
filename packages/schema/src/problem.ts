@@ -60,6 +60,10 @@ export const problemCatalog = {
     status: 409,
     title: "Linked identities depend on this identity provider",
   },
+  "saml-metadata-changed": {
+    status: 409,
+    title: "SAML metadata changed",
+  },
   "sign-in-lockout": {
     status: 409,
     title: "Members would have no way to sign in",
@@ -232,6 +236,19 @@ export const ValidationIssue = z
   })
   .openapi("ValidationIssue");
 export type ValidationIssue = z.infer<typeof ValidationIssue>;
+
+export const retryAfterHeader = {
+  description: "Whole seconds to wait before retrying.",
+  required: true,
+  schema: { type: "integer" as const },
+};
+
+export function retryAfterProblemResponse(description: string) {
+  return {
+    ...problemResponse(description),
+    headers: { "Retry-After": retryAfterHeader },
+  };
+}
 
 export const ValidationProblem = problemFields("validation")
   .extend({ errors: z.array(ValidationIssue) })

@@ -17,8 +17,13 @@ import {
   oauthAuthorizeRoute,
   oauthConsentPagePath,
   oauthDecisionRoute,
+  oauthFormFieldNameMaxLength,
+  oauthFormFieldValueMaxLength,
+  oauthFormMaxFields,
   oauthRegisterRoute,
   oauthRevokeRoute,
+  oauthScopeMaxItems,
+  oauthScopeMaxLength,
   oauthTokenRoute,
   Scope,
   scopesHeldBy,
@@ -119,13 +124,55 @@ function refuse(c: Context<AppEnv>, refusal: Refusal): Response {
   return c.json(body, refusalStatus[refusal.error]);
 }
 
-async function formOf(c: Context<AppEnv>): Promise<Form | null> {
+const invalidForm: Refusal = {
+  error: "invalid_request",
+  description: `Send a ${formMediaType} body that names each parameter once.`,
+};
+
+async function formOf(c: Context<AppEnv>): Promise<Form | Refusal> {
   const mediaType = c.req.header("content-type")?.split(";")[0]?.trim();
-  if (mediaType?.toLowerCase() !== formMediaType) return null;
+  if (mediaType?.toLowerCase() !== formMediaType) return invalidForm;
   const params = new URLSearchParams(await c.req.text());
+  if (params.size > oauthFormMaxFields) {
+    return {
+      error: "invalid_request",
+      description: `Send at most ${oauthFormMaxFields} parameters.`,
+    };
+  }
+  for (const [name, value] of params) {
+    if (name.length > oauthFormFieldNameMaxLength) {
+      return {
+        error: "invalid_request",
+        description: `Use at most ${oauthFormFieldNameMaxLength} characters per parameter name.`,
+      };
+    }
+    if (value.length > oauthFormFieldValueMaxLength) {
+      return {
+        error: "invalid_request",
+        description: `Use at most ${oauthFormFieldValueMaxLength} characters per parameter value.`,
+      };
+    }
+  }
   const names = [...params.keys()];
-  if (new Set(names).size !== names.length) return null;
+  if (new Set(names).size !== names.length) return invalidForm;
   return new Map([...params].filter(([, value]) => value !== ""));
+}
+
+function scopeEntries(form: Form): string[] | Refusal {
+  const scopes = (form.get("scope") ?? "").split(/[ ,]/).filter(Boolean);
+  if (scopes.length > oauthScopeMaxItems) {
+    return {
+      error: "invalid_scope",
+      description: `Send at most ${oauthScopeMaxItems} scope entries.`,
+    };
+  }
+  if (scopes.some((name) => name.length > oauthScopeMaxLength)) {
+    return {
+      error: "invalid_scope",
+      description: `Use at most ${oauthScopeMaxLength} characters per scope.`,
+    };
+  }
+  return scopes;
 }
 
 function formDecoded(value: string): string | null {
@@ -170,20 +217,6 @@ function presentationOf(
   return clientId === undefined
     ? { error: "invalid_client" }
     : { clientId, via: "post", secret: clientSecret ?? null };
-}
-
-async function clientRequestOf(
-  c: Context<AppEnv>,
-): Promise<{ form: Form; presented: ClientPresentation } | Refusal> {
-  const form = await formOf(c);
-  if (!form) {
-    return {
-      error: "invalid_request",
-      description: `Send a ${formMediaType} body that names each parameter once.`,
-    };
-  }
-  const presented = presentationOf(c.req.header("authorization"), form);
-  return "error" in presented ? presented : { form, presented };
 }
 
 function attemptedClientId(presented: string): string {
@@ -284,7 +317,7 @@ async function asClient(
   });
 }
 
-function requestedScopes(form: Form): Scope[] | Refusal {
+function requestedScopes(form: Form, entries: string[]): Scope[] | Refusal {
   const grantType = form.get("grant_type");
   if (grantType === undefined) {
     return { error: "invalid_request", description: "grant_type is missing." };
@@ -295,9 +328,7 @@ function requestedScopes(form: Form): Scope[] | Refusal {
       description: "The only grant is client_credentials.",
     };
   }
-  const names = new Set(
-    (form.get("scope") ?? "").split(/[ ,]/).filter((name) => name !== ""),
-  );
+  const names = new Set(entries);
   if (names.size === 0) {
     return { error: "invalid_request", description: "scope is missing." };
   }
@@ -612,9 +643,10 @@ export function registerOAuthRoutes(
     const userId = signedInUser(c);
     if (userId === null) return refusalPage(c, "signed-out", 401);
     const form = await formOf(c);
-    const sealed = form?.get("request");
-    const decision = form?.get("decision");
-    const access = OAuthAccess.safeParse(form?.get("access") ?? "read");
+    if ("error" in form) return refusalPage(c, "malformed");
+    const sealed = form.get("request");
+    const decision = form.get("decision");
+    const access = OAuthAccess.safeParse(form.get("access") ?? "read");
     if (
       sealed === undefined ||
       (decision !== "approve" && decision !== "cancel") ||
@@ -642,9 +674,12 @@ export function registerOAuthRoutes(
   });
 
   app.post(oauthTokenRoute.path, async (c) => {
-    const request = await clientRequestOf(c);
-    if ("error" in request) return refuse(c, request);
-    const { form, presented } = request;
+    const form = await formOf(c);
+    if ("error" in form) return refuse(c, form);
+    const entries = scopeEntries(form);
+    if (!Array.isArray(entries)) return refuse(c, entries);
+    const presented = presentationOf(c.req.header("authorization"), form);
+    if ("error" in presented) return refuse(c, presented);
     const client = await findClient(db, presented.clientId);
     if (client) {
       return asMcpClient(c, db, client, presented, async (tx) => {
@@ -668,8 +703,8 @@ export function registerOAuthRoutes(
       });
     }
     return asClient(c, db, presented, async (tx, agentId) => {
-      const scopes = requestedScopes(form);
-      if ("error" in scopes) return refuse(c, scopes);
+      const scopes = requestedScopes(form, entries);
+      if (!Array.isArray(scopes)) return refuse(c, scopes);
       const { secret, expiresIn } = await issueAccessToken(tx, agentId, scopes);
       return c.json(
         {
@@ -684,9 +719,10 @@ export function registerOAuthRoutes(
   });
 
   app.post(oauthRevokeRoute.path, async (c) => {
-    const request = await clientRequestOf(c);
-    if ("error" in request) return refuse(c, request);
-    const { form, presented } = request;
+    const form = await formOf(c);
+    if ("error" in form) return refuse(c, form);
+    const presented = presentationOf(c.req.header("authorization"), form);
+    if ("error" in presented) return refuse(c, presented);
     const client = await findClient(db, presented.clientId);
     if (client) {
       return asMcpClient(c, db, client, presented, async (tx) => {

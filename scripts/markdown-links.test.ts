@@ -6,6 +6,23 @@ import { expect, test } from "vitest";
 import siteConfig from "../docs/.vitepress/config.ts";
 
 const repository = fileURLToPath(new URL("..", import.meta.url));
+const publicDocumentationOrigin = "https://docs.resolay.com";
+
+const publicDocumentationFiles = execFileSync(
+  "git",
+  ["ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+  { cwd: repository, encoding: "utf8" },
+)
+  .split("\0")
+  .filter(
+    (file) =>
+      file !== "" &&
+      file !== "pnpm-lock.yaml" &&
+      existsSync(join(repository, file)) &&
+      readFileSync(join(repository, file), "utf8").includes(
+        "https://docs.resolay.com",
+      ),
+  );
 
 const documentationFiles = execFileSync(
   "git",
@@ -109,4 +126,100 @@ test("the documentation index links every page under docs", () => {
         !linked.has(file),
     ),
   ).toEqual([]);
+});
+
+function canonicalPublicDocumentationLink(link: string): boolean {
+  let url: URL;
+  let path: string;
+  try {
+    url = new URL(link);
+    path = decodeURIComponent(url.pathname);
+  } catch {
+    return false;
+  }
+  if (
+    url.origin !== "https://docs.resolay.com" ||
+    path.includes("//") ||
+    path.split("/").at(-1) === "index" ||
+    /\.(?:md|html)/i.test(path)
+  ) {
+    return false;
+  }
+  const page =
+    path === "/"
+      ? "docs/index.md"
+      : path.endsWith("/")
+        ? join("docs", `${path.slice(1)}index.md`)
+        : join("docs", `${path.slice(1)}.md`);
+  if (page === "docs/index.md" && path !== "/") return false;
+  if (!existsSync(join(repository, page))) return false;
+  if (url.hash === "") return true;
+  try {
+    return headingAnchors(readFileSync(join(repository, page), "utf8")).has(
+      decodeURIComponent(url.hash.slice(1)),
+    );
+  } catch {
+    return false;
+  }
+}
+
+function extractPublicDocumentationLinks(content: string): string[] {
+  return (
+    content.match(
+      /https:\/\/docs\.resolay\.com(?:\/[^\s?#)"'<>`\\$]*)?(?:\?[^\s#)"'<>`\\$]*)?(?:#[^\s)"'<>`\\$]*)?/g,
+    ) ?? []
+  );
+}
+
+test.each([
+  { link: publicDocumentationOrigin, accepted: true },
+  { link: `${publicDocumentationOrigin}/index`, accepted: false },
+  { link: `${publicDocumentationOrigin}/sso/index`, accepted: false },
+  { link: `${publicDocumentationOrigin}#x`, accepted: false },
+  {
+    link: `${publicDocumentationOrigin}?from=readme#missing`,
+    accepted: false,
+  },
+  { link: `${publicDocumentationOrigin}/sso//`, accepted: false },
+  { link: `${publicDocumentationOrigin}/sso`, accepted: false },
+  {
+    link: `${publicDocumentationOrigin}/install/docker-compose.html`,
+    accepted: false,
+  },
+  {
+    link: `${publicDocumentationOrigin}/install/docker-compose/`,
+    accepted: false,
+  },
+  {
+    link: `${publicDocumentationOrigin}/install/docker-compose#unknown-heading`,
+    accepted: false,
+  },
+  { link: `${publicDocumentationOrigin}/sso/`, accepted: true },
+  {
+    link: `${publicDocumentationOrigin}/install/docker-compose`,
+    accepted: true,
+  },
+  {
+    link: `${publicDocumentationOrigin}/install/docker-compose#start-the-stack`,
+    accepted: true,
+  },
+])(
+  "public documentation link $link is accepted: $accepted",
+  ({ link, accepted }) => {
+    expect(extractPublicDocumentationLinks(link)).toEqual([link]);
+    expect(canonicalPublicDocumentationLink(link)).toBe(accepted);
+  },
+);
+
+test("public documentation links reach a canonical page and its heading", () => {
+  const broken = publicDocumentationFiles.flatMap((file) => {
+    const content = readFileSync(join(repository, file), "utf8");
+    const links = extractPublicDocumentationLinks(content);
+    return links
+      .filter((link) => {
+        return !canonicalPublicDocumentationLink(link.replace(/[.,;]$/, ""));
+      })
+      .map((link) => `${file}: ${link}`);
+  });
+  expect(broken).toEqual([]);
 });

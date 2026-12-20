@@ -115,7 +115,7 @@ export const AuditEntryQuery = PageQuery.extend({
   }),
   createdBefore: AuditTimestamp.optional().openapi({
     description:
-      "Keeps the entries created before this time, given as `createdAfter` is.",
+      "Keeps the entries created before this time, given with a year from 0001 onward, at most six fractional-second digits, and `Z` or a UTC offset from `-12:00` through `+14:00`. Percent-encode the offset sign in the query string, as in `%2B09:00`.",
   }),
   hideSignIns: BooleanQuery.default(false).openapi({
     type: "string",

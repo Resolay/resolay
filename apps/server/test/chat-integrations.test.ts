@@ -1,12 +1,16 @@
 import { randomUUID } from "node:crypto";
-import { ChatIntegration, type ChatTarget } from "@resolay/schema";
-import { describe, expect, test } from "vitest";
+import { once } from "node:events";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { ChatIntegration, type ChatTarget, Project } from "@resolay/schema";
+import { describe, expect, onTestFinished, test, vi } from "vitest";
 import {
   chatMaxAttempts,
   dispatchOnce,
   pruneExpired,
 } from "../src/events/dispatcher.ts";
 import { parseEgressAllow } from "../src/events/egress.ts";
+import { readResponseBytes } from "../src/events/http-post.ts";
 import { open } from "../src/secret-box.ts";
 import {
   appFor,
@@ -15,6 +19,14 @@ import {
   secretKey,
   send,
 } from "./client.ts";
+import { closePool } from "./database.ts";
+import {
+  expectExpiredClaimIgnored,
+  expectLeaseExpiresWhileBlocked,
+  expectLostClaimBeforeSend,
+  expectLostClaimDuringSend,
+  expectReceiverLockedFirst,
+} from "./delivery-claims.ts";
 import {
   addAgent,
   agentToken,
@@ -23,6 +35,11 @@ import {
   setUpWorkspace,
   type Workspace,
 } from "./fixtures.ts";
+import {
+  heldTransaction,
+  settledBeforeTeardown,
+  untilWaitingOnALock,
+} from "./held-locks.ts";
 import { type Receiver, type Reply, startReceiver } from "./receiver.ts";
 import {
   link,
@@ -831,6 +848,67 @@ describe("what a personal channel posts", () => {
 });
 
 describe("chat delivery", () => {
+  test("a chat delivery reads a bounded preview, records the retry, and closes the connection", async () => {
+    const workspace = await setUpWorkspace();
+    onTestFinished(() => closePool(workspace.pool));
+    const project = Project.parse(
+      (
+        await send(workspace.app, "GET", "/api/v1/projects/ACM", {
+          as: workspace.admin,
+        })
+      ).body,
+    );
+    let closed = false;
+    const preview = JSON.stringify({ retry_after: 900 }).padEnd(
+      readResponseBytes,
+    );
+    const receiver = createServer((request, response) => {
+      request.resume();
+      request.once("end", () => {
+        request.socket.once("close", () => {
+          closed = true;
+        });
+        response.writeHead(429, { "content-type": "application/json" });
+        response.write(`${preview}x`);
+      });
+    });
+    receiver.listen(0, "127.0.0.1");
+    await once(receiver, "listening");
+    onTestFinished(() => {
+      receiver.close();
+      receiver.closeAllConnections();
+    });
+    const { port } = receiver.address() as AddressInfo;
+    const channel = await connectProjectChannel(
+      workspace,
+      "ACM",
+      `http://127.0.0.1:${port}`,
+      {
+        target: "discord",
+        types: ["task.created"],
+      },
+    );
+    await newTask(workspace, workspace.admin, {
+      projectId: project.id,
+      title: "Send one notice",
+    });
+    const delivery = dispatchOnce(dispatcherFor(workspace));
+    try {
+      await vi.waitFor(() => expect(closed).toBe(true), { timeout: 2000 });
+    } finally {
+      receiver.closeAllConnections();
+      await delivery;
+    }
+    const [recorded] = await deliveriesOf(workspace, channel.id);
+    expect(recorded).toMatchObject({
+      state: "pending",
+      attempt: 1,
+      lastStatus: 429,
+      lastError: null,
+    });
+    expect(recorded?.waitsSeconds).toBeGreaterThan(800);
+  });
+
   async function channelWithOneEvent(
     target: ChatTarget = "discord",
   ): Promise<{ team: Team; receiver: Receiver; channel: ChatIntegration }> {
@@ -848,6 +926,64 @@ describe("chat delivery", () => {
     });
     return { team, receiver, channel };
   }
+
+  async function oneChatDelivery(table: "chat_delivery" | "chat_ping") {
+    const { workspace, project, ada } = await teamWithProject();
+    const receiver = await startReceiver();
+    const channel = await connectProjectChannel(workspace, "ENG", receiver.url);
+    if (table === "chat_ping") {
+      expect((await ping(workspace, channel.id)).status).toBe(202);
+    } else {
+      await newTask(workspace, ada.credentials, {
+        projectId: project.id,
+        title: "Export",
+      });
+    }
+    return { workspace, receiver, channel };
+  }
+
+  test.each(["chat_delivery", "chat_ping"] as const)(
+    "a 410 locks the receiver then %s and ignores a lease that expired while blocked",
+    async (table) => {
+      const { workspace, receiver, channel } = await oneChatDelivery(table);
+      await expectLeaseExpiresWhileBlocked(workspace, table, receiver, 410);
+      expect(await reasonOf(workspace, "ENG", channel.id)).toBeNull();
+    },
+  );
+
+  test.each(["chat_delivery", "chat_ping"] as const)(
+    "a 410 locks the receiver before %s so deletion can cascade",
+    async (table) => {
+      const { workspace, receiver } = await oneChatDelivery(table);
+      await expectReceiverLockedFirst(workspace, table, receiver);
+    },
+  );
+
+  test.each(["chat_delivery", "chat_ping"] as const)(
+    "an expired matching %s lease cannot record a reply or disable the channel",
+    async (table) => {
+      const { workspace, receiver, channel } = await oneChatDelivery(table);
+      await expectExpiredClaimIgnored(workspace, table, receiver, 410);
+      expect(await reasonOf(workspace, "ENG", channel.id)).toBeNull();
+    },
+  );
+
+  test.each(["chat_delivery", "chat_ping"] as const)(
+    "%s does not send after losing its claim before the request",
+    async (table) => {
+      const { workspace, receiver } = await oneChatDelivery(table);
+      await expectLostClaimBeforeSend(workspace, table, receiver);
+    },
+  );
+
+  test.each(["chat_delivery", "chat_ping"] as const)(
+    "a stale %s reply cannot change the new claim or disable its channel",
+    async (table) => {
+      const { workspace, receiver, channel } = await oneChatDelivery(table);
+      await expectLostClaimDuringSend(workspace, table, receiver, 410);
+      expect(await reasonOf(workspace, "ENG", channel.id)).toBeNull();
+    },
+  );
 
   test("a Discord 404 disables the integration as gone after one attempt", async () => {
     const { team, receiver, channel } = await channelWithOneEvent();
@@ -1114,6 +1250,27 @@ describe("pinging a chat channel", () => {
     await makeDue(workspace);
     await dispatchOnce(dispatcherFor(workspace));
     expect(spoken(receiver)).toEqual([connectedLine]);
+  });
+
+  test("a chat ping locks the receiver before inserting the delivery", async () => {
+    const { workspace } = await teamWithProject();
+    const receiver = await startReceiver();
+    const channel = await connectProjectChannel(workspace, "ENG", receiver.url);
+    const holder = await heldTransaction(workspace);
+    await holder.query(
+      "SELECT id FROM chat_integration WHERE id = $1 FOR UPDATE",
+      [channel.id],
+    );
+    const queuing = ping(workspace, channel.id);
+    settledBeforeTeardown(queuing);
+    await untilWaitingOnALock(workspace, {
+      waiters: [queuing],
+      blockedBy: holder.pid,
+    });
+    await holder.query("LOCK TABLE chat_ping IN SHARE MODE NOWAIT");
+    await holder.end("ROLLBACK");
+    expect((await queuing).status).toBe(202);
+    expect(await pingsOf(workspace, channel.id)).toHaveLength(1);
   });
 
   test("a ping to a paused channel is accepted and queues nothing", async () => {

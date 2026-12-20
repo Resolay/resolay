@@ -130,3 +130,34 @@ test("no shared schema component accepts null", () => {
     .map(([name]) => name);
   expect(nullable).toEqual([]);
 });
+
+test("every OpenAPI 429 response declares Retry-After as required integer seconds", () => {
+  const document = openApiDocument();
+  const { responses: shared } = document.components ?? {};
+  const documented = [];
+  for (const [path, methods] of Object.entries(document.paths ?? {})) {
+    for (const [verb, operation] of Object.entries(methods)) {
+      const response = operation.responses?.["429"];
+      if (!response) continue;
+      const resolved =
+        "$ref" in response
+          ? shared?.[response.$ref.split("/").at(-1) ?? ""]
+          : response;
+      expect(resolved, `${verb} ${path}`).toMatchObject({
+        headers: {
+          "Retry-After": { required: true, schema: { type: "integer" } },
+        },
+      });
+      documented.push(`${verb} ${path}`);
+    }
+  }
+  expect(documented).toEqual(
+    expect.arrayContaining([
+      "post /api/v1/setup",
+      "post /api/v1/auth/login",
+      "post /api/v1/me/push-subscriptions/test",
+      "post /oauth/token",
+      "post /oauth/revoke",
+    ]),
+  );
+});

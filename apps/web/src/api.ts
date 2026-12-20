@@ -463,9 +463,12 @@ export const auditEntryTypesQuery = queryOptions({
     (await api.request(listAuditEntryTypesRoute, { signal })).data,
 });
 
-export function auditEntriesQuery(query: AuditEntriesQuery) {
+export function auditEntriesQuery(
+  query: AuditEntriesQuery,
+  search: unknown = query,
+) {
   return infiniteQueryOptions({
-    queryKey: ["admin", "audit-entries", query],
+    queryKey: ["admin", "audit-entries", search],
     queryFn: ({ signal, pageParam }) =>
       api.request(listAuditEntriesRoute, {
         query: { ...query, cursor: pageParam },

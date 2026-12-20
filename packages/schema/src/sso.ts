@@ -82,7 +82,7 @@ export const linkIdentityRoute = createRoute({
   request: { params: providerParams },
   responses: {
     200: {
-      description: `Starts linking an identity at this provider to the caller, and ${flowCookieNote}. The callback links the identity only when it arrives with the same session.`,
+      description: `Starts linking an identity at this provider to the caller, and ${flowCookieNote}. SAML link completion requires the starting session. OpenID Connect accepts any session or bearer personal access token for the starting account.`,
       content: { "application/json": { schema: IdentityLinkStart } },
     },
     400: validationResponse,
@@ -111,7 +111,7 @@ export const ssoCallbackRoute = createRoute({
   },
   responses: {
     302: redirectResponse(
-      `A sign-in goes to the app and sets the session cookie, or, when refused, goes to \`/sign-in?denied={reason}\`. A link goes to \`${accountSecurityPath}?link={slug}&result={result}\`, where \`result\` is \`linked\`, \`failed\` when the provider refused or could not be reached, or the reason it was refused. A link whose callback arrives without the session that started it goes to \`/sign-in?denied=session-changed\`. The reasons are ${SsoDenyReason.options.map((reason) => `\`${reason}\``).join(", ")}.`,
+      `A sign-in goes to the app and sets the session cookie, or, when refused, goes to \`/sign-in?denied={reason}\`. A link goes to \`${accountSecurityPath}?link={slug}&result={result}\`, where \`result\` is \`linked\`, \`failed\` when the provider refused or could not be reached, or the reason it was refused. A link callback requires a session or bearer personal access token for the account that started the link. A callback with no caller or a different caller goes to \`/sign-in?denied=session-changed\`. The reasons are ${SsoDenyReason.options.map((reason) => `\`${reason}\``).join(", ")}.`,
     ),
     400: problemResponse(
       "sso-flow-missing: no sign-in or link is in progress in this browser, or it expired. validation: the slug is malformed.",
@@ -179,6 +179,8 @@ export const listIdentityProviderPresetsRoute = createRoute({
 const samlMetadataInvalid =
   "saml-metadata-invalid: the SAML identity provider's metadata could not be fetched or read. `detail` says why.";
 const samlMetadataInvalidResponse = problemResponse(samlMetadataInvalid);
+const samlMetadataChanged =
+  "saml-metadata-changed: another request saved SAML metadata during this request. Try again.";
 const providerUrlRefusedResponse = problemResponse(
   `egress-blocked: the issuer URL is not https, or it resolves to a private address that \`RESOLAY_EGRESS_ALLOW\` does not list. ${samlMetadataInvalid}`,
 );
@@ -250,7 +252,7 @@ export const updateIdentityProviderRoute = createRoute({
     403: adminOnlyResponse,
     404: problemResponse("No such provider."),
     409: problemResponse(
-      "identity-provider-in-use: identities are linked to the provider, so its issuer, or for SAML its entity ID, cannot change. sign-in-lockout: disabling the only enabled provider while password sign-in is off would leave members no way to sign in.",
+      `identity-provider-in-use: identities are linked to the provider, so its issuer, or for SAML its entity ID, cannot change. sign-in-lockout: disabling the only enabled provider while password sign-in is off would leave members no way to sign in. ${samlMetadataChanged}`,
     ),
     422: providerUrlRefusedResponse,
   },
@@ -300,7 +302,7 @@ export const samlAcsRoute = createRoute({
   path: "/api/v1/auth/saml/{slug}/acs",
   operationId: "finishSamlSignOn",
   description:
-    "The assertion consumer service accepts a cross-origin browser POST. Resolay checks both signatures, the assertion, issuer, audience, destination, recipient, timing, and replay. Responses to pending requests must match the browser that started them. See the [SAML guide](https://github.com/Resolay/resolay/blob/main/docs/sso/saml.md#what-resolay-checks-on-each-response) for the full list.",
+    "The assertion consumer service accepts a cross-origin browser POST. Resolay checks both signatures, the assertion, issuer, audience, destination, recipient, timing, and replay. Responses to pending requests must match the browser that started them. See the [SAML guide](https://docs.resolay.com/sso/saml#what-resolay-checks-on-each-response) for the full list.",
   request: {
     params: providerParams,
     body: {
@@ -399,7 +401,7 @@ export const refreshIdentityProviderMetadataRoute = createRoute({
     403: adminOnlyResponse,
     404: problemResponse("No such provider."),
     409: problemResponse(
-      "identity-provider-in-use: identities are linked to the provider, and the metadata now names another entity ID.",
+      `identity-provider-in-use: identities are linked to the provider, and the metadata now names another entity ID. ${samlMetadataChanged}`,
     ),
     422: samlMetadataInvalidResponse,
   },
