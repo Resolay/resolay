@@ -1,6 +1,6 @@
 import { asc, eq, sql } from "drizzle-orm";
 import type { Connection, Transaction } from "./client.ts";
-import { actor, notificationFanout, projectMember } from "./schema.ts";
+import { actor, appUser, notificationFanout, projectMember } from "./schema.ts";
 
 const lockSpace = {
   taskGraph: 1,
@@ -37,6 +37,17 @@ export async function lockMembershipsOf(
     .where(eq(projectMember.actorId, actorId))
     .orderBy(asc(projectMember.projectId))
     .for("update");
+}
+
+export async function lockUserAccount(
+  tx: Transaction,
+  userId: string,
+): Promise<void> {
+  await tx
+    .select({ id: appUser.actorId })
+    .from(appUser)
+    .where(eq(appUser.actorId, userId))
+    .for("no key update");
 }
 
 export async function lockPushEndpoint(

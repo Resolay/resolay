@@ -65,6 +65,100 @@ export function changesSession(request: OfflineRequest): boolean {
   return sessionRoutes.test(new URL(request.url).pathname);
 }
 
+export const savedAnswerHeader = "resolay-saved-answer";
+
+export type SavedAnswerReason = "network" | "server";
+
+export function isServerError(status: number): boolean {
+  return status >= 500 && status <= 599;
+}
+
+function withHeaders(
+  response: Response,
+  change: (headers: Headers) => void,
+): Response {
+  const headers = new Headers(response.headers);
+  change(headers);
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
+}
+
+export function savedAnswerBecause(
+  saved: Response,
+  reason: SavedAnswerReason,
+): Response {
+  return withHeaders(saved, (headers) =>
+    headers.set(savedAnswerHeader, reason),
+  );
+}
+
+export function withoutSavedAnswerHeader(response: Response): Response {
+  return response.headers.has(savedAnswerHeader)
+    ? withHeaders(response, (headers) => headers.delete(savedAnswerHeader))
+    : response;
+}
+
+export function savedAnswerReasonOf(
+  response: Response,
+): SavedAnswerReason | null {
+  const reason = response.headers.get(savedAnswerHeader);
+  return reason === "network" || reason === "server" ? reason : null;
+}
+
+export async function savedAnswerInTheSameSession({
+  lookUp,
+  sessionChanged,
+  reason,
+}: {
+  lookUp: () => Promise<Response | undefined>;
+  sessionChanged: () => boolean;
+  reason: SavedAnswerReason;
+}): Promise<Response | null> {
+  const saved = await lookUp().catch(() => undefined);
+  if (saved === undefined || sessionChanged()) return null;
+  return savedAnswerBecause(saved, reason);
+}
+
+export async function answerNetworkFirst(
+  fromTheNetwork: () => Promise<Response>,
+  saved: (reason: SavedAnswerReason) => Promise<Response | null>,
+): Promise<{ response: Response; savable: boolean }> {
+  let response: Response;
+  try {
+    response = withoutSavedAnswerHeader(await fromTheNetwork());
+  } catch (networkError) {
+    const fallback = await saved("network");
+    if (fallback === null) throw networkError;
+    return { response: fallback, savable: false };
+  }
+  if (isServerError(response.status)) {
+    return { response: (await saved("server")) ?? response, savable: false };
+  }
+  return { response, savable: true };
+}
+
+export async function forgetSavedAnswers<LiveCache>({
+  forgetThePersonsAnswers,
+  forgetEveryAnswer,
+  unsubscribeFromPush,
+  openTheLiveCache,
+}: {
+  forgetThePersonsAnswers: () => Promise<void>;
+  forgetEveryAnswer: () => Promise<unknown>;
+  unsubscribeFromPush: () => Promise<void>;
+  openTheLiveCache: () => Promise<LiveCache>;
+}): Promise<LiveCache> {
+  const [forgotten] = await Promise.allSettled([
+    forgetThePersonsAnswers().catch(() => forgetEveryAnswer()),
+    Promise.resolve().then(unsubscribeFromPush),
+  ]);
+  if (forgotten.status === "rejected") throw forgotten.reason;
+  return openTheLiveCache();
+}
+
 export function openTask(
   order: readonly string[],
   ref: string,

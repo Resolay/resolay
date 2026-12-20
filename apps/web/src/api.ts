@@ -56,19 +56,65 @@ import {
 } from "@tanstack/react-query";
 import type { AuditEntriesQuery } from "./audit-log.ts";
 import { forgetComposeDraft } from "./compose-draft.ts";
+import {
+  connectivity,
+  evidenceOf,
+  workerSavesTheRequest,
+} from "./connectivity.ts";
 import { type Display, type DisplayView, sortOf } from "./display-options.ts";
 import { unreadBadgeOf, unreadBadgePageSize } from "./inbox.ts";
 import { type MyTasksView, myTasksRequests } from "./my-tasks.ts";
 import { mergeInSortOrder, uniqueById } from "./task-list.ts";
+import { keepingANewerShownTask } from "./task-writes.ts";
 import type { ShownTotpStatus } from "./two-factor.ts";
 import { deliveriesPageSize, olderDeliveriesBefore } from "./webhooks.ts";
 
 export const offlineMessage = "You're offline. Showing saved data.";
 
-export const apiFetch: typeof fetch = (input, init) =>
-  (init?.method ?? "GET") === "GET" || navigator.onLine
-    ? fetch(input, init)
-    : Promise.reject(new Error(offlineMessage));
+export const serverNotRespondingMessage =
+  "Resolay isn't responding. Showing saved data.";
+
+function requestAsSent(
+  input: RequestInfo | URL,
+  init: RequestInit | undefined,
+): Request {
+  return new Request(
+    input instanceof Request ? input : new URL(input, location.href),
+    init,
+  );
+}
+
+function controllingWorker(): ServiceWorker | null {
+  return navigator.serviceWorker?.controller ?? null;
+}
+
+export const apiFetch: typeof fetch = async (input, init) => {
+  const request = requestAsSent(input, init);
+  const isWrite = request.method !== "GET";
+  if (isWrite && connectivity.current() === "offline") {
+    throw new Error(offlineMessage);
+  }
+  const workerWhenSent = controllingWorker();
+  const workerSaves =
+    workerWhenSent !== null && workerSavesTheRequest(request, location.origin);
+  const sent = connectivity.requestSent();
+  let response: Response;
+  try {
+    response = await fetch(request);
+  } catch (error) {
+    if (!(error instanceof TypeError) || request.signal.aborted) throw error;
+    connectivity.observe({ kind: "network-failure", request: sent });
+    throw isWrite ? new Error(offlineMessage) : error;
+  }
+  connectivity.observe(
+    evidenceOf(response, {
+      request: sent,
+      answeredByTheSavingWorker:
+        workerSaves && controllingWorker() === workerWhenSent,
+    }),
+  );
+  return response;
+};
 
 export const api = createClient({ fetch: apiFetch });
 
@@ -166,12 +212,13 @@ export function viewPreferencesQuery(view: DisplayView) {
 export function taskQuery(identifier: string) {
   return queryOptions({
     queryKey: ["tasks", identifier],
-    queryFn: ({ signal }) =>
+    queryFn: keepingANewerShownTask(({ signal }) =>
       api.request(getTaskRoute, {
         params: { ref: identifier },
         query: { include: "relay,graph" },
         signal,
       }),
+    ),
   });
 }
 
@@ -307,6 +354,7 @@ export const totpQuery = queryOptions({
   queryKey: ["me", "totp"],
   queryFn: ({ signal }): Promise<ShownTotpStatus> =>
     api.request(getTotpRoute, { signal }),
+  refetchOnWindowFocus: "always",
 });
 
 export const linkedIdentitiesQuery = queryOptions({
@@ -556,6 +604,6 @@ function refetchMeSoTheServiceWorkerSavesTheSignedInPerson(
 
 export function shouldRetry(failureCount: number, error: unknown): boolean {
   const clientError = error instanceof ProblemError && error.status < 500;
-  const offline = navigator.onLine === false;
+  const offline = connectivity.current() === "offline";
   return !clientError && !offline && failureCount < 2;
 }
