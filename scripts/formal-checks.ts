@@ -222,9 +222,13 @@ function recordingMutant(
   const refusal = [
     valueIs("claims", "recorded", 0, "phase"),
     valueIs("claims", "failed", 0, "outcome"),
-    describes("the refusal wrote no request", (last) =>
-      tuple(field(last, "sent")).every((wire) => at(wire, "worker") === 1),
-    ),
+    describes("the refusal wrote no request", (last) => {
+      const sent = field(last, "sent");
+      return (
+        Array.isArray(sent) &&
+        tuple(sent).every((wire) => at(wire, "worker") === 1)
+      );
+    }),
   ];
   return {
     ...mutant(

@@ -354,6 +354,37 @@ describe("formal witness arguments and state", () => {
     ).toContain("witness did not show");
   });
 
+  test("requires sent to be present in refusal evidence", () => {
+    const mutant = checks["formal/mutants/event-log-ignore-failure.tla.ts"];
+    const expected = {
+      ...mutant,
+      ...mutant.recordingWitnesses["post-connect"],
+    };
+    const output = fixture(
+      expected,
+      [
+        "startDeliverySearch(3)",
+        "claimDelivery(0)",
+        "beginRenewal(0)",
+        "renewDelivery(0,false)",
+        "checkBeforeSetup(0)",
+        "checkSendBudget(0,true)",
+        "destroyUnwrittenRequest(0)",
+        "handleSendRefusal(0)",
+        "recordDelivery(0)",
+      ],
+      [],
+      [
+        '/\\ deliveries = <<[seq |-> 3, state |-> "pending", nextAttemptAt |-> 5, attempt |-> 0]>>',
+        '/\\ claims = <<[phase |-> "recorded", outcome |-> "failed", token |-> 5, setupStarted |-> TRUE], Null>>',
+        "/\\ deliverySearch = 3",
+      ],
+    );
+    expect(classifyCheck(expected, { status: 12, output }).failure).toBe(
+      "witness did not show the refusal wrote no request",
+    );
+  });
+
   test("requires expiry after renewal begins in the refused-renewal witness", () => {
     const expected = checks["formal/coverage/event-log-renewal-refused.tla.ts"];
     const witness = (renewal: string[]) =>
