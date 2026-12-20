@@ -22765,7 +22765,7 @@
     },
     "/oauth/authorize": {
       "get": {
-        "description": "The authorization request of an MCP client's OAuth sign-in. Its path and query, percent-encoded, are at most 1,280 characters, so that the request survives single sign-on as the page to return to. A `client_id` that is an `https` URL with a path names a client ID metadata document, fetched only after the person signs in, through the outbound address rule, within 5 seconds and 64 KB, following no redirect, and kept for its `Cache-Control` max-age, at most 24 hours. Every answer carries `Content-Security-Policy: frame-ancestors 'none'`.",
+        "description": "The authorization request of an MCP client's OAuth sign-in. Its path and query, percent-encoded, are at most 1,280 characters, so that the request survives single sign-on as the page to return to. A `client_id` that is an `https` URL with a path names a client ID metadata document, fetched only after the person signs in, through the outbound address rule, within 5 seconds and 64 KB, following no redirect, and kept for its `Cache-Control` max-age less its `Age`, at most 24 hours. Every answer carries `Content-Security-Policy: frame-ancestors 'none'`.",
         "parameters": [
           {
             "schema": {
