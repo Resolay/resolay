@@ -16,6 +16,13 @@ import {
   send,
 } from "./client.ts";
 import {
+  expectExpiredClaimIgnored,
+  expectLeaseExpiresWhileBlocked,
+  expectLostClaimBeforeSend,
+  expectLostClaimDuringSend,
+  expectReceiverLockedFirst,
+} from "./delivery-claims.ts";
+import {
   addAgent,
   agentToken,
   createProject,
@@ -23,6 +30,11 @@ import {
   setUpWorkspace,
   type Workspace,
 } from "./fixtures.ts";
+import {
+  heldTransaction,
+  settledBeforeTeardown,
+  untilWaitingOnALock,
+} from "./held-locks.ts";
 import { type Receiver, type Reply, startReceiver } from "./receiver.ts";
 import {
   link,
@@ -849,6 +861,64 @@ describe("chat delivery", () => {
     return { team, receiver, channel };
   }
 
+  async function oneChatDelivery(table: "chat_delivery" | "chat_ping") {
+    const { workspace, project, ada } = await teamWithProject();
+    const receiver = await startReceiver();
+    const channel = await connectProjectChannel(workspace, "ENG", receiver.url);
+    if (table === "chat_ping") {
+      expect((await ping(workspace, channel.id)).status).toBe(202);
+    } else {
+      await newTask(workspace, ada.credentials, {
+        projectId: project.id,
+        title: "Export",
+      });
+    }
+    return { workspace, receiver, channel };
+  }
+
+  test.each(["chat_delivery", "chat_ping"] as const)(
+    "a 410 locks the receiver then %s and ignores a lease that expired while blocked",
+    async (table) => {
+      const { workspace, receiver, channel } = await oneChatDelivery(table);
+      await expectLeaseExpiresWhileBlocked(workspace, table, receiver, 410);
+      expect(await reasonOf(workspace, "ENG", channel.id)).toBeNull();
+    },
+  );
+
+  test.each(["chat_delivery", "chat_ping"] as const)(
+    "a 410 locks the receiver before %s so deletion can cascade",
+    async (table) => {
+      const { workspace, receiver } = await oneChatDelivery(table);
+      await expectReceiverLockedFirst(workspace, table, receiver);
+    },
+  );
+
+  test.each(["chat_delivery", "chat_ping"] as const)(
+    "an expired matching %s lease cannot record a reply or disable the channel",
+    async (table) => {
+      const { workspace, receiver, channel } = await oneChatDelivery(table);
+      await expectExpiredClaimIgnored(workspace, table, receiver, 410);
+      expect(await reasonOf(workspace, "ENG", channel.id)).toBeNull();
+    },
+  );
+
+  test.each(["chat_delivery", "chat_ping"] as const)(
+    "%s does not send after losing its claim before the request",
+    async (table) => {
+      const { workspace, receiver } = await oneChatDelivery(table);
+      await expectLostClaimBeforeSend(workspace, table, receiver);
+    },
+  );
+
+  test.each(["chat_delivery", "chat_ping"] as const)(
+    "a stale %s reply cannot change the new claim or disable its channel",
+    async (table) => {
+      const { workspace, receiver, channel } = await oneChatDelivery(table);
+      await expectLostClaimDuringSend(workspace, table, receiver, 410);
+      expect(await reasonOf(workspace, "ENG", channel.id)).toBeNull();
+    },
+  );
+
   test("a Discord 404 disables the integration as gone after one attempt", async () => {
     const { team, receiver, channel } = await channelWithOneEvent();
     receiver.respondWith([discordUnknownWebhook]);
@@ -1114,6 +1184,27 @@ describe("pinging a chat channel", () => {
     await makeDue(workspace);
     await dispatchOnce(dispatcherFor(workspace));
     expect(spoken(receiver)).toEqual([connectedLine]);
+  });
+
+  test("a chat ping locks the receiver before inserting the delivery", async () => {
+    const { workspace } = await teamWithProject();
+    const receiver = await startReceiver();
+    const channel = await connectProjectChannel(workspace, "ENG", receiver.url);
+    const holder = await heldTransaction(workspace);
+    await holder.query(
+      "SELECT id FROM chat_integration WHERE id = $1 FOR UPDATE",
+      [channel.id],
+    );
+    const queuing = ping(workspace, channel.id);
+    settledBeforeTeardown(queuing);
+    await untilWaitingOnALock(workspace, {
+      waiters: [queuing],
+      blockedBy: holder.pid,
+    });
+    await holder.query("LOCK TABLE chat_ping IN SHARE MODE NOWAIT");
+    await holder.end("ROLLBACK");
+    expect((await queuing).status).toBe(202);
+    expect(await pingsOf(workspace, channel.id)).toHaveLength(1);
   });
 
   test("a ping to a paused channel is accepted and queues nothing", async () => {
