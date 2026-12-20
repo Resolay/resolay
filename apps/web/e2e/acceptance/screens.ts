@@ -572,11 +572,17 @@ export const screens: readonly Screen[] = [
   },
   {
     id: "settings-security-and-access",
-    title: "Settings > Security & access with its sign-in methods",
+    title:
+      "Settings > Security & access with its sign-in methods and an authorized application not yet used",
     areas: ["settings"],
     viewer: "viewer",
     async open(page) {
       await openSecurityAndAccess(page);
+      await expect(
+        page
+          .getByRole("region", { name: "Authorized applications" })
+          .getByText("Not yet", { exact: true }),
+      ).toBeVisible();
     },
     masked: keyPrefixes,
   },

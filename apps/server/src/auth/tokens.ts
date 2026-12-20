@@ -1,5 +1,6 @@
 import {
   AgentToken,
+  accessOf,
   type McpEndpoint,
   PersonalAccessToken,
   type Scope,
@@ -23,6 +24,7 @@ import {
 } from "drizzle-orm";
 import { one, type Queryable, type Transaction } from "../db/client.ts";
 import { actor, apiToken, oauthClient, oauthGrant } from "../db/schema.ts";
+import { tokenScopesOf } from "./oauth/access.ts";
 import { clientAllowed, readOAuthClientPolicy } from "./oauth/policy.ts";
 import { base62Length, randomBase62, sha256 } from "./secrets.ts";
 
@@ -312,6 +314,7 @@ export async function bearerOfToken(
           id: oauthGrant.id,
           endpoint: oauthGrant.resource,
           clientId: oauthGrant.clientId,
+          scopes: oauthGrant.scopes,
         },
       })
       .from(apiToken)
@@ -347,16 +350,16 @@ export async function bearerOfToken(
     .for("share");
   if (!client || !clientAllowed(client, policy)) return null;
   const [current] = await token();
-  return current
-    ? {
-        id: current.id,
-        actorId: current.actorId,
-        scopes: current.scopes,
-        kind: "oauth",
-        grantId: grant.id,
-        endpoint: grant.endpoint,
-      }
-    : null;
+  if (!current?.grant) return null;
+  const granted = tokenScopesOf[accessOf(current.grant.scopes)];
+  return {
+    id: current.id,
+    actorId: current.actorId,
+    scopes: current.scopes.filter((scope) => granted.includes(scope)),
+    kind: "oauth",
+    grantId: current.grant.id,
+    endpoint: current.grant.endpoint,
+  };
 }
 
 export async function markBearerUsed(
