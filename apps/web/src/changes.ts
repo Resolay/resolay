@@ -1,6 +1,7 @@
 import type {
   ActorId,
   LabelId,
+  OutcomeId,
   StatusId,
   TaskChanges,
   TaskId,
@@ -12,6 +13,7 @@ export type Names = {
   status: (id: StatusId) => string;
   label: (id: LabelId) => string;
   task: (id: TaskId) => string | undefined;
+  outcome: (id: OutcomeId) => string | undefined;
 };
 
 type ListChange<Id> = { from: Id[] | null; to: Id[] } | undefined;
@@ -36,6 +38,19 @@ export function describeChange(changes: TaskChanges, names: Names): string[] {
         ? `moved the task to ${to}`
         : `moved the task from ${from} to ${to}`,
     );
+  }
+  if (changes.outcomeId) {
+    const { from, to } = changes.outcomeId;
+    if (from) {
+      const name = names.outcome(from);
+      sentences.push(
+        name ? `Removed from project ${name}` : "Removed from a project",
+      );
+    }
+    if (to) {
+      const name = names.outcome(to);
+      sentences.push(name ? `Added to project ${name}` : "Added to a project");
+    }
   }
   if (changes.title && !created) {
     sentences.push(`renamed the task to “${changes.title.to}”`);

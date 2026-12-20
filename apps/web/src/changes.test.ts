@@ -1,6 +1,7 @@
 import {
   ActorId,
   LabelId,
+  OutcomeId,
   ProjectId,
   StatusId,
   TaskChanges,
@@ -20,6 +21,8 @@ const eng = ProjectId.parse("0190f6a0-0000-7000-8000-000000000701");
 const ops = ProjectId.parse("0190f6a0-0000-7000-8000-000000000702");
 const visibleTask = TaskId.parse("0190f6a0-0000-7000-8000-000000000801");
 const unknownTask = TaskId.parse("0190f6a0-0000-7000-8000-000000000802");
+const visibleOutcome = OutcomeId.parse("0190f6a0-0000-7000-8000-000000000901");
+const hiddenOutcome = OutcomeId.parse("0190f6a0-0000-7000-8000-000000000902");
 
 const display = new Map<string, string>([
   [ada, "Ada"],
@@ -37,6 +40,7 @@ const names: Names = {
   status: name,
   label: name,
   task: (id) => knownTasks.get(id),
+  outcome: (id) => (id === visibleOutcome ? "Launch" : undefined),
 };
 
 function describe(changes: unknown) {
@@ -133,6 +137,18 @@ test("archive and restore read as such", () => {
   expect(
     describe({ archivedAt: { from: "2026-12-06T09:00:00Z", to: null } }),
   ).toEqual(["restored the task"]);
+});
+
+test("project history names visible projects and keeps hidden projects anonymous", () => {
+  expect(describe({ outcomeId: { from: null, to: visibleOutcome } })).toEqual([
+    "Added to project Launch",
+  ]);
+  expect(describe({ outcomeId: { from: visibleOutcome, to: null } })).toEqual([
+    "Removed from project Launch",
+  ]);
+  expect(
+    describe({ outcomeId: { from: hiddenOutcome, to: visibleOutcome } }),
+  ).toEqual(["Removed from a project", "Added to project Launch"]);
 });
 
 test("a dependency names a task the page knows by its identifier, and any other as a task", () => {

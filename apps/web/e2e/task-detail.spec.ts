@@ -3,6 +3,7 @@ import {
   createAgentRoute,
   createCommentRoute,
   createLabelRoute,
+  createOutcomeRoute,
   createProjectRoute,
   createTaskRoute,
   getTaskRoute,
@@ -306,6 +307,50 @@ test("Activity lists changes and comments oldest first, keeps each hand-off note
       await top(entries(page).last()),
     );
   }).toPass();
+});
+
+test("Activity names visible projects and keeps a project from the former team anonymous", async ({
+  page,
+}) => {
+  const { api } = await workspace();
+  const source = await newProject(api, "Source");
+  const target = await newProject(api, "Target");
+  const reader = await newReader(api, target);
+  const visible = await api.request(createOutcomeRoute, {
+    body: { name: "Launch", leadTeamId: target.id },
+  });
+  const hidden = await api.request(createOutcomeRoute, {
+    body: { name: "Internal delivery", leadTeamId: source.id },
+  });
+  const task = await newTask(api, source, "Prepare the release");
+  const params = { ref: task.id };
+  await api.request(updateTaskRoute, {
+    params,
+    body: { outcomeId: hidden.id },
+  });
+  const { task: moved } = await api.request(updateTaskRoute, {
+    params,
+    body: { projectId: target.id },
+  });
+  await api.request(updateTaskRoute, {
+    params,
+    body: { outcomeId: visible.id },
+  });
+  await api.request(updateTaskRoute, { params, body: { outcomeId: null } });
+
+  await signIn(page, reader.credentials);
+  await page.goto(`/tasks/${moved.identifier}`);
+  await expect(
+    activity(page).getByText("Added to project Launch"),
+  ).toBeVisible();
+  await expect(
+    activity(page).getByText("Removed from project Launch"),
+  ).toBeVisible();
+  await expect(
+    activity(page).getByText("Removed from a project"),
+  ).toBeVisible();
+  await expect(activity(page)).not.toContainText(hidden.name);
+  await expect(activity(page)).not.toContainText(hidden.id);
 });
 
 test("the Comment button sits below the editor inside the field at 1440 and 390 pixels, follows the editor in tab order, and the editor shortcut posts the comment", async ({
