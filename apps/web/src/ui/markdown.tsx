@@ -68,6 +68,7 @@ export type MarkdownEditorProps = {
   onChange?: (markdown: string) => void;
   onBlur?: () => void;
   onSubmit?: () => void;
+  taskEnter?: boolean;
   ref?: Ref<MarkdownEditorHandle>;
 };
 
