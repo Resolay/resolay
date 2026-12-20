@@ -292,6 +292,9 @@
         "properties": {
           "openapi": {
             "type": "string"
+          },
+          "summary": {
+            "type": "string"
           }
         },
         "required": [

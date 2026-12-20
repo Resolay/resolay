@@ -164,7 +164,7 @@ import {
 import { getWorkspaceRoute, updateWorkspaceRoute } from "./workspace.ts";
 
 export const OpenApiDocument = z
-  .looseObject({ openapi: z.string() })
+  .looseObject({ openapi: z.string(), summary: z.string().optional() })
   .openapi("OpenApiDocument");
 export type OpenApiDocument = z.infer<typeof OpenApiDocument>;
 
