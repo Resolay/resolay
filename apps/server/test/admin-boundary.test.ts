@@ -11,7 +11,11 @@ import {
   WebhookWithSecret,
 } from "@resolay/schema";
 import { expect, test } from "vitest";
-import { adminRoutes, validBodies } from "./access-contract.ts";
+import {
+  adminRoutes,
+  type OperationId,
+  validBodies,
+} from "./access-contract.ts";
 import { type Credentials, publicUrl, type Sent, send } from "./client.ts";
 import { stubLookup } from "./dns.ts";
 import { fakeSamlIdp } from "./fake-saml-idp.ts";
@@ -36,6 +40,8 @@ const adminSessionOperations = new Set([
   "revokeAgentToken",
   "rotateAgentSecret",
 ]);
+
+const adminRequestBodies: Partial<Record<OperationId, unknown>> = validBodies;
 
 const approvalOperationsNeedingADocument = new Set([
   "previewOAuthClientApproval",
@@ -203,7 +209,7 @@ test("REST enforces each admin and webhook route's scope, and session-only route
     const target = path
       .replace("{id}", resourceIdOf(path))
       .replace("{tokenId}", randomUUID());
-    const body = validBodies[operationId];
+    const body = adminRequestBodies[operationId];
     const denied = await send(app, method.toUpperCase(), target, {
       as: webhookRoute ? asAdmin : readOnly,
       body,
@@ -461,7 +467,7 @@ test("forwarded MCP requests and the MCP client header deny every admin and webh
     for (const [name, options] of Object.entries(callers)) {
       const sent = await send(app, method.toUpperCase(), target, {
         ...options,
-        body: validBodies[operationId],
+        body: adminRequestBodies[operationId],
       });
       expectProblem(
         sent,
@@ -1122,7 +1128,7 @@ test("member sessions, member keys, admin keys without admin, and agents get rou
     for (const [caller, as] of Object.entries(callers)) {
       const sent = await send(workspace.app, route.method.toUpperCase(), path, {
         as,
-        body: validBodies[route.operationId],
+        body: adminRequestBodies[route.operationId],
       });
       expect(
         [sent.status, sent.body],

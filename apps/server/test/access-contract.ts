@@ -53,6 +53,7 @@ import { fakeSamlIdp } from "./fake-saml-idp.ts";
 import {
   addAgent,
   addUser,
+  adminId,
   agentToken,
   createProject,
   invite,
@@ -83,7 +84,7 @@ import {
   newTask,
   statusIdOf,
 } from "./task-fixtures.ts";
-import { codeAt, startEnrollment } from "./totp-fixtures.ts";
+import { codeAt, enroll, passSteps, startEnrollment } from "./totp-fixtures.ts";
 
 type SchemaRoute = (typeof contractRoutes)[number];
 type OperationAddress<R> = R extends {
@@ -125,8 +126,15 @@ type AuthenticatedAccess = {
   actor: "any" | "people";
 };
 
+type AnonymousOutcome = { status: number; problem: ProblemSlug | null };
+
 type DocumentedAccess =
-  | { credentials: "none"; scope: null; actor: "any" }
+  | {
+      credentials: "none";
+      scope: null;
+      actor: "any";
+      anonymous: AnonymousOutcome;
+    }
   | AuthenticatedAccess;
 
 export type Access =
@@ -142,11 +150,14 @@ export function expectedRuntimeAccess(access: Access): DocumentedAccess {
     : access;
 }
 
-const publicAccess = {
-  credentials: "none",
-  scope: null,
-  actor: "any",
-} as const;
+function publicAccess(status: number, problem: ProblemSlug | null = null) {
+  return {
+    credentials: "none",
+    scope: null,
+    actor: "any",
+    anonymous: { status, problem },
+  } as const;
+}
 const read = { credentials: "any", scope: "read", actor: "any" } as const;
 const peopleRead = { ...read, actor: "people" } as const;
 const writeTasks = { ...read, scope: "tasks:write" } as const;
@@ -162,38 +173,47 @@ const sessionAdmin = { ...sessionRead, scope: "admin" } as const;
 const manageWebhooks = { ...read, scope: "webhooks:manage" } as const;
 
 export const accessContract = defineAccessContract({
-  getLiveness: operation("get /healthz", publicAccess),
-  getReadiness: operation("get /readyz", publicAccess),
-  getOpenApiDocument: operation("get /api/v1/openapi.json", publicAccess),
-  getInstance: operation("get /api/v1/instance", publicAccess),
-  completeSetup: operation("post /api/v1/setup", publicAccess),
-  logIn: operation("post /api/v1/auth/login", publicAccess),
-  logOut: operation("post /api/v1/auth/logout", publicAccess),
-  getSignInLink: operation("get /api/v1/sign-in-links/{token}", publicAccess),
-  signInWithLink: operation("post /api/v1/sign-in-links/{token}", publicAccess),
+  getLiveness: operation("get /healthz", publicAccess(200)),
+  getReadiness: operation("get /readyz", publicAccess(200)),
+  getOpenApiDocument: operation("get /api/v1/openapi.json", publicAccess(200)),
+  getInstance: operation("get /api/v1/instance", publicAccess(200)),
+  completeSetup: operation(
+    "post /api/v1/setup",
+    publicAccess(404, "not-found"),
+  ),
+  logIn: operation("post /api/v1/auth/login", publicAccess(200)),
+  logOut: operation("post /api/v1/auth/logout", publicAccess(204)),
+  getSignInLink: operation(
+    "get /api/v1/sign-in-links/{token}",
+    publicAccess(200),
+  ),
+  signInWithLink: operation(
+    "post /api/v1/sign-in-links/{token}",
+    publicAccess(200),
+  ),
   startSingleSignOn: operation(
     "get /api/v1/auth/sso/{slug}/start",
-    publicAccess,
+    publicAccess(302),
   ),
   finishSingleSignOn: operation(
     "get /api/v1/auth/sso/{slug}/callback",
-    publicAccess,
+    publicAccess(400, "sso-flow-missing"),
   ),
   startSamlSignOn: operation(
     "get /api/v1/auth/saml/{slug}/start",
-    publicAccess,
+    publicAccess(302),
   ),
   finishSamlSignOn: operation(
     "post /api/v1/auth/saml/{slug}/acs",
-    publicAccess,
+    publicAccess(302),
   ),
   finishSamlIdentityLink: operation(
     "get /api/v1/auth/saml/{slug}/link",
-    publicAccess,
+    publicAccess(400, "sso-flow-missing"),
   ),
   getSamlServiceProviderMetadata: operation(
     "get /api/v1/auth/saml/{slug}/metadata",
-    publicAccess,
+    publicAccess(200),
   ),
   getMe: operation("get /api/v1/me", read),
   listPersonalAccessTokens: operation("get /api/v1/me/tokens", peopleRead),
@@ -235,10 +255,10 @@ export const accessContract = defineAccessContract({
   listInvites: operation("get /api/v1/invites", admin),
   createInvite: operation("post /api/v1/invites", admin),
   deleteInvite: operation("delete /api/v1/invites/{id}", admin),
-  getInvite: operation("get /api/v1/invite-tokens/{token}", publicAccess),
+  getInvite: operation("get /api/v1/invite-tokens/{token}", publicAccess(200)),
   acceptInvite: operation(
     "post /api/v1/invite-tokens/{token}/accept",
-    publicAccess,
+    publicAccess(201),
   ),
   listUsers: operation("get /api/v1/users", admin),
   updateUser: operation("patch /api/v1/users/{id}", admin),
@@ -387,7 +407,7 @@ export const accessContract = defineAccessContract({
   ),
   unsubscribeFromEmail: operation(
     "post /api/v1/email-unsubscribe",
-    publicAccess,
+    publicAccess(204),
   ),
   listPushSubscriptions: operation(
     "get /api/v1/me/push-subscriptions",
@@ -529,20 +549,39 @@ type RequestFixtures = {
   [K in OperationId]: Fixture<RequestOf<RouteFor<K>>>;
 };
 
-type AdministrativeRoute = {
+type AdministrativeOperationId = {
   [K in OperationId]: (typeof accessContract)[K]["scope"] extends
     | "admin"
     | "webhooks:manage"
-    ? RouteFor<K>
+    ? K
     : never;
 }[OperationId];
 
-export const adminRoutes = accessRoutes.filter(
-  (route): route is AdministrativeRoute => {
-    const { scope } = accessContract[route.operationId];
-    return scope === "admin" || scope === "webhooks:manage";
-  },
-);
+const adminPath =
+  /^\/api\/v1\/(invites|users|admin|webhooks|agents|audit-entries|audit-entry-types)(\/|$)/;
+
+export function administrativePathScope({
+  method,
+  path,
+}: {
+  method: string;
+  path: string;
+}): "admin" | "webhooks:manage" | undefined {
+  const family = adminPath.exec(path)?.[1];
+  if (family === "webhooks") return "webhooks:manage";
+  if (family || (method === "patch" && path === "/api/v1/workspace"))
+    return "admin";
+  return undefined;
+}
+
+export const adminRoutes = accessRoutes.filter((route) => {
+  const { scope } = accessContract[route.operationId];
+  return (
+    administrativePathScope(route) !== undefined ||
+    scope === "admin" ||
+    scope === "webhooks:manage"
+  );
+});
 
 export const validBodies = {
   listInvites: undefined,
@@ -609,7 +648,7 @@ export const validBodies = {
   listAuditEntries: undefined,
   listAuditEntryTypes: undefined,
 } satisfies {
-  [K in AdministrativeRoute["operationId"]]: RequestFixtures[K]["body"];
+  [K in AdministrativeOperationId]: RequestFixtures[K]["body"];
 };
 
 type ExcludedRoute =
@@ -659,6 +698,7 @@ async function seedAccessResources(
   workspace: Workspace,
   oidc: FakeOidcProvider,
   receiver: Receiver,
+  initialAdminId: string,
 ) {
   const { app, admin, pool } = workspace;
   const { id: operatorId } = User.parse(
@@ -684,6 +724,12 @@ async function seedAccessResources(
     "member",
     "member",
     "member@example.test",
+  );
+  const userToPromote = await addUser(
+    workspace,
+    "promote",
+    "member",
+    "promote@example.test",
   );
   const agent = await addAgent(workspace, "probe-agent");
   const managedAgent = await addAgent(workspace, "managed-agent");
@@ -724,6 +770,12 @@ async function seedAccessResources(
     blockerId: existingBlocker.id,
   });
   const comment = await commentOn(workspace, admin, task.id, "Fixture comment");
+  const commentToDelete = await commentOn(
+    workspace,
+    admin,
+    task.id,
+    "Delete fixture comment",
+  );
   for (const title of ["Read", "Archive"]) {
     await newTask(workspace, member.credentials, {
       projectId: project.id,
@@ -739,6 +791,12 @@ async function seedAccessResources(
     workspace,
     project.key,
     "Access status",
+    "started",
+  );
+  const statusToDelete = await addStatus(
+    workspace,
+    project.key,
+    "Delete status",
     "started",
   );
   const moveTo = await statusIdOf(workspace, project.key, "started");
@@ -757,19 +815,31 @@ async function seedAccessResources(
     },
     Label,
   );
+  const labelToDelete = await create(
+    "/api/v1/labels",
+    { name: "Delete label", color, projectId: project.id },
+    Label,
+  );
 
   const webhook = await create(
     "/api/v1/webhooks",
     { url: receiver.url },
     WebhookWithSecret,
   );
-  await create(
-    `/api/v1/agents/${managedAgent.id}/webhook`,
-    { url: receiver.url },
-    z.unknown(),
-    admin,
-    "PUT",
+  const webhookToDelete = await create(
+    "/api/v1/webhooks",
+    { url: new URL("/delete-webhook", receiver.url).href },
+    WebhookWithSecret,
   );
+  for (const agent of [managedAgent, rotatingAgent]) {
+    await create(
+      `/api/v1/agents/${agent.id}/webhook`,
+      { url: receiver.url },
+      z.unknown(),
+      admin,
+      "PUT",
+    );
+  }
   const chatBody = {
     target: ChatTarget.parse(ChatTarget.options[0]),
     url: receiver.url,
@@ -779,15 +849,22 @@ async function seedAccessResources(
     chatBody,
     ChatIntegration,
   );
+  const chatToDelete = await create(
+    `/api/v1/projects/${project.key}/chat-integrations`,
+    { ...chatBody, url: new URL("/delete-chat", receiver.url).href },
+    ChatIntegration,
+  );
 
   const pending = await create(
     "/api/v1/invites",
     { email: "pending@example.test" },
     CreatedInvite,
   );
-  const inviteToken = await invite(workspace, "accept@example.test");
+  const inviteToken = await invite(workspace, "lookup@example.test");
+  const inviteTokenToAccept = await invite(workspace, "accept@example.test");
   const db = database(pool);
   const signInToken = await issueSignInLink(db, operatorId);
+  const signInTokenToUse = await issueSignInLink(db, initialAdminId);
   const personalKey = await create(
     "/api/v1/me/tokens",
     {
@@ -797,7 +874,16 @@ async function seedAccessResources(
     CreatedPersonalAccessToken,
   );
   const callback = "https://client.example.test/callback";
-  const client = await create(
+  const managedClient = await create(
+    "/api/v1/admin/oauth-clients",
+    {
+      ...validBodies.registerAdminOAuthClient,
+      name: "Managed client",
+      tokenEndpointAuthMethod: "client_secret_post",
+    },
+    CreatedAdminOAuthClient,
+  );
+  const grantClient = await create(
     "/api/v1/admin/oauth-clients",
     {
       ...validBodies.registerAdminOAuthClient,
@@ -806,18 +892,23 @@ async function seedAccessResources(
     },
     CreatedAdminOAuthClient,
   );
-  const { request: consent } = await consentRequest(app, admin, client.id, {
+  const { request: consent } = await consentRequest(
+    app,
+    admin,
+    grantClient.id,
+    {
+      redirect_uri: callback,
+    },
+  );
+  const { code, verifier } = await approvedCode(app, admin, grantClient.id, {
     redirect_uri: callback,
   });
-  const { code, verifier } = await approvedCode(app, admin, client.id, {
-    redirect_uri: callback,
-  });
-  if (!client.clientSecret)
+  if (!grantClient.clientSecret)
     throw new Error("Expected a confidential client secret");
   issued(
-    await exchange(app, client.id, code, verifier, {
+    await exchange(app, grantClient.id, code, verifier, {
       redirect_uri: callback,
-      client_secret: client.clientSecret,
+      client_secret: grantClient.clientSecret,
     }),
   );
   const grants = await send(app, "GET", "/api/v1/me/oauth-grants", {
@@ -858,6 +949,16 @@ async function seedAccessResources(
     },
     OidcIdentityProvider,
   );
+  const providerToDelete = await create(
+    "/api/v1/admin/identity-providers",
+    {
+      preset: "generic-saml",
+      slug: "delete-provider",
+      displayName: "Provider to delete",
+      fields: { metadata: idp.metadata() },
+    },
+    SamlIdentityProvider,
+  );
   const identity = one(
     await db
       .insert(userIdentity)
@@ -874,6 +975,15 @@ async function seedAccessResources(
     {
       type: "user",
       viewType: "myTasks",
+      preferences: { taskGrouping: "priority" },
+    },
+    ViewPreferences,
+  );
+  const viewToDelete = await create(
+    "/api/v1/view-preferences",
+    {
+      type: "user",
+      viewType: "myTasksSubscribedTo",
       preferences: { taskGrouping: "priority" },
     },
     ViewPreferences,
@@ -895,6 +1005,7 @@ async function seedAccessResources(
   return {
     operatorId,
     member,
+    userToPromote,
     managedAgent,
     rotatingAgent,
     agentCredential,
@@ -905,26 +1016,35 @@ async function seedAccessResources(
     blocker,
     existingBlocker,
     comment,
+    commentToDelete,
     inbox,
     archive,
     status,
+    statusToDelete,
     moveTo,
     labelGroup,
     label,
+    labelToDelete,
     webhook,
+    webhookToDelete,
     chat,
+    chatToDelete,
     chatBody,
     pending,
     inviteToken,
+    inviteTokenToAccept,
     signInToken,
+    signInTokenToUse,
     personalKey,
     grant,
-    client,
+    managedClient,
     consent,
     saml,
     oidcProvider,
+    providerToDelete,
     identity,
     view,
+    viewToDelete,
     push,
     pushBody,
   };
@@ -941,8 +1061,14 @@ export async function accessWorkspace(
     ...base,
     admin: operator.credentials,
     app: appFor(base, { now: () => clock.now }),
+    clock,
   };
-  const resources = await seedAccessResources(workspace, oidc, receiver);
+  const resources = await seedAccessResources(
+    workspace,
+    oidc,
+    receiver,
+    await adminId(base),
+  );
   const exact = new Map<Scope, Credentials>();
   const missing = new Map<Scope, Credentials>();
   for (const scope of Scope.options) {
@@ -991,32 +1117,73 @@ export async function accessWorkspace(
   );
   expect(approved.status, JSON.stringify(approved.body)).toBe(201);
   const approval = OAuthClientApproval.parse(approved.body);
+  const enableSession = (
+    await addUser(
+      workspace,
+      "totp-enable",
+      "member",
+      "totp-enable@example.test",
+    )
+  ).credentials;
   const enrollment = await startEnrollment(
     workspace,
-    workspace.admin,
+    enableSession,
     memberPassword,
   );
-  const code = codeAt(enrollment.secret, clock.now);
+  const recoverySession = (
+    await addUser(
+      workspace,
+      "totp-recovery",
+      "member",
+      "totp-recovery@example.test",
+    )
+  ).credentials;
+  const enrolledForRecovery = await enroll(
+    workspace,
+    recoverySession,
+    memberPassword,
+  );
+  const disableSession = (
+    await addUser(
+      workspace,
+      "totp-disable",
+      "member",
+      "totp-disable@example.test",
+    )
+  ).credentials;
+  const enrolledForDisable = await enroll(
+    workspace,
+    disableSession,
+    memberPassword,
+  );
+  passSteps(clock, 1);
   const fixtures = requestFixtures(resources, {
     approval,
     document,
     clientId,
-    enrollment,
-    code,
+    enableTotp: {
+      enrollmentToken: enrollment.enrollmentToken,
+      code: codeAt(enrollment.secret, clock.now),
+    },
+    regenerateRecoveryCodes: {
+      code: codeAt(enrolledForRecovery.secret, clock.now),
+    },
+    disableTotp: { code: codeAt(enrolledForDisable.secret, clock.now) },
   });
+  const probeSessions: Partial<Record<OperationId, Credentials>> = {
+    enableTotp: enableSession,
+    regenerateRecoveryCodes: recoverySession,
+    disableTotp: disableSession,
+  };
   return {
     app: workspace.app,
     admin: workspace.admin,
+    member: resources.member.credentials,
     agent: resources.agentCredential,
     exact,
     missing,
     fixtures,
-    advanceTotpClock() {
-      clock.now = new Date(clock.now.getTime() + 30_000);
-      const code = codeAt(enrollment.secret, clock.now);
-      fixtures.regenerateRecoveryCodes.body.code = code;
-      fixtures.disableTotp.body.code = code;
-    },
+    probeSessions,
   };
 }
 
@@ -1026,14 +1193,16 @@ function requestFixtures(
     approval,
     document,
     clientId,
-    enrollment,
-    code,
+    enableTotp,
+    disableTotp,
+    regenerateRecoveryCodes,
   }: {
     approval: OAuthClientApproval;
     document: OAuthClientDocumentPreview;
     clientId: string;
-    enrollment: Awaited<ReturnType<typeof startEnrollment>>;
-    code: string;
+    enableTotp: RequestFixtures["enableTotp"]["body"];
+    disableTotp: RequestFixtures["disableTotp"]["body"];
+    regenerateRecoveryCodes: RequestFixtures["regenerateRecoveryCodes"]["body"];
   },
 ) {
   const key = r.project.key;
@@ -1045,9 +1214,7 @@ function requestFixtures(
   const agent = { id: r.managedAgent.id };
   const member = { id: r.member.id };
   const chat = { id: r.chat.id };
-  const oauthClient = { id: r.client.id };
-  const invite = { token: r.inviteToken };
-  const signInLink = { token: r.signInToken };
+  const oauthClient = { id: r.managedClient.id };
   const approvalParams = { id: approval.id };
   const view = { id: r.view.id };
 
@@ -1070,8 +1237,8 @@ function requestFixtures(
     },
     logIn: { body: { email: probeEmail, password: memberPassword } },
     logOut: {},
-    getSignInLink: { params: signInLink },
-    signInWithLink: { params: signInLink },
+    getSignInLink: { params: { token: r.signInToken } },
+    signInWithLink: { params: { token: r.signInTokenToUse } },
     startSingleSignOn: { params: oidc, query: {} },
     finishSingleSignOn: { params: oidc, query: {} },
     startSamlSignOn: { params: saml, query: {} },
@@ -1090,15 +1257,15 @@ function requestFixtures(
     revokeOAuthGrant: { params: { id: r.grant.id } },
     getTotp: {},
     startTotpEnrollment: { body: { password: memberPassword } },
-    enableTotp: { body: { enrollmentToken: enrollment.enrollmentToken, code } },
-    disableTotp: { body: { code } },
-    regenerateRecoveryCodes: { body: { code } },
+    enableTotp: { body: enableTotp },
+    disableTotp: { body: disableTotp },
+    regenerateRecoveryCodes: { body: regenerateRecoveryCodes },
     listInvites: { query: {} },
     createInvite: { body: validBodies.createInvite },
     deleteInvite: { params: { id: r.pending.id } },
-    getInvite: { params: invite },
+    getInvite: { params: { token: r.inviteToken } },
     acceptInvite: {
-      params: invite,
+      params: { token: r.inviteTokenToAccept },
       body: {
         handle: "invited",
         displayName: "Invited",
@@ -1106,8 +1273,11 @@ function requestFixtures(
       },
     },
     listUsers: { query: {} },
-    updateUser: { params: member, body: validBodies.updateUser },
-    resetUserTotp: { params: member },
+    updateUser: {
+      params: { id: r.userToPromote.id },
+      body: validBodies.updateUser,
+    },
+    resetUserTotp: { params: { id: r.userToPromote.id } },
     getAuthPolicy: {},
     updateAuthPolicy: { body: validBodies.updateAuthPolicy },
     approveOAuthClientDocument: { body: { preview: document.preview } },
@@ -1139,7 +1309,7 @@ function requestFixtures(
     revokeAgentToken: { params: { ...agent, tokenId: r.managedToken.id } },
     getAgentWebhook: { params: agent },
     setAgentWebhook: { params: agent, body: validBodies.setAgentWebhook },
-    deleteAgentWebhook: { params: agent },
+    deleteAgentWebhook: { params: { id: r.rotatingAgent.id } },
     listActors: { query: {} },
     getActor: { params: member },
     listProjects: { query: {} },
@@ -1164,7 +1334,10 @@ function requestFixtures(
       params: { id: r.status.id },
       body: { name: "Renamed status" },
     },
-    deleteStatus: { params: { id: r.status.id }, query: { moveTo: r.moveTo } },
+    deleteStatus: {
+      params: { id: r.statusToDelete.id },
+      query: { moveTo: r.moveTo },
+    },
     listLabelGroups: { query: {} },
     createLabelGroup: { body: { name: "Probe group", projectId } },
     updateLabelGroup: {
@@ -1177,7 +1350,7 @@ function requestFixtures(
       params: { id: r.label.id },
       body: { name: "Renamed label" },
     },
-    deleteLabel: { params: { id: r.label.id } },
+    deleteLabel: { params: { id: r.labelToDelete.id } },
     listTasks: { query: {} },
     createTask: { headers: {}, body: { title: "Probe task", projectId } },
     getTask: { params: { ref }, query: {} },
@@ -1209,7 +1382,7 @@ function requestFixtures(
       params: { id: r.comment.id },
       body: { body: "Revised comment" },
     },
-    deleteComment: { params: { id: r.comment.id } },
+    deleteComment: { params: { id: r.commentToDelete.id } },
     listTaskSubscribers: { params: { ref }, query: {} },
     subscribeToTask: { params: { ref, userId: r.operatorId } },
     unsubscribeFromTask: { params: { ref, userId: r.operatorId } },
@@ -1241,13 +1414,13 @@ function requestFixtures(
       params: view,
       body: { preferences: { taskGrouping: "none" } },
     },
-    deleteViewPreferences: { params: view },
+    deleteViewPreferences: { params: { id: r.viewToDelete.id } },
     listEvents: { query: {} },
     listWebhooks: { query: {} },
     createWebhook: { body: validBodies.createWebhook },
     getWebhook: { params: webhook },
     updateWebhook: { params: webhook, body: validBodies.updateWebhook },
-    deleteWebhook: { params: webhook },
+    deleteWebhook: { params: { id: r.webhookToDelete.id } },
     rotateWebhookSecret: { params: webhook },
     listWebhookDeliveries: { params: webhook, query: {} },
     replayWebhook: { params: webhook, body: validBodies.replayWebhook },
@@ -1257,7 +1430,7 @@ function requestFixtures(
     listMyChatIntegrations: { query: {} },
     createMyChatIntegration: { body: { ...r.chatBody, mentions: true } },
     updateChatIntegration: { params: chat, body: { types: ["task.assigned"] } },
-    deleteChatIntegration: { params: chat },
+    deleteChatIntegration: { params: { id: r.chatToDelete.id } },
     pingChatIntegration: { params: chat },
     listIdentityProviderPresets: {},
     listIdentityProviders: { query: {} },
@@ -1267,7 +1440,7 @@ function requestFixtures(
       body: validBodies.updateIdentityProvider,
     },
     refreshIdentityProviderMetadata: { params: { id: r.saml.id } },
-    deleteIdentityProvider: { params: { id: r.oidcProvider.id } },
+    deleteIdentityProvider: { params: { id: r.providerToDelete.id } },
     listAuditEntries: { query: {} },
     listAuditEntryTypes: {},
   } satisfies RequestFixtures;
@@ -1276,6 +1449,7 @@ function requestFixtures(
 export type ProbeKind =
   | "anonymous"
   | "missing scope"
+  | "member session"
   | "personal key"
   | "agent"
   | "MCP"
@@ -1289,34 +1463,46 @@ export function accessViolations(
 ): string[] {
   const { caller, status, type } = observed;
   const sessionOnly = expectedRuntimeAccess(access).credentials === "session";
-  let requiredProblem: [number, ProblemSlug] | undefined;
+  let requiredOutcome: AnonymousOutcome | undefined;
   switch (caller) {
     case "anonymous":
-      if (access.credentials !== "none")
-        requiredProblem = [401, "unauthenticated"];
+      requiredOutcome =
+        access.credentials === "none"
+          ? access.anonymous
+          : { status: 401, problem: "unauthenticated" };
       break;
     case "missing scope":
-      requiredProblem = [403, sessionOnly ? "session-required" : "forbidden"];
+      requiredOutcome = {
+        status: 403,
+        problem: sessionOnly ? "session-required" : "forbidden",
+      };
+      break;
+    case "member session":
+    case "MCP":
+      requiredOutcome = { status: 403, problem: "forbidden" };
       break;
     case "personal key":
-      requiredProblem = [403, "session-required"];
+      requiredOutcome = { status: 403, problem: "session-required" };
       break;
     case "agent":
-      requiredProblem = [403, sessionOnly ? "session-required" : "humans-only"];
-      break;
-    case "MCP":
-      requiredProblem = [403, "forbidden"];
+      requiredOutcome = {
+        status: 403,
+        problem: sessionOnly ? "session-required" : "humans-only",
+      };
       break;
     case "allowed":
       break;
   }
 
   const received = `${caller}: got ${status}${type ? ` ${type}` : ""}`;
-  if (requiredProblem) {
-    const [expectedStatus, slug] = requiredProblem;
-    return status === expectedStatus && type === problemType(slug)
+  if (requiredOutcome) {
+    const { status: expectedStatus, problem } = requiredOutcome;
+    return status === expectedStatus &&
+      type === (problem ? problemType(problem) : undefined)
       ? []
-      : [`${received}, expected ${expectedStatus} ${slug}`];
+      : [
+          `${received}, expected ${expectedStatus}${problem ? ` ${problem}` : ""}`,
+        ];
   }
   const authorizationProblems: readonly string[] = (
     ["forbidden", "session-required", "humans-only"] as const

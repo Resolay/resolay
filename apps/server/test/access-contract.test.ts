@@ -6,6 +6,7 @@ import {
   authenticated,
   openApiDocument,
   problemType,
+  type Scope,
   sessionCookieName,
   sessionOnly,
 } from "@resolay/schema";
@@ -16,14 +17,20 @@ import {
   accessRoutes,
   accessViolations,
   accessWorkspace,
+  administrativePathScope,
+  adminRoutes,
   excludedOperations,
   expectedRuntimeAccess,
   type Observation,
+  type OperationId,
   type ProbeKind,
   stubAccessDns,
 } from "./access-contract.ts";
 import { type Credentials, publicUrl } from "./client.ts";
-import { startFakeOidcProvider } from "./fake-oidc-provider.ts";
+import {
+  type FakeOidcProvider,
+  startFakeOidcProvider,
+} from "./fake-oidc-provider.ts";
 import { loopbackTls } from "./loopback-tls.ts";
 import { startReceiver } from "./receiver.ts";
 
@@ -82,6 +89,70 @@ const sessionRoute = {
   credentials: "session",
 } satisfies Access;
 
+function administrativeScopeViolations(
+  route: { operationId: string; method: string; path: string },
+  scope: Scope | null,
+): string[] {
+  const expected = administrativePathScope(route);
+  return expected && scope !== expected
+    ? [`${route.operationId}: declared scope ${scope}, expected ${expected}`]
+    : [];
+}
+
+test("administrative paths declare the required scope and the boundary covers every administrative path or scope", () => {
+  expect(
+    accessRoutes.flatMap((route) =>
+      administrativeScopeViolations(
+        route,
+        accessContract[route.operationId].scope,
+      ),
+    ),
+  ).toEqual([]);
+
+  const administrativePaths = accessRoutes
+    .filter((route) => administrativePathScope(route) !== undefined)
+    .map((route) => route.operationId);
+  const administrativeScopes = accessRoutes
+    .filter(({ operationId }) => {
+      const { scope } = accessContract[operationId];
+      return scope === "admin" || scope === "webhooks:manage";
+    })
+    .map((route) => route.operationId);
+  const expected = [
+    ...new Set([...administrativePaths, ...administrativeScopes]),
+  ];
+  expect(adminRoutes.map((route) => route.operationId).sort()).toEqual(
+    expected.sort(),
+  );
+});
+
+test("the checker reports an administrative path declared with read scope", () => {
+  const route = {
+    operationId: "getAdminReport",
+    method: "get",
+    path: "/api/v1/admin/report",
+  };
+  expect(administrativeScopeViolations(route, "read")).toEqual([
+    "getAdminReport: declared scope read, expected admin",
+  ]);
+});
+
+test("the checker reports a 404 for a public route that should succeed", () => {
+  const missingRoute: Observation = { caller: "anonymous", status: 404 };
+  expect(accessViolations(accessContract.getLiveness, missingRoute)).toEqual([
+    "anonymous: got 404, expected 200",
+  ]);
+});
+
+test("the checker requires the declared problem type when a public fixture expects 404", () => {
+  expect(
+    accessViolations(accessContract.completeSetup, {
+      caller: "anonymous",
+      status: 404,
+    }),
+  ).toEqual(["anonymous: got 404, expected 404 not-found"]);
+});
+
 test("the checker reports a fake route that accepts a key missing its scope", () => {
   const routeWithoutScopeCheck: Observation = {
     caller: "missing scope",
@@ -124,10 +195,10 @@ type RequestParts = {
 type Caller = { name: ProbeKind; as?: Credentials };
 
 function callers(
-  documentedAccess: Access,
+  operationId: OperationId,
   workspace: Awaited<ReturnType<typeof accessWorkspace>>,
 ): Caller[] {
-  const access = expectedRuntimeAccess(documentedAccess);
+  const access = expectedRuntimeAccess(accessContract[operationId]);
   const callers: Caller[] = [{ name: "anonymous" }];
   if (access.credentials === "none") return callers;
   const key =
@@ -146,7 +217,12 @@ function callers(
     access.scope === "admin" || access.scope === "webhooks:manage";
   if (access.actor === "people" && !administrative)
     callers.push({ name: "agent", as: workspace.agent });
-  const allowed = access.credentials === "session" ? workspace.admin : key;
+  if (access.credentials === "session" && administrative)
+    callers.push({ name: "member session", as: workspace.member });
+  const allowed =
+    access.credentials === "session"
+      ? (workspace.probeSessions[operationId] ?? workspace.admin)
+      : key;
   if (administrative) callers.push({ name: "MCP", as: allowed });
   callers.push({ name: "allowed", as: allowed });
   return callers;
@@ -204,52 +280,61 @@ async function observe(
 describe("REST operations", () => {
   let workspace: Awaited<ReturnType<typeof accessWorkspace>>;
   let baseUrl: string;
+  let originalCertificates: string[] | undefined;
+  let oidc: FakeOidcProvider | undefined;
+  let server: ReturnType<typeof serve> | undefined;
+
+  afterAll(async () => {
+    try {
+      const appServer = server;
+      if (appServer?.listening) {
+        await new Promise<void>((resolve, reject) => {
+          appServer.close((error) => (error ? reject(error) : resolve()));
+        });
+      }
+    } finally {
+      try {
+        await oidc?.close();
+      } finally {
+        if (originalCertificates)
+          setDefaultCACertificates(originalCertificates);
+      }
+    }
+  });
+
   beforeAll(async () => {
-    const original = getCACertificates("default");
-    setDefaultCACertificates([...original, loopbackTls.cert]);
-    afterAll(() => setDefaultCACertificates(original));
-    const oidc = await startFakeOidcProvider("access");
-    afterAll(() => oidc.close());
+    originalCertificates = getCACertificates("default");
+    setDefaultCACertificates([...originalCertificates, loopbackTls.cert]);
+    oidc = await startFakeOidcProvider("access");
     const receiver = await startReceiver(loopbackTls);
     workspace = await accessWorkspace(oidc, receiver);
 
-    const server = serve({
+    server = serve({
       fetch: workspace.app.fetch,
       hostname: "127.0.0.1",
       port: 0,
     });
-    afterAll(
-      () =>
-        new Promise<void>((resolve, reject) => {
-          server.close((error) => (error ? reject(error) : resolve()));
-        }),
-    );
     await once(server, "listening");
     baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   }, 30_000);
 
-  const deferredOperations = [
-    "disableTotp",
-    "deleteWebhook",
-    "deleteChatIntegration",
-  ];
-  const probeRoutes = accessRoutes.toSorted(
-    (a, b) =>
-      Number(deferredOperations.includes(a.operationId)) -
-      Number(deferredOperations.includes(b.operationId)),
-  );
-
-  for (const route of probeRoutes) {
-    test(`${route.operationId} enforces its access contract`, async () => {
+  for (const route of accessRoutes) {
+    const access = accessContract[route.operationId];
+    const runtime = expectedRuntimeAccess(access);
+    const ordinarySessionScope =
+      runtime.credentials === "session" &&
+      runtime.scope !== null &&
+      runtime.scope !== "admin" &&
+      runtime.scope !== "webhooks:manage";
+    const name = `${route.operationId} enforces its access contract${
+      ordinarySessionScope
+        ? ` (every browser session holds ${runtime.scope})`
+        : ""
+    }`;
+    test(name, async () => {
       stubAccessDns();
-      if (
-        route.operationId === "regenerateRecoveryCodes" ||
-        route.operationId === "disableTotp"
-      )
-        workspace.advanceTotpClock();
-      const access = accessContract[route.operationId];
       const violations: string[] = [];
-      for (const caller of callers(access, workspace)) {
+      for (const caller of callers(route.operationId, workspace)) {
         const observed = await observe(
           baseUrl,
           route,
@@ -258,7 +343,7 @@ describe("REST operations", () => {
         );
         violations.push(...accessViolations(access, observed));
       }
-      expect(violations).toEqual([]);
+      expect(violations, route.operationId).toEqual([]);
     });
   }
 });

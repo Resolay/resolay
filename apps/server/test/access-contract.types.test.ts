@@ -1,5 +1,9 @@
 import { expectTypeOf, test } from "vitest";
-import { accessContract, defineAccessContract } from "./access-contract.ts";
+import {
+  type Access,
+  accessContract,
+  defineAccessContract,
+} from "./access-contract.ts";
 
 test("the table requires every operation and rejects unknown operations", () => {
   const { getLiveness, ...remaining } = accessContract;
@@ -12,4 +16,9 @@ test("the table requires every operation and rejects unknown operations", () => 
   });
   expectTypeOf(missing).not.toHaveProperty("getLiveness");
   expectTypeOf(extra).toHaveProperty("unknownOperation");
+});
+
+test("public access requires an expected anonymous outcome", () => {
+  type MissingOutcome = Omit<typeof accessContract.getLiveness, "anonymous">;
+  expectTypeOf<MissingOutcome>().not.toExtend<Access>();
 });
