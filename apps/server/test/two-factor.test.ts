@@ -8,7 +8,7 @@ import {
   TotpStatus,
 } from "@resolay/schema";
 import { sql } from "drizzle-orm";
-import { aroundEach, describe, expect, test, vi } from "vitest";
+import { afterAll, describe, expect, test, vi } from "vitest";
 import { verifyPassword } from "../src/auth/secrets.ts";
 import { issueSignInLink } from "../src/auth/sign-in-link.ts";
 import { completeSso } from "../src/auth/sso/sign-in.ts";
@@ -115,8 +115,7 @@ test("closing a test pool twice shares the same pending close and calls end once
 describe("two-factor test workspaces", () => {
   let pool: TestDatabase["pool"];
 
-  aroundEach(async (runTest) => {
-    await runTest();
+  afterAll(() => {
     expect(pool.totalCount).toBe(0);
     expect(pool.ended).toBe(true);
   });
