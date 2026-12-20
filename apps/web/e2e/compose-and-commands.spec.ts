@@ -214,44 +214,48 @@ function drawnText(root: Element): string[] {
   );
 }
 
-test("while its editor loads, New task's Description shows the placeholder, and the loaded editor draws the same placeholder", async ({
-  page,
-}) => {
-  const { api } = await workspace();
-  const project = await newProject(api, "Description");
-  const reader = await newReader(api, project);
-  await signIn(page, reader.credentials);
-  await visit(page, `/projects/${project.key}`);
-  const editorRequested = Promise.withResolvers<void>();
-  const editorReleased = Promise.withResolvers<void>();
-  await page.route(/\/assets\/markdown-editor-[^/]+\.js$/, async (route) => {
-    editorRequested.resolve();
-    await editorReleased.promise;
-    await route.fallback();
-  });
-  await page.getByRole("button", { name: "New task", exact: true }).click();
-  await editorRequested.promise;
-  const field = composer(page).locator('[data-field="description"]');
-  const editor = field.getByRole("textbox", { name: "Description" });
-  await expect(
-    field.getByText("Add description…", { exact: true }),
-  ).toBeVisible();
-  await expect(editor).toHaveCount(0);
+test.describe("while no service worker serves the editor's code from its cache", () => {
+  test.use({ serviceWorkers: "block" });
 
-  editorReleased.resolve();
-  await expect(editor).toBeEditable();
-  await expect(
-    field.getByText("Add description…", { exact: true }),
-  ).toHaveCount(0);
-  await expect
-    .poll(() => editor.evaluate(drawnText))
-    .toEqual(["Add description…"]);
-  const placeholder = composer(page).locator(".md-placeholder");
-  await expect(placeholder).toBeVisible();
-  await expect(placeholder).toHaveAttribute(
-    "data-placeholder",
-    "Add description…",
-  );
+  test("while its editor loads, New task's Description shows the placeholder, and the loaded editor draws the same placeholder", async ({
+    page,
+  }) => {
+    const { api } = await workspace();
+    const project = await newProject(api, "Description");
+    const reader = await newReader(api, project);
+    await signIn(page, reader.credentials);
+    await visit(page, `/projects/${project.key}`);
+    const editorRequested = Promise.withResolvers<void>();
+    const editorReleased = Promise.withResolvers<void>();
+    await page.route(/\/assets\/markdown-editor-[^/]+\.js$/, async (route) => {
+      editorRequested.resolve();
+      await editorReleased.promise;
+      await route.fallback();
+    });
+    await page.getByRole("button", { name: "New task", exact: true }).click();
+    await editorRequested.promise;
+    const field = composer(page).locator('[data-field="description"]');
+    const editor = field.getByRole("textbox", { name: "Description" });
+    await expect(
+      field.getByText("Add description…", { exact: true }),
+    ).toBeVisible();
+    await expect(editor).toHaveCount(0);
+
+    editorReleased.resolve();
+    await expect(editor).toBeEditable();
+    await expect(
+      field.getByText("Add description…", { exact: true }),
+    ).toHaveCount(0);
+    await expect
+      .poll(() => editor.evaluate(drawnText))
+      .toEqual(["Add description…"]);
+    const placeholder = composer(page).locator(".md-placeholder");
+    await expect(placeholder).toBeVisible();
+    await expect(placeholder).toHaveAttribute(
+      "data-placeholder",
+      "Add description…",
+    );
+  });
 });
 
 test("C opens New task in the project the page shows with the title focused, a board column starts it in that column's status, the project's default status applies otherwise, and the new task opens", async ({
