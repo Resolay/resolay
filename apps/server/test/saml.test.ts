@@ -1401,6 +1401,31 @@ describe("linking a SAML identity from Security & access", () => {
     expect(await rowCount(workspace, "user_identity")).toBe(0);
   });
 
+  test("an accepted response refused while its provider is disabled stays used after the provider is enabled again", async () => {
+    const workspace = await workspaceWithSaml();
+    const mia = await addUser(workspace, "mia");
+    const accepted = await acceptedLink(workspace, mia.credentials);
+    const setEnabled = async (enabled: boolean) => {
+      const sent = await send(
+        workspace.app,
+        "PATCH",
+        `/api/v1/admin/identity-providers/${workspace.providerId}`,
+        { as: workspace.admin, body: { enabled } },
+      );
+      expect(sent.status).toBe(200);
+    };
+    await setEnabled(false);
+    const refused = await finishLink(workspace.app, accepted, mia.credentials);
+    expect(refused.location).toBe(
+      `${publicUrl.origin}/settings/account/security?link=${slug}&result=provider-disabled`,
+    );
+    await setEnabled(true);
+    expectFlowRefused(
+      await finishLink(workspace.app, accepted, mia.credentials),
+    );
+    expect(await rowCount(workspace, "user_identity")).toBe(0);
+  });
+
   test("a link started in one session and finished with a different live session in the browser is refused and links nothing", async () => {
     const workspace = await workspaceWithSaml();
     const mia = await addUser(workspace, "mia");
