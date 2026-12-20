@@ -555,18 +555,23 @@ export function TaskBoard({
             })}
           </div>
         </section>
-        {overflow.start ? (
-          <div
-            aria-hidden
-            className="pointer-events-none absolute top-0 bottom-4 left-0 w-2 bg-radial-[at_left] from-ink-faint/60 to-transparent to-70%"
-          />
-        ) : null}
-        {overflow.end ? (
-          <div
-            aria-hidden
-            className="pointer-events-none absolute top-0 right-0 bottom-4 w-2 bg-radial-[at_right] from-ink-faint/60 to-transparent to-70%"
-          />
-        ) : null}
+        <div
+          aria-hidden
+          className="pointer-events-none absolute inset-x-0 top-0 bottom-4 flex items-start"
+        >
+          {overflow.start ? (
+            <div
+              data-board-cue="start"
+              className="sticky top-0 h-dvh max-h-full w-2 shadow-[inset_8px_0_8px_-8px_var(--color-ink-faint)]"
+            />
+          ) : null}
+          {overflow.end ? (
+            <div
+              data-board-cue="end"
+              className="sticky top-0 ml-auto h-dvh max-h-full w-2 shadow-[inset_-8px_0_8px_-8px_var(--color-ink-faint)]"
+            />
+          ) : null}
+        </div>
       </div>
     </div>
   );

@@ -58,6 +58,7 @@ async function newTask(
     statusId?: string;
     assigneeId?: string;
     delegateId?: string;
+    blockedBy?: string[];
   } = {},
 ): Promise<Task> {
   const { task } = await api.request(createTaskRoute, {
@@ -150,7 +151,7 @@ async function expectHolderBelowTitle(page: Page, task: Task, holder: string) {
   }).toPass();
 }
 
-test("at 390 pixels holder names and roles start directly below their task titles", async ({
+test("at 390 and 720 pixels holder names and roles start directly below their task titles even on blocked rows", async ({
   page,
 }) => {
   const { api } = await workspace();
@@ -178,37 +179,86 @@ test("at 390 pixels holder names and roles start directly below their task title
   const fourth = await newTask(api, project, "Stake the new trees", {
     assigneeId: short.id,
     delegateId: reader.user.id,
+    blockedBy: [third.identifier],
   });
   await signIn(page, reader.credentials);
-  await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto(`/projects/${project.key}`);
-  await expect(rows(main(page))).toHaveCount(4);
-  await expectHolderBelowTitle(page, first, short.displayName);
-  await expectHolderBelowTitle(page, second, reader.user.displayName);
-  await expectHolderBelowTitle(page, third, "Unassigned");
-  await expectHolderBelowTitle(page, fourth, reader.user.displayName);
+  const blocked = taskItem(page, fourth).getByText("Blocked", { exact: true });
+  for (const width of [390, 720]) {
+    await test.step(`at ${width} pixels`, async () => {
+      await page.setViewportSize({ width, height: 844 });
+      await page.goto(`/projects/${project.key}`);
+      await expect(rows(main(page))).toHaveCount(4);
+      await expect(blocked).toBeVisible();
+      await expectHolderBelowTitle(page, first, short.displayName);
+      await expectHolderBelowTitle(page, second, reader.user.displayName);
+      await expectHolderBelowTitle(page, third, "Unassigned");
+      await expectHolderBelowTitle(page, fourth, reader.user.displayName);
 
-  await page.goto("/my-tasks/assigned");
-  await expect(rows(main(page))).toHaveCount(2);
-  await expectHolderBelowTitle(page, second, "Assignee");
-  await expectHolderBelowTitle(page, fourth, "Delegate");
+      await page.goto("/my-tasks/assigned");
+      await expect(rows(main(page))).toHaveCount(2);
+      await expect(blocked).toBeVisible();
+      await expectHolderBelowTitle(page, second, "Assignee");
+      await expectHolderBelowTitle(page, fourth, "Delegate");
+    });
+  }
 });
 
-test("the board shows an overflow cue at each edge with hidden lanes and clears it when the lanes fit", async ({
+function boardCue(region: Locator, edge: "start" | "end") {
+  return region.locator("..").locator(`[data-board-cue="${edge}"]`);
+}
+
+async function expectBoardCues(
+  region: Locator,
+  overflow: "" | "start" | "end" | "start end",
+) {
+  await expect(region).toHaveAttribute("data-overflow", overflow);
+  for (const edge of ["start", "end"] as const) {
+    const cue = boardCue(region, edge);
+    if (overflow.includes(edge)) {
+      await expect(cue).toBeVisible();
+      await expect(cue).toBeInViewport();
+      await expect
+        .poll(async () => {
+          const box = await cue.boundingBox();
+          return box !== null && box.width > 0 && box.height > 0;
+        })
+        .toBe(true);
+      await expect(cue).toHaveCSS("pointer-events", "none");
+      await expect(cue).toHaveCSS("box-shadow", /inset/);
+    } else {
+      await expect(cue).toHaveCount(0);
+    }
+  }
+}
+
+test("a tall board shows an overflow cue in the viewport at each edge with hidden lanes and clears the cues when the lanes fit", async ({
   page,
 }) => {
   const { api } = await workspace();
   const project = await newProject(api, "Workshop");
   const reader = await newReader(api, project);
+  const status = await statusesOf(api, project);
+  for (let number = 1; number <= 14; number += 1) {
+    await newTask(api, project, `Check tool ${number}`, {
+      statusId: status("Todo"),
+    });
+  }
   await signIn(page, reader.credentials);
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(`/projects/${project.key}?view=board`);
   const region = board(page);
-  await expect(region).toHaveAttribute("data-overflow", "end");
+  await expect
+    .poll(() =>
+      region
+        .getByRole("region", { name: "Todo", exact: true })
+        .evaluate((lane) => lane.clientHeight - window.innerHeight),
+    )
+    .toBeGreaterThan(0);
+  await expectBoardCues(region, "end");
   await region.evaluate((element) => {
     element.scrollLeft = (element.scrollWidth - element.clientWidth) / 2;
   });
-  await expect(region).toHaveAttribute("data-overflow", "start end");
+  await expectBoardCues(region, "start end");
   await expect
     .poll(async () => {
       const faults = await page.evaluate(reflowFaults);
@@ -218,12 +268,29 @@ test("the board shows an overflow cue at each edge with hidden lanes and clears 
   await region.evaluate((element) => {
     element.scrollLeft = element.scrollWidth;
   });
-  await expect(region).toHaveAttribute("data-overflow", "start");
+  await expectBoardCues(region, "start");
 
   await page.setViewportSize({ width: 1920, height: 844 });
-  await expect(region).toHaveAttribute("data-overflow", "");
+  await expectBoardCues(region, "");
   await page.setViewportSize({ width: 390, height: 844 });
-  await expect(region).toHaveAttribute("data-overflow", "end");
+  await expectBoardCues(region, "end");
+
+  await region.evaluate((element) => {
+    window.scrollBy(0, element.getBoundingClientRect().top + 100);
+  });
+  await expect
+    .poll(() =>
+      region.evaluate((element) => element.getBoundingClientRect().top),
+    )
+    .toBeLessThan(0);
+  await expectBoardCues(region, "end");
+  await expect
+    .poll(() =>
+      boardCue(region, "end").evaluate((cue) =>
+        Math.abs(cue.getBoundingClientRect().top),
+      ),
+    )
+    .toBeLessThanOrEqual(1);
 });
 
 test("board card borders reach 3:1 against their lane in light and dark themes", async ({
