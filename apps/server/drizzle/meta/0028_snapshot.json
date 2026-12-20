@@ -1,5 +1,5 @@
 {
-  "id": "65dc16c2-edb2-4e23-966e-11f8135e621d",
+  "id": "97b976d2-89c6-4584-98b9-c5a38f32a5dc",
   "prevId": "7e7558a6-e3d4-483e-ac89-3abe0c6d1715",
   "version": "7",
   "dialect": "postgresql",
@@ -2742,6 +2742,21 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
+        },
+        "oauth_grant_client": {
+          "name": "oauth_grant_client",
+          "columns": [
+            {
+              "expression": "client_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
         }
       },
       "foreignKeys": {
@@ -2847,6 +2862,36 @@
           "columns": [
             {
               "expression": "grant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "oauth_refresh_token_access_token": {
+          "name": "oauth_refresh_token_access_token",
+          "columns": [
+            {
+              "expression": "access_token_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "oauth_refresh_token_replaced_by": {
+          "name": "oauth_refresh_token_replaced_by",
+          "columns": [
+            {
+              "expression": "replaced_by",
               "isExpression": false,
               "asc": true,
               "nulls": "last"

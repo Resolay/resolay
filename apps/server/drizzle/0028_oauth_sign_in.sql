@@ -55,7 +55,10 @@ ALTER TABLE "oauth_refresh_token" ADD CONSTRAINT "oauth_refresh_token_access_tok
 ALTER TABLE "oauth_refresh_token" ADD CONSTRAINT "oauth_refresh_token_replaced_by_oauth_refresh_token_hash_fk" FOREIGN KEY ("replaced_by") REFERENCES "public"."oauth_refresh_token"("hash") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 CREATE INDEX "oauth_code_grant" ON "oauth_code" USING btree ("grant_id");--> statement-breakpoint
 CREATE INDEX "oauth_grant_user" ON "oauth_grant" USING btree ("user_id","client_id");--> statement-breakpoint
+CREATE INDEX "oauth_grant_client" ON "oauth_grant" USING btree ("client_id");--> statement-breakpoint
 CREATE INDEX "oauth_refresh_token_grant" ON "oauth_refresh_token" USING btree ("grant_id");--> statement-breakpoint
+CREATE INDEX "oauth_refresh_token_access_token" ON "oauth_refresh_token" USING btree ("access_token_id");--> statement-breakpoint
+CREATE INDEX "oauth_refresh_token_replaced_by" ON "oauth_refresh_token" USING btree ("replaced_by");--> statement-breakpoint
 ALTER TABLE "api_token" ADD CONSTRAINT "api_token_grant_held_by_actor" FOREIGN KEY ("grant_id","actor_id") REFERENCES "public"."oauth_grant"("id","user_id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 CREATE INDEX "api_token_grant" ON "api_token" USING btree ("grant_id");--> statement-breakpoint
 ALTER TABLE "api_token" ADD CONSTRAINT "api_token_access_token_expires" CHECK (("api_token"."kind" = 'human' AND "api_token"."grant_id" IS NULL) OR "api_token"."expires_at" IS NOT NULL);--> statement-breakpoint

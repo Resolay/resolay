@@ -289,6 +289,7 @@ export const oauthGrant = pgTable(
     ),
     unique("oauth_grant_id_user").on(table.id, table.userId),
     index("oauth_grant_user").on(table.userId, table.clientId),
+    index("oauth_grant_client").on(table.clientId),
   ],
 );
 
@@ -375,7 +376,11 @@ export const oauthRefreshToken = pgTable(
       onDelete: "set null",
     }),
   },
-  (table) => [index("oauth_refresh_token_grant").on(table.grantId)],
+  (table) => [
+    index("oauth_refresh_token_grant").on(table.grantId),
+    index("oauth_refresh_token_access_token").on(table.accessTokenId),
+    index("oauth_refresh_token_replaced_by").on(table.replacedBy),
+  ],
 );
 
 export const invite = pgTable(
