@@ -13,7 +13,7 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "e2e": "playwright test",
+    "e2e": "playwright test --project=\"first run\" --project=workspace --project=acceptance",
     "captures": "playwright test --project=captures",
     "icons": "node scripts/render-icons.ts"
   },

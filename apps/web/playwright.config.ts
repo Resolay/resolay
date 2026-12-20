@@ -2,6 +2,8 @@ import { defineConfig, devices } from "@playwright/test";
 import { serverUrl } from "./e2e/instance.ts";
 
 const firstRun = /first-run\.spec\.ts$/;
+const onEveryBrowser = /\/(inbox|push|offline)\.spec\.ts$/;
+const notificationsDenied = 2;
 
 const acceptance = /(accessibility|acceptance-layout|keyboard-only)\.spec\.ts$/;
 
@@ -46,6 +48,25 @@ export default defineConfig({
       dependencies: ["first run", "captures output"],
       default: false,
       use: { channel: "chromium", ...unrecorded },
+    },
+    {
+      name: "firefox",
+      use: {
+        ...devices["Desktop Firefox"],
+        launchOptions: {
+          firefoxUserPrefs: {
+            "permissions.default.desktop-notification": notificationsDenied,
+          },
+        },
+      },
+      testMatch: onEveryBrowser,
+      dependencies: ["first run"],
+    },
+    {
+      name: "webkit",
+      use: devices["Desktop Safari"],
+      testMatch: onEveryBrowser,
+      dependencies: ["first run"],
     },
   ],
 });
