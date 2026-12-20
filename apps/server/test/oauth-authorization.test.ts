@@ -1018,7 +1018,7 @@ describe("an authorization end to end", () => {
       document: (url: string) => ({
         client_id: url,
         client_name: "Test client",
-        redirect_uris: ["http://127.0.0.1:1/callback"],
+        redirect_uris: ["http://127.0.0.1:1/elsewhere"],
       }),
       egress: undefined,
     },
