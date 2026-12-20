@@ -575,6 +575,7 @@ test("at 390 pixels wide the QR code, the setup key and the recovery codes fit t
   const reader = await newPerson();
   await signIn(page, reader.credentials);
   const section = await openTwoFactor(page);
+  await expect(section).toBeVisible();
   await expectNoHorizontalScroll(page);
   const dialog = await startTurningOn(
     page,

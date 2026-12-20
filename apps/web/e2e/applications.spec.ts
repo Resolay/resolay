@@ -221,17 +221,26 @@ test("an agent's access token list shows prefix, scopes, created, expires and la
   }
 
   await page.setViewportSize({ width: 390, height: 844 });
-  await expect(page.getByRole("button", { name: "Settings" })).toBeVisible();
-  await expect(page.getByRole("navigation", { name: "Settings" })).toBeHidden();
+  await expect(
+    page.getByRole("button", { name: "Settings", exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("navigation", { name: "Settings", exact: true }),
+  ).toBeHidden();
   await expect(table).toBeVisible();
   await expectNoHorizontalScroll(page);
   await expect
     .poll(() =>
       table.evaluate((element) => {
         const scrollingContainer = element.parentElement;
+        const overflowX =
+          scrollingContainer?.ownerDocument.defaultView?.getComputedStyle(
+            scrollingContainer,
+          ).overflowX;
         return (
           scrollingContainer !== null &&
-          scrollingContainer.scrollWidth > scrollingContainer.clientWidth
+          scrollingContainer.scrollWidth > scrollingContainer.clientWidth &&
+          (overflowX === "auto" || overflowX === "scroll")
         );
       }),
     )
