@@ -64,7 +64,6 @@ import {
   applyRefresh,
   endGrant,
   type Grant,
-  grantOfPerson,
   grantOfToken,
   grantsOfPerson,
   grantWithCode,
@@ -72,6 +71,7 @@ import {
   type IssuedPair,
   issuePair,
   lockRefresh,
+  revokeGrantOfPerson,
   spendCode,
 } from "../../auth/oauth/grants.ts";
 import {
@@ -805,11 +805,9 @@ export function registerOAuthGrantRoutes(
     const auth = authorizeSession(c, "read");
     if ("denied" in auth) return auth.denied;
     const { id } = c.req.valid("param");
-    const revoked = await db.transaction(async (tx) => {
-      const grant = await grantOfPerson(tx, auth.user.id, id);
-      if (grant) await endGrant(tx, grant, clientInfo(c));
-      return grant !== null;
-    });
-    return revoked ? c.body(null, 204) : problem(c, "not-found");
+    if (!(await revokeGrantOfPerson(db, auth.user.id, id, clientInfo(c)))) {
+      return problem(c, "not-found");
+    }
+    return c.body(null, 204);
   });
 }

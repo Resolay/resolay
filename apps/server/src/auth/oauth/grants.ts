@@ -1,6 +1,11 @@
 import { type McpEndpoint, OAuthGrant } from "@resolay/schema";
 import { and, desc, eq, isNull, lt, lte, max, not, or, sql } from "drizzle-orm";
-import { one, type Queryable, type Transaction } from "../../db/client.ts";
+import {
+  type Database,
+  one,
+  type Queryable,
+  type Transaction,
+} from "../../db/client.ts";
 import {
   actor,
   apiToken,
@@ -317,18 +322,23 @@ export async function grantsOfPerson(
   );
 }
 
-export async function grantOfPerson(
-  db: Queryable,
+export function revokeGrantOfPerson(
+  db: Database,
   userId: string,
   id: string,
-): Promise<Grant | null> {
-  const [row] = await db
-    .select(grantFields)
-    .from(oauthGrant)
-    .where(
-      and(eq(oauthGrant.id, id), eq(oauthGrant.userId, userId), liveGrant),
-    );
-  return row ? grantOf(row) : null;
+  from: ClientInfo,
+): Promise<boolean> {
+  return db.transaction(async (tx) => {
+    const [row] = await tx
+      .select(grantFields)
+      .from(oauthGrant)
+      .where(
+        and(eq(oauthGrant.id, id), eq(oauthGrant.userId, userId), liveGrant),
+      );
+    if (!row) return false;
+    await endGrant(tx, grantOf(row), from);
+    return true;
+  });
 }
 
 export async function grantOfToken(
