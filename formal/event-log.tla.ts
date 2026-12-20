@@ -102,6 +102,7 @@ let staleRecord: {
   worker: Writer;
   owner: Writer | null;
 } | null = null;
+let acceptedAfterReclaim = false;
 let staleOverwrite = false;
 let failedRecord = false;
 let missingReceipt = false;
@@ -277,7 +278,7 @@ function trackedDelivery(): Delivery | undefined {
 }
 
 export const replayDelivery = () => {
-  if (!deliverySearch || replay !== "unused") return;
+  if (!deliverySearch || replay !== "unused" || selected.length > 0) return;
   const row = trackedDelivery();
   if (!row) {
     if (search === "first" || search === "later") return;
@@ -387,6 +388,10 @@ export const receiveResponse = (worker: Writer, outcome: Outcome) => {
   claim.phase = "responded";
   claim.outcome = outcome;
   const message = sent.find((wire) => wire.worker === worker);
+  if (worker === 0 && outcome === "accepted") {
+    acceptedAfterReclaim =
+      expired[0] && liveOwner === 1 && message?.expiredAtSend === false;
+  }
   if (!eventLogOptions.dropObservation && message && outcome !== "failed") {
     received[worker] = observedRequest(message);
   }
@@ -430,7 +435,6 @@ export const recordDelivery = (worker: Writer) => {
       if (!eventLogOptions.dropReceipt) {
         row.attempt = claim.attempt;
         row.state = "succeeded";
-        row.nextAttemptAt = now;
       }
     } else if (eventLogOptions.ignoreFailure !== claim.outcome) {
       row.attempt = claim.attempt;
@@ -634,6 +638,13 @@ export const eventLogCoverage = {
       sent.some((wire) => wire.worker === 1)
     );
   },
+  get expiredDuringHttp() {
+    return (
+      acceptedAfterReclaim &&
+      staleRecord?.worker === 0 &&
+      staleRecord.owner === 1
+    );
+  },
   get retry() {
     return (
       claims[0]?.outcome === "failed" && sent.some((wire) => wire.attempt === 2)
@@ -650,8 +661,9 @@ export const eventLogCoverage = {
     return (
       replay === "reset" &&
       claims[0]?.outcome === "accepted" &&
-      trackedDelivery()?.state === "pending" &&
-      trackedDelivery()?.attempt === 0
+      now < claims[0].token &&
+      claims[1]?.phase === "claimed" &&
+      claims[1].attempt === 1
     );
   },
 };

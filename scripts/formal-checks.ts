@@ -147,6 +147,7 @@ const eventLogWitnessSearch: Record<
   notRefusedRenewalReached: "first-replay",
   notSendAfterRenewalExpiryReached: "later-replay",
   notStaleRecordReached: "first-replay",
+  notExpiryDuringHttpReached: "first-replay",
   notRetryReached: "first-replay",
   notReplayBeforeFanOutReached: "first-replay",
   notReplayAfterSuccessReached: "first",
@@ -805,6 +806,30 @@ export const checks = {
     valueIs("liveOwner", 1),
     unchangedClaim,
   ),
+  "formal/coverage/event-log-expiry-during-http.tla.ts": cover(
+    "event-log",
+    "ExpiryDuringHttp",
+    `${initialSend} expireClaim(0) claimDelivery(1) receiveResponse(0,"accepted") recordDelivery(0)`,
+    describes(
+      "the lease expired with the request outstanding",
+      (_last, _before, steps) => {
+        const expiry = steps.find(
+          (step) => step.name === "expireClaim" && step.args[0] === 0,
+        );
+        const claims = field(expiry, "claims");
+        return (
+          at(claims, 0, "phase") === "sent" &&
+          at(claims, 0, "token") === field(expiry, "now") &&
+          at(claims, 1) === null &&
+          at(field(expiry, "sent"), 0, "expiredAtSend") === false
+        );
+      },
+    ),
+    valueIs("claims", "recorded", 0, "phase"),
+    valueIs("claims", "accepted", 0, "outcome"),
+    valueIs("liveOwner", 1),
+    unchangedClaim,
+  ),
   "formal/coverage/event-log-retry.tla.ts": cover(
     "event-log",
     "Retry",
@@ -819,7 +844,7 @@ export const checks = {
   "formal/coverage/event-log-replay-before-fanout.tla.ts": cover(
     "event-log",
     "ReplayBeforeFanOut",
-    "startDeliverySearch(*) replayDelivery commitFanOut sendDelivery(0)",
+    "startDeliverySearch(*) replayDelivery beginFanOut commitFanOut sendDelivery(0)",
     lastWire("prevSeq", null),
     describes(
       "fan-out retained the replay row's null predecessor",
@@ -829,16 +854,38 @@ export const checks = {
   "formal/coverage/event-log-replay-after-success.tla.ts": cover(
     "event-log",
     "ReplayAfterSuccess",
-    `${initialSend} receiveResponse(0,"accepted") recordDelivery(0) replayDelivery`,
+    `${initialSend} receiveResponse(0,"accepted") recordDelivery(0) replayDelivery claimDelivery(1)`,
     valueIs("replay", "reset"),
+    valueIs("liveOwner", 1),
+    valueIs("claims", 1, 1, "attempt"),
     describes(
-      "replay resets a succeeded row to pending at attempt zero and retains its predecessor",
-      (last, before) =>
-        at(rowOf(before), "state") === "succeeded" &&
-        at(rowOf(last), "state") === "pending" &&
-        at(rowOf(last), "attempt") === 0 &&
-        typeof at(rowOf(last), "prevSeq") === "string" &&
-        at(rowOf(last), "prevSeq") === at(rowOf(before), "prevSeq"),
+      "success retains the future lease deadline, replay makes the row due, and worker 1 claims it at the same time",
+      (last, before, steps) => {
+        const record = steps.at(-3);
+        const now = field(last, "now");
+        if (
+          record?.name !== "recordDelivery" ||
+          before.name !== "replayDelivery" ||
+          typeof now !== "number"
+        )
+          return false;
+        const succeeded = rowOf(record);
+        const deadline = at(succeeded, "nextAttemptAt");
+        const replayed = rowOf(before);
+        return (
+          at(succeeded, "state") === "succeeded" &&
+          typeof deadline === "number" &&
+          deadline > now &&
+          deadline === at(field(record, "claims"), 0, "token") &&
+          field(record, "now") === now &&
+          field(before, "now") === now &&
+          at(replayed, "state") === "pending" &&
+          at(replayed, "attempt") === 0 &&
+          at(replayed, "nextAttemptAt") === now &&
+          typeof at(replayed, "prevSeq") === "string" &&
+          at(replayed, "prevSeq") === at(succeeded, "prevSeq")
+        );
+      },
     ),
   ),
   "formal/coverage/graph-blocking-cycle.tla.ts": cover(
@@ -861,6 +908,22 @@ export const checks = {
     valueIs("parents", [], "alpha"),
     valueIs("blocking", ["beta"], "alpha"),
     valueIs("blocking", [], "beta"),
+  ),
+  "formal/coverage/graph-mixed-success.tla.ts": cover(
+    "graph",
+    "MixedSuccess",
+    'chooseGraph("mixed",false) requestLink("first","alpha","gamma") checkLink("first") checkMixedBlocking("first") commitLink("first")',
+    valueIs("parents", ["gamma"], "alpha"),
+    valueIs("blocking", ["alpha"], "beta"),
+    describes(
+      "both links first appear at commit",
+      (_last, before) =>
+        tuple(at(field(before, "parents"), "alpha")).length === 0 &&
+        tuple(at(field(before, "blocking"), "beta")).length === 0 &&
+        at(field(before, "pending"), "first", "stagedParent", "parent") ===
+          "gamma" &&
+        at(field(before, "pending"), "first", "result", "created") === true,
+    ),
   ),
   "formal/coverage/graph-parent-changed.tla.ts": cover(
     "graph",

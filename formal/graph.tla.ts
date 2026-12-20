@@ -286,7 +286,11 @@ export const commitLink = (connection: Connection) => {
       result.from !== blocker ||
       result.to !== blocked ||
       result.created === existing;
-    if (stagedParent?.change) publishParent(from, stagedParent.parent);
+    if (stagedParent) {
+      if (stagedParent.change) publishParent(from, stagedParent.parent);
+      resultMismatch ||=
+        (parents[from][0] ?? "none") !== to || !blocking.beta.includes(from);
+    }
   }
   if ("problem" in result && stagedParent !== null) {
     const { before } = stagedParent;
@@ -356,6 +360,14 @@ export const graphCoverage = {
   },
   get mixedRollback() {
     return mixedRollback;
+  },
+  get mixedSuccess() {
+    return (
+      kind === "mixed" &&
+      pending.first === "finished" &&
+      parents.alpha[0] === "gamma" &&
+      blocking.beta.includes("alpha")
+    );
   },
   get parentChanged() {
     return parentWrite === "changed";
