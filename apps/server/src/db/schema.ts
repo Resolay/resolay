@@ -19,6 +19,8 @@ import {
   type NotificationId,
   type NotificationSettings,
   NotificationType,
+  type OutcomeId,
+  OutcomeState,
   type ProjectId,
   ProjectRole,
   PushChannel,
@@ -1012,10 +1014,63 @@ export const taskAlias = pgTable(
   ],
 );
 
+export const outcomeTeam = pgTable(
+  "outcome_team",
+  {
+    outcomeId: uuid().notNull().$type<OutcomeId>(),
+    teamId: uuid()
+      .notNull()
+      .references(() => project.id)
+      .$type<ProjectId>(),
+    addedAt: instant().notNull().defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.outcomeId, table.teamId] }),
+    index("outcome_team_team").on(table.teamId, table.outcomeId),
+  ],
+);
+
+export const outcome = pgTable(
+  "outcome",
+  {
+    id: uuid().primaryKey().$type<OutcomeId>(),
+    name: text().notNull(),
+    description: text().notNull().default(""),
+    state: text().notNull().default("backlog").$type<OutcomeState>(),
+    leadTeamId: uuid().notNull().$type<ProjectId>(),
+    leadId: uuid()
+      .references(() => actor.id)
+      .$type<ActorId>(),
+    startOn: date({ mode: "string" }),
+    targetOn: date({ mode: "string" }),
+    archivedAt: instant(),
+    version: integer().notNull().default(1),
+    createdAt: instant().notNull().defaultNow(),
+    updatedAt: instant().notNull().defaultNow(),
+  },
+  (table) => [
+    check(
+      "outcome_name_length",
+      sql`length(btrim(${table.name})) BETWEEN 1 AND 255`,
+    ),
+    check(
+      "outcome_state",
+      sql`${table.state} IN (${literalList(OutcomeState.options)})`,
+    ),
+    check("outcome_dates", sql`${table.targetOn} >= ${table.startOn}`),
+    foreignKey({
+      name: "outcome_lead_team_takes_part",
+      columns: [table.id, table.leadTeamId],
+      foreignColumns: [outcomeTeam.outcomeId, outcomeTeam.teamId],
+    }),
+  ],
+);
+
 export const task = pgTable(
   "task",
   {
     id: uuidv7().primaryKey().$type<TaskId>(),
+    outcomeId: uuid().$type<OutcomeId>(),
     projectId: uuid()
       .notNull()
       .references(() => project.id)
@@ -1050,6 +1105,14 @@ export const task = pgTable(
     archivedAt: instant(),
   },
   (table) => [
+    foreignKey({
+      name: "task_outcome_team",
+      columns: [table.outcomeId, table.projectId],
+      foreignColumns: [outcomeTeam.outcomeId, outcomeTeam.teamId],
+    }),
+    index("task_outcome")
+      .on(table.outcomeId, table.projectId)
+      .where(sql`${table.outcomeId} IS NOT NULL`),
     unique("task_project_number").on(table.projectId, table.number),
     foreignKey({
       name: "task_place_in_alias",
