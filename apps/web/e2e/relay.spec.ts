@@ -76,10 +76,14 @@ test("an admin sets up a project, delegates a task with a note, and closes it af
   const newTask = ada.getByRole("dialog");
   await newTask.getByLabel("Title").fill("Write the launch notes");
   await newTask.getByLabel("Description").fill("Cover the relay trail.");
-  await newTask.getByLabel("Priority").selectOption({ label: "High" });
+  await newTask.getByRole("button", { name: "Priority: No priority" }).click();
+  await ada.getByRole("menuitem", { name: "High", exact: true }).click();
   await newTask
-    .getByLabel("Assignee")
-    .selectOption({ label: admin.displayName });
+    .getByRole("button", { name: "Assignee: No assignee", exact: true })
+    .click();
+  await ada
+    .getByRole("menuitem", { name: admin.displayName, exact: true })
+    .click();
   await newTask.getByRole("button", { name: "Create task" }).click();
   await expect(ada).toHaveURL(new RegExp(`/tasks/${project.key}-\\d+$`));
   const identifier = new URL(ada.url()).pathname.split("/").at(-1) ?? "";

@@ -12,6 +12,7 @@ import {
   updateProjectRoute,
 } from "@resolay/schema";
 import type { Client } from "@resolay/sdk";
+import { expectNoHorizontalScroll } from "./layout.ts";
 import { newReader, type Reader, workspace } from "./people.ts";
 import { signIn } from "./sign-in.ts";
 import { expect, type Locator, type Page, test } from "./test.ts";
@@ -65,6 +66,23 @@ function commandMenu(page: Page): Locator {
 
 function composer(page: Page): Locator {
   return page.getByRole("dialog", { name: "New task" });
+}
+
+function chip(page: Page, name: string | RegExp): Locator {
+  return composer(page).getByRole("button", { name, exact: true });
+}
+
+async function chooseProperty(page: Page, trigger: string, choice: string) {
+  await chip(page, trigger).click();
+  await page.getByRole("menuitem", { name: choice, exact: true }).click();
+}
+
+function nextCreation(page: Page) {
+  return page.waitForRequest(
+    (request) =>
+      request.method() === "POST" &&
+      new URL(request.url()).pathname === "/api/v1/tasks",
+  );
 }
 
 function activeOption(page: Page): Locator {
@@ -258,7 +276,7 @@ test.describe("while no service worker serves the editor's code from its cache",
   });
 });
 
-test("C opens New task in the project the page shows with the title focused, a board column starts it in that column's status, the project's default status applies otherwise, and the new task opens", async ({
+test("C opens New task in the project the page shows with the title focused, a board column sets its status, and using the project's default omits status from the request", async ({
   page,
 }) => {
   const { api } = await workspace();
@@ -274,9 +292,11 @@ test("C opens New task in the project the page shows with the title focused, a b
     garden.id,
   );
   await expect(dialog.getByRole("textbox", { name: "Title" })).toBeFocused();
-  await expect(dialog.getByLabel("Status", { exact: true })).toHaveValue("");
+  await expect(chip(page, "Status: Backlog")).toHaveText("Backlog");
+  await chooseProperty(page, "Status: Backlog", "Todo");
+  await chooseProperty(page, "Status: Todo", "Default (Backlog)");
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.keyboard.type("Water the ferns");
+  await dialog.getByRole("textbox", { name: "Title" }).fill("Water the ferns");
   const description = dialog.getByRole("textbox", { name: "Description" });
   await description.fill("Water slowly.");
   await description.press("ControlOrMeta+A");
@@ -285,27 +305,31 @@ test("C opens New task in the project the page shows with the title focused, a b
   await link.fill("https://example.test");
   await link.press("Enter");
   await description.press("ControlOrMeta+K");
-  const dialogBox = await dialog.boundingBox();
-  if (!dialogBox) throw new Error("Dialog has no bounds");
-  for (const element of [
-    link,
-    dialog.getByRole("button", { name: "Apply" }),
-    dialog.getByRole("button", { name: "Remove link" }),
-  ]) {
-    const box = await element.boundingBox();
-    if (!box) throw new Error("Control has no bounds");
-    expect(box.x).toBeGreaterThanOrEqual(dialogBox.x);
-    expect(box.y).toBeGreaterThanOrEqual(dialogBox.y);
-    expect(box.x + box.width).toBeLessThanOrEqual(
-      dialogBox.x + dialogBox.width,
-    );
-    expect(box.y + box.height).toBeLessThanOrEqual(
-      dialogBox.y + dialogBox.height,
-    );
-  }
+  await expect(async () => {
+    const dialogBox = await dialog.boundingBox();
+    if (!dialogBox) throw new Error("Dialog has no bounds");
+    for (const element of [
+      link,
+      dialog.getByRole("button", { name: "Apply" }),
+      dialog.getByRole("button", { name: "Remove link" }),
+    ]) {
+      const box = await element.boundingBox();
+      if (!box) throw new Error("Control has no bounds");
+      expect(box.x).toBeGreaterThanOrEqual(dialogBox.x);
+      expect(box.y).toBeGreaterThanOrEqual(dialogBox.y);
+      expect(box.x + box.width).toBeLessThanOrEqual(
+        dialogBox.x + dialogBox.width,
+      );
+      expect(box.y + box.height).toBeLessThanOrEqual(
+        dialogBox.y + dialogBox.height,
+      );
+    }
+  }).toPass({ timeout: 5_000 });
   await dialog.getByRole("button", { name: "Remove link" }).click();
   await page.setViewportSize({ width: 1280, height: 720 });
+  const defaultCreation = nextCreation(page);
   await description.press("ControlOrMeta+Enter");
+  expect((await defaultCreation).postDataJSON()).not.toHaveProperty("statusId");
   await expect(page).toHaveURL(new RegExp(`/tasks/${garden.key}-\\d+$`));
   await expect(
     page.getByRole("heading", { name: "Water the ferns" }),
@@ -319,12 +343,14 @@ test("C opens New task in the project the page shows with the title focused, a b
 
   await visit(page, `/projects/${garden.key}?view=board`);
   await page.getByRole("button", { name: "New task in In Progress" }).click();
-  await expect(dialog.getByLabel("Status", { exact: true })).toHaveValue(/.+/);
-  await expect(
-    dialog.getByLabel("Status", { exact: true }).locator("option:checked"),
-  ).toHaveText("In Progress");
+  await expect(chip(page, "Status: In Progress")).toHaveText("In Progress");
   await page.keyboard.type("Prune the roses");
+  const columnCreation = nextCreation(page);
   await page.keyboard.press("Enter");
+  expect((await columnCreation).postDataJSON()).toHaveProperty(
+    "statusId",
+    expect.any(String),
+  );
   await expect(
     page.getByRole("heading", { name: "Prune the roses" }),
   ).toBeVisible();
@@ -354,7 +380,7 @@ test("C opens New task in the project the page shows with the title focused, a b
   ).toBeVisible();
 });
 
-test("a refused creation keeps everything typed and says why at the field, a second click while it is sent creates one task, closing keeps the draft until Discard, and signing out forgets it", async ({
+test("a refused creation keeps text and chip values and focuses the invalid chip, a second click while sending creates one task, dismissal keeps the draft until Discard, and signing out forgets it", async ({
   page,
 }) => {
   const { api } = await workspace();
@@ -369,14 +395,16 @@ test("a refused creation keeps everything typed and says why at the field, a sec
   await dialog.getByRole("textbox", { name: "Title" }).fill("Fix the gate");
   await dialog.getByRole("textbox", { name: "Description" }).click();
   await page.keyboard.type("The latch sticks.");
-  await dialog.getByLabel("Priority").selectOption({ label: "High" });
-  const assignee = dialog.getByLabel("Assignee");
-  await assignee.selectOption({ label: helper.user.displayName });
+  await chooseProperty(page, "Status: Backlog", "Todo");
+  await chooseProperty(page, "Priority: No priority", "High");
+  await chooseProperty(page, "Assignee: No assignee", helper.user.displayName);
+  const assignee = chip(page, `Assignee: ${helper.user.displayName}`);
   await api.request(removeProjectMemberRoute, {
     params: { key: garden.key, actorId: helper.user.id },
   });
   await dialog.getByRole("button", { name: "Create task" }).click();
   await expect(assignee).toHaveAttribute("aria-invalid", "true");
+  await expect(assignee).toHaveAccessibleDescription(/.+/);
   await expect(assignee).toBeFocused();
   await expect(dialog.getByRole("textbox", { name: "Title" })).toHaveValue(
     "Fix the gate",
@@ -384,9 +412,14 @@ test("a refused creation keeps everything typed and says why at the field, a sec
   await expect(dialog.getByRole("textbox", { name: "Description" })).toHaveText(
     "The latch sticks.",
   );
-  await expect(dialog.getByLabel("Priority")).toHaveValue("2");
+  await expect(chip(page, "Status: Todo")).toBeVisible();
+  await expect(chip(page, "Priority: High")).toBeVisible();
 
-  await assignee.selectOption({ label: "No assignee" });
+  await chooseProperty(
+    page,
+    `Assignee: ${helper.user.displayName}`,
+    "No assignee",
+  );
   const creations: string[] = [];
   page.on("request", (request) => {
     if (
@@ -396,15 +429,21 @@ test("a refused creation keeps everything typed and says why at the field, a sec
       creations.push(request.url());
     }
   });
+  const sending = Promise.withResolvers<void>();
   await page.route("**/api/v1/tasks", async (route) => {
-    await new Promise((resolve) => setTimeout(resolve, 500));
+    if (route.request().method() === "POST") await sending.promise;
     await route.fallback();
   });
   const create = dialog.getByRole("button", { name: "Create task" });
-  await create.click();
-  await create.click({ force: true });
-  await page.keyboard.press("Escape");
-  await expect(dialog.getByRole("button", { name: "Cancel" })).toBeDisabled();
+  try {
+    await create.click();
+    await expect(create).toBeDisabled();
+    await create.click({ force: true });
+    await page.keyboard.press("Escape");
+    await expect(dialog.getByRole("button", { name: "Cancel" })).toBeDisabled();
+  } finally {
+    sending.resolve();
+  }
   await expect(
     page.getByRole("heading", { name: "Fix the gate" }),
   ).toBeVisible();
@@ -418,12 +457,20 @@ test("a refused creation keeps everything typed and says why at the field, a sec
   await visit(page, `/projects/${garden.key}`);
   await page.keyboard.press("c");
   await page.keyboard.type("Paint the shed");
+  await chooseProperty(page, "Status: Backlog", "In Progress");
+  await chooseProperty(page, "Priority: No priority", "Medium");
+  await chooseProperty(page, "Assignee: No assignee", reader.user.displayName);
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
   await page.keyboard.press("c");
   await expect(dialog.getByRole("textbox", { name: "Title" })).toHaveValue(
     "Paint the shed",
   );
+  await expect(chip(page, "Status: In Progress")).toBeVisible();
+  await expect(chip(page, "Priority: Medium")).toBeVisible();
+  await expect(
+    chip(page, `Assignee: ${reader.user.displayName}`),
+  ).toBeVisible();
   await dialog.getByRole("button", { name: "Cancel" }).click();
   await page.getByRole("button", { name: "Create new task" }).click();
   await expect(dialog.getByRole("textbox", { name: "Title" })).toHaveValue(
@@ -434,6 +481,9 @@ test("a refused creation keeps everything typed and says why at the field, a sec
   await expect(dialog).toHaveCount(0);
   await page.keyboard.press("c");
   await expect(dialog.getByRole("textbox", { name: "Title" })).toHaveValue("");
+  await expect(chip(page, "Status: Backlog")).toBeEnabled();
+  await expect(chip(page, "Priority: No priority")).toBeEnabled();
+  await expect(chip(page, "Assignee: No assignee")).toBeEnabled();
 
   await page.keyboard.type("Forget me");
   await page.keyboard.press("Escape");
@@ -467,29 +517,50 @@ test("changing the project clears a status and an assignee the new project does 
   expect(projectNames).toContain(garden.name);
   expect(projectNames).toContain(orchard.name);
   expect(projectNames).not.toContain(hidden.name);
-  const assignee = dialog.getByLabel("Assignee");
-  await expect(assignee.locator("option")).toContainText([
-    "No assignee",
-    gardener.user.displayName,
-  ]);
   await dialog.getByRole("textbox", { name: "Title" }).fill("Pick apples");
-  await assignee.selectOption({ label: gardener.user.displayName });
+  await expect(chip(page, "Status: Todo")).toBeEnabled();
+  await chooseProperty(page, "Priority: No priority", "High");
+  const unassigned = chip(page, "Assignee: No assignee");
+  const menu = page.getByRole("menu");
+  await unassigned.click();
+  await expect(
+    menu.getByRole("menuitem", { name: "No assignee", exact: true }),
+  ).toBeVisible();
+  await menu
+    .getByRole("menuitem", { name: gardener.user.displayName, exact: true })
+    .click();
+  await expect(
+    chip(page, `Assignee: ${gardener.user.displayName}`),
+  ).toBeVisible();
 
   await projectField.selectOption({ label: orchard.name });
-  await expect(dialog.getByLabel("Status", { exact: true })).toHaveValue("");
-  await expect(assignee).toHaveValue("");
-  await expect(assignee.locator("option")).not.toContainText([
-    gardener.user.displayName,
-  ]);
+  await expect(chip(page, "Status: Backlog")).toBeEnabled();
+  await expect(chip(page, "Priority: High")).toBeVisible();
   await expect(dialog.getByRole("textbox", { name: "Title" })).toHaveValue(
     "Pick apples",
   );
-
-  await assignee.selectOption({ label: reader.user.displayName });
+  await unassigned.click();
+  await expect(menu).toBeVisible();
+  await expect(
+    menu.getByRole("menuitem", {
+      name: gardener.user.displayName,
+      exact: true,
+    }),
+  ).toHaveCount(0);
+  await menu
+    .getByRole("menuitem", { name: reader.user.displayName, exact: true })
+    .click();
   await projectField.selectOption({ label: garden.name });
-  await expect(assignee.locator("option:checked")).toHaveText(
-    reader.user.displayName,
-  );
+  await expect(projectField).toHaveValue(garden.id);
+  await expect(
+    chip(page, `Assignee: ${reader.user.displayName}`),
+  ).toBeEnabled();
+  const creation = nextCreation(page);
+  await dialog.getByRole("button", { name: "Create task" }).click();
+  expect((await creation).postDataJSON()).not.toHaveProperty("statusId");
+  await expect(
+    page.getByRole("heading", { name: "Pick apples", exact: true }),
+  ).toBeVisible();
 });
 
 test("the command menu finds tasks by title and by current or earlier identifier, shows at most ten, never a task of a project the person cannot see, says when nothing matches, and shows an error instead of results when the search fails", async ({
@@ -736,6 +807,62 @@ test("single-key shortcuts turn off and on from the command menu and stay so aft
   await blur(page);
   await page.keyboard.press("c");
   await expect(composer(page)).toBeVisible();
+});
+
+test("the three New task property chips share a row below Description at 1440 pixels and wrap without horizontal scrolling at 390 pixels", async ({
+  page,
+}) => {
+  const { api } = await workspace();
+  const garden = await newProject(api, "Garden");
+  const reader = await newReader(api, garden);
+  await signIn(page, reader.credentials);
+  await visit(page, `/projects/${garden.key}`);
+  await page.getByRole("button", { name: "New task", exact: true }).click();
+
+  const dialog = composer(page);
+  const description = dialog.getByRole("textbox", { name: "Description" });
+  const chips = [
+    { name: "Status: Backlog", text: "Backlog" },
+    { name: "Priority: No priority", text: "No priority" },
+    { name: "Assignee: No assignee", text: "Assignee" },
+  ];
+  for (const { name, text } of chips) {
+    await expect(chip(page, name)).toHaveText(text);
+    await expect(chip(page, name).locator("svg")).toBeVisible();
+  }
+
+  for (const { width, height, rows } of [
+    { width: 1440, height: 900, rows: 1 },
+    { width: 390, height: 844, rows: 2 },
+  ]) {
+    await page.setViewportSize({ width, height });
+    await expectNoHorizontalScroll(page);
+    await expect(async () => {
+      const bounds = await dialog.boundingBox();
+      const editor = await description.boundingBox();
+      if (bounds === null || editor === null)
+        throw new Error("Composer is laid out");
+      const positions = new Set<number>();
+      for (const { name } of chips) {
+        const box = await chip(page, name).boundingBox();
+        if (box === null) throw new Error(`${name} is laid out`);
+        positions.add(box.y);
+        expect(box.y).toBeGreaterThanOrEqual(editor.y + editor.height);
+        expect(box.x).toBeGreaterThanOrEqual(bounds.x);
+        expect(box.x + box.width).toBeLessThanOrEqual(bounds.x + bounds.width);
+        expect(box.width).toBeGreaterThanOrEqual(24);
+        expect(box.height).toBeGreaterThanOrEqual(24);
+      }
+      expect(positions.size).toBe(rows);
+      expect(
+        await dialog.evaluate((element) =>
+          [element, ...element.querySelectorAll("form, form > div")].every(
+            (region) => region.scrollWidth <= region.clientWidth,
+          ),
+        ),
+      ).toBe(true);
+    }).toPass({ timeout: 5_000 });
+  }
 });
 
 test("below 768 pixels the header keeps the command menu and create buttons, and neither dialog makes the page scroll sideways", async ({

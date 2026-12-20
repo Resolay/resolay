@@ -337,7 +337,9 @@ async function openComposer(page: Page, world: World) {
     composer.getByRole("textbox", { name: "Description" }),
   ).toBeEditable();
   for (const field of ["Status", "Priority", "Assignee"]) {
-    await expect(composer.getByLabel(field, { exact: true })).toBeEnabled();
+    await expect(
+      composer.getByRole("button", { name: new RegExp(`^${field}: `) }),
+    ).toBeEnabled();
   }
   return composer;
 }

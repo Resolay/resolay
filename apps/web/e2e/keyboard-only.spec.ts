@@ -2,7 +2,9 @@ import { randomBytes } from "node:crypto";
 import {
   createProjectRoute,
   createTaskRoute,
+  getTaskRoute,
   listNotificationsRoute,
+  listStatusesRoute,
   type Project,
 } from "@resolay/schema";
 import type { Client } from "@resolay/sdk";
@@ -497,7 +499,7 @@ test("below 1024 pixels Tab reaches a task's Properties toggle, Enter opens the 
   await keys.expectFocusOn(toggle);
 });
 
-test("C on a focused row opens New task with the title focused, Tab moves through Description, Status, Priority, Assignee, Discard, Cancel and Create task, and Enter on Create task creates the task, opens it and focuses its title", async ({
+test("C opens New task with the title focused, Tab reaches Description and the property chips in order, Escape returns to each chip, and keyboard selections are saved when Create task opens the task with its title focused", async ({
   openByKeyboard,
 }) => {
   const { project, driller } = await drillProject();
@@ -512,17 +514,46 @@ test("C on a focused row opens New task with the title focused, Tab moves throug
   await keys.press("c");
   const composer = keys.screen.getByRole("dialog", { name: "New task" });
   await keys.expectFocusOn(composer.getByRole("textbox", { name: "Title" }));
-  await expect(composer.getByLabel("Status", { exact: true })).toBeEnabled();
-  await expect(
-    composer.getByRole("textbox", { name: "Description" }),
-  ).toBeVisible();
+  const chip = (name: string) =>
+    composer.getByRole("button", { name, exact: true });
+  await expect(chip("Status: Backlog")).toBeEnabled();
+  const description = composer.getByRole("textbox", { name: "Description" });
+  await expect(description).toBeVisible();
   const title = `Label the seed trays ${suffix()}`;
   await keys.type(title);
+  await keys.tabThrough([description]);
+  const menu = keys.screen.getByRole("menu");
+  for (const { before, choice, after } of [
+    { before: "Status: Backlog", choice: "Todo", after: "Status: Todo" },
+    {
+      before: "Priority: No priority",
+      choice: "High",
+      after: "Priority: High",
+    },
+    {
+      before: "Assignee: No assignee",
+      choice: driller.user.displayName,
+      after: `Assignee: ${driller.user.displayName}`,
+    },
+  ]) {
+    const trigger = chip(before);
+    await keys.tabThrough([trigger]);
+    await keys.press("Enter");
+    await expect(menu).toBeVisible();
+    await keys.press("Escape");
+    await expect(menu).toHaveCount(0);
+    await keys.expectFocusOn(trigger);
+
+    await keys.press("Enter");
+    await keys.stepTo(
+      "ArrowDown",
+      menu.getByRole("menuitem", { name: choice, exact: true }),
+    );
+    await keys.press("Enter");
+    await expect(menu).toHaveCount(0);
+    await keys.expectFocusOn(chip(after));
+  }
   await keys.tabThrough([
-    composer.getByRole("textbox", { name: "Description" }),
-    composer.getByLabel("Status", { exact: true }),
-    composer.getByLabel("Priority", { exact: true }),
-    composer.getByLabel("Assignee", { exact: true }),
     composer.getByRole("button", { name: "Discard" }),
     composer.getByRole("button", { name: "Cancel" }),
     composer.getByRole("button", { name: "Create task" }),
@@ -532,6 +563,16 @@ test("C on a focused row opens New task with the title focused, Tab moves throug
   await keys.expectFocusOn(
     keys.screen.getByRole("heading", { level: 1, name: title, exact: true }),
   );
+  const { data: statuses } = await driller.api.request(listStatusesRoute, {
+    params: { key: project.key },
+  });
+  const task = await driller.api.request(getTaskRoute, {
+    params: { ref: `${project.key}-2` },
+  });
+  expect(statuses.find((status) => status.id === task.statusId)?.name).toBe(
+    "Todo",
+  );
+  expect(task).toMatchObject({ priority: 2, assigneeId: driller.user.id });
 });
 
 test("in New task Tab and Shift+Tab cycle inside the dialog; Escape closes it onto the row it was opened from, C brings back the typed title, and Discard by keyboard forgets it", async ({
@@ -544,7 +585,9 @@ test("in New task Tab and Shift+Tab cycle inside the dialog; Escape closes it on
   const composer = keys.screen.getByRole("dialog", { name: "New task" });
   const title = composer.getByRole("textbox", { name: "Title" });
   await keys.expectFocusOn(title);
-  await expect(composer.getByLabel("Status", { exact: true })).toBeEnabled();
+  await expect(
+    composer.getByRole("button", { name: /^Status: / }),
+  ).toBeEnabled();
   await expect(
     composer.getByRole("textbox", { name: "Description" }),
   ).toBeVisible();

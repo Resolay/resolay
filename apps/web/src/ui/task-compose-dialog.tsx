@@ -2,12 +2,10 @@ import {
   type ActorId,
   type CreateTask,
   createTaskRoute,
-  type Priority,
   type Project,
   type ProjectId,
   type ProjectMember,
   type Status,
-  type StatusId,
 } from "@resolay/schema";
 import {
   type QueryClient,
@@ -17,6 +15,7 @@ import {
 } from "@tanstack/react-query";
 import {
   type FormEvent,
+  type ReactNode,
   Suspense,
   useEffect,
   useId,
@@ -49,10 +48,12 @@ import {
 } from "../compose-draft.ts";
 import { Button } from "./button.tsx";
 import { DialogClose, DialogContent } from "./dialog.tsx";
-import { MarkdownField, SelectField } from "./fields.tsx";
+import { MarkdownField } from "./fields.tsx";
 import { ErrorAlert } from "./form-alert.tsx";
 import { useMentionSource } from "./markdown.tsx";
-import { priorities } from "./priority.tsx";
+import { Menu, MenuContent, MenuItem, MenuTrigger } from "./menu.tsx";
+import { PriorityIcon, priorities, priorityOf } from "./priority.tsx";
+import { StatusDot } from "./status-dot.tsx";
 import { TextField } from "./text-field.tsx";
 
 function activeMemberIds(members: readonly ProjectMember[]): Set<ActorId> {
@@ -113,7 +114,7 @@ export function TaskComposeDialog({
     formRef.current
       ?.closest('[role="dialog"]')
       ?.querySelector<HTMLElement>(
-        `[data-field="${field}"] :is(input, select, [role="textbox"])`,
+        `[data-field="${field}"] :is(input, select, [role="textbox"]), [data-field="${field}"] > button`,
       )
       ?.focus();
   }
@@ -279,7 +280,7 @@ export function TaskComposeDialog({
               error={problems.title}
             />
           </div>
-          <div data-field="description">
+          <div data-field="description" ref={revealDescriptionOnFocus}>
             <Suspense fallback={<div className="min-h-24" />}>
               {project === null ? (
                 <DescriptionEditor
@@ -342,6 +343,26 @@ export function TaskComposeDialog({
       </form>
     </DialogContent>
   );
+}
+
+function revealDescriptionOnFocus(field: HTMLDivElement | null) {
+  if (field === null) return;
+  const scroller = field.parentElement;
+  if (scroller === null) return;
+
+  const reveal = (event: FocusEvent) => {
+    const editor = event.target;
+    if (
+      editor instanceof HTMLElement &&
+      editor.getAttribute("role") === "textbox" &&
+      editor.offsetHeight <= scroller.clientHeight
+    ) {
+      editor.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
+  };
+
+  field.addEventListener("focusin", reveal);
+  return () => field.removeEventListener("focusin", reveal);
 }
 
 const noMentions = {
@@ -418,75 +439,153 @@ function PropertyRow({
   edit: Edit;
 }) {
   const fallback = defaultStatusOf(statuses);
+  const status =
+    draft.statusId === null
+      ? fallback
+      : statuses.find((each) => each.id === draft.statusId);
   const active = members.filter(({ actor }) => actor.deactivatedAt === null);
+  const assignee = members.find(({ actor }) => actor.id === draft.assigneeId)
+    ?.actor.displayName;
   return (
-    <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-      <div data-field="statusId">
-        <SelectField
-          label="Status"
-          value={draft.statusId ?? ""}
-          disabled={statuses.length === 0}
-          error={problems.statusId}
-          onChange={(event) =>
-            edit({
-              statusId:
-                event.target.value === ""
-                  ? null
-                  : (event.target.value as StatusId),
-            })
-          }
-        >
-          <option value="">
+    <div className="flex min-w-0 flex-wrap items-start gap-2">
+      <PropertyChip
+        field="statusId"
+        label="Status"
+        value={status?.name ?? "Default"}
+        icon={<StatusDot status={status ?? undefined} />}
+        disabled={statuses.length === 0}
+        error={problems.statusId}
+      >
+        <MenuItem onSelect={() => edit({ statusId: null })}>
+          <StatusDot status={fallback ?? undefined} />
+          <span className="truncate">
             {fallback === null ? "Default" : `Default (${fallback.name})`}
-          </option>
-          {[...statuses]
-            .sort((a, b) => a.position - b.position)
-            .map((status) => (
-              <option key={status.id} value={status.id}>
-                {status.name}
-              </option>
-            ))}
-        </SelectField>
-      </div>
-      <div data-field="priority">
-        <SelectField
-          label="Priority"
-          value={String(draft.priority)}
-          error={problems.priority}
-          onChange={(event) =>
-            edit({ priority: Number(event.target.value) as Priority })
-          }
-        >
-          {priorities.map((priority) => (
-            <option key={priority.value} value={priority.value}>
-              {priority.label}
-            </option>
+          </span>
+        </MenuItem>
+        {[...statuses]
+          .sort((a, b) => a.position - b.position)
+          .map((choice) => (
+            <MenuItem
+              key={choice.id}
+              onSelect={() => edit({ statusId: choice.id })}
+            >
+              <StatusDot status={choice} />
+              <span className="truncate">{choice.name}</span>
+            </MenuItem>
           ))}
-        </SelectField>
-      </div>
-      <div data-field="assigneeId">
-        <SelectField
-          label="Assignee"
-          value={draft.assigneeId ?? ""}
-          disabled={members.length === 0}
-          error={problems.assigneeId}
-          onChange={(event) =>
-            edit({
-              assigneeId:
-                event.target.value === ""
-                  ? null
-                  : (event.target.value as ActorId),
-            })
-          }
+      </PropertyChip>
+      <PropertyChip
+        field="priority"
+        label="Priority"
+        value={priorityOf(draft.priority).label}
+        icon={<PriorityIcon priority={draft.priority} decorative />}
+        error={problems.priority}
+      >
+        {priorities.map((choice) => (
+          <MenuItem
+            key={choice.value}
+            onSelect={() => edit({ priority: choice.value })}
+          >
+            <PriorityIcon priority={choice.value} decorative />
+            {choice.label}
+          </MenuItem>
+        ))}
+      </PropertyChip>
+      <PropertyChip
+        field="assigneeId"
+        label="Assignee"
+        value={assignee ?? "No assignee"}
+        text={assignee ?? "Assignee"}
+        icon={
+          <svg
+            viewBox="0 0 16 16"
+            aria-hidden
+            className="size-4 shrink-0 text-ink-muted"
+          >
+            <circle
+              cx="8"
+              cy="5"
+              r="2.5"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.5"
+            />
+            <path
+              d="M3 13a5 5 0 0 1 10 0"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.5"
+              strokeLinecap="round"
+            />
+          </svg>
+        }
+        disabled={members.length === 0}
+        error={problems.assigneeId}
+      >
+        <MenuItem onSelect={() => edit({ assigneeId: null })}>
+          No assignee
+        </MenuItem>
+        {active.map(({ actor }) => (
+          <MenuItem
+            key={actor.id}
+            onSelect={() => edit({ assigneeId: actor.id })}
+          >
+            <span className="truncate">{actor.displayName}</span>
+          </MenuItem>
+        ))}
+      </PropertyChip>
+    </div>
+  );
+}
+
+function PropertyChip({
+  field,
+  label,
+  value,
+  text = value,
+  icon,
+  disabled,
+  error,
+  children,
+}: {
+  field: "statusId" | "priority" | "assigneeId";
+  label: string;
+  value: string;
+  text?: string;
+  icon: ReactNode;
+  disabled?: boolean;
+  error: string | undefined;
+  children: ReactNode;
+}) {
+  const messageId = useId();
+  return (
+    <div
+      data-field={field}
+      className="grid min-w-0 max-w-full justify-items-start gap-1.5"
+    >
+      <Menu>
+        <MenuTrigger
+          disabled={disabled}
+          aria-label={`${label}: ${value}`}
+          aria-invalid={error === undefined ? undefined : true}
+          aria-describedby={error === undefined ? undefined : messageId}
+          className="flex h-7 min-w-26 max-w-full items-center gap-2 rounded-md border border-field-boundary bg-surface px-2 text-[13px] text-ink hover:bg-hover disabled:opacity-50 aria-invalid:border-danger sm:max-w-48"
         >
-          <option value="">No assignee</option>
-          {active.map(({ actor }) => (
-            <option key={actor.id} value={actor.id}>
-              {actor.displayName}
-            </option>
-          ))}
-        </SelectField>
-      </div>
+          {icon}
+          <span className="truncate">{text}</span>
+        </MenuTrigger>
+        <MenuContent
+          align="start"
+          className="max-w-(--radix-dropdown-menu-content-available-width)"
+        >
+          {children}
+        </MenuContent>
+      </Menu>
+      {error === undefined ? null : (
+        <p id={messageId} className="text-xs text-danger">
+          {error}
+        </p>
+      )}
     </div>
   );
 }

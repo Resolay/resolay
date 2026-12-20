@@ -655,6 +655,14 @@ function uncoveredWhole(element: Element): string | null {
   return null;
 }
 
+const composerDraftLines = [
+  "Step 1: check the hero images",
+  "Step 2: compress them",
+  "Step 3: compare the page weight",
+  "Step 4: review the new images",
+  "Step 5: record the result",
+];
+
 test("at 200% zoom of a 1280x800 window, Tab through a New task draft long enough to scroll shows each focused field and the title error whole and uncovered, and the footer stays in view and in place", async ({
   browser,
 }) => {
@@ -673,14 +681,15 @@ test("at 200% zoom of a 1280x800 window, Tab through a New task draft long enoug
       const create = dialog.getByRole("button", { name: "Create task" });
       await expect(title).toBeFocused();
       await expect(description).toBeVisible();
-      await expect(dialog.getByLabel("Status", { exact: true })).toBeEnabled();
+      await expect(
+        dialog.getByRole("button", { name: /^Status: / }),
+      ).toBeEnabled();
       await page.keyboard.press("Tab");
       await expect(description).toBeFocused();
-      await page.keyboard.type("Step 1: check the hero images");
-      await page.keyboard.press("Enter");
-      await page.keyboard.type("Step 2: compress them");
-      await page.keyboard.press("Enter");
-      await page.keyboard.type("Step 3: compare the page weight");
+      for (const [index, line] of composerDraftLines.entries()) {
+        if (index > 0) await page.keyboard.press("Enter");
+        await page.keyboard.type(line);
+      }
       await expect
         .poll(
           () =>
@@ -723,9 +732,9 @@ test("at 200% zoom of a 1280x800 window, Tab through a New task draft long enoug
       await expectShownAboveTheFooter(title);
       for (const field of [
         description,
-        dialog.getByLabel("Status", { exact: true }),
-        dialog.getByLabel("Priority", { exact: true }),
-        dialog.getByLabel("Assignee", { exact: true }),
+        dialog.getByRole("button", { name: /^Status: / }),
+        dialog.getByRole("button", { name: /^Priority: / }),
+        dialog.getByRole("button", { name: /^Assignee: / }),
         ...footer,
       ]) {
         await page.keyboard.press("Tab");
@@ -756,7 +765,9 @@ test("at 200% zoom of a 1280x800 window, when the server fails to create a New t
       const title = dialog.getByRole("textbox", { name: "Title" });
       const description = dialog.getByRole("textbox", { name: "Description" });
       await expect(title).toBeFocused();
-      await expect(dialog.getByLabel("Status", { exact: true })).toBeEnabled();
+      await expect(
+        dialog.getByRole("button", { name: /^Status: / }),
+      ).toBeEnabled();
       let attempts = 0;
       await page.context().route("**/api/v1/tasks", (route) => {
         if (route.request().method() !== "POST") return route.fallback();
@@ -772,15 +783,10 @@ test("at 200% zoom of a 1280x800 window, when the server fails to create a New t
         });
       });
       const typedTitle = "Plan the image cutover";
-      const lines = [
-        "Step 1: check the hero images",
-        "Step 2: compress them",
-        "Step 3: compare the page weight",
-      ];
       await page.keyboard.type(typedTitle);
       await page.keyboard.press("Tab");
       await expect(description).toBeFocused();
-      for (const [index, line] of lines.entries()) {
+      for (const [index, line] of composerDraftLines.entries()) {
         if (index > 0) await page.keyboard.press("Enter");
         await page.keyboard.type(line);
       }
@@ -821,7 +827,9 @@ test("at 200% zoom of a 1280x800 window, when the server fails to create a New t
         }
       }).toPass();
       await expect(title).toHaveValue(typedTitle);
-      for (const line of lines) await expect(description).toContainText(line);
+      for (const line of composerDraftLines) {
+        await expect(description).toContainText(line);
+      }
     },
   );
 });
