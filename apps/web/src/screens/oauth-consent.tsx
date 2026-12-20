@@ -118,7 +118,7 @@ function AccessChoice({ access, chosen }: { access: Access; chosen: boolean }) {
   const { label, hint: text } = accessChoices[access];
   return (
     <div className="grid gap-0.5">
-      <label className="flex items-center gap-2 text-[13px]">
+      <label className="control-target flex items-center gap-2 text-[13px]">
         <input
           type="radio"
           name="access"

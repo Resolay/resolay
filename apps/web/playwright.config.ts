@@ -6,7 +6,8 @@ const firstRun = /first-run\.spec\.ts$/;
 const onEveryBrowser = /\/(inbox|push|offline)\.spec\.ts$/;
 const notificationsDenied = 2;
 
-const acceptance = /(accessibility|acceptance-layout|keyboard-only)\.spec\.ts$/;
+const acceptance =
+  /(accessibility|acceptance-layout|control-targets|keyboard-only)\.spec\.ts$/;
 
 const captures = /captures\.spec\.ts$/;
 

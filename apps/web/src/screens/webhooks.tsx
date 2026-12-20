@@ -366,7 +366,7 @@ function CheckboxGroup({
         {options.map((option) => (
           <label
             key={option.value}
-            className="flex min-w-0 items-baseline gap-2 text-[13px]"
+            className="control-target flex items-baseline gap-2 text-[13px]"
           >
             <input
               type="checkbox"

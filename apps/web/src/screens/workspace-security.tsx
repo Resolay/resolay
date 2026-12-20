@@ -132,7 +132,7 @@ function LoginMethods() {
   return (
     <Section title="Login methods">
       <div className="grid gap-1">
-        <label className="flex items-center gap-2 text-[13px] font-medium">
+        <label className="control-target flex items-center gap-2 text-[13px] font-medium">
           <input
             type="checkbox"
             role="switch"
@@ -678,7 +678,7 @@ function CheckboxField({
   const hintId = useId();
   return (
     <div className="grid gap-1">
-      <label className="flex items-center gap-2 text-[13px] font-medium">
+      <label className="control-target flex items-center gap-2 text-[13px] font-medium">
         <input
           type="checkbox"
           name={name}

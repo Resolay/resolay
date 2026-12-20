@@ -171,7 +171,7 @@ export function InboxScreen() {
       <div className="flex items-baseline gap-2 px-2">
         <h1 className="text-base font-semibold">Inbox</h1>
         <span className="text-ink-muted">{items.length}</span>
-        <label className="ml-auto flex min-h-6 items-center gap-2 text-[13px] text-ink-muted">
+        <label className="control-target ml-auto flex items-center gap-2 text-[13px] text-ink-muted">
           <input
             type="checkbox"
             checked={showSnoozed}

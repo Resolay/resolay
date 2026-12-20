@@ -76,6 +76,10 @@
   }
 }
 
+@utility control-target {
+  @apply min-h-6 min-w-6;
+}
+
 @layer components {
   .markdown {
     @apply leading-relaxed break-words;
@@ -112,8 +116,8 @@
     @apply -ml-5 flex list-none items-start gap-2;
   }
 
-  .markdown li[data-checked] > input {
-    @apply mt-1 shrink-0;
+  .markdown li[data-checked] > label {
+    @apply control-target grid shrink-0 place-items-center;
   }
 
   .markdown li[data-checked="true"] > div {

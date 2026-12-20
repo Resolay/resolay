@@ -355,7 +355,7 @@ function NewKey() {
             Permissions
           </legend>
           <div className="grid gap-0.5">
-            <label className="flex min-h-6 items-center gap-2 text-[13px]">
+            <label className="control-target flex items-center gap-2 text-[13px]">
               <input
                 type="radio"
                 name="access"
@@ -371,7 +371,7 @@ function NewKey() {
               Access to all the data your account can access.
             </p>
           </div>
-          <label className="flex min-h-6 items-center gap-2 text-[13px]">
+          <label className="control-target flex items-center gap-2 text-[13px]">
             <input
               type="radio"
               name="access"
@@ -386,7 +386,7 @@ function NewKey() {
             {offered.map((scope) => (
               <label
                 key={scope}
-                className="flex min-h-6 items-center gap-2 text-[13px] has-disabled:text-ink-faint"
+                className="control-target flex items-center gap-2 text-[13px] has-disabled:text-ink-faint"
               >
                 <input
                   type="checkbox"

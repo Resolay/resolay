@@ -51,7 +51,7 @@ export function NotificationsScreen() {
           })
         }
         createField={
-          <label className="flex items-center gap-2 text-[13px]">
+          <label className="control-target flex items-center gap-2 text-[13px]">
             <input type="checkbox" name="mentions" defaultChecked />
             Also post comments that mention me
           </label>
@@ -120,7 +120,7 @@ function ChannelPreferences() {
                       },
                     })
                   }
-                  className="inline-flex items-center gap-2 rounded-md px-1 font-medium"
+                  className="control-target inline-flex items-center gap-2 rounded-md px-1 font-medium"
                 >
                   {channel.label}
                   <SwitchTrack on={channelOn[channel.key]} />

@@ -114,17 +114,19 @@ const checklistItem: NodeViewConstructor = (initial, view, getPos) => {
     };
   }
   let node: Node = initial;
+  const target = document.createElement("label");
+  target.contentEditable = "false";
   const box = document.createElement("input");
   box.type = "checkbox";
-  box.contentEditable = "false";
   box.setAttribute("aria-label", "Done");
+  target.append(box);
   const content = document.createElement("div");
   const show = () => {
     box.checked = node.attrs.checked;
     dom.dataset.checked = String(node.attrs.checked);
   };
   show();
-  box.addEventListener("mousedown", (event) => event.preventDefault());
+  target.addEventListener("mousedown", (event) => event.preventDefault());
   box.addEventListener("click", () => {
     const pos = getPos();
     if (pos === undefined) return;
@@ -134,7 +136,7 @@ const checklistItem: NodeViewConstructor = (initial, view, getPos) => {
       }),
     );
   });
-  dom.append(box, content);
+  dom.append(target, content);
   return {
     dom,
     contentDOM: content,
@@ -144,7 +146,7 @@ const checklistItem: NodeViewConstructor = (initial, view, getPos) => {
       show();
       return true;
     },
-    stopEvent: (event) => event.target === box,
+    stopEvent: (event) => event.target === target || event.target === box,
     ignoreMutation: (mutation) =>
       mutation.target === box ||
       (mutation.type === "attributes" && mutation.target === dom),

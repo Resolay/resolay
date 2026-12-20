@@ -78,8 +78,14 @@ describe("rendering", () => {
     "never emits raw HTML, a script URL, or an image: %s",
     (_, source) => {
       const markup = html(source);
+      const withoutChecklistLabels = markup.replaceAll(
+        /<label>(<input type="checkbox" aria-label="Done" disabled=""(?: checked="")?\/>)<\/label>/g,
+        "$1",
+      );
       expect(
-        tagsOf(markup).filter((tag) => !allowedTags.has(tag ?? "")),
+        tagsOf(withoutChecklistLabels).filter(
+          (tag) => !allowedTags.has(tag ?? ""),
+        ),
       ).toEqual([]);
       expect(markup).not.toMatch(/<img/i);
       const tags = markup.match(/<[a-zA-Z][^>]*>/g) ?? [];
@@ -134,15 +140,18 @@ describe("rendering", () => {
     );
   });
 
-  test("raw HTML renders as text", () => {
+  test("raw HTML, including labels, renders as text", () => {
     expect(html("<b>bold</b>")).toBe(
       "<div><p>&lt;b&gt;bold&lt;/b&gt;</p></div>",
     );
+    expect(html("<label>Done</label>")).toBe(
+      "<div><p>&lt;label&gt;Done&lt;/label&gt;</p></div>",
+    );
   });
 
-  test("a checklist renders disabled checkboxes", () => {
+  test("a checklist renders named, disabled checkboxes in labels", () => {
     expect(html("- [x] done\n- [ ] open")).toBe(
-      '<div><ul><li data-checked="true"><input type="checkbox" disabled="" checked=""/><div><p>done</p></div></li><li data-checked="false"><input type="checkbox" disabled=""/><div><p>open</p></div></li></ul></div>',
+      '<div><ul><li data-checked="true"><label><input type="checkbox" aria-label="Done" disabled="" checked=""/></label><div><p>done</p></div></li><li data-checked="false"><label><input type="checkbox" aria-label="Done" disabled=""/></label><div><p>open</p></div></li></ul></div>',
     );
   });
 
