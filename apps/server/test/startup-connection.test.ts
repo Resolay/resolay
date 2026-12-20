@@ -1,14 +1,15 @@
 import { spawnSync } from "node:child_process";
-import { type AddressInfo, createServer } from "node:net";
+import { type AddressInfo, createServer, type Socket } from "node:net";
 import { fileURLToPath } from "node:url";
 import { inspect } from "node:util";
-import pg from "pg";
+import type pg from "pg";
 import { describe, expect, inject, onTestFinished, test, vi } from "vitest";
 import { parseConfig } from "../src/config.ts";
 import {
   connectWithRetry,
   type DatabaseConnectRetry,
 } from "../src/db/startup-connection.ts";
+import { createTestPool } from "./database.ts";
 
 const credentials = ["startup-user", "s3cret-pa55word", "application_name"];
 const refusingUrl =
@@ -31,9 +32,7 @@ const quickRetry = (attempts: number): DatabaseConnectRetry => ({
 });
 
 function poolFor(url: string, options: pg.PoolConfig = {}): pg.Pool {
-  const pool = new pg.Pool({ connectionString: url, ...options });
-  onTestFinished(() => pool.end());
-  return pool;
+  return createTestPool(url, { max: 1, ...options });
 }
 
 function countingConnects(connect: (call: number) => Promise<pg.PoolClient>) {
@@ -158,13 +157,21 @@ describe("connecting to the database at startup", () => {
   });
 
   test("a database that accepts the socket but never answers is retried as a connect timeout", async () => {
-    const silent = createServer(() => {});
+    const sockets = new Set<Socket>();
+    const silent = createServer((socket) => {
+      sockets.add(socket);
+      socket.once("close", () => sockets.delete(socket));
+    });
     await new Promise<void>((resolve) =>
       silent.listen(0, "127.0.0.1", resolve),
     );
-    onTestFinished(() => {
-      silent.close();
-    });
+    onTestFinished(
+      () =>
+        new Promise<void>((resolve) => {
+          silent.close(() => resolve());
+          for (const socket of sockets) socket.destroy();
+        }),
+    );
     const url = `postgres://startup-user:s3cret-pa55word@127.0.0.1:${(silent.address() as AddressInfo).port}/resolay`;
     const pool = poolFor(url, { connectionTimeoutMillis: 20 });
     const lines = capturedStderr();
