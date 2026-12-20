@@ -24,6 +24,8 @@ const invalidTokenChallenge = `${challenge}, error="invalid_token"`;
 
 const forwardedHeaders = ["user-agent", "x-forwarded-for"];
 const requiredMediaTypes = ["application/json", "text/event-stream"];
+const qualityParameter = /^[ \t]*q[ \t]*(?:=(.*))?$/i;
+const qualityValue = /^[ \t]*(?:0(?:\.[0-9]{0,3})?|1(?:\.0{0,3})?)[ \t]*$/;
 
 function refusal(code: number, message: string) {
   return { jsonrpc: "2.0", error: { code, message }, id: null };
@@ -51,10 +53,10 @@ const batchRefused = refusal(
 async function readMcpBody(
   c: Context<AppEnv>,
 ): Promise<{ text: string } | { refused: Response }> {
-  const { body, signal } = c.req.raw;
   if (Number(c.req.header("content-length")) > DEFAULT_MAX_REQUEST_BODY_SIZE) {
     return { refused: c.json(bodyTooLarge, 413) };
   }
+  const { body, signal } = c.req.raw;
   if (!body) return { refused: c.json(notJson, 400) };
 
   const reader = body.getReader();
@@ -97,10 +99,33 @@ async function readMcpBody(
   }
 }
 
+function splitAccept(header: string, separator: "," | ";"): string[] {
+  const parts: string[] = [];
+  let start = 0;
+  for (const match of header.matchAll(/"(?:[^"\\]|\\.)*(?:"|\\?$)|[,;]/g)) {
+    if (match[0] === separator) {
+      parts.push(header.slice(start, match.index));
+      start = match.index + 1;
+    }
+  }
+  parts.push(header.slice(start));
+  return parts;
+}
+
+function hasValidWeight(range: string): boolean {
+  const [, ...parameters] = splitAccept(range, ";");
+  return parameters.every((parameter) => {
+    const weight = qualityParameter.exec(parameter);
+    return weight === null || qualityValue.test(weight[1] ?? "");
+  });
+}
+
 async function oneMessageOf(
   c: Context<AppEnv>,
 ): Promise<{ message: unknown } | { refused: Response }> {
-  const acceptable = parseAccept(c.req.header("accept") ?? "")
+  const acceptable = splitAccept(c.req.header("accept") ?? "", ",")
+    .filter(hasValidWeight)
+    .flatMap((range) => parseAccept(range))
     .filter(({ q }) => q > 0)
     .map(({ type }) => type.toLowerCase());
   if (!requiredMediaTypes.every((type) => acceptable.includes(type))) {
@@ -173,7 +198,6 @@ export function registerMcpRoutes(
       const request = new Request(c.req.url, {
         method: c.req.method,
         headers,
-        signal: c.req.raw.signal,
       });
       try {
         await server.connect(transport);

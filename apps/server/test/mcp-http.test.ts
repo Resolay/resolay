@@ -49,6 +49,8 @@ const readTools = [
   "get_notifications",
 ];
 
+const mcpEndpoints = ["/mcp", "/mcp/readonly"] as const;
+
 const mcpChallenge = 'Bearer realm="resolay"';
 
 const initialize = {
@@ -178,6 +180,12 @@ async function post(
 
 function bearer(secret: string): Record<string, string> {
   return { authorization: `Bearer ${secret}` };
+}
+
+async function mcpRequestFixture() {
+  const workspace = await setUpWorkspace();
+  const token = await personalToken(workspace, workspace.admin, ["read"]);
+  return { app: workspace.app, authorization: bearer(token.secret) };
 }
 
 async function tasksOf({ workspace }: Team): Promise<ListedTask[]> {
@@ -382,40 +390,42 @@ describe("the MCP tools over Streamable HTTP", { timeout: 20_000 }, () => {
     },
   );
 
-  test.each(["https://elsewhere.example.test", `${publicUrl.origin}:8443`])(
-    "an Origin of %s gets 403 even with a valid token, with no CORS header",
-    async (origin) => {
-      const { workspace, asMia } = await team();
-      const response = await post(workspace.app, "/mcp", {
-        ...bearer(asMia.secret),
-        origin,
-      });
-      expect(response.status).toBe(403);
-      expect(await response.json()).toMatchObject({
-        type: problemType("origin-mismatch"),
-      });
-      expect(
-        [...response.headers.keys()].filter((name) =>
-          name.startsWith("access-control-allow-"),
-        ),
-      ).toEqual([]);
-    },
-  );
+  describe.each(mcpEndpoints)("%s Origin checks", (endpoint) => {
+    test.each(["https://elsewhere.example.test", `${publicUrl.origin}:8443`])(
+      "an Origin of %s gets 403 even with a valid token, with no CORS header",
+      async (origin) => {
+        const { app, authorization } = await mcpRequestFixture();
+        const response = await post(app, endpoint, {
+          ...authorization,
+          origin,
+        });
+        expect(response.status).toBe(403);
+        expect(await response.json()).toMatchObject({
+          type: problemType("origin-mismatch"),
+        });
+        expect(
+          [...response.headers.keys()].filter((name) =>
+            name.startsWith("access-control-allow-"),
+          ),
+        ).toEqual([]);
+      },
+    );
 
-  test.each(["GET", "DELETE"])(
-    "%s /mcp with a foreign Origin gets 403 before method or credential checks",
-    async (method) => {
-      const { workspace } = await team();
-      const response = await workspace.app.request("/mcp", {
-        method,
-        headers: { origin: "https://elsewhere.example.test" },
-      });
-      expect(response.status).toBe(403);
-      expect(await response.json()).toMatchObject({
-        type: problemType("origin-mismatch"),
-      });
-    },
-  );
+    test.each(["GET", "DELETE"])(
+      "%s with a foreign Origin gets 403 before method or credential checks",
+      async (method) => {
+        const { app } = await setUpWorkspace();
+        const response = await app.request(endpoint, {
+          method,
+          headers: { origin: "https://elsewhere.example.test" },
+        });
+        expect(response.status).toBe(403);
+        expect(await response.json()).toMatchObject({
+          type: problemType("origin-mismatch"),
+        });
+      },
+    );
+  });
 
   test.each(["/mcp", "/mcp/readonly"])(
     "HEAD %s gets 405 with Allow: POST and no body",
@@ -509,64 +519,6 @@ describe("the MCP tools over Streamable HTTP", { timeout: 20_000 }, () => {
     expect(await response.json()).toMatchObject({ error: { code: -32700 } });
   });
 
-  test("invalid UTF-8 in a JSON string gets 400 with a JSON-RPC parse error", async () => {
-    const { workspace, asMia } = await team();
-    const message = JSON.stringify(initialize).replace('"test"', '"\u00ff"');
-    const response = await workspace.app.request("/mcp", {
-      method: "POST",
-      headers: {
-        ...bearer(asMia.secret),
-        accept: "application/json, text/event-stream",
-        "content-type": "application/json",
-      },
-      body: Buffer.from(message, "latin1"),
-    });
-    expect(response.status).toBe(400);
-    expect(await response.json()).toEqual({
-      jsonrpc: "2.0",
-      error: { code: -32700, message: "Parse error: Invalid JSON" },
-      id: null,
-    });
-  });
-
-  test("aborting a partially read body cancels the reader and skips the MCP request", async () => {
-    const { workspace, asMia } = await team();
-    const abort = new AbortController();
-    const cancel = vi.fn();
-    let sentMessage = false;
-    const body = new ReadableStream<Uint8Array>(
-      {
-        pull(controller) {
-          if (!sentMessage) {
-            controller.enqueue(
-              new TextEncoder().encode(JSON.stringify(initialize)),
-            );
-            sentMessage = true;
-            return;
-          }
-          abort.abort();
-          if (cancel.mock.calls.length === 0) controller.close();
-        },
-        cancel,
-      },
-      { highWaterMark: 0 },
-    );
-    const response = await workspace.app.request("/mcp", {
-      method: "POST",
-      headers: {
-        ...bearer(asMia.secret),
-        accept: "application/json, text/event-stream",
-        "content-type": "application/json",
-      },
-      body,
-      duplex: "half",
-      signal: abort.signal,
-    });
-    expect(cancel).toHaveBeenCalledExactlyOnceWith(abort.signal.reason);
-    expect(body.locked).toBe(false);
-    expect(response.status).toBe(400);
-  });
-
   test("the MCP transport is closed even if connecting it fails", async () => {
     const { workspace, asMia } = await team();
     workspace.app.onError(() => new Response(null, { status: 500 }));
@@ -584,71 +536,209 @@ describe("the MCP tools over Streamable HTTP", { timeout: 20_000 }, () => {
     expect(close).toHaveBeenCalledTimes(1);
   });
 
-  test("a POST that does not accept both application/json and text/event-stream gets 406, even with a body that is not JSON", async () => {
-    const { workspace, asMia } = await team();
-    const response = await workspace.app.request("/mcp", {
-      method: "POST",
-      headers: {
-        ...bearer(asMia.secret),
-        accept: "application/json",
-        "content-type": "application/json",
-      },
-      body: "{",
+  describe.each(mcpEndpoints)("%s POST request handling", (endpoint) => {
+    test("invalid UTF-8 in a JSON string gets 400 with a JSON-RPC parse error", async () => {
+      const { app, authorization } = await mcpRequestFixture();
+      const message = JSON.stringify(initialize).replace('"test"', '"\u00ff"');
+      const response = await app.request(endpoint, {
+        method: "POST",
+        headers: {
+          ...authorization,
+          accept: "application/json, text/event-stream",
+          "content-type": "application/json",
+        },
+        body: Buffer.from(message, "latin1"),
+      });
+      expect(response.status).toBe(400);
+      expect(await response.json()).toEqual({
+        jsonrpc: "2.0",
+        error: { code: -32700, message: "Parse error: Invalid JSON" },
+        id: null,
+      });
     });
-    expect(response.status).toBe(406);
-    expect(await response.json()).toEqual({
-      jsonrpc: "2.0",
-      error: {
-        code: -32000,
-        message:
-          "Not Acceptable: Client must accept both application/json and text/event-stream",
-      },
-      id: null,
-    });
-  });
 
-  test("POST accepts both required media types in mixed case with positive quality values", async () => {
-    const { workspace, asMia } = await team();
-    const response = await post(workspace.app, "/mcp", {
-      ...bearer(asMia.secret),
-      accept:
-        'Application/JSON; profile="v1, v2"; q=0.5, TEXT/Event-Stream; Q=0.001',
+    test("aborting a partially read body cancels the reader and skips the MCP request", async () => {
+      const { app, authorization } = await mcpRequestFixture();
+      const abort = new AbortController();
+      const cancel = vi.fn();
+      let sentMessage = false;
+      const body = new ReadableStream<Uint8Array>(
+        {
+          pull(controller) {
+            if (!sentMessage) {
+              controller.enqueue(
+                new TextEncoder().encode(JSON.stringify(initialize)),
+              );
+              sentMessage = true;
+              return;
+            }
+            abort.abort();
+            if (cancel.mock.calls.length === 0) controller.close();
+          },
+          cancel,
+        },
+        { highWaterMark: 0 },
+      );
+      const response = await app.request(endpoint, {
+        method: "POST",
+        headers: {
+          ...authorization,
+          accept: "application/json, text/event-stream",
+          "content-type": "application/json",
+        },
+        body,
+        duplex: "half",
+        signal: abort.signal,
+      });
+      expect(cancel).toHaveBeenCalledExactlyOnceWith(abort.signal.reason);
+      expect(body.locked).toBe(false);
+      expect(response.status).toBe(400);
     });
-    expect(response.status).toBe(200);
-    expect(await response.json()).toMatchObject({
-      id: initialize.id,
-      result: { serverInfo: { name: "resolay" } },
-    });
-  });
 
-  test.each([
-    {
-      reason: "application/json with zero quality",
-      accept: "application/json;q=0, text/event-stream",
-    },
-    {
-      reason: "text/event-stream with zero quality",
-      accept: "application/json, text/event-stream; Q=0.000, */*",
-    },
-    {
-      reason: "application/json-seq in place of application/json",
-      accept: "application/json-seq, text/event-stream",
-    },
-    {
-      reason: "application/json only inside a quoted parameter",
-      accept: 'text/event-stream; profile="v1, application/json, v2"',
-    },
-    {
-      reason: "wildcards in place of the required media types",
-      accept: "application/*, text/*, */*",
-    },
-  ])("POST gets 406 with $reason in Accept", async ({ accept }) => {
-    const { workspace, asMia } = await team();
-    const response = await post(workspace.app, "/mcp", {
-      ...bearer(asMia.secret),
-      accept,
+    test("a POST that does not accept both application/json and text/event-stream gets 406, even with a body that is not JSON", async () => {
+      const { app, authorization } = await mcpRequestFixture();
+      const response = await app.request(endpoint, {
+        method: "POST",
+        headers: {
+          ...authorization,
+          accept: "application/json",
+          "content-type": "application/json",
+        },
+        body: "{",
+      });
+      expect(response.status).toBe(406);
+      expect(await response.json()).toEqual({
+        jsonrpc: "2.0",
+        error: {
+          code: -32000,
+          message:
+            "Not Acceptable: Client must accept both application/json and text/event-stream",
+        },
+        id: null,
+      });
     });
-    expect(response.status).toBe(406);
+
+    test("POST accepts valid weighted ranges alongside a range with an invalid weight", async () => {
+      const { app, authorization } = await mcpRequestFixture();
+      const response = await post(app, endpoint, {
+        ...authorization,
+        accept:
+          'application/json;q=bogus, Application/JSON; profile="v1, v2; q=bogus"; q=1., TEXT/Event-Stream; Q=0.001',
+      });
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({
+        id: initialize.id,
+        result: { serverInfo: { name: "resolay" } },
+      });
+    });
+
+    test.each([
+      {
+        reason: "application/json with zero quality",
+        accept: "application/json;q=0, text/event-stream",
+      },
+      {
+        reason: "text/event-stream with zero quality",
+        accept: "application/json, text/event-stream; Q=0.000, */*",
+      },
+      {
+        reason: "application/json-seq in place of application/json",
+        accept: "application/json-seq, text/event-stream",
+      },
+      {
+        reason: "application/json only inside a quoted parameter",
+        accept: 'text/event-stream; profile="v1, application/json, v2"',
+      },
+      {
+        reason: "wildcards in place of the required media types",
+        accept: "application/*, text/*, */*",
+      },
+    ])("POST gets 406 with $reason in Accept", async ({ accept }) => {
+      const { app, authorization } = await mcpRequestFixture();
+      const response = await post(app, endpoint, {
+        ...authorization,
+        accept,
+      });
+      expect(response.status).toBe(406);
+    });
+
+    test.each(["bogus", "", "2", "1.001", "0.1234", ".5", '"0.5"'])(
+      "POST gets 406 when a required media range has the invalid quality value %j",
+      async (quality) => {
+        const { app, authorization } = await mcpRequestFixture();
+        const response = await post(app, endpoint, {
+          ...authorization,
+          accept: `application/json, text/event-stream;Q=${quality}`,
+        });
+        expect(response.status).toBe(406);
+      },
+    );
+
+    test("an oversized Content-Length gets 413 before the request body is accessed", async () => {
+      const { app, authorization } = await mcpRequestFixture();
+      const pull = vi.fn(
+        (controller: ReadableStreamDefaultController<Uint8Array>) => {
+          controller.close();
+        },
+      );
+      const body = new ReadableStream({ pull }, { highWaterMark: 0 });
+      const request = new Request(
+        new URL(endpoint, "https://resolay.example.test"),
+        {
+          method: "POST",
+          headers: {
+            ...authorization,
+            accept: "application/json, text/event-stream",
+            "content-type": "application/json",
+            "content-length": String(maxBodyBytes + 1),
+          },
+          body,
+          duplex: "half",
+        },
+      );
+      const accessBody = vi.spyOn(request, "body", "get");
+      const response = await app.request(request);
+
+      expect(response.status).toBe(413);
+      expect(accessBody).not.toHaveBeenCalled();
+      expect(pull).not.toHaveBeenCalled();
+    });
+
+    test("the transport receives the method, URL and headers without inheriting the request signal", async () => {
+      const { app, authorization } = await mcpRequestFixture();
+      const abort = new AbortController();
+      const request = new Request(
+        new URL(`${endpoint}?client=test`, "https://resolay.example.test"),
+        {
+          method: "POST",
+          headers: {
+            ...authorization,
+            accept: "application/json, text/event-stream",
+            "content-type": "application/json",
+            "user-agent": "test",
+          },
+          body: JSON.stringify(initialize),
+          signal: abort.signal,
+        },
+      );
+      const handleRequest = vi.spyOn(
+        WebStandardStreamableHTTPServerTransport.prototype,
+        "handleRequest",
+      );
+      onTestFinished(() => handleRequest.mockRestore());
+      const response = await app.request(request);
+      expect(response.status).toBe(200);
+      expect(handleRequest).toHaveBeenCalledTimes(1);
+      abort.abort();
+
+      const [forwarded] = handleRequest.mock.calls[0] ?? [];
+      expect(forwarded).toMatchObject({
+        method: request.method,
+        url: request.url,
+      });
+      expect([...(forwarded?.headers ?? [])]).toEqual([...request.headers]);
+      expect(forwarded?.signal.aborted).toBe(false);
+    });
   });
 
   test("a POST with Content-Type text/plain gets 415, even with a body that is not JSON", async () => {
