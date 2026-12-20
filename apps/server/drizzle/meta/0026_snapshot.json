@@ -1,5 +1,5 @@
 {
-  "id": "682d49b2-faf1-4b1f-94b4-6b5b0748ff9e",
+  "id": "9de959c9-950e-4c5b-9007-aded903fa05f",
   "prevId": "aae53032-e8b7-46bf-89bd-54055d74e14d",
   "version": "7",
   "dialect": "postgresql",
@@ -1804,37 +1804,6 @@
       },
       "isRLSEnabled": false
     },
-    "public.instance_email": {
-      "name": "instance_email",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "boolean",
-          "primaryKey": true,
-          "notNull": true,
-          "default": true
-        },
-        "configured": {
-          "name": "configured",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {},
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {
-        "instance_email_singleton": {
-          "name": "instance_email_singleton",
-          "value": "\"instance_email\".\"id\""
-        }
-      },
-      "isRLSEnabled": false
-    },
     "public.invite": {
       "name": "invite",
       "schema": "",
@@ -2161,12 +2130,6 @@
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
-        },
-        "email_skipped_at": {
-          "name": "email_skipped_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
         }
       },
       "indexes": {
@@ -2215,7 +2178,7 @@
             }
           ],
           "isUnique": false,
-          "where": "\"notification\".\"read_at\" IS NULL AND \"notification\".\"emailed_at\" IS NULL AND \"notification\".\"email_skipped_at\" IS NULL AND \"notification\".\"archived_at\" IS NULL",
+          "where": "\"notification\".\"read_at\" IS NULL AND \"notification\".\"emailed_at\" IS NULL AND \"notification\".\"archived_at\" IS NULL",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -3204,6 +3167,42 @@
         "push_vapid_singleton": {
           "name": "push_vapid_singleton",
           "value": "\"push_vapid\".\"id\""
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.rate_limit_bucket": {
+      "name": "rate_limit_bucket",
+      "schema": "",
+      "columns": {
+        "key": {
+          "name": "key",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "level": {
+          "name": "level",
+          "type": "double precision",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "rate_limit_bucket_level_not_negative": {
+          "name": "rate_limit_bucket_level_not_negative",
+          "value": "\"rate_limit_bucket\".\"level\" >= 0"
         }
       },
       "isRLSEnabled": false

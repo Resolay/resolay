@@ -12,6 +12,7 @@ import {
 } from "./email/digest.ts";
 import { startDispatcher } from "./events/dispatcher.ts";
 import { createApp } from "./http/app.ts";
+import { startPruningIdleBuckets } from "./http/rate-limit.ts";
 import { builtWebAppIndex, loadWebApp } from "./http/web-app.ts";
 import { preparePushKeys } from "./push/vapid.ts";
 
@@ -49,6 +50,7 @@ export async function serve(config: Config): Promise<void> {
   if (config.role !== "api") {
     await prepareEmailAtStart(db, config.email !== null);
   }
+  const now = () => new Date();
   const stopDispatcher =
     config.role === "api"
       ? async () => {}
@@ -76,13 +78,17 @@ export async function serve(config: Config): Promise<void> {
             egressAllow,
             webApp,
             emailConfigured: config.email !== null,
-            now: () => new Date(),
+            now,
           }).fetch,
           port: config.port,
         });
   if (server) process.stdout.write(`Listening on port ${config.port}\n`);
+  const stopPruningIdleBuckets = server
+    ? startPruningIdleBuckets(db, now)
+    : () => {};
 
   const shutDown = async () => {
+    stopPruningIdleBuckets();
     await new Promise((resolve) =>
       server ? server.close(resolve) : resolve(null),
     );

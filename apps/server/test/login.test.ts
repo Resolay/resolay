@@ -3,6 +3,7 @@ import { describe, expect, test, vi } from "vitest";
 import { passwordHashOptions, verifyPassword } from "../src/auth/secrets.ts";
 import { failureLimits } from "../src/auth/throttle.ts";
 import {
+  appFor,
   type Credentials,
   publicUrl,
   send,
@@ -171,12 +172,23 @@ async function lastLoginDetail(workspace: Workspace, email: string) {
   return rows[0];
 }
 
-async function rawLogin(app: TestApp, email: string, password: string) {
-  const response = await app.request("/api/v1/auth/login", {
-    method: "POST",
-    headers: { "content-type": "application/json", origin: publicUrl.origin },
-    body: JSON.stringify({ email, password }),
-  });
+async function rawLogin(
+  app: TestApp,
+  email: string,
+  password: string,
+  peer?: string,
+) {
+  const response = await app.request(
+    "/api/v1/auth/login",
+    {
+      method: "POST",
+      headers: { "content-type": "application/json", origin: publicUrl.origin },
+      body: JSON.stringify({ email, password }),
+    },
+    peer === undefined
+      ? undefined
+      : { incoming: { socket: { remoteAddress: peer } } },
+  );
   return {
     status: response.status,
     headers: [...response.headers],
@@ -290,10 +302,20 @@ async function workspaceWithEveryFailureCause() {
 describe("a refused password sign-in", () => {
   test("every cause gets the same status, headers, and body bytes, checks the password once, and audits the real reason", async () => {
     const { workspace, causes } = await workspaceWithEveryFailureCause();
+    const instant = new Date();
+    const app = appFor(workspace, { now: () => instant });
     const answers = [];
-    for (const { cause, email, password, audit } of causes) {
+    for (const [
+      visitor,
+      { cause, email, password, audit },
+    ] of causes.entries()) {
       vi.mocked(verifyPassword).mockClear();
-      const answer = await rawLogin(workspace.app, email, password);
+      const answer = await rawLogin(
+        app,
+        email,
+        password,
+        `2001:db8:${visitor + 1}::1`,
+      );
       expect(vi.mocked(verifyPassword), cause).toHaveBeenCalledOnce();
       const audited = await loginAudit(workspace, email);
       expect(audited.at(-1), cause).toEqual(audit);

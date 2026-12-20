@@ -114,6 +114,11 @@ export function registerPushSubscriptionRoutes(
     const auth = authorizeSession(c, "tasks:write");
     if ("denied" in auth) return auth.denied;
     const request = await queueTestPushes(db, auth.user.id);
+    const { limit, remaining, resetAt } = request.window;
+    c.header("x-ratelimit-endpoint-requests-limit", String(limit));
+    c.header("x-ratelimit-endpoint-requests-remaining", String(remaining));
+    c.header("x-ratelimit-endpoint-requests-reset", String(resetAt));
+    c.header("x-ratelimit-endpoint-name", "pushSubscriptionTest");
     if (request.kind === "limited") {
       c.header("retry-after", String(request.retryAfterSeconds));
       return problem(c, "too-many-attempts");

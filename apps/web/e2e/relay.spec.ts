@@ -1,8 +1,8 @@
-import { expect, test } from "@playwright/test";
 import { createInviteRoute, listProjectsRoute } from "@resolay/schema";
 import { signedInApi } from "./api.ts";
 import { admin } from "./instance.ts";
 import { signIn } from "./sign-in.ts";
+import { expect, fromItsOwnAddress, test } from "./test.ts";
 
 const member = {
   displayName: "Bob Builder",
@@ -23,6 +23,7 @@ test("an admin sets up a project, delegates a task with a note, and closes it af
   });
 
   const bob = await (await browser.newContext()).newPage();
+  await fromItsOwnAddress(bob.context());
   await bob.goto(invite.url);
   await bob.getByLabel("Your name").fill(member.displayName);
   await bob.getByLabel("Handle").fill(member.handle);

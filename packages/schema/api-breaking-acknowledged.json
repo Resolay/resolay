@@ -4,7 +4,7 @@
     "file": "packages/schema/openapi.json",
     "id": "response-property-one-of-added",
     "at": "GET /api/v1/admin/identity-provider-presets",
-    "text": "added `#/components/schemas/OidcIdentityProviderPreset, #/components/schemas/SamlIdentityProviderPreset` to the `data/items` response property `oneOf` list for the response status `200` [f3f1bc7c1a3c]",
+    "text": "added `#/components/schemas/OidcIdentityProviderPreset, #/components/schemas/SamlIdentityProviderPreset` to the `data/items` response property `oneOf` list for the response status `200` [d53b4b1d9261]",
     "reason": "A preset is now an OpenID Connect preset or a SAML preset, told apart by `protocol`. Every OpenID Connect preset keeps each field v0.4.0 guaranteed. The SAML preset has its own defaults, so a client that lists presets must read `protocol` first."
   },
   {
@@ -12,7 +12,7 @@
     "file": "packages/schema/openapi.json",
     "id": "response-property-one-of-added",
     "at": "GET /api/v1/admin/identity-providers",
-    "text": "added `#/components/schemas/OidcIdentityProvider, #/components/schemas/SamlIdentityProvider` to the `data/items` response property `oneOf` list for the response status `200` [44e2e78cdeac]",
+    "text": "added `#/components/schemas/OidcIdentityProvider, #/components/schemas/SamlIdentityProvider` to the `data/items` response property `oneOf` list for the response status `200` [b4ec05905e87]",
     "reason": "A provider is now an OpenID Connect provider or a SAML provider, told apart by `protocol`. Every OpenID Connect provider keeps each field v0.4.0 guaranteed. A SAML provider, which exists only after an admin adds one, has `acsUrl` and `metadataUrl` in place of `redirectUri` and its own `config`."
   },
   {
@@ -20,7 +20,7 @@
     "file": "packages/schema/openapi.json",
     "id": "response-body-wrapped-in-one-of",
     "at": "POST /api/v1/admin/identity-providers",
-    "text": "the response body was restructured into a oneOf, so a field that was previously guaranteed may no longer be present [df275c8440bf]",
+    "text": "the response body was restructured into a oneOf, so a field that was previously guaranteed may no longer be present [c0b65da97e6a]",
     "reason": "The answer is the created provider, which is a SAML provider only when the request names the SAML preset. A request with an OpenID Connect preset gets every field v0.4.0 guaranteed."
   },
   {
@@ -28,7 +28,7 @@
     "file": "packages/schema/openapi.json",
     "id": "response-body-wrapped-in-one-of",
     "at": "PATCH /api/v1/admin/identity-providers/{id}",
-    "text": "the response body was restructured into a oneOf, so a field that was previously guaranteed may no longer be present [7d717b69eba0]",
+    "text": "the response body was restructured into a oneOf, so a field that was previously guaranteed may no longer be present [2d16653eac3c]",
     "reason": "The answer is the updated provider, which is a SAML provider only when the provider updated is one. Updating an OpenID Connect provider answers every field v0.4.0 guaranteed."
   }
 ]
