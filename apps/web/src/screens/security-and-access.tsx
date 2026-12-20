@@ -1,4 +1,5 @@
 import {
+  accessOf,
   type CreatePersonalAccessToken,
   createTokenRoute,
   disableTotpRoute,
@@ -132,10 +133,6 @@ export function SecurityAndAccessScreen({
   );
 }
 
-function accessLabelOf({ scopes }: OAuthGrant): string {
-  return accessChoices[scopes.includes("write") ? "full" : "read"].label;
-}
-
 function AuthorizedApplications() {
   const { data: grants } = useSuspenseQuery(oauthGrantsQuery);
   if (grants.length === 0) {
@@ -154,7 +151,7 @@ function AuthorizedApplications() {
                 {grant.client.host ?? "registered"}
               </span>
               <code className="font-mono">{grant.resource}</code>
-              <span>{accessLabelOf(grant)}</span>
+              <span>{accessChoices[accessOf(grant.scopes)].label}</span>
               <span>
                 Authorized <When at={grant.createdAt} />
               </span>

@@ -1,4 +1,4 @@
-import { type McpEndpoint, OAuthGrant } from "@resolay/schema";
+import { accessOf, type McpEndpoint, OAuthGrant } from "@resolay/schema";
 import { and, desc, eq, isNull, lt, lte, max, not, or, sql } from "drizzle-orm";
 import {
   type Database,
@@ -23,12 +23,7 @@ import {
   type RefreshToken,
   type TokenSecret,
 } from "../tokens.ts";
-import {
-  type Access,
-  accessOf,
-  grantScopesOf,
-  tokenScopesOf,
-} from "./access.ts";
+import { type Access, grantScopesOf, tokenScopesOf } from "./access.ts";
 import {
   consentLifetimeMinutes,
   type PendingAuthorization,

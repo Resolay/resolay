@@ -197,6 +197,10 @@ const OAuthScopeName = z.enum(["read", "write"]);
 export const OAuthAccess = z.enum(["full", "read"]);
 export type OAuthAccess = z.infer<typeof OAuthAccess>;
 
+export function accessOf(scopes: readonly string[]): OAuthAccess {
+  return scopes.includes("write") ? "full" : "read";
+}
+
 export const ProtectedResourceMetadata = z
   .object({
     resource: z.url().openapi({ example: "https://resolay.example.com/mcp" }),
