@@ -59,6 +59,7 @@ import { CopyButton } from "../ui/copy-button.tsx";
 import { Dialog, DialogContent, DialogTrigger } from "../ui/dialog.tsx";
 import { SelectField } from "../ui/fields.tsx";
 import { ErrorAlert, FormAlert } from "../ui/form-alert.tsx";
+import { KeyActionCell, KeyCell, KeyRow, KeyTable } from "../ui/key-table.tsx";
 import { row, rows, Section } from "../ui/section.tsx";
 import { TextField } from "../ui/text-field.tsx";
 import {
@@ -270,74 +271,58 @@ function ShownOnce({ secret, onDone }: { secret: string; onDone: () => void }) {
   );
 }
 
-const cell = "px-3 py-1.5 font-normal";
-
 function Keys() {
   const { data: keys } = useSuspenseQuery(personalApiKeysQuery);
   if (keys.length === 0) {
     return <p className="text-[13px] text-ink-muted">No API keys.</p>;
   }
   return (
-    <div className={`${rows} overflow-x-auto`}>
-      <table className="key-table w-full text-left text-[13px]">
-        <thead className="text-xs text-ink-muted">
-          <tr className="border-line border-b">
-            <th className={cell}>Name</th>
-            <th className={cell}>Prefix</th>
-            <th className={cell}>Permissions</th>
-            <th className={cell}>Created</th>
-            <th className={cell}>Expires</th>
-            <th className={cell}>Last used</th>
-            <th className={`${cell}`}>
-              <span className="sr-only">Actions</span>
-            </th>
-          </tr>
-        </thead>
-        <tbody>
-          {keys.map((apiKey) => (
-            <tr
-              key={apiKey.id}
-              className="border-line border-b last:border-b-0"
-            >
-              <td data-label="Name" className={`${cell} font-medium`}>
-                {apiKey.name}
-              </td>
-              <td data-label="Prefix" className={cell}>
-                <code className="font-mono text-xs text-ink-muted">
-                  {apiKey.prefix}…
-                </code>
-              </td>
-              <td
-                data-label="Permissions"
-                className={`${cell} whitespace-normal text-ink-muted`}
-              >
-                {apiKey.scopes.map((scope) => scopeLabels[scope]).join(", ")}
-              </td>
-              <td data-label="Created" className={cell}>
-                <When at={apiKey.createdAt} />
-              </td>
-              <td data-label="Expires" className={cell}>
-                {apiKey.expiresAt === null ? (
-                  <span className="text-xs text-ink-muted">Never</span>
-                ) : (
-                  <When at={apiKey.expiresAt} />
-                )}
-              </td>
-              <td data-label="Last used" className={cell}>
-                {apiKey.lastUsedAt === null ? (
-                  <span className="text-xs text-ink-muted">Not yet</span>
-                ) : (
-                  <When at={apiKey.lastUsedAt} />
-                )}
-              </td>
-              <td className={`${cell} text-right`}>
-                <RevokeKey apiKey={apiKey} />
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
+    <KeyTable
+      columns={[
+        "Name",
+        "Prefix",
+        "Permissions",
+        "Created",
+        "Expires",
+        "Last used",
+      ]}
+    >
+      {keys.map((apiKey) => (
+        <KeyRow key={apiKey.id}>
+          <KeyCell column="Name" wrap="anywhere" className="font-medium">
+            {apiKey.name}
+          </KeyCell>
+          <KeyCell column="Prefix">
+            <code className="font-mono text-xs text-ink-muted">
+              {apiKey.prefix}…
+            </code>
+          </KeyCell>
+          <KeyCell column="Permissions" className="text-ink-muted">
+            {apiKey.scopes.map((scope) => scopeLabels[scope]).join(", ")}
+          </KeyCell>
+          <KeyCell column="Created">
+            <When at={apiKey.createdAt} />
+          </KeyCell>
+          <KeyCell column="Expires">
+            {apiKey.expiresAt === null ? (
+              <span className="text-xs text-ink-muted">Never</span>
+            ) : (
+              <When at={apiKey.expiresAt} />
+            )}
+          </KeyCell>
+          <KeyCell column="Last used">
+            {apiKey.lastUsedAt === null ? (
+              <span className="text-xs text-ink-muted">Not yet</span>
+            ) : (
+              <When at={apiKey.lastUsedAt} />
+            )}
+          </KeyCell>
+          <KeyActionCell>
+            <RevokeKey apiKey={apiKey} />
+          </KeyActionCell>
+        </KeyRow>
+      ))}
+    </KeyTable>
   );
 }
 

@@ -10,6 +10,7 @@ import {
   setProjectMemberRoute,
   updateTaskRoute,
 } from "@resolay/schema";
+import { moveFocusTo } from "./acceptance/keyboard.ts";
 import { agentApi, signedInApi } from "./api.ts";
 import { admin } from "./instance.ts";
 import { expectNoHorizontalScroll } from "./layout.ts";
@@ -224,6 +225,79 @@ test("an agent's access token list shows prefix, scopes, created, expires and la
   await expect(table).toBeVisible();
   await expectNoHorizontalScroll(page);
 });
+
+for (const width of [390, 720]) {
+  test(`at ${width} pixels wide an agent's access token table exposes its rows and cells, and each token's Revoke shows whole, enabled and named for its token, and revokes it from the keyboard`, async ({
+    page,
+  }) => {
+    const { api, agent } = await newAgent("Stacker");
+    await agentApi(agent, "read");
+    await agentApi(agent, "read");
+    const listed = await api.requestAll(listAgentTokensRoute, {
+      params: { id: agent.id },
+    });
+    expect(listed).toHaveLength(2);
+    await page.setViewportSize({ width, height: 844 });
+    await signIn(page, admin);
+    await page.goto(`/settings/applications/${agent.id}`);
+    const table = page
+      .getByRole("region", { name: "Access tokens" })
+      .getByRole("table");
+    await expect(table.getByRole("columnheader")).toHaveText([
+      "Prefix",
+      "Scopes",
+      "Created",
+      "Expires",
+      "Last used",
+      "Actions",
+    ]);
+    await expect(table.getByRole("row")).toHaveCount(listed.length + 1);
+    expect(
+      await table.evaluate((element) => {
+        const box = element.parentElement;
+        return box !== null && box.scrollWidth <= box.clientWidth;
+      }),
+      "the table fits without scrolling sideways",
+    ).toBe(true);
+
+    for (const token of listed) {
+      const row = table.getByRole("row").filter({ hasText: token.prefix });
+      await expect(row.getByRole("cell")).toHaveCount(6);
+      await expect(
+        row.getByRole("cell", { name: `${token.prefix}…`, exact: true }),
+        "the cell's accessible name leaves out its visual column label",
+      ).toHaveCount(1);
+      const revoke = row.getByRole("button", {
+        name: `Revoke ${token.prefix}`,
+        exact: true,
+      });
+      await expect(revoke).toBeEnabled();
+      await revoke.scrollIntoViewIfNeeded();
+      await expect(revoke).toBeInViewport({ ratio: 1 });
+    }
+
+    const [revoked, kept] = listed;
+    if (revoked === undefined || kept === undefined) {
+      throw new Error("The agent holds two tokens");
+    }
+    await page.evaluate("window.scrollTo(0, 0)");
+    await moveFocusTo(
+      page,
+      "Tab",
+      table
+        .getByRole("row")
+        .filter({ hasText: revoked.prefix })
+        .getByRole("button", { name: `Revoke ${revoked.prefix}` }),
+    );
+    await page.keyboard.press("Enter");
+    await expect(
+      table.getByRole("row").filter({ hasText: revoked.prefix }),
+    ).toHaveCount(0);
+    await expect(
+      table.getByRole("row").filter({ hasText: kept.prefix }),
+    ).toHaveCount(1);
+  });
+}
 
 test("setting an agent's webhook URL shows its signing secret once", async ({
   page,

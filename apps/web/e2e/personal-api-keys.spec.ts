@@ -1,6 +1,7 @@
 import { expect, type Locator, type Page, test } from "@playwright/test";
-import { listTokensRoute, meRoute } from "@resolay/schema";
+import { createTokenRoute, listTokensRoute, meRoute } from "@resolay/schema";
 import { createClient, isProblem } from "@resolay/sdk";
+import { moveFocusTo } from "./acceptance/keyboard.ts";
 import { signedInApi } from "./api.ts";
 import { admin, serverUrl } from "./instance.ts";
 import { newReader, workspace } from "./people.ts";
@@ -150,6 +151,81 @@ test("a personal API key shows its secret once, works with the API, is stored no
   );
   expect(isProblem(afterRevoke, "unauthenticated")).toBe(true);
 });
+
+const hundredCharacterName = `Nightly${"Backup".repeat(15)}Key`;
+
+for (const width of [390, 720, 800, 1280]) {
+  test(`at ${width} pixels wide the Personal API keys table exposes its rows and cells, a 100-character name wraps inside it, and each key's Revoke shows whole, enabled and named for its key, and revokes it from the keyboard`, async ({
+    page,
+  }) => {
+    expect(hundredCharacterName).toHaveLength(100);
+    const { api, project } = await workspace();
+    const reader = await newReader(api, project);
+    const names = [hundredCharacterName, "Deploy script"];
+    for (const name of names) {
+      await reader.api.request(createTokenRoute, {
+        body: { name, scopes: ["read"], expiresInDays: 30 },
+      });
+    }
+    await page.setViewportSize({ width, height: 844 });
+    await signIn(page, reader.credentials);
+    await page.goto("/settings/account/security");
+    const table = page
+      .getByRole("region", { name: "Personal API keys" })
+      .getByRole("table");
+    await expect(table.getByRole("columnheader")).toHaveText([
+      "Name",
+      "Prefix",
+      "Permissions",
+      "Created",
+      "Expires",
+      "Last used",
+      "Actions",
+    ]);
+    await expect(table.getByRole("row")).toHaveCount(names.length + 1);
+    expect(
+      await table.evaluate((element) => {
+        const box = element.parentElement;
+        return box !== null && box.scrollWidth <= box.clientWidth;
+      }),
+      "the table fits without scrolling sideways",
+    ).toBe(true);
+
+    for (const name of names) {
+      const row = table.getByRole("row").filter({ hasText: name });
+      await expect(row.getByRole("cell")).toHaveCount(7);
+      await expect(row.getByRole("cell").first()).toHaveText(name);
+      await expect(
+        row.getByRole("cell", { name, exact: true }),
+        "the cell's accessible name leaves out its visual column label",
+      ).toHaveCount(1);
+      const revoke = row.getByRole("button", {
+        name: `Revoke ${name}`,
+        exact: true,
+      });
+      await expect(revoke).toBeEnabled();
+      await revoke.scrollIntoViewIfNeeded();
+      await expect(revoke).toBeInViewport({ ratio: 1 });
+    }
+
+    const longRow = table
+      .getByRole("row")
+      .filter({ hasText: hundredCharacterName });
+    await page.evaluate("window.scrollTo(0, 0)");
+    await moveFocusTo(
+      page,
+      "Tab",
+      longRow.getByRole("button", { name: `Revoke ${hundredCharacterName}` }),
+    );
+    await page.keyboard.press("Enter");
+    const dialog = page.getByRole("dialog", { name: "Revoke API key" });
+    await expect(dialog.getByRole("button", { name: "Revoke" })).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(dialog).toBeHidden();
+    await expect(longRow).toHaveCount(0);
+    await expect(table.getByRole("row")).toHaveCount(names.length);
+  });
+}
 
 test("a member is offered only the permissions a member holds, and a full access key gets exactly those", async ({
   page,

@@ -179,7 +179,7 @@
   }
 }
 
-@media (max-width: 767px) {
+@container (max-width: 40rem) {
   .key-table,
   .key-table tbody,
   .key-table tr,
@@ -201,12 +201,8 @@
     padding: 0.5rem 0;
   }
 
-  .key-table td {
-    overflow-wrap: anywhere;
-  }
-
   .key-table td[data-label]::before {
-    content: attr(data-label);
+    content: attr(data-label) / "";
     display: block;
     color: var(--ink-muted);
     font-size: 0.75rem;
