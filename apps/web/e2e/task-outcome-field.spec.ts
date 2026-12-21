@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import {
   archiveOutcomeRoute,
+  archiveTaskRoute,
   createOutcomeRoute,
   createProjectRoute,
   createTaskRoute,
@@ -27,7 +28,7 @@ async function tabTo(page: Page, target: Locator) {
   throw new Error("Could not reach the control with the keyboard");
 }
 
-async function setup() {
+async function createTeams() {
   const { api } = await workspace();
   const suffix = randomBytes(3).toString("hex").toUpperCase();
   const team = await api.request(createProjectRoute, {
@@ -36,21 +37,59 @@ async function setup() {
   const other = await api.request(createProjectRoute, {
     body: { key: `O${suffix}`, name: `Other ${suffix}` },
   });
-  const first = await api.request(createOutcomeRoute, {
-    body: { name: `First ${suffix}`, leadTeamId: team.id },
+  return { api, team, other };
+}
+
+let teams: ReturnType<typeof createTeams> | undefined;
+let created: Outcome[] = [];
+
+test.afterEach(async () => {
+  if (!teams) return;
+  const { api, team, other } = await teams;
+  const tasks = await Promise.all(
+    [team, other].map(({ key }) =>
+      api.requestAll(listTasksRoute, { query: { project: key } }),
+    ),
+  );
+  await Promise.all(
+    tasks
+      .flat()
+      .map(({ identifier }) =>
+        api.request(archiveTaskRoute, { params: { ref: identifier } }),
+      ),
+  );
+  await Promise.all(
+    created.map(({ id }) =>
+      api.request(archiveOutcomeRoute, { params: { id } }),
+    ),
+  );
+  created = [];
+});
+
+async function setup() {
+  teams ??= createTeams();
+  const { api, team, other } = await teams;
+  const suffix = randomBytes(3).toString("hex").toUpperCase();
+  async function create(
+    body: Parameters<typeof api.request<typeof createOutcomeRoute>>[1]["body"],
+  ) {
+    const outcome = await api.request(createOutcomeRoute, { body });
+    created.push(outcome);
+    return outcome;
+  }
+  const first = await create({ name: `First ${suffix}`, leadTeamId: team.id });
+  const second = await create({
+    name: `Second ${suffix}`,
+    leadTeamId: team.id,
   });
-  const second = await api.request(createOutcomeRoute, {
-    body: { name: `Second ${suffix}`, leadTeamId: team.id },
+  const elsewhere = await create({
+    name: `Elsewhere ${suffix}`,
+    leadTeamId: other.id,
   });
-  const elsewhere = await api.request(createOutcomeRoute, {
-    body: { name: `Elsewhere ${suffix}`, leadTeamId: other.id },
-  });
-  const shared = await api.request(createOutcomeRoute, {
-    body: {
-      name: `Shared ${suffix}`,
-      leadTeamId: team.id,
-      teamIds: [other.id],
-    },
+  const shared = await create({
+    name: `Shared ${suffix}`,
+    leadTeamId: team.id,
+    teamIds: [other.id],
   });
   return { api, team, other, first, second, elsewhere, shared };
 }
@@ -172,36 +211,43 @@ test("set, change and clear the project with the keyboard, and remove an archive
     menu.getByRole("menuitem", { name: elsewhere.name }),
   ).toHaveCount(0);
   const selected = answered(page, "PATCH", /\/api\/v1\/tasks\//);
+  const selectedRead = projectRead(page, first);
   await page.keyboard.press("End");
   await expect(menu.getByRole("menuitem", { name: first.name })).toBeFocused();
   await page.keyboard.press("Enter");
   const selection = await selected;
   expect(selection.status()).toBe(200);
   expect(selection.request().headers()["if-match"]).toBe(`"${task.version}"`);
+  expect(await selectedRead).toMatchObject({ id: first.id });
+  await expect(picker()).toBeFocused();
   await expect(page.getByRole("link", { name: first.name })).toBeVisible();
   await expect(page.getByText(`Added to project ${first.name}`)).toBeVisible();
   const changeOptions = projectsAnswered(page, team.key);
-  await picker().press("Enter");
+  await page.keyboard.press("Enter");
   expect((await changeOptions).status()).toBe(200);
   await expect(menu.getByRole("menuitem", { name: second.name })).toBeVisible();
   const changed = answered(page, "PATCH", /\/api\/v1\/tasks\//);
+  const confirmed = projectRead(page, second);
   await page.keyboard.press("End");
   await page.keyboard.press("ArrowUp");
   await page.keyboard.press("Enter");
   expect((await changed).status()).toBe(200);
+  expect(await confirmed).toMatchObject({ id: second.id });
+  await expect(picker()).toBeFocused();
   await expect(page.getByRole("link", { name: second.name })).toBeVisible();
   await expect(
     page.getByText(`Removed from project ${first.name}`),
   ).toBeVisible();
   await expect(page.getByText(`Added to project ${second.name}`)).toBeVisible();
-  await picker().press("Enter");
+  await page.keyboard.press("Enter");
   const cleared = answered(page, "PATCH", /\/api\/v1\/tasks\//);
   await page.keyboard.press("Home");
   await page.keyboard.press("Enter");
   expect((await cleared).status()).toBe(200);
   await expect(picker()).toHaveText("No project");
+  await expect(picker()).toBeFocused();
   const archiveOptions = projectsAnswered(page, team.key);
-  await picker().press("Enter");
+  await page.keyboard.press("Enter");
   expect((await archiveOptions).status()).toBe(200);
   await expect(menu.getByRole("menuitem", { name: first.name })).toBeVisible();
   await api.request(archiveOutcomeRoute, { params: { id: first.id } });
@@ -368,11 +414,30 @@ test("a team member can choose a long project name with the keyboard at 390 pixe
   const long = await api.request(createOutcomeRoute, {
     body: { name: longName, leadTeamId: other.id, teamIds: [team.id] },
   });
+  created.push(long);
   const { task } = await api.request(createTaskRoute, {
     body: { projectId: team.id, title: "Member project picker" },
   });
-  await page.setViewportSize({ width: 390, height: 844 });
   await signIn(page, reader.credentials);
+  await page.setViewportSize({ width: 720, height: 900 });
+  await page.goto("/projects");
+  const longLink = page.getByRole("link", { name: longName });
+  await expect(longLink).toHaveAttribute("title", longName);
+  await expect
+    .poll(() =>
+      longLink.evaluate((link) => {
+        const table = link.closest("table");
+        if (!table) return false;
+        const bounds = table.getBoundingClientRect();
+        return (
+          link.scrollWidth > link.clientWidth &&
+          bounds.right <= window.innerWidth &&
+          table.scrollWidth <= table.clientWidth
+        );
+      }),
+    )
+    .toBe(true);
+  await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(`/tasks/${task.identifier}`);
   const properties = page.getByRole("button", { name: "Properties" });
   await tabTo(page, properties);

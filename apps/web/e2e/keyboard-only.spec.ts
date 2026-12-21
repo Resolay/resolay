@@ -914,6 +914,40 @@ function pageBlurringAtItsEdge(key: "Tab" | "Shift+Tab"): string {
   `;
 }
 
+test("the focus walk reaches the start of a long navigation and checks each indicator", async ({
+  page,
+}) => {
+  await page.setContent(`
+    <style> a:focus-visible { outline: 2px solid #184c8d; } </style>
+    <nav>${Array.from({ length: 100 }, (_, index) => `<a href="#${index}">Link ${index}</a>`).join(" ")}</nav>
+  `);
+  await page.getByRole("link", { name: "Link 99", exact: true }).focus();
+  await moveFocusTo(
+    page,
+    "Shift+Tab",
+    page.getByRole("link", { name: "Link 0", exact: true }),
+  );
+});
+
+test("the focus walk fails when Shift+Tab does not move focus", async ({
+  page,
+}) => {
+  await page.setContent(`
+    <button>First</button><button>Second</button>
+    <script>
+      addEventListener("keydown", (event) => {
+        if (event.key === "Tab" && event.shiftKey) event.preventDefault();
+      });
+    </script>
+  `);
+  const second = page.getByRole("button", { name: "Second" });
+  await second.focus();
+  await expect(
+    moveFocusTo(page, "Shift+Tab", page.getByRole("button", { name: "First" })),
+  ).rejects.toThrow("Shift+Tab moves focus on the way to");
+  await expect(second).toBeFocused();
+});
+
 test("the page Tab walk passes a page that Tab and Shift+Tab move out of, and fails a page that traps Tab or Shift+Tab, or that cancels either at its edge, leaves nothing focused and takes the next key back in, naming the key", async ({
   page,
 }) => {

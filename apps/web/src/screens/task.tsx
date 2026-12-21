@@ -4,6 +4,7 @@ import {
   createCommentRoute,
   type DiscussionComment,
   type Label,
+  type Outcome,
   type OutcomeId,
   type Project,
   type ProjectId,
@@ -478,18 +479,26 @@ function OutcomePicker({
     ...outcomesQuery(me.id, project.key),
     enabled: open,
   });
-  const selected = useQuery({
-    ...outcomeQuery(me.id, task.outcomeId as OutcomeId),
-    enabled: task.outcomeId !== null,
-  });
+  const [confirmation, setConfirmation] = useState<{
+    id: OutcomeId | null;
+    outcome?: Outcome | undefined;
+  }>({ id: task.outcomeId });
+  if (confirmation.id !== task.outcomeId) {
+    setConfirmation({ id: task.outcomeId });
+  }
   const linked =
-    selected.isSuccess && selected.isFetchedAfterMount
-      ? selected.data
-      : undefined;
+    confirmation.id === task.outcomeId ? confirmation.outcome : undefined;
   const name =
     task.outcomeId === null ? "No project" : (linked?.name ?? "Project");
   return (
     <div className="flex items-center gap-1">
+      {task.outcomeId !== null ? (
+        <ConfirmedOutcome
+          key={task.outcomeId}
+          outcomeId={task.outcomeId}
+          onConfirmed={setConfirmation}
+        />
+      ) : null}
       {linked ? (
         <Link
           to="/project/$id"
@@ -536,6 +545,28 @@ function OutcomePicker({
       </Menu>
     </div>
   );
+}
+
+function ConfirmedOutcome({
+  outcomeId,
+  onConfirmed,
+}: {
+  outcomeId: OutcomeId;
+  onConfirmed: (confirmation: {
+    id: OutcomeId;
+    outcome?: Outcome | undefined;
+  }) => void;
+}) {
+  const { data: me } = useSuspenseQuery(meQuery);
+  const selected = useQuery(outcomeQuery(me.id, outcomeId));
+  const confirmed =
+    selected.isSuccess && selected.isFetchedAfterMount
+      ? selected.data
+      : undefined;
+  useEffect(() => {
+    onConfirmed({ id: outcomeId, outcome: confirmed });
+  }, [confirmed, onConfirmed, outcomeId]);
+  return null;
 }
 
 function TaskActions({
